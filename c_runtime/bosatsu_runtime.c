@@ -279,7 +279,6 @@ _Static_assert(offsetof(Enum0, tag) == 0, "an enum's tag must be at the start of
 #include "bosatsu_generated.h"
 
 DEFINE_BSTS_OBJ(BSTS_External, void* external;);
-DEFINE_BSTS_OBJ(BSTS_Integer, size_t len; _Bool sign; uint32_t words[];);
 
 typedef struct {
     size_t len;
@@ -513,7 +512,7 @@ static BSTS_OBJ* pop(void) {
 #define BSTS_GC_MARKERS 1
 
 // A main calls this once, first.
-void bsts_gc_init(void) {
+void BSTS_GC_INIT(void) {
   // GC_set_markers_count arrived in bdwgc 8.2.0, and gc.h declares it for a
   // threaded build only. With an older collector the number stays the
   // collector's own choice.
@@ -531,7 +530,7 @@ void bsts_gc_init(void) {
   GC_init();
 }
 
-// Generated mains call this once, straight after bsts_gc_init.
+// Generated mains call this once, straight after BSTS_GC_INIT.
 void init_statics(void) {
   Stack empty;
   empty.head = NULL;
@@ -603,38 +602,23 @@ const char* bsts_string_utf8_bytes_ref(const BValue* str) {
   return bsts_string_view_ref(str).bytes;
 }
 
-char* bsts_string_utf8_bytes_mut(BValue value) {
-  if (bsts_is_tiny_string(value)) {
-    fprintf(stderr, "attempted mutable access to an immediate string\n");
-    abort();
-  }
-  BSTS_String* str = BSTS_PTR(BSTS_String, value);
-  // Only bsts_string_mut makes a String whose bytes follow its header. Any
-  // other String reads bytes it shares with another value, or static data.
-  char* own = (char*)(str + 1);
-  if (str->bytes != own) {
-    fprintf(stderr, "attempted mutable access to string bytes that are shared\n");
-    abort();
-  }
-  return own;
-}
-
 // The header and the bytes are one allocation, with the bytes straight
 // after the header. It is atomic: the only pointer in it is `bytes`, which
 // points into the allocation itself, and whatever holds the String keeps
 // that alive. A String or Bytes that shares these bytes has a header of its
 // own, which the collector does scan.
-BValue bsts_string_mut(size_t len) {
-  bsts_abort_string_len_too_large(len, "bsts_string_mut");
+BValue bsts_string_alloc(size_t len, char** out) {
+  bsts_abort_string_len_too_large(len, "bsts_string_alloc");
   BSTS_String* str = GC_malloc_atomic(sizeof(BSTS_String) + BSTS_BUFFER_BYTES(len));
   if (str == NULL) {
-    perror("failed to GC_malloc in bsts_string_mut");
+    perror("failed to GC_malloc in bsts_string_alloc");
     abort();
   }
   char* bytes = (char*)(str + 1);
   // BSTS_BUFFER_BYTES asked for this byte. A NUL in it costs nothing and
   // makes a String readable in a debugger, though nothing relies on it.
   bytes[len] = 0;
+  *out = bytes;
   str->bytes = bytes;
   str->len = len;
   return BSTS_VALUE_FROM_PTR(str);
@@ -651,8 +635,9 @@ BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes) {
     if (len == 0) return bsts_tiny_string_from_bytes(0, "");
     return bsts_tiny_string_from_bytes(len, bytes);
   }
-  BValue result = bsts_string_mut(len);
-  memcpy(bsts_string_utf8_bytes_mut(result), bytes, len);
+  char* out;
+  BValue result = bsts_string_alloc(len, &out);
+  memcpy(out, bytes, len);
   return result;
 }
 
@@ -738,13 +723,14 @@ BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes) {
   size_t out_len = bsts_utf8_lossy_decode(p, len, NULL);
   if (out_len <= TINY_STRING_MAX_LEN) {
     // bsts_string_from_utf8_bytes_copy makes the immediate a string this
-    // short should be, which bsts_string_mut does not.
+    // short should be, which bsts_string_alloc does not.
     char small[TINY_STRING_MAX_LEN];
     bsts_utf8_lossy_decode(p, len, small);
     return bsts_string_from_utf8_bytes_copy(out_len, small);
   }
-  BValue result = bsts_string_mut(out_len);
-  bsts_utf8_lossy_decode(p, len, bsts_string_utf8_bytes_mut(result));
+  char* out;
+  BValue result = bsts_string_alloc(out_len, &out);
+  bsts_utf8_lossy_decode(p, len, out);
   return result;
 }
 
@@ -1000,8 +986,11 @@ BValue bsts_string_char_at(BValue value, size_t offset) {
 BValue bsts_string_substring(BValue value, size_t start, size_t end) {
   BSTS_String_View view = bsts_string_view_ref(&value);
   size_t len = view.len;
-  if (end < start || end > len) {
-    // this is invalid
+  // A valid UTF-8 string has a boundary at every non-continuation
+  // byte and at its end. Check bounds before inspecting either byte.
+  if (end < start || end > len ||
+      (start < len && (view.bytes[start] & 0xc0) == 0x80) ||
+      (end < len && (view.bytes[end] & 0xc0) == 0x80)) {
     return 0;
   }
   size_t new_len = end - start;
@@ -1912,8 +1901,8 @@ BValue bsts_integer_to_string(BValue v) {
 
         size_t digit_count =
             (size_t)first_chunk_len + (chunk_count - 1U) * 9U + (sign ? 1U : 0U);
-        BValue res = bsts_string_mut(digit_count);
-        char* out = bsts_string_utf8_bytes_mut(res);
+        char* out;
+        BValue res = bsts_string_alloc(digit_count, &out);
         size_t out_pos = 0;
         if (sign) {
             out[out_pos++] = '-';

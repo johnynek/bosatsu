@@ -28,7 +28,27 @@ typedef struct {
 
 _Static_assert(sizeof(BSTS_Array) == 2 * sizeof(BValue), "an Array header must stay two words");
 
+// The longest array whose storage, with the collector's padding, has a size
+// that fits in ptrdiff_t.
+#define BSTS_ARRAY_MAX_LEN ((size_t)(PTRDIFF_MAX / sizeof(BValue)) - 1)
+
+// Allocate scanned storage for len BValues, or return NULL for zero.
+// An unsupported length or allocation failure aborts with a diagnostic
+// naming operation. Initialize every slot before publishing the array.
+// For Float64 elements use bsts_float64_from_double and
+// bsts_float64_to_double on individual BValues. Accessing these slots
+// through a double pointer violates C's aliasing rules.
+BValue* bsts_array_alloc_data(const char* operation, size_t len);
+
+// Share len initialized items without copying. Use storage from the
+// allocator above, a slice of it or static storage visible to the collector.
+// The items must stay alive and immutable for the lifetime of the Array.
+// Empty arrays keep no pointer. An invalid length or missing data aborts.
+BValue bsts_array_wrap(const BValue* data, size_t len);
+
 BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array(void);
+
+BValue ___bsts_g_Bosatsu_l_Array_l_oversized__range(BValue n);
 
 BValue ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn);
 

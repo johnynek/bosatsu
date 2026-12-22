@@ -4,6 +4,13 @@ Use the matching compiler, core library and runtime. Rebuild generated C and
 Python code and [regenerate protobuf bindings](generating_protobuf.html).
 Every C external in a moved package has a new symbol. Predef names stay the same.
 
+Generated C checks `BSTS_RUNTIME_ABI` in `bosatsu_runtime.h` at compile
+time. `BSTS_GC_INIT()` calls a versioned symbol, so linking against an
+incompatible runtime archive also fails. Recompile native externals with
+the matching installed headers. A C main must call `BSTS_GC_INIT()` before
+using Bosatsu values. Use `bsts_string_alloc(len, &out)` to build a fresh
+String and finish writing its UTF-8 bytes before sharing it.
+
 ## Update imports
 
 | Previous import | New import |
@@ -73,6 +80,9 @@ enum numbers and raw numeric bits now use `Int64` from `Bosatsu/Num/Int64`.
 Use `int_to_Int64` for checked signed values or `int_low_bits_to_Int64` to keep
 the low 64 bits. The [numeric field table](generating_protobuf.html#numeric-fields)
 covers unsigned values and 32-bit conversions. Field numbers still use `Int`.
+A length-delimited payload may contain at most `0x7fffffff` bytes. Encoding
+a larger payload stops with a length error before concatenation. Decoding
+an out-of-range length returns `None`.
 
 ## Adjust arguments and results
 
@@ -95,6 +105,7 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `get_Bytes`, `get_or_Bytes`, `get_map_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
 | `foldl_Bytes(bs, init, fn)` | Calls `fn(acc, byte)` with an `Int64` byte. |
 | `foldr_Bytes(bs, fn, init)` | New. Calls `fn(byte, acc)` from the last byte to the first, like `foldr_Array`. |
+| `get_le32_Bytes`, `get_be32_Bytes`, `get_le64_Bytes`, `get_be64_Bytes` | Return `Option[Int64]`. A negative index or too few bytes gives `None`. |
 | `get_le32_or_Bytes`, `get_be32_or_Bytes`, `get_le64_map_Bytes`, `get_be64_map_Bytes` | New. Read 4 or 8 bytes at an `Int64` index as one `Int64`. See below. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
@@ -129,8 +140,9 @@ outside that range, such as `i64(-1)`, marks a miss.
 Eight bytes are the bits of an `Int64`, and every `Int64` is a possible
 read, so no `Int64` can mark a miss.
 `get_le64_map_Bytes(bs, i, default, fn)` and `get_be64_map_Bytes` return
-`fn` of the number on a hit and `default()` on a miss. The result can be
-an `Option`, or whatever the caller computes from the number.
+`fn` of the number on a hit and `default(i)` on a miss. The fallback
+receives the original index, even for a slice. For a checked read use
+`get_le64_Bytes(bs, i)` or `get_be64_Bytes(bs, i)`.
 
 ```bosatsu
 from Bosatsu/Bytes import (
@@ -147,7 +159,7 @@ big = get_be32_or_Bytes(header, i64(0), i64(-1))
 # only three bytes are left at index 6
 missing = get_le32_or_Bytes(header, i64(6), i64(-1))
 
-def le64(bs, i): get_le64_map_Bytes(bs, i, () -> None, bits -> Some(int64_to_Int(bits)))
+def le64(bs, i): get_le64_map_Bytes(bs, i, _ -> None, bits -> Some(int64_to_Int(bits)))
 
 read_test = Assertion(
   (int64_to_Int(little), int64_to_Int(big), int64_to_Int(missing)) matches (0x04030201, 0x01020304, -1),
@@ -165,12 +177,17 @@ low eight bits of each result. `float64_bits_to_Int64` and
 `int64_bits_to_Float64` in `Bosatsu/Num/Int64` convert float bits without
 going through `Int`. `insert_or_self_Array`, `remove_or_self_Array` and
 `append_Array` copy an Array once for a single-element change.
+`insert_Array` and `remove_Array` return `None` for invalid indexes, as
+`set_Array` does. Inserting at the length appends. For equality, use
+`eq_Array(eq_item)(left, right)` or `eq_Bytes(left, right)`.
 
 A result too long for the runtime to represent now stops the program with
 a message that names the function, the length and the limit, as running
 out of memory does. Before, `tabulate_Array`, `flat_map_Array`,
 `concat_all_Array`, `concat_all_Bytes` and `string_to_utf8_Bytes` could
-return an empty value instead, depending on the runtime.
+return an empty value instead, depending on the runtime. `range_Array`
+and `range_from_Array` also reject positive counts beyond the `Int64`
+range. Counts of zero or less still give an empty array.
 
 Recursion is still checked on `Int`. A loop that walks a Bytes or an Array
 by index keeps an `Int` count of the steps left and an `Int64` index side

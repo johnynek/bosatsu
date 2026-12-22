@@ -256,9 +256,10 @@ boundary. Update Path's sentinel check to match on the option.
 
 ### Int and Int64
 
-`Int64` exists because the compiler can promise to store it in one machine
-word and to compile each operation on it to fixed machine code. `Int` is
-simpler to reason about because it never wraps. The library needs both, so
+The C backend stores `Int64` in one word and performs arithmetic and
+bitwise operations on raw words without allocating. Checked conversions
+can allocate, and Python boxes `Int64` values. `Int` is simpler to reason
+about because it never wraps. The library needs both, so
 [the naming guide](../src/main/paradox/naming_conventions.md#choosing-int-or-int64)
 states one rule for choosing between them. `Int` is the default. `Int64`
 is for values that are 64-bit words by nature and for the hot path of the
@@ -279,7 +280,7 @@ child lookup.
 | `tabulate_Bytes(n, fn)` | none | `n: Int64`, `fn: Int64 -> Int64`, keeping the low eight bits of each result | 3: build Bytes without a list of `Int` |
 | `foldr_Bytes(bs, fn, init)` | none | `fn: (Int64, a) -> a`, in the argument order of `foldr_Array` | 3: Bytes has the folds Array has |
 | `get_le32_or_Bytes`, `get_be32_or_Bytes` | none | `(Bytes, Int64, default: Int64) -> Int64`. A read is 0 through `0xffffffff`, so a default outside that range marks a miss, and the default need not be a function | 2: a fixed-width field is a wire word. A decoder read it a byte at a time, with an `Option` for each byte. |
-| `get_le64_map_Bytes`, `get_be64_map_Bytes` | none | `(Bytes, Int64, default: () -> a, fn: Int64 -> a) -> a`. Every `Int64` is a possible read, so a miss cannot be an `Int64` | 2, as above |
+| `get_le64_map_Bytes`, `get_be64_map_Bytes` | none | `(Bytes, Int64, default: Int64 -> a, fn: Int64 -> a) -> a`. Every `Int64` is a possible read, so a miss cannot be an `Int64` | 2, as above |
 | `int_List_to_Bytes`, `bytes_to_Int_List`, `int_Array_to_Bytes`, `bytes_to_Int_Array` | `Int` | unchanged | 4: the name says the items are `Int` |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | `Int` count | `Int64` count | 3: the count comes from other `Int64` arithmetic |
 | `popcount_Int64` | returns `Int` | returns `Int64` | 3: the count indexes an Array |
@@ -307,7 +308,10 @@ map and vector build each insert, removal and append from slices and
 two suffice. Add `insert_or_self_Array(xs, i, item)`,
 `remove_or_self_Array(xs, i)` and `append_Array(xs, item)`. The first two
 return `xs` for an index out of range, like `set_or_self_Array`. An insert
-accepts `length_Array(xs)` as its index.
+accepts `length_Array(xs)` as its index. The checked `insert_Array` and
+`remove_Array` return an `Option` like `set_Array`. All four fixed-width
+reads also have checked wrappers returning `Option[Int64]`. The 64-bit
+`_map` fallbacks receive the original index on a miss.
 
 A result too long for the runtime to represent is a failure to allocate,
 not an empty value. `tabulate_Array`, `tabulate_Bytes`, `flat_map_Array`,
@@ -327,7 +331,12 @@ The header takes the collector's smallest cell of 16 bytes, as it did in
 version 9 with two 32-bit fields, where a 64-bit offset and length would
 take 32. The collector has to honor a pointer into the middle of an
 allocation, which is its default and was already needed by a Bytes made
-from a String slice. `bsts_gc_init` now asks for it.
+from a String slice. `BSTS_GC_INIT()` now asks for it.
+
+The generated C records the required `BSTS_RUNTIME_ABI` in a static
+assertion. The runtime uses that version in its initialization symbol,
+so a stale archive fails to link even with the right headers. Bump the
+number in `bosatsu_runtime.h` and `ClangGen` when breaking the contract.
 
 The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
 `bosatsu_ext_Bosatsu_l_Bytes.h`, are part of the runtime's interface.

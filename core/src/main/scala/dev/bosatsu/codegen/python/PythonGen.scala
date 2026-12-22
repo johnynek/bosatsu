@@ -1706,6 +1706,22 @@ object PythonGen {
       private val emptyArray: Expression =
         makeArray(Code.MakeList(Nil), Code.Const.Zero, Code.Const.Zero)
 
+      // An array update reads the array in its bounds check, the copy
+      // and the miss branch. Evaluate every operand once, in source order,
+      // including the new item on a miss. Unbox an index only once too.
+      private def arrayUpdateArgs(input: List[ValueLike], indexed: Boolean)(
+          fn: List[Code.Ident] => Env[ValueLike]
+      ): Env[ValueLike] =
+        for {
+          args <- input.traverse(_ => Env.newAssignableVar)
+          setup <- args.zip(input).zipWithIndex.traverse {
+            case ((name, arg), 1) if indexed =>
+              Env.onLastM(arg)(unboxInt64).map(value => name := value)
+            case ((name, arg), _) => Env.pure(name := arg)
+          }
+          result <- fn(args)
+        } yield Code.blockFromList(setup).withValue(result)
+
       /** A new array made by copying the items of `ary` into a Python list,
         * changing that list in place with `update`, and freezing it.
         * `newSize` gives the length of the result from the length of `ary`.
@@ -3230,17 +3246,14 @@ object PythonGen {
             ReservedPackage.Array.value("set_or_self_Array"),
             (
               { input =>
-                Env.onLastsM(input) {
+                arrayUpdateArgs(input, indexed = true) {
                   case ary :: idx :: value :: Nil =>
-                    for {
-                      idx1 <- unboxInt64(idx)
-                      updated <- updatedArrayCopy(ary, size => size) { copied =>
-                        selectItem(copied, idx1) := value
-                      }
-                    } yield {
+                    updatedArrayCopy(ary, size => size) { copied =>
+                      selectItem(copied, idx) := value
+                    }.map { updated =>
                       val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(idx1 :< arrayLen(ary))
+                        (!(idx :< Code.Const.Zero))
+                          .evalAnd(idx :< arrayLen(ary))
                       Code.IfElse(NonEmptyList.one((valid, updated)), ary)
                     }
                   case other =>
@@ -3258,18 +3271,15 @@ object PythonGen {
             ReservedPackage.Array.value("insert_or_self_Array"),
             (
               { input =>
-                Env.onLastsM(input) {
+                arrayUpdateArgs(input, indexed = true) {
                   case ary :: idx :: value :: Nil =>
-                    for {
-                      idx1 <- unboxInt64(idx)
-                      updated <- updatedArrayCopy(ary, _ + 1) { copied =>
-                        listMethod(copied, "insert", idx1, value)
-                      }
-                    } yield {
+                    updatedArrayCopy(ary, _ + 1) { copied =>
+                      listMethod(copied, "insert", idx, value)
+                    }.map { updated =>
                       // The length is a valid index here: it appends.
                       val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(!(idx1 :> arrayLen(ary)))
+                        (!(idx :< Code.Const.Zero))
+                          .evalAnd(!(idx :> arrayLen(ary)))
                       Code.IfElse(NonEmptyList.one((valid, updated)), ary)
                     }
                   case other =>
@@ -3287,18 +3297,14 @@ object PythonGen {
             ReservedPackage.Array.value("remove_or_self_Array"),
             (
               { input =>
-                Env.onLastsM(input) {
+                arrayUpdateArgs(input, indexed = true) {
                   case ary :: idx :: Nil =>
-                    for {
-                      idx1 <- unboxInt64(idx)
-                      updated <- updatedArrayCopy(
-                        ary,
-                        _.evalMinus(Code.Const.One)
-                      )(copied => listMethod(copied, "pop", idx1))
-                    } yield {
+                    updatedArrayCopy(ary, _.evalMinus(Code.Const.One)) { copied =>
+                      listMethod(copied, "pop", idx)
+                    }.map { updated =>
                       val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(idx1 :< arrayLen(ary))
+                        (!(idx :< Code.Const.Zero))
+                          .evalAnd(idx :< arrayLen(ary))
                       Code.IfElse(NonEmptyList.one((valid, updated)), ary)
                     }
                   case other =>
@@ -3316,7 +3322,7 @@ object PythonGen {
             ReservedPackage.Array.value("append_Array"),
             (
               { input =>
-                Env.onLastsM(input) {
+                arrayUpdateArgs(input, indexed = false) {
                   case ary :: value :: Nil =>
                     updatedArrayCopy(ary, _ + 1) { copied =>
                       listMethod(copied, "append", value)

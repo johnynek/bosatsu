@@ -1953,6 +1953,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 Doc.hardLine,
                 includes.iterator.map(Code.toDoc(_)).toList
               ) +
+                Doc.hardLine + Doc.hardLine + ClangGen.runtimeCheck +
                 Doc.hardLine + Doc.hardLine +
                 Doc.intercalate(
                   Doc.hardLine + Doc.hardLine,
@@ -2356,7 +2357,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           ): T[Unit] =
             /*
             int main(int argc, char** argv) {
-              bsts_gc_init();
+              BSTS_GC_INIT();
               init_statics();
               atexit(free_statics);
               BValue main_value = <global value>;
@@ -2381,7 +2382,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None
               )
               val mainBody = Code.Statements(
-                RuntimeIdent("bsts_gc_init")().stmt,
+                ClangGen.gcInit().stmt,
                 RuntimeIdent("init_statics")().stmt,
                 Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                 Code.DeclareVar(
@@ -2445,7 +2446,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               .flatMap { packVals =>
                 /*
               int main(int argc, char** argv) {
-                bsts_gc_init();
+                BSTS_GC_INIT();
                 init_statics();
                 atexit(free_statics);
 
@@ -2467,7 +2468,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     results.bracket(Code.IntLiteral(idx)) := runFn(n, tv, quiet)
                 }
                 val header = Code.Statements(
-                  RuntimeIdent("bsts_gc_init")().stmt,
+                  ClangGen.gcInit().stmt,
                   RuntimeIdent("init_statics")().stmt,
                   Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                   Code.DeclareVar(
@@ -2525,6 +2526,15 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 }
 
 object ClangGen {
+  // Bump together with BSTS_RUNTIME_ABI in bosatsu_runtime.h on any
+  // incompatible change. Bake the requirement into C so recompiling with
+  // a different header cannot silently change the ABI of generated code.
+  private[bosatsu] val runtimeAbi = 1
+  private val gcInit = RuntimeIdent("BSTS_GC_INIT")
+  private val runtimeCheck = Doc.text(
+    s"""_Static_assert(BSTS_RUNTIME_ABI == $runtimeAbi, "Incompatible Bosatsu C runtime ABI");"""
+  )
+
   private val integerFromInt: Code.Ident =
     RuntimeIdent("bsts_integer_from_int")
 

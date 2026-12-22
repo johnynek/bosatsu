@@ -10,6 +10,7 @@ import dev.bosatsu.ReservedPackage.{
   IoRandom as IoRandomPackage,
   Lazy as LazyPackage,
   Prog as ProgPackage,
+  ProtoWire as ProtoWirePackage,
   ProgConcurrent as ProgConcurrentPackage
 }
 import java.io.{
@@ -294,6 +295,14 @@ object Predef {
       .add(
         ArrayPackage.external("empty_Array"),
         FfiCall.Const(PredefImpl.emptyArray)
+      )
+      .add(
+        ArrayPackage.external("oversized_range"),
+        FfiCall.Fn1(PredefImpl.oversized_range(_))
+      )
+      .add(
+        ProtoWirePackage.external("oversized_payload"),
+        FfiCall.Fn2(PredefImpl.oversized_payload(_, _))
       )
       .add(
         ArrayPackage.external("tabulate_Array"),
@@ -4323,7 +4332,7 @@ object PredefImpl {
     }
 
   // Eight bytes can be any Int64, so a miss is not a number: it is the
-  // result of default(()), and a hit is fn of the number.
+  // result of default(index), and a hit is fn of the number.
   private def getFixed64MapBytes(
       bytesValue: Value,
       index: Value,
@@ -4333,7 +4342,7 @@ object PredefImpl {
   ): Value =
     readFixedBytes(bytesValue, index, 8, bigEndian) match {
       case Some(bits) => fn.asFn(NonEmptyList(vi64(bits), Nil))
-      case None       => default.asFn(NonEmptyList(UnitValue, Nil))
+      case None       => default.asFn(NonEmptyList(index, Nil))
     }
 
   def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
@@ -4544,6 +4553,18 @@ object PredefImpl {
         VOption.none
     }
   }
+
+  // These private failure paths are reached before narrowing a length or
+  // allocating storage. Never silently drop a range or a protobuf field.
+  def oversized_range(size: Value): Value =
+    throw new OutOfMemoryError(
+      s"range_Array: length ${i(size)} exceeds supported max ($MaxArrayLength)"
+    )
+
+  def oversized_payload(size: Value, limit: Value): Value =
+    throw new IllegalArgumentException(
+      s"field_length_delimited: length ${asInt64(size)} exceeds supported max (${asInt64(limit)})"
+    )
 
   def tabulate_Array(size: Value, fn: Value): Value = {
     val size64 = asInt64(size)

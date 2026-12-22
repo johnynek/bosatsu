@@ -43,10 +43,11 @@ weak evidence for a rename.
 
 ## Choosing Int or Int64
 
-`Int` is exact at any size. `Int64` wraps at 64 bits. In exchange, every
-`Int64` is one machine word and every operation on it compiles to fixed
-machine code, with no allocation and no size check. Two integer types cost
-each reader a choice, so make it the same way every time.
+`Int` is exact at any size. `Int64` wraps at 64 bits. On the C backend,
+`Int64` occupies one machine word. Arithmetic and bitwise operations on
+those words require no allocation. Checked conversions can allocate a
+`Some`, conversions to `Int` can allocate a large integer, and Python
+boxes `Int64` values. Use the same rule when choosing between them.
 
 1. **Use `Int` unless the next rule applies.** Literals, patterns and
    recursion work on `Int`. List and String lengths, counts passed to IO
@@ -67,9 +68,9 @@ each reader a choice, so make it the same way every time.
    conversion rule above. Convert once at the edge of the loop, not inside
    it.
 
-Writing an `Int64` constant costs nothing at run time. The compiler
-replaces `int_low_bits_to_Int64` and `int_to_Int64` applied to an `Int`
-literal with the constant, so `i64(1)` is as cheap as a literal would be.
+The compiler folds `int_low_bits_to_Int64` and `int_to_Int64` applied to
+an `Int` literal. The C backend emits the raw word for `i64(1)`. Building
+an `Option` or boxing the result can still cost an allocation.
 
 Recursion is checked on `Int`, so rule 3 does not ban `Int` from a loop. A
 loop that walks indexes recurs on an `Int` count of the steps left and

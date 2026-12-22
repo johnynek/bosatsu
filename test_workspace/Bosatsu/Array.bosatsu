@@ -33,6 +33,7 @@ export (
   list_to_Array,
   array_to_List,
   length_Array,
+  eq_Array,
   get_Array,
   get_or_Array,
   foldl_Array,
@@ -64,6 +65,8 @@ export (
   index_in_range_Array,
   get_map_Array,
   set_Array,
+  insert_Array,
+  remove_Array,
   range_Array,
   range_from_Array,
   reverse_Array,
@@ -138,15 +141,36 @@ def set_Array[a](ary: Array[a], idx: Int64, value: a) -> Option[Array[a]]:
   else:
     None
 
+# Insert before idx. An index equal to the length appends.
+def insert_Array[a](ary: Array[a], idx: Int64, item: a) -> Option[Array[a]]:
+  if cmp_Int64(idx, i64(0)) matches LT: None
+  elif cmp_Int64(idx, length_Array(ary)) matches GT: None
+  else: Some(insert_or_self_Array(ary, idx, item))
+
+def remove_Array[a](ary: Array[a], idx: Int64) -> Option[Array[a]]:
+  if index_in_range_Array(ary, idx):
+    Some(remove_or_self_Array(ary, idx))
+  else:
+    None
+
+# A nonpositive count always gives an empty range. A positive count that
+# cannot fit in Int64 fails like an oversized tabulate_Array, before any
+# narrowing or allocation.
+def range_count(n: Int) -> Option[Int64]:
+  if cmp_Int(n, 0) matches GT: int_to_Int64(n)
+  else: Some(i64(0))
+
+external def oversized_range(n: Int) -> Array[Int]
+
 def range_Array(n: Int) -> Array[Int]:
-  match int_to_Int64(n):
+  match range_count(n):
     case Some(n64): tabulate_Array(n64, int64_to_Int)
-    case None: empty_Array
+    case None: oversized_range(n)
 
 def range_from_Array(start: Int, n: Int) -> Array[Int]:
-  match int_to_Int64(n):
+  match range_count(n):
     case Some(n64): tabulate_Array(n64, i -> add(start, int64_to_Int(i)))
-    case None: empty_Array
+    case None: oversized_range(n)
 
 def reverse_Array[a](ary: Array[a]) -> Array[a]:
   rev_list = foldl_Array(ary, [], (acc, x) -> [x, *acc])
@@ -154,10 +178,6 @@ def reverse_Array[a](ary: Array[a]) -> Array[a]:
 
 def flatten_Array[a](arrays: Array[Array[a]]) -> Array[a]:
   flat_map_Array(arrays, arr -> arr)
-
-########
-## test code below
-########
 
 def eq_Array(eq_a: (a, a) -> Bool)(left: Array[a], right: Array[a]) -> Bool:
   if cmp_Int64(length_Array(left), length_Array(right)) matches EQ:
@@ -173,6 +193,10 @@ def eq_Array(eq_a: (a, a) -> Bool)(left: Array[a], right: Array[a]) -> Bool:
     )
   else:
     False
+
+########
+## test code below
+########
 
 def int_range_list(start: Int, len: Int) -> List[Int]:
   [add(start, offset) for offset in range(len)]
@@ -356,6 +380,11 @@ tests = TestSuite("Array tests", [
   Assertion(eq_Int64(length_Array(a0), i64(0)), "empty size"),
   Assertion(array_to_List(a0) matches [], "empty to list"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "range 5"),
+  Assertion(range_count(9223372036854775808) matches None, "a positive overflow is not an empty range"),
+  Assertion(eq_Option(eq_Int64)(range_count(9223372036854775807), Some(i64(9223372036854775807))), "last signed count"),
+  Assertion(eq_ai(range_Array(-9223372036854775809), a0), "a negative overflow gives an empty range"),
+  Assertion(eq_ai(range_from_Array(1, -9223372036854775809), a0), "a negative overflow gives an empty range from a start"),
+  Assertion(eq_ai(range_Array(0), a0), "zero gives an empty range"),
   Assertion(array_to_List(a_from) matches [10, 11, 12, 13], "range_from 10,4"),
   Assertion(eq_ai(a0, a0_copy), "eq_Array empty"),
   Assertion(eq_ai(a1, a1_copy), "eq_Array singleton equal"),
@@ -423,6 +452,16 @@ tests = TestSuite("Array tests", [
   Assertion(array_to_List(append_Array(a0, 9)) matches [9], "append to empty"),
   Assertion(array_to_List(append_Array(a5_tail, 9)) matches [2, 3, 4, 9], "append to a slice"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "updates leave the input unchanged"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a0, i64(0), 7), Some(a1)), "insert into empty"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5_tail, i64(1), 9), Some(list_to_Array([2, 9, 3, 4]))), "insert into slice"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5, i64(5), 9), Some(append_Array(a5, 9))), "insert at length"),
+  Assertion(insert_Array(a5, i64(6), 9) matches None, "insert past length"),
+  Assertion(insert_Array(a5, i64(-1), 9) matches None, "insert below zero"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a5_tail, i64(1)), Some(list_to_Array([2, 4]))), "remove from slice"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a1, i64(0)), Some(a0)), "remove only item"),
+  Assertion(remove_Array(a0, i64(0)) matches None, "remove from empty"),
+  Assertion(remove_Array(a5, i64(5)) matches None, "remove at length"),
+  Assertion(remove_Array(a5, i64(-1)) matches None, "remove below zero"),
   Assertion(set_in_range_ok(), "set_Array in range"),
   Assertion(set_Array(a5, i64(10), 8) matches None, "set_Array out of range"),
   Assertion(array_to_List(concat_all_Array([a5, range_Array(3), empty_Array])) matches [0, 1, 2, 3, 4, 0, 1, 2], "concat_all"),

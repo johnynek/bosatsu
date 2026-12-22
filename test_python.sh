@@ -30,8 +30,29 @@ check_create_mode_output() {
 
 python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
 
+# Keep the producers as calls at the intrinsic site. Passing local
+# variables here would hide repeated evaluation by the code generator.
+cat > "$tmp_dir/ArrayUpdates.bosatsu" <<'BOSATSU'
+package ArrayUpdates
+from Bosatsu/Array import Array, append_Array, insert_or_self_Array, remove_or_self_Array, set_or_self_Array
+from Bosatsu/Num/Int64 import Int64
+
+export (push, insert, remove, replace)
+exposes Bosatsu/Array, Bosatsu/Num/Int64
+
+def push(f: Int -> Array[Int], v: Int -> Int):
+  append_Array(f(0), v(0))
+def insert(f: Int -> Array[Int], i: Int -> Int64, v: Int -> Int):
+  insert_or_self_Array(f(0), i(0), v(0))
+def remove(f: Int -> Array[Int], i: Int -> Int64):
+  remove_or_self_Array(f(0), i(0))
+def replace(f: Int -> Array[Int], i: Int -> Int64, v: Int -> Int):
+  set_or_self_Array(f(0), i(0), v(0))
+BOSATSU
+
 ./bosatsuj tool transpile \
   --input_dir test_workspace \
+  --input "$tmp_dir/ArrayUpdates.bosatsu" \
   --input test_workspace/Bosatsu/IO/Error.bosatsu \
   --input test_workspace/Bosatsu/Array.bosatsu \
   --input test_workspace/Bosatsu/Eval.bosatsu \
@@ -45,6 +66,7 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   --input test_workspace/Bosatsu/IO/Terminal.bosatsu \
   --input test_workspace/Bosatsu/IO/File.bosatsu \
   --input test_workspace/Bosatsu/Bytes.bosatsu \
+  --input test_workspace/Bosatsu/Proto/Wire.bosatsu \
   --input test_workspace/Bosatsu/IO/Std.bosatsu \
   --input test_workspace/Bosatsu/IO/CreateModeMain.bosatsu \
   --input test_workspace/Bosatsu/IO/ProcessWaitMain.bosatsu \
@@ -53,6 +75,9 @@ python3 -m unittest discover "$tmp_dir" -v --pattern "*.py"
   python --outdir "$tmp_dir" \
   --externals test_workspace/Prog.bosatsu_externals \
   --evaluators test_workspace/Prog.bosatsu_eval
+
+PYTHONPATH="$tmp_dir:$PWD/test_workspace" \
+  python3 -B -m unittest discover -s scripts -p 'test_array_updates.py' -v
 
 PYTHONPATH="$tmp_dir:$PWD/test_workspace" \
   python3 -B -m unittest discover -s scripts -p 'test_absolute_path.py' -v

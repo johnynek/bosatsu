@@ -196,6 +196,8 @@ x = 1
 #include <stdlib.h>
 #include "gc.h"
 
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
+
 static BValue __bsts_t_lambda0(BValue __bsts_b_a0, BValue __bsts_b_b0) {
     return alloc_tagless2(__bsts_b_a0, __bsts_b_b0);
 }
@@ -209,7 +211,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_build__List(BValue __bsts_b_fn0) {
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn1(___bsts_g_Bosatsu_l_Predef_l_build__List);
@@ -221,6 +223,8 @@ int main(int argc, char** argv) {
     assertPredefFns("foldr_List")("""#include "bosatsu_runtime.h"
 #include <stdlib.h>
 #include "gc.h"
+
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
 
 static BValue __bsts_t_lambda__loop0(BValue __bsts_b___a0,
     BValue __bsts_b___b0,
@@ -248,7 +252,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_foldr__List(BValue __bsts_b_list0,
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn3(___bsts_g_Bosatsu_l_Predef_l_foldr__List);
@@ -1906,6 +1910,8 @@ main = (arith, 0)
 #include <stdlib.h>
 #include "gc.h"
 
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
+
 static BValue ___bsts_g_Bosatsu_l_Predef_l_foldl__List(BValue __bsts_b_lst0,
     BValue __bsts_b_item0,
     BValue __bsts_b_fn0) {
@@ -1974,7 +1980,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_reverse__concat(BValue __bsts_b_front
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn2(___bsts_g_Bosatsu_l_Predef_l_reverse__concat);

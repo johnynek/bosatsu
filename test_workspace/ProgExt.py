@@ -854,6 +854,14 @@ def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
         return 2
     return 1
 
+def oversized_range(size):
+    raise MemoryError(f"range_Array: length {size} exceeds supported max ({sys.maxsize})")
+
+def oversized_payload(size, limit):
+    raise ValueError(
+        f"field_length_delimited: length {_expect_int64(size)} exceeds supported max ({_expect_int64(limit)})"
+    )
+
 def tabulate_Bytes(size, fn):
     count = _expect_int64(size)
     if count <= 0:
@@ -913,15 +921,15 @@ def get_be32_or_Bytes(bytes_value, idx, default):
     number = _read_fixed_Bytes(bytes_value, idx, 4, "big")
     return default if number is None else number
 
-# A 64-bit read can be any Int64, so a miss is default(()) and a hit is
+# A 64-bit read can be any Int64, so a miss is default(idx) and a hit is
 # fn of the number.
 def get_le64_map_Bytes(bytes_value, idx, default, fn):
     bits = _read_fixed_Bytes(bytes_value, idx, 8, "little")
-    return default(()) if bits is None else fn(bits)
+    return default(idx) if bits is None else fn(bits)
 
 def get_be64_map_Bytes(bytes_value, idx, default, fn):
     bits = _read_fixed_Bytes(bytes_value, idx, 8, "big")
-    return default(()) if bits is None else fn(bits)
+    return default(idx) if bits is None else fn(bits)
 
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)

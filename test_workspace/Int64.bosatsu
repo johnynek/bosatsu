@@ -39,10 +39,12 @@ export (
   operator >>,
 )
 
-# A signed 64-bit integer that wraps on overflow. Every Int64 is one
-# machine word and every operation here compiles to fixed machine code.
+# A signed 64-bit integer that wraps on overflow. The C backend stores an
+# Int64 in one word and does arithmetic and bitwise operations on those
+# words without allocating. Checked conversions can allocate a Some or a
+# large Int, and Python boxes Int64 values.
 #
-# Use Int unless that guarantee is the point: for hashes, bit masks, float
+# Use Int unless you need 64-bit words, as for hashes, bit masks, float
 # bits and wire words, and for Array and Bytes indexes, lengths and bytes.
 # A loop should not convert between Int and Int64 in its body. See "Choosing
 # Int or Int64" in the naming guide.

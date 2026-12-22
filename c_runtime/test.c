@@ -12,6 +12,7 @@
 #include "bosatsu_ext_Bosatsu_l_Num_l_Int64.h"
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
 #include "bosatsu_ext_Bosatsu_l_Bytes.h"
+#include "bosatsu_ext_Bosatsu_l_Proto_l_Wire.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
@@ -2516,8 +2517,9 @@ static void call_string_static_too_large() {
   (void)bsts_string_from_utf8_bytes_static(BSTS_STRING_MAX_LEN + 1, "x");
 }
 
-static void call_string_mut_too_large() {
-  (void)bsts_string_mut(BSTS_STRING_MAX_LEN + 1);
+static void call_string_alloc_too_large() {
+  char* out;
+  (void)bsts_string_alloc(BSTS_STRING_MAX_LEN + 1, &out);
 }
 
 #if defined(BSTS_RUNTIME_DEBUG_CHECKS)
@@ -3581,7 +3583,7 @@ void test_runtime_strings() {
 #if !defined(_WIN32)
   assert_child_aborts(call_string_copy_too_large, "oversized copy string should abort");
   assert_child_aborts(call_string_static_too_large, "oversized static string should abort");
-  assert_child_aborts(call_string_mut_too_large, "oversized mutable string should abort");
+  assert_child_aborts(call_string_alloc_too_large, "oversized mutable string should abort");
 #endif
 
   {
@@ -4436,12 +4438,31 @@ void test_int64() {
 // Only the length is read before these calls abort, so the huge values need
 // no storage.
 static BValue test_huge_array(void) {
-  return bsts_array_wrap(NULL, BSTS_ARRAY_MAX_LEN);
+  static const BSTS_Array huge = { NULL, BSTS_ARRAY_MAX_LEN };
+  return BSTS_VALUE_FROM_PTR(&huge);
 }
 
 static BValue array_huge_fn(BValue arg) {
   (void)arg;
   return test_huge_array();
+}
+
+static void call_wrap_array_too_large(void) {
+  (void)bsts_array_wrap(NULL, BSTS_ARRAY_MAX_LEN + 1);
+}
+
+static void call_wrap_array_missing_data(void) {
+  (void)bsts_array_wrap(NULL, 1);
+}
+
+static void call_range_too_large(void) {
+  (void)___bsts_g_Bosatsu_l_Array_l_oversized__range(
+      bsts_integer_from_uint64(UINT64_C(1) << 63));
+}
+
+static void call_payload_too_large(void) {
+  (void)___bsts_g_Bosatsu_l_Proto_l_Wire_l_oversized__payload(
+      bsts_int64_from_int64(INT64_C(1) << 31), bsts_int64_from_int64(INT32_MAX));
 }
 
 static void call_tabulate_array_too_large(void) {
@@ -4486,6 +4507,10 @@ static void call_concat_all_bytes_too_large(void) {
 // A result too long to allocate stops the program instead of coming back
 // empty.
 static void test_oversized_results_abort(void) {
+  assert_child_aborts(call_wrap_array_too_large, "oversized array header should abort");
+  assert_child_aborts(call_wrap_array_missing_data, "missing array data should abort");
+  assert_child_aborts(call_range_too_large, "oversized range_Array should abort");
+  assert_child_aborts(call_payload_too_large, "oversized field_length_delimited should abort");
   assert_child_aborts(call_tabulate_array_too_large, "oversized tabulate_Array should abort");
   assert_child_aborts(call_concat_all_array_too_large, "oversized concat_all_Array should abort");
   assert_child_aborts(call_flat_map_array_too_large, "oversized flat_map_Array should abort");
@@ -4809,13 +4834,13 @@ static void test_bytes_immediate(void) {
 }
 
 // The two functions a 64-bit read is given: a hit becomes a Some of the
-// number, and a miss, which is passed the unit value, becomes None.
+// number, and a miss, which receives the requested index, becomes None.
 static BValue bytes_some_fn(BValue bits) {
   return bsts_option_some(bits);
 }
 
-static BValue bytes_none_fn(BValue unit) {
-  assert(unit == bsts_unit_value(), "a missed 64-bit read calls its default with unit");
+static BValue bytes_none_fn(BValue index) {
+  (void)index;
   return bsts_option_none();
 }
 
@@ -4835,6 +4860,7 @@ static void test_bytes_fixed_width(void) {
   };
   BValue some_fn = alloc_boxed_pure_fn1(bytes_some_fn);
   BValue none_fn = alloc_boxed_pure_fn1(bytes_none_fn);
+  BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
   // Not a 32-bit read, and not an index the test asks for.
   const uint64_t miss32 = UINT64_C(0xFFFFFFFFFFFFFFFF);
   static const int64_t far[] = { INT64_MIN, INT64_MIN + 1, INT64_MAX, INT64_MAX - 3, INT64_MAX - 7, (INT64_C(1) << 32), (INT64_C(1) << 32) + 1 };
@@ -4875,6 +4901,8 @@ static void test_bytes_fixed_width(void) {
             assert(bsts_option_is_some(read) == hit, readers[r].name);
             if (hit) {
               assert_int64_bits(bsts_option_get(read), expected, readers[r].name);
+            } else {
+              assert(readers[r].read64(bytes, index, echo_fn, some_fn) == index, readers[r].name);
             }
           }
         }
@@ -9050,7 +9078,7 @@ static void test_io_terminal(void) {
 
 int main(int argc, char** argv) {
 
-  bsts_gc_init();
+  BSTS_GC_INIT();
   // before anything else allocates a cell: see the test
   test_finalizer_allocates_cells();
   test_runtime_enum_struct();

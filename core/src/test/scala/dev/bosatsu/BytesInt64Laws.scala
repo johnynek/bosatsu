@@ -172,7 +172,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
           sliced,
           int64(idx),
           FnValue { args =>
-            assertEquals(args.head, Value.UnitValue)
+            assertEquals(int64Value(args.head), idx)
             calls = None :: calls
             missed
           },
@@ -303,6 +303,16 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val got = PredefImpl.concat_all_Bytes(VList(chunks.map(bytesValue)))
       assertEquals(readBytes(got), chunks.toVector.flatten)
     }
+  }
+
+  test("an oversized wire payload reports the length and protocol limit") {
+    val err = intercept[IllegalArgumentException] {
+      PredefImpl.oversized_payload(int64(1L << 31), int64(Int.MaxValue.toLong))
+    }
+    assertEquals(
+      err.getMessage,
+      "field_length_delimited: length 2147483648 exceeds supported max (2147483647)"
+    )
   }
 
   test("a Bytes result too long to represent fails instead of coming back empty") {

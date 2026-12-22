@@ -316,7 +316,7 @@ static void bench_utf8_is_valid(const char* name, size_t iters, const char* samp
 }
 
 int main(int argc, char** argv) {
-  bsts_gc_init();
+  BSTS_GC_INIT();
 
   size_t iters = 200000;
   if (argc > 1) {

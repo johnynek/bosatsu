@@ -20,8 +20,8 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_char__List__to__String(BValue a) {
     v = get_variant_tagless(amut, 1);
   }
 
-  BValue res = bsts_string_mut(total_len);
-  char* out = bsts_string_utf8_bytes_mut(res);
+  char* out;
+  BValue res = bsts_string_alloc(total_len, &out);
   amut = a;
   v = get_variant_tagless(amut, 1);
 
@@ -63,8 +63,8 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_concat__String(BValue a) {
   }
   else {
     // we allocate some bytes and copy
-    res = bsts_string_mut(total_len);
-    char* bytes = bsts_string_utf8_bytes_mut(res);
+    char* bytes;
+    res = bsts_string_alloc(total_len, &bytes);
     char* current_pos = bytes;
     // reset to go through the list
     amut = a;

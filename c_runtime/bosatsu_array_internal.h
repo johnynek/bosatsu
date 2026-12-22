@@ -3,7 +3,6 @@
 
 #include "bosatsu_ext_Bosatsu_l_Array.h"
 
-#include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,10 +17,6 @@
 // (bosatsu_runtime.c asserts it), so a positive int64_t converts to it
 // without loss.
 
-// The longest array whose storage, with the collector's padding, has a size
-// that fits in ptrdiff_t.
-#define BSTS_ARRAY_MAX_LEN ((size_t)(PTRDIFF_MAX / sizeof(BValue)) - 1)
-
 // A result too long to allocate stops the program, as running out of memory
 // does. The message has the shape of the String length report in
 // bosatsu_runtime.c. Returning an empty value instead would silently drop
@@ -34,41 +29,6 @@ static inline void bsts_abort_length_too_large(const char* operation, size_t len
 static inline void bsts_abort_out_of_memory(const char* operation, size_t len) {
   fprintf(stderr, "%s: out of memory allocating length %zu\n", operation, len);
   abort();
-}
-
-// Storage for `len` values, or NULL when `len` is zero.
-static inline BValue* bsts_array_alloc_data(const char* operation, size_t len) {
-  if (len == 0) {
-    return NULL;
-  }
-  if (len > BSTS_ARRAY_MAX_LEN) {
-    bsts_abort_length_too_large(operation, len, BSTS_ARRAY_MAX_LEN);
-  }
-
-  BValue* data = (BValue*)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * len));
-  if (data == NULL) {
-    bsts_abort_out_of_memory(operation, len);
-  }
-  return data;
-}
-
-// An Array of the `len` items at `data`, which must not be written again.
-static inline BValue bsts_array_wrap(const BValue* data, size_t len) {
-  BSTS_Array* arr = (BSTS_Array*)GC_malloc(sizeof(BSTS_Array));
-  if (arr == NULL) {
-    perror("GC_malloc failure in bsts_array_wrap");
-    abort();
-  }
-
-  arr->data = data;
-  arr->len = len;
-  return BSTS_VALUE_FROM_PTR(arr);
-}
-
-// True when 0 <= idx < len. One unsigned compare covers both bounds because
-// a negative idx becomes a value above any valid length.
-static inline _Bool bsts_index_in_range(int64_t idx, size_t len) {
-  return (uint64_t)idx < (uint64_t)len;
 }
 
 // The part of [start, end) inside a value of `len` items, for Array and

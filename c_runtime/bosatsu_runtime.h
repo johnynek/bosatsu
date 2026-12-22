@@ -5,6 +5,21 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Bump this number AND ClangGen.runtimeAbi whenever older generated C or
+// compiled externals could misinterpret a value or call the wrong interface.
+// This includes changes to tags, layouts, calling conventions and the meaning
+// of a BValue argument or result, even when the C prototype stays the same.
+// Review the layout checks in test_external.c when bumping the ABI.
+// Compatible additions need no bump. This version is independent of releases.
+//
+// Generated C checks the header and calls the matching versioned symbol.
+// Derive the definition from this number so a mismatched archive fails to
+// link too. Never alias an older entry point to an incompatible version.
+#define BSTS_RUNTIME_ABI 1
+#define BSTS_GC_INIT_NAME_(abi) bsts_gc_init_abi_##abi
+#define BSTS_GC_INIT_NAME(abi) BSTS_GC_INIT_NAME_(abi)
+#define BSTS_GC_INIT BSTS_GC_INIT_NAME(BSTS_RUNTIME_ABI)
+
 /*
  * How Bosatsu values are represented.
  *
@@ -98,7 +113,7 @@ typedef struct BSTS_String_View {
 //   - bytes[0] through bytes[len - 1] are well-formed UTF-8. They are not
 //     written once Bosatsu code can see the String, and nothing promises a
 //     NUL after them.
-//   - bytes may point into the String's own allocation (bsts_string_mut puts
+//   - bytes may point into the String's own allocation (bsts_string_alloc puts
 //     the bytes straight after the header), into the storage of another
 //     String or of a Bytes, or at static data. See "Pointers into the middle
 //     of an allocation" below.
@@ -205,9 +220,13 @@ static inline BValue get_tagless_index(BValue v, int idx) {
   return BSTS_CONST_PTR(BValue, v)[idx];
 }
 
+// Both the copy and static constructors require well-formed UTF-8.
 BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes);
-// This is dangerous, it should not be mutated after returned 
-BValue bsts_string_mut(size_t len);
+// Allocate a fresh String and give the caller exclusive access to its
+// buffer in *out. Fill all len bytes with valid UTF-8 before reading or
+// sharing the String. Never write through *out after publishing the value.
+// Even a short String built this way has a heap header.
+BValue bsts_string_alloc(size_t len, char** out);
 // A String of bytes[0..len) that does not copy them, unless it is short
 // enough to hold them itself. The bytes must not change, and must last as
 // long as the String: static storage does, and so does memory the collector
@@ -239,9 +258,6 @@ size_t bsts_string_utf8_len_ref(const BValue* str);
 // into the provided BValue storage and is valid while that storage is alive.
 BSTS_String_View bsts_string_view_ref(const BValue* str);
 const char* bsts_string_utf8_bytes_ref(const BValue* str);
-// The bytes of a String that bsts_string_mut just made, to fill in before
-// anything else sees it. Aborts for any other String.
-char* bsts_string_utf8_bytes_mut(BValue str);
 // Whether bytes[0..len) is well-formed UTF-8 (Unicode Table 3-7): no overlong
 // forms, surrogates, code points above U+10FFFF, or cut-off code points.
 _Bool bsts_utf8_is_valid(const char* bytes, size_t len);
@@ -262,8 +278,9 @@ int bsts_string_code_point_bytes(BValue, size_t offset);
 // (&String, size_t) -> char
 BValue bsts_string_char_at(BValue, size_t offset);
 
-// The bytes [start, end), or 0, which is not a String, if end < start or end
-// is past the end of the string.
+// The bytes [start, end). Both substring functions return 0 (not a
+// String) for reversed or out-of-bounds ranges or an endpoint inside a
+// UTF-8 code point, even when the requested range is empty.
 // (&string, size_t, size_t) -> string
 BValue bsts_string_substring(BValue, size_t start, size_t end);
 
@@ -426,6 +443,8 @@ static inline BValue bsts_integer_from_int64(int64_t value) {
 }
 BValue bsts_integer_from_uint64(uint64_t value);
 int32_t bsts_integer_to_int32(BValue bint);
+// Copy the magnitude in least-significant-word-first order. is_pos is
+// true for positive values. Zero is canonical regardless of the sign.
 BValue bsts_integer_from_words_copy(_Bool is_pos, size_t size, const uint32_t* words);
 // Integer-specific helper: callers must already know the value is an Integer.
 static inline _Bool bsts_integer_is_small(BValue value) {
@@ -434,6 +453,40 @@ static inline _Bool bsts_integer_is_small(BValue value) {
 // Integer-specific helper: callers must already know the value is a small Integer.
 static inline int64_t bsts_integer_small_value(BValue value) {
   return ((int64_t)value) >> 1;
+}
+
+// A non-small Int points to this layout. Published values are immutable.
+// sign is true for a negative number. words[0] holds the low 32 bits of
+// the absolute value and words[len - 1] is nonzero.
+typedef struct BSTS_Integer {
+  size_t len;
+  _Bool sign;
+  uint32_t words[];
+} BSTS_Integer;
+
+// A read-only sign and magnitude for either encoding. The magnitude is in
+// base 2^32, least significant word first, without leading zero words.
+// Zero has one zero word and negative is false. For a small Int, words
+// borrows the caller's two-word scratch buffer until it is reused. For a
+// large Int, words borrows the Int's storage. Keep the source alive while
+// using the view. Neither case allocates.
+typedef struct {
+  size_t len;
+  _Bool negative;
+  const uint32_t* words;
+} BSTS_Integer_View;
+
+static inline BSTS_Integer_View bsts_integer_view(BValue value, uint32_t scratch[2]) {
+  if (bsts_integer_is_small(value)) {
+    int64_t n = bsts_integer_small_value(value);
+    // The small range excludes INT64_MIN.
+    uint64_t magnitude = (uint64_t)(n < 0 ? -n : n);
+    scratch[0] = (uint32_t)magnitude;
+    scratch[1] = (uint32_t)(magnitude >> 32);
+    return (BSTS_Integer_View){ scratch[1] == 0 ? 1u : 2u, n < 0, scratch };
+  }
+  const BSTS_Integer* big = BSTS_CONST_PTR(BSTS_Integer, value);
+  return (BSTS_Integer_View){ big->len, big->sign, big->words };
 }
 
 // Arithmetic and comparison on Ints. Almost every Int is small, so the small
@@ -598,6 +651,14 @@ double bsts_integer_to_double(BValue bint);
 BValue bsts_integral_float64_to_integer(double d);
 // Round finite Float64 to the nearest integer with ties to even.
 double bsts_round_ties_even(double d);
+
+// Array and Bytes lengths fit in an Int64. Use this check before
+// indexing their visible data, including for a slice.
+// True when 0 <= idx < len. One unsigned compare covers both bounds because
+// a negative idx becomes a value above any valid length.
+static inline _Bool bsts_index_in_range(int64_t idx, size_t len) {
+  return (uint64_t)idx < (uint64_t)len;
+}
 
 // Int64 values are stored by packing signed two's-complement bits into the
 // BValue word.
@@ -821,7 +882,7 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // the slice's first item, and a Bytes made from a String points at the
 // String's bytes, so no header needs a second field for an offset. The
 // collector follows such a pointer only in its ALL_INTERIOR_POINTERS mode.
-// That is the default of its own builds, and bsts_gc_init turns it on for
+// That is the default of its own builds, and BSTS_GC_INIT turns it on for
 // any other build. The runtime does not work without it, so:
 //   - Nothing turns the mode off (GC_set_all_interior_pointers(0)).
 //   - Storage that another value may point into comes from GC_malloc or
@@ -834,7 +895,7 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 
 // Starts the collector, configured for Bosatsu programs. A main calls this
 // in place of GC_init, before anything allocates.
-void bsts_gc_init(void);
+void BSTS_GC_INIT(void);
 
 // should be called in main before accessing any BValue top level functions
 void init_statics(void);
@@ -864,13 +925,6 @@ BValue bsts_read_or_build_slow(_Atomic BValue* target, BConstruct cons);
 // Read the cached top level value, building it on first use. This may build
 // twice when threads race, which is safe: Bosatsu values are pure, so a
 // second build only makes garbage.
-//
-// The name is part of the contract with generated C. Generated C that
-// starts its statics at zero, as the compiler did before
-// BSTS_TOP_LEVEL_UNINIT, calls read_or_build: that name is gone so that
-// such C fails to build against this runtime instead of reading every top
-// level value as zero. Rename this again when a change to the layout of
-// values would let C from an older compiler build and then run wrong.
 static inline BValue bsts_read_or_build(_Atomic BValue* target, BConstruct cons) {
   BValue result = atomic_load_explicit(target, memory_order_acquire);
   if (BSTS_LIKELY(result != BSTS_TOP_LEVEL_UNINIT)) return result;

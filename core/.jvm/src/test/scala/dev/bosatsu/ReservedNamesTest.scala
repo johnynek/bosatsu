@@ -380,6 +380,15 @@ class ReservedNamesTest extends munit.FunSuite {
     })
   }
 
+  test("ClangGen requires the ABI provided by the C runtime") {
+    val define = raw"#define\s+BSTS_RUNTIME_ABI\s+(\d+)".r
+    val abi =
+      define
+        .findFirstMatchIn(read(Paths.get("c_runtime", "bosatsu_runtime.h")))
+        .map(_.group(1).nn.toInt)
+    assertEquals(abi, Some(codegen.clang.ClangGen.runtimeAbi))
+  }
+
   test("the C code generator and the C runtime agree on which Ints are immediate") {
     // The generator caches the literals the runtime would allocate. If the
     // two disagree the program is still right, but it builds a literal on
@@ -400,7 +409,7 @@ class ReservedNamesTest extends munit.FunSuite {
     // BSTS_BUFFER_BYTES, so a call that is not is a struct: allocate it
     // with GC_malloc, or if it can never hold a pointer, say so here.
     //
-    // One struct is allowed. bsts_string_mut puts the header of a String in
+    // One struct is allowed. bsts_string_alloc puts the header of a String in
     // front of that String's own bytes, in one allocation. The pointer in
     // that header points into the allocation it is in, so there is no other
     // target for it to keep alive. A String that shares bytes it does not
@@ -437,7 +446,7 @@ class ReservedNamesTest extends munit.FunSuite {
     assertEquals(
       strings.map(_._1.takeWhile(_ != ':')),
       List(Paths.get("c_runtime", "bosatsu_runtime.c").toString),
-      "only bsts_string_mut allocates a String header with its bytes"
+      "only bsts_string_alloc allocates a String header with its bytes"
     )
   }
 

@@ -174,6 +174,9 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
     )
     val blockList = VList(List.fill(side)(block))
 
+    assertOutOfMemory("range_Array") {
+      PredefImpl.oversized_range(VInt(BigInteger.ONE.shiftLeft(63)))
+    }
     assertOutOfMemory("tabulate_Array") {
       PredefImpl.tabulate_Array(int64Index(Long.MaxValue), FnValue(_.head))
     }

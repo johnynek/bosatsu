@@ -6,6 +6,42 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Storage for `len` values, or NULL when `len` is zero.
+BValue* bsts_array_alloc_data(const char* operation, size_t len) {
+  if (len == 0) {
+    return NULL;
+  }
+  if (len > BSTS_ARRAY_MAX_LEN) {
+    bsts_abort_length_too_large(operation, len, BSTS_ARRAY_MAX_LEN);
+  }
+
+  BValue* data = (BValue*)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * len));
+  if (data == NULL) {
+    bsts_abort_out_of_memory(operation, len);
+  }
+  return data;
+}
+
+// An Array of the `len` items at `data`, which must not be written again.
+BValue bsts_array_wrap(const BValue* data, size_t len) {
+  if (len > BSTS_ARRAY_MAX_LEN) {
+    bsts_abort_length_too_large("bsts_array_wrap", len, BSTS_ARRAY_MAX_LEN);
+  }
+  if (len > 0 && data == NULL) {
+    fprintf(stderr, "bsts_array_wrap: non-zero length with NULL data\n");
+    abort();
+  }
+  BSTS_Array* arr = (BSTS_Array*)GC_malloc(sizeof(BSTS_Array));
+  if (arr == NULL) {
+    perror("GC_malloc failure in bsts_array_wrap");
+    abort();
+  }
+
+  arr->data = len == 0 ? NULL : data;
+  arr->len = len;
+  return BSTS_VALUE_FROM_PTR(arr);
+}
+
 static BSTS_Array* bsts_array_unbox(BValue array) {
   return BSTS_PTR(BSTS_Array, array);
 }
@@ -116,6 +152,15 @@ static void bsts_array_stable_sort(BValue* data, size_t len, BValue cmp_fn) {
 
 BValue ___bsts_g_Bosatsu_l_Array_l_empty__Array(void) {
   return bsts_array_empty();
+}
+
+BValue ___bsts_g_Bosatsu_l_Array_l_oversized__range(BValue n) {
+  BValue length = bsts_integer_to_string(n);
+  BSTS_String_View view = bsts_string_view_ref(&length);
+  fputs("range_Array: length ", stderr);
+  fwrite(view.bytes, 1, view.len, stderr);
+  fprintf(stderr, " exceeds supported max (%zu)\n", BSTS_ARRAY_MAX_LEN);
+  abort();
 }
 
 BValue ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn) {
@@ -426,13 +471,10 @@ BValue ___bsts_g_Bosatsu_l_Array_l_sumf__Array(BValue array) {
     return bsts_boxf(0.0);
   }
 
-  // Arrays carrying Float64 data are laid out in pointer-sized slots as the
-  // raw IEEE-754 bit pattern; this avoids the per-element unboxing overhead in
-  // this hot reduction path.
-  const double* data = (const double*)(const void*)(arr->data);
-  double acc = data[0];
+  const BValue* data = arr->data;
+  double acc = bsts_float64_to_double(data[0]);
   for (size_t idx = 1; idx < arr->len; idx++) {
-    acc += data[idx];
+    acc += bsts_float64_to_double(data[idx]);
   }
 
   return bsts_boxf(acc);
@@ -444,10 +486,12 @@ BValue ___bsts_g_Bosatsu_l_Array_l_sumsqf__Array(BValue array) {
     return bsts_boxf(0.0);
   }
 
-  const double* data = (const double*)(const void*)(arr->data);
-  double acc = data[0] * data[0];
+  const BValue* data = arr->data;
+  double first = bsts_float64_to_double(data[0]);
+  double acc = first * first;
   for (size_t idx = 1; idx < arr->len; idx++) {
-    acc += data[idx] * data[idx];
+    double d = bsts_float64_to_double(data[idx]);
+    acc += d * d;
   }
 
   return bsts_boxf(acc);
@@ -461,11 +505,11 @@ BValue ___bsts_g_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
     return bsts_boxf(0.0);
   }
 
-  const double* left_data = (const double*)(const void*)(left_arr->data);
-  const double* right_data = (const double*)(const void*)(right_arr->data);
-  double acc = left_data[0] * right_data[0];
+  const BValue* left_data = left_arr->data;
+  const BValue* right_data = right_arr->data;
+  double acc = bsts_float64_to_double(left_data[0]) * bsts_float64_to_double(right_data[0]);
   for (size_t idx = 1; idx < pair_len; idx++) {
-    acc += left_data[idx] * right_data[idx];
+    acc += bsts_float64_to_double(left_data[idx]) * bsts_float64_to_double(right_data[idx]);
   }
 
   return bsts_boxf(acc);
@@ -628,8 +672,8 @@ BValue ___bsts_g_Bosatsu_l_Array_l_char__Array__to__String(BValue array) {
     total_len += view.len;
   }
 
-  BValue res = bsts_string_mut(total_len);
-  char* out = bsts_string_utf8_bytes_mut(res);
+  char* out;
+  BValue res = bsts_string_alloc(total_len, &out);
   for (size_t idx = 0; idx < arr->len; idx++) {
     BValue ch = arr->data[idx];
     BSTS_String_View view = bsts_string_view_ref(&ch);

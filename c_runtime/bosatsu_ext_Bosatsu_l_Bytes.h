@@ -53,6 +53,37 @@ static inline BSTS_Bytes bsts_bytes_view(const BValue *value_ref)
   return *BSTS_CONST_PTR(BSTS_Bytes, value);
 }
 
+// Whether the `width` bytes that start at `idx` are all among `len` bytes.
+// Written so that nothing overflows for any idx.
+static inline _Bool bsts_width_in_range(int64_t idx, size_t len, size_t width)
+{
+  return idx >= 0 && len >= width && (uint64_t)idx <= (uint64_t)(len - width);
+}
+
+// These loads require 4 or 8 readable bytes. Check the visible length
+// with bsts_width_in_range before forming the pointer into a Bytes view.
+// Shifting individual bytes works at any alignment on either byte order.
+// Compilers can use one load with a byte swap when the orders differ.
+static inline uint32_t bsts_load_le32(const uint8_t *p)
+{
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint32_t bsts_load_be32(const uint8_t *p)
+{
+  return (uint32_t)p[3] | ((uint32_t)p[2] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[0] << 24);
+}
+
+static inline uint64_t bsts_load_le64(const uint8_t *p)
+{
+  return (uint64_t)bsts_load_le32(p) | ((uint64_t)bsts_load_le32(p + 4) << 32);
+}
+
+static inline uint64_t bsts_load_be64(const uint8_t *p)
+{
+  return (uint64_t)bsts_load_be32(p + 4) | ((uint64_t)bsts_load_be32(p) << 32);
+}
+
 // Storage for `len` bytes, or NULL when `len` is zero. A length the address
 // space cannot hold, or a failed allocation, prints a message and aborts.
 uint8_t *bsts_bytes_alloc_data(size_t len);
@@ -81,9 +112,9 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BV
 // can tell from a read by passing a value outside that range.
 BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value);
-// (Bytes, Int64, () -> a, Int64 -> a) -> a: 8 bytes give the bits of an
+// (Bytes, Int64, Int64 -> a, Int64 -> a) -> a: 8 bytes give the bits of an
 // Int64, so no Int64 is left over to mean that they are not all in range.
-// The result is map_fn of the number, or default_fn(()) on a miss.
+// The result is map_fn of the number, or default_fn(index) on a miss.
 BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn);

@@ -102,6 +102,12 @@
   Bosatsu/IO/Random: {
     random_bytes: ProgExt.random_bytes
   },
+  Bosatsu/Array: {
+    oversized_range: ProgExt.oversized_range
+  },
+  Bosatsu/Proto/Wire: {
+    oversized_payload: ProgExt.oversized_payload
+  },
   Bosatsu/Bytes: {
     empty_Bytes: ProgExt.empty_Bytes,
     tabulate_Bytes: ProgExt.tabulate_Bytes,

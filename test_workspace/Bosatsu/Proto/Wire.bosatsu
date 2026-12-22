@@ -142,7 +142,7 @@ def read_fixed32(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
 # Every Int64 is a possible 64-bit read, so the missing bytes are a
 # separate case.
 def read_fixed64(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  get_le64_map_Bytes(bytes, start, () -> None, bits -> Some((bits, add_Int64(start, i64(8)))))
+  get_le64_map_Bytes(bytes, start, _ -> None, bits -> Some((bits, add_Int64(start, i64(8)))))
 
 # The number of seven-bit groups that hold every set bit of value: at
 # least one, and ten when bit 63 is set.
@@ -188,12 +188,27 @@ def field_varint(field_number: Int, value: Int64) -> Bytes:
 def field_fixed64(field_number: Int, value: Int64) -> Bytes:
   concat_all_Bytes([field_key(field_number, 1), encode_fixed64(value)])
 
+# Protobuf length-delimited fields have a signed 32-bit length limit.
+max_payload_length = i64(0x7fffffff)
+
+def valid_payload_length(size: Int64) -> Bool:
+  if cmp_Int64(size, zero) matches LT: False
+  else: cmp_Int64(size, max_payload_length) matches LT | EQ
+
+external def oversized_payload(size: Int64, limit: Int64) -> Bytes
+
+# An unrepresentable field fails before concatenation. Emitting an empty
+# result would silently drop the field from the enclosing message.
 def field_length_delimited(field_number: Int, payload: Bytes) -> Bytes:
-  concat_all_Bytes([
-    field_key(field_number, 2),
-    encode_varint_u64(length_Bytes(payload)),
-    payload,
-  ])
+  size = length_Bytes(payload)
+  if valid_payload_length(size):
+    concat_all_Bytes([
+      field_key(field_number, 2),
+      encode_varint_u64(size),
+      payload,
+    ])
+  else:
+    oversized_payload(size, max_payload_length)
 
 def field_fixed32(field_number: Int, value: Int64) -> Bytes:
   concat_all_Bytes([field_key(field_number, 5), encode_fixed32(value)])
@@ -204,9 +219,7 @@ def read_payload(bytes: Bytes, start: Int64) -> Option[(Bytes, Int64)]:
   # slice_Bytes clamps its endpoints. Reject truncated payloads first.
   # A reader never returns an offset past the end, so the bytes left are
   # not negative, and comparing with them cannot overflow as pos + size could.
-  if cmp_Int64(size, zero) matches LT:
-    None
-  elif cmp_Int64(size, i64(0x7fffffff)) matches GT:
+  if valid_payload_length(size) matches False:
     None
   elif cmp_Int64(size, sub_Int64(length_Bytes(bytes), pos)) matches GT:
     None
@@ -350,3 +363,11 @@ def decode_double(bits: Int64) -> Float64:
 
 def decode_float(bits: Int64) -> Float64:
   float32_bits_to_Float64(int64_to_Int(to_u32(bits)))
+
+# Exercise both sides of the limit without allocating a multi-gigabyte payload.
+payload_length_tests = TestSuite("Protobuf payload lengths", [
+  Assertion(valid_payload_length(i64(-1)) matches False, "negative length"),
+  Assertion(valid_payload_length(zero), "empty payload"),
+  Assertion(valid_payload_length(i64(0x7fffffff)), "maximum payload"),
+  Assertion(valid_payload_length(i64(0x80000000)) matches False, "oversized payload"),
+])
