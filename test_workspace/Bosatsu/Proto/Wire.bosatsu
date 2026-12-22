@@ -6,8 +6,7 @@ from Bosatsu/Bytes import (
   concat_all_Bytes,
   get_Bytes,
   get_le32_or_Bytes,
-  get_le64_or_Bytes,
-  index_in_range_Bytes,
+  get_le64_map_Bytes,
   length_Bytes,
   slice_Bytes,
   tabulate_Bytes,
@@ -133,23 +132,17 @@ def read_varint(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
               Some((or_Int64(acc, shift_left_Int64(byte, i64(63))), next))
   go(start, zero, zero, 9)
 
-# Read width bytes, the least significant first.
 # Fixed-width fields are little-endian. A 32-bit read is never negative, so
 # a negative default marks the bytes that are missing.
 def read_fixed32(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  value = get_le32_or_Bytes(bytes, start, _ -> i64(-1))
+  value = get_le32_or_Bytes(bytes, start, i64(-1))
   if cmp_Int64(value, zero) matches LT: None
   else: Some((value, add_Int64(start, i64(4))))
 
-# Every Int64 is a possible 64-bit read, so check the first and the last
-# byte, which puts all eight in range.
+# Every Int64 is a possible 64-bit read, so the missing bytes are a
+# separate case.
 def read_fixed64(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  last = add_Int64(start, i64(7))
-  if index_in_range_Bytes(bytes, start):
-    if index_in_range_Bytes(bytes, last):
-      Some((get_le64_or_Bytes(bytes, start, _ -> zero), add_Int64(last, one)))
-    else: None
-  else: None
+  get_le64_map_Bytes(bytes, start, () -> None, bits -> Some((bits, add_Int64(start, i64(8)))))
 
 # The number of seven-bit groups that hold every set bit of value: at
 # least one, and ten when bit 63 is set.

@@ -369,7 +369,7 @@ static inline uint64_t bsts_load_be64(const uint8_t *p)
   return (uint64_t)bsts_load_be32(p + 4) | ((uint64_t)bsts_load_be32(p) << 32);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -377,10 +377,10 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue ind
   {
     return bsts_int64_from_bits((uint64_t)bsts_load_le32(b.data + idx));
   }
-  return call_fn1(default_fn, index);
+  return default_value;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -388,29 +388,29 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue ind
   {
     return bsts_int64_from_bits((uint64_t)bsts_load_be32(b.data + idx));
   }
-  return call_fn1(default_fn, index);
+  return default_value;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
   if (bsts_width_in_range(idx, b.len, 8))
   {
-    return bsts_int64_from_bits(bsts_load_le64(b.data + idx));
+    return call_fn1(map_fn, bsts_int64_from_bits(bsts_load_le64(b.data + idx)));
   }
-  return call_fn1(default_fn, index);
+  return call_fn1(default_fn, bsts_unit_value());
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
   if (bsts_width_in_range(idx, b.len, 8))
   {
-    return bsts_int64_from_bits(bsts_load_be64(b.data + idx));
+    return call_fn1(map_fn, bsts_int64_from_bits(bsts_load_be64(b.data + idx)));
   }
-  return call_fn1(default_fn, index);
+  return call_fn1(default_fn, bsts_unit_value());
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn)

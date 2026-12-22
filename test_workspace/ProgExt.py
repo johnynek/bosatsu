@@ -888,10 +888,10 @@ def get_or_Bytes(bytes_value, idx, default):
         return _BYTE_INT64[b.data[b.offset + i]]
     return default(idx)
 
-# The `width` bytes that start at idx as one number, or default(idx) when
-# they are not all in range. Four bytes are unsigned. Eight are the bits of
-# an Int64, so they are read as signed.
-def _get_fixed_or_Bytes(bytes_value, idx, default, width, byteorder):
+# The `width` bytes that start at idx as one number, or None when they are
+# not all in range. Four bytes are unsigned. Eight are the bits of an
+# Int64, so they are read as signed.
+def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
@@ -901,19 +901,27 @@ def _get_fixed_or_Bytes(bytes_value, idx, default, width, byteorder):
         return _box_int64(
             int.from_bytes(b.data[start:start + width], byteorder, signed=(width == 8))
         )
-    return default(idx)
+    return None
 
+# A 32-bit read is 0 through 0xffffffff, so a default outside that range
+# marks a miss.
 def get_le32_or_Bytes(bytes_value, idx, default):
-    return _get_fixed_or_Bytes(bytes_value, idx, default, 4, "little")
+    number = _read_fixed_Bytes(bytes_value, idx, 4, "little")
+    return default if number is None else number
 
 def get_be32_or_Bytes(bytes_value, idx, default):
-    return _get_fixed_or_Bytes(bytes_value, idx, default, 4, "big")
+    number = _read_fixed_Bytes(bytes_value, idx, 4, "big")
+    return default if number is None else number
 
-def get_le64_or_Bytes(bytes_value, idx, default):
-    return _get_fixed_or_Bytes(bytes_value, idx, default, 8, "little")
+# A 64-bit read can be any Int64, so a miss is default(()) and a hit is
+# fn of the number.
+def get_le64_map_Bytes(bytes_value, idx, default, fn):
+    bits = _read_fixed_Bytes(bytes_value, idx, 8, "little")
+    return default(()) if bits is None else fn(bits)
 
-def get_be64_or_Bytes(bytes_value, idx, default):
-    return _get_fixed_or_Bytes(bytes_value, idx, default, 8, "big")
+def get_be64_map_Bytes(bytes_value, idx, default, fn):
+    bits = _read_fixed_Bytes(bytes_value, idx, 8, "big")
+    return default(()) if bits is None else fn(bits)
 
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)

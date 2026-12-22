@@ -117,60 +117,77 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
 
   // Bytes of any value: the readers below combine them, so each bit of
   // each byte matters. Up to 20, to cover reads at several positions.
-  private val genWordCase: Gen[(Vector[Byte], Long, Long, Long)] =
+  private val genWordCase: Gen[(Vector[Byte], Long, Long, Long, Long)] =
     for {
       size <- Gen.choose(0, 20)
       values <- Gen.listOfN(size, Gen.choose(Byte.MinValue, Byte.MaxValue))
       start <- genPosition(size)
       end <- genPosition(size)
       idx <- genPosition(size)
-    } yield (values.toVector, start, end, idx)
+      default <- Gen.oneOf(Gen.const(-1L), Gen.choose(Long.MinValue, Long.MaxValue))
+    } yield (values.toVector, start, end, idx, default)
 
   test("the 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
-    forAll(genWordCase) { case (values, start, end, idx) =>
+    forAll(genWordCase) { case (values, start, end, idx, default) =>
       val sliced =
         PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
       val visible = sliceModel(values, start, end)
 
       // The model: `width` bytes from idx, the first one the most
-      // significant, or a miss when one of them is out of range.
-      def bigEndian(width: Int, order: Vector[Byte] => Vector[Byte]): Either[Long, Long] =
-        if (0L <= idx && idx <= visible.length.toLong - width)
-          Right(
-            order(visible.slice(idx.toInt, idx.toInt + width))
+      // significant, or None when one of them is out of range.
+      def model(width: Int, isBig: Boolean): Option[Long] =
+        if (0L <= idx && idx <= visible.length.toLong - width) {
+          val read = visible.slice(idx.toInt, idx.toInt + width)
+          Some(
+            (if (isBig) read else read.reverse)
               .foldLeft(0L)((acc, byte) => (acc << 8) | unsigned(byte))
           )
-        else Left(idx)
+        } else None
 
-      val readers = List(
-        (4, false, PredefImpl.get_le32_or_Bytes),
-        (4, true, PredefImpl.get_be32_or_Bytes),
-        (8, false, PredefImpl.get_le64_or_Bytes),
-        (8, true, PredefImpl.get_be64_or_Bytes)
-      )
-      readers.foreach { case (width, isBig, reader) =>
-        val expected =
-          bigEndian(width, bytes => if (isBig) bytes else bytes.reverse)
-        var askedWith = Option.empty[Long]
-        val got = int64Value(
-          reader(
-            sliced,
-            int64(idx),
-            FnValue { args =>
-              askedWith = Some(int64Value(args.head))
-              int64(Long.MinValue + 7L)
-            }
-          )
+      // A 32-bit read is 0 through 0xffffffff, and a miss is the default
+      // it was given, whatever that is.
+      List(
+        (false, PredefImpl.get_le32_or_Bytes),
+        (true, PredefImpl.get_be32_or_Bytes)
+      ).foreach { case (isBig, reader) =>
+        val got = int64Value(reader(sliced, int64(idx), int64(default)))
+        model(4, isBig) match {
+          case Some(value) =>
+            assertEquals(got, value, s"32 bits, big endian $isBig")
+            assert(0L <= got && got <= 0xffffffffL, got.toString)
+          case None =>
+            assertEquals(got, default, s"32 bits, big endian $isBig")
+        }
+      }
+
+      // A 64-bit read is any Int64, so a hit and a miss are told apart by
+      // which function was called: exactly one of them, once.
+      List(
+        (false, PredefImpl.get_le64_map_Bytes),
+        (true, PredefImpl.get_be64_map_Bytes)
+      ).foreach { case (isBig, reader) =>
+        var calls = List.empty[Option[Long]]
+        val missed = Value.Str("missed")
+        val got = reader(
+          sliced,
+          int64(idx),
+          FnValue { args =>
+            assertEquals(args.head, Value.UnitValue)
+            calls = None :: calls
+            missed
+          },
+          FnValue { args =>
+            val bits = int64Value(args.head)
+            calls = Some(bits) :: calls
+            // not the identity, to show the result is what fn returned
+            int64(~bits)
+          }
         )
+        val expected = model(8, isBig)
+        assertEquals(calls, expected :: Nil, s"64 bits, big endian $isBig")
         expected match {
-          case Right(value) =>
-            assertEquals(got, value, s"width $width, big endian $isBig")
-            assertEquals(askedWith, None)
-            if (width == 4) assert(0L <= got && got <= 0xffffffffL, got.toString)
-          case Left(missed) =>
-            // A miss hands the index it was asked for to the default.
-            assertEquals(got, Long.MinValue + 7L)
-            assertEquals(askedWith, Some(missed))
+          case Some(bits) => assertEquals(int64Value(got), ~bits)
+          case None       => assertEquals(got, missed)
         }
       }
     }

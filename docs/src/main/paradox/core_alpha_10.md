@@ -95,7 +95,7 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `get_Bytes`, `get_or_Bytes`, `get_map_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
 | `foldl_Bytes(bs, init, fn)` | Calls `fn(acc, byte)` with an `Int64` byte. |
 | `foldr_Bytes(bs, fn, init)` | New. Calls `fn(byte, acc)` from the last byte to the first, like `foldr_Array`. |
-| `get_le32_or_Bytes`, `get_be32_or_Bytes`, `get_le64_or_Bytes`, `get_be64_or_Bytes` | New. Read 4 or 8 bytes at an `Int64` index as one `Int64`. See below. |
+| `get_le32_or_Bytes`, `get_be32_or_Bytes`, `get_le64_map_Bytes`, `get_be64_map_Bytes` | New. Read 4 or 8 bytes at an `Int64` index as one `Int64`. See below. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |
@@ -122,26 +122,41 @@ test = Assertion(
 `get_le32_or_Bytes(bs, i, default)` reads the four bytes that start at
 `i` as one number, with the byte at `i` the least significant.
 `get_be32_or_Bytes` reads the byte at `i` as the most significant. Both
-give a number from 0 through `0xffffffff`. `get_le64_or_Bytes` and
-`get_be64_or_Bytes` read eight bytes as the bits of an `Int64`. When the
-bytes are not all in range, each returns `default(i)`, like
-`get_or_Bytes`. A 32-bit read is never negative, so a negative default
-marks a miss. Every `Int64` is a possible 64-bit read, so check the range
-with `length_Bytes` before a read that can miss.
+give a number from 0 through `0xffffffff`, or `default` when the bytes
+are not all in range. `default` is an `Int64`, not a function, so a value
+outside that range, such as `i64(-1)`, marks a miss.
+
+Eight bytes are the bits of an `Int64`, and every `Int64` is a possible
+read, so no `Int64` can mark a miss.
+`get_le64_map_Bytes(bs, i, default, fn)` and `get_be64_map_Bytes` return
+`fn` of the number on a hit and `default()` on a miss. The result can be
+an `Option`, or whatever the caller computes from the number.
 
 ```bosatsu
-from Bosatsu/Bytes import int_List_to_Bytes, get_le32_or_Bytes, get_be32_or_Bytes
+from Bosatsu/Bytes import (
+  int_List_to_Bytes,
+  get_le32_or_Bytes,
+  get_be32_or_Bytes,
+  get_le64_map_Bytes,
+)
 from Bosatsu/Num/Int64 import int_low_bits_to_Int64 as i64, int64_to_Int
 
-header = int_List_to_Bytes([1, 2, 3, 4, 5])
-little = get_le32_or_Bytes(header, i64(0), _ -> i64(-1))
-big = get_be32_or_Bytes(header, i64(0), _ -> i64(-1))
-# only three bytes are left at index 2
-missing = get_le32_or_Bytes(header, i64(2), _ -> i64(-1))
+header = int_List_to_Bytes([1, 2, 3, 4, 5, 0, 0, 0, 0])
+little = get_le32_or_Bytes(header, i64(0), i64(-1))
+big = get_be32_or_Bytes(header, i64(0), i64(-1))
+# only three bytes are left at index 6
+missing = get_le32_or_Bytes(header, i64(6), i64(-1))
+
+def le64(bs, i): get_le64_map_Bytes(bs, i, () -> None, bits -> Some(int64_to_Int(bits)))
 
 read_test = Assertion(
   (int64_to_Int(little), int64_to_Int(big), int64_to_Int(missing)) matches (0x04030201, 0x01020304, -1),
-  "fixed-width reads"
+  "32-bit reads"
+)
+
+wide_test = Assertion(
+  (le64(header, i64(1)), le64(header, i64(2))) matches (Some(0x05040302), None),
+  "64-bit reads"
 )
 ```
 

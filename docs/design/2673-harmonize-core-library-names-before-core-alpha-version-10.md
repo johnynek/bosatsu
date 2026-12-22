@@ -278,7 +278,8 @@ child lookup.
 | `get_or_Bytes`, `get_map_Bytes`, `get_Bytes`, `foldl_Bytes` | `Int` index and `Int` byte | `Int64` index and `Int64` byte, from 0 through 255 | 3: a checksum or decoder combines bytes with `Int64` operations |
 | `tabulate_Bytes(n, fn)` | none | `n: Int64`, `fn: Int64 -> Int64`, keeping the low eight bits of each result | 3: build Bytes without a list of `Int` |
 | `foldr_Bytes(bs, fn, init)` | none | `fn: (Int64, a) -> a`, in the argument order of `foldr_Array` | 3: Bytes has the folds Array has |
-| `get_le32_or_Bytes`, `get_be32_or_Bytes`, `get_le64_or_Bytes`, `get_be64_or_Bytes` | none | `(Bytes, Int64, Int64 -> Int64) -> Int64`, the shape of `get_or_Bytes` | 2: a fixed-width field is a wire word. A decoder read it a byte at a time, with an `Option` for each byte. |
+| `get_le32_or_Bytes`, `get_be32_or_Bytes` | none | `(Bytes, Int64, default: Int64) -> Int64`. A read is 0 through `0xffffffff`, so a default outside that range marks a miss, and the default need not be a function | 2: a fixed-width field is a wire word. A decoder read it a byte at a time, with an `Option` for each byte. |
+| `get_le64_map_Bytes`, `get_be64_map_Bytes` | none | `(Bytes, Int64, default: () -> a, fn: Int64 -> a) -> a`. Every `Int64` is a possible read, so a miss cannot be an `Int64` | 2, as above |
 | `int_List_to_Bytes`, `bytes_to_Int_List`, `int_Array_to_Bytes`, `bytes_to_Int_Array` | `Int` | unchanged | 4: the name says the items are `Int` |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | `Int` count | `Int64` count | 3: the count comes from other `Int64` arithmetic |
 | `popcount_Int64` | returns `Int` | returns `Int64` | 3: the count indexes an Array |

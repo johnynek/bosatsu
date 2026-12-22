@@ -4808,10 +4808,15 @@ static void test_bytes_immediate(void) {
   assert_string_bytes(hex, "00ff1a", 6, "bytes_to_hex_String of an immediate");
 }
 
-static BValue bytes_miss_fn(BValue idx) {
-  // Far from any index the test asks for, and from any 32-bit read.
-  // Unsigned, so that the lowest index wraps.
-  return bsts_int64_from_bits(bsts_int64_to_bits(idx) - (UINT64_C(1) << 40));
+// The two functions a 64-bit read is given: a hit becomes a Some of the
+// number, and a miss, which is passed the unit value, becomes None.
+static BValue bytes_some_fn(BValue bits) {
+  return bsts_option_some(bits);
+}
+
+static BValue bytes_none_fn(BValue unit) {
+  assert(unit == bsts_unit_value(), "a missed 64-bit read calls its default with unit");
+  return bsts_option_none();
 }
 
 // The 32 and 64 bit readers against a byte-by-byte model, at every index
@@ -4820,46 +4825,83 @@ static void test_bytes_fixed_width(void) {
   static const uint8_t source[] = {
     0x01, 0x80, 0xFF, 0x00, 0x7F, 0xA5, 0x10, 0xFE, 0x02, 0x81, 0x33, 0xC0, 0x44, 0x9D, 0x00, 0xFF, 0x08
   };
-  typedef BValue (*Reader)(BValue, BValue, BValue);
-  static const struct { Reader read; size_t width; int big; const char* name; } readers[] = {
-    { ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes, 4, 0, "get_le32_or_Bytes" },
-    { ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes, 4, 1, "get_be32_or_Bytes" },
-    { ___bsts_g_Bosatsu_l_Bytes_l_get__le64__or__Bytes, 8, 0, "get_le64_or_Bytes" },
-    { ___bsts_g_Bosatsu_l_Bytes_l_get__be64__or__Bytes, 8, 1, "get_be64_or_Bytes" },
+  typedef BValue (*Reader32)(BValue, BValue, BValue);
+  typedef BValue (*Reader64)(BValue, BValue, BValue, BValue);
+  static const struct { Reader32 read32; Reader64 read64; int big; const char* name; } readers[] = {
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes, NULL, 0, "get_le32_or_Bytes" },
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes, NULL, 1, "get_be32_or_Bytes" },
+    { NULL, ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes, 0, "get_le64_map_Bytes" },
+    { NULL, ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes, 1, "get_be64_map_Bytes" },
   };
-  BValue miss_fn = alloc_boxed_pure_fn1(bytes_miss_fn);
+  BValue some_fn = alloc_boxed_pure_fn1(bytes_some_fn);
+  BValue none_fn = alloc_boxed_pure_fn1(bytes_none_fn);
+  // Not a 32-bit read, and not an index the test asks for.
+  const uint64_t miss32 = UINT64_C(0xFFFFFFFFFFFFFFFF);
   static const int64_t far[] = { INT64_MIN, INT64_MIN + 1, INT64_MAX, INT64_MAX - 3, INT64_MAX - 7, (INT64_C(1) << 32), (INT64_C(1) << 32) + 1 };
+  const int64_t near_count = 9;
+  const size_t far_count = sizeof(far) / sizeof(far[0]);
 
   for (size_t len = 0; len <= sizeof(source); len++) {
     for (int how = 0; how < BYTES_BUILT_WAYS; how += BYTES_BUILT_WAYS - 1) {
       // how is 0, a wrapped buffer, then the slice out of a longer one
       BValue bytes = bytes_built(how, source, len);
       for (size_t r = 0; r < sizeof(readers) / sizeof(readers[0]); r++) {
-        size_t width = readers[r].width;
-        for (int64_t idx = -9; idx <= (int64_t)len + 9; idx++) {
-          uint64_t expected;
-          if (idx >= 0 && (size_t)idx + width <= len) {
-            expected = 0;
+        size_t width = readers[r].read32 != NULL ? 4 : 8;
+        // every index from near_count below zero to near_count past the
+        // end, then the far ones
+        size_t near_total = (size_t)(2 * near_count) + len + 1;
+        for (size_t c = 0; c < near_total + far_count; c++) {
+          int64_t idx = c < near_total ? (int64_t)c - near_count : far[c - near_total];
+          _Bool hit = idx >= 0 && (uint64_t)idx <= (uint64_t)len && (size_t)idx + width <= len;
+          uint64_t expected = 0;
+          if (hit) {
             for (size_t k = 0; k < width; k++) {
               // most significant byte first
               size_t at = readers[r].big ? k : width - 1 - k;
               expected = (expected << 8) | source[(size_t)idx + at];
             }
-          } else {
-            expected = (uint64_t)(idx - (INT64_C(1) << 40));
           }
-          assert_int64_bits(
-              readers[r].read(bytes, bsts_int64_from_int64(idx), miss_fn), expected, readers[r].name);
-        }
-        for (size_t f = 0; f < sizeof(far) / sizeof(far[0]); f++) {
-          assert_int64_bits(
-              readers[r].read(bytes, bsts_int64_from_int64(far[f]), miss_fn),
-              (uint64_t)far[f] - (UINT64_C(1) << 40),
-              "an index far out of range misses and is not narrowed");
+          BValue index = bsts_int64_from_int64(idx);
+          if (readers[r].read32 != NULL) {
+            assert_int64_bits(
+                readers[r].read32(bytes, index, bsts_int64_from_bits(miss32)),
+                hit ? expected : miss32, readers[r].name);
+            // a miss is whatever default it is given
+            assert_int64_bits(
+                readers[r].read32(bytes, index, bsts_int64_from_int64(idx)),
+                hit ? expected : (uint64_t)idx, readers[r].name);
+          } else {
+            BValue read = readers[r].read64(bytes, index, none_fn, some_fn);
+            assert(bsts_option_is_some(read) == hit, readers[r].name);
+            if (hit) {
+              assert_int64_bits(bsts_option_get(read), expected, readers[r].name);
+            }
+          }
         }
       }
     }
   }
+
+  // Eight bytes of 255 are the Int64 -1, and eight bytes with only the low
+  // bit set are 1, the word of None: both are read as a Some, and a miss
+  // beside them is not.
+  static const uint8_t all_ones[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+  static const uint8_t le_one[] = { 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+  BValue zero = bsts_int64_from_int64(0);
+  BValue one = bsts_int64_from_int64(1);
+  BValue ones_read = ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes(
+      bsts_bytes_wrap(all_ones, 8), zero, none_fn, some_fn);
+  assert(bsts_option_is_some(ones_read), "a 64-bit read of all ones is a hit");
+  assert_int64_bits(bsts_option_get(ones_read), UINT64_C(0xFFFFFFFFFFFFFFFF), "a 64-bit read of all ones is -1");
+  BValue one_read = ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(
+      bsts_bytes_wrap(le_one, 8), zero, none_fn, some_fn);
+  assert(bsts_option_is_some(one_read), "a 64-bit read of 1 is a hit");
+  assert(one_read != bsts_option_none(), "a 64-bit read of 1 is not None");
+  assert_int64_bits(bsts_option_get(one_read), UINT64_C(1), "a 64-bit read of 1 is 1");
+  assert(
+      !bsts_option_is_some(___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(
+          bsts_bytes_wrap(le_one, 8), one, none_fn, some_fn)),
+      "a 64-bit read with seven bytes left is a miss");
 }
 
 static void test_bytes_int64(void) {

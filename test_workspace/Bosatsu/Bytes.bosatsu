@@ -31,8 +31,8 @@ export (
   get_Bytes,
   get_le32_or_Bytes,
   get_be32_or_Bytes,
-  get_le64_or_Bytes,
-  get_be64_or_Bytes,
+  get_le64_map_Bytes,
+  get_be64_map_Bytes,
   foldl_Bytes,
   foldr_Bytes,
   concat_all_Bytes,
@@ -81,17 +81,17 @@ external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> 
 # the be (big-endian) readers it is the most significant. For example, on
 # the bytes [1, 2, 3, 4], get_le32_or_Bytes at 0 is 0x04030201 and
 # get_be32_or_Bytes at 0 is 0x01020304.
-# Four bytes give a number from 0 through 0xffffffff. Eight bytes give the
-# bits of an Int64, so the result is negative when the most significant
-# byte is 128 or more.
-# If the bytes are not all in range, the result is default(idx), as in
-# get_or_Bytes. A 32-bit read is never negative, so a negative default
-# marks a miss. Every Int64 is a possible 64-bit read: check the range
-# with length_Bytes before one that can miss.
-external def get_le32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
-external def get_be32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
-external def get_le64_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
-external def get_be64_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+# Four bytes give a number from 0 through 0xffffffff. If they are not all
+# in range the result is default, so a default outside that range, such as
+# i64(-1), marks a miss.
+external def get_le32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
+external def get_be32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
+# Eight bytes give the bits of an Int64, which is negative when the most
+# significant byte is 128 or more. Every Int64 is a possible read, so no
+# Int64 can mark a miss: on a hit the result is fn of the number, and if
+# the bytes are not all in range it is default().
+external def get_le64_map_Bytes[a](bytes: Bytes, idx: Int64, default: () -> a, fn: Int64 -> a) -> a
+external def get_be64_map_Bytes[a](bytes: Bytes, idx: Int64, default: () -> a, fn: Int64 -> a) -> a
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
 # Fold from the right: fn takes the unsigned byte, then the result for the
 # bytes after it. The arguments are in the order of foldr_Array.
@@ -135,6 +135,17 @@ def eq_opt_i64(left: Option[Int64], right: Option[Int]) -> Bool:
 def int64_to_String(i: Int64) -> String:
   int_to_String(int64_to_Int(i))
 
+# A 64-bit read as an Option, which tells a miss from every number read.
+def le64(bytes: Bytes, idx: Int64) -> Option[Int64]:
+  get_le64_map_Bytes(bytes, idx, () -> None, bits -> Some(bits))
+
+def be64(bytes: Bytes, idx: Int64) -> Option[Int64]:
+  get_be64_map_Bytes(bytes, idx, () -> None, bits -> Some(bits))
+
+# right is the expected bits: 0xffffffffffffffff is the Int64 -1.
+def eq_bits(left: Option[Int64], right: Option[Int]) -> Bool:
+  eq_Option(eq_Int64)(left, right.map_Option(i64))
+
 norm_source = [-1, 0, 1, 255, 256, 257, -257]
 norm_expected = [255, 0, 1, 255, 0, 1, 255]
 norm_bytes = int_List_to_Bytes(norm_source)
@@ -149,6 +160,10 @@ wide = i64(4294967297)
 words = int_List_to_Bytes([1, 2, 3, 4, 5, 6, 7, 8, 255, 128])
 # The eight bytes 2 through 255.
 words_view = slice_Bytes(words, i64(1), i64(9))
+# Nine bytes of 255: every 64-bit read is -1, and every 32-bit read is
+# 0xffffffff.
+ones = tabulate_Bytes(i64(9), _ -> i64(255))
+miss = i64(-1)
 utf8_sample = string_to_utf8_Bytes("Aé🙂")
 # 54 bytes, so the C runtime validates its first 32 bytes as a block
 long_utf8 = string_to_utf8_Bytes("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
@@ -203,48 +218,54 @@ tests = TestSuite("Bytes tests", [
   Assertion(eq_Int64(get_or_Bytes(view, wide, i -> i), wide), "index is not narrowed"),
   Assertion(eq_Int64(get_or_Bytes(view, min_value_Int64, i -> i), min_value_Int64), "lowest index misses"),
   Assertion(eq_Int64(get_or_Bytes(view, max_value_Int64, i -> i), max_value_Int64), "highest index misses"),
-  Assertion(eq_i64(get_le32_or_Bytes(words, i64(0), _ -> i64(-1)), 0x04030201), "le32 first byte is lowest"),
-  Assertion(eq_i64(get_be32_or_Bytes(words, i64(0), _ -> i64(-1)), 0x01020304), "be32 first byte is highest"),
-  Assertion(eq_i64(get_le32_or_Bytes(words, i64(6), _ -> i64(-1)), 0x80ff0807), "le32 is unsigned"),
-  Assertion(eq_i64(get_be32_or_Bytes(words, i64(6), _ -> i64(-1)), 0x0708ff80), "be32 of the last four bytes"),
-  Assertion(eq_i64(get_be32_or_Bytes(words, i64(5), _ -> i64(-1)), 0x060708ff), "be32 at an odd index"),
-  Assertion(eq_i64(get_le32_or_Bytes(words, i64(7), i -> i), 7), "le32 misses with three bytes left"),
-  Assertion(eq_i64(get_be32_or_Bytes(words, i64(7), i -> i), 7), "be32 misses with three bytes left"),
-  Assertion(eq_i64(get_le32_or_Bytes(words, i64(-1), i -> i), -1), "le32 misses below zero"),
-  Assertion(eq_i64(get_le32_or_Bytes(words, i64(10), i -> i), 10), "le32 misses at the length"),
-  Assertion(eq_Int64(get_le32_or_Bytes(words, wide, i -> i), wide), "le32 index is not narrowed"),
-  Assertion(eq_Int64(get_be32_or_Bytes(words, min_value_Int64, i -> i), min_value_Int64), "be32 lowest index misses"),
-  Assertion(eq_Int64(get_be32_or_Bytes(words, max_value_Int64, i -> i), max_value_Int64), "be32 highest index misses"),
-  Assertion(eq_i64(get_le32_or_Bytes(words_view, i64(0), _ -> i64(-1)), 0x05040302), "le32 index is relative to a slice"),
-  Assertion(eq_i64(get_be32_or_Bytes(words_view, i64(4), _ -> i64(-1)), 0x060708ff), "be32 of the end of a slice"),
-  Assertion(eq_i64(get_le32_or_Bytes(words_view, i64(5), i -> i), 5), "le32 does not read past a slice"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, i64(0), miss), 0x04030201), "le32 first byte is lowest"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, i64(0), miss), 0x01020304), "be32 first byte is highest"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, i64(6), miss), 0x80ff0807), "le32 is unsigned"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, i64(6), miss), 0x0708ff80), "be32 of the last four bytes"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, i64(5), miss), 0x060708ff), "be32 at an odd index"),
+  Assertion(eq_i64(get_le32_or_Bytes(ones, i64(0), miss), 0xffffffff), "le32 of all ones is not the miss value"),
+  Assertion(eq_i64(get_be32_or_Bytes(ones, i64(5), miss), 0xffffffff), "be32 of all ones is not the miss value"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, i64(7), miss), -1), "le32 misses with three bytes left"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, i64(7), miss), -1), "be32 misses with three bytes left"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, i64(-1), miss), -1), "le32 misses below zero"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, i64(10), miss), -1), "le32 misses at the length"),
+  Assertion(eq_i64(get_le32_or_Bytes(words, wide, miss), -1), "le32 index is not narrowed"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, min_value_Int64, miss), -1), "be32 lowest index misses"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, max_value_Int64, miss), -1), "be32 highest index misses"),
+  Assertion(eq_i64(get_be32_or_Bytes(words, i64(7), i64(7)), 7), "a miss is the default given"),
+  Assertion(eq_i64(get_le32_or_Bytes(words_view, i64(0), miss), 0x05040302), "le32 index is relative to a slice"),
+  Assertion(eq_i64(get_be32_or_Bytes(words_view, i64(4), miss), 0x060708ff), "be32 of the end of a slice"),
+  Assertion(eq_i64(get_le32_or_Bytes(words_view, i64(5), miss), -1), "le32 does not read past a slice"),
   Assertion(
-    eq_i64(get_le32_or_Bytes(int_List_to_Bytes([1, 2, 3, 4]), i64(0), _ -> i64(-1)), 0x04030201),
+    eq_i64(get_le32_or_Bytes(int_List_to_Bytes([1, 2, 3, 4]), i64(0), miss), 0x04030201),
     "le32 of exactly four bytes"
   ),
-  Assertion(eq_i64(get_be32_or_Bytes(int_List_to_Bytes([1, 2, 3]), i64(0), _ -> i64(-1)), -1), "be32 of three bytes misses"),
-  Assertion(eq_i64(get_le32_or_Bytes(empty_Bytes, i64(0), _ -> i64(-1)), -1), "le32 of empty misses"),
-  Assertion(eq_i64(get_le64_or_Bytes(words, i64(0), _ -> i64(-1)), 0x0807060504030201), "le64 first byte is lowest"),
-  Assertion(eq_i64(get_be64_or_Bytes(words, i64(0), _ -> i64(-1)), 0x0102030405060708), "be64 first byte is highest"),
-  Assertion(eq_i64(get_le64_or_Bytes(words, i64(2), _ -> i64(0)), 0x80ff080706050403), "le64 keeps all 64 bits"),
+  Assertion(eq_i64(get_be32_or_Bytes(int_List_to_Bytes([1, 2, 3]), i64(0), miss), -1), "be32 of three bytes misses"),
+  Assertion(eq_i64(get_le32_or_Bytes(empty_Bytes, i64(0), miss), -1), "le32 of empty misses"),
+  Assertion(eq_bits(le64(words, i64(0)), Some(0x0807060504030201)), "le64 first byte is lowest"),
+  Assertion(eq_bits(be64(words, i64(0)), Some(0x0102030405060708)), "be64 first byte is highest"),
+  Assertion(eq_bits(le64(words, i64(2)), Some(0x80ff080706050403)), "le64 keeps all 64 bits"),
   Assertion(
-    cmp_Int64(get_le64_or_Bytes(words, i64(2), _ -> i64(0)), i64(0)) matches LT,
+    get_le64_map_Bytes(words, i64(2), () -> False, bits -> cmp_Int64(bits, i64(0)) matches LT),
     "le64 with a high last byte is negative"
   ),
-  Assertion(eq_i64(get_be64_or_Bytes(words, i64(2), _ -> i64(0)), 0x030405060708ff80), "be64 of the last eight bytes"),
-  Assertion(eq_i64(get_be64_or_Bytes(words_view, i64(0), _ -> i64(0)), 0x02030405060708ff), "be64 of a whole slice"),
-  Assertion(
-    cmp_Int64(get_le64_or_Bytes(words_view, i64(0), _ -> i64(0)), i64(0)) matches LT,
-    "le64 of a slice reads the slice's last byte as the highest"
-  ),
-  Assertion(eq_i64(get_le64_or_Bytes(words, i64(3), i -> i), 3), "le64 misses with seven bytes left"),
-  Assertion(eq_i64(get_be64_or_Bytes(words, i64(3), i -> i), 3), "be64 misses with seven bytes left"),
-  Assertion(eq_i64(get_le64_or_Bytes(words_view, i64(1), i -> i), 1), "le64 does not read past a slice"),
-  Assertion(eq_i64(get_be64_or_Bytes(words, i64(-1), i -> i), -1), "be64 misses below zero"),
-  Assertion(eq_Int64(get_le64_or_Bytes(words, wide, i -> i), wide), "le64 index is not narrowed"),
-  Assertion(eq_Int64(get_le64_or_Bytes(words, min_value_Int64, i -> i), min_value_Int64), "le64 lowest index misses"),
-  Assertion(eq_Int64(get_be64_or_Bytes(words, max_value_Int64, i -> i), max_value_Int64), "be64 highest index misses"),
-  Assertion(eq_i64(get_be64_or_Bytes(view, i64(0), _ -> i64(-1)), -1), "be64 of three bytes misses"),
+  Assertion(eq_bits(be64(words, i64(2)), Some(0x030405060708ff80)), "be64 of the last eight bytes"),
+  Assertion(eq_bits(be64(words_view, i64(0)), Some(0x02030405060708ff)), "be64 of a whole slice"),
+  Assertion(eq_bits(le64(words_view, i64(0)), Some(0xff08070605040302)), "le64 of a whole slice"),
+  Assertion(eq_bits(le64(ones, i64(0)), Some(-1)), "le64 of all ones is Some(-1)"),
+  Assertion(eq_bits(be64(ones, i64(1)), Some(-1)), "be64 of all ones is Some(-1)"),
+  Assertion(eq_bits(le64(ones, i64(2)), None), "le64 misses with seven bytes left"),
+  Assertion(eq_bits(be64(ones, i64(2)), None), "be64 misses with seven bytes left"),
+  Assertion(get_le64_map_Bytes(words, i64(0), () -> "miss", int64_to_String) matches "578437695752307201", "le64 maps a hit"),
+  Assertion(get_be64_map_Bytes(words, i64(3), () -> "miss", int64_to_String) matches "miss", "be64 maps only a hit"),
+  Assertion(eq_bits(le64(words, i64(3)), None), "le64 misses past the last full read"),
+  Assertion(eq_bits(le64(words_view, i64(1)), None), "le64 does not read past a slice"),
+  Assertion(eq_bits(be64(words, i64(-1)), None), "be64 misses below zero"),
+  Assertion(eq_bits(le64(words, wide), None), "le64 index is not narrowed"),
+  Assertion(eq_bits(le64(words, min_value_Int64), None), "le64 lowest index misses"),
+  Assertion(eq_bits(be64(words, max_value_Int64), None), "be64 highest index misses"),
+  Assertion(eq_bits(be64(view, i64(0)), None), "be64 of three bytes misses"),
+  Assertion(eq_bits(le64(empty_Bytes, i64(0)), None), "le64 of empty misses"),
   Assertion(eq_i64(foldl_Bytes(base, i64(0), add_Int64), 15), "foldl add"),
   Assertion(
     eq_i64(foldl_Bytes(view, i64(0), (acc, byte) -> add_Int64(mul_Int64(acc, i64(10)), byte)), 234),

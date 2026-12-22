@@ -122,12 +122,12 @@ object Predef {
         FfiCall.Fn3(PredefImpl.get_be32_or_Bytes(_, _, _))
       )
       .add(
-        BytesPackage.external("get_le64_or_Bytes"),
-        FfiCall.Fn3(PredefImpl.get_le64_or_Bytes(_, _, _))
+        BytesPackage.external("get_le64_map_Bytes"),
+        FfiCall.Fn4(PredefImpl.get_le64_map_Bytes(_, _, _, _))
       )
       .add(
-        BytesPackage.external("get_be64_or_Bytes"),
-        FfiCall.Fn3(PredefImpl.get_be64_or_Bytes(_, _, _))
+        BytesPackage.external("get_be64_map_Bytes"),
+        FfiCall.Fn4(PredefImpl.get_be64_map_Bytes(_, _, _, _))
       )
       .add(
         BytesPackage.external("foldl_Bytes"),
@@ -4281,17 +4281,16 @@ object PredefImpl {
 
   /** The `width` bytes that start at `index`, read as one unsigned number
     * with the first byte the most significant when `bigEndian` and the least
-    * significant otherwise. `width` is 4 or 8. Eight bytes fill the Long, so
-    * the last byte read into the top can make it negative. If the bytes are
-    * not all in range the result is `default(index)`.
+    * significant otherwise, or None if the bytes are not all in range.
+    * `width` is 4 or 8. Eight bytes fill the Long, so the last byte read
+    * into the top can make it negative.
     */
-  private def getFixedOrBytes(
+  private def readFixedBytes(
       bytesValue: Value,
       index: Value,
-      default: Value,
       width: Int,
       bigEndian: Boolean
-  ): Value = {
+  ): Option[Long] = {
     val bytes = asBytes(bytesValue)
     val idx = asInt64(index)
     // len - width is negative for a Bytes shorter than width, so no idx
@@ -4306,21 +4305,58 @@ object PredefImpl {
         acc = (acc << 8) | (bytes.data(start + at).toLong & 0xffL)
         read = read + 1
       }
-      vi64(acc)
-    } else default.asFn(NonEmptyList(index, Nil))
+      Some(acc)
+    } else None
   }
 
+  // Four bytes are 0 through 0xffffffff, so a caller marks a miss with a
+  // default outside that range.
+  private def getFixed32OrBytes(
+      bytesValue: Value,
+      index: Value,
+      default: Value,
+      bigEndian: Boolean
+  ): Value =
+    readFixedBytes(bytesValue, index, 4, bigEndian) match {
+      case Some(number) => vi64(number)
+      case None         => default
+    }
+
+  // Eight bytes can be any Int64, so a miss is not a number: it is the
+  // result of default(()), and a hit is fn of the number.
+  private def getFixed64MapBytes(
+      bytesValue: Value,
+      index: Value,
+      default: Value,
+      fn: Value,
+      bigEndian: Boolean
+  ): Value =
+    readFixedBytes(bytesValue, index, 8, bigEndian) match {
+      case Some(bits) => fn.asFn(NonEmptyList(vi64(bits), Nil))
+      case None       => default.asFn(NonEmptyList(UnitValue, Nil))
+    }
+
   def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixedOrBytes(bytesValue, index, default, 4, bigEndian = false)
+    getFixed32OrBytes(bytesValue, index, default, bigEndian = false)
 
   def get_be32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixedOrBytes(bytesValue, index, default, 4, bigEndian = true)
+    getFixed32OrBytes(bytesValue, index, default, bigEndian = true)
 
-  def get_le64_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixedOrBytes(bytesValue, index, default, 8, bigEndian = false)
+  def get_le64_map_Bytes(
+      bytesValue: Value,
+      index: Value,
+      default: Value,
+      fn: Value
+  ): Value =
+    getFixed64MapBytes(bytesValue, index, default, fn, bigEndian = false)
 
-  def get_be64_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
-    getFixedOrBytes(bytesValue, index, default, 8, bigEndian = true)
+  def get_be64_map_Bytes(
+      bytesValue: Value,
+      index: Value,
+      default: Value,
+      fn: Value
+  ): Value =
+    getFixed64MapBytes(bytesValue, index, default, fn, bigEndian = true)
 
   def foldl_Bytes(bytesValue: Value, init: Value, fn: Value): Value = {
     val bytes = asBytes(bytesValue)
