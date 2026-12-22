@@ -332,7 +332,8 @@ The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
 Generated code may read the pointer and the length, which keeps open
 compiling a fold or a map over a known function to a loop over the items,
 without a change to the runtime. Both `data` pointers are `const`: the
-items are never written once Bosatsu code can see the value.
+items are never written once Bosatsu code can see the value. The header
+is the only form of an Array. A Bytes has a second one, described below.
 
 A String that is not an immediate has the same two-word header, a pointer
 to its bytes and a length. Version 9 used three words: a length with a
@@ -356,6 +357,26 @@ Building a 24-byte String takes about 16 ns where it took 26, and a
 million of them fill 67 MiB of heap where they filled 83. A substring of
 at most 15 bytes is still copied, so that a few bytes do not keep a large
 String alive.
+
+A Bytes of at most 5 bytes is an immediate, with the encoding of a tiny
+String. Parsers and encoders make many such values: a field key, a
+length prefix, the four bytes of a number. Each one took a 16-byte
+header, and the empty value took one too. On the release collector:
+
+| Operation | Before | Now |
+|---|---|---|
+| `slice_Bytes` of 4 bytes | 16 bytes, 7.0 ns | no allocation, 2.5 ns |
+| `string_to_utf8_Bytes` of 3 bytes | 32 bytes, 18 ns | no allocation, 1.6 ns |
+| `concat_all_Bytes` of 1 and 2 bytes | 32 bytes, 19 ns | no allocation, 9.7 ns |
+| `get_or_Bytes` on 1 KiB | 0.50 ns | 0.55 ns |
+| `foldl_Bytes` over 1 KiB | 965 ns | 969 ns |
+
+A short String and its UTF-8 bytes are the same word, so converting
+between them costs a validity check and nothing else. C code that reads
+a Bytes takes its bytes with `bsts_bytes_view`, which handles both forms.
+For an immediate the view points into the variable that holds the word,
+so IO code that writes over several steps takes the view again at each
+step and does not keep the pointer.
 
 The rule all three layouts rest on is in `bosatsu_runtime.h` under
 "Pointers into the middle of an allocation": nothing turns the collector's

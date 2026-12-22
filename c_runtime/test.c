@@ -1216,13 +1216,18 @@ static void io_core_read_fixture(const char* path, uint8_t* data, size_t len, co
   assert(fclose(file) == 0, "closing IO/Core file fixture should succeed");
 }
 
+// The length of a Bytes in either of its forms.
+static size_t bytes_len(BValue bytes) {
+  return bsts_bytes_view(&bytes).len;
+}
+
 static void assert_bytes_equal(BValue bytes, const uint8_t* expected, int expected_len, const char* message) {
-  BSTS_Bytes* got = bsts_bytes_unbox(bytes);
-  if (got->len != (size_t)expected_len) {
-    printf("%s\nexpected len: %d\ngot len: %zu\n", message, expected_len, got->len);
+  BSTS_Bytes got = bsts_bytes_view(&bytes);
+  if (got.len != (size_t)expected_len) {
+    printf("%s\nexpected len: %d\ngot len: %zu\n", message, expected_len, got.len);
     exit(1);
   }
-  if (expected_len > 0 && memcmp(got->data, expected, (size_t)expected_len) != 0) {
+  if (expected_len > 0 && memcmp(got.data, expected, (size_t)expected_len) != 0) {
     printf("%s\nbyte payload mismatch\n", message);
     exit(1);
   }
@@ -1786,17 +1791,28 @@ static BValue io_core_write_bytes_flush_fn(BValue* slots, BValue arg) {
 
 static BValue io_core_write_bytes_close_fn(BValue* slots, BValue arg) {
   (void)arg;
-  static const uint8_t payload[] = {0, 1, 2, 253, 254, 255};
+  // Three bytes are an immediate: the write takes them from the word.
+  static const uint8_t payload[] = {253, 254, 255};
+  BValue bytes = io_core_bytes_value(payload, (int)sizeof(payload));
+  assert(bsts_is_immediate(bytes), "three bytes should be an immediate");
   return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
-      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(
-          slots[0],
-          io_core_bytes_value(payload, (int)sizeof(payload))),
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(slots[0], bytes),
       alloc_closure1(1, slots, io_core_write_bytes_flush_fn));
 }
 
 static BValue io_core_write_bytes_opened_fn(BValue handle) {
   BValue slots[1] = { handle };
-  return io_core_write_bytes_close_fn(slots, bsts_unit_value());
+  // Six bytes are behind a pointer.
+  static const uint8_t payload[] = {9, 8, 7, 0, 1, 2};
+  BValue bytes = io_core_bytes_value(payload, (int)sizeof(payload));
+  assert(!bsts_is_immediate(bytes), "six bytes should not be an immediate");
+  // The write takes the slice's bytes, an immediate, and not its source's.
+  BValue tail = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+      bytes, bsts_int64_from_int64(3), bsts_int64_from_int64(6));
+  assert(bsts_is_immediate(tail), "a three byte slice should be an immediate");
+  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+      ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(handle, tail),
+      alloc_closure1(1, slots, io_core_write_bytes_close_fn));
 }
 
 static BValue io_core_write_bytes_test_fn(BValue arg) {
@@ -2217,9 +2233,9 @@ static BValue io_core_temp_file_close_fn(BValue* slots, BValue arg) {
 static BValue io_core_temp_file_assert_fn(BValue temp_file) {
   BValue path = get_struct_index(temp_file, 0);
   BValue handle = get_struct_index(temp_file, 1);
-  BSTS_Bytes* view = bsts_bytes_unbox(path);
-  const uint8_t* data = view->data;
-  size_t len = (size_t)view->len;
+  BSTS_Bytes view = bsts_bytes_view(&path);
+  const uint8_t* data = view.data;
+  size_t len = view.len;
   size_t name_start = 0;
   for (size_t idx = 0; idx < len; idx++) {
     if (data[idx] == '/') {
@@ -2255,9 +2271,9 @@ static BValue io_core_create_temp_file_test_fn(BValue arg) {
 }
 
 static BValue io_core_create_temp_dir_assert_fn(BValue path) {
-  BSTS_Bytes* view = bsts_bytes_unbox(path);
-  const uint8_t* data = view->data;
-  size_t len = (size_t)view->len;
+  BSTS_Bytes view = bsts_bytes_view(&path);
+  const uint8_t* data = view.data;
+  size_t len = view.len;
   size_t name_start = 0;
   for (size_t idx = 0; idx < len; idx++) {
     if (data[idx] == '/') {
@@ -3399,7 +3415,9 @@ static void count_slice_storage_finalized(void* obj, void* client_data) {
 }
 
 #define SLICE_KEEPS_COUNT 32
-#define SLICE_KEEPS_TAIL 4
+// Longer than BSTS_TINY_BYTES_MAX_LEN: a shorter Bytes slice is copied into
+// an immediate and shares nothing.
+#define SLICE_KEEPS_TAIL 8
 // Two storage sizes: one the collector keeps among its small objects, and
 // one that spans several of its heap blocks, where a pointer into a later
 // block has to be traced back to the start of the object.
@@ -3473,15 +3491,17 @@ static void test_slices_keep_their_storage_alive(void) {
     size_t first = slice_keeps_lens[size] - SLICE_KEEPS_TAIL;
     for (int i = 0; i < SLICE_KEEPS_COUNT; i++) {
       BSTS_Array* items = BSTS_PTR(BSTS_Array, slice_keeps_arrays[size][i]);
-      BSTS_Bytes* bytes = bsts_bytes_unbox(slice_keeps_bytes[size][i]);
+      BValue bytes_value = slice_keeps_bytes[size][i];
+      assert(!bsts_is_immediate(bytes_value), "a slice this long is not an immediate");
+      BSTS_Bytes bytes = bsts_bytes_view(&bytes_value);
       assert(items->len == SLICE_KEEPS_TAIL, "an Array slice should keep its length");
-      assert(bytes->len == SLICE_KEEPS_TAIL, "a Bytes slice should keep its length");
+      assert(bytes.len == SLICE_KEEPS_TAIL, "a Bytes slice should keep its length");
       for (size_t idx = 0; idx < SLICE_KEEPS_TAIL; idx++) {
         assert(
             bsts_int64_to_int64(items->data[idx]) == slice_keeps_item(size, i, first + idx),
             "an Array slice should keep its items across collections");
         assert(
-            bytes->data[idx] == slice_keeps_byte(i, first + idx),
+            bytes.data[idx] == slice_keeps_byte(i, first + idx),
             "a Bytes slice should keep its bytes across collections");
       }
       slice_keeps_arrays[size][i] = 0;
@@ -4516,6 +4536,213 @@ static BValue bytes_foldr_times_3_plus_fn(BValue byte, BValue acc) {
   return bytes_fold_times_3_plus_fn(acc, byte);
 }
 
+static BValue bytes_sum_int64_fn(BValue acc, BValue item) {
+  return bsts_int64_from_int64(bsts_int64_to_int64(acc) + bsts_int64_to_int64(item));
+}
+
+// "acc * 256 + item" from the left, or "item * 256 + acc" from the right, so
+// the result shows the order of the items.
+static BValue bytes_shift_in_fn(BValue acc, BValue item) {
+  return bsts_int64_from_int64(bsts_int64_to_int64(acc) * 256 + bsts_int64_to_int64(item));
+}
+
+static BValue bytes_shift_in_right_fn(BValue item, BValue acc) {
+  return bytes_shift_in_fn(acc, item);
+}
+
+// A Bytes of the first `len` of `source`, built by a different external each
+// time `how` changes, so that each one is seen to make the same value.
+static BValue bytes_built(int how, const uint8_t* source, size_t len) {
+  BValue list = bsts_list_empty();
+  for (size_t i = len; i > 0; i--) {
+    list = bsts_list_cons(bsts_integer_from_int((int)source[i - 1]), list);
+  }
+  switch (how) {
+    case 0:
+      return bsts_bytes_wrap(source, len);
+    case 1:
+      return ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(list);
+    case 2:
+      return ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(
+          ___bsts_g_Bosatsu_l_Array_l_list__to__Array(list));
+    case 3: {
+      // one chunk per byte
+      BValue chunks = bsts_list_empty();
+      for (size_t i = len; i > 0; i--) {
+        chunks = bsts_list_cons(bsts_bytes_wrap(source + (i - 1), 1), chunks);
+      }
+      return ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(chunks);
+    }
+    default: {
+      // a slice out of the middle of a longer value
+      uint8_t padded[32];
+      memset(padded, 0xEE, sizeof(padded));
+      memcpy(padded + 7, source, len);
+      uint8_t* owned = bsts_bytes_alloc_data(sizeof(padded));
+      memcpy(owned, padded, sizeof(padded));
+      return ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+          bsts_bytes_wrap(owned, sizeof(padded)),
+          bsts_int64_from_int64(7),
+          bsts_int64_from_int64(7 + (int64_t)len));
+    }
+  }
+}
+
+#define BYTES_BUILT_WAYS 5
+
+// A Bytes of at most BSTS_TINY_BYTES_MAX_LEN bytes is an immediate, however
+// it was made, and every external reads both forms alike.
+static void test_bytes_immediate(void) {
+  static const uint8_t source[] = { 0, 255, 1, 128, 97, 98, 99, 7, 0, 200, 31, 32 };
+  BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
+
+  for (size_t len = 0; len <= sizeof(source); len++) {
+    BValue first = bytes_built(0, source, len);
+    for (int how = 0; how < BYTES_BUILT_WAYS; how++) {
+      BValue bytes = bytes_built(how, source, len);
+      assert(
+          bsts_is_immediate(bytes) == (len <= BSTS_TINY_BYTES_MAX_LEN),
+          "a Bytes is an immediate exactly when it has at most five bytes");
+      assert_bytes_equal(bytes, source, (int)len, "each way of building a Bytes gives the same bytes");
+      if (len <= BSTS_TINY_BYTES_MAX_LEN) {
+        assert(bytes == first, "equal short Bytes are the same word");
+      }
+      assert_int64_bits(
+          ___bsts_g_Bosatsu_l_Bytes_l_length__Bytes(bytes), (int64_t)len, "length_Bytes in both forms");
+      assert(
+          bsts_tag_of(___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(bytes, first)) == 1,
+          "cmp_Bytes of equal values is EQ");
+
+      int64_t sum = 0;
+      int64_t from_left = 0;
+      int64_t from_right = 0;
+      for (size_t i = 0; i < len; i++) {
+        sum += source[i];
+        from_left = from_left * 256 + source[i];
+        from_right = from_right * 256 + source[len - 1 - i];
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
+            (int64_t)source[i],
+            "get_or_Bytes reads each byte in both forms");
+      }
+      assert_int64_bits(
+          ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64((int64_t)len), echo_fn),
+          (int64_t)len,
+          "get_or_Bytes past the end calls the default");
+      if (len <= 7) {
+        // more bytes than that would overflow the Int64 that shows the order
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(
+                bytes, bsts_int64_from_int64(0), alloc_boxed_pure_fn2(bytes_shift_in_fn)),
+            from_left,
+            "foldl_Bytes visits the bytes first to last in both forms");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Bytes_l_foldr__Bytes(
+                bytes, alloc_boxed_pure_fn2(bytes_shift_in_right_fn), bsts_int64_from_int64(0)),
+            from_right,
+            "foldr_Bytes visits the bytes last to first in both forms");
+      }
+      assert_int64_bits(
+          ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(
+              bytes, bsts_int64_from_int64(0), alloc_boxed_pure_fn2(bytes_sum_int64_fn)),
+          sum,
+          "foldl_Bytes sums the bytes in both forms");
+
+      // round trips through List and Array
+      assert_bytes_equal(
+          ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(
+              ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(bytes)),
+          source, (int)len, "a Bytes survives the trip through an Int List");
+      assert_bytes_equal(
+          ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(
+              ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__Array(bytes)),
+          source, (int)len, "a Bytes survives the trip through an Int Array");
+
+      // every prefix, suffix and place of a byte
+      for (size_t cut = 0; cut <= len; cut++) {
+        BValue prefix = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+            bytes, bsts_int64_from_int64(0), bsts_int64_from_int64((int64_t)cut));
+        BValue suffix = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+            bytes, bsts_int64_from_int64((int64_t)cut), bsts_int64_from_int64((int64_t)len));
+        assert_bytes_equal(prefix, source, (int)cut, "a prefix slice in both forms");
+        assert_bytes_equal(suffix, source + cut, (int)(len - cut), "a suffix slice in both forms");
+        assert(
+            bsts_is_immediate(prefix) == (cut <= BSTS_TINY_BYTES_MAX_LEN),
+            "a slice is an immediate exactly when it has at most five bytes");
+        assert(
+            bsts_bool_value(___bsts_g_Bosatsu_l_Bytes_l_starts__with__Bytes(bytes, prefix)),
+            "a Bytes starts with each of its prefixes");
+        assert(
+            bsts_bool_value(___bsts_g_Bosatsu_l_Bytes_l_ends__with__Bytes(bytes, suffix)),
+            "a Bytes ends with each of its suffixes");
+        assert_bytes_equal(
+            ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(
+                bsts_list_cons(prefix, bsts_list_cons(suffix, bsts_list_empty()))),
+            source, (int)len, "a prefix and its suffix concatenate to the whole");
+        if (cut < len) {
+          int cmp = bsts_tag_of(___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(prefix, bytes));
+          assert(cmp == 0, "a proper prefix compares below the whole");
+          // the suffix is found where it starts, or earlier if it repeats
+          int64_t at = bsts_int64_to_int64(bsts_option_get(
+              ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(bytes, suffix, bsts_int64_from_int64(0))));
+          assert(at >= 0 && (size_t)at <= cut, "index_of_Bytes finds a suffix");
+          assert(
+              memcmp(source + at, source + cut, len - cut) == 0,
+              "index_of_Bytes points at a match");
+        }
+      }
+    }
+  }
+
+  // A short String and its UTF-8 bytes are the same word, and a long one
+  // shares its bytes with the Bytes made from it.
+  static const char* texts[] = { "", "a", "ab", "h\xC3\xA9", "abcde", "abcdef", "a longer string of text" };
+  for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+    size_t len = strlen(texts[i]);
+    BValue str = bsts_string_from_utf8_bytes_copy(len, texts[i]);
+    BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(str);
+    assert_bytes_equal(bytes, (const uint8_t*)texts[i], (int)len, "string_to_utf8_Bytes keeps the bytes");
+    BValue back = bsts_option_get(___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(bytes));
+    assert_string_bytes(back, texts[i], len, "utf8_Bytes_to_String keeps the bytes");
+    if (len <= BSTS_TINY_BYTES_MAX_LEN) {
+      assert(bytes == str, "a short String and its bytes are the same word");
+      assert(back == str, "a short Bytes and its String are the same word");
+    } else {
+      BSTS_String_View str_view = bsts_string_view_ref(&str);
+      BSTS_Bytes bytes_view = bsts_bytes_view(&bytes);
+      assert(
+          bytes_view.data == (const uint8_t*)str_view.bytes,
+          "a long String shares its bytes with its Bytes");
+    }
+  }
+
+  // Invalid UTF-8 is refused in the immediate form too.
+  static const uint8_t bad[] = { 0xC3 };
+  assert_option_none(
+      ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(bsts_bytes_wrap(bad, 1)),
+      "utf8_Bytes_to_String refuses a short invalid value");
+
+  // A BSTS_Bytes written by hand may be short. The externals read it as they
+  // read an immediate.
+  static const uint8_t two[] = { 4, 5 };
+  static const BSTS_Bytes by_hand = { two, 2 };
+  BValue by_hand_value = BSTS_VALUE_FROM_PTR(&by_hand);
+  assert(!bsts_is_immediate(by_hand_value), "a static BSTS_Bytes is behind a pointer");
+  BValue same = bsts_bytes_wrap(two, 2);
+  assert(
+      bsts_tag_of(___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(by_hand_value, same)) == 1,
+      "a short BSTS_Bytes equals the immediate with its bytes");
+  assert_bytes_equal(
+      ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+          by_hand_value, bsts_int64_from_int64(1), bsts_int64_from_int64(2)),
+      two + 1, 1, "a slice of a short BSTS_Bytes");
+
+  // The hex text names the bytes, not the word that holds them.
+  static const uint8_t hex_bytes[] = { 0x00, 0xFF, 0x1a };
+  BValue hex = ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__hex__String(bsts_bytes_wrap(hex_bytes, 3));
+  assert_string_bytes(hex, "00ff1a", 6, "bytes_to_hex_String of an immediate");
+}
+
 static void test_bytes_int64(void) {
   BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
   BValue build_fn = alloc_boxed_pure_fn1(bytes_index_plus_250_fn);
@@ -4526,12 +4753,12 @@ static void test_bytes_int64(void) {
   const uint8_t all[] = { 250, 251, 252, 253, 254, 255, 0, 1, 2 };
   assert_bytes_equal(bytes, all, 9, "tabulate_Bytes keeps the low eight bits");
   assert(
-      bsts_bytes_unbox(
-          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(0), build_fn))->len == 0,
+      bytes_len(
+          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(0), build_fn)) == 0,
       "tabulate_Bytes of zero is empty");
   assert(
-      bsts_bytes_unbox(
-          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(INT64_MIN), build_fn))->len == 0,
+      bytes_len(
+          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(INT64_MIN), build_fn)) == 0,
       "tabulate_Bytes of a negative count is empty");
 
   assert_int64_bits(
@@ -4570,19 +4797,19 @@ static void test_bytes_int64(void) {
       head, 4, "slice_Bytes clamps a negative start");
   assert_bytes_equal(tail_view, tail, 3, "slice_Bytes clamps a large end");
   assert(
-      bsts_bytes_unbox(
+      bytes_len(
           ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
-              bytes, bsts_int64_from_int64(4), bsts_int64_from_int64(4)))->len == 0,
+              bytes, bsts_int64_from_int64(4), bsts_int64_from_int64(4))) == 0,
       "slice_Bytes of an empty range is empty");
   assert(
-      bsts_bytes_unbox(
+      bytes_len(
           ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
-              bytes, bsts_int64_from_int64(5), bsts_int64_from_int64(2)))->len == 0,
+              bytes, bsts_int64_from_int64(5), bsts_int64_from_int64(2))) == 0,
       "slice_Bytes with the start after the end is empty");
   assert(
-      bsts_bytes_unbox(
+      bytes_len(
           ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
-              bytes, bsts_int64_from_int64(0), bsts_int64_from_int64(-1)))->len == 0,
+              bytes, bsts_int64_from_int64(0), bsts_int64_from_int64(-1))) == 0,
       "slice_Bytes with a negative end is empty");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(tail_view, bsts_int64_from_int64(2), echo_fn),
@@ -6146,7 +6373,7 @@ static void test_random_worker(void) {
   bsts_core_test_random_started = NULL;
   BValue bytes = assert_prog_success(result, "random draw with concurrent timer");
   assert(atomic_load(&random_timer_fired), "the IO worker should have waited for the timer");
-  assert(bsts_bytes_unbox(bytes)->len == count, "the draw must be complete");
+  assert(bytes_len(bytes) == count, "the draw must be complete");
 }
 
 static int prog_runner_releases;
@@ -8353,10 +8580,10 @@ static BValue io_system_native_platform_fn(BValue arg) {
 }
 
 static void assert_path_equals(BValue path, const char* expected, const char* message) {
-  BSTS_Bytes* got = bsts_bytes_unbox(path);
+  BSTS_Bytes got = bsts_bytes_view(&path);
   size_t len = strlen(expected);
-  if (got->len != len || memcmp(got->data, expected, len) != 0) {
-    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, (int)got->len, (const char*)got->data);
+  if (got.len != len || memcmp(got.data, expected, len) != 0) {
+    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, (int)got.len, (const char*)got.data);
     exit(1);
   }
 }
@@ -8687,6 +8914,7 @@ int main(int argc, char** argv) {
   test_int64();
   test_array_int64();
   test_array_single_element_updates();
+  test_bytes_immediate();
   test_bytes_int64();
 #if !defined(_WIN32)
   test_oversized_results_abort();

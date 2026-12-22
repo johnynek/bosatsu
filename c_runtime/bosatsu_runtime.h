@@ -90,8 +90,10 @@ typedef struct BSTS_String_View {
 
 // The layout of a String that is not an immediate: `len` bytes of UTF-8
 // starting at `bytes`. It is the layout of a Bytes (BSTS_Bytes in
-// bosatsu_ext_Bosatsu_l_Bytes.h), and like it is part of the runtime's
-// interface: generated code builds static strings with
+// bosatsu_ext_Bosatsu_l_Bytes.h), whose short values are immediates with
+// the encoding of a tiny String, so a String and its UTF-8 bytes look
+// alike in both forms. Like the layout of a Bytes it is part of the
+// runtime's interface: generated code builds static strings with
 // BSTS_STATIC_STRING_INIT and may read both fields.
 //   - bytes[0] through bytes[len - 1] are well-formed UTF-8. They are not
 //     written once Bosatsu code can see the String, and nothing promises a
