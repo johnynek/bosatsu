@@ -888,6 +888,33 @@ def get_or_Bytes(bytes_value, idx, default):
         return _BYTE_INT64[b.data[b.offset + i]]
     return default(idx)
 
+# The `width` bytes that start at idx as one number, or default(idx) when
+# they are not all in range. Four bytes are unsigned. Eight are the bits of
+# an Int64, so they are read as signed.
+def _get_fixed_or_Bytes(bytes_value, idx, default, width, byteorder):
+    b = _as_bosatsu_bytes(bytes_value)
+    if b is None:
+        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
+    i = _expect_int64(idx)
+    if 0 <= i <= b.length - width:
+        start = b.offset + i
+        return _box_int64(
+            int.from_bytes(b.data[start:start + width], byteorder, signed=(width == 8))
+        )
+    return default(idx)
+
+def get_le32_or_Bytes(bytes_value, idx, default):
+    return _get_fixed_or_Bytes(bytes_value, idx, default, 4, "little")
+
+def get_be32_or_Bytes(bytes_value, idx, default):
+    return _get_fixed_or_Bytes(bytes_value, idx, default, 4, "big")
+
+def get_le64_or_Bytes(bytes_value, idx, default):
+    return _get_fixed_or_Bytes(bytes_value, idx, default, 8, "little")
+
+def get_be64_or_Bytes(bytes_value, idx, default):
+    return _get_fixed_or_Bytes(bytes_value, idx, default, 8, "big")
+
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:

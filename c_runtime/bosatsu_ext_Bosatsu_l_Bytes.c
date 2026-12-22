@@ -338,6 +338,81 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BV
   return call_fn1(default_fn, index);
 }
 
+// Whether the `width` bytes that start at `idx` are all among `len` bytes.
+// Written so that nothing overflows for any idx.
+static inline _Bool bsts_width_in_range(int64_t idx, size_t len, size_t width)
+{
+  return idx >= 0 && len >= width && (uint64_t)idx <= (uint64_t)(len - width);
+}
+
+// The bytes at `p` as one number. Each is written as shifts of single
+// bytes, which does not depend on the byte order or the alignment rules of
+// the machine, and which compilers turn into one load, with a byte swap
+// where the orders differ.
+static inline uint32_t bsts_load_le32(const uint8_t *p)
+{
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint32_t bsts_load_be32(const uint8_t *p)
+{
+  return (uint32_t)p[3] | ((uint32_t)p[2] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[0] << 24);
+}
+
+static inline uint64_t bsts_load_le64(const uint8_t *p)
+{
+  return (uint64_t)bsts_load_le32(p) | ((uint64_t)bsts_load_le32(p + 4) << 32);
+}
+
+static inline uint64_t bsts_load_be64(const uint8_t *p)
+{
+  return (uint64_t)bsts_load_be32(p + 4) | ((uint64_t)bsts_load_be32(p) << 32);
+}
+
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 4))
+  {
+    return bsts_int64_from_bits((uint64_t)bsts_load_le32(b.data + idx));
+  }
+  return call_fn1(default_fn, index);
+}
+
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 4))
+  {
+    return bsts_int64_from_bits((uint64_t)bsts_load_be32(b.data + idx));
+  }
+  return call_fn1(default_fn, index);
+}
+
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 8))
+  {
+    return bsts_int64_from_bits(bsts_load_le64(b.data + idx));
+  }
+  return call_fn1(default_fn, index);
+}
+
+BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_width_in_range(idx, b.len, 8))
+  {
+    return bsts_int64_from_bits(bsts_load_be64(b.data + idx));
+  }
+  return call_fn1(default_fn, index);
+}
+
 BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);

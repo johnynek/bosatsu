@@ -4613,13 +4613,14 @@ static void test_bytes_immediate(void) {
           bsts_tag_of(___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(bytes, first)) == 1,
           "cmp_Bytes of equal values is EQ");
 
-      int64_t sum = 0;
-      int64_t from_left = 0;
-      int64_t from_right = 0;
+      // unsigned, since past seven bytes the shifts drop the high ones
+      uint64_t sum = 0;
+      uint64_t from_left = 0;
+      uint64_t from_right = 0;
       for (size_t i = 0; i < len; i++) {
         sum += source[i];
-        from_left = from_left * 256 + source[i];
-        from_right = from_right * 256 + source[len - 1 - i];
+        from_left = (from_left << 8) + source[i];
+        from_right = (from_right << 8) + source[len - 1 - i];
         assert_int64_bits(
             ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
             (int64_t)source[i],
@@ -4741,6 +4742,60 @@ static void test_bytes_immediate(void) {
   static const uint8_t hex_bytes[] = { 0x00, 0xFF, 0x1a };
   BValue hex = ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__hex__String(bsts_bytes_wrap(hex_bytes, 3));
   assert_string_bytes(hex, "00ff1a", 6, "bytes_to_hex_String of an immediate");
+}
+
+static BValue bytes_miss_fn(BValue idx) {
+  // Far from any index the test asks for, and from any 32-bit read.
+  // Unsigned, so that the lowest index wraps.
+  return bsts_int64_from_bits(bsts_int64_to_bits(idx) - (UINT64_C(1) << 40));
+}
+
+// The 32 and 64 bit readers against a byte-by-byte model, at every index
+// around values of every short length, in both forms and on a slice.
+static void test_bytes_fixed_width(void) {
+  static const uint8_t source[] = {
+    0x01, 0x80, 0xFF, 0x00, 0x7F, 0xA5, 0x10, 0xFE, 0x02, 0x81, 0x33, 0xC0, 0x44, 0x9D, 0x00, 0xFF, 0x08
+  };
+  typedef BValue (*Reader)(BValue, BValue, BValue);
+  static const struct { Reader read; size_t width; int big; const char* name; } readers[] = {
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes, 4, 0, "get_le32_or_Bytes" },
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes, 4, 1, "get_be32_or_Bytes" },
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__le64__or__Bytes, 8, 0, "get_le64_or_Bytes" },
+    { ___bsts_g_Bosatsu_l_Bytes_l_get__be64__or__Bytes, 8, 1, "get_be64_or_Bytes" },
+  };
+  BValue miss_fn = alloc_boxed_pure_fn1(bytes_miss_fn);
+  static const int64_t far[] = { INT64_MIN, INT64_MIN + 1, INT64_MAX, INT64_MAX - 3, INT64_MAX - 7, (INT64_C(1) << 32), (INT64_C(1) << 32) + 1 };
+
+  for (size_t len = 0; len <= sizeof(source); len++) {
+    for (int how = 0; how < BYTES_BUILT_WAYS; how += BYTES_BUILT_WAYS - 1) {
+      // how is 0, a wrapped buffer, then the slice out of a longer one
+      BValue bytes = bytes_built(how, source, len);
+      for (size_t r = 0; r < sizeof(readers) / sizeof(readers[0]); r++) {
+        size_t width = readers[r].width;
+        for (int64_t idx = -9; idx <= (int64_t)len + 9; idx++) {
+          uint64_t expected;
+          if (idx >= 0 && (size_t)idx + width <= len) {
+            expected = 0;
+            for (size_t k = 0; k < width; k++) {
+              // most significant byte first
+              size_t at = readers[r].big ? k : width - 1 - k;
+              expected = (expected << 8) | source[(size_t)idx + at];
+            }
+          } else {
+            expected = (uint64_t)(idx - (INT64_C(1) << 40));
+          }
+          assert_int64_bits(
+              readers[r].read(bytes, bsts_int64_from_int64(idx), miss_fn), expected, readers[r].name);
+        }
+        for (size_t f = 0; f < sizeof(far) / sizeof(far[0]); f++) {
+          assert_int64_bits(
+              readers[r].read(bytes, bsts_int64_from_int64(far[f]), miss_fn),
+              (uint64_t)far[f] - (UINT64_C(1) << 40),
+              "an index far out of range misses and is not narrowed");
+        }
+      }
+    }
+  }
 }
 
 static void test_bytes_int64(void) {
@@ -8915,6 +8970,7 @@ int main(int argc, char** argv) {
   test_array_int64();
   test_array_single_element_updates();
   test_bytes_immediate();
+  test_bytes_fixed_width();
   test_bytes_int64();
 #if !defined(_WIN32)
   test_oversized_results_abort();

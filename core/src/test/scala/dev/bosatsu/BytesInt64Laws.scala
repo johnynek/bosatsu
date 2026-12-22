@@ -115,6 +115,67 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     }
   }
 
+  // Bytes of any value: the readers below combine them, so each bit of
+  // each byte matters. Up to 20, to cover reads at several positions.
+  private val genWordCase: Gen[(Vector[Byte], Long, Long, Long)] =
+    for {
+      size <- Gen.choose(0, 20)
+      values <- Gen.listOfN(size, Gen.choose(Byte.MinValue, Byte.MaxValue))
+      start <- genPosition(size)
+      end <- genPosition(size)
+      idx <- genPosition(size)
+    } yield (values.toVector, start, end, idx)
+
+  test("the 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
+    forAll(genWordCase) { case (values, start, end, idx) =>
+      val sliced =
+        PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
+      val visible = sliceModel(values, start, end)
+
+      // The model: `width` bytes from idx, the first one the most
+      // significant, or a miss when one of them is out of range.
+      def bigEndian(width: Int, order: Vector[Byte] => Vector[Byte]): Either[Long, Long] =
+        if (0L <= idx && idx <= visible.length.toLong - width)
+          Right(
+            order(visible.slice(idx.toInt, idx.toInt + width))
+              .foldLeft(0L)((acc, byte) => (acc << 8) | unsigned(byte))
+          )
+        else Left(idx)
+
+      val readers = List(
+        (4, false, PredefImpl.get_le32_or_Bytes),
+        (4, true, PredefImpl.get_be32_or_Bytes),
+        (8, false, PredefImpl.get_le64_or_Bytes),
+        (8, true, PredefImpl.get_be64_or_Bytes)
+      )
+      readers.foreach { case (width, isBig, reader) =>
+        val expected =
+          bigEndian(width, bytes => if (isBig) bytes else bytes.reverse)
+        var askedWith = Option.empty[Long]
+        val got = int64Value(
+          reader(
+            sliced,
+            int64(idx),
+            FnValue { args =>
+              askedWith = Some(int64Value(args.head))
+              int64(Long.MinValue + 7L)
+            }
+          )
+        )
+        expected match {
+          case Right(value) =>
+            assertEquals(got, value, s"width $width, big endian $isBig")
+            assertEquals(askedWith, None)
+            if (width == 4) assert(0L <= got && got <= 0xffffffffL, got.toString)
+          case Left(missed) =>
+            // A miss hands the index it was asked for to the default.
+            assertEquals(got, Long.MinValue + 7L)
+            assertEquals(askedWith, Some(missed))
+        }
+      }
+    }
+  }
+
   test("foldl_Bytes visits each unsigned byte from left to right") {
     forAll(genSliceCase) { case (values, start, end, _) =>
       val sliced =

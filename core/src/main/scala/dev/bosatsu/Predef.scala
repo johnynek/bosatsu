@@ -114,6 +114,22 @@ object Predef {
         FfiCall.Fn3(PredefImpl.get_or_Bytes(_, _, _))
       )
       .add(
+        BytesPackage.external("get_le32_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_le32_or_Bytes(_, _, _))
+      )
+      .add(
+        BytesPackage.external("get_be32_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_be32_or_Bytes(_, _, _))
+      )
+      .add(
+        BytesPackage.external("get_le64_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_le64_or_Bytes(_, _, _))
+      )
+      .add(
+        BytesPackage.external("get_be64_or_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_be64_or_Bytes(_, _, _))
+      )
+      .add(
         BytesPackage.external("foldl_Bytes"),
         FfiCall.Fn3(PredefImpl.foldl_Bytes(_, _, _))
       )
@@ -4262,6 +4278,49 @@ object PredefImpl {
 
   def get_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
     get_map_Bytes(bytesValue, index, default, FnValue.identity)
+
+  /** The `width` bytes that start at `index`, read as one unsigned number
+    * with the first byte the most significant when `bigEndian` and the least
+    * significant otherwise. `width` is 4 or 8. Eight bytes fill the Long, so
+    * the last byte read into the top can make it negative. If the bytes are
+    * not all in range the result is `default(index)`.
+    */
+  private def getFixedOrBytes(
+      bytesValue: Value,
+      index: Value,
+      default: Value,
+      width: Int,
+      bigEndian: Boolean
+  ): Value = {
+    val bytes = asBytes(bytesValue)
+    val idx = asInt64(index)
+    // len - width is negative for a Bytes shorter than width, so no idx
+    // passes, and no sum here can overflow.
+    if (idx >= 0L && idx <= (bytes.len - width).toLong) {
+      val start = bytes.offset + idx.toInt
+      var acc = 0L
+      var read = 0
+      while (read < width) {
+        // Read from the most significant byte down.
+        val at = if (bigEndian) read else width - 1 - read
+        acc = (acc << 8) | (bytes.data(start + at).toLong & 0xffL)
+        read = read + 1
+      }
+      vi64(acc)
+    } else default.asFn(NonEmptyList(index, Nil))
+  }
+
+  def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    getFixedOrBytes(bytesValue, index, default, 4, bigEndian = false)
+
+  def get_be32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    getFixedOrBytes(bytesValue, index, default, 4, bigEndian = true)
+
+  def get_le64_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    getFixedOrBytes(bytesValue, index, default, 8, bigEndian = false)
+
+  def get_be64_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+    getFixedOrBytes(bytesValue, index, default, 8, bigEndian = true)
 
   def foldl_Bytes(bytesValue: Value, init: Value, fn: Value): Value = {
     val bytes = asBytes(bytesValue)

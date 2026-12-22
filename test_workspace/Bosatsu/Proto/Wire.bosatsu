@@ -5,6 +5,9 @@ from Bosatsu/Bytes import (
   Bytes,
   concat_all_Bytes,
   get_Bytes,
+  get_le32_or_Bytes,
+  get_le64_or_Bytes,
+  index_in_range_Bytes,
   length_Bytes,
   slice_Bytes,
   tabulate_Bytes,
@@ -131,25 +134,22 @@ def read_varint(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
   go(start, zero, zero, 9)
 
 # Read width bytes, the least significant first.
-def read_fixed(bytes: Bytes, start: Int64, width: Int) -> Option[(Int64, Int64)]:
-  end = add_Int64(start, i64(width))
-  def go(remaining, pos, acc):
-    loop remaining:
-      if cmp_Int(remaining, 0) matches GT:
-        prev = sub_Int64(pos, one)
-        match get_Bytes(bytes, prev):
-          case None: None
-          case Some(byte):
-            go(remaining.sub(1), prev, or_Int64(shift_left_Int64(acc, i64(8)), byte))
-      else:
-        Some((acc, end))
-  go(width, end, zero)
-
+# Fixed-width fields are little-endian. A 32-bit read is never negative, so
+# a negative default marks the bytes that are missing.
 def read_fixed32(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  read_fixed(bytes, start, 4)
+  value = get_le32_or_Bytes(bytes, start, _ -> i64(-1))
+  if cmp_Int64(value, zero) matches LT: None
+  else: Some((value, add_Int64(start, i64(4))))
 
+# Every Int64 is a possible 64-bit read, so check the first and the last
+# byte, which puts all eight in range.
 def read_fixed64(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  read_fixed(bytes, start, 8)
+  last = add_Int64(start, i64(7))
+  if index_in_range_Bytes(bytes, start):
+    if index_in_range_Bytes(bytes, last):
+      Some((get_le64_or_Bytes(bytes, start, _ -> zero), add_Int64(last, one)))
+    else: None
+  else: None
 
 # The number of seven-bit groups that hold every set bit of value: at
 # least one, and ten when bit 63 is set.
