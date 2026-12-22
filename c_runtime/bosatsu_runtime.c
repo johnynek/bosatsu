@@ -68,10 +68,6 @@ static inline _Bool bsts_is_tiny_string(BValue value) {
   return (value & TAG_MASK) == TINY_STRING_TAG;
 }
 
-static inline const char* bsts_tiny_string_data_ptr(const BValue* value_ref) {
-  return ((const char*)(const void*)value_ref) + 1;
-}
-
 static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_name) {
   if (len >= BSTS_STRING_LEN_LIMIT) {
     fprintf(stderr, "%s: string length %zu exceeds supported max (%zu)\n",

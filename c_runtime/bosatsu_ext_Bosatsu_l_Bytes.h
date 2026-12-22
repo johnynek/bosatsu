@@ -46,7 +46,7 @@ static inline BSTS_Bytes bsts_bytes_view(const BValue *value_ref)
   if (bsts_is_immediate(value))
   {
     BSTS_Bytes view;
-    view.data = ((const uint8_t *)(const void *)value_ref) + 1;
+    view.data = (const uint8_t *)bsts_tiny_string_data_ptr(value_ref);
     view.len = bsts_tiny_string_len(value);
     return view;
   }

@@ -309,6 +309,13 @@ static inline size_t bsts_tiny_string_len(BValue value) {
   return (size_t)((value >> 2) & (BValue)0x7);
 }
 
+// The bytes of an immediate String or Bytes. They are in the word itself,
+// so the pointer is into `*value_ref`, and is good only while that word
+// stays where it is and unchanged.
+static inline const char* bsts_tiny_string_data_ptr(const BValue* value_ref) {
+  return ((const char*)(const void*)value_ref) + 1;
+}
+
 static inline unsigned char bsts_tiny_string_u8_at(BValue value, size_t idx) {
   return (unsigned char)((value >> bsts_tiny_string_shift(idx)) & 0xFF);
 }
