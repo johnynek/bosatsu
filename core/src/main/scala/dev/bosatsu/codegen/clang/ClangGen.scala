@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
-import dev.bosatsu.matchless.Expr.{canonicalLambda, flattenApp2, hasSideEffect, isIdentity}
+import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
 import dev.bosatsu.matchless.StringLoop
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
@@ -18,6 +18,7 @@ import dev.bosatsu.{
   Package,
   PackageName,
   Predef,
+  PredefNames,
   TypeName
 }
 import dev.bosatsu.matchless.Expr
@@ -1369,33 +1370,90 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         }
       }
 
+      enum AppStep {
+        case Binary(fn: Expr[K], left: Expr[K])
+        case IntUnit(fn: Code.Ident)
+      }
+
+      val increment = AppStep.IntUnit(RuntimeIdent("bsts_integer_inc"))
+      val decrement = AppStep.IntUnit(RuntimeIdent("bsts_integer_dec"))
+
+      def intUnit(arg: Expr[K]): Int =
+        arg match {
+          case Literal(Lit.Integer(value)) =>
+            if (value == BigInteger.ONE) 1
+            else if (value == ClangGen.negativeOne) -1
+            else 0
+          case _ => 0
+        }
+
+      def lowerAppChain(app: Expr[K]): T[Code.ValueLike] = {
+        // Follow the right operand of each binary call, or the operand kept
+        // by a unit adjustment. Collect inside-out to lower the chain in one
+        // pass, including chains whose unit literal is on the right.
+        @annotation.tailrec
+        def collect(
+            expr: Expr[K],
+            steps: List[AppStep]
+        ): (List[AppStep], Expr[K]) =
+          expr match {
+            case App(fn, NonEmptyList(left, right :: Nil)) =>
+              val leftUnit = fn match {
+                case Global(_, PackageName.PredefName, PredefNames.add) =>
+                  intUnit(left)
+                case _ => 0
+              }
+              if (leftUnit != 0)
+                collect(right, (if (leftUnit == 1) increment else decrement) :: steps)
+              else {
+                val rightUnit = fn match {
+                  case Global(_, PackageName.PredefName, PredefNames.add) =>
+                    intUnit(right)
+                  case Global(_, PackageName.PredefName, PredefNames.sub) =>
+                    -intUnit(right)
+                  case _ => 0
+                }
+                if (rightUnit != 0)
+                  collect(left, (if (rightUnit == 1) increment else decrement) :: steps)
+                else collect(right, AppStep.Binary(fn, left) :: steps)
+              }
+            case _ => (steps, expr)
+          }
+
+        val (steps, last) = collect(app, Nil)
+        // Keep both the generated expression and the C parser's nesting
+        // depth bounded across long chains of calls.
+        val maxDepth = 32
+        val spills = steps.lengthCompare(maxDepth) > 0
+        steps.foldLeft((0, innerToValue(last))) {
+          case ((depth, tail), step) =>
+            val tail1 =
+              if (depth < maxDepth) tail
+              else tail.flatMap(bindValue("app_tail", _))
+            val value = step match {
+              case AppStep.IntUnit(fn) =>
+                tail1.flatMap(_.onExpr(e => pv(fn(e)))(newLocalName))
+              case AppStep.Binary(callee, left) =>
+                val args =
+                  (lowerArgument(left), tail1).mapN { (arg, right) =>
+                    NonEmptyList.of(arg, CallArgument(right, canDelay = false))
+                  }
+                applyExpr(callee, args, ordered = spills)
+            }
+            val depth1 = if (depth < maxDepth) depth + 1 else 1
+            (depth1, value)
+        }._2
+      }
+
       def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
         app match {
           case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
             optimizeInt64LiteralCall(pack, fnName, args)
               .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
+          case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
+            lowerAppChain(binary)
           case App(fn, args) =>
-            flattenApp2(app) match {
-              case Some((steps, last)) =>
-                // Keep both the generated expression and the C parser's
-                // nesting depth bounded across long chains of calls.
-                val maxDepth = 32
-                val spills = steps.tail.lengthCompare(maxDepth) >= 0
-                steps.toList.foldRight((0, innerToValue(last))) {
-                  case ((callee, arg), (depth, tail)) =>
-                    val tail1 =
-                      if (depth < maxDepth) tail
-                      else tail.flatMap(bindValue("app_tail", _))
-                    val args1 =
-                      (lowerArgument(arg), tail1).mapN { (left, right) =>
-                        NonEmptyList.of(left, CallArgument(right, canDelay = false))
-                      }
-                    val depth1 = if (depth < maxDepth) depth + 1 else 1
-                    (depth1, applyExpr(callee, args1, ordered = spills))
-                }._2
-              case None =>
-                applyExpr(fn, args.traverse(lowerArgument), ordered = false)
-            }
+            applyExpr(fn, args.traverse(lowerArgument), ordered = false)
         }
 
       def stringLoop(fold: StringLoop.Fold[K]): T[Code.ValueLike] = {
@@ -2503,6 +2561,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 object ClangGen {
   private val integerFromInt: Code.Ident =
     RuntimeIdent("bsts_integer_from_int")
+
+  private val negativeOne: BigInteger = BigInteger.ONE.negate()
 
   // BSTS_SMALL_INT_PAYLOAD_BITS in bosatsu_runtime.h: an Int that fits in
   // this many bits, its sign among them, is held in the BValue itself, and

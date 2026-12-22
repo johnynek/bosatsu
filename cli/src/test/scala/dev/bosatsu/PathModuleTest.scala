@@ -397,8 +397,7 @@ class PathModuleTest extends munit.FunSuite {
           val byName = outs.map { case (path, doc) =>
             (path.getFileName.toString, doc.render(100))
           }.toMap
-          // add and eq_Int are externals too, but the runtime's own header
-          // defines them, and a stub beside output.c would hide it
+          // The add and eq_Int calls lower to helpers in bosatsu_runtime.h.
           assertEquals(
             byName.keySet,
             Set("output.c", "bosatsu_ext_My_l_Native.h")
@@ -409,7 +408,9 @@ class PathModuleTest extends munit.FunSuite {
             byName("bosatsu_ext_My_l_Native.h")
           )
           val code = byName("output.c")
-          assert(code.contains("#include \"bosatsu_ext_Bosatsu_l_Predef.h\""), code)
+          assert(code.contains("#include \"bosatsu_runtime.h\""), code)
+          assert(code.contains("bsts_integer_inc("), code)
+          assert(code.contains("bsts_integer_equals("), code)
           assert(code.contains("#include \"bosatsu_ext_My_l_Native.h\""), code)
         case other => fail(s"expected transpile output: $other")
       }

@@ -486,6 +486,24 @@ static inline BValue bsts_integer_add(BValue left, BValue right) {
   return bsts_integer_add_slow(left, right);
 }
 
+// For a small Int n, adding or subtracting 2 from the word 2n + 1 keeps
+// the tag and encodes n +/- 1 unless n is already at that end of the range.
+// BValue is unsigned, so the word can wrap when crossing zero.
+static inline BValue bsts_integer_inc(BValue v) {
+  if (BSTS_LIKELY(bsts_integer_is_small(v) && v != (BValue)INT64_MAX)) {
+    return v + 2;
+  }
+  return bsts_integer_add_slow(v, bsts_integer_from_int(1));
+}
+
+static inline BValue bsts_integer_dec(BValue v) {
+  if (BSTS_LIKELY(bsts_integer_is_small(v) &&
+                  v != (UINT64_C(1) << 63) + 1)) {
+    return v - 2;
+  }
+  return bsts_integer_add_slow(v, bsts_integer_from_int(-1));
+}
+
 BValue bsts_integer_sub_slow(BValue left, BValue right);
 // (&Integer, &Integer) -> Integer
 static inline BValue bsts_integer_sub(BValue left, BValue right) {

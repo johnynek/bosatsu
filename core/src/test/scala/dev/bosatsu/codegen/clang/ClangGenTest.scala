@@ -2,6 +2,7 @@ package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.FromTypedExpr
 import dev.bosatsu.matchless
+import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.genValidUtf
 import dev.bosatsu.IorMethods.IorExtension
@@ -18,6 +19,7 @@ import dev.bosatsu.{
   Platform,
   Predef,
   PredefImpl,
+  PredefNames,
   PackageName,
   TestUtils,
   Require,
@@ -25,6 +27,9 @@ import dev.bosatsu.{
 }
 import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
+import dev.bosatsu.rankn.Type
+import java.math.BigInteger
+import scala.collection.immutable.{SortedMap, SortedSet}
 import org.scalacheck.{Prop, Gen}
 
 class ClangGenTest extends munit.ScalaCheckSuite {
@@ -872,79 +877,160 @@ main = pick
     )
     val mainExpr: matchless.Expr[Unit] =
       matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
-    val pn = PackageName.parts("Test", "GuardCoverage")
+    val rendered = renderMatchlessMain(mainExpr, Map.empty)
+    assert(rendered.contains("< 2"), rendered)
+    assert(rendered.contains(">= 3"), rendered)
+    assert(rendered.contains("== 1"), rendered)
+    assert(rendered.contains("== 3"), rendered)
+    assert(rendered.contains("!= 1"), rendered)
+    assert(rendered.contains("!= 3"), rendered)
+    assert(rendered.contains("||"), rendered)
+    assert(rendered.contains("&&"), rendered)
+    assert(
+      // no variant of this enum has fields: the value is the variant
+      "int __bsts_l_variant\\d+ = \\(int\\)__bsts_b_v\\d+;".r
+        .findFirstIn(rendered)
+        .nonEmpty,
+      rendered
+    )
+    assert(!rendered.contains("get_variant"), rendered)
+  }
+
+  private def renderMatchlessMain(
+      mainExpr: matchless.Expr[Unit],
+      externalFns: Map[PackageName, List[(Identifier.Bindable, Type)]]
+  ): String = {
+    val pn = PackageName.parts("Test")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
         def compare(x: Unit, y: Unit): Int = 0
       }
-      val keyShow: cats.Show[Unit] = cats.Show.show(_ => "root")
+      val keyShow: Show[Unit] = Show.show(_ => "root")
       def identOf(k: Unit, p: PackageName): NonEmptyList[String] = p.parts
       def depFor(src: Unit, p: PackageName): Unit = ()
       def rootKey: Unit = ()
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
-      val compiled = scala.collection.immutable.SortedMap(
+      val compiled = SortedMap(
         () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
       )
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
-      ): scala.collection.immutable.SortedMap[Unit, FromTypedExpr.Compiled[
-        Unit
-      ]] =
-        compiled
+      ): SortedMap[Unit, FromTypedExpr.Compiled[Unit]] = compiled
       def exportedValues(
           packageName: PackageName
-      ): Option[Map[Identifier.Bindable, dev.bosatsu.rankn.Type]] =
+      ): Option[Map[Identifier.Bindable, Type]] =
         None
       def exportedTestEntry(
           packageName: PackageName,
           bindable: Identifier.Bindable
-      ): Option[dev.bosatsu.Package.TestEntry[Any]] =
+      ): Option[Package.TestEntry[Any]] =
         None
       val testEntries = Map.empty
       def mainValues(
-          mainTypeFn: dev.bosatsu.rankn.Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, dev.bosatsu.rankn.Type)] =
+          mainTypeFn: Type => Boolean
+      ): Map[PackageName, (Identifier.Bindable, Type)] =
         Map.empty
-      val externals = scala.collection.immutable.SortedMap(
-        () -> Map.empty[PackageName, List[
-          (Identifier.Bindable, dev.bosatsu.rankn.Type)
-        ]]
-      )
+      val externals = SortedMap(() -> externalFns)
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
       def rootPackages =
-        scala.collection.immutable.SortedSet(pn)
+        SortedSet(pn)
     }
-    val renderedE = new ClangGen(ns).renderMain(
-      pn,
-      Identifier.Name("main"),
-      Code.Ident("run_main")
+    new ClangGen(ns)
+      .renderMain(pn, Identifier.Name("main"), Code.Ident("run_main"))
+      .fold(err => fail(err.toString), _.render(120))
+  }
+
+  test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
+    import matchless.{App, Expr, Global, Lambda, Literal, Local}
+
+    val predef = PackageName.PredefName
+    val other = PackageName.parts("Other")
+    val add = Global((), predef, PredefNames.add)
+    val sub = Global((), predef, PredefNames.sub)
+    val otherAdd = Global((), other, PredefNames.add)
+    val x = Identifier.Name("x")
+    val f = Identifier.Name("f")
+    val g = Identifier.Name("g")
+    val operand = App(Local(f), NonEmptyList.one(Local(x)))
+    val one = Literal(Lit(1))
+    val negOne = Literal(Lit(-1))
+
+    def call(fn: Expr[Unit], left: Expr[Unit], right: Expr[Unit]): Expr[Unit] =
+      App(fn, NonEmptyList.of(left, right))
+
+    val intBinType =
+      Type.Fun(NonEmptyList.of(Type.IntType, Type.IntType), Type.IntType)
+    val externals = Map[PackageName, List[(Identifier.Bindable, Type)]](
+      predef -> List(PredefNames.add -> intBinType, PredefNames.sub -> intBinType),
+      other -> List(PredefNames.add -> intBinType)
     )
-    renderedE match {
-      case Left(err) =>
-        fail(err.toString)
-      case Right(doc) =>
-        val rendered = doc.render(120)
-        assert(rendered.contains("< 2"), rendered)
-        assert(rendered.contains(">= 3"), rendered)
-        assert(rendered.contains("== 1"), rendered)
-        assert(rendered.contains("== 3"), rendered)
-        assert(rendered.contains("!= 1"), rendered)
-        assert(rendered.contains("!= 3"), rendered)
-        assert(rendered.contains("||"), rendered)
-        assert(rendered.contains("&&"), rendered)
-        assert(
-          // no variant of this enum has fields: the value is the variant
-          "int __bsts_l_variant\\d+ = \\(int\\)__bsts_b_v\\d+;".r
-            .findFirstIn(rendered)
-            .nonEmpty,
-          rendered
-        )
-        assert(!rendered.contains("get_variant"), rendered)
+
+    def render(body: Expr[Unit]): String = {
+      val main = Lambda(Nil, None, NonEmptyList.of(f, g, x), body)
+      extractCFunction(renderMatchlessMain(main, externals), "_l_main(BValue")
     }
+
+    val inc = "bsts_integer_inc("
+    val dec = "bsts_integer_dec("
+    val genericAdd = "___bsts_g_Bosatsu_l_Predef_l_add("
+    val genericSub = "___bsts_g_Bosatsu_l_Predef_l_sub("
+    def occurrences(code: String, text: String): Int =
+      code.sliding(text.length).count(_ == text)
+
+    // Supply Matchless directly to cover both operand orders before any
+    // normalization can commute or combine the literals.
+    val specialized = List(
+      call(add, one, operand) -> inc,
+      call(add, operand, one) -> inc,
+      call(add, negOne, operand) -> dec,
+      call(add, operand, negOne) -> dec,
+      call(sub, operand, one) -> dec,
+      call(sub, operand, negOne) -> inc
+    )
+    specialized.foreach { case (body, helper) =>
+      val code = render(body)
+      assertEquals(occurrences(code, helper), 1, code)
+      assertEquals(occurrences(code, "call_fn1("), 1, code)
+      assert(!code.contains(genericAdd), code)
+      assert(!code.contains(genericSub), code)
+    }
+
+    val huge = BigInteger.ONE.shiftLeft(64)
+    val ordinary = List(
+      call(add, operand, Literal(Lit(2))) -> genericAdd,
+      call(add, Literal(Lit(huge.add(BigInteger.ONE))), operand) -> genericAdd,
+      call(add, operand, Literal(Lit(huge.subtract(BigInteger.ONE)))) -> genericAdd,
+      call(sub, one, operand) -> genericSub,
+      call(otherAdd, one, operand) -> "___bsts_g_Other_l_add(",
+      call(Local(g), one, operand) -> "call_fn2("
+    )
+    ordinary.foreach { case (body, callee) =>
+      val code = render(body)
+      assert(code.contains(callee), code)
+      assert(!code.contains(inc), code)
+      assert(!code.contains(dec), code)
+    }
+
+    val rounds = 75
+    val chain = (0 until rounds).foldLeft(operand: Expr[Unit]) { (tail, _) =>
+      val afterIncrements = call(add, call(add, one, tail), one)
+      call(add, call(add, negOne, afterIncrements), negOne)
+    }
+    val code = render(chain)
+    assertEquals(occurrences(code, inc), rounds * 2, code)
+    assertEquals(occurrences(code, dec), rounds * 2, code)
+    assertEquals(occurrences(code, "call_fn1("), 1, code)
+    assert(occurrences(code, "BValue __bsts_l_app__tail") > 1, code)
+    assert(maxParenDepth(code) <= 40, code)
+
+    val mixed = render(call(add, App(Local(g), NonEmptyList.one(Local(x))), chain))
+    val first = mixed.indexOf("call_fn1(__bsts_b_g")
+    val last = mixed.indexOf("call_fn1(__bsts_b_f")
+    assert(first >= 0 && last > first, mixed)
   }
 
   test("SwitchVariant lowers to C switch for wide enum matches") {
@@ -1325,11 +1411,13 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(collect.contains("bsts_string_char_at("), collect)
     assert(!collect.contains("bsts_integer_from_uint64("), collect)
 
-    List("observed", "stride").foreach { name =>
-      val fn = cursor(name)
-      assert(fn.contains("_l_add("), fn)
-      assert(!fn.contains("bsts_integer_from_uint64("), fn)
-    }
+    val observed = cursor("observed")
+    assert(observed.contains("bsts_integer_inc("), observed)
+    assert(!observed.contains("bsts_integer_from_uint64("), observed)
+
+    val stride = cursor("stride")
+    assert(stride.contains("_l_add("), stride)
+    assert(!stride.contains("bsts_integer_from_uint64("), stride)
 
     val prefix = extractCFunction(code, "_l_prefix(BValue")
     assert(prefix.contains("uncons__String("), prefix)
@@ -1605,17 +1693,20 @@ main = (small, large)
     assert(spills > 1, s"expected multiple application tail temporaries, got $spills")
     assertTraceOrder(build)
 
-    val (_, maxDepth) = build.foldLeft((0, 0)) {
-      case ((depth, maxDepth), '(') => (depth + 1, math.max(maxDepth, depth + 1))
-      case ((depth, maxDepth), ')') => (depth - 1, maxDepth)
-      case (acc, _)                 => acc
-    }
+    val maxDepth = maxParenDepth(build)
     assert(maxDepth <= 40, s"generated C nested parentheses $maxDepth levels deep")
 
     val nestedItems =
       (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
     assertTraceOrder(renderBuild(s"[$first, *reverse([$nestedItems])]"))
   }
+
+  private def maxParenDepth(code: String): Int =
+    code.foldLeft((0, 0)) {
+      case ((depth, maxDepth), '(') => (depth + 1, math.max(maxDepth, depth + 1))
+      case ((depth, maxDepth), ')') => (depth - 1, maxDepth)
+      case (acc, _)                 => acc
+    }._2
 
   test("check foldl_List and reverse_concat") {
     assertPredefFns("foldl_List", "reverse_concat")(

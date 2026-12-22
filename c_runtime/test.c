@@ -2896,6 +2896,44 @@ static void test_finalizer_allocates_cells(void) {
   }
 }
 
+static void test_integer_inc_dec(void) {
+  BValue zero = bsts_integer_from_int(0);
+  BValue max = bsts_integer_from_int64(BSTS_SMALL_INT_MAX);
+  BValue min = bsts_integer_from_int64(BSTS_SMALL_INT_MIN);
+  uint32_t big_words[] = { 0, 0, 1 };
+  BValue big_pos = bsts_integer_from_words_copy(1, 3, big_words);
+  BValue big_neg = bsts_integer_from_words_copy(0, 3, big_words);
+  const struct {
+    const char* name;
+    BValue result;
+    const char* expected;
+    _Bool is_small;
+  } cases[] = {
+    { "inc(0)", bsts_integer_inc(zero), "1", 1 },
+    { "dec(0)", bsts_integer_dec(zero), "-1", 1 },
+    { "inc(-1)", bsts_integer_inc(bsts_integer_from_int(-1)), "0", 1 },
+    { "dec(1)", bsts_integer_dec(bsts_integer_from_int(1)), "0", 1 },
+    { "inc(MAX - 1)", bsts_integer_inc(bsts_integer_from_int64(BSTS_SMALL_INT_MAX - 1)), "4611686018427387903", 1 },
+    { "dec(MIN + 1)", bsts_integer_dec(bsts_integer_from_int64(BSTS_SMALL_INT_MIN + 1)), "-4611686018427387904", 1 },
+    { "inc(MAX)", bsts_integer_inc(max), "4611686018427387904", 0 },
+    { "dec(MIN)", bsts_integer_dec(min), "-4611686018427387905", 0 },
+    { "dec(MAX + 1)", bsts_integer_dec(bsts_integer_from_int64(BSTS_SMALL_INT_MAX + 1)), "4611686018427387903", 1 },
+    { "inc(MIN - 1)", bsts_integer_inc(bsts_integer_from_int64(BSTS_SMALL_INT_MIN - 1)), "-4611686018427387904", 1 },
+    { "inc(2^64)", bsts_integer_inc(big_pos), "18446744073709551617", 0 },
+    { "dec(2^64)", bsts_integer_dec(big_pos), "18446744073709551615", 0 },
+    { "inc(-2^64)", bsts_integer_inc(big_neg), "-18446744073709551615", 0 },
+    { "dec(-2^64)", bsts_integer_dec(big_neg), "-18446744073709551617", 0 },
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    assert_int_string(cases[i].result, cases[i].expected, cases[i].name);
+    if (cases[i].is_small) {
+      assert_is_small_int(cases[i].result, cases[i].name);
+    } else {
+      assert_is_big_int(cases[i].result, cases[i].name);
+    }
+  }
+}
+
 void test_integer() {
   assert_int_string(bsts_integer_from_int(0), "0", "to_string 0");
   assert_int_string(bsts_integer_from_int(-1), "-1", "to_string -1");
@@ -8110,6 +8148,7 @@ int main(int argc, char** argv) {
   test_utf8_is_valid_prefix();
   test_utf8_lossy();
   test_integer();
+  test_integer_inc_dec();
   test_float64();
   test_int64();
   test_array_int64();

@@ -3234,24 +3234,23 @@ static _Bool bsts_integer_abs_power_of_two_shift(BValue value, uint64_t* shift_b
 }
 
 static BValue bsts_integer_div_mod_power_of_two(BValue l, BValue r, uint64_t shift_bits) {
-  BValue one = bsts_integer_from_int(1);
   _Bool left_neg = bsts_integer_lt_zero(l);
   _Bool right_neg = bsts_integer_lt_zero(r);
   BValue left_abs = left_neg ? bsts_integer_negate(l) : l;
   BValue right_abs = right_neg ? bsts_integer_negate(r) : r;
   BValue shift = bsts_integer_from_uint64(shift_bits);
   BValue div = bsts_integer_shift_left(left_abs, bsts_integer_negate(shift));
-  BValue mod = bsts_integer_and(left_abs, bsts_integer_sub(right_abs, one));
+  BValue mod = bsts_integer_and(left_abs, bsts_integer_dec(right_abs));
 
   if (!bsts_integer_is_zero(mod)) {
     if (!left_neg) {
       if (right_neg) {
-        div = bsts_integer_negate(bsts_integer_add(div, one));
+        div = bsts_integer_negate(bsts_integer_inc(div));
         mod = bsts_integer_sub(mod, right_abs);
       }
     } else {
       if (!right_neg) {
-        div = bsts_integer_negate(bsts_integer_add(div, one));
+        div = bsts_integer_negate(bsts_integer_inc(div));
         mod = bsts_integer_sub(right_abs, mod);
       } else {
         mod = bsts_integer_negate(mod);
@@ -3340,7 +3339,7 @@ BValue bsts_integer_div_mod(BValue l, BValue r) {
           // l = dr + m
           // l = (-d)(-r) + m - r + r
           // l = -(d + 1) (-r) + (m + (-r))
-          BValue div1 = bsts_integer_negate(bsts_integer_add(div, bsts_integer_from_int(1))); 
+          BValue div1 = bsts_integer_negate(bsts_integer_inc(div));
           div = div1;
           BValue mod1 = bsts_integer_add(mod, r);
           mod = mod1;
@@ -3349,7 +3348,7 @@ BValue bsts_integer_div_mod(BValue l, BValue r) {
       else {
         if (!right_neg) {
           // -l = (-d - 1) r + (r - m)
-          BValue div1 = bsts_integer_negate(bsts_integer_add(div, bsts_integer_from_int(1))); 
+          BValue div1 = bsts_integer_negate(bsts_integer_inc(div));
           div = div1;
           BValue neg_mod = bsts_integer_negate(mod);
           BValue mod1 = bsts_integer_add(r, neg_mod);
