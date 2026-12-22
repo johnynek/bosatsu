@@ -182,6 +182,14 @@ static inline BValue get_enum_index(BValue v, int idx) {
 // Enums with exactly one variant that has fields, such as Option and List.
 // Only that variant is a pointer, so it needs no tag: it is a pointer to its
 // fields (alloc_taglessN), and telling the variants apart reads no memory.
+//
+// The variant is always an object of its own, even with a single field: a
+// Some(x) is a pointer to a cell that holds x, and never x itself. That is
+// unlike a struct with one field, which is its field, because here the
+// value has to be told from the variants without fields, and a field can
+// be any word. The Int64 1, True, the Int 0, "" and an inner None are all
+// the word that None is, and the raw bits of an Int64 or a Float64 can be
+// any immediate or any pointer.
 
 // Whether v is the variant that has fields.
 static inline _Bool bsts_is_tagless_boxed(BValue v) {

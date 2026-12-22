@@ -1601,6 +1601,81 @@ main = (small, large, seven, add_seven)
     assert(!rendered.contains("int__to__Int64("), rendered)
   }
 
+  test("a variant with one field is a cell of its own, whatever the field is") {
+    // An enum with one variant that has fields tells it from the others by
+    // its being a pointer. A Bool, an Int64 or an inner None is a word that
+    // could be read as one of those others (True and the Int64 1 are the
+    // word of None), so the variant is allocated even when it has a single
+    // field. A struct with a single field is the field: nothing else has
+    // its type.
+    val rendered = renderedC(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+
+from Bosatsu/Num/Int64 import Int64
+
+enum Middle: Before, Holds(x: Int64), After
+struct Wrap(x: Int64)
+
+def some_bool(b: Bool) -> Option[Bool]: Some(b)
+def some_i64(x: Int64) -> Option[Int64]: Some(x)
+def some_none(o: Option[Int64]) -> Option[Option[Int64]]: Some(o)
+def holds(x: Int64) -> Middle: Holds(x)
+def wrap(x: Int64) -> Wrap: Wrap(x)
+def middle_number(m: Middle) -> Int:
+  match m:
+    case Before: 0
+    case Holds(_): 1
+    case After: 2
+
+main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before, After)
+"""
+      ),
+      "main"
+    )
+    // main holds each function as a value, in order. The bodies are small
+    // enough to be shared, so find each by the name main gives it.
+    val main = extractCFunction(rendered, "___bsts_c_Test_l_main(void)")
+    val fns = "alloc_boxed_pure_fn1\\((\\w+)\\)".r
+      .findAllMatchIn(main)
+      .map(_.group(1))
+      .toList
+    assertEquals(fns.length, 6, main)
+    val bodies = fns.map(name => extractCFunction(rendered, s"$name(BValue"))
+    // some_bool, some_i64, some_none and holds
+    bodies.take(4).foreach { body =>
+      assert(
+        "return alloc_tagless1\\(__bsts_b_\\w+\\);".r.findFirstIn(body).nonEmpty,
+        body
+      )
+    }
+    // wrap returns its argument
+    val wrap = bodies(4)
+    assert(!wrap.contains("alloc_"), wrap)
+    assert(
+      "\\(BValue (__bsts_b_\\w+)\\) \\{\\s+return \\1;".r.findFirstIn(wrap).nonEmpty,
+      wrap
+    )
+
+    // The variants without fields are immediates, also the one that comes
+    // after the variant with a field, and telling the variant with a field
+    // from them asks only whether the value is a pointer.
+    val number = bodies(5)
+    assert(number.contains("== alloc_enum0(0)"), number)
+    assert(number.contains("bsts_is_tagless_boxed("), number)
+    assert(!number.contains("get_variant("), number)
+    assert(!number.contains("get_enum_index("), number)
+    // None, Before and After
+    assert(
+      "alloc_enum0\\(0\\),\\s+alloc_enum0\\(0\\),\\s+alloc_enum0\\(2\\)\\);".r
+        .findFirstIn(main)
+        .nonEmpty,
+      main
+    )
+  }
+
   test("Int64 operators compile to direct calls of the runtime's inline functions") {
     val rendered = renderedC(
       List(

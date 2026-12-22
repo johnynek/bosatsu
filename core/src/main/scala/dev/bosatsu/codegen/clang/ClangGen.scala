@@ -519,7 +519,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       ): (Code.Ident, List[Code.Expression]) =
         family match {
           case SingleBoxed(boxed) if boxed == variant =>
-            // just the fields: no tag is stored
+            // Just the fields: no tag is stored. This allocates for every
+            // arity, one included: Some(x) must not be x, since x can be
+            // an immediate, or raw bits, that reads as another variant.
             (Code.Ident(s"alloc_tagless$arity"), Nil)
           case _ =>
             (Code.Ident(s"alloc_enum$arity"), Code.IntLiteral(variant) :: Nil)

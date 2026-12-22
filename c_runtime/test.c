@@ -2638,6 +2638,70 @@ void test_runtime_enum_struct() {
   assert(get_variant(get_struct_index(s1, 1)) == 1, "index0 == alloc_enum0(1)");
 }
 
+// An enum with one variant that has fields (Option, List, ...) tells that
+// variant from the others by being a pointer. Its field can be any word at
+// all: the raw bits of an Int64 or a Float64, a Bool, a small Int, a short
+// String or Bytes, the None of an inner Option. So even a variant with one
+// field has to be a cell of its own, and never the field itself. Each word
+// here is the encoding of some value, and several are the word of None.
+static void test_single_boxed_variant_holds_any_word(void) {
+  BValue none = bsts_option_none();
+  assert(bsts_is_immediate(none), "None is an immediate");
+  assert(!bsts_option_is_some(none), "None is not a Some");
+  assert(get_variant_tagless(none, 1) == 0, "None is variant 0");
+
+  const BValue words[] = {
+    bsts_int64_from_int64(0),            // also False, and the bits of 0.0
+    bsts_int64_from_int64(1),            // the word of None; also True
+    bsts_int64_from_int64(2),
+    bsts_int64_from_int64(5),            // the word of alloc_enum0(1)
+    bsts_int64_from_int64(-1),
+    bsts_int64_from_int64(INT64_MIN),
+    bsts_float64_from_double(0.0),
+    bsts_float64_from_bits(UINT64_C(1)), // the smallest subnormal
+    bsts_bool(0),
+    bsts_bool(1),
+    bsts_unit_value(),
+    bsts_integer_from_int(0),            // a small Int is an odd word
+    bsts_integer_from_int(-1),
+    bsts_string_from_utf8_bytes_static(0, ""),
+    bsts_string_from_utf8_bytes_static(1, "a"),
+    ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(),
+    bsts_char_from_code_point('x'),
+    none,                                // Some(None)
+    alloc_enum0(3),
+    bsts_list_empty(),
+  };
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+    BValue word = words[i];
+    BValue some = bsts_option_some(word);
+    assert(!bsts_is_immediate(some), "a Some is a pointer, whatever it holds");
+    assert(some != word, "a Some is not the value it holds");
+    assert(some != none, "a Some is not None");
+    assert(bsts_option_is_some(some), "a Some is a Some");
+    assert(get_variant_tagless(some, 1) == 1, "a Some is variant 1");
+    assert(bsts_option_get(some) == word, "a Some gives back the word it was given");
+
+    // The same holds when the variant with fields is not the last one, as
+    // in enum E: A, B(x), C: the constants keep their own numbers.
+    BValue boxed = alloc_tagless1(word);
+    assert(get_variant_tagless(boxed, 1) == 1, "the variant with a field, among constants");
+    assert(get_variant_tagless(alloc_enum0(0), 1) == 0, "the constant before it");
+    assert(get_variant_tagless(alloc_enum0(2), 1) == 2, "the constant after it");
+    assert(get_tagless_index(boxed, 0) == word, "its field");
+
+    // A Some of a Some of the word, down to the word again.
+    BValue nested = bsts_option_some(some);
+    assert(bsts_option_is_some(nested) && bsts_option_get(nested) == some, "Some(Some(x)) holds Some(x)");
+    assert(bsts_option_get(bsts_option_get(nested)) == word, "Some(Some(x)) holds x");
+
+    BValue cons = bsts_list_cons(word, bsts_list_empty());
+    assert(!bsts_list_is_empty(cons), "a list of one word is not empty");
+    assert(bsts_list_head(cons) == word, "the head of a list of one word");
+    assert(bsts_list_is_empty(bsts_list_tail(cons)), "the tail of a list of one word");
+  }
+}
+
 // Cells come from per-thread lists of free cells (see bsts_alloc_cell). The
 // widths here are the narrowest, the widest that has a list, and the first
 // that does not.
@@ -8948,6 +9012,7 @@ int main(int argc, char** argv) {
   // before anything else allocates a cell: see the test
   test_finalizer_allocates_cells();
   test_runtime_enum_struct();
+  test_single_boxed_variant_holds_any_word();
   test_cells_keep_their_fields();
   test_closure_cells_start_zero();
 #if !defined(_WIN32)

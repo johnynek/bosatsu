@@ -1,5 +1,13 @@
 package BackendEdgeCases
 
+from Bosatsu/Num/Int64 import (
+  Int64,
+  eq_Int64,
+  float64_bits_to_Int64,
+  int64_bits_to_Float64,
+  int_low_bits_to_Int64 as i64,
+  int_to_Int64,
+)
 from Bosatsu/Num/Float64 import (
   acos,
   asin,
@@ -152,4 +160,89 @@ test_names = TestSuite("Names", [
   Assertion(eqf(divf(1.0, 0.0), ∞), "an infinity literal beside a top-level float"),
 ])
 
-tests = TestSuite("Backend edge cases", [test_float, test_int, test_names])
+# A variant with one field is a value of its own, never just the field,
+# because the field can be any value at all. In the C runtime the Int64 1,
+# True, the Int 0, "" and () are all the same word as None, and an Option
+# is told from None without knowing the field's type.
+enum Middle: Before, Holds(x: Int64), After
+
+# The items are reversed and read back in a loop, so that no backend knows
+# which variant it has where fn matches on it.
+def count_where[a](items: List[a], fn: a -> Bool) -> Int:
+  def step(n: Int, item: a) -> Int:
+    if fn(item): n.add(1)
+    else: n
+  reverse(items).foldl_List(0, step)
+
+def is_some[a](opt: Option[a]) -> Bool: opt matches Some(_)
+
+def holds[a](eq: a -> Bool) -> (Option[a] -> Bool):
+  def check(opt: Option[a]) -> Bool:
+    match opt:
+      case Some(x): eq(x)
+      case None: False
+  check
+
+def is_i64(expected: Int64) -> (Int64 -> Bool): x -> eq_Int64(x, expected)
+
+# Made from values computed at runtime, so none of them is a constant.
+zero = two.sub(2)
+zero64 = i64(zero)
+one64 = i64(two.sub(1))
+nine64 = i64(two.add(7))
+smallest_float = int64_bits_to_Float64(one64)
+
+def is_holds(m: Middle) -> Bool: m matches Holds(_)
+
+def holds_i64(expected: Int64) -> (Middle -> Bool):
+  def check(m: Middle) -> Bool:
+    match m:
+      case Holds(x): eq_Int64(x, expected)
+      case _: False
+  check
+
+test_boxed = TestSuite("A variant with one field", [
+  Assertion(
+    count_where([Some(one64), None, Some(zero64), None, Some(i64(-1)), Some(nine64)], is_some) matches 4,
+    "a Some of an Int64 is not None"
+  ),
+  Assertion(count_where([Some(one64), None, Some(zero64)], holds(is_i64(one64))) matches 1, "Some of the Int64 1"),
+  Assertion(count_where([Some(one64), None, Some(zero64)], holds(is_i64(zero64))) matches 1, "Some of the Int64 0"),
+  Assertion(count_where([Some(eq_i(two, 2)), None, Some(eq_i(two, 3))], is_some) matches 2, "a Some of a Bool is not None"),
+  Assertion(count_where([Some(eq_i(two, 2)), None, Some(eq_i(two, 3))], holds(b -> b)) matches 1, "Some(True) holds True"),
+  Assertion(count_where([Some(zero), None, Some(two)], is_some) matches 2, "a Some of an Int is not None"),
+  Assertion(count_where([Some(zero), None, Some(two)], holds(i -> eq_i(i, 0))) matches 1, "Some of the Int 0"),
+  Assertion(count_where([Some(""), None, Some("a")], is_some) matches 2, "a Some of a String is not None"),
+  Assertion(count_where([Some(""), None, Some("a")], holds(s -> same_string(s, ""))) matches 1, "Some of the empty String"),
+  Assertion(count_where([Some(()), None, Some(())], is_some) matches 2, "a Some of the unit value is not None"),
+  Assertion(count_where([Some(cmp_Int(two, 2)), None], holds(c -> c matches EQ)) matches 1, "Some(EQ)"),
+  Assertion(count_where([Some(floor(0.5)), None, Some(smallest_float)], is_some) matches 2, "a Some of a Float64 is not None"),
+  Assertion(
+    count_where([Some(floor(0.5)), None, Some(smallest_float)], holds(f -> eq_Int64(float64_bits_to_Int64(f), one64))) matches 1,
+    "Some of the Float64 whose bits are 1"
+  ),
+  Assertion(count_where([Some(None), None, Some(Some(None)), Some(Some(Some(one64)))], is_some) matches 3, "Some(None) is not None"),
+  Assertion(
+    count_where([Some(None), None, Some(Some(None)), Some(Some(Some(one64)))], holds(is_some)) matches 2,
+    "Some(Some(None)) is not Some(None)"
+  ),
+  Assertion(
+    count_where([Some(None), None, Some(Some(None)), Some(Some(Some(one64)))], holds(holds(holds(is_i64(one64))))) matches 1,
+    "three Somes down to the Int64 1"
+  ),
+  Assertion(count_where([Before, Holds(one64), After, Holds(nine64)], is_holds) matches 2, "the variant with a field, between two without"),
+  Assertion(count_where([Before, Holds(one64), After, Holds(nine64)], m -> m matches Before) matches 1, "the constant before it"),
+  Assertion(count_where([Before, Holds(one64), After, Holds(nine64)], m -> m matches After) matches 1, "the constant after it"),
+  Assertion(count_where([Before, Holds(one64), After, Holds(nine64)], holds_i64(nine64)) matches 1, "its field"),
+  Assertion(count_where([[one64], [], [zero64, one64]], l -> l matches [_, *_]) matches 2, "a list of one Int64 is not empty"),
+  Assertion(
+    count_where([int_to_Int64(two.sub(1)), int_to_Int64(pow2(64))], holds(is_i64(one64))) matches 1,
+    "the runtime's Some: int_to_Int64 of 1"
+  ),
+  Assertion(
+    count_where([string_to_Int(int_to_String(zero)), string_to_Int("x")], holds(i -> eq_i(i, 0))) matches 1,
+    "the runtime's Some: string_to_Int of 0"
+  ),
+])
+
+tests = TestSuite("Backend edge cases", [test_float, test_int, test_names, test_boxed])

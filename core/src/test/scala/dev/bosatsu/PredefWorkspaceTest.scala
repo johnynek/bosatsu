@@ -37,9 +37,9 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
 
   test("backend edge case tests run") {
     runBosatsuTest(
-      List(float64Pack, backendEdgeCasesPack),
+      List(float64Pack, int64Pack, backendEdgeCasesPack),
       "BackendEdgeCases",
-      67
+      90
     )
   }
 
