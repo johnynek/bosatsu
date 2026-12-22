@@ -2537,7 +2537,7 @@ goal section.
 | Phase | Adds | Needs | Type inference | New for the checker |
 |---|---|---|---|---|
 | A | Contracts on defs: a `where` on a def, and a name for its result | gate 4 | unchanged | obligations at calls and at results |
-| B | `is`: an equality the checker proves, at any type | gate 3 | both sides have one type | an equality term at every sort |
+| B | `is`: an equality the checker proves, at any type, written in a `where` | gate 4 | both sides have one type | an equality term at every sort |
 | C | Recursive `@logic` functions; lists and trees as logic values | A and B | unchanged | unknown functions, unfolded one step at a time |
 | D | Index parameters: `[n: Int]` on types and defs, and `term e` inside a type | B, and C for shapes that are lists | equations between index arguments are handed to the checker | solving for erased parameters |
 | E | Binders and contracts in function types; a refinement as a type | A and D | function types are compared by implication | implications between contracts |
@@ -2597,7 +2597,7 @@ from existing source.
 | more than one `where` clause | `where lo < hi where res >= lo` | A |
 | a named result | `-> (res: Int)` | A |
 | named parts of a tuple result | `-> (q: Int, r: Int)` | A |
-| `a is b` | `left is right` | B |
+| `a is b` | `where left is right` | B |
 | a bracket binder classified by a type, on a struct, an enum, a def or a constructor | `struct Vect[n: Int, a]`, `Cons[m: Int](...)` | D |
 | the same in a quantifier | `exists n: Int. Vect[term n, a]` | D |
 | `term e` as a type argument | `Vect[term n + 1, a]` | D |
@@ -2686,52 +2686,55 @@ what it is today, a function written by pattern matching for each type, and
 supplied as an external for `Int`, `String` and the like.
 
 The checker has an equality of its own, which never runs. `is` writes it
-down:
+down, and only in a `where`:
 
 ```bosatsu
 enum Nat: ZNat, SuccNat(prev: Nat)
 
 struct Same(left: Nat, right: Nat) where left is right
 
-def swap_sum(a: Int, b: Int) -> Int:
-  _ = a.add(b) is b.add(a)        # proved here, or the def is rejected
-  b.add(a)
+struct Distinct(left: Nat, right: Nat) where not(left is right)
 ```
 
-1. `a is b` is an expression of type `Bool`. The two sides have one type,
-   and it can be any type. It binds as `matches` does.
-2. Outside a `where` it is an obligation at the place it is written: the
-   checker proves the two sides equal from the facts in force there, or the
-   program is rejected. It evaluates to `True`, which is honest because it
-   is reached only where the equality holds. This covers the body of a
-   `@logic def` and a guard, so `is` cannot test anything:
+1. `a is b` is allowed only inside a `where`. There it is an expression of
+   type `Bool`. The two sides have one type, and it can be any type. It
+   binds as `matches` does.
+2. It is never given a value. A `where` is a formula over the names in
+   scope, and `a is b` is the atom "`a` equals `b`". It composes with
+   `and`, `or`, `not` and `if`/`else` like any other `Bool` expression, so
+   `not(left is right)` says that the two differ.
+3. The predicate is proved as a whole. At a construction or a call the
+   checker proves it from the facts in force, and rejects the site if it
+   cannot. Failing to prove it is never read as false. After a match, or in
+   the body, the whole predicate is a fact.
+4. Anywhere else `is` is an error: in a def body, in a guard and in the
+   body of a `@logic def`. Code that runs needs a value, and the checker
+   has three outcomes for an equality: proved, refuted and neither. So `is`
+   cannot test anything, and it cannot be moved into a helper, because a
+   helper runs:
 
    ```bosatsu
    @logic
-   def same(a: Nat, b: Nat) -> Bool: a is b   # rejected: not known equal
-
-   def pick(a: Nat, b: Nat) -> Int:
-     if a is b: 1                             # rejected for the same reason
-     else: 0
+   def same(a: Nat, b: Nat) -> Bool: a is b   # rejected: not in a `where`
    ```
 
-3. In a `where` it is part of the predicate, proved at each construction or
-   call and a fact after each match or in the body. A predicate that
-   contains `is` never runs. A type with one is never validated at runtime,
-   and the decoders of "Boundaries" reject it for good.
-4. The equality is the logic's own. At a sort it is equality of tags and
-   fields, which the encoder already has. At any other type two terms are
-   equal when they are the same term or the facts make them so. That is
-   sound for functions, externals and opaque types. It proves less there.
-5. `is` is syntax and not a function. It cannot be passed as a value and
+5. A predicate that contains `is` never runs. A type with one is never
+   validated at runtime, and the decoders of "Boundaries" reject it for
+   good.
+6. The equality is the logic's own. At a sort it is equality of tags and
+   fields, which the encoder already has and the solver decides under every
+   connective. At any other type two terms are equal when they are the same
+   term or the facts make them so. That is sound for functions, externals
+   and opaque types, and it proves less there: `not(a is b)` then follows
+   only from a fact that says so.
+7. `is` is syntax and not a function. It cannot be passed as a value and
    it never inspects one, so parametricity is untouched.
-6. Because it is an obligation outside a `where`, `is` cannot be moved into
-   a helper predicate: as a requirement on someone else it is written in
-   the `where` itself.
+8. To require an equality at a point in a def body, call a def whose
+   precondition states it (phase A):
 
-Open when this phase is designed: whether `is` may stand under `not` or
-`or` inside a `where`. Read as a proposition, `not(a is b)` requires two
-values to differ. The other choice is to reject it there.
+   ```bosatsu
+   def must_be_same(a: Nat, b: Nat) -> () where a is b: ()
+   ```
 
 ### Phase C: Recursive Logic Functions
 This lifts "not recursive" from rule 1 of stage 1, and "no type
@@ -2826,7 +2829,9 @@ def append[n: Int, m: Int, a](xs: Vect[term n, a], ys: Vect[term m, a]) -> Vect[
 5. Inference unifies everything but index arguments as it does today. For
    each pair of index arguments it emits `a is b` to the checker. The
    erased parameters of a def or a constructor are solved from the
-   equations that determine them, and the rest are obligations.
+   equations that determine them, and the rest are obligations. Only an
+   equation that is a top-level conjunct of a `where` is used to solve. One
+   under `or` or `not` is checked and solves nothing.
 6. A runtime parameter may appear after `term`. The type of `zeros` above
    is read as `[k: Int](n: Int) -> Vect[term k, Float64] where n is k`,
    with its own precondition kept, so no type mentions a runtime binder.
@@ -2911,9 +2916,14 @@ enum Expr[a]:
    `type T`, the right operand is read as a type as well.
 2. Constructing `IntLit` requires `a` to be `Int`, by unification as today.
    Matching it makes the equation hold inside that branch.
-3. That second half is the cost. An equation that holds in one branch is
-   an assumption inside type inference, not a fact for the solver, and a
-   `match` over such a type usually needs its result type written.
+3. A type equation is a top-level conjunct of its `where`. It goes to
+   inference, which handles a conjunction of equations and neither `or`
+   nor `not`. An equation between terms goes to the solver, which handles
+   all three.
+4. The second half of rule 2 is the cost. An equation that holds in one
+   branch is an assumption inside type inference, not a fact for the
+   solver, and a `match` over such a type usually needs its result type
+   written.
 
 It is placed late because it changes the inference of `match` the most,
 and because index parameters cover the common need, which is sizes.
@@ -3220,7 +3230,8 @@ normalize.
 | A `where` between a def's parameters and `->` | Not used. `x -> (res: Int)` is already a lambda, so a predicate could not end at the `->`. Every `where` comes after the result. |
 | One `where` whose conjuncts are sorted into preconditions and postconditions | Not used. The meaning would depend on seeing through `and`. A clause is one or the other. |
 | A result type on a constructor, `Cons(...) -> Vect[term m + 1, a]`, as in GADT syntax | Not used. It says what `where n is m + 1` says, so it would be a second spelling of `where`. It stays a parse error. |
-| `x is y` as a clause of a `where` and not an expression | Not used. As an expression that is proved where it is written it is as sound, and predicates keep one grammar. |
+| `x is y` as a clause of a `where` and not an expression | Not used. Inside a `where` it is an ordinary `Bool` expression, so it composes with `and`, `or` and `not`, and predicates keep one grammar. |
+| `x is y` in code that runs: proved where it is written and always `True`, or `True` when proved and `False` when refuted | Not used. It would need a value, and the checker has three outcomes: proved, refuted and neither. Reading "neither" as `False` is unsound under `not`, and making it an error leaves an expression that is legal only where something is provable. A `where` asks for a proof and never for a value. |
 | An equality function for every type, built in or derived | Not used. It cannot be right for functions, and `is` never runs. |
 | The operands of `is` read as types, with `term x is term y` for terms | Not used. `is` sits in a term, and most equations are between terms. The type case is marked instead: `type a is Int`. |
 | `type n` or `astype n` to put a term in a type | Not used. The keyword names what follows it, and what follows is a term. |
