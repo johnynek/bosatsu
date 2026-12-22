@@ -399,6 +399,13 @@ class ReservedNamesTest extends munit.FunSuite {
     // and the buffer was collected under the String. A buffer is sized with
     // BSTS_BUFFER_BYTES, so a call that is not is a struct: allocate it
     // with GC_malloc, or if it can never hold a pointer, say so here.
+    //
+    // One struct is allowed. bsts_string_mut puts the header of a String in
+    // front of that String's own bytes, in one allocation. The pointer in
+    // that header points into the allocation it is in, so there is no other
+    // target for it to keep alive. A String that shares bytes it does not
+    // own gets its header from GC_malloc.
+    val stringWithItsBytes = "sizeof(BSTS_String) + BSTS_BUFFER_BYTES("
     val call = raw"GC_malloc_atomic\s*\(".r
     val stream = Files.list(Paths.get("c_runtime"))
     val sources =
@@ -416,13 +423,22 @@ class ReservedNamesTest extends munit.FunSuite {
       val text = read(path)
       call.findAllMatchIn(text).map { m =>
         val line = text.substring(0, m.start).count(_ == '\n') + 1
-        (s"$path:$line", text.substring(m.end).trim.startsWith("BSTS_BUFFER_BYTES("))
+        (s"$path:$line", text.substring(m.end).trim)
       }
     }
     assert(calls.nonEmpty, "found no GC_malloc_atomic call in c_runtime")
-    failIfAny(calls.collect { case (where, false) =>
-      s"$where: GC_malloc_atomic of something that is not a BSTS_BUFFER_BYTES buffer"
+    val (strings, others) =
+      calls.partition { case (_, arg) => arg.startsWith(stringWithItsBytes) }
+    failIfAny(others.collect {
+      case (where, arg) if !arg.startsWith("BSTS_BUFFER_BYTES(") =>
+        s"$where: GC_malloc_atomic of something that is not a BSTS_BUFFER_BYTES buffer"
     })
+    // The exception is for the one constructor, not for a pattern.
+    assertEquals(
+      strings.map(_._1.takeWhile(_ != ':')),
+      List(Paths.get("c_runtime", "bosatsu_runtime.c").toString),
+      "only bsts_string_mut allocates a String header with its bytes"
+    )
   }
 
   test("the C runtime ships a header for each package with built-in externals") {

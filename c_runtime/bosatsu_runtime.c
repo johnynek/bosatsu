@@ -609,7 +609,7 @@ const char* bsts_string_utf8_bytes_ref(const BValue* str) {
 
 char* bsts_string_utf8_bytes_mut(BValue value) {
   if (bsts_is_tiny_string(value)) {
-    fprintf(stderr, "attempted mutable access to tiny inline string\n");
+    fprintf(stderr, "attempted mutable access to an immediate string\n");
     abort();
   }
   BSTS_String* str = BSTS_PTR(BSTS_String, value);

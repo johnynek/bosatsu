@@ -227,7 +227,7 @@ _Bool bsts_string_equals_slow(BValue left, BValue right);
 int bsts_string_cmp(BValue left, BValue right);
 // &String -> int (length in bytes)
 size_t bsts_string_utf8_len_ref(const BValue* str);
-// Return a view into string bytes. For tiny inline strings the bytes pointer is
+// Return a view into string bytes. For an immediate the bytes pointer is
 // into the provided BValue storage and is valid while that storage is alive.
 BSTS_String_View bsts_string_view_ref(const BValue* str);
 const char* bsts_string_utf8_bytes_ref(const BValue* str);
