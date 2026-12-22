@@ -51,7 +51,8 @@ def agrees_with_Int(op64: (Int64, Int64) -> Int64, op: (Int, Int) -> Int, x: Int
 
 # Shift counts near the 64-bit width, plus huge ones: magnitude at least 2^32
 # but with low 32 bits below 64, so a count wrongly narrowed to 32 bits looks
-# like an ordinary in-range shift.
+# like an ordinary in-range shift. Every count is below 2^63 in magnitude, so
+# it is an Int64, which is the type the shifts take.
 near_width_shift: Rand[Int] =
   int_range(161).map_Rand(i -> i - 80)
 
@@ -62,7 +63,7 @@ def huge_count(parts: (Int, (Int, Bool))) -> Int:
   else: magnitude
 
 huge_shift: Rand[Int] =
-  prod_Rand(int_range(1 << 28), prod_Rand(int_range(64), bool_Rand)).map_Rand(huge_count)
+  prod_Rand(int_range((1 << 31) - 1), prod_Rand(int_range(64), bool_Rand)).map_Rand(huge_count)
 
 int64_and_shift = prod_Rand(rand_Int64, from_pair(near_width_shift, huge_shift))
 
@@ -146,15 +147,15 @@ all_props = suite_Prop(
       Assertion(agrees_with_Int(mod_Int64, mod_Int, x, y), "mod_Int64(x, y) = low64(mod_Int(x, y))")),
     forall_Prop(int64_and_shift, "shift_left_Int64 is the exact Int shift modulo 2^64", ((x, n)) -> (
       expected = int_low_bits_to_Int64(exact_shift(int64_to_Int(x), n))
-      Assertion(eq_Int64(shift_left_Int64(x, n), expected), "shift_left_Int64(x, n) = low64(x << n)")
+      Assertion(eq_Int64(shift_left_Int64(x, int_low_bits_to_Int64(n)), expected), "shift_left_Int64(x, n) = low64(x << n)")
     )),
     forall_Prop(int64_and_shift, "shift_right_Int64 is the exact Int shift modulo 2^64", ((x, n)) -> (
       expected = int_low_bits_to_Int64(exact_shift(int64_to_Int(x), 0 - n))
-      Assertion(eq_Int64(shift_right_Int64(x, n), expected), "shift_right_Int64(x, n) = low64(x >> n)")
+      Assertion(eq_Int64(shift_right_Int64(x, int_low_bits_to_Int64(n)), expected), "shift_right_Int64(x, n) = low64(x >> n)")
     )),
     forall_Prop(int64_and_shift, "shift_right_unsigned_Int64 shifts the unsigned bits", ((x, n)) -> (
       expected = int_low_bits_to_Int64(exact_shift(unsigned_Int(x), 0 - n))
-      Assertion(eq_Int64(shift_right_unsigned_Int64(x, n), expected), "shift_right_unsigned_Int64(x, n) = low64(unsigned(x) >> n)")
+      Assertion(eq_Int64(shift_right_unsigned_Int64(x, int_low_bits_to_Int64(n)), expected), "shift_right_unsigned_Int64(x, n) = low64(unsigned(x) >> n)")
     )),
   ])
 

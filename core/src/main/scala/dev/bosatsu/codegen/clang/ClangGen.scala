@@ -13,7 +13,6 @@ import dev.bosatsu.rankn.{DataRepr, Type}
 import dev.bosatsu.{
   Identifier,
   InSetCompiler,
-  Int64Intrinsics,
   Lit,
   Package,
   PackageName,
@@ -1218,38 +1217,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         RuntimeIdent("bsts_int64_from_int64")(int64Const)
       }
 
-      def int64SomeLiteral(value: Long): T[Code.ValueLike] =
-        pv(RuntimeIdent("bsts_option_some")(int64LiteralExpr(value)))
-
-      def int64NoneLiteral: T[Code.ValueLike] =
-        pv(RuntimeIdent("bsts_option_none")())
-
-      // Lowering folds literal calls it can see; Matchless optimizations such
-      // as global inlining can expose more. Folding by name relies on the
-      // invariant documented in Int64Intrinsics: every Bosatsu/Num/Int64
-      // reaching codegen declares the core external type and signatures. Its
-      // native bindings must keep the C runtime's representation, which packs
-      // an Int64 into a BValue.
-      def optimizeInt64LiteralCall(
-          pack: PackageName,
-          fnName: Bindable,
-          args: NonEmptyList[Expr[K]]
-      ): Option[T[Code.ValueLike]] =
-        args match {
-          case NonEmptyList(Literal(Lit.Integer(value)), Nil) =>
-            Int64Intrinsics.get(pack, fnName) match {
-              case Some(Int64Intrinsics.Intrinsic.IntToInt64) =>
-                try Some(int64SomeLiteral(value.longValueExact()))
-                catch {
-                  case _: ArithmeticException => Some(int64NoneLiteral)
-                }
-              case Some(Int64Intrinsics.Intrinsic.IntLowBitsToInt64) =>
-                Some(pv(int64LiteralExpr(value.longValue())))
-              case _ => None
-            }
-          case _ => None
-        }
-
       def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
         for {
           name <- newLocalName(nameHint)
@@ -1447,9 +1414,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
         app match {
-          case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
-            optimizeInt64LiteralCall(pack, fnName, args)
-              .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
             lowerAppChain(binary)
           case App(fn, args) =>

@@ -1,0 +1,235 @@
+package dev.bosatsu
+
+import Value.*
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAll
+
+/** `Bosatsu/Bytes` takes and gives `Int64` indexes, lengths and byte values.
+  * These laws compare the evaluator with a `Vector[Byte]` model, with
+  * indexes drawn from the whole `Int64` range.
+  */
+class BytesInt64Laws extends munit.ScalaCheckSuite {
+  override def scalaCheckTestParameters =
+    super.scalaCheckTestParameters
+      .withMinSuccessfulTests(if (Platform.isScalaJvm) 2000 else 200)
+
+  private def int64(value: Long): Value =
+    ExternalValue(java.lang.Long.valueOf(value))
+
+  private def int64Value(value: Value): Long =
+    value match {
+      case ExternalValue(v: java.lang.Long) => v.longValue
+      case other                            => fail(s"expected Int64 value, found: $other")
+    }
+
+  private def int64Option(value: Value): Option[Long] =
+    value match {
+      case VOption(found) => found.map(int64Value)
+      case other          => fail(s"expected Option[Int64], found: $other")
+    }
+
+  private def bytesValue(values: Vector[Byte]): Value =
+    if (values.isEmpty) PredefImpl.emptyBytes
+    else
+      ExternalValue(
+        PredefImpl.BytesValue(Bytes.copyFromArray(values.toArray), 0, values.length)
+      )
+
+  private def readBytes(value: Value): Vector[Byte] =
+    value match {
+      case ExternalValue(bytes: PredefImpl.BytesValue) =>
+        Vector.tabulate(bytes.len)(idx => bytes.data(bytes.offset + idx))
+      case other =>
+        fail(s"expected bytes value, found: $other")
+    }
+
+  // What reading a byte gives: its unsigned value, from 0 through 255.
+  private def unsigned(byte: Byte): Long = (byte & 0xff).toLong
+
+  // Positions around a sequence of the given length, both ends of the
+  // range, and some that are in range only if wrongly narrowed to 32 bits.
+  private def genPosition(length: Int): Gen[Long] =
+    Gen.frequency(
+      8 -> Gen.choose(-2L, length.toLong + 2L),
+      1 -> Gen.oneOf(Long.MinValue, Long.MaxValue),
+      1 -> Gen.choose(0L, length.toLong).map(_ + (1L << 32))
+    )
+
+  // A small alphabet makes a needle likely to occur, and to occur twice.
+  private val genBytes: Gen[Vector[Byte]] =
+    Gen.listOf(Gen.oneOf[Byte](0, 1, 127, -128, -1)).map(_.toVector)
+
+  private val genSliceCase: Gen[(Vector[Byte], Long, Long, Long)] =
+    for {
+      values <- genBytes
+      start <- genPosition(values.length)
+      end <- genPosition(values.length)
+      idx <- genPosition(values.length)
+    } yield (values, start, end, idx)
+
+  // The model of slice_Bytes: each end is clamped into the sequence, and a
+  // range that holds no byte is empty.
+  private def sliceModel(
+      values: Vector[Byte],
+      start: Long,
+      end: Long
+  ): Vector[Byte] = {
+    val from = math.max(start, 0L)
+    val until = math.min(end, values.length.toLong)
+    if (from < until) values.slice(from.toInt, until.toInt)
+    else Vector.empty
+  }
+
+  test("slice_Bytes, length_Bytes and the getters match a Vector model") {
+    forAll(genSliceCase) { case (values, start, end, idx) =>
+      val sliced =
+        PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
+      val visible = sliceModel(values, start, end)
+
+      assertEquals(readBytes(sliced), visible)
+      assertEquals(int64Value(PredefImpl.length_Bytes(sliced)), visible.length.toLong)
+
+      // A miss hands the index it was asked for to the default function.
+      val expected =
+        if (0L <= idx && idx < visible.length.toLong)
+          Right(unsigned(visible(idx.toInt)))
+        else Left(idx)
+      val got = PredefImpl.get_map_Bytes(
+        sliced,
+        int64(idx),
+        FnValue { args =>
+          assertEquals(int64Value(args.head), idx)
+          VOption.none
+        },
+        FnValue(args => VOption.some(args.head))
+      )
+      assertEquals(int64Option(got).toRight(idx), expected)
+
+      val fallback = Long.MinValue + 7L
+      assertEquals(
+        int64Value(
+          PredefImpl.get_or_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
+        ),
+        expected.getOrElse(fallback)
+      )
+    }
+  }
+
+  test("foldl_Bytes visits each unsigned byte from left to right") {
+    forAll(genSliceCase) { case (values, start, end, _) =>
+      val sliced =
+        PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
+      val folded = PredefImpl.foldl_Bytes(
+        sliced,
+        int64(1L),
+        FnValue { args =>
+          int64(int64Value(args.head) * 31L + int64Value(args.tail.head))
+        }
+      )
+      val expected =
+        sliceModel(values, start, end).foldLeft(1L)((acc, byte) =>
+          acc * 31L + unsigned(byte)
+        )
+      assertEquals(int64Value(folded), expected)
+    }
+  }
+
+  test("tabulate_Bytes keeps the low eight bits of each result, in index order") {
+    forAll(Gen.choose(-3L, 300L), Gen.long, Gen.oneOf(Long.MinValue, -1L, 0L)) {
+      (size, offset, nonPositive) =>
+        val made =
+          PredefImpl.tabulate_Bytes(
+            int64(size),
+            FnValue(args => int64(int64Value(args.head) + offset))
+          )
+        val expected =
+          Vector.tabulate(math.max(size, 0L).toInt)(idx => (idx.toLong + offset).toByte)
+        assertEquals(readBytes(made), expected)
+
+        // A count of zero or less never calls the function.
+        val empty = PredefImpl.tabulate_Bytes(
+          int64(nonPositive),
+          FnValue(_ => fail("called for an empty result"))
+        )
+        assertEquals(readBytes(empty), Vector.empty)
+    }
+  }
+
+  test("index_of_Bytes matches indexOfSlice from a clamped start") {
+    val genCase = for {
+      values <- genBytes
+      needle <- Gen.oneOf(
+        Gen.listOfN(2, Gen.oneOf[Byte](0, 1, 127, -128, -1)).map(_.toVector),
+        Gen.const(Vector.empty[Byte]),
+        Gen.choose(0, values.length).flatMap { from =>
+          Gen.choose(from, values.length).map(values.slice(from, _))
+        }
+      )
+      start <- genPosition(values.length)
+    } yield (values, needle, start)
+
+    forAll(genCase) { case (values, needle, start) =>
+      val found = PredefImpl.index_of_Bytes(
+        bytesValue(values),
+        bytesValue(needle),
+        int64(start)
+      )
+      val from = math.max(0L, math.min(start, values.length.toLong)).toInt
+      val expected =
+        Some(values.indexOfSlice(needle, from).toLong).filter(_ >= 0L)
+      assertEquals(int64Option(found), expected)
+    }
+  }
+
+  test("utf8_Char_at decodes at an Int64 index and rejects every other index") {
+    val text = "a\u00e9\u20ac\ud83d\udc4b"
+    val encoded = Bytes.fromUTF8String(text)
+    val value = ExternalValue(PredefImpl.BytesValue(encoded, 0, encoded.length))
+    // The byte offset at which each code point starts.
+    val starts = Map(0L -> "a", 1L -> "\u00e9", 3L -> "\u20ac", 6L -> "\ud83d\udc4b")
+
+    forAll(genPosition(encoded.length)) { idx =>
+      val got = PredefImpl.utf8_Char_at(value, int64(idx)) match {
+        case VOption(None)            => None
+        case VOption(Some(Str(char))) => Some(char)
+        case other                    => fail(s"expected Option[Char], found: $other")
+      }
+      assertEquals(got, starts.get(idx))
+    }
+  }
+
+  test("concat_all_Bytes joins its chunks in order") {
+    // An empty list, and a list of nothing but empty chunks, give the
+    // empty value.
+    forAll(Gen.listOf(genBytes)) { chunks =>
+      val got = PredefImpl.concat_all_Bytes(VList(chunks.map(bytesValue)))
+      assertEquals(readBytes(got), chunks.toVector.flatten)
+    }
+  }
+
+  test("a Bytes result too long to represent fails instead of coming back empty") {
+    // MUnit's intercept rethrows fatal errors, including this one.
+    def assertOutOfMemory(operation: String)(result: => Value): Unit =
+      try {
+        val value = result
+        fail(s"$operation returned $value for a length no Bytes can have")
+      } catch {
+        case err: OutOfMemoryError =>
+          assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)
+      }
+
+    assertOutOfMemory("tabulate_Bytes") {
+      PredefImpl.tabulate_Bytes(int64(Long.MaxValue), FnValue(_.head))
+    }
+    assertOutOfMemory("tabulate_Bytes") {
+      PredefImpl.tabulate_Bytes(int64(1L << 31), FnValue(_.head))
+    }
+    // 2^16 views of the same 2^16 bytes: 2^32 bytes in all, with no large
+    // allocation to describe them.
+    val side = 1 << 16
+    val block = bytesValue(Vector.fill[Byte](side)(1))
+    assertOutOfMemory("concat_all_Bytes") {
+      PredefImpl.concat_all_Bytes(VList(List.fill(side)(block)))
+    }
+  }
+}

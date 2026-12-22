@@ -41,6 +41,9 @@ BValue ___bsts_g_Bosatsu_l_Array_l_sumsqf__Array(BValue array);
 BValue ___bsts_g_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right);
 
 BValue ___bsts_g_Bosatsu_l_Array_l_set__or__self__Array(BValue array, BValue index, BValue value);
+BValue ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(BValue array, BValue index, BValue item);
+BValue ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(BValue array, BValue index);
+BValue ___bsts_g_Bosatsu_l_Array_l_append__Array(BValue array, BValue item);
 
 BValue ___bsts_g_Bosatsu_l_Array_l_sort__Array(BValue array, BValue cmp_fn);
 

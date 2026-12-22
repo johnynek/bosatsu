@@ -1705,8 +1705,46 @@ object PythonGen {
         )
       private val emptyArray: Expression =
         makeArray(Code.MakeList(Nil), Code.Const.Zero, Code.Const.Zero)
-      private val maxArrayLenExpr: Expression =
-        Code.PyInt(java.math.BigInteger.valueOf(Int.MaxValue.toLong))
+
+      /** A new array made by copying the items of `ary` into a Python list,
+        * changing that list in place with `update`, and freezing it.
+        * `newSize` gives the length of the result from the length of `ary`.
+        * `ary` is read more than once, so it must be a cheap expression.
+        */
+      private def updatedArrayCopy(
+          ary: Expression,
+          newSize: Expression => Expression
+      )(update: Expression => Statement): Env[ValueLike] =
+        (
+          Env.newAssignableVar,
+          Env.newAssignableVar,
+          Env.newAssignableVar,
+          Env.newAssignableVar
+        ).mapN { (data, offset, size, copied) =>
+          Code
+            .block(
+              data := arrayData(ary),
+              offset := arrayOffset(ary),
+              size := arrayLen(ary),
+              copied := Code.Ident("list")(
+                Code.SelectRange(
+                  data,
+                  Some(offset),
+                  Some(offset.evalPlus(size))
+                )
+              ),
+              update(copied)
+            )
+            .withValue(makeArray(copied, Code.Const.Zero, newSize(size)))
+        }
+
+      // Call a method of a Python list for its effect.
+      private def listMethod(
+          list: Expression,
+          method: String,
+          args: Expression*
+      ): Statement =
+        Code.Call(list.dot(Code.Ident(method))(args*))
 
       val results: Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
@@ -2263,9 +2301,10 @@ object PythonGen {
                     case n :: fn :: Nil =>
                       unboxInt64(n).flatMap { n1 =>
                         boxInt64(idx).map { idx64 =>
-                          val valid = (size :> Code.Const.Zero).evalAnd(
-                            !(size :> maxArrayLenExpr)
-                          )
+                          // Python lists have no length limit short of
+                          // memory, so only a count of zero or less is
+                          // empty.
+                          val valid = size :> Code.Const.Zero
                           val tabulated = Code
                             .block(
                               data := Code.MakeList(Code.Const.Zero :: Nil)
@@ -3191,45 +3230,106 @@ object PythonGen {
             ReservedPackage.Array.value("set_or_self_Array"),
             (
               { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, copied) =>
-                  Env.onLastsM(input) {
-                    case ary :: idx :: value :: Nil =>
-                      unboxInt64(idx).map { idx1 =>
-                        val valid =
-                          (!(idx1 :< Code.Const.Zero))
-                            .evalAnd(idx1 :< arrayLen(ary))
-                        val updated = Code
-                          .block(
-                            data := arrayData(ary),
-                            offset := arrayOffset(ary),
-                            size := arrayLen(ary),
-                            copied := Code.Ident("list")(
-                              Code.SelectRange(
-                                data,
-                                Some(offset),
-                                Some(offset.evalPlus(size))
-                              )
-                            ),
-                            selectItem(copied, idx1) := value
-                          )
-                          .withValue(makeArray(copied, Code.Const.Zero, size))
-                        Code.IfElse(NonEmptyList.one((valid, updated)), ary)
+                Env.onLastsM(input) {
+                  case ary :: idx :: value :: Nil =>
+                    for {
+                      idx1 <- unboxInt64(idx)
+                      updated <- updatedArrayCopy(ary, size => size) { copied =>
+                        selectItem(copied, idx1) := value
                       }
-                    case other =>
-                      // $COVERAGE-OFF$
-                      throw new IllegalStateException(
-                        s"expected arity 3 got: $other"
-                      )
-                    // $COVERAGE-ON$
-                  }
+                    } yield {
+                      val valid =
+                        (!(idx1 :< Code.Const.Zero))
+                          .evalAnd(idx1 :< arrayLen(ary))
+                      Code.IfElse(NonEmptyList.one((valid, updated)), ary)
+                    }
+                  case other =>
+                    // $COVERAGE-OFF$
+                    throw new IllegalStateException(
+                      s"expected arity 3 got: $other"
+                    )
+                  // $COVERAGE-ON$
                 }
               },
               3
+            )
+          ),
+          (
+            ReservedPackage.Array.value("insert_or_self_Array"),
+            (
+              { input =>
+                Env.onLastsM(input) {
+                  case ary :: idx :: value :: Nil =>
+                    for {
+                      idx1 <- unboxInt64(idx)
+                      updated <- updatedArrayCopy(ary, _ + 1) { copied =>
+                        listMethod(copied, "insert", idx1, value)
+                      }
+                    } yield {
+                      // The length is a valid index here: it appends.
+                      val valid =
+                        (!(idx1 :< Code.Const.Zero))
+                          .evalAnd(!(idx1 :> arrayLen(ary)))
+                      Code.IfElse(NonEmptyList.one((valid, updated)), ary)
+                    }
+                  case other =>
+                    // $COVERAGE-OFF$
+                    throw new IllegalStateException(
+                      s"expected arity 3 got: $other"
+                    )
+                  // $COVERAGE-ON$
+                }
+              },
+              3
+            )
+          ),
+          (
+            ReservedPackage.Array.value("remove_or_self_Array"),
+            (
+              { input =>
+                Env.onLastsM(input) {
+                  case ary :: idx :: Nil =>
+                    for {
+                      idx1 <- unboxInt64(idx)
+                      updated <- updatedArrayCopy(
+                        ary,
+                        _.evalMinus(Code.Const.One)
+                      )(copied => listMethod(copied, "pop", idx1))
+                    } yield {
+                      val valid =
+                        (!(idx1 :< Code.Const.Zero))
+                          .evalAnd(idx1 :< arrayLen(ary))
+                      Code.IfElse(NonEmptyList.one((valid, updated)), ary)
+                    }
+                  case other =>
+                    // $COVERAGE-OFF$
+                    throw new IllegalStateException(
+                      s"expected arity 2 got: $other"
+                    )
+                  // $COVERAGE-ON$
+                }
+              },
+              2
+            )
+          ),
+          (
+            ReservedPackage.Array.value("append_Array"),
+            (
+              { input =>
+                Env.onLastsM(input) {
+                  case ary :: value :: Nil =>
+                    updatedArrayCopy(ary, _ + 1) { copied =>
+                      listMethod(copied, "append", value)
+                    }
+                  case other =>
+                    // $COVERAGE-OFF$
+                    throw new IllegalStateException(
+                      s"expected arity 2 got: $other"
+                    )
+                  // $COVERAGE-ON$
+                }
+              },
+              2
             )
           ),
           (

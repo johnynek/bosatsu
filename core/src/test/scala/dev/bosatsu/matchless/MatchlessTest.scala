@@ -8000,4 +8000,134 @@ ${tmpLines}
       )
     }
   }
+
+  test("Int64 conversions of literals are constants once helpers are inlined") {
+    // Bosatsu has no Int64 literal: a program writes i64(3), where i64 is an
+    // import alias or its own helper. Lowering folds the alias. A helper puts
+    // the literal under the conversion only when it is inlined, which is
+    // after lowering, so the cleanup has to fold as well.
+    val helper =
+      """package Helper
+        |
+        |from Bosatsu/Num/Int64 import Int64, int_low_bits_to_Int64, int_to_Int64
+        |
+        |export i64, checked
+        |exposes Bosatsu/Num/Int64
+        |
+        |def i64(i: Int) -> Int64: int_low_bits_to_Int64(i)
+        |def checked(i: Int) -> Option[Int64]: int_to_Int64(i)
+        |""".stripMargin
+    val src =
+      """package Test
+        |
+        |from Bosatsu/Num/Int64 import int_to_Int64
+        |from Helper import i64, checked
+        |
+        |three = i64(3)
+        |wrapped = i64(18446744073709551615)
+        |some = checked(5)
+        |direct_some = int_to_Int64(5)
+        |none = checked(9223372036854775808)
+        |direct_none = int_to_Int64(9223372036854775808)
+        |matched = match checked(7):
+        |  case Some(v): v
+        |  case None: i64(0)
+        |main = (three, wrapped, some, direct_some, none, direct_none, matched)
+        |""".stripMargin
+
+    Par.withEC {
+      TestUtils.testInferred(
+        List(int64Pack, helper, src),
+        "Test", { (pm, packName) =>
+          val packs = pm.toMap
+          val order =
+            Toposort.sort(packs.keys.toList.map(pack => ((), pack))) {
+              case (_, pack) =>
+                packs(pack).allImportPacks
+                  .filter(packs.contains)
+                  .map(dep => ((), dep))
+            }
+          // LibraryEvaluation, which is the interpreter, and the code
+          // generators all compile with this call.
+          val byName =
+            GlobalInlining
+              .optimize(
+                SortedMap(() -> FromTypedExpr.compileRaw((), pm)),
+                order,
+                (_, _) => (),
+                Matchless.LocalPassOptions.Default
+              )
+              .apply(())(packName)
+              .toMap
+          def compiled(name: String): Matchless.Expr[Unit] =
+            byName(Identifier.Name(name))
+
+          assertEquals(compiled("three"), Matchless.LitInt64(3L))
+          assertEquals(compiled("wrapped"), Matchless.LitInt64(-1L))
+          assertEquals(compiled("some"), OptionExpr.some(Matchless.LitInt64(5L)))
+          assertEquals(compiled("none"), OptionExpr.None)
+          // Lowering takes the layout of Option from the types of Predef.
+          // The cleanup has no types, so OptionExpr must name that layout.
+          assertEquals(compiled("direct_some"), compiled("some"))
+          assertEquals(compiled("direct_none"), compiled("none"))
+          // A match on the checked conversion of a literal is decided too.
+          assertEquals(compiled("matched"), Matchless.LitInt64(7L))
+        }
+      )
+    }
+  }
+
+  test("the cleanup folds Int64 conversions of known Int literals and nothing else") {
+    import Matchless._
+    val int64Package = PackageName.parts("Bosatsu", "Num", "Int64")
+    val x = Identifier.Name("x")
+    def call(pack: PackageName, name: String, arg: Expr[Unit]): Expr[Unit] =
+      App(Global((), pack, Identifier.Name(name)), NonEmptyList.one(arg))
+    def int(value: BigInt): Expr[Unit] = Literal(Lit.Integer(value.bigInteger))
+    def clean(expr: Expr[Unit]): Expr[Unit] =
+      postLoweringCleanup(expr, LocalPassOptions.Default)
+    val twoTo63 = BigInt(1) << 63
+
+    // through a binding, which is how an inlined helper leaves its argument
+    assertEquals(
+      clean(Let(Right(x), int(3), call(int64Package, "int_low_bits_to_Int64", Local(x)))),
+      LitInt64(3L)
+    )
+    // the low 64 bits of an Int that is not an Int64
+    assertEquals(
+      clean(call(int64Package, "int_low_bits_to_Int64", int(twoTo63))),
+      LitInt64(Long.MinValue)
+    )
+    assertEquals(
+      clean(call(int64Package, "int_low_bits_to_Int64", int(-twoTo63 - 1))),
+      LitInt64(Long.MaxValue)
+    )
+    // both ends of the range of the checked conversion, and one past each
+    assertEquals(
+      clean(call(int64Package, "int_to_Int64", int(-twoTo63))),
+      OptionExpr.some(LitInt64(Long.MinValue))
+    )
+    assertEquals(
+      clean(call(int64Package, "int_to_Int64", int(twoTo63 - 1))),
+      OptionExpr.some(LitInt64(Long.MaxValue))
+    )
+    assertEquals(clean(call(int64Package, "int_to_Int64", int(twoTo63))), OptionExpr.None)
+    assertEquals(
+      clean(call(int64Package, "int_to_Int64", int(-twoTo63 - 1))),
+      OptionExpr.None
+    )
+
+    // An argument that is not a known literal stays a call.
+    val unknown = call(int64Package, "int_low_bits_to_Int64", Local(x))
+    assertEquals(clean(unknown), unknown)
+    // So does a literal that is not an Int.
+    val string = call(int64Package, "int_low_bits_to_Int64", Literal(Lit.Str("3")))
+    assertEquals(clean(string), string)
+    // The names mean nothing outside Bosatsu/Num/Int64.
+    val elsewhere = call(PackageName.parts("Other"), "int_to_Int64", int(3))
+    assertEquals(clean(elsewhere), elsewhere)
+    // The other intrinsics of the package are not conversions.
+    val compare = call(int64Package, "eq_Int64", int(3))
+    assertEquals(clean(compare), compare)
+  }
 }

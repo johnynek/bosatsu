@@ -104,6 +104,7 @@
   },
   Bosatsu/Bytes: {
     empty_Bytes: ProgExt.empty_Bytes,
+    tabulate_Bytes: ProgExt.tabulate_Bytes,
     int_List_to_Bytes: ProgExt.int_List_to_Bytes,
     int_Array_to_Bytes: ProgExt.int_Array_to_Bytes,
     bytes_to_Int_List: ProgExt.bytes_to_Int_List,
@@ -139,6 +140,8 @@
     int64_to_Int: ProgExt.int64_to_Int,
     int64_to_Float64: ProgExt.int64_to_Float64,
     float64_to_Int64: ProgExt.float64_to_Int64,
+    int64_bits_to_Float64: ProgExt.int64_bits_to_Float64,
+    float64_bits_to_Int64: ProgExt.float64_bits_to_Int64,
     add_Int64: ProgExt.add_Int64,
     sub_Int64: ProgExt.sub_Int64,
     mul_Int64: ProgExt.mul_Int64,

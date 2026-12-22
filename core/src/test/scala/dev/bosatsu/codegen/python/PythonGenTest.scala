@@ -545,7 +545,8 @@ main = mk
       val mapped = normalizeGeneratedTemps(extractPythonDef(code, "mapped"))
       val floatOps = normalizeGeneratedTemps(extractPythonDef(code, "float_ops"))
 
-      assert(build.contains("2147483647"), build)
+      // A Python tuple has no 32-bit length limit, so the size is not capped.
+      assert(!build.contains("2147483647"), build)
       assert(build.contains("while ___v"), build)
       assert(normalizedCode.contains("int64_to_Int"), normalizedCode)
       assert(normalizedCode.contains("int_low_bits_to_Int64"), normalizedCode)

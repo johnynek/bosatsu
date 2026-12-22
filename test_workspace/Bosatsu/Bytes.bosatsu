@@ -2,10 +2,23 @@ package Bosatsu/Bytes
 
 from Bosatsu/Array import Array, list_to_Array, array_to_List
 from Bosatsu/List import eq_List
+from Bosatsu/Num/Int64 import (
+  Int64,
+  add_Int64,
+  cmp_Int64,
+  eq_Int64,
+  int64_to_Int,
+  int_low_bits_to_Int64 as i64,
+  max_value_Int64,
+  min_value_Int64,
+  mul_Int64,
+)
+from Bosatsu/Option import eq_Option, map_Option
 
 export (
   Bytes,
   empty_Bytes,
+  tabulate_Bytes,
   int_List_to_Bytes,
   int_Array_to_Bytes,
   bytes_to_Int_List,
@@ -27,18 +40,24 @@ export (
   utf8_Char_at,
   index_in_range_Bytes,
 )
-exposes Bosatsu/Array
+exposes Bosatsu/Array, Bosatsu/Num/Int64
 
+# An immutable sequence of bytes. Like Array, it is indexed by Int64, and
+# reading a byte gives an Int64 from 0 through 255, so a loop over Bytes
+# never has to build an Int. The Int conversions below say so in their names.
 external type Bytes
 
 external empty_Bytes: Bytes
+# The n bytes fn(0) through fn(n - 1), keeping the low eight bits of each
+# result. A count of zero or less gives empty_Bytes.
+external def tabulate_Bytes(n: Int64, fn: Int64 -> Int64) -> Bytes
 # Keep the low eight bits of each input. For example, [-1, 256] encodes
 # the two bytes [255, 0]. The inverse conversions return unsigned values.
 external def int_List_to_Bytes(ints: List[Int]) -> Bytes
 external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
 external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
-external def length_Bytes(bytes: Bytes) -> Int
+external def length_Bytes(bytes: Bytes) -> Int64
 
 # Two lowercase hex digits per byte, high digit first. For example,
 # bytes_to_hex_String(int_List_to_Bytes([0, 171, 255])) is "00abff".
@@ -50,28 +69,31 @@ external def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
 
 # On a miss, call default with the original index, even for a slice.
 # On a hit, call only fn with the unsigned byte.
-external def get_map_Bytes[a](bytes: Bytes, idx: Int, default: Int -> a, fn: Int -> a) -> a
-external def get_or_Bytes(bytes: Bytes, idx: Int, default: Int -> Int) -> Int
-external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int) -> a) -> a
+external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
+external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
-external def slice_Bytes(bytes: Bytes, start: Int, end: Int) -> Bytes
+# The bytes from start up to end. A negative start counts as zero and an
+# end past the length counts as the length. Any other range that holds no
+# byte, such as a negative end, gives empty_Bytes.
+external def slice_Bytes(bytes: Bytes, start: Int64, end: Int64) -> Bytes
 external def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -> Bool
 external def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
 # Find the first occurrence at or after start. Clamp start to the range
 # from zero to the length inclusive. An empty needle matches there.
-external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int) -> Option[Int]
+external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int64) -> Option[Int64]
 external def string_to_utf8_Bytes(str: String) -> Bytes
 external def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
-external def utf8_Char_at(bytes: Bytes, idx: Int) -> Option[Char]
+external def utf8_Char_at(bytes: Bytes, idx: Int64) -> Option[Char]
 
-def get_Bytes(bytes: Bytes, idx: Int) -> Option[Int]:
+def get_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   get_map_Bytes(bytes, idx, _ -> None, i -> Some(i))
 
-def index_in_range_Bytes(bytes: Bytes, idx: Int) -> Bool:
-  if cmp_Int(idx, 0) matches LT:
+def index_in_range_Bytes(bytes: Bytes, idx: Int64) -> Bool:
+  if cmp_Int64(idx, i64(0)) matches LT:
     False
   else:
-    cmp_Int(idx, length_Bytes(bytes)) matches LT
+    cmp_Int64(idx, length_Bytes(bytes)) matches LT
 
 ########
 ## test code below
@@ -80,13 +102,23 @@ def index_in_range_Bytes(bytes: Bytes, idx: Int) -> Bool:
 def eq_int_list(left: List[Int], right: List[Int]) -> Bool:
   eq_List(eq_Int)(left, right)
 
+def eq_i64(left: Int64, right: Int) -> Bool:
+  eq_Int64(left, i64(right))
+
+def eq_opt_i64(left: Option[Int64], right: Option[Int]) -> Bool:
+  eq_Option(eq_Int)(left.map_Option(int64_to_Int), right)
+
+def int64_to_String(i: Int64) -> String:
+  int_to_String(int64_to_Int(i))
+
 norm_source = [-1, 0, 1, 255, 256, 257, -257]
 norm_expected = [255, 0, 1, 255, 0, 1, 255]
 norm_bytes = int_List_to_Bytes(norm_source)
 base = int_List_to_Bytes([1, 2, 3, 4, 5])
 needle = int_List_to_Bytes([3, 4])
-view = slice_Bytes(base, 1, 4)
-huge = 18446744073709551617
+view = slice_Bytes(base, i64(1), i64(4))
+# In range once narrowed to 32 bits, so a runtime must compare all 64.
+wide = i64(4294967297)
 utf8_sample = string_to_utf8_Bytes("Aé🙂")
 # 54 bytes, so the C runtime validates its first 32 bytes as a block
 long_utf8 = string_to_utf8_Bytes("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
@@ -105,15 +137,17 @@ all_hex = concat_String([
 tests = TestSuite("Bytes tests", [
   Assertion(bytes_to_hex_String(empty_Bytes) matches "", "empty hex"),
   Assertion(eq_String(bytes_to_hex_String(int_List_to_Bytes(range(256))), all_hex), "hex of every byte"),
-  Assertion(bytes_to_hex_String(slice_Bytes(norm_bytes, 1, 4)) matches "0001ff", "hex of a slice"),
+  Assertion(bytes_to_hex_String(slice_Bytes(norm_bytes, i64(1), i64(4))) matches "0001ff", "hex of a slice"),
   Assertion(cmp_Bytes(empty_Bytes, empty_Bytes) matches EQ, "empty values compare equal"),
   Assertion(cmp_Bytes(empty_Bytes, base) matches LT, "empty prefix"),
-  Assertion(cmp_Bytes(base, slice_Bytes(base, 0, 4)) matches GT, "proper prefix"),
-  Assertion(cmp_Bytes(slice_Bytes(base, 2, 4), needle) matches EQ, "equal slices"),
-  Assertion(cmp_Bytes(needle, slice_Bytes(base, 3, 5)) matches LT, "right offset"),
+  Assertion(cmp_Bytes(base, slice_Bytes(base, i64(0), i64(4))) matches GT, "proper prefix"),
+  Assertion(cmp_Bytes(slice_Bytes(base, i64(2), i64(4)), needle) matches EQ, "equal slices"),
+  Assertion(cmp_Bytes(needle, slice_Bytes(base, i64(3), i64(5))) matches LT, "right offset"),
   Assertion(cmp_Bytes(int_List_to_Bytes([0, 255]), int_List_to_Bytes([0, 127])) matches GT, "unsigned after NUL"),
   Assertion(cmp_Bytes(int_List_to_Bytes([128, 0]), int_List_to_Bytes([127, 255])) matches GT, "first difference wins"),
-  Assertion(length_Bytes(empty_Bytes) matches 0, "empty size"),
+  Assertion(eq_i64(length_Bytes(empty_Bytes), 0), "empty size"),
+  Assertion(eq_i64(length_Bytes(base), 5), "size"),
+  Assertion(eq_i64(length_Bytes(view), 3), "slice size"),
   Assertion(eq_int_list(bytes_to_Int_List(empty_Bytes), []), "empty to list"),
   Assertion(eq_int_list(bytes_to_Int_List(norm_bytes), norm_expected), "int_List_to_Bytes normalizes low bits"),
   Assertion(
@@ -127,35 +161,60 @@ tests = TestSuite("Bytes tests", [
     eq_int_list(array_to_List(bytes_to_Int_Array(norm_bytes)), norm_expected),
     "bytes_to_Int_Array roundtrip"
   ),
-  Assertion(get_Bytes(base, 0) matches Some(1), "get first"),
-  Assertion(get_Bytes(base, -1) matches None, "get out of range"),
-  Assertion(get_or_Bytes(base, 10, _ -> 99) matches 99, "get_or fallback"),
-  Assertion(get_or_Bytes(view, -1, i -> i) matches -1, "slice below lower bound"),
-  Assertion(get_or_Bytes(view, 3, i -> i) matches 3, "slice at upper bound"),
-  Assertion(get_map_Bytes(view, -2, int_to_String, _ -> "hit") matches "-2", "negative index forwarded"),
-  Assertion(get_map_Bytes(view, 3, int_to_String, _ -> "hit") matches "3", "past slice forwarded"),
-  Assertion(get_map_Bytes(view, 1, _ -> "miss", int_to_String) matches "3", "only map a hit"),
-  Assertion(eq_Int(get_or_Bytes(view, huge, i -> i), huge), "index cannot wrap"),
-  Assertion(foldl_Bytes(base, 0, add) matches 15, "foldl add"),
-  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, 1, 4)), [2, 3, 4]), "slice middle"),
-  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, -2, 2)), [1, 2]), "slice clamps start"),
-  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, 3, 99)), [4, 5]), "slice clamps end"),
-  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, 3, 3)), []), "slice empty"),
-  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, 4, 1)), []), "slice invalid order"),
+  Assertion(eq_opt_i64(get_Bytes(base, i64(0)), Some(1)), "get first"),
+  Assertion(eq_opt_i64(get_Bytes(norm_bytes, i64(0)), Some(255)), "a byte is unsigned"),
+  Assertion(get_Bytes(base, i64(-1)) matches None, "get out of range"),
+  Assertion(eq_i64(get_or_Bytes(base, i64(10), _ -> i64(99)), 99), "get_or fallback"),
+  Assertion(eq_i64(get_or_Bytes(view, i64(-1), i -> i), -1), "slice below lower bound"),
+  Assertion(eq_i64(get_or_Bytes(view, i64(3), i -> i), 3), "slice at upper bound"),
+  Assertion(get_map_Bytes(view, i64(-2), int64_to_String, _ -> "hit") matches "-2", "negative index forwarded"),
+  Assertion(get_map_Bytes(view, i64(3), int64_to_String, _ -> "hit") matches "3", "past slice forwarded"),
+  Assertion(get_map_Bytes(view, i64(1), _ -> "miss", int64_to_String) matches "3", "only map a hit"),
+  Assertion(eq_Int64(get_or_Bytes(view, wide, i -> i), wide), "index is not narrowed"),
+  Assertion(eq_Int64(get_or_Bytes(view, min_value_Int64, i -> i), min_value_Int64), "lowest index misses"),
+  Assertion(eq_Int64(get_or_Bytes(view, max_value_Int64, i -> i), max_value_Int64), "highest index misses"),
+  Assertion(eq_i64(foldl_Bytes(base, i64(0), add_Int64), 15), "foldl add"),
+  Assertion(
+    eq_i64(foldl_Bytes(view, i64(0), (acc, byte) -> add_Int64(mul_Int64(acc, i64(10)), byte)), 234),
+    "foldl runs left to right"
+  ),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(1), i64(4))), [2, 3, 4]), "slice middle"),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(-2), i64(2))), [1, 2]), "slice clamps start"),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(3), i64(99))), [4, 5]), "slice clamps end"),
+  Assertion(
+    eq_int_list(bytes_to_Int_List(slice_Bytes(base, min_value_Int64, max_value_Int64)), [1, 2, 3, 4, 5]),
+    "slice clamps both ends of the Int64 range"
+  ),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(3), i64(3))), []), "slice empty"),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(4), i64(1))), []), "slice invalid order"),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, i64(0), i64(-1))), []), "slice negative end"),
+  Assertion(eq_int_list(bytes_to_Int_List(slice_Bytes(base, wide, max_value_Int64)), []), "slice start is not narrowed"),
+  Assertion(
+    eq_int_list(bytes_to_Int_List(tabulate_Bytes(i64(4), i -> add_Int64(i, i64(254)))), [254, 255, 0, 1]),
+    "tabulate keeps the low eight bits"
+  ),
+  Assertion(eq_i64(length_Bytes(tabulate_Bytes(i64(0), i -> i)), 0), "tabulate zero"),
+  Assertion(eq_i64(length_Bytes(tabulate_Bytes(min_value_Int64, i -> i)), 0), "tabulate negative count"),
+  Assertion(
+    cmp_Bytes(tabulate_Bytes(length_Bytes(base), i -> get_or_Bytes(base, i, _ -> i64(0))), base) matches EQ,
+    "tabulate copies with no Int in the loop"
+  ),
   Assertion(starts_with_Bytes(base, int_List_to_Bytes([1, 2])), "starts_with true"),
   Assertion(starts_with_Bytes(base, int_List_to_Bytes([2])) matches False, "starts_with false"),
   Assertion(ends_with_Bytes(base, int_List_to_Bytes([4, 5])), "ends_with true"),
   Assertion(ends_with_Bytes(base, int_List_to_Bytes([4])) matches False, "ends_with false"),
-  Assertion(index_of_Bytes(view, needle, -1) matches Some(1), "slice-relative result"),
-  Assertion(index_of_Bytes(view, int_List_to_Bytes([4, 5]), 0) matches None, "outside slice"),
-  Assertion(index_of_Bytes(view, empty_Bytes, 2) matches Some(2), "empty needle inside"),
-  Assertion(index_of_Bytes(view, empty_Bytes, huge) matches Some(3), "large start clamps"),
-  Assertion(index_of_Bytes(view, needle, huge) matches None, "large start cannot wrap"),
-  Assertion(index_of_Bytes(empty_Bytes, empty_Bytes, 0) matches Some(0), "both empty"),
-  Assertion(index_of_Bytes(base, needle, 0) matches Some(2), "find present"),
-  Assertion(index_of_Bytes(base, needle, 3) matches None, "find after match"),
-  Assertion(index_of_Bytes(base, int_List_to_Bytes([]), -3) matches Some(0), "find empty needle clamps start"),
-  Assertion(index_of_Bytes(base, int_List_to_Bytes([]), 99) matches Some(5), "find empty needle at end"),
+  Assertion(eq_opt_i64(index_of_Bytes(view, needle, i64(-1)), Some(1)), "slice-relative result"),
+  Assertion(index_of_Bytes(view, int_List_to_Bytes([4, 5]), i64(0)) matches None, "outside slice"),
+  Assertion(eq_opt_i64(index_of_Bytes(view, empty_Bytes, i64(2)), Some(2)), "empty needle inside"),
+  Assertion(eq_opt_i64(index_of_Bytes(view, empty_Bytes, wide), Some(3)), "large start clamps"),
+  Assertion(index_of_Bytes(view, needle, wide) matches None, "large start is not narrowed"),
+  Assertion(eq_opt_i64(index_of_Bytes(view, needle, min_value_Int64), Some(1)), "lowest start clamps"),
+  Assertion(index_of_Bytes(view, needle, max_value_Int64) matches None, "highest start misses"),
+  Assertion(eq_opt_i64(index_of_Bytes(empty_Bytes, empty_Bytes, i64(0)), Some(0)), "both empty"),
+  Assertion(eq_opt_i64(index_of_Bytes(base, needle, i64(0)), Some(2)), "find present"),
+  Assertion(index_of_Bytes(base, needle, i64(3)) matches None, "find after match"),
+  Assertion(eq_opt_i64(index_of_Bytes(base, int_List_to_Bytes([]), i64(-3)), Some(0)), "find empty needle clamps start"),
+  Assertion(eq_opt_i64(index_of_Bytes(base, int_List_to_Bytes([]), i64(99)), Some(5)), "find empty needle at end"),
   Assertion(utf8_Bytes_to_String(string_to_utf8_Bytes("hello-µ")) matches Some("hello-µ"), "utf8 roundtrip"),
   Assertion(utf8_Bytes_to_String(int_List_to_Bytes([255])) matches None, "invalid utf8 to string"),
   Assertion(utf8_Bytes_to_String(int_List_to_Bytes([192, 175])) matches None, "overlong utf8 to string"),
@@ -170,12 +229,13 @@ tests = TestSuite("Bytes tests", [
     utf8_Bytes_to_String(concat_all_Bytes([int_List_to_Bytes([237, 160, 128]), long_utf8])) matches None,
     "surrogate before 32 more bytes to string"
   ),
-  Assertion(utf8_Char_at(utf8_sample, 0) matches Some(.'A'), "utf char at ascii"),
-  Assertion(utf8_Char_at(utf8_sample, 1) matches Some(.'é'), "utf char at multibyte"),
-  Assertion(utf8_Char_at(utf8_sample, 2) matches None, "utf char at continuation byte"),
-  Assertion(utf8_Char_at(utf8_sample, 3) matches Some(.'🙂'), "utf char at four-byte codepoint"),
-  Assertion(utf8_Char_at(utf8_sample, 4) matches None, "utf char continuation in four-byte codepoint"),
-  Assertion(utf8_Char_at(utf8_sample, 9) matches None, "utf char out of range"),
+  Assertion(utf8_Char_at(utf8_sample, i64(0)) matches Some(.'A'), "utf char at ascii"),
+  Assertion(utf8_Char_at(utf8_sample, i64(1)) matches Some(.'é'), "utf char at multibyte"),
+  Assertion(utf8_Char_at(utf8_sample, i64(2)) matches None, "utf char at continuation byte"),
+  Assertion(utf8_Char_at(utf8_sample, i64(3)) matches Some(.'🙂'), "utf char at four-byte codepoint"),
+  Assertion(utf8_Char_at(utf8_sample, i64(4)) matches None, "utf char continuation in four-byte codepoint"),
+  Assertion(utf8_Char_at(utf8_sample, i64(9)) matches None, "utf char out of range"),
+  Assertion(utf8_Char_at(utf8_sample, wide) matches None, "utf char index is not narrowed"),
   Assertion(
     eq_int_list(
       bytes_to_Int_List(concat_all_Bytes([int_List_to_Bytes([1]), int_List_to_Bytes([2, 3]), empty_Bytes])),
@@ -183,6 +243,7 @@ tests = TestSuite("Bytes tests", [
     ),
     "concat_all"
   ),
-  Assertion(index_in_range_Bytes(base, 0), "index in range"),
-  Assertion(index_in_range_Bytes(base, 5) matches False, "index out of range"),
+  Assertion(index_in_range_Bytes(base, i64(0)), "index in range"),
+  Assertion(index_in_range_Bytes(base, i64(5)) matches False, "index out of range"),
+  Assertion(index_in_range_Bytes(base, i64(-1)) matches False, "negative index out of range"),
 ])

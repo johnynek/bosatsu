@@ -275,6 +275,8 @@ def _expect_int64(value):
         raise ValueError(f"invalid Int64 value: {value!r}")
     return wrapped.value
 
+# The shift helpers take the count as a Python int. A count of 64 or more
+# shifts out every bit, and a negative count shifts the other way.
 def _shift_left_int64(value: int, count: int) -> int:
     shift = int(count)
     if shift == 0:
@@ -327,6 +329,9 @@ def _popcount_int64(value: int) -> int:
 
 min_value_Int64 = _box_int64(_INT64_MIN)
 max_value_Int64 = _box_int64(_INT64_MAX)
+
+# The 256 unsigned byte values, so reading a byte allocates nothing.
+_BYTE_INT64 = tuple(_box_int64(byte) for byte in range(256))
 
 def _bytes_view_slice(value: _BosatsuBytes):
     start = value.offset
@@ -649,6 +654,12 @@ def float64_to_Int64(value):
         return _some(_box_int64(rounded))
     return _none
 
+def int64_bits_to_Float64(bits):
+    return _struct.unpack(">d", _struct.pack(">q", _expect_int64(bits)))[0]
+
+def float64_bits_to_Int64(value):
+    return _box_int64(_struct.unpack(">q", _struct.pack(">d", float(value)))[0])
+
 def add_Int64(left, right):
     return _box_int64(_expect_int64(left) + _expect_int64(right))
 
@@ -687,16 +698,18 @@ def not_Int64(value):
     return _box_int64(~_expect_int64(value))
 
 def shift_left_Int64(value, count):
-    return _box_int64(_shift_left_int64(_expect_int64(value), count))
+    return _box_int64(_shift_left_int64(_expect_int64(value), _expect_int64(count)))
 
 def shift_right_Int64(value, count):
-    return _box_int64(_shift_right_int64(_expect_int64(value), count))
+    return _box_int64(_shift_right_int64(_expect_int64(value), _expect_int64(count)))
 
 def shift_right_unsigned_Int64(value, count):
-    return _box_int64(_shift_right_unsigned_int64(_expect_int64(value), count))
+    return _box_int64(
+        _shift_right_unsigned_int64(_expect_int64(value), _expect_int64(count))
+    )
 
 def popcount_Int64(value):
-    return _popcount_int64(_expect_int64(value))
+    return _box_int64(_popcount_int64(_expect_int64(value)))
 
 def eq_Int64(left, right):
     return _expect_int64(left) == _expect_int64(right)
@@ -841,28 +854,38 @@ def cmp_Bytes(left: _BosatsuBytes, right: _BosatsuBytes):
         return 2
     return 1
 
+def tabulate_Bytes(size, fn):
+    count = _expect_int64(size)
+    if count <= 0:
+        return empty_Bytes
+    # Keep the low eight bits of each result, like int_List_to_Bytes.
+    data = bytes(
+        _expect_int64(fn(_box_int64(idx))) & 0xff for idx in range(count)
+    )
+    return _BosatsuBytes(data, 0, count)
+
 def length_Bytes(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    return int(b.length)
+    return _box_int64(b.length)
 
 def get_map_Bytes(bytes_value, idx, default, fn):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    i = int(idx)
+    i = _expect_int64(idx)
     if 0 <= i < b.length:
-        return fn(int(b.data[b.offset + i]))
+        return fn(_BYTE_INT64[b.data[b.offset + i]])
     return default(idx)
 
 def get_or_Bytes(bytes_value, idx, default):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    i = int(idx)
+    i = _expect_int64(idx)
     if 0 <= i < b.length:
-        return int(b.data[b.offset + i])
+        return _BYTE_INT64[b.data[b.offset + i]]
     return default(idx)
 
 def foldl_Bytes(bytes_value, init, fn):
@@ -874,7 +897,7 @@ def foldl_Bytes(bytes_value, init, fn):
     end = b.offset + b.length
     idx = start
     while idx < end:
-        acc = fn(acc, int(b.data[idx]))
+        acc = fn(acc, _BYTE_INT64[b.data[idx]])
         idx += 1
     return acc
 
@@ -900,8 +923,8 @@ def slice_Bytes(bytes_value, start, end):
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
     size = b.length
-    start_i = int(start)
-    end_i = int(end)
+    start_i = _expect_int64(start)
+    end_i = _expect_int64(end)
     if start_i < 0:
         start_i = 0
     if end_i > size:
@@ -945,20 +968,20 @@ def index_of_Bytes(bytes_value, needle_value, start):
     if b is None or n is None:
         raise ValueError("invalid Bytes value")
 
-    start_i = int(start)
+    start_i = _expect_int64(start)
     if start_i < 0:
         start_i = 0
     if start_i > b.length:
         start_i = b.length
 
     if n.length == 0:
-        return _some(start_i)
+        return _some(_box_int64(start_i))
 
     haystack_start = b.offset + start_i
     haystack_end = b.offset + b.length
     needle_bytes = n.data[n.offset:n.offset + n.length]
     found = b.data.find(needle_bytes, haystack_start, haystack_end)
-    return _none if found < 0 else _some(found - b.offset)
+    return _none if found < 0 else _some(_box_int64(found - b.offset))
 
 def string_to_utf8_Bytes(str_value):
     data = str_value.encode("utf-8")
@@ -981,7 +1004,7 @@ def utf8_Char_at(bytes_value, idx):
     if b is None:
         raise ValueError("invalid Bytes value")
 
-    i = int(idx)
+    i = _expect_int64(idx)
     if i < 0 or i >= b.length:
         return _none
 

@@ -4,24 +4,27 @@ from Bosatsu/Option import if_Some
 from Bosatsu/Bytes import (
   Bytes,
   concat_all_Bytes,
-  int_List_to_Bytes,
   get_Bytes,
   length_Bytes,
   slice_Bytes,
+  tabulate_Bytes,
 )
 from Bosatsu/Num/Float64 import (
   float32_bits_to_Float64,
-  float64_bits_to_Int,
   float64_to_float32_bits,
-  int_bits_to_Float64,
 )
 
 from Bosatsu/Num/Int64 import (
   Int64,
+  add_Int64,
   and_Int64,
+  cmp_Int64,
   eq_Int64,
+  float64_bits_to_Int64,
+  int64_bits_to_Float64,
   int_low_bits_to_Int64 as i64,
   int64_to_Int,
+  mul_Int64,
   or_Int64,
   shift_left_Int64,
   shift_right_Int64,
@@ -75,7 +78,8 @@ export (
 exposes Bosatsu/Bytes, Bosatsu/Num/Int64
 
 # Numeric wire values carry bit patterns. In particular uint64 and fixed64
-# use the high bit of Int64 too. Field numbers and byte offsets are Int.
+# use the high bit of Int64 too. Field numbers are Int. Byte offsets are
+# Int64, as Bytes indexes are, so the readers below build no Int per byte.
 enum FieldValue:
   Varint(bits: Int64)
   Fixed64(bits: Int64)
@@ -89,88 +93,97 @@ def to_u32(value: Int64) -> Int64:
   and_Int64(value, i64(0xffffffff))
 
 def to_i32(value: Int64) -> Int64:
-  shift_right_Int64(shift_left_Int64(value, 32), 32)
+  shift_right_Int64(shift_left_Int64(value, i64(32)), i64(32))
 
 def zigzag_encode(value: Int64) -> Int64:
-  xor_Int64(shift_left_Int64(value, 1), shift_right_Int64(value, 63))
+  xor_Int64(shift_left_Int64(value, one), shift_right_Int64(value, i64(63)))
 
 def zigzag_decode(bits: Int64) -> Int64:
   sign = sub_Int64(zero, and_Int64(bits, one))
-  xor_Int64(shift_right_unsigned_Int64(bits, 1), sign)
+  xor_Int64(shift_right_unsigned_Int64(bits, one), sign)
 
-# Each reader returns the first unused byte offset. Check the last byte
-# before shifting: nine groups already occupy bits 0 through 62, so a
-# continuation or any payload bit other than bit zero would be lost.
-def read_varint(bytes: Bytes, start: Int) -> Option[(Int64, Int)]:
+# Each reader returns the first unused byte offset. The loops below recur on
+# an Int count of the steps left, which is what the recursion check follows,
+# and keep every offset, shift and byte in Int64.
+#
+# Check the last byte before shifting: nine groups already occupy bits 0
+# through 62, so a continuation or any payload bit other than bit zero
+# would be lost.
+def read_varint(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
   def go(pos, shift, acc, remaining):
     loop remaining:
       case _:
         match get_Bytes(bytes, pos):
           case None: None
           case Some(byte):
+            next = add_Int64(pos, one)
             if cmp_Int(remaining, 0) matches GT:
-              payload = shift_left_Int64(i64(and_Int(byte, 127)), shift)
+              payload = shift_left_Int64(and_Int64(byte, i64(127)), shift)
               bits = or_Int64(acc, payload)
-              if cmp_Int(byte, 128) matches LT:
-                Some((bits, pos.add(1)))
+              if cmp_Int64(byte, i64(128)) matches LT:
+                Some((bits, next))
               else:
-                go(pos.add(1), shift.add(7), bits, remaining.sub(1))
-            elif byte matches 0 | 1:
-              Some((or_Int64(acc, shift_left_Int64(i64(byte), 63)), pos.add(1)))
-            else:
+                go(next, add_Int64(shift, i64(7)), bits, remaining.sub(1))
+            elif cmp_Int64(byte, one) matches GT:
               None
-  go(start, 0, zero, 9)
+            else:
+              Some((or_Int64(acc, shift_left_Int64(byte, i64(63))), next))
+  go(start, zero, zero, 9)
 
-def read_fixed(bytes: Bytes, start: Int, width: Int) -> Option[(Int64, Int)]:
-  def go(remaining, acc):
+# Read width bytes, the least significant first.
+def read_fixed(bytes: Bytes, start: Int64, width: Int) -> Option[(Int64, Int64)]:
+  end = add_Int64(start, i64(width))
+  def go(remaining, pos, acc):
     loop remaining:
       if cmp_Int(remaining, 0) matches GT:
-        i = remaining.sub(1)
-        match get_Bytes(bytes, start.add(i)):
+        prev = sub_Int64(pos, one)
+        match get_Bytes(bytes, prev):
           case None: None
           case Some(byte):
-            go(i, or_Int64(shift_left_Int64(acc, 8), i64(byte)))
+            go(remaining.sub(1), prev, or_Int64(shift_left_Int64(acc, i64(8)), byte))
       else:
-        Some((acc, start.add(width)))
-  go(width, zero)
+        Some((acc, end))
+  go(width, end, zero)
 
-def read_fixed32(bytes: Bytes, start: Int) -> Option[(Int64, Int)]:
+def read_fixed32(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
   read_fixed(bytes, start, 4)
 
-def read_fixed64(bytes: Bytes, start: Int) -> Option[(Int64, Int)]:
+def read_fixed64(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
   read_fixed(bytes, start, 8)
 
-def encode_varint_u64(value: Int64) -> Bytes:
-  def go(bits, rev_bytes, remaining):
+# The number of seven-bit groups that hold every set bit of value: at
+# least one, and ten when bit 63 is set.
+def varint_length(value: Int64) -> Int64:
+  def go(bits, count, remaining):
     loop remaining:
       if cmp_Int(remaining, 0) matches GT:
-        rest = shift_right_unsigned_Int64(bits, 7)
-        if eq_Int64(rest, zero):
-          int_List_to_Bytes([int64_to_Int(bits), *rev_bytes].reverse())
-        else:
-          byte = or_Int(int64_to_Int(and_Int64(bits, i64(127))), 128)
-          go(rest, [byte, *rev_bytes], remaining.sub(1))
+        rest = shift_right_unsigned_Int64(bits, i64(7))
+        if eq_Int64(rest, zero): count
+        else: go(rest, add_Int64(count, one), remaining.sub(1))
       else:
-        int_List_to_Bytes([int64_to_Int(bits), *rev_bytes].reverse())
-  go(value, [], 9)
+        count
+  go(value, one, 9)
 
-def encode_fixed(value: Int64, width: Int) -> Bytes:
-  # int_List_to_Bytes keeps just the low byte of each shifted word.
-  def go(remaining, out):
-    loop remaining:
-      if cmp_Int(remaining, 0) matches GT:
-        i = remaining.sub(1)
-        byte = int64_to_Int(shift_right_unsigned_Int64(value, i.mul(8)))
-        go(i, [byte, *out])
-      else:
-        int_List_to_Bytes(out)
-  go(width, [])
+def encode_varint_u64(value: Int64) -> Bytes:
+  size = varint_length(value)
+  last = sub_Int64(size, one)
+  # Every group but the last sets the continuation bit.
+  tabulate_Bytes(size, i -> (
+    group = and_Int64(shift_right_unsigned_Int64(value, mul_Int64(i, i64(7))), i64(127))
+    if eq_Int64(i, last): group
+    else: or_Int64(group, i64(128))
+  ))
+
+# The low width bytes of value, the least significant first.
+def encode_fixed(value: Int64, width: Int64) -> Bytes:
+  # tabulate_Bytes keeps just the low byte of each shifted word.
+  tabulate_Bytes(width, i -> shift_right_unsigned_Int64(value, mul_Int64(i, i64(8))))
 
 def encode_fixed32(value: Int64) -> Bytes:
-  encode_fixed(value, 4)
+  encode_fixed(value, i64(4))
 
 def encode_fixed64(value: Int64) -> Bytes:
-  encode_fixed(value, 8)
+  encode_fixed(value, i64(8))
 
 # Field numbers come from the schema and must be in 1..0x1fffffff.
 def field_key(field_number: Int, wire_type: Int) -> Bytes:
@@ -185,29 +198,30 @@ def field_fixed64(field_number: Int, value: Int64) -> Bytes:
 def field_length_delimited(field_number: Int, payload: Bytes) -> Bytes:
   concat_all_Bytes([
     field_key(field_number, 2),
-    encode_varint_u64(i64(length_Bytes(payload))),
+    encode_varint_u64(length_Bytes(payload)),
     payload,
   ])
 
 def field_fixed32(field_number: Int, value: Int64) -> Bytes:
   concat_all_Bytes([field_key(field_number, 5), encode_fixed32(value)])
 
-def read_payload(bytes: Bytes, start: Int) -> Option[(Bytes, Int)]:
+def read_payload(bytes: Bytes, start: Int64) -> Option[(Bytes, Int64)]:
   pair <- read_varint(bytes, start).if_Some()
-  (raw_len, pos) = pair
-  size = int64_to_Int(raw_len)
-  end = pos.add(size)
+  (size, pos) = pair
   # slice_Bytes clamps its endpoints. Reject truncated payloads first.
-  if cmp_Int(size, 0) matches LT:
+  # A reader never returns an offset past the end, so the bytes left are
+  # not negative, and comparing with them cannot overflow as pos + size could.
+  if cmp_Int64(size, zero) matches LT:
     None
-  elif cmp_Int(size, 0x7fffffff) matches GT:
+  elif cmp_Int64(size, i64(0x7fffffff)) matches GT:
     None
-  elif cmp_Int(end, length_Bytes(bytes)) matches GT:
+  elif cmp_Int64(size, sub_Int64(length_Bytes(bytes), pos)) matches GT:
     None
   else:
+    end = add_Int64(pos, size)
     Some((slice_Bytes(bytes, pos, end), end))
 
-def read_field(bytes: Bytes, start: Int) -> Option[((Int, FieldValue), Int)]:
+def read_field(bytes: Bytes, start: Int64) -> Option[((Int, FieldValue), Int64)]:
   pair <- read_varint(bytes, start).if_Some()
   (key, pos) = pair
   tag = int64_to_Int(key)
@@ -231,11 +245,11 @@ def read_field(bytes: Bytes, start: Int) -> Option[((Int, FieldValue), Int)]:
 
 # Every successful read consumes at least one byte. Keep offsets into the
 # original input so a length-delimited field needs no scan of the suffix.
-def decode_all[a](bytes: Bytes, read: (Bytes, Int) -> Option[(a, Int)]) -> Option[List[a]]:
+def decode_all[a](bytes: Bytes, read: (Bytes, Int64) -> Option[(a, Int64)]) -> Option[List[a]]:
   end = length_Bytes(bytes)
   def go(pos, rev_items, fuel):
     loop fuel:
-      case _ if eq_Int(pos, end):
+      case _ if eq_Int64(pos, end):
         Some(rev_items.reverse())
       case _ if cmp_Int(fuel, 0) matches GT:
         match read(bytes, pos):
@@ -243,7 +257,7 @@ def decode_all[a](bytes: Bytes, read: (Bytes, Int) -> Option[(a, Int)]) -> Optio
           case Some((item, next)): go(next, [item, *rev_items], fuel.sub(1))
       case _:
         None
-  go(0, [], end)
+  go(zero, [], int64_to_Int(end))
 
 def decode_fields(bytes: Bytes) -> Option[List[(Int, FieldValue)]]:
   decode_all(bytes, read_field)
@@ -295,7 +309,7 @@ def encode_enum(value: Int64) -> Int64:
   encode_int32(value)
 
 def encode_double_bits(value: Float64) -> Int64:
-  i64(float64_bits_to_Int(value))
+  float64_bits_to_Int64(value)
 
 def encode_float_bits(value: Float64) -> Int64:
   i64(float64_to_float32_bits(value))
@@ -339,7 +353,7 @@ def decode_enum(bits: Int64) -> Int64:
   decode_int32(bits)
 
 def decode_double(bits: Int64) -> Float64:
-  int_bits_to_Float64(int64_to_Int(bits))
+  int64_bits_to_Float64(bits)
 
 def decode_float(bits: Int64) -> Float64:
   float32_bits_to_Float64(int64_to_Int(to_u32(bits)))

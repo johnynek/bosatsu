@@ -1551,35 +1551,54 @@ main = (
         int64Pack,
         """package Helper
 
-from Bosatsu/Num/Int64 import Int64, int_to_Int64
+from Bosatsu/Num/Int64 import Int64, int_low_bits_to_Int64, int_to_Int64
 
-export conv
+export conv, i64
 exposes Bosatsu/Num/Int64
 
 def conv(i: Int) -> Option[Int64]:
   int_to_Int64(i)
+
+def i64(i: Int) -> Int64:
+  int_low_bits_to_Int64(i)
 """,
         """package Test
 
-from Helper import conv
+from Bosatsu/Num/Int64 import add_Int64
+from Helper import conv, i64
 
 small = conv(5)
 large = conv(9223372036854775808)
-main = (small, large)
+seven = i64(7)
+def add_seven(x): add_Int64(x, i64(7))
+main = (small, large, seven, add_seven)
 """
       ),
       "main"
     )
     // The literal reaches int_to_Int64 only when conv is inlined, which is
-    // after the lowering that folds such a call in its own package.
+    // after the lowering that folds such a call in its own package. The
+    // Matchless cleanup folds it then, to the same Some and None that
+    // lowering builds: alloc_tagless1 is what bsts_option_some expands to,
+    // and alloc_enum0(0) is bsts_option_none.
     val small = extractCFunction(rendered, "___bsts_c_Test_l_small(void)")
     assert(
-      small.contains("return bsts_option_some(bsts_int64_from_int64(5));"),
+      small.contains("return alloc_tagless1(bsts_int64_from_int64(5));"),
       small
     )
     // 2^63 is not an Int64
     val large = extractCFunction(rendered, "___bsts_c_Test_l_large(void)")
-    assert(large.contains("return bsts_option_none();"), large)
+    assert(large.contains("return alloc_enum0(0);"), large)
+    // A program's own i64 helper costs what an Int64 literal would: the
+    // constant, with no call and no Int built to convert.
+    val seven = extractCFunction(rendered, "___bsts_c_Test_l_seven(void)")
+    assert(seven.contains("return bsts_int64_from_int64(7);"), seven)
+    val addSeven =
+      extractCFunction(rendered, "___bsts_g_Test_l_add__seven(BValue __bsts_b_x0)")
+    assert(addSeven.contains("bsts_int64_from_int64(7)"), addSeven)
+    assert(!addSeven.contains("bsts_integer_from_int"), addSeven)
+    assert(!rendered.contains("int__low__bits__to__Int64("), rendered)
+    assert(!rendered.contains("int__to__Int64("), rendered)
   }
 
   test(

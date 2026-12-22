@@ -103,7 +103,6 @@ typedef struct BSTS_String {
   { (size_t)(len_value), { .ext = { (size_t)0, (bytes_value) } } }
 
 // Nat values are encoded in integers
-// TODO: move these to functions implemented in bosatsu_runtime.c
 #define BSTS_NAT_0 ((BValue)((uintptr_t)0x1))
 #define BSTS_NAT_SUCC(n) ((BValue)((n) + (BValue)((uintptr_t)2)))
 #define BSTS_NAT_PREV(n) ((BValue)((n) - (BValue)((uintptr_t)2)))
@@ -114,9 +113,6 @@ typedef struct BSTS_String {
 typedef void (*BSTS_FreeFn)(void*);
 // A function which constructs a BValue
 typedef BValue (*BConstruct)(void);
-
-// delta may be negative or positive
-void bsts_increment_value(BValue value, int delta);
 
 // The accessors below are defined here, not in bosatsu_runtime.c, so that
 // generated code can inline them: each is one or two instructions, and

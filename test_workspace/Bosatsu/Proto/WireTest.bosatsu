@@ -133,7 +133,7 @@ tests = TestSuite("Protobuf wire", [
   Assertion(signed(encode_float_bits(decode_float(i64(0x80000000)))) matches 2147483648, "float negative zero"),
   Assertion(
     match decode_fields(field_length_delimited(1, bytes(replicate_List(1, 65536)))):
-      case Some([(1, LengthDelimited(payload))]): length_Bytes(payload) matches 65536
+      case Some([(1, LengthDelimited(payload))]): eq_Int64(length_Bytes(payload), i64(65536))
       case _: False,
     "large payload"
   ),

@@ -1219,7 +1219,7 @@ static void io_core_read_fixture(const char* path, uint8_t* data, size_t len, co
 static void assert_bytes_equal(BValue bytes, const uint8_t* expected, int expected_len, const char* message) {
   BSTS_Bytes* got = bsts_bytes_unbox(bytes);
   if (got->len != expected_len) {
-    printf("%s\nexpected len: %d\ngot len: %d\n", message, expected_len, got->len);
+    printf("%s\nexpected len: %d\ngot len: %lld\n", message, expected_len, (long long)got->len);
     exit(1);
   }
   if (expected_len > 0 && memcmp(got->data + got->offset, expected, (size_t)expected_len) != 0) {
@@ -2549,19 +2549,19 @@ static BValue test_array_from_values(size_t len, const BValue* values) {
 
   arr->data = data;
   arr->offset = 0;
-  arr->len = (int)len;
+  arr->len = (int64_t)len;
   return BSTS_VALUE_FROM_PTR(arr);
 }
 
 static void assert_int_array_equals(BValue array, const int* expected, size_t expected_len, const char* message) {
   BSTS_Array* arr = test_array_unbox(array);
   if ((size_t)arr->len != expected_len) {
-    printf("%s\nexpected len: %zu\ngot len: %d\n", message, expected_len, arr->len);
+    printf("%s\nexpected len: %zu\ngot len: %lld\n", message, expected_len, (long long)arr->len);
     exit(1);
   }
 
   for (size_t idx = 0; idx < expected_len; idx++) {
-    BValue got = arr->data[arr->offset + (int)idx];
+    BValue got = arr->data[arr->offset + (int64_t)idx];
     if (bsts_integer_cmp(got, bsts_integer_from_int(expected[idx])) != 0) {
       printf("%s\nmismatch at index %zu\n", message, idx);
       exit(1);
@@ -2572,7 +2572,7 @@ static void assert_int_array_equals(BValue array, const int* expected, size_t ex
 static void assert_int64_array_bits(BValue array, const uint64_t* expected, size_t expected_len, const char* message) {
   BSTS_Array* arr = test_array_unbox(array);
   if ((size_t)arr->len != expected_len) {
-    printf("%s\nexpected len: %zu\ngot len: %d\n", message, expected_len, arr->len);
+    printf("%s\nexpected len: %zu\ngot len: %lld\n", message, expected_len, (long long)arr->len);
     exit(1);
   }
 
@@ -3953,79 +3953,158 @@ void test_int64() {
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
           bsts_int64_from_int64(1),
-          bsts_integer_from_int(63)),
+          bsts_int64_from_int64(63)),
       UINT64_C(0x8000000000000000),
       "left shift keeps low 64 bits");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
           bsts_int64_from_int64(1),
-          bsts_integer_from_int(64)),
+          bsts_int64_from_int64(64)),
       UINT64_C(0x0000000000000000),
       "left shift by >= 64 clears the value");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
           bsts_int64_from_int64(1),
-          bsts_integer_from_int(-1)),
+          bsts_int64_from_int64(-1)),
       UINT64_C(0x0000000000000000),
       "negative left shift becomes arithmetic right shift");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
           bsts_int64_from_int64(-1),
-          bsts_integer_from_int(100)),
+          bsts_int64_from_int64(100)),
       UINT64_C(0xffffffffffffffff),
       "right shift keeps sign for large positive counts");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
           bsts_int64_from_int64(1),
-          bsts_integer_from_int(-63)),
+          bsts_int64_from_int64(-63)),
       UINT64_C(0x8000000000000000),
       "negative right shift becomes wrapped left shift");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
           bsts_int64_from_bits(UINT64_C(0xffffffffffffffff)),
-          bsts_integer_from_int(1)),
+          bsts_int64_from_int64(1)),
       UINT64_C(0x7fffffffffffffff),
       "unsigned right shift clears the sign bit");
   assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
           bsts_int64_from_int64(1),
-          bsts_integer_from_int(-63)),
+          bsts_int64_from_int64(-63)),
       UINT64_C(0x8000000000000000),
       "negative unsigned right shift becomes wrapped left shift");
   {
-    BValue huge_shift =
-        bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(70));
-    BValue huge_neg_shift = bsts_integer_negate(huge_shift);
+    // The extreme counts: INT64_MIN has no positive counterpart, so the
+    // shifts must saturate without negating it.
+    BValue huge_shift = bsts_int64_from_int64(INT64_MAX);
+    BValue huge_neg_shift = bsts_int64_from_int64(INT64_MIN);
     assert_int64_bits(
         ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
             bsts_int64_from_int64(1),
             huge_shift),
         UINT64_C(0x0000000000000000),
-        "boxed huge left shift clears the value");
+        "huge left shift clears the value");
     assert_int64_bits(
         ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
             bsts_int64_from_int64(-1),
             huge_neg_shift),
         UINT64_C(0xffffffffffffffff),
-        "boxed huge negative left shift sign-fills");
+        "huge negative left shift sign-fills");
     assert_int64_bits(
         ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
             bsts_int64_from_int64(-1),
             huge_shift),
         UINT64_C(0xffffffffffffffff),
-        "boxed huge right shift keeps the sign bit");
+        "huge right shift keeps the sign bit");
+    assert_int64_bits(
+        ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
+            bsts_int64_from_int64(-1),
+            huge_neg_shift),
+        UINT64_C(0x0000000000000000),
+        "huge negative right shift clears the value");
     assert_int64_bits(
         ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
             bsts_int64_from_bits(UINT64_C(0xffffffffffffffff)),
             huge_shift),
         UINT64_C(0x0000000000000000),
-        "boxed huge unsigned right shift clears the value");
+        "huge unsigned right shift clears the value");
+    assert_int64_bits(
+        ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
+            bsts_int64_from_bits(UINT64_C(0xffffffffffffffff)),
+            huge_neg_shift),
+        UINT64_C(0x0000000000000000),
+        "huge negative unsigned right shift clears the value");
   }
-  assert_int_string(
+  {
+    // Every count from -64 through 64 agrees with shifting one bit at a time.
+    uint64_t samples[] = {
+        UINT64_C(0), UINT64_C(1), UINT64_C(0x8000000000000000),
+        UINT64_C(0xffffffffffffffff), UINT64_C(0x0123456789abcdef),
+        UINT64_C(0xfedcba9876543210)};
+    for (size_t sample = 0; sample < sizeof(samples) / sizeof(samples[0]); sample++) {
+      uint64_t bits = samples[sample];
+      uint64_t sign_bit = bits & UINT64_C(0x8000000000000000);
+      uint64_t left = bits;
+      uint64_t arithmetic = bits;
+      uint64_t logical = bits;
+      for (int64_t count = 0; count <= 64; count++) {
+        BValue value = bsts_int64_from_bits(bits);
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
+                value, bsts_int64_from_int64(count)),
+            left, "left shift by each count");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
+                value, bsts_int64_from_int64(-count)),
+            left, "negative right shift by each count");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
+                value, bsts_int64_from_int64(-count)),
+            left, "negative unsigned right shift by each count");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(
+                value, bsts_int64_from_int64(count)),
+            arithmetic, "arithmetic right shift by each count");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
+                value, bsts_int64_from_int64(-count)),
+            arithmetic, "negative left shift by each count");
+        assert_int64_bits(
+            ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(
+                value, bsts_int64_from_int64(count)),
+            logical, "unsigned right shift by each count");
+        left <<= 1;
+        logical >>= 1;
+        arithmetic = (arithmetic >> 1) | sign_bit;
+      }
+    }
+  }
+  assert_int64_bits(
       ___bsts_g_Bosatsu_l_Num_l_Int64_l_popcount__Int64(
           bsts_int64_from_bits(UINT64_C(0xffffffffffffffff))),
-      "64",
+      UINT64_C(64),
       "popcount_Int64 counts raw bits");
+  {
+    // The bit conversions reread the same word, so a NaN payload survives.
+    uint64_t patterns[] = {
+        UINT64_C(0), UINT64_C(0x8000000000000000), UINT64_C(0x3ff0000000000000),
+        UINT64_C(0x7ff8000000000001), UINT64_C(0xfff0dead0000beef)};
+    for (size_t idx = 0; idx < sizeof(patterns) / sizeof(patterns[0]); idx++) {
+      BValue as_float =
+          ___bsts_g_Bosatsu_l_Num_l_Int64_l_int64__bits__to__Float64(
+              bsts_int64_from_bits(patterns[idx]));
+      assert(bsts_float64_to_bits(as_float) == patterns[idx],
+             "int64_bits_to_Float64 keeps every bit");
+      assert_int64_bits(
+          ___bsts_g_Bosatsu_l_Num_l_Int64_l_float64__bits__to__Int64(as_float),
+          patterns[idx],
+          "float64_bits_to_Int64 keeps every bit");
+    }
+    assert_int64_bits(
+        ___bsts_g_Bosatsu_l_Num_l_Int64_l_float64__bits__to__Int64(
+            bsts_float64_from_double(1.0)),
+        UINT64_C(0x3ff0000000000000),
+        "float64_bits_to_Int64 of 1.0");
+  }
   assert(
       bsts_bool_value(
           ___bsts_g_Bosatsu_l_Num_l_Int64_l_eq__Int64(
@@ -4111,6 +4190,294 @@ void test_int64() {
       "int64_to_Float64 matches Int conversion semantics");
 }
 
+#if !defined(_WIN32)
+// Only the length is read before these calls abort, so the huge values need
+// no storage.
+static BValue test_huge_array(void) {
+  return bsts_array_wrap(NULL, 0, BSTS_ARRAY_MAX_LEN);
+}
+
+static BValue array_huge_fn(BValue arg) {
+  (void)arg;
+  return test_huge_array();
+}
+
+static void call_tabulate_array_too_large(void) {
+  (void)___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
+      bsts_int64_from_int64(INT64_MAX),
+      alloc_boxed_pure_fn1(array_identity_i64_fn));
+}
+
+static void call_concat_all_array_too_large(void) {
+  BValue huge = test_huge_array();
+  (void)___bsts_g_Bosatsu_l_Array_l_concat__all__Array(
+      bsts_list_cons(huge, bsts_list_cons(huge, bsts_list_empty())));
+}
+
+static void call_flat_map_array_too_large(void) {
+  BValue two =
+      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
+          bsts_int64_from_int64(2),
+          alloc_boxed_pure_fn1(array_identity_i64_fn));
+  (void)___bsts_g_Bosatsu_l_Array_l_flat__map__Array(
+      two, alloc_boxed_pure_fn1(array_huge_fn));
+}
+
+static void call_append_array_too_large(void) {
+  (void)___bsts_g_Bosatsu_l_Array_l_append__Array(
+      test_huge_array(), bsts_int64_from_int64(0));
+}
+
+static void call_tabulate_bytes_too_large(void) {
+  (void)___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(
+      bsts_int64_from_int64(INT64_MAX),
+      alloc_boxed_pure_fn1(array_identity_i64_fn));
+}
+
+static void call_concat_all_bytes_too_large(void) {
+  // Two lengths whose sum does not fit in int64_t.
+  BValue huge = bsts_bytes_wrap(NULL, 0, INT64_MAX - 1);
+  (void)___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(
+      bsts_list_cons(huge, bsts_list_cons(huge, bsts_list_empty())));
+}
+
+// A result too long to allocate stops the program instead of coming back
+// empty.
+static void test_oversized_results_abort(void) {
+  assert_child_aborts(call_tabulate_array_too_large, "oversized tabulate_Array should abort");
+  assert_child_aborts(call_concat_all_array_too_large, "oversized concat_all_Array should abort");
+  assert_child_aborts(call_flat_map_array_too_large, "oversized flat_map_Array should abort");
+  assert_child_aborts(call_append_array_too_large, "oversized append_Array should abort");
+  assert_child_aborts(call_tabulate_bytes_too_large, "oversized tabulate_Bytes should abort");
+  assert_child_aborts(call_concat_all_bytes_too_large, "oversized concat_all_Bytes should abort");
+}
+#endif
+
+static void test_array_single_element_updates(void) {
+  BValue identity_fn = alloc_boxed_pure_fn1(array_identity_i64_fn);
+  BValue base =
+      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(bsts_int64_from_int64(3), identity_fn);
+  BValue view =
+      ___bsts_g_Bosatsu_l_Array_l_slice__Array(
+          base, bsts_int64_from_int64(1), bsts_int64_from_int64(3));
+  BValue empty = ___bsts_g_Bosatsu_l_Array_l_empty__Array();
+  BValue nine = bsts_int64_from_int64(9);
+
+  uint64_t base_bits[] = { 0, 1, 2 };
+  uint64_t front_bits[] = { 9, 0, 1, 2 };
+  uint64_t middle_bits[] = { 0, 9, 1, 2 };
+  uint64_t back_bits[] = { 0, 1, 2, 9 };
+  uint64_t one_bits[] = { 9 };
+
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(base, bsts_int64_from_int64(0), nine),
+      front_bits, 4, "insert_or_self_Array at the front");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(base, bsts_int64_from_int64(1), nine),
+      middle_bits, 4, "insert_or_self_Array in the middle");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(base, bsts_int64_from_int64(3), nine),
+      back_bits, 4, "insert_or_self_Array at the length appends");
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(base, bsts_int64_from_int64(4), nine) == base,
+      "insert_or_self_Array past the length returns the array");
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(base, bsts_int64_from_int64(-1), nine) == base,
+      "insert_or_self_Array below zero returns the array");
+  // An index whose low 32 bits are in range is still out of range.
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(
+          base, bsts_int64_from_int64((INT64_C(1) << 32) + 1), nine) == base,
+      "insert_or_self_Array does not narrow the index");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(empty, bsts_int64_from_int64(0), nine),
+      one_bits, 1, "insert_or_self_Array into an empty array");
+  assert_int64_array_bits(base, base_bits, 3, "insert_or_self_Array leaves its input unchanged");
+
+  uint64_t view_insert_bits[] = { 1, 9, 2 };
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_insert__or__self__Array(view, bsts_int64_from_int64(1), nine),
+      view_insert_bits, 3, "insert_or_self_Array uses slice-relative indexes");
+
+  uint64_t no_front_bits[] = { 1, 2 };
+  uint64_t no_middle_bits[] = { 0, 2 };
+  uint64_t no_back_bits[] = { 0, 1 };
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(base, bsts_int64_from_int64(0)),
+      no_front_bits, 2, "remove_or_self_Array at the front");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(base, bsts_int64_from_int64(1)),
+      no_middle_bits, 2, "remove_or_self_Array in the middle");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(base, bsts_int64_from_int64(2)),
+      no_back_bits, 2, "remove_or_self_Array at the back");
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(base, bsts_int64_from_int64(3)) == base,
+      "remove_or_self_Array at the length returns the array");
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(base, bsts_int64_from_int64(INT64_MIN)) == base,
+      "remove_or_self_Array below zero returns the array");
+  assert(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(empty, bsts_int64_from_int64(0)) == empty,
+      "remove_or_self_Array on an empty array returns it");
+  assert(
+      test_array_unbox(
+          ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(
+              ___bsts_g_Bosatsu_l_Array_l_append__Array(empty, nine),
+              bsts_int64_from_int64(0)))->len == 0,
+      "remove_or_self_Array of the only item is empty");
+  uint64_t view_remove_bits[] = { 2 };
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_remove__or__self__Array(view, bsts_int64_from_int64(0)),
+      view_remove_bits, 1, "remove_or_self_Array uses slice-relative indexes");
+  assert_int64_array_bits(base, base_bits, 3, "remove_or_self_Array leaves its input unchanged");
+
+  uint64_t view_append_bits[] = { 1, 2, 9 };
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_append__Array(base, nine),
+      back_bits, 4, "append_Array adds at the end");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_append__Array(empty, nine),
+      one_bits, 1, "append_Array to an empty array");
+  assert_int64_array_bits(
+      ___bsts_g_Bosatsu_l_Array_l_append__Array(view, nine),
+      view_append_bits, 3, "append_Array copies only the slice");
+}
+
+static BValue bytes_index_plus_250_fn(BValue idx) {
+  return bsts_int64_from_int64(bsts_int64_to_int64(idx) + 250);
+}
+
+// Not commutative, so the fold order shows in the result.
+static BValue bytes_fold_times_3_plus_fn(BValue acc, BValue byte) {
+  return bsts_int64_from_int64(bsts_int64_to_int64(acc) * 3 + bsts_int64_to_int64(byte));
+}
+
+static void test_bytes_int64(void) {
+  BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
+  BValue build_fn = alloc_boxed_pure_fn1(bytes_index_plus_250_fn);
+  BValue empty = ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes();
+
+  BValue bytes =
+      ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(9), build_fn);
+  const uint8_t all[] = { 250, 251, 252, 253, 254, 255, 0, 1, 2 };
+  assert_bytes_equal(bytes, all, 9, "tabulate_Bytes keeps the low eight bits");
+  assert(
+      bsts_bytes_unbox(
+          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(0), build_fn))->len == 0,
+      "tabulate_Bytes of zero is empty");
+  assert(
+      bsts_bytes_unbox(
+          ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(bsts_int64_from_int64(INT64_MIN), build_fn))->len == 0,
+      "tabulate_Bytes of a negative count is empty");
+
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_length__Bytes(bytes), UINT64_C(9), "length_Bytes returns Int64");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(5), echo_fn),
+      UINT64_C(255), "get_or_Bytes reads an unsigned byte");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(9), echo_fn),
+      UINT64_C(9), "get_or_Bytes passes a high index to the fallback");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(-1), echo_fn),
+      UINT64_C(0xffffffffffffffff), "get_or_Bytes passes a negative index to the fallback");
+  // An index whose low 32 bits are in range is still out of range.
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(
+          bytes, bsts_int64_from_int64((INT64_C(1) << 32) + 1), echo_fn),
+      UINT64_C(0x0000000100000001), "get_or_Bytes does not narrow the index");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__map__Bytes(
+          bytes, bsts_int64_from_int64(0), echo_fn, alloc_boxed_pure_fn1(bytes_index_plus_250_fn)),
+      UINT64_C(500), "get_map_Bytes maps a hit");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__map__Bytes(
+          bytes, bsts_int64_from_int64(INT64_MIN), echo_fn, build_fn),
+      UINT64_C(0x8000000000000000), "get_map_Bytes passes a miss to the fallback");
+
+  const uint8_t head[] = { 250, 251, 252, 253 };
+  const uint8_t tail[] = { 0, 1, 2 };
+  BValue tail_view =
+      ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+          bytes, bsts_int64_from_int64(6), bsts_int64_from_int64(INT64_MAX));
+  assert_bytes_equal(
+      ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+          bytes, bsts_int64_from_int64(INT64_MIN), bsts_int64_from_int64(4)),
+      head, 4, "slice_Bytes clamps a negative start");
+  assert_bytes_equal(tail_view, tail, 3, "slice_Bytes clamps a large end");
+  assert(
+      bsts_bytes_unbox(
+          ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+              bytes, bsts_int64_from_int64(4), bsts_int64_from_int64(4)))->len == 0,
+      "slice_Bytes of an empty range is empty");
+  assert(
+      bsts_bytes_unbox(
+          ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+              bytes, bsts_int64_from_int64(5), bsts_int64_from_int64(2)))->len == 0,
+      "slice_Bytes with the start after the end is empty");
+  assert(
+      bsts_bytes_unbox(
+          ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+              bytes, bsts_int64_from_int64(0), bsts_int64_from_int64(-1)))->len == 0,
+      "slice_Bytes with a negative end is empty");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(tail_view, bsts_int64_from_int64(2), echo_fn),
+      UINT64_C(2), "get_or_Bytes indexes within a slice");
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(tail_view, bsts_int64_from_int64(3), echo_fn),
+      UINT64_C(3), "get_or_Bytes misses past the end of a slice");
+
+  // ((0 * 3 + 0) * 3 + 1) * 3 + 2
+  assert_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(
+          tail_view, bsts_int64_from_int64(0), alloc_boxed_pure_fn2(bytes_fold_times_3_plus_fn)),
+      UINT64_C(5), "foldl_Bytes passes Int64 bytes left to right");
+
+  BValue needle =
+      ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+          bytes, bsts_int64_from_int64(6), bsts_int64_from_int64(8));
+  assert_option_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(bytes, needle, bsts_int64_from_int64(INT64_MIN)),
+      UINT64_C(6), "index_of_Bytes clamps a negative start");
+  assert_option_none(
+      ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(bytes, needle, bsts_int64_from_int64(7)),
+      "index_of_Bytes misses after the match");
+  assert_option_none(
+      ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(bytes, needle, bsts_int64_from_int64(INT64_MAX)),
+      "index_of_Bytes with a large start misses");
+  assert_option_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(bytes, empty, bsts_int64_from_int64(INT64_MAX)),
+      UINT64_C(9), "index_of_Bytes of an empty needle clamps to the length");
+  assert_option_int64_bits(
+      ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(tail_view, needle, bsts_int64_from_int64(0)),
+      UINT64_C(0), "index_of_Bytes result is relative to the slice");
+
+  const char text[] = "A\xc3\xa9";
+  BValue utf8 = bsts_bytes_wrap((uint8_t*)text, 0, 3);
+  assert(
+      get_variant_tagless(
+          ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(1)), 1),
+      "utf8_Char_at decodes at an Int64 index");
+  assert_option_none(
+      ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(2)),
+      "utf8_Char_at rejects a continuation byte");
+  assert_option_none(
+      ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64((INT64_C(1) << 32) + 1)),
+      "utf8_Char_at does not narrow the index");
+
+  assert(
+      bsts_tag_of(___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(bytes, tail_view)) == 2,
+      "cmp_Bytes compares unsigned bytes");
+  assert(
+      bsts_tag_of(
+          ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(
+              ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(
+                  bytes, bsts_int64_from_int64(6), bsts_int64_from_int64(8)),
+              tail_view)) == 0,
+      "cmp_Bytes sorts a proper prefix first");
+}
+
 void test_array_int64() {
   BValue tabulate_fn = alloc_boxed_pure_fn1(array_identity_i64_fn);
   BValue default_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
@@ -4140,12 +4507,6 @@ void test_array_int64() {
           bsts_int64_from_int64(-1),
           tabulate_fn);
   assert(test_array_unbox(tabulated_empty)->len == 0, "tabulate_Array rejects negative sizes");
-
-  BValue tabulated_oversized =
-      ___bsts_g_Bosatsu_l_Array_l_tabulate__Array(
-          bsts_int64_from_int64((int64_t)INT_MAX + 1),
-          tabulate_fn);
-  assert(test_array_unbox(tabulated_oversized)->len == 0, "tabulate_Array rejects oversized sizes");
 
   const BValue ints[] = {
     bsts_integer_from_int(0),
@@ -7823,7 +8184,7 @@ static void assert_path_equals(BValue path, const char* expected, const char* me
   BSTS_Bytes* got = bsts_bytes_unbox(path);
   size_t len = strlen(expected);
   if ((size_t)got->len != len || memcmp(got->data + got->offset, expected, len) != 0) {
-    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, got->len, (const char*)(got->data + got->offset));
+    printf("%s\nexpected: %s\ngot: %.*s\n", message, expected, (int)got->len, (const char*)(got->data + got->offset));
     exit(1);
   }
 }
@@ -8152,6 +8513,11 @@ int main(int argc, char** argv) {
   test_float64();
   test_int64();
   test_array_int64();
+  test_array_single_element_updates();
+  test_bytes_int64();
+#if !defined(_WIN32)
+  test_oversized_results_abort();
+#endif
   test_prog_assoc();
   test_prog_runner_loop();
   test_io_core_uv_chunk_sizes();

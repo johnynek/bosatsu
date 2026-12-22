@@ -81,6 +81,113 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
       end <- Gen.choose(start, values.length)
     } yield (values, start, end)
 
+  // Indexes around a slice of the given length, and some that are in
+  // range only if wrongly narrowed to 32 bits.
+  private def genIndex(length: Int): Gen[Long] =
+    Gen.frequency(
+      8 -> Gen.choose(-2L, length.toLong + 2L),
+      1 -> Gen.oneOf(Long.MinValue, Long.MaxValue),
+      1 -> Gen.choose(0L, length.toLong).map(_ + (1L << 32))
+    )
+
+  private val genUpdateCase: Gen[(Vector[Int], Int, Int, Long, Int)] =
+    for {
+      (values, start, end) <- genSliceCase
+      idx <- genIndex(end - start)
+      item <- Gen.choose(-50, 50)
+    } yield (values, start, end, idx, item)
+
+  private def int64Index(value: Long): Value =
+    ExternalValue(java.lang.Long.valueOf(value))
+
+  test("insert, remove and append match a Vector model and leave the input alone") {
+    forAll(genUpdateCase) { case (values, start, end, idx, item) =>
+      val sliced =
+        PredefImpl.slice_Array(intArray(values), int64(start), int64(end))
+      val visible = values.slice(start, end)
+      val itemValue = VInt(BigInteger.valueOf(item.toLong))
+
+      val inserted =
+        PredefImpl.insert_or_self_Array(sliced, int64Index(idx), itemValue)
+      val removed = PredefImpl.remove_or_self_Array(sliced, int64Index(idx))
+      val appended = PredefImpl.append_Array(sliced, itemValue)
+
+      // The length itself is a valid place to insert, but not to remove.
+      val insertExpected =
+        if (0L <= idx && idx <= visible.length.toLong)
+          visible.patch(idx.toInt, Vector(item), 0)
+        else visible
+      val removeExpected =
+        if (0L <= idx && idx < visible.length.toLong)
+          visible.patch(idx.toInt, Vector.empty, 1)
+        else visible
+
+      assertEquals(readIntArray(inserted), insertExpected)
+      assertEquals(readIntArray(removed), removeExpected)
+      assertEquals(readIntArray(appended), visible :+ item)
+      assertEquals(readIntArray(sliced), visible)
+      assertEquals(readIntArray(intArray(values)), values)
+    }
+  }
+
+  test("concat_all_Array and flat_map_Array join their parts in order") {
+    val genParts = Gen.listOf(Gen.listOf(Gen.choose(-3, 3)).map(_.toVector))
+    // An empty list, and a list of nothing but empty arrays, give the
+    // empty array.
+    forAll(genParts) { parts =>
+      val expected = parts.toVector.flatten
+      val arrays = parts.map(intArray)
+      assertEquals(
+        readIntArray(PredefImpl.concat_all_Array(VList(arrays))),
+        expected
+      )
+      val outer =
+        if (arrays.isEmpty) PredefImpl.emptyArray
+        else
+          ExternalValue(
+            PredefImpl.ArrayValue(arrays.toArray, 0, arrays.length)
+          )
+      assertEquals(
+        readIntArray(PredefImpl.flat_map_Array(outer, FnValue(_.head))),
+        expected
+      )
+    }
+  }
+
+  // MUnit's intercept rethrows fatal errors, including this one.
+  private def assertOutOfMemory(operation: String)(result: => Value): Unit =
+    try {
+      val value = result
+      fail(s"$operation returned $value for a length no array can have")
+    } catch {
+      case err: OutOfMemoryError =>
+        assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)
+    }
+
+  test("an Array result too long to represent fails instead of coming back empty") {
+    // 2^16 views of the same 2^16 items: 2^32 items in all, with no large
+    // allocation to describe them.
+    val side = 1 << 16
+    val block = intArray(Vector.fill(side)(0))
+    val blocks = ExternalValue(
+      PredefImpl.ArrayValue(Array.fill[Value](side)(block), 0, side)
+    )
+    val blockList = VList(List.fill(side)(block))
+
+    assertOutOfMemory("tabulate_Array") {
+      PredefImpl.tabulate_Array(int64Index(Long.MaxValue), FnValue(_.head))
+    }
+    assertOutOfMemory("tabulate_Array") {
+      PredefImpl.tabulate_Array(int64Index(1L << 31), FnValue(_.head))
+    }
+    assertOutOfMemory("flat_map_Array") {
+      PredefImpl.flat_map_Array(blocks, FnValue(_.head))
+    }
+    assertOutOfMemory("concat_all_Array") {
+      PredefImpl.concat_all_Array(blockList)
+    }
+  }
+
   test("map_with_index_Array uses visible slice indices") {
     forAll(genSliceCase) { case (values, start, end) =>
       val sliced =

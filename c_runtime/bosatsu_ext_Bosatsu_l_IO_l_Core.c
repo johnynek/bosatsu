@@ -1108,7 +1108,7 @@ static BValue bsts_path_from_cstr(const char *path)
     abort();
   }
   memcpy(data, path, len);
-  return bsts_bytes_wrap(data, 0, (int)len);
+  return bsts_bytes_wrap(data, 0, (int64_t)len);
 }
 
 static int bsts_read_chunk_size(BValue value, int *out)
@@ -1503,7 +1503,7 @@ static BValue bsts_core_transfer_bytes(uint8_t *data, size_t size, size_t capaci
     if (data == NULL)
       abort();
   }
-  return bsts_bytes_wrap(data, 0, (int)size);
+  return bsts_bytes_wrap(data, 0, (int64_t)size);
 }
 
 static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
@@ -4328,7 +4328,9 @@ typedef struct
   uv_file output_fds[2];
   uv_poll_t writer;
   int input_fd;
-  int sent;
+  // How much of the input has been sent. It counts up to the length of a
+  // Bytes value, which is 64-bit.
+  int64_t sent;
   int handles;
   int started;
   int exited;
@@ -4537,7 +4539,7 @@ static void bsts_capture_write(uv_poll_t *poll, int status, int events)
       bsts_capture_io_error(c, uv_translate_sys_error(errno));
     return;
   }
-  c->sent += (int)sent;
+  c->sent += (int64_t)sent;
   if (c->sent == bytes->len)
     uv_close((uv_handle_t *)poll, bsts_capture_closed);
 }

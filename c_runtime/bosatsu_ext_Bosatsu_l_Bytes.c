@@ -2,7 +2,6 @@
 #include "bosatsu_array_internal.h"
 
 #include <gc.h>
-#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,23 +12,36 @@ BSTS_Bytes *bsts_bytes_unbox(BValue bytes)
   return BSTS_PTR(BSTS_Bytes, bytes);
 }
 
-uint8_t *bsts_bytes_alloc_data(int len)
+// The longest Bytes whose storage, with the collector's padding, has a size
+// that fits in ptrdiff_t.
+#define BSTS_BYTES_MAX_LEN ((int64_t)PTRDIFF_MAX - 1)
+
+// `operation` names the Bosatsu function in the message if this aborts.
+static uint8_t *bsts_bytes_alloc_for(const char *operation, int64_t len)
 {
   if (len <= 0)
   {
     return NULL;
   }
+  if (len > BSTS_BYTES_MAX_LEN)
+  {
+    bsts_abort_length_too_large(operation, len, BSTS_BYTES_MAX_LEN);
+  }
 
   uint8_t *data = (uint8_t *)GC_malloc_atomic(BSTS_BUFFER_BYTES(len));
   if (data == NULL)
   {
-    perror("GC_malloc_atomic failure in bsts_bytes_alloc_data");
-    abort();
+    bsts_abort_out_of_memory(operation, len);
   }
   return data;
 }
 
-BValue bsts_bytes_wrap(uint8_t *data, int offset, int len)
+uint8_t *bsts_bytes_alloc_data(int64_t len)
+{
+  return bsts_bytes_alloc_for("Bytes", len);
+}
+
+BValue bsts_bytes_wrap(uint8_t *data, int64_t offset, int64_t len)
 {
   BSTS_Bytes *bytes = (BSTS_Bytes *)GC_malloc(sizeof(BSTS_Bytes));
   if (bytes == NULL)
@@ -49,56 +61,22 @@ BValue bsts_bytes_empty(void)
   return bsts_bytes_wrap(NULL, 0, 0);
 }
 
-static BValue *bsts_array_alloc_data(int len)
-{
-  if (len <= 0)
-  {
-    return NULL;
-  }
-
-  BValue *data = (BValue *)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * (size_t)len));
-  if (data == NULL)
-  {
-    perror("GC_malloc failure in bsts_array_alloc_data");
-    abort();
-  }
-  return data;
-}
-
-static BValue bsts_array_wrap(BValue *data, int offset, int len)
-{
-  BSTS_Array *arr = (BSTS_Array *)GC_malloc(sizeof(BSTS_Array));
-  if (arr == NULL)
-  {
-    perror("GC_malloc failure in bsts_array_wrap");
-    abort();
-  }
-
-  arr->data = data;
-  arr->offset = offset;
-  arr->len = len;
-  return BSTS_VALUE_FROM_PTR(arr);
-}
-
-static _Bool bsts_bytes_index_in_range(BValue index, int len)
-{
-  BValue zero = bsts_integer_from_int(0);
-  BValue len_value = bsts_integer_from_int(len);
-
-  return (bsts_integer_cmp(index, zero) >= 0) &&
-         (bsts_integer_cmp(index, len_value) < 0);
-}
-
 static uint8_t bsts_byte_from_int(BValue value)
 {
   uint64_t low = bsts_integer_to_low_uint64(value);
   return (uint8_t)(low & 0xffULL);
 }
 
+// A byte read from Bytes is an Int64 from 0 through 255.
+static BValue bsts_byte_to_int64(uint8_t byte)
+{
+  return bsts_int64_from_int64((int64_t)byte);
+}
+
 static _Bool bsts_decode_utf8_code_point(
     const uint8_t *data,
-    int len,
-    int idx,
+    int64_t len,
+    int64_t idx,
     int *code_point,
     int *width)
 {
@@ -192,9 +170,27 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void)
   return bsts_bytes_empty();
 }
 
+BValue ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn)
+{
+  int64_t len = bsts_int64_to_int64(n);
+  if (len <= 0)
+  {
+    return bsts_bytes_empty();
+  }
+
+  uint8_t *data = bsts_bytes_alloc_for("tabulate_Bytes", len);
+  for (int64_t idx = 0; idx < len; idx++)
+  {
+    // Narrowing keeps the low eight bits, like int_List_to_Bytes.
+    data[idx] = (uint8_t)bsts_int64_to_bits(call_fn1(fn, bsts_int64_from_int64(idx)));
+  }
+
+  return bsts_bytes_wrap(data, 0, len);
+}
+
 BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
 {
-  int count = 0;
+  int64_t count = 0;
   BValue current = ints;
 
   while (!bsts_list_is_empty(current))
@@ -208,9 +204,9 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
     return bsts_bytes_empty();
   }
 
-  uint8_t *data = bsts_bytes_alloc_data(count);
+  uint8_t *data = bsts_bytes_alloc_for("int_List_to_Bytes", count);
   current = ints;
-  int idx = 0;
+  int64_t idx = 0;
   while (!bsts_list_is_empty(current))
   {
     data[idx] = bsts_byte_from_int(bsts_list_head(current));
@@ -229,8 +225,8 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
     return bsts_bytes_empty();
   }
 
-  uint8_t *data = bsts_bytes_alloc_data(arr->len);
-  for (int idx = 0; idx < arr->len; idx++)
+  uint8_t *data = bsts_bytes_alloc_for("int_Array_to_Bytes", arr->len);
+  for (int64_t idx = 0; idx < arr->len; idx++)
   {
     data[idx] = bsts_byte_from_int(arr->data[arr->offset + idx]);
   }
@@ -243,7 +239,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
 
   BValue result = bsts_list_empty();
-  for (int idx = b->len - 1; idx >= 0; idx--)
+  for (int64_t idx = b->len - 1; idx >= 0; idx--)
   {
     int value = (int)b->data[b->offset + idx];
     result = bsts_list_cons(bsts_integer_from_int(value), result);
@@ -260,8 +256,8 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
     return bsts_array_wrap(NULL, 0, 0);
   }
 
-  BValue *data = bsts_array_alloc_data(b->len);
-  for (int idx = 0; idx < b->len; idx++)
+  BValue *data = bsts_array_alloc_data("bytes_to_Int_Array", b->len);
+  for (int64_t idx = 0; idx < b->len; idx++)
   {
     int value = (int)b->data[b->offset + idx];
     data[idx] = bsts_integer_from_int(value);
@@ -274,12 +270,13 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
 {
   BSTS_Bytes *a = bsts_bytes_unbox(left);
   BSTS_Bytes *b = bsts_bytes_unbox(right);
-  int len = a->len < b->len ? a->len : b->len;
+  int64_t len = a->len < b->len ? a->len : b->len;
   // Empty slices may have NULL data. memcmp returns a sign, not an enum tag.
   int cmp = len ? memcmp(a->data + a->offset, b->data + b->offset, (size_t)len) : 0;
   if (cmp == 0)
   {
-    cmp = a->len - b->len;
+    // Compare the lengths without narrowing their 64-bit difference.
+    cmp = (a->len > b->len) - (a->len < b->len);
   }
   return bsts_tag_value(cmp < 0 ? 0 : cmp > 0 ? 2 : 1);
 }
@@ -287,7 +284,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
 BValue ___bsts_g_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
-  return bsts_integer_from_int(b->len);
+  return bsts_int64_from_int64(b->len);
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
@@ -310,11 +307,10 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, B
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
 
-  if (bsts_bytes_index_in_range(index, b->len))
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_index_in_range(idx, b->len))
   {
-    int idx = (int)bsts_integer_to_int32(index);
-    int value = (int)b->data[b->offset + idx];
-    return call_fn1(map_fn, bsts_integer_from_int(value));
+    return call_fn1(map_fn, bsts_byte_to_int64(b->data[b->offset + idx]));
   }
 
   return call_fn1(default_fn, index);
@@ -324,11 +320,10 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BV
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
 
-  if (bsts_bytes_index_in_range(index, b->len))
+  int64_t idx = bsts_int64_to_int64(index);
+  if (bsts_index_in_range(idx, b->len))
   {
-    int idx = (int)bsts_integer_to_int32(index);
-    int value = (int)b->data[b->offset + idx];
-    return bsts_integer_from_int(value);
+    return bsts_byte_to_int64(b->data[b->offset + idx]);
   }
 
   return call_fn1(default_fn, index);
@@ -339,10 +334,9 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValu
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
 
   BValue acc = init;
-  for (int idx = 0; idx < b->len; idx++)
+  for (int64_t idx = 0; idx < b->len; idx++)
   {
-    int value = (int)b->data[b->offset + idx];
-    acc = call_fn2(fn, acc, bsts_integer_from_int(value));
+    acc = call_fn2(fn, acc, bsts_byte_to_int64(b->data[b->offset + idx]));
   }
 
   return acc;
@@ -350,17 +344,22 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValu
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
 {
-  long total = 0;
+  int64_t total = 0;
   BValue current = chunks;
 
   while (!bsts_list_is_empty(current))
   {
     BSTS_Bytes *b = bsts_bytes_unbox(bsts_list_head(current));
-    total += (long)b->len;
-    if (total > (long)INT_MAX)
+    // Subtract before adding: both lengths are at most BSTS_BYTES_MAX_LEN,
+    // which is close enough to INT64_MAX that their sum could overflow.
+    if (b->len > BSTS_BYTES_MAX_LEN - total)
     {
-      return bsts_bytes_empty();
+      // Report the largest length a message can hold when the true sum
+      // does not fit.
+      int64_t sum = (b->len > INT64_MAX - total) ? INT64_MAX : total + b->len;
+      bsts_abort_length_too_large("concat_all_Bytes", sum, BSTS_BYTES_MAX_LEN);
     }
+    total += b->len;
     current = bsts_list_tail(current);
   }
 
@@ -369,9 +368,9 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
     return bsts_bytes_empty();
   }
 
-  int total_len = (int)total;
-  uint8_t *data = bsts_bytes_alloc_data(total_len);
-  int write = 0;
+  int64_t total_len = total;
+  uint8_t *data = bsts_bytes_alloc_for("concat_all_Bytes", total_len);
+  int64_t write = 0;
   current = chunks;
   while (!bsts_list_is_empty(current))
   {
@@ -390,33 +389,17 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
 BValue ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
+  int64_t slice_start = 0;
+  int64_t slice_len = 0;
 
-  BValue zero = bsts_integer_from_int(0);
-  BValue len_value = bsts_integer_from_int(b->len);
-
-  BValue start1 = bsts_integer_cmp(start, zero) < 0 ? zero : start;
-  BValue end1 = bsts_integer_cmp(end, len_value) > 0 ? len_value : end;
-
-  _Bool valid =
-      (bsts_integer_cmp(start1, zero) >= 0) &&
-      (bsts_integer_cmp(end1, zero) >= 0) &&
-      (bsts_integer_cmp(start1, end1) <= 0) &&
-      (bsts_integer_cmp(end1, len_value) <= 0);
-
-  if (!valid)
+  if (!bsts_slice_range(
+          b->len, bsts_int64_to_int64(start), bsts_int64_to_int64(end),
+          &slice_start, &slice_len))
   {
     return bsts_bytes_empty();
   }
 
-  BValue slice_len_value = bsts_integer_add(end1, bsts_integer_negate(start1));
-  if (bsts_integer_cmp(slice_len_value, zero) <= 0)
-  {
-    return bsts_bytes_empty();
-  }
-
-  int start_idx = (int)bsts_integer_to_int32(start1);
-  int slice_len = (int)bsts_integer_to_int32(slice_len_value);
-  return bsts_bytes_wrap(b->data, b->offset + start_idx, slice_len);
+  return bsts_bytes_wrap(b->data, b->offset + slice_start, slice_len);
 }
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix)
@@ -454,7 +437,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix
     return bsts_bool(1);
   }
 
-  int start = b->len - s->len;
+  int64_t start = b->len - s->len;
   _Bool equal = memcmp(
                     b->data + b->offset + start,
                     s->data + s->offset,
@@ -466,26 +449,23 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle,
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
   BSTS_Bytes *n = bsts_bytes_unbox(needle);
-  BValue zero = bsts_integer_from_int(0);
-  BValue len_value = bsts_integer_from_int(b->len);
 
-  BValue start1 = start;
-  if (bsts_integer_cmp(start1, zero) < 0)
+  int64_t start_idx = bsts_int64_to_int64(start);
+  if (start_idx < 0)
   {
-    start1 = zero;
+    start_idx = 0;
   }
-  else if (bsts_integer_cmp(start1, len_value) > 0)
+  else if (start_idx > b->len)
   {
-    start1 = len_value;
+    start_idx = b->len;
   }
 
   if (n->len == 0)
   {
-    return bsts_option_some(start1);
+    return bsts_option_some(bsts_int64_from_int64(start_idx));
   }
 
-  int start_idx = (int)bsts_integer_to_int32(start1);
-  int max_start = b->len - n->len;
+  int64_t max_start = b->len - n->len;
   if (start_idx > max_start)
   {
     return bsts_option_none();
@@ -494,11 +474,11 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle,
   const uint8_t *haystack = b->data + b->offset;
   const uint8_t *needle_data = n->data + n->offset;
 
-  for (int idx = start_idx; idx <= max_start; idx++)
+  for (int64_t idx = start_idx; idx <= max_start; idx++)
   {
     if (memcmp(haystack + idx, needle_data, (size_t)n->len) == 0)
     {
-      return bsts_option_some(bsts_integer_from_int(idx));
+      return bsts_option_some(bsts_int64_from_int64(idx));
     }
   }
 
@@ -514,16 +494,13 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
   {
     return bsts_bytes_empty();
   }
-  if (raw_len > (size_t)INT_MAX)
-  {
-    return bsts_bytes_empty();
-  }
 
-  int len = (int)raw_len;
+  // A String is at most BSTS_STRING_MAX_LEN bytes, which fits in int64_t.
+  int64_t len = (int64_t)raw_len;
   const char *src = bsts_string_utf8_bytes_ref(&str);
   if (raw_len <= (size_t)BSTS_TINY_STRING_MAX_LEN)
   {
-    uint8_t *data = bsts_bytes_alloc_data(len);
+    uint8_t *data = bsts_bytes_alloc_for("string_to_utf8_Bytes", len);
     memcpy(data, src, (size_t)len);
     return bsts_bytes_wrap(data, 0, len);
   }
@@ -554,12 +531,12 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
 BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
 {
   BSTS_Bytes *b = bsts_bytes_unbox(bytes);
-  if (!bsts_bytes_index_in_range(index, b->len))
+  int64_t idx = bsts_int64_to_int64(index);
+  if (!bsts_index_in_range(idx, b->len))
   {
     return bsts_option_none();
   }
 
-  int idx = (int)bsts_integer_to_int32(index);
   int cp = 0;
   int width = 0;
   if (!bsts_decode_utf8_code_point(b->data + b->offset, b->len, idx, &cp, &width))

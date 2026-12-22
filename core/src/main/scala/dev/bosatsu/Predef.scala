@@ -94,6 +94,10 @@ object Predef {
         FfiCall.Fn2(PredefImpl.cmp_Bytes(_, _))
       )
       .add(
+        BytesPackage.external("tabulate_Bytes"),
+        FfiCall.Fn2(PredefImpl.tabulate_Bytes(_, _))
+      )
+      .add(
         BytesPackage.external("length_Bytes"),
         FfiCall.Fn1(PredefImpl.length_Bytes(_))
       )
@@ -352,6 +356,18 @@ object Predef {
         FfiCall.Fn3(PredefImpl.set_or_self_Array(_, _, _))
       )
       .add(
+        ArrayPackage.external("insert_or_self_Array"),
+        FfiCall.Fn3(PredefImpl.insert_or_self_Array(_, _, _))
+      )
+      .add(
+        ArrayPackage.external("remove_or_self_Array"),
+        FfiCall.Fn2(PredefImpl.remove_or_self_Array(_, _))
+      )
+      .add(
+        ArrayPackage.external("append_Array"),
+        FfiCall.Fn2(PredefImpl.append_Array(_, _))
+      )
+      .add(
         ArrayPackage.external("sort_Array"),
         FfiCall.Fn2(PredefImpl.sort_Array(_, _))
       )
@@ -508,6 +524,14 @@ object Predef {
       .add(
         Int64Package.external("float64_to_Int64"),
         FfiCall.Fn1(PredefImpl.float64_to_Int64(_))
+      )
+      .add(
+        Int64Package.external("int64_bits_to_Float64"),
+        FfiCall.Fn1(PredefImpl.int64_bits_to_Float64(_))
+      )
+      .add(
+        Int64Package.external("float64_bits_to_Int64"),
+        FfiCall.Fn1(PredefImpl.float64_bits_to_Int64(_))
       )
       .add(
         Int64Package.external("add_Int64"),
@@ -887,42 +911,25 @@ object PredefImpl {
 
   private val Int64MinBI = BigInteger.valueOf(Long.MinValue)
   private val Int64MaxBI = BigInteger.valueOf(Long.MaxValue)
-  private val Int64WidthBI = BigInteger.valueOf(64L)
+  // The shift helpers share one contract. A count of 64 or more shifts out
+  // every bit, and a negative count shifts the other way. They compare with
+  // -64 before negating so that Long.MinValue needs no special case, and
+  // they check the range themselves because the JVM uses only the low six
+  // bits of a shift count.
+  private def shiftLeftInt64(value: Long, amount: Long): Long =
+    if (amount >= 64L) 0L
+    else if (amount >= 0L) value << amount.toInt
+    else shiftRightInt64(value, if (amount <= -64L) 64L else -amount)
 
-  private def shiftLeftInt64(value: Long, amount: BigInteger): Long =
-    if (amount.signum == 0) value
-    else if (amount.signum > 0) {
-      if (amount.compareTo(Int64WidthBI) >= 0) 0L
-      else value << amount.intValue()
-    } else {
-      val absAmount = amount.negate()
-      if (absAmount.compareTo(Int64WidthBI) >= 0) {
-        if (value < 0L) -1L else 0L
-      } else value >> absAmount.intValue()
-    }
+  private def shiftRightInt64(value: Long, amount: Long): Long =
+    if (amount >= 64L) { if (value < 0L) -1L else 0L }
+    else if (amount >= 0L) value >> amount.toInt
+    else shiftLeftInt64(value, if (amount <= -64L) 64L else -amount)
 
-  private def shiftRightInt64(value: Long, amount: BigInteger): Long =
-    if (amount.signum == 0) value
-    else if (amount.signum > 0) {
-      if (amount.compareTo(Int64WidthBI) >= 0) {
-        if (value < 0L) -1L else 0L
-      } else value >> amount.intValue()
-    } else {
-      val absAmount = amount.negate()
-      if (absAmount.compareTo(Int64WidthBI) >= 0) 0L
-      else value << absAmount.intValue()
-    }
-
-  private def shiftRightUnsignedInt64(value: Long, amount: BigInteger): Long =
-    if (amount.signum == 0) value
-    else if (amount.signum > 0) {
-      if (amount.compareTo(Int64WidthBI) >= 0) 0L
-      else value >>> amount.intValue()
-    } else {
-      val absAmount = amount.negate()
-      if (absAmount.compareTo(Int64WidthBI) >= 0) 0L
-      else value << absAmount.intValue()
-    }
+  private def shiftRightUnsignedInt64(value: Long, amount: Long): Long =
+    if (amount >= 64L) 0L
+    else if (amount >= 0L) value >>> amount.toInt
+    else shiftLeftInt64(value, if (amount <= -64L) 64L else -amount)
 
   private def floorDivInt64(left: Long, right: Long): Long =
     if (right == 0L) 0L
@@ -985,6 +992,13 @@ object PredefImpl {
 
   private def byteToIntValue(byte: Byte): Value =
     VInt(byte.toInt & 0xff)
+
+  // The 256 unsigned byte values, so reading a byte allocates nothing.
+  private val ByteInt64Values: Array[Value] =
+    Array.tabulate(256)(byte => vi64(byte.toLong))
+
+  private def byteToInt64Value(byte: Byte): Value =
+    ByteInt64Values(byte.toInt & 0xff)
 
   def lazy_Lazy(fn: Value): Value =
     ExternalValue(LazyCell(new AtomicReference(Left(fn))))
@@ -1284,6 +1298,14 @@ object PredefImpl {
     else Value.VOption.none
   }
 
+  def int64_bits_to_Float64(a: Value): Value =
+    vf(java.lang.Double.longBitsToDouble(asInt64(a)))
+
+  // The raw bits: the JVM keeps a NaN's payload, though the library does
+  // not promise that on every platform.
+  def float64_bits_to_Int64(a: Value): Value =
+    vi64(java.lang.Double.doubleToRawLongBits(d(a)))
+
   def add_Int64(a: Value, b: Value): Value =
     vi64(asInt64(a) + asInt64(b))
 
@@ -1312,16 +1334,16 @@ object PredefImpl {
     vi64(~asInt64(a))
 
   def shift_left_Int64(a: Value, b: Value): Value =
-    vi64(shiftLeftInt64(asInt64(a), i(b)))
+    vi64(shiftLeftInt64(asInt64(a), asInt64(b)))
 
   def shift_right_Int64(a: Value, b: Value): Value =
-    vi64(shiftRightInt64(asInt64(a), i(b)))
+    vi64(shiftRightInt64(asInt64(a), asInt64(b)))
 
   def shift_right_unsigned_Int64(a: Value, b: Value): Value =
-    vi64(shiftRightUnsignedInt64(asInt64(a), i(b)))
+    vi64(shiftRightUnsignedInt64(asInt64(a), asInt64(b)))
 
   def popcount_Int64(a: Value): Value =
-    Value.VInt(BigInteger.valueOf(java.lang.Long.bitCount(asInt64(a)).toLong))
+    vi64(java.lang.Long.bitCount(asInt64(a)).toLong)
 
   def eq_Int64(a: Value, b: Value): Value =
     bool(asInt64(a) == asInt64(b))
@@ -4071,19 +4093,35 @@ object PredefImpl {
   def popcount_Int(a: Value): Value =
     VInt(intRaw(a).popCount)
 
-  private def toIntExactIfRepresentable(v: BigInteger): Option[Int] = {
-    val minInt = BigInteger.valueOf(Int.MinValue.toLong)
-    if (v.compareTo(minInt) < 0 || v.compareTo(MaxIntBI) > 0) None
-    else Some(v.intValue())
-  }
-
-  private def inRangeIndex(idx: BigInteger, len: Int): Option[Int] =
-    if (idx.signum < 0) None
-    else if (idx.compareTo(BigInteger.valueOf(len.toLong)) >= 0) None
-    else toIntExactIfRepresentable(idx)
-
   private def inRangeInt64Index(idx: Long, len: Int): Option[Int] =
     if (idx < 0L || idx >= len.toLong) None else Some(idx.toInt)
+
+  /** The offset and length of `[start, end)` within a view of `len` items,
+    * or None when the slice is empty. A negative start counts as zero and
+    * an end past `len` counts as `len`. A negative end, or a start after
+    * the end, gives an empty slice. Array and Bytes share this contract.
+    */
+  private def sliceRange(len: Int, start: Long, end: Long): Option[(Int, Int)] = {
+    val start1 = if (start < 0L) 0L else start
+    val end1 = if (end > len.toLong) len.toLong else end
+    // Now 0 <= start1 and end1 <= len, so a nonempty range fits in Int.
+    if (start1 < end1) Some((start1.toInt, (end1 - start1).toInt))
+    else None
+  }
+
+  private val MaxArrayLength: Long = Int.MaxValue.toLong
+
+  /** Narrow the length of a result that is about to be allocated. A length
+    * this runtime cannot represent fails like running out of memory, which
+    * is how an over-long String fails (see `Bytes.hexLength`). Returning an
+    * empty value instead would silently drop the caller's data.
+    */
+  private def checkedLength(operation: String, length: Long): Int =
+    if (length > MaxArrayLength)
+      throw new OutOfMemoryError(
+        s"$operation: length $length exceeds supported max ($MaxArrayLength)"
+      )
+    else length.toInt
 
   private def copyView(arr: ArrayValue): Array[Value] =
     java.util.Arrays.copyOfRange(arr.data, arr.offset, arr.offset + arr.len)
@@ -4174,8 +4212,25 @@ object PredefImpl {
     )
   }
 
+  def tabulate_Bytes(size: Value, fn: Value): Value = {
+    val size64 = asInt64(size)
+    if (size64 <= 0L) emptyBytes
+    else {
+      val sz = checkedLength("tabulate_Bytes", size64)
+      val data = new Array[Byte](sz)
+      val fnT = fn.asFn
+      var idx = 0
+      while (idx < sz) {
+        // Narrowing keeps the low eight bits, like int_List_to_Bytes.
+        data(idx) = asInt64(fnT(NonEmptyList(vi64(idx.toLong), Nil))).toByte
+        idx = idx + 1
+      }
+      ExternalValue(BytesValue(Bytes.unsafeFromArray(data), 0, sz))
+    }
+  }
+
   def length_Bytes(bytesValue: Value): Value =
-    VInt(asBytes(bytesValue).len)
+    vi64(asBytes(bytesValue).len.toLong)
 
   def bytes_to_hex_String(bytesValue: Value): Value = {
     val bytes = asBytes(bytesValue)
@@ -4191,10 +4246,10 @@ object PredefImpl {
       fn: Value
   ): Value = {
     val bytes = asBytes(bytesValue)
-    inRangeIndex(i(index), bytes.len) match {
+    inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
         fn.asFn(
-          NonEmptyList(byteToIntValue(bytes.data(bytes.offset + idx)), Nil)
+          NonEmptyList(byteToInt64Value(bytes.data(bytes.offset + idx)), Nil)
         )
       case None =>
         default.asFn(NonEmptyList(index, Nil))
@@ -4213,7 +4268,7 @@ object PredefImpl {
       acc = fnT(
         NonEmptyList(
           acc,
-          byteToIntValue(bytes.data(bytes.offset + idx)) :: Nil
+          byteToInt64Value(bytes.data(bytes.offset + idx)) :: Nil
         )
       )
       idx = idx + 1
@@ -4240,9 +4295,9 @@ object PredefImpl {
       }
     }
 
-    if (total <= 0L || total > Int.MaxValue.toLong) emptyBytes
+    if (total <= 0L) emptyBytes
     else {
-      val totalInt = total.toInt
+      val totalInt = checkedLength("concat_all_Bytes", total)
       val data = new Array[Byte](totalInt)
       var offset = 0
       parts.result().iterator.foreach { bytes =>
@@ -4263,31 +4318,10 @@ object PredefImpl {
 
   def slice_Bytes(bytesValue: Value, start: Value, end: Value): Value = {
     val bytes = asBytes(bytesValue)
-    val lenBI = BigInteger.valueOf(bytes.len.toLong)
-    val startBI = {
-      val raw = i(start)
-      if (raw.signum < 0) BigInteger.ZERO else raw
-    }
-    val endBI = {
-      val raw = i(end)
-      if (raw.compareTo(lenBI) > 0) lenBI else raw
-    }
-
-    val valid =
-      startBI.signum >= 0 &&
-        endBI.signum >= 0 &&
-        startBI.compareTo(endBI) <= 0 &&
-        endBI.compareTo(lenBI) <= 0
-
-    if (!valid) emptyBytes
-    else {
-      val sliceLenBI = endBI.subtract(startBI)
-      if (sliceLenBI.signum <= 0) emptyBytes
-      else {
-        val startIdx = startBI.intValue()
-        val sliceLen = sliceLenBI.intValue()
-        ExternalValue(BytesValue(bytes.data, bytes.offset + startIdx, sliceLen))
-      }
+    sliceRange(bytes.len, asInt64(start), asInt64(end)) match {
+      case Some((from, len)) =>
+        ExternalValue(BytesValue(bytes.data, bytes.offset + from, len))
+      case None => emptyBytes
     }
   }
 
@@ -4330,16 +4364,14 @@ object PredefImpl {
   def index_of_Bytes(bytesValue: Value, needleValue: Value, start: Value): Value = {
     val bytes = asBytes(bytesValue)
     val needle = asBytes(needleValue)
-    val lenBI = BigInteger.valueOf(bytes.len.toLong)
-    val startRaw = i(start)
-    val startClamped =
-      if (startRaw.signum < 0) BigInteger.ZERO
-      else if (startRaw.compareTo(lenBI) > 0) lenBI
-      else startRaw
+    val startRaw = asInt64(start)
+    val startIdx =
+      if (startRaw < 0L) 0
+      else if (startRaw > bytes.len.toLong) bytes.len
+      else startRaw.toInt
 
-    if (needle.len == 0) VOption.some(VInt(startClamped))
+    if (needle.len == 0) VOption.some(vi64(startIdx.toLong))
     else {
-      val startIdx = startClamped.intValue
       val maxStart = bytes.len - needle.len
       if (startIdx > maxStart) VOption.none
       else {
@@ -4359,7 +4391,7 @@ object PredefImpl {
           if (matches) found = idx
           else idx = idx + 1
         }
-        if (found < 0) VOption.none else VOption.some(VInt(found))
+        if (found < 0) VOption.none else VOption.some(vi64(found.toLong))
       }
     }
   }
@@ -4386,7 +4418,7 @@ object PredefImpl {
 
   def utf8_Char_at(bytesValue: Value, index: Value): Value = {
     val bytes = asBytes(bytesValue)
-    inRangeIndex(i(index), bytes.len) match {
+    inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
         utf8CharAt(bytes, idx) match {
           case Some(char) => VOption.some(Value.Str(char))
@@ -4400,9 +4432,8 @@ object PredefImpl {
   def tabulate_Array(size: Value, fn: Value): Value = {
     val size64 = asInt64(size)
     if (size64 <= 0L) emptyArray
-    else if (size64 > Int.MaxValue.toLong) emptyArray
     else {
-      val sz = size64.toInt
+      val sz = checkedLength("tabulate_Array", size64)
       val data = new Array[Value](sz)
       val fnT = fn.asFn
       var idx = 0
@@ -4602,9 +4633,9 @@ object PredefImpl {
         idx = idx + 1
       }
 
-      if (total <= 0L || total > Int.MaxValue.toLong) emptyArray
+      if (total <= 0L) emptyArray
       else {
-        val totalInt = total.toInt
+        val totalInt = checkedLength("flat_map_Array", total)
         val data = new Array[Value](totalInt)
         var write = 0
         idx = 0
@@ -4770,6 +4801,63 @@ object PredefImpl {
     }
   }
 
+  // Copy the view with `value` placed before index `at`, for 0 <= at <= len.
+  // `operation` names the caller if the result is too long to represent.
+  private def insertAt(
+      operation: String,
+      arr: ArrayValue,
+      at: Int,
+      value: Value
+  ): Value = {
+    val len1 = checkedLength(operation, arr.len.toLong + 1L)
+    val copied = new Array[Value](len1)
+    java.lang.System.arraycopy(arr.data, arr.offset, copied, 0, at)
+    copied(at) = value
+    java.lang.System.arraycopy(
+      arr.data,
+      arr.offset + at,
+      copied,
+      at + 1,
+      arr.len - at
+    )
+    ExternalValue(ArrayValue(copied, 0, len1))
+  }
+
+  def insert_or_self_Array(array: Value, index: Value, value: Value): Value = {
+    val arr = asArray(array)
+    val idx = asInt64(index)
+    // An insert at `len` appends, so its range is one wider than a get's.
+    if (idx < 0L || idx > arr.len.toLong) array
+    else insertAt("insert_or_self_Array", arr, idx.toInt, value)
+  }
+
+  def remove_or_self_Array(array: Value, index: Value): Value = {
+    val arr = asArray(array)
+    inRangeInt64Index(asInt64(index), arr.len) match {
+      case Some(at) =>
+        if (arr.len == 1) emptyArray
+        else {
+          val copied = new Array[Value](arr.len - 1)
+          java.lang.System.arraycopy(arr.data, arr.offset, copied, 0, at)
+          java.lang.System.arraycopy(
+            arr.data,
+            arr.offset + at + 1,
+            copied,
+            at,
+            arr.len - at - 1
+          )
+          ExternalValue(ArrayValue(copied, 0, copied.length))
+        }
+      case None =>
+        array
+    }
+  }
+
+  def append_Array(array: Value, value: Value): Value = {
+    val arr = asArray(array)
+    insertAt("append_Array", arr, arr.len, value)
+  }
+
   def sort_Array(array: Value, cmpFn: Value): Value = {
     val arr = asArray(array)
     if (arr.len < 2) array
@@ -4813,9 +4901,9 @@ object PredefImpl {
       }
     }
 
-    if (total <= 0L || total > Int.MaxValue.toLong) emptyArray
+    if (total <= 0L) emptyArray
     else {
-      val totalInt = total.toInt
+      val totalInt = checkedLength("concat_all_Array", total)
       val data = new Array[Value](totalInt)
       var offset = 0
       as.result().iterator.foreach { arr =>
@@ -4836,30 +4924,10 @@ object PredefImpl {
 
   def slice_Array(array: Value, start: Value, end: Value): Value = {
     val arr = asArray(array)
-    val lenL = arr.len.toLong
-    val startRaw = asInt64(start)
-    val endRaw = asInt64(end)
-    val start1 = if (startRaw < 0L) 0L else startRaw
-    val end1 =
-      if (endRaw < 0L) endRaw
-      else if (endRaw > lenL) lenL
-      else endRaw
-
-    val valid =
-      start1 >= 0L &&
-        end1 >= 0L &&
-        start1 <= end1 &&
-        end1 <= lenL
-
-    if (!valid) emptyArray
-    else {
-      val sliceLen = end1 - start1
-      if (sliceLen <= 0L) emptyArray
-      else {
-        ExternalValue(
-          ArrayValue(arr.data, arr.offset + start1.toInt, sliceLen.toInt)
-        )
-      }
+    sliceRange(arr.len, asInt64(start), asInt64(end)) match {
+      case Some((from, len)) =>
+        ExternalValue(ArrayValue(arr.data, arr.offset + from, len))
+      case None => emptyArray
     }
   }
 

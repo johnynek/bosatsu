@@ -2,19 +2,27 @@
 
 #include <stdint.h>
 
+// A view of `len` bytes starting at `data + offset`. Slices share `data`,
+// which is never written once Bosatsu code can see the value. The offset and
+// length are 64-bit, like the Int64 indexes of Bosatsu/Bytes, so the only
+// limit on a length is what the allocator can provide.
 typedef struct
 {
   uint8_t *data;
-  int offset;
-  int len;
+  int64_t offset;
+  int64_t len;
 } BSTS_Bytes;
 
 BSTS_Bytes *bsts_bytes_unbox(BValue bytes);
-uint8_t *bsts_bytes_alloc_data(int len);
-BValue bsts_bytes_wrap(uint8_t *data, int offset, int len);
+// Storage for `len` bytes, or NULL when `len` is zero or less. A length the
+// address space cannot hold, or a failed allocation, prints a message and
+// aborts.
+uint8_t *bsts_bytes_alloc_data(int64_t len);
+BValue bsts_bytes_wrap(uint8_t *data, int64_t offset, int64_t len);
 BValue bsts_bytes_empty(void);
 
 BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void);
+BValue ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints);
 BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes);

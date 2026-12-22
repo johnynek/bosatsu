@@ -4,8 +4,9 @@ import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.{canonicalLambda, hasSideEffect, isIdentity}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
+import dev.bosatsu.Int64Intrinsics.LiteralConversion
 import dev.bosatsu.rankn.DataRepr
-import dev.bosatsu.{Lit, StackSafe}
+import dev.bosatsu.{Int64Intrinsics, Lit, StackSafe}
 
 import cats.implicits._
 
@@ -362,6 +363,38 @@ object SimplifyKnownConditions {
         case _ => canonicalLambda(fn)
       }
 
+    // Lowering folds an Int64 conversion of an Int literal that it can see.
+    // Inlining a helper or a constant can put a literal under such a call
+    // afterwards. Folding again here gives the interpreter and every code
+    // generator the constant, so `i64(3)` never costs a call at run time.
+    // Recognizing the call by name is sound for the reason given in
+    // Int64Intrinsics. This runs for every call that is not inlined, so it
+    // looks up the name, which is cheap, before the argument's value.
+    // The constant replaces the argument too. That drops no effect, because
+    // knownValue only sees through locals, constructors and projections.
+    def foldInt64Literal(
+        fn: Expr[A],
+        args: NonEmptyList[Expr[A]],
+        env: KnownEnv
+    ): Option[Expr[A]] =
+      fn match {
+        case Global(_, pack, name) if args.tail.isEmpty =>
+          Int64Intrinsics.literalConversion(pack, name).flatMap { convert =>
+            knownValue(args.head, env, Set.empty, Set.empty).collect {
+              case Literal(Lit.Integer(value)) =>
+                convert(value) match {
+                  case LiteralConversion.Value(bits) =>
+                    LitInt64(bits)
+                  case LiteralConversion.SomeValue(bits) =>
+                    OptionExpr.some(LitInt64(bits))
+                  case LiteralConversion.NoValue =>
+                    OptionExpr.None
+                }
+            }
+          }
+        case _ => None
+      }
+
     def recurExpr(ex: Expr[A], env: KnownEnv): Expr[A] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
@@ -389,7 +422,8 @@ object SimplifyKnownConditions {
             case lam: Lambda[A] if lam.arity == args1.length =>
               recurExpr(inlineApplyArgs(lam, args1), env)
             case _ =>
-              App(resolvedFn, args1)
+              foldInt64Literal(resolvedFn, args1, env)
+                .getOrElse(App(resolvedFn, args1))
           }
         case Let(arg, value, in) =>
           val value1 = recurExpr(value, env)

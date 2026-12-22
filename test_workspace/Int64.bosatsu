@@ -11,6 +11,8 @@ export (
   int64_to_Int,
   int64_to_Float64,
   float64_to_Int64,
+  int64_bits_to_Float64,
+  float64_bits_to_Int64,
   add_Int64,
   sub_Int64,
   mul_Int64,
@@ -37,6 +39,17 @@ export (
   operator >>,
 )
 
+# A signed 64-bit integer that wraps on overflow. Every Int64 is one
+# machine word and every operation here compiles to fixed machine code.
+#
+# Use Int unless that guarantee is the point: for hashes, bit masks, float
+# bits and wire words, and for Array and Bytes indexes, lengths and bytes.
+# A loop should not convert between Int and Int64 in its body. See "Choosing
+# Int or Int64" in the naming guide.
+#
+# There is no Int64 literal. Write int_low_bits_to_Int64(3), usually
+# imported as i64. The compiler replaces that call, and int_to_Int64 of a
+# literal, with a constant.
 external type Int64
 
 external min_value_Int64: Int64
@@ -47,6 +60,12 @@ external def int_low_bits_to_Int64(i: Int) -> Int64
 external def int64_to_Int(i: Int64) -> Int
 external def int64_to_Float64(i: Int64) -> Float64
 external def float64_to_Int64(f: Float64) -> Option[Int64]
+# The IEEE 754 binary64 bit pattern as a word, and back.
+# float64_bits_to_Int in Bosatsu/Num/Float64 gives the same bits as an
+# unsigned Int. A round trip from bits gives the same bits back, except
+# that a platform may answer with a different NaN than it was given.
+external def int64_bits_to_Float64(bits: Int64) -> Float64
+external def float64_bits_to_Int64(f: Float64) -> Int64
 external def add_Int64(a: Int64, b: Int64) -> Int64
 external def sub_Int64(a: Int64, b: Int64) -> Int64
 external def mul_Int64(a: Int64, b: Int64) -> Int64
@@ -56,10 +75,14 @@ external def and_Int64(a: Int64, b: Int64) -> Int64
 external def or_Int64(a: Int64, b: Int64) -> Int64
 external def xor_Int64(a: Int64, b: Int64) -> Int64
 external def not_Int64(a: Int64) -> Int64
-external def shift_left_Int64(a: Int64, n: Int) -> Int64
-external def shift_right_Int64(a: Int64, n: Int) -> Int64
-external def shift_right_unsigned_Int64(a: Int64, n: Int) -> Int64
-external def popcount_Int64(a: Int64) -> Int
+# A negative count shifts the other way. A count of 64 or more shifts out
+# every bit: the result is zero, or -1 when an arithmetic right shift
+# starts from a negative value.
+external def shift_left_Int64(a: Int64, n: Int64) -> Int64
+external def shift_right_Int64(a: Int64, n: Int64) -> Int64
+external def shift_right_unsigned_Int64(a: Int64, n: Int64) -> Int64
+# The number of one bits, from 0 through 64.
+external def popcount_Int64(a: Int64) -> Int64
 external def cmp_Int64(a: Int64, b: Int64) -> Comparison
 external def eq_Int64(a: Int64, b: Int64) -> Bool
 
