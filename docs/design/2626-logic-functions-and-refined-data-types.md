@@ -29,6 +29,9 @@ design for all four. It was blocked by #2628, a bug in the recursion
 check, which #2629 fixed. The examples in "Why: What This Is For" were
 chosen after that fix, so each needs something the fix does not give.
 
+What is expected to follow the four gates is under "Roadmap", at the end.
+It is future work and reserved syntax, and no gate depends on it.
+
 ## Goal
 Let users write ordinary Bosatsu functions that the compiler is guaranteed to
 be able to read when it proves things, use them across packages, and build
@@ -389,6 +392,10 @@ that shows the counterexample `step = 0`.
    or "balanced"). They need fuel-bounded unfolding and are left for later.
 5. User-written proof terms.
 6. Pre- and postconditions on ordinary `def`s.
+
+Items 2, 4 and 6 are out of this design and not out of the language.
+The "Roadmap" gives the order in which they would come, and this design
+reserves the syntax they would use.
 
 ## Background: What Exists Today
 1. `TypedExprRecursionCheck` lowers typed expressions of type `Int`, `Bool`
@@ -1837,16 +1844,22 @@ enum Range:
    constructor alone. In `MaybePos` it constrains `Pos`; `NotPos` has no
    invariant. Each constructor of an enum may have its own:
    `enum Sign: Neg(n: Int) where 0 > n, Zero, Pos(n: Int) where n > 0`.
-2. The predicate is one expression, read by the ordinary expression parser,
-   not by scanning text for a comma. It ends where that parser stops, so a
-   comma inside a call or brackets is part of the predicate and a comma
-   after it starts the next constructor.
+2. The predicate is one expression, read by the expression parser in the
+   mode it uses for the condition of an `if`, not by scanning text for a
+   comma. In that mode a `:` after an expression is not a type annotation;
+   a predicate that needs one puts it in parentheses. The predicate ends
+   where that parser stops, so a comma inside a call or brackets is part of
+   the predicate and a comma after it starts the next constructor. The mode
+   is chosen for what comes later: a `where` on a def ends at the def's
+   `:` (see "Roadmap").
 3. In the first version the predicate is on one line, or in parentheses if
    it needs more. A `match` or `if` block is not accepted bare. Comments
    and indentation follow the rules of the enclosing `struct` or `enum`.
    Both enum layouts are tested: all constructors on one line, and one per
    line.
-4. A constructor with no fields cannot have a `where`.
+4. A constructor with no fields cannot have a `where`. The parser accepts
+   one and a check rejects it with its own message, because index
+   parameters allow it later (see "Roadmap").
 5. In scope are the constructor's own fields and the package's top-level
    names. A field shadows a top-level name, so in `Pos(to_Int: Int)` the
    name `to_Int` is the field.
@@ -2367,7 +2380,10 @@ The outcomes of a failed obligation:
        counterexample,
     5. a field shadowing a top-level name in a predicate; a predicate with
        a comma inside a call, in parentheses over two lines, and followed
-       by another constructor,
+       by another constructor; a predicate followed by `: Bool` is a parse
+       error, and the same annotation inside parentheses is accepted; a
+       `where` on a constructor with no fields parses and is rejected by
+       the check,
     6. a predicate over some fields: a generic struct refined on a field
        that comes after one with no sort; a predicate that mentions a field
        whose type is a type parameter is rejected,
@@ -2395,7 +2411,11 @@ The outcomes of a failed obligation:
         again at each recursive call, gives its fact in every iteration,
         and a recursive call that builds it from a value not known to
         satisfy the predicate is rejected.
-12. These tests link on Scala.js, like the rest of `core/src/test`.
+12. Reserved syntax: every form in the table under "Reserved Syntax" is a
+    parse error, and the recursive `@logic def` is rejected by the check.
+    A phase of the "Roadmap" that gives a form its meaning removes its row
+    from this test.
+13. These tests link on Scala.js, like the rest of `core/src/test`.
 
 ## Open Questions
 1. The values of the limits: stored size, expanded size, width, table
@@ -2491,4 +2511,728 @@ Two fixes to existing code are tracked on their own:
     compiled package's stored bodies are checked against its defs at load.
 19. With filtering, an obligation is accepted when the filtered or the full
     query is proved within its own budget.
+20. A `where` predicate is read in the grammar of an `if` condition. A
+    `where` on a constructor with no fields parses, and a check rejects it.
+21. The forms in "Reserved Syntax" are parse errors today and stay so until
+    their phase. A parser test holds each one.
 
+## Roadmap: Contracts, Index Types and Dependent Types
+Nothing in this section is part of the four gates, and none of it is
+designed in detail. It records two things:
+
+1. the features expected to follow this design, in the order they would be
+   added,
+2. the syntax each would use, so that neither this design nor a later one
+   gives that syntax another meaning.
+
+Each phase gets its own design when its turn comes. What is meant to hold
+until then is the order, the rules under "Syntax Rules" and the table under
+"Reserved Syntax".
+
+The examples assume `@logic` operators over `Int` in scope (`+`, `-`, `*`,
+`<`, `<=`, `>`, `>=` and `==`), each defined the way `operator >` is in the
+goal section.
+
+### The Order
+| Phase | Adds | Needs | Type inference | New for the checker |
+|---|---|---|---|---|
+| A | Contracts on defs: a `where` on a def, and a name for its result | gate 4 | unchanged | obligations at calls and at results |
+| B | `is`: an equality the checker proves, at any type | gate 3 | both sides have one type | an equality term at every sort |
+| C | Recursive `@logic` functions; lists and trees as logic values | A and B | unchanged | unknown functions, unfolded one step at a time |
+| D | Index parameters: `[n: Int]` on types and defs, and `term e` inside a type | B, and C for shapes that are lists | equations between index arguments are handed to the checker | solving for erased parameters |
+| E | Binders and contracts in function types; a refinement as a type | A and D | function types are compared by implication | implications between contracts |
+| F | Type equations: `where type a is Int` | B | equations that hold inside one `match` branch | none |
+| G | Full dependent types: types computed by terms, and types as values | all of the above | replaced by elaboration | terms are evaluated to compare types |
+
+The order follows two rules: what asks less of the compiler comes first,
+and each phase is useful without the ones after it.
+
+1. Phases A to C change nothing in type inference. Each adds obligations
+   and facts to the pass this design builds in stage 4. Together they give
+   preconditions, postconditions, lemmas and proofs by induction about
+   `Int`s and lists.
+2. Phase D is the first that changes what a type is. It is where sizes
+   enter types, and it is what "Sketch: Typing a numpy-like API" needs.
+3. Phases E and F each change inference more than D does and are needed
+   less often. Neither depends on the other.
+4. Phase G replaces inference instead of extending it. Nothing before it
+   depends on it, so whether to build it can be decided when A to F exist.
+
+### Syntax Rules
+1. Terms and types stay two namespaces with two grammars. Position decides
+   which grammar applies. Nothing is decided by what a name resolves to.
+2. There is one header shape:
+   `Name[static binders](runtime binders) -> result where predicate`.
+   A constructor in this design is that shape with no result.
+3. A keyword that changes grammar is named for what follows it. `where`
+   and `term` are followed by a term. `type`, inside a term, is followed by
+   a type.
+4. A binder's classifier decides its namespace. `x: T`, with `T` a type,
+   binds a term. `a: K`, with `K` a kind, or `a` alone in brackets, binds a
+   type. A classifier is a kind exactly when it contains `*`.
+5. Brackets bind what is erased, and parentheses bind what exists at
+   runtime. This is independent of rule 4: `[n: Int]` binds a term that is
+   erased.
+6. A term written in a header, after `where` or `term`, is read in the
+   grammar of an `if` condition. It ends at a `,`, at a closing bracket, at
+   the header's `:` or at the end of the line.
+7. `(name: Type)` in type position binds a term name, in scope to its
+   right.
+
+Rule 4 is what keeps the namespaces apart once values appear in types. A
+size is an `Int`, so it is a term, and it is written in a type only after
+`term`. A name written bare in a type is a type variable, as today:
+`def f(n: Int, v: List[n])` is accepted now, its `n` in `List[n]` is a type
+variable that has nothing to do with the parameter, and that stays true.
+
+### Reserved Syntax
+Each row was run through `bosatsu tool check`, built from this branch, and
+each fails to parse today. None of them is made a keyword: `where`, `is`,
+`term` and `type` are recognized by position, so no identifier is taken
+from existing source.
+
+| Form | Example | Phase |
+|---|---|---|
+| a `where` after a def's result type or parameters | `def f(lo: Int, hi: Int) -> Int where lo < hi:` | A |
+| more than one `where` clause | `where lo < hi where res >= lo` | A |
+| a named result | `-> (res: Int)` | A |
+| named parts of a tuple result | `-> (q: Int, r: Int)` | A |
+| `a is b` | `left is right` | B |
+| a bracket binder classified by a type, on a struct, an enum, a def or a constructor | `struct Vect[n: Int, a]`, `Cons[m: Int](...)` | D |
+| the same in a quantifier | `exists n: Int. Vect[term n, a]` | D |
+| `term e` as a type argument | `Vect[term n + 1, a]` | D |
+| a literal as a type argument | `Vect[3, a]` | D |
+| a `where` on a constructor with no fields | `Nil where n is 0` | D |
+| a type inside a kind | `[f: Int -> * -> *]` | D |
+| a named binder in a function type | `(n: Int) -> Vect[term n, a]` | E |
+| a refinement as a type | `(x: Int) where x > 0` | E |
+| `type T` as an operand of `is` | `where type a is Int` | F |
+| `type T` wherever a term is expected, and `term e` wherever a type of kind `*` is | `-> term result_type(spec)` | G |
+
+One form is reserved by a check and not by the parser: a recursive
+`@logic def` is rejected by the check of stage 1 until phase C.
+
+### What This Design Does to Keep It Open
+1. A `where` predicate is read in the grammar of an `if` condition (see
+   "Syntax" under stage 5). In the ordinary grammar `expr: Type` is an
+   annotation, so a one-line def such as
+   `def f(x: Int) -> (r: Int) where r > x: x.add(1)` would read `x: x` as
+   one. With one grammar for every `where`, a predicate means the same on a
+   constructor and on a def.
+2. A `where` on a constructor with no fields is rejected by a check and not
+   by the grammar, because phase D allows it.
+3. A parser test holds every row of "Reserved Syntax" as an error, so none
+   of them gets a meaning by accident.
+
+### Phase A: Contracts on Defs
+```bosatsu
+def middle(lo: Int, hi: Int) -> (res: Int) where lo < hi where (lo <= res).and(res < hi):
+  lo.add(hi.sub(lo).div(2))
+```
+
+A caller has to prove `lo < hi`. The body is checked once, with `lo < hi`
+as a fact, to return a result in the range. After a call the caller knows
+the result is in the range.
+
+1. A `where` clause follows the result type and comes before the def's
+   `:`. There may be several.
+2. A clause that mentions no result name is a precondition: an obligation
+   at every call, and a fact in the body. A clause that mentions one is a
+   postcondition: an obligation in the body, at each expression that
+   produces the result and with the preconditions as facts, and a fact
+   about the result after every call.
+3. The result is named by writing `(name: Type)` where the result type
+   goes. `(q: Int, r: Int)` names the parts of a tuple result.
+4. A recursive call is a call like any other: its precondition is proved
+   and its postcondition is assumed. That is induction, and it is sound
+   because the recursion check already requires every recursive call to be
+   on a smaller argument.
+5. The predicate follows the rules of a constructor's predicate, and
+   patterns bind in it as they do in any condition:
+
+   ```bosatsu
+   def middle(s: Int, e: Int) -> (res: Option[Int]) where (
+       (s <= m).and(m < e) if res matches Some(m) else e <= s):
+     if s < e: Some(s.add(e.sub(s).div(2)))
+     else: None
+   ```
+
+6. A contract is stored with the def's export, as a predicate is stored
+   with its constructor, and is not part of the def's type. A change is
+   compatible when the new precondition is proved to follow from the old
+   one and the old postcondition from the new one. Any other change, an
+   unknown proof included, is breaking.
+7. A def with a precondition cannot be used as a function value or be
+   partially applied, which is the rule for refined constructors in
+   "Boundaries". Phase E lifts it.
+8. A postcondition on an `external def` is a claim nothing checks. It
+   needs a marker of its own from the closed set of annotations.
+
+What it gives:
+
+1. A requirement that relates two parameters, such as `lo < hi`, with no
+   wrapper type and no unwrapping in the body.
+2. Facts that come back from a call, which removes items 1 and 2 of "What
+   It Does Not Do" for the types of stage 3.
+3. Lemmas. A def whose result is `()` and whose postcondition states a
+   fact is a lemma, and calling it puts the fact among the facts that
+   follow. No proof terms are added.
+
+### Phase B: `is`, an Equality the Checker Proves
+Bosatsu has no equality function for all types, on purpose: one cannot be
+right for functions, and a function of type `forall a. (a, a) -> Bool` that
+inspects its arguments breaks parametricity. Equality at runtime stays
+what it is today, a function written by pattern matching for each type, and
+supplied as an external for `Int`, `String` and the like.
+
+The checker has an equality of its own, which never runs. `is` writes it
+down:
+
+```bosatsu
+enum Nat: ZNat, SuccNat(prev: Nat)
+
+struct Same(left: Nat, right: Nat) where left is right
+
+def swap_sum(a: Int, b: Int) -> Int:
+  _ = a.add(b) is b.add(a)        # proved here, or the def is rejected
+  b.add(a)
+```
+
+1. `a is b` is an expression of type `Bool`. The two sides have one type,
+   and it can be any type. It binds as `matches` does.
+2. Outside a `where` it is an obligation at the place it is written: the
+   checker proves the two sides equal from the facts in force there, or the
+   program is rejected. It evaluates to `True`, which is honest because it
+   is reached only where the equality holds. This covers the body of a
+   `@logic def` and a guard, so `is` cannot test anything:
+
+   ```bosatsu
+   @logic
+   def same(a: Nat, b: Nat) -> Bool: a is b   # rejected: not known equal
+
+   def pick(a: Nat, b: Nat) -> Int:
+     if a is b: 1                             # rejected for the same reason
+     else: 0
+   ```
+
+3. In a `where` it is part of the predicate, proved at each construction or
+   call and a fact after each match or in the body. A predicate that
+   contains `is` never runs. A type with one is never validated at runtime,
+   and the decoders of "Boundaries" reject it for good.
+4. The equality is the logic's own. At a sort it is equality of tags and
+   fields, which the encoder already has. At any other type two terms are
+   equal when they are the same term or the facts make them so. That is
+   sound for functions, externals and opaque types. It proves less there.
+5. `is` is syntax and not a function. It cannot be passed as a value and
+   it never inspects one, so parametricity is untouched.
+6. Because it is an obligation outside a `where`, `is` cannot be moved into
+   a helper predicate: as a requirement on someone else it is written in
+   the `where` itself.
+
+Open when this phase is designed: whether `is` may stand under `not` or
+`or` inside a `where`. Read as a proposition, `not(a is b)` requires two
+values to differ. The other choice is to reject it there.
+
+### Phase C: Recursive Logic Functions
+This lifts "not recursive" from rule 1 of stage 1, and "no type
+parameters" for a type the body never matches on. `@measure` stays
+reserved in case these functions are worth a marker of their own.
+
+```bosatsu
+@logic
+def length(xs: List[a]) -> Int:
+  recur xs:
+    case []: 0
+    case [_, *tail]: length(tail).add(1)
+
+def append(xs: List[a], ys: List[a]) -> (res: List[a]) where (
+    length(res) == length(xs) + length(ys)):
+  recur xs:
+    case []: ys
+    case [head, *tail]: [head, *append(tail, ys)]
+```
+
+1. To the solver a recursive function is an unknown function: equal
+   arguments give equal results, and nothing else is known. "Solver Policy"
+   lists that congruence as possible later, by Ackermann's reduction. This
+   phase needs it.
+2. The definition is used by unfolding, one step at a time. When the
+   constructor of a call's recursion target is known, the call is replaced
+   by the branch of its body for that constructor. It is known when the
+   path matched on it, or when the argument is a constructor application or
+   a literal. Calls that appear in the branch are unfolded by the same
+   rule. A call whose target is not known stays an unknown.
+3. Unfolding has a limit that counts steps and never time, like the
+   solver's, so a program is accepted on every machine or on none.
+4. A value of a recursive type such as `List` has no representation in the
+   solver. It is a symbol, known through the matches on the path and the
+   constructors applied to it. `[head, *tail]` is a term, and `xs` is that
+   term inside the branch that matched it.
+5. Induction is written by the user, as recursion. A recursive def with a
+   postcondition is checked branch by branch. In each branch the target's
+   constructor is known, so every logic call on it unfolds one step, and
+   each recursive call supplies its postcondition (rule 4 of phase A).
+6. Unfolding is sound because every Bosatsu def terminates. The equation
+   `f(x) == f(x) + 1` proves anything, and no accepted def has it.
+7. These are still ordinary functions that run.
+
+How `append` is checked:
+
+1. In the `[]` branch `xs` is `[]`, so `length(xs)` unfolds to `0`. The
+   result is `ys`, and the obligation `length(ys) == 0 + length(ys)` holds
+   with `length(ys)` an unknown integer.
+2. In the other branch the recursive call returns some `r` with
+   `length(r) == length(tail) + length(ys)`. The result is `[head, *r]`,
+   so `length(res)` unfolds to `length(r) + 1`, and `length(xs)` unfolds to
+   `length(tail) + 1`. What is left is linear arithmetic over three unknown
+   integers.
+
+With `length` and a postcondition, "this decoder returns a shorter list"
+can be said, which item 1 of "What It Does Not Do" could not. Using it as
+the reason a loop ends also needs the recursion check to accept a measure
+(see "Other Directions").
+
+### Phase D: Index Parameters
+A type can be indexed by a value, and the value is written as a term:
+
+```bosatsu
+enum Vect[n: Int, a]:
+  Nil where n is 0
+  Cons[m: Int](head: a, tail: Vect[term m, a]) where n is m + 1
+
+external def zeros(n: Int) -> Vect[term n, Float64] where n >= 0
+
+def append[n: Int, m: Int, a](xs: Vect[term n, a], ys: Vect[term m, a]) -> Vect[term n + m, a]:
+  recur xs:
+    case Nil: ys
+    case Cons(head, tail): Cons(head, append(tail, ys))
+```
+
+1. `[n: T]` binds an erased term. It is allowed in the parameter list of a
+   struct, an enum, an `external type`, a def and a constructor, and after
+   `forall` and `exists`. It is in scope in a `where` and after `term`, and
+   never in code that runs.
+2. `T` is any type. Equality of two indices is the equality of phase B, so
+   it is strongest where `T` is a sort. A user's type is a sort under the
+   rules of stage 3: `enum Nat: ZNat, SuccNat(prev: Nat)` is one, and
+   `[n: Nat]` works as `[n: Int]` does.
+3. A type argument that is a term is written `term e`. A literal needs no
+   `term`. A bare name is a type variable and is an error in an index
+   position, so allowing a bare name to mean a term there later breaks no
+   program.
+4. Index variables are always declared. An unbound name after `term` is an
+   error and never an implicit binder. Lean and Idris both found binding
+   such names automatically to be a source of errors.
+5. Inference unifies everything but index arguments as it does today. For
+   each pair of index arguments it emits `a is b` to the checker. The
+   erased parameters of a def or a constructor are solved from the
+   equations that determine them, and the rest are obligations.
+6. A runtime parameter may appear after `term`. The type of `zeros` above
+   is read as `[k: Int](n: Int) -> Vect[term k, Float64] where n is k`,
+   with its own precondition kept, so no type mentions a runtime binder.
+   At a call the index is the argument's logic term. An argument that does
+   not lower is an unknown standing for that value.
+7. Data uses the rule of stage 5 unchanged: a constructor's `where` is
+   proved to construct and learned on a match. In the `Cons` branch of
+   `append` the fact is `n is k + 1` for the tail's `k`. The result is
+   `Cons` of a `Vect[term k + m, a]`, whose length is `(k + m) + 1`, and
+   the obligation `(k + m) + 1 is n + m` is linear.
+8. An index that is not known when the program is compiled is an
+   existential, which the type syntax already has:
+   `exists n: Int. Vect[term n, a]` is a vector read from a file.
+9. Evidence and singletons are library definitions and need nothing more:
+
+   ```bosatsu
+   enum Equal[t, a: t, b: t]:
+     Refl where a is b
+
+   struct Sing[t, n: t](value: t) where value is n
+   ```
+
+   A test written by pattern matching then returns evidence where it
+   returned `True`, and each `Some(Refl)` is checked from the facts of its
+   branch, so a wrong equality function does not compile:
+
+   ```bosatsu
+   def same_Nat(x: Nat, y: Nat) -> Option[Equal[Nat, term x, term y]]:
+     recur x:
+       case ZNat: Some(Refl) if y matches ZNat else None
+       case SuccNat(px):
+         match y:
+           case ZNat: None
+           case SuccNat(py):
+             match same_Nat(px, py):
+               case Some(Refl): Some(Refl)
+               case None: None
+   ```
+
+What it needs from the compiler:
+
+1. A type argument can be a logic term. That reaches `Type`, `Kind`, kind
+   inference, `TypeValidator`, the interface format and `ApiDiff`.
+2. A way to write a branch the facts rule out. `head` of a
+   `Vect[term n, a]` with `where n > 0` has a `Nil` branch whose facts,
+   `n is 0` and `n > 0`, contradict. The form is an expression of any type
+   that is accepted only where the facts in force are contradictory, and
+   its spelling is open. Refined enums in this design meet the same case,
+   so it may be wanted before this phase.
+3. A choice between `Int` and a user's `Nat` for sizes. `Int` has literals
+   and linear arithmetic and needs `where n >= 0` in places. `Nat` has
+   neither literals nor arithmetic and suits structural recursion.
+
+### Phase E: Binders and Contracts in Types
+1. A function type may name its parameters: `(n: Int) -> Vect[term n, a]`.
+   The names are term names, usable after `term` and `where` to their
+   right.
+2. A function type may carry a contract:
+   `fn: (x: Int) -> (r: Int) where r >= x`. A def with a precondition then
+   has a type that says so, which lifts rule 7 of phase A.
+3. A refinement may be a type without a struct:
+   `type Pos = (x: Int) where x > 0`. It removes the wrapping and the
+   `Positive(o) = odd` of this design's examples. It needs either
+   subtyping, so that a `Pos` is an `Int`, or a coercion at checked sites.
+4. Function types are then compared by implication: one is accepted where
+   another is expected when the expected precondition implies its own and
+   its postcondition implies the expected one. A lambda needs its contract
+   inferred or written.
+
+This is non-goal 2 of this design, taken up once contracts and index terms
+exist to be put in a type.
+
+### Phase F: Type Equations
+```bosatsu
+enum Expr[a]:
+  IntLit(i: Int) where type a is Int
+  BoolLit(b: Bool) where type a is Bool
+  If(cond: Expr[Bool], then: Expr[a], otherwise: Expr[a])
+```
+
+1. `type T` marks a type inside a term. When the left operand of `is` is
+   `type T`, the right operand is read as a type as well.
+2. Constructing `IntLit` requires `a` to be `Int`, by unification as today.
+   Matching it makes the equation hold inside that branch.
+3. That second half is the cost. An equation that holds in one branch is
+   an assumption inside type inference, not a fact for the solver, and a
+   `match` over such a type usually needs its result type written.
+
+It is placed late because it changes the inference of `match` the most,
+and because index parameters cover the common need, which is sizes.
+
+### Phase G: Full Dependent Types
+Two things are added: a type can be computed by a term, and a type is a
+value.
+
+1. `term e` where a type of kind `*` is expected means `e` evaluates to a
+   type. A format string can then decide a type:
+   `def einsum(spec: String, ...) -> term einsum_type(spec, ...)`.
+2. `type T` is accepted wherever a term is. By rule 4 of "Syntax Rules" a
+   type parameter `[a]` is then an erased binder classified by the type of
+   types, like any other erased binder.
+3. Comparing two types means evaluating terms. To decide whether
+   `term f(x)` and `Vect[term n, a]` are one type the checker runs `f(x)`
+   as far as it can. That is the unfolding of phase C: one step at a time,
+   driven by the constructors that are known, stopping at an unknown.
+   Because every Bosatsu def terminates, a closed term always evaluates to
+   a value. This is why recursive logic functions come first.
+4. What has to be built: one checker for terms and types in place of
+   today's inference, with more annotations required; a hierarchy for the
+   type of types; and matching in which a branch refines types through the
+   equations of phases D and F.
+5. What already exists by then: evidence and singletons (phase D), lemmas
+   (phase A), induction (phase C), subset types (this design) and
+   existentials.
+6. The two grammars stay. `->` is a lambda in a term and a function type in
+   a type; `Foo` is a constructor in a term and a type in a type; `(a, b)`
+   is a tuple in one and a tuple type in the other. They never meet,
+   because `term` and `type` say which grammar is in force. One collision
+   is left: `*` is a kind and a multiplication, so the kind needs a name
+   once a classifier can be any term.
+
+Most of what dependent types are used for arrives in phases A to D. What
+only this phase adds is a type decided by a value that is not a size, and
+functions over types as values.
+
+### Sketch: Typing a numpy-like API
+This is the case for phases A to D: the array operations of a deep learning
+library, with shapes checked when the program is compiled. A shape is a
+`List[Int]`, and a tensor is indexed by one:
+
+```bosatsu
+external type Tensor[shape: List[Int], a]
+```
+
+The operations are `external def`s. Their types are trusted, as an
+external's type is today. What is checked is every program that calls them.
+
+Shapes are computed by recursive `@logic` functions (phase C):
+
+| Function | Meaning |
+|---|---|
+| `length(s)` | the rank |
+| `product(s)` | the number of elements |
+| `get_at(s, i)` | dimension `i` |
+| `remove_at(s, i)`, `insert_at(s, i, d)`, `replace_at(s, i, d)` | the shape with dimension `i` dropped, added or changed |
+| `valid_axis(s, i)` | `0 <= i` and `i < length(s)` |
+| `all_non_negative(s)` | every dimension is at least 0 |
+| `broadcast(s1, s2)`, `broadcastable(s1, s2)` | numpy's rule, lined up from the last dimension |
+| `concat_shape(s1, s2, i)`, `same_except(s1, s2, i)` | dimension `i` added, the others equal |
+| `permute_shape(s, axes)`, `is_permutation(axes, n)` | the dimensions in the order `axes` gives |
+
+Each is a few lines:
+
+```bosatsu
+@logic
+def remove_at(s: List[Int], axis: Int) -> List[Int]:
+  recur s:
+    case []: []
+    case [d, *rest]: rest if axis matches 0 else [d, *remove_at(rest, axis.sub(1))]
+
+# Both shapes reversed, so the last dimensions come first.
+@logic
+def broadcast_rev(r1: List[Int], r2: List[Int]) -> List[Int]:
+  recur r1:
+    case []: r2
+    case [d1, *t1]:
+      match r2:
+        case []: r1
+        case [d2, *t2]: [d2 if d1 matches 1 else d1, *broadcast_rev(t1, t2)]
+```
+
+Making tensors:
+
+```bosatsu
+external def zeros(shape: List[Int]) -> Tensor[term shape, Float64] where all_non_negative(shape)
+
+external def arange(n: Int) -> Tensor[term [n], Int] where n >= 0
+
+external def eye(n: Int) -> Tensor[term [n, n], Float64] where n >= 0
+```
+
+Pointwise operations, with and without broadcasting:
+
+```bosatsu
+external def add[s: List[Int]](
+  x: Tensor[term s, Float64],
+  y: Tensor[term s, Float64]
+) -> Tensor[term s, Float64]
+
+external def mul[s1: List[Int], s2: List[Int]](
+  x: Tensor[term s1, Float64],
+  y: Tensor[term s2, Float64]
+) -> Tensor[term broadcast(s1, s2), Float64] where broadcastable(s1, s2)
+
+external def relu[s: List[Int]](x: Tensor[term s, Float64]) -> Tensor[term s, Float64]
+```
+
+Products. `dot` is not an external: it is pointwise multiplication and a
+sum, and it is checked.
+
+```bosatsu
+external def matmul[m: Int, n: Int, k: Int](
+  x: Tensor[term [m, n], Float64],
+  y: Tensor[term [n, k], Float64]
+) -> Tensor[term [m, k], Float64]
+
+# Any number of leading batch dimensions.
+external def batch_matmul[batch: List[Int], m: Int, n: Int, k: Int](
+  x: Tensor[term [*batch, m, n], Float64],
+  y: Tensor[term [*batch, n, k], Float64]
+) -> Tensor[term [*batch, m, k], Float64]
+
+external def sum_all[s: List[Int]](x: Tensor[term s, Float64]) -> Float64
+
+def dot[n: Int](x: Tensor[term [n], Float64], y: Tensor[term [n], Float64]) -> Float64:
+  sum_all(mul(x, y))
+```
+
+Reductions and operations along an axis:
+
+```bosatsu
+external def sum[s: List[Int]](
+  x: Tensor[term s, Float64],
+  axis: Int
+) -> Tensor[term remove_at(s, axis), Float64] where valid_axis(s, axis)
+
+external def mean_keepdims[s: List[Int]](
+  x: Tensor[term s, Float64],
+  axis: Int
+) -> Tensor[term replace_at(s, axis, 1), Float64] where valid_axis(s, axis)
+
+external def argmax[s: List[Int]](
+  x: Tensor[term s, Float64],
+  axis: Int
+) -> Tensor[term remove_at(s, axis), Int] where valid_axis(s, axis)
+
+external def softmax[s: List[Int]](
+  x: Tensor[term s, Float64],
+  axis: Int
+) -> Tensor[term s, Float64] where valid_axis(s, axis)
+```
+
+Changing shape:
+
+```bosatsu
+external def reshape[s: List[Int], a](
+  x: Tensor[term s, a],
+  shape: List[Int]
+) -> Tensor[term shape, a] where product(shape) == product(s)
+
+external def transpose[m: Int, n: Int, a](x: Tensor[term [m, n], a]) -> Tensor[term [n, m], a]
+
+external def permute[s: List[Int], a](
+  x: Tensor[term s, a],
+  axes: List[Int]
+) -> Tensor[term permute_shape(s, axes), a] where is_permutation(axes, length(s))
+
+external def expand_dims[s: List[Int], a](
+  x: Tensor[term s, a],
+  axis: Int
+) -> Tensor[term insert_at(s, axis, 1), a] where (0 <= axis).and(axis <= length(s))
+
+external def squeeze[s: List[Int], a](
+  x: Tensor[term s, a],
+  axis: Int
+) -> Tensor[term remove_at(s, axis), a] where valid_axis(s, axis) where get_at(s, axis) == 1
+```
+
+Joining:
+
+```bosatsu
+external def concatenate[s1: List[Int], s2: List[Int], a](
+  x: Tensor[term s1, a],
+  y: Tensor[term s2, a],
+  axis: Int
+) -> Tensor[term concat_shape(s1, s2, axis), a] where same_except(s1, s2, axis)
+
+# `k` tensors of one shape, with `k` as a new dimension.
+external def stack[k: Int, s: List[Int], a](
+  xs: Vect[term k, Tensor[term s, a]],
+  axis: Int
+) -> Tensor[term insert_at(s, axis, k), a] where (0 <= axis).and(axis <= length(s))
+```
+
+Indexing. An index out of range does not compile, and a result whose size
+depends on the data is an existential:
+
+```bosatsu
+external def get[n: Int, rest: List[Int], a](
+  x: Tensor[term [n, *rest], a],
+  i: Int
+) -> Tensor[term rest, a] where (0 <= i).and(i < n)
+
+external def slice[n: Int, rest: List[Int], a](
+  x: Tensor[term [n, *rest], a],
+  lo: Int,
+  hi: Int
+) -> Tensor[term [hi - lo, *rest], a] where (0 <= lo).and(lo <= hi) where hi <= n
+
+external def masked_select[s: List[Int], a](
+  x: Tensor[term s, a],
+  mask: Tensor[term s, Bool]
+) -> exists k: Int. Tensor[term [k], a]
+```
+
+Layers. The ids of an embedding are proved to be in range by their element
+type, a refined struct of this design with an index:
+
+```bosatsu
+struct Below[n: Int](to_Int: Int) where (0 <= to_Int).and(to_Int < n)
+
+external def embedding[vocab: Int, d: Int, s: List[Int]](
+  table: Tensor[term [vocab, d], Float64],
+  ids: Tensor[term s, Below[term vocab]]
+) -> Tensor[term [*s, d], Float64]
+
+@logic
+def conv_out(size: Int, kernel: Int, stride: Int, pad: Int) -> Int:
+  (size + 2 * pad - kernel).div(stride) + 1
+
+external def conv2d[n: Int, c: Int, h: Int, w: Int, o: Int, kh: Int, kw: Int](
+  x: Tensor[term [n, c, h, w], Float64],
+  kernel: Tensor[term [o, c, kh, kw], Float64],
+  stride: Int,
+  pad: Int
+) -> Tensor[
+  term [n, o, conv_out(h, kh, stride, pad), conv_out(w, kw, stride, pad)],
+  Float64
+] where stride > 0
+```
+
+A model is then ordinary checked code. Attention over a batch `b` of
+sequences of length `t` and width `d`:
+
+```bosatsu
+external def swap_last[batch: List[Int], m: Int, n: Int, a](
+  x: Tensor[term [*batch, m, n], a]
+) -> Tensor[term [*batch, n, m], a]
+
+def attention[b: Int, t: Int, d: Int](
+  q: Tensor[term [b, t, d], Float64],
+  k: Tensor[term [b, t, d], Float64],
+  v: Tensor[term [b, t, d], Float64]
+) -> Tensor[term [b, t, d], Float64]:
+  scores = batch_matmul(q, swap_last(k))
+  weights = softmax(scores, 2)
+  batch_matmul(weights, v)
+```
+
+What the checker does, call by call:
+
+1. `swap_last(k)`: it solves `[*batch, m, n] is [b, t, d]`, which gives
+   `batch` as `[b]`, `m` as `t` and `n` as `d`. The result has shape
+   `[b, d, t]`.
+2. `batch_matmul(q, ...)`: from `q` it gets `batch` as `[b]`, `m` as `t`
+   and `n` as `d`. The second argument then has to have shape
+   `[b, d, k]`, which gives `k` as `t`. `scores` has shape `[b, t, t]`.
+3. `softmax(scores, 2)`: the precondition is `valid_axis([b, t, t], 2)`.
+   `length` unfolds three steps, to `3`, and `0 <= 2` and `2 < 3` are
+   arithmetic.
+4. `batch_matmul(weights, v)`: the shapes `[b, t, t]` and `[b, t, d]` give
+   `[b, t, d]`, the declared result.
+
+Without `swap_last` the first call needs `d is t`, which does not follow,
+and the error reports it with values such as `d = 0` and `t = 1`.
+
+`dot` is checked the same way. `broadcastable([n], [n])` unfolds one step
+to a condition on `n` and `n`, which holds, and `sum_all` accepts any
+shape.
+
+What each group of operations asks of the checker:
+
+| Operations | What is needed | Phase |
+|---|---|---|
+| a fixed rank: `matmul`, `transpose`, `eye`, `arange`, `conv2d` with a literal stride | linear arithmetic over the dimensions, which `IntDecide` decides | D |
+| any rank, called where the rank is known: `sum`, `softmax`, `concatenate`, `stack`, `permute`, `expand_dims`, `squeeze`, broadcasting, and `dot` through `mul` | unfolding a shape function over a list of known length, then linear arithmetic | C and D |
+| batch prefixes: `batch_matmul`, `embedding`, `get`, `slice` | solving a list equation with one splice against a list of known length | C and D |
+| `reshape` | equal products of dimensions. The solver reads a product of two unknowns as an unknown, so products are put in one order before they are compared | C and D |
+| a body written for any rank, such as a layer over any `batch` | lemmas about the shape functions, written as recursive defs with postconditions | A and C |
+| a size that depends on the data: `masked_select`, `nonzero`, `unique` | an existential | D |
+| integer elements with a bound: the ids of `embedding` | a refined element type | this design and D |
+| a shape given by a string: `einsum` | a type computed from a value | G |
+
+What the sketch leaves out: `reshape` with a `-1` dimension, the promotion
+of element types, and negative axes, which a `@logic` function would
+normalize.
+
+### Spellings Considered
+| Spelling | Decision |
+|---|---|
+| A `where` between a def's parameters and `->` | Not used. `x -> (res: Int)` is already a lambda, so a predicate could not end at the `->`. Every `where` comes after the result. |
+| One `where` whose conjuncts are sorted into preconditions and postconditions | Not used. The meaning would depend on seeing through `and`. A clause is one or the other. |
+| A result type on a constructor, `Cons(...) -> Vect[term m + 1, a]`, as in GADT syntax | Not used. It says what `where n is m + 1` says, so it would be a second spelling of `where`. It stays a parse error. |
+| `x is y` as a clause of a `where` and not an expression | Not used. As an expression that is proved where it is written it is as sound, and predicates keep one grammar. |
+| An equality function for every type, built in or derived | Not used. It cannot be right for functions, and `is` never runs. |
+| The operands of `is` read as types, with `term x is term y` for terms | Not used. `is` sits in a term, and most equations are between terms. The type case is marked instead: `type a is Int`. |
+| `type n` or `astype n` to put a term in a type | Not used. The keyword names what follows it, and what follows is a term. |
+| `n: type Nat` for an index parameter | Not needed. `Nat` there is a type classifying a term, and nothing is lifted. It would be wanted only if kinds got variables. |
+| A bare name in an index position read as a term | Possible later (rule 3 of phase D). |
+| Index variables bound by their first use | Not used (rule 4 of phase D). |
+
+### Other Directions
+These have no place in the order yet.
+
+1. A measure as a recursion target: `loop` over a logic expression that
+   decreases, which is open question 7 made general. With phase C it lets
+   "the rest is shorter" end a loop.
+2. A checked adapter at a boundary, which runs a predicate that can run
+   (see "Boundaries").
