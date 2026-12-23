@@ -5,6 +5,13 @@
 
 #include <uv.h>
 
+// The effect can outlive its builder. Each builder supplies a static
+// unary function and stores the per-invocation data in the argument.
+static inline BValue bsts_prog_effect(BValue arg, const BSTS_Closure *effect)
+{
+  return alloc_enum2(5, arg, BSTS_VALUE_FROM_PTR(effect));
+}
+
 typedef struct BSTS_Prog_Suspended BSTS_Prog_Suspended;
 
 typedef int (*BSTS_Prog_Suspend_Start)(BSTS_Prog_Suspended *suspended);

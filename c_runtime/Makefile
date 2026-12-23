@@ -176,7 +176,7 @@ test_external: test_external.c bosatsu_platform.a $(PUBLIC_HEADERS)
 	  $(LDFLAGS) $(ALL_LIBS) -o "$$root/test_external"; \
 	"$$root/test_external"; \
 	$(CC) -I"$$prefix/include" $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror \
-	  -std=c11 -pedantic-errors -D_DEFAULT_SOURCE -DBSTS_BOX_PURE_FUNCTIONS \
+	  -std=c11 -pedantic-errors -D_DEFAULT_SOURCE \
 	  "$$root/test_external.c" "$$prefix/lib/bosatsu_platform.a" \
-	  $(LDFLAGS) $(ALL_LIBS) -o "$$root/test_boxed"; \
-	"$$root/test_boxed"
+	  $(LDFLAGS) $(ALL_LIBS) -o "$$root/test_c11"; \
+	"$$root/test_c11"

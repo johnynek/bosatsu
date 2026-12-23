@@ -1,3 +1,4 @@
+#define BSTS_ARRAY_INLINE
 #include "bosatsu_ext_Bosatsu_l_Array.h"
 #include "bosatsu_array_internal.h"
 
@@ -42,10 +43,6 @@ BValue bsts_array_wrap(const BValue* data, size_t len) {
   return BSTS_VALUE_FROM_PTR(arr);
 }
 
-static BSTS_Array* bsts_array_unbox(BValue array) {
-  return BSTS_PTR(BSTS_Array, array);
-}
-
 // Scratch space for the arrays a flat_map produces. `len` is the length of
 // an existing array and is not zero, so the size cannot overflow.
 static BSTS_Array** bsts_array_alloc_parts(size_t len) {
@@ -56,12 +53,8 @@ static BSTS_Array** bsts_array_alloc_parts(size_t len) {
   return parts;
 }
 
-static BValue bsts_array_empty(void) {
-  return bsts_array_wrap(NULL, 0);
-}
-
-static int bsts_array_cmp(BValue cmp_fn, BValue left, BValue right) {
-  BValue cmp = call_fn2(cmp_fn, left, right);
+static int bsts_array_cmp(BSTS_Call cmp_fn, BValue left, BValue right) {
+  BValue cmp = call_prepared2(cmp_fn, left, right);
   ENUM_TAG tag = bsts_tag_of(cmp);
 
   if (tag == 0) {
@@ -73,24 +66,12 @@ static int bsts_array_cmp(BValue cmp_fn, BValue left, BValue right) {
   return 0;
 }
 
-static size_t bsts_min_len(size_t left, size_t right) {
-  return left < right ? left : right;
-}
-
-static BValue bsts_boxf(double d) {
-  return bsts_float64_from_double(d);
-}
-
-static double bsts_unboxf(BValue v) {
-  return bsts_float64_to_double(v);
-}
-
 static void bsts_array_merge_pass(
     BValue* src,
     BValue* dst,
     size_t len,
     size_t width,
-    BValue cmp_fn) {
+    BSTS_Call cmp_fn) {
   // len is at most BSTS_ARRAY_MAX_LEN and width is below len, so these sums
   // stay far below SIZE_MAX.
   size_t step = width * 2;
@@ -126,12 +107,13 @@ static void bsts_array_stable_sort(BValue* data, size_t len, BValue cmp_fn) {
     return;
   }
 
+  const BSTS_Call compare = bsts_prepare_call(cmp_fn);
   BValue* tmp = bsts_array_alloc_data("sort_Array", len);
   BValue* src = data;
   BValue* dst = tmp;
 
   for (size_t width = 1; width < len;) {
-    bsts_array_merge_pass(src, dst, len, width, cmp_fn);
+    bsts_array_merge_pass(src, dst, len, width, compare);
 
     BValue* old_src = src;
     src = dst;
@@ -161,21 +143,6 @@ BValue bsts_glob_Bosatsu_l_Array_l_oversized__range(BValue n) {
   fwrite(view.bytes, 1, view.len, stderr);
   fprintf(stderr, " exceeds supported max (%zu)\n", BSTS_ARRAY_MAX_LEN);
   abort();
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn) {
-  int64_t count = bsts_int64_to_int64(n);
-  if (count <= 0) {
-    return bsts_array_empty();
-  }
-
-  size_t len = (size_t)count;
-  BValue* data = bsts_array_alloc_data("tabulate_Array", len);
-  for (size_t idx = 0; idx < len; idx++) {
-    data[idx] = call_fn1(fn, bsts_int64_from_int64((int64_t)idx));
-  }
-
-  return bsts_array_wrap(data, len);
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_list__to__Array(BValue items) {
@@ -220,146 +187,6 @@ BValue bsts_glob_Bosatsu_l_Array_l_length__Array(BValue array) {
   return bsts_int64_from_int64((int64_t)arr->len);
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_get__map__Array(BValue array, BValue index, BValue default_fn, BValue map_fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, arr->len)) {
-    return call_fn1(map_fn, arr->data[idx]);
-  }
-
-  return call_fn1(default_fn, index);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_get__or__Array(BValue array, BValue index, BValue default_fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, arr->len)) {
-    return arr->data[idx];
-  }
-
-  return call_fn1(default_fn, index);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_foldl__with__index__Array(BValue array, BValue init, BValue fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  BValue acc = init;
-  for (size_t idx = 0; idx < arr->len; idx++) {
-    acc = call_fn3(
-        fn,
-        acc,
-        arr->data[idx],
-        bsts_int64_from_int64((int64_t)idx));
-  }
-
-  return acc;
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_foldl__Array(BValue array, BValue init, BValue fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  BValue acc = init;
-  for (size_t idx = 0; idx < arr->len; idx++) {
-    acc = call_fn2(fn, acc, arr->data[idx]);
-  }
-
-  return acc;
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_foldr__Array(BValue array, BValue fn, BValue init) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  BValue acc = init;
-  for (size_t idx = arr->len; idx > 0; idx--) {
-    acc = call_fn2(fn, arr->data[idx - 1], acc);
-  }
-
-  return acc;
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_map__Array(BValue array, BValue fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  if (arr->len == 0) {
-    return bsts_array_empty();
-  }
-
-  BValue* data = bsts_array_alloc_data("map_Array", arr->len);
-  for (size_t idx = 0; idx < arr->len; idx++) {
-    data[idx] = call_fn1(fn, arr->data[idx]);
-  }
-
-  return bsts_array_wrap(data, arr->len);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_map__with__index__Array(BValue array, BValue fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  if (arr->len == 0) {
-    return bsts_array_empty();
-  }
-
-  BValue* data = bsts_array_alloc_data("map_with_index_Array", arr->len);
-  for (size_t idx = 0; idx < arr->len; idx++) {
-    data[idx] = call_fn2(
-        fn,
-        arr->data[idx],
-        bsts_int64_from_int64((int64_t)idx));
-  }
-
-  return bsts_array_wrap(data, arr->len);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_filter__Array(BValue array, BValue fn) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  if (arr->len == 0) {
-    return bsts_array_empty();
-  }
-
-  size_t idx = 0;
-  while (idx < arr->len) {
-    BValue item = arr->data[idx];
-    BValue keep = call_fn1(fn, item);
-    if (!bsts_bool_value(keep)) {
-      break;
-    }
-    idx += 1;
-  }
-
-  if (idx >= arr->len) {
-    return array;
-  }
-
-  size_t max_out = arr->len - 1;
-  BValue* data = bsts_array_alloc_data("filter_Array", max_out);
-  if (idx > 0) {
-    // Items before idx are already known to pass. Copy directly so we don't
-    // re-run the predicate and change evaluation count/ordering.
-    memcpy(data, arr->data, sizeof(BValue) * idx);
-  }
-
-  size_t out = idx;
-  idx += 1;
-  while (idx < arr->len) {
-    BValue item = arr->data[idx];
-    BValue keep = call_fn1(fn, item);
-    if (bsts_bool_value(keep)) {
-      data[out] = item;
-      out += 1;
-    }
-    idx += 1;
-  }
-
-  if (out == 0) {
-    return bsts_array_empty();
-  }
-
-  return bsts_array_wrap(data, out);
-}
-
 BValue bsts_glob_Bosatsu_l_Array_l_flat__map__Array(BValue array, BValue fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
@@ -367,12 +194,13 @@ BValue bsts_glob_Bosatsu_l_Array_l_flat__map__Array(BValue array, BValue fn) {
     return bsts_array_empty();
   }
 
+  const BSTS_Call call = bsts_prepare_call(fn);
   BSTS_Array** mapped = bsts_array_alloc_parts(arr->len);
   size_t total = 0;
 
   for (size_t idx = 0; idx < arr->len; idx++) {
     BValue item = arr->data[idx];
-    BSTS_Array* mapped_arr = bsts_array_unbox(call_fn1(fn, item));
+    BSTS_Array* mapped_arr = bsts_array_unbox(call_prepared1(call, item));
     mapped[idx] = mapped_arr;
     // Each length is at most BSTS_ARRAY_MAX_LEN, so checking after every
     // addition keeps the sum far below SIZE_MAX.
@@ -403,72 +231,10 @@ BValue bsts_glob_Bosatsu_l_Array_l_flat__map__Array(BValue array, BValue fn) {
   return bsts_array_wrap(data, total);
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_zip__map__Array(BValue left, BValue right, BValue fn) {
-  BSTS_Array* left_arr = bsts_array_unbox(left);
-  BSTS_Array* right_arr = bsts_array_unbox(right);
-  size_t pair_len = bsts_min_len(left_arr->len, right_arr->len);
-
-  if (pair_len == 0) {
-    return bsts_array_empty();
-  }
-
-  BValue* data = bsts_array_alloc_data("zip_map_Array", pair_len);
-  for (size_t idx = 0; idx < pair_len; idx++) {
-    data[idx] = call_fn2(
-        fn,
-        left_arr->data[idx],
-        right_arr->data[idx]);
-  }
-
-  return bsts_array_wrap(data, pair_len);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_zip__foldl__Array(BValue left, BValue right, BValue init, BValue fn) {
-  BSTS_Array* left_arr = bsts_array_unbox(left);
-  BSTS_Array* right_arr = bsts_array_unbox(right);
-  size_t pair_len = bsts_min_len(left_arr->len, right_arr->len);
-
-  BValue acc = init;
-  for (size_t idx = 0; idx < pair_len; idx++) {
-    acc = call_fn3(
-        fn,
-        acc,
-        left_arr->data[idx],
-        right_arr->data[idx]);
-  }
-
-  return acc;
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_zip__sumf__Array(BValue left, BValue right, BValue fn) {
-  BSTS_Array* left_arr = bsts_array_unbox(left);
-  BSTS_Array* right_arr = bsts_array_unbox(right);
-  size_t pair_len = bsts_min_len(left_arr->len, right_arr->len);
-
-  if (pair_len == 0) {
-    return bsts_boxf(0.0);
-  }
-
-  // Seed from the first visible pair so left-to-right reductions preserve
-  // sign-sensitive values like -0.0 instead of forcing an initial +0.0.
-  double acc = bsts_unboxf(call_fn2(
-      fn,
-      left_arr->data[0],
-      right_arr->data[0]));
-  for (size_t idx = 1; idx < pair_len; idx++) {
-    acc += bsts_unboxf(call_fn2(
-        fn,
-        left_arr->data[idx],
-        right_arr->data[idx]));
-  }
-
-  return bsts_boxf(acc);
-}
-
 BValue bsts_glob_Bosatsu_l_Array_l_sumf__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   if (arr->len == 0) {
-    return bsts_boxf(0.0);
+    return bsts_float64_from_double(0.0);
   }
 
   const BValue* data = arr->data;
@@ -477,13 +243,13 @@ BValue bsts_glob_Bosatsu_l_Array_l_sumf__Array(BValue array) {
     acc += bsts_float64_to_double(data[idx]);
   }
 
-  return bsts_boxf(acc);
+  return bsts_float64_from_double(acc);
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_sumsqf__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   if (arr->len == 0) {
-    return bsts_boxf(0.0);
+    return bsts_float64_from_double(0.0);
   }
 
   const BValue* data = arr->data;
@@ -494,7 +260,7 @@ BValue bsts_glob_Bosatsu_l_Array_l_sumsqf__Array(BValue array) {
     acc += d * d;
   }
 
-  return bsts_boxf(acc);
+  return bsts_float64_from_double(acc);
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
@@ -502,7 +268,7 @@ BValue bsts_glob_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
   BSTS_Array* right_arr = bsts_array_unbox(right);
   size_t pair_len = bsts_min_len(left_arr->len, right_arr->len);
   if (pair_len == 0) {
-    return bsts_boxf(0.0);
+    return bsts_float64_from_double(0.0);
   }
 
   const BValue* left_data = left_arr->data;
@@ -512,7 +278,7 @@ BValue bsts_glob_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
     acc += bsts_float64_to_double(left_data[idx]) * bsts_float64_to_double(right_data[idx]);
   }
 
-  return bsts_boxf(acc);
+  return bsts_float64_from_double(acc);
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_set__or__self__Array(BValue array, BValue index, BValue value) {

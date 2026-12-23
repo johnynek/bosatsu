@@ -1,3 +1,4 @@
+#define BSTS_BYTES_INLINE
 #include "bosatsu_ext_Bosatsu_l_Bytes.h"
 #include "bosatsu_array_internal.h"
 
@@ -36,11 +37,7 @@ uint8_t *bsts_bytes_alloc_data(size_t len)
   return bsts_bytes_alloc_for("Bytes", len);
 }
 
-// Where to write a new value of `len` bytes: `small`, which has room for
-// BSTS_TINY_BYTES_MAX_LEN, when they fit an immediate (bsts_bytes_wrap then
-// copies them into one), else storage from the collector. `operation` names
-// the Bosatsu function in the message if this aborts.
-static uint8_t *bsts_bytes_build(const char *operation, size_t len, uint8_t *small)
+uint8_t *bsts_bytes_build(const char *operation, size_t len, uint8_t *small)
 {
   return (len <= BSTS_TINY_BYTES_MAX_LEN) ? small : bsts_bytes_alloc_for(operation, len);
 }
@@ -73,12 +70,6 @@ static uint8_t bsts_byte_from_int(BValue value)
 {
   uint64_t low = bsts_integer_to_low_uint64(value);
   return (uint8_t)(low & 0xffULL);
-}
-
-// A byte read from Bytes is an Int64 from 0 through 255.
-static BValue bsts_byte_to_int64(uint8_t byte)
-{
-  return bsts_int64_from_int64((int64_t)byte);
 }
 
 // Decodes the code point that starts at position `idx`, which is below
@@ -173,26 +164,6 @@ static _Bool bsts_decode_utf8_code_point(
 BValue bsts_glob_Bosatsu_l_Bytes_l_empty__Bytes(void)
 {
   return bsts_bytes_empty();
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn)
-{
-  int64_t count = bsts_int64_to_int64(n);
-  if (count <= 0)
-  {
-    return bsts_bytes_empty();
-  }
-
-  size_t len = (size_t)count;
-  uint8_t small[BSTS_TINY_BYTES_MAX_LEN];
-  uint8_t *data = bsts_bytes_build("tabulate_Bytes", len, small);
-  for (size_t idx = 0; idx < len; idx++)
-  {
-    // Narrowing keeps the low eight bits, like int_List_to_Bytes.
-    data[idx] = (uint8_t)bsts_int64_to_bits(call_fn1(fn, bsts_int64_from_int64((int64_t)idx)));
-  }
-
-  return bsts_bytes_wrap(data, len);
 }
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
@@ -312,32 +283,6 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
   return result;
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, b.len))
-  {
-    return call_fn1(map_fn, bsts_byte_to_int64(b.data[idx]));
-  }
-
-  return call_fn1(default_fn, index);
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, b.len))
-  {
-    return bsts_byte_to_int64(b.data[idx]);
-  }
-
-  return call_fn1(default_fn, index);
-}
-
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
@@ -358,54 +303,6 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue ind
     return bsts_int64_from_bits((uint64_t)bsts_load_be32(b.data + idx));
   }
   return default_value;
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_width_in_range(idx, b.len, 8))
-  {
-    return call_fn1(map_fn, bsts_int64_from_bits(bsts_load_le64(b.data + idx)));
-  }
-  return call_fn1(default_fn, index);
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_width_in_range(idx, b.len, 8))
-  {
-    return call_fn1(map_fn, bsts_int64_from_bits(bsts_load_be64(b.data + idx)));
-  }
-  return call_fn1(default_fn, index);
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  BValue acc = init;
-  for (size_t idx = 0; idx < b.len; idx++)
-  {
-    acc = call_fn2(fn, acc, bsts_byte_to_int64(b.data[idx]));
-  }
-
-  return acc;
-}
-
-BValue bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, BValue fn, BValue init)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  BValue acc = init;
-  for (size_t idx = b.len; idx > 0; idx--)
-  {
-    acc = call_fn2(fn, bsts_byte_to_int64(b.data[idx - 1]), acc);
-  }
-
-  return acc;
 }
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
