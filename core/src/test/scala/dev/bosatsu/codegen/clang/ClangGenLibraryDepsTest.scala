@@ -862,7 +862,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
           assert(rendered.contains("bsts_test_run_prog"), rendered)
           assert(rendered.contains("static BValue __bsts_t_test"), rendered)
           assert(rendered.contains("return alloc_boxed_pure_fn1("), rendered)
-          val gcInit = rendered.indexOf("bsts_gc_init();")
+          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 1,"), rendered)
+          val gcInit = rendered.indexOf("BSTS_GC_INIT();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
           val runProg = rendered.indexOf("bsts_test_run_prog")
@@ -913,7 +914,8 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          val gcInit = rendered.indexOf("bsts_gc_init();")
+          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 1,"), rendered)
+          val gcInit = rendered.indexOf("BSTS_GC_INIT();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
           val mainValue = rendered.indexOf("BValue main_value =")

@@ -107,6 +107,8 @@ class PythonGenTest extends munit.ScalaCheckSuite {
       "int64_to_Int",
       "int64_to_Float64",
       "float64_to_Int64",
+      "int64_bits_to_Float64",
+      "float64_bits_to_Int64",
       "add_Int64",
       "sub_Int64",
       "mul_Int64",
@@ -166,6 +168,7 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     Files.writeString(
       root.resolve("Int64Ext.py"),
       """import math
+|import struct
 |
 |_NONE = (0,)
 |_INT64_MIN = -(1 << 63)
@@ -277,6 +280,12 @@ class PythonGenTest extends munit.ScalaCheckSuite {
 |    else:
 |        rounded = floor_plus_one
 |    return int_to_Int64(rounded)
+|
+|def int64_bits_to_Float64(bits):
+|    return struct.unpack('>d', struct.pack('>q', long(bits)))[0]
+|
+|def float64_bits_to_Int64(value):
+|    return struct.unpack('>q', struct.pack('>d', value))[0]
 |
 |def add_Int64(left, right):
 |    return _norm(long(left) + long(right))

@@ -1,0 +1,116 @@
+// A C external built with the installed headers and static library only.
+// An incompatible change here requires a runtime ABI bump.
+#include "bosatsu_runtime.h"
+#include "bosatsu_ext_Bosatsu_l_Array.h"
+#include "bosatsu_ext_Bosatsu_l_Bytes.h"
+
+#undef NDEBUG
+#include <assert.h>
+#include <gc.h>
+#include <string.h>
+
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Review the public layouts for this ABI");
+_Static_assert(offsetof(BSTS_Array, data) == 0 && offsetof(BSTS_Array, len) == 8, "Array layout");
+_Static_assert(offsetof(BSTS_Bytes, data) == 0 && offsetof(BSTS_Bytes, len) == 8, "Bytes layout");
+_Static_assert(offsetof(BSTS_String, bytes) == 0 && offsetof(BSTS_String, len) == 8, "String layout");
+_Static_assert(offsetof(BSTS_Integer, len) == 0 && offsetof(BSTS_Integer, sign) == 8 &&
+               offsetof(BSTS_Integer, words) == 12, "large Int layout");
+
+static void check_integers(void) {
+  uint32_t scratch[2];
+  BSTS_Integer_View zero = bsts_integer_view(bsts_integer_from_int(0), scratch);
+  assert(!zero.negative && zero.len == 1 && zero.words[0] == 0);
+
+  BValue small = bsts_integer_from_int64(BSTS_SMALL_INT_MIN);
+  BSTS_Integer_View v = bsts_integer_view(small, scratch);
+  assert(v.negative && v.len == 2 && v.words == scratch);
+  assert(v.words[0] == 0 && v.words[1] == UINT32_C(0x40000000));
+
+  const uint32_t words[] = {7, 0, 3, 0};
+  for (int negative = 0; negative <= 1; negative++) {
+    BValue n = bsts_integer_from_words_copy(!negative, 4, words);
+    assert(!bsts_integer_is_small(n));
+    const BSTS_Integer* heap = BSTS_CONST_PTR(BSTS_Integer, n);
+    v = bsts_integer_view(n, scratch);
+    assert(v.words == heap->words && v.len == 3 && v.negative == negative);
+    assert(memcmp(v.words, words, 3 * sizeof(uint32_t)) == 0);
+    assert(bsts_integer_equals(n, bsts_integer_from_words_copy(!v.negative, v.len, v.words)));
+  }
+}
+
+static void check_strings(void) {
+  const char text[] = "\xc3\xa9";
+  BValue tiny = bsts_string_from_utf8_bytes_copy(2, text);
+  char* out;
+  BValue heap = bsts_string_alloc(2, &out);
+  memcpy(out, text, 2);
+  assert(bsts_is_immediate(tiny) && !bsts_is_immediate(heap));
+  assert(bsts_string_equals(tiny, heap));
+  assert(BSTS_CONST_PTR(BSTS_String, heap)->len == 2);
+  assert(bsts_string_substring(tiny, 0, 1) == 0);
+  assert(bsts_string_substring(heap, 1, 1) == 0);
+  assert(bsts_string_substring_tail(heap, 1) == 0);
+  assert(bsts_string_equals(bsts_string_substring(heap, 0, 2), tiny));
+
+  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(heap);
+  BSTS_Bytes view = bsts_bytes_view(&bytes);
+  assert(bsts_is_immediate(bytes) && view.len == 2 && memcmp(view.data, text, 2) == 0);
+}
+
+static BValue slices(void) {
+  BValue* items = bsts_array_alloc_data("test_external", 10);
+  uint8_t* data = bsts_bytes_alloc_data(10);
+  for (int i = 0; i < 10; i++) {
+    items[i] = bsts_float64_from_double(i + 0.5);
+    data[i] = (uint8_t)i;
+  }
+  BValue start = bsts_int64_from_int64(1);
+  BValue end = bsts_int64_from_int64(9);
+  BValue array = ___bsts_g_Bosatsu_l_Array_l_slice__Array(bsts_array_wrap(items, 10), start, end);
+  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(bsts_bytes_wrap(data, 10), start, end);
+  assert(BSTS_CONST_PTR(BSTS_Array, array)->data == items + 1);
+  assert(bsts_bytes_view(&bytes).data == data + 1);
+  return alloc_struct2(array, bytes);
+}
+
+int main(void) {
+  BSTS_GC_INIT();
+  check_integers();
+  check_strings();
+
+  BValue empty = bsts_array_wrap(bsts_array_alloc_data("test_external", 0), 0);
+  assert(BSTS_CONST_PTR(BSTS_Array, empty)->len == 0);
+  assert(BSTS_CONST_PTR(BSTS_Array, empty)->data == NULL);
+  BValue pair = slices();
+  GC_gcollect();
+  const BSTS_Array* array = BSTS_CONST_PTR(BSTS_Array, get_struct_index(pair, 0));
+  BValue bytes = get_struct_index(pair, 1);
+  BSTS_Bytes view = bsts_bytes_view(&bytes);
+  assert(array->len == 8 && view.len == 8);
+  assert(bsts_index_in_range(7, array->len) && !bsts_index_in_range(-1, array->len));
+  assert(!bsts_index_in_range(INT64_MAX, array->len));
+  assert(bsts_width_in_range(0, view.len, 8) && !bsts_width_in_range(1, view.len, 8));
+  assert(!bsts_width_in_range(INT64_MAX, view.len, 4));
+  assert(bsts_load_le32(view.data) == UINT32_C(0x04030201));
+  assert(bsts_load_be32(view.data) == UINT32_C(0x01020304));
+  assert(bsts_load_le64(view.data) == UINT64_C(0x0807060504030201));
+  assert(bsts_load_be64(view.data) == UINT64_C(0x0102030405060708));
+  for (size_t i = 0; i < view.len; i++) {
+    assert(view.data[i] == i + 1);
+    assert(bsts_float64_to_double(array->data[i]) == i + 1.5);
+  }
+
+  BValue one = bsts_int64_from_int64(1);
+  assert(one == 1 && alloc_struct1(one) == one && one == bsts_option_none());
+  assert(bsts_int64_from_int64(INT64_MIN) == UINT64_C(0x8000000000000000));
+  assert(bsts_float64_from_double(-0.0) == UINT64_C(0x8000000000000000));
+  BValue some = bsts_option_some(one);
+  assert(bsts_option_is_some(some) && bsts_int64_to_int64(bsts_option_get(some)) == 1);
+  BValue nested = bsts_option_some(bsts_option_none());
+  assert(bsts_option_is_some(nested) && !bsts_option_is_some(bsts_option_get(nested)));
+  BValue tagged = alloc_enum2(3, some, pair);
+  assert(get_variant(tagged) == 3 && get_enum_index(tagged, 1) == pair);
+  assert(get_variant(alloc_enum0(2)) == 2);
+  assert(bsts_tag_of(bsts_tag_value(2)) == 2);
+  return 0;
+}

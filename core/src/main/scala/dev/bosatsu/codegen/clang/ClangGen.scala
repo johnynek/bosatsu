@@ -13,7 +13,6 @@ import dev.bosatsu.rankn.{DataRepr, Type}
 import dev.bosatsu.{
   Identifier,
   InSetCompiler,
-  Int64Intrinsics,
   Lit,
   Package,
   PackageName,
@@ -520,7 +519,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       ): (Code.Ident, List[Code.Expression]) =
         family match {
           case SingleBoxed(boxed) if boxed == variant =>
-            // just the fields: no tag is stored
+            // Just the fields: no tag is stored. This allocates for every
+            // arity, one included: Some(x) must not be x, since x can be
+            // an immediate, or raw bits, that reads as another variant.
             (Code.Ident(s"alloc_tagless$arity"), Nil)
           case _ =>
             (Code.Ident(s"alloc_enum$arity"), Code.IntLiteral(variant) :: Nil)
@@ -1218,38 +1219,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         RuntimeIdent("bsts_int64_from_int64")(int64Const)
       }
 
-      def int64SomeLiteral(value: Long): T[Code.ValueLike] =
-        pv(RuntimeIdent("bsts_option_some")(int64LiteralExpr(value)))
-
-      def int64NoneLiteral: T[Code.ValueLike] =
-        pv(RuntimeIdent("bsts_option_none")())
-
-      // Lowering folds literal calls it can see; Matchless optimizations such
-      // as global inlining can expose more. Folding by name relies on the
-      // invariant documented in Int64Intrinsics: every Bosatsu/Num/Int64
-      // reaching codegen declares the core external type and signatures. Its
-      // native bindings must keep the C runtime's representation, which packs
-      // an Int64 into a BValue.
-      def optimizeInt64LiteralCall(
-          pack: PackageName,
-          fnName: Bindable,
-          args: NonEmptyList[Expr[K]]
-      ): Option[T[Code.ValueLike]] =
-        args match {
-          case NonEmptyList(Literal(Lit.Integer(value)), Nil) =>
-            Int64Intrinsics.get(pack, fnName) match {
-              case Some(Int64Intrinsics.Intrinsic.IntToInt64) =>
-                try Some(int64SomeLiteral(value.longValueExact()))
-                catch {
-                  case _: ArithmeticException => Some(int64NoneLiteral)
-                }
-              case Some(Int64Intrinsics.Intrinsic.IntLowBitsToInt64) =>
-                Some(pv(int64LiteralExpr(value.longValue())))
-              case _ => None
-            }
-          case _ => None
-        }
-
       def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
         for {
           name <- newLocalName(nameHint)
@@ -1447,9 +1416,6 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
         app match {
-          case App(fn @ Global(_, pack, fnName), args @ NonEmptyList(_, Nil)) =>
-            optimizeInt64LiteralCall(pack, fnName, args)
-              .getOrElse(applyExpr(fn, args.traverse(lowerArgument), ordered = false))
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
             lowerAppChain(binary)
           case App(fn, args) =>
@@ -1987,6 +1953,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 Doc.hardLine,
                 includes.iterator.map(Code.toDoc(_)).toList
               ) +
+                Doc.hardLine + Doc.hardLine + ClangGen.runtimeCheck +
                 Doc.hardLine + Doc.hardLine +
                 Doc.intercalate(
                   Doc.hardLine + Doc.hardLine,
@@ -2390,7 +2357,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           ): T[Unit] =
             /*
             int main(int argc, char** argv) {
-              bsts_gc_init();
+              BSTS_GC_INIT();
               init_statics();
               atexit(free_statics);
               BValue main_value = <global value>;
@@ -2415,7 +2382,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None
               )
               val mainBody = Code.Statements(
-                RuntimeIdent("bsts_gc_init")().stmt,
+                ClangGen.gcInit().stmt,
                 RuntimeIdent("init_statics")().stmt,
                 Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                 Code.DeclareVar(
@@ -2479,7 +2446,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               .flatMap { packVals =>
                 /*
               int main(int argc, char** argv) {
-                bsts_gc_init();
+                BSTS_GC_INIT();
                 init_statics();
                 atexit(free_statics);
 
@@ -2501,7 +2468,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     results.bracket(Code.IntLiteral(idx)) := runFn(n, tv, quiet)
                 }
                 val header = Code.Statements(
-                  RuntimeIdent("bsts_gc_init")().stmt,
+                  ClangGen.gcInit().stmt,
                   RuntimeIdent("init_statics")().stmt,
                   Code.Ident("atexit")(RuntimeIdent("free_statics")).stmt,
                   Code.DeclareVar(
@@ -2559,6 +2526,15 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 }
 
 object ClangGen {
+  // Bump together with BSTS_RUNTIME_ABI in bosatsu_runtime.h on any
+  // incompatible change. Bake the requirement into C so recompiling with
+  // a different header cannot silently change the ABI of generated code.
+  private[bosatsu] val runtimeAbi = 1
+  private val gcInit = RuntimeIdent("BSTS_GC_INIT")
+  private val runtimeCheck = Doc.text(
+    s"""_Static_assert(BSTS_RUNTIME_ABI == $runtimeAbi, "Incompatible Bosatsu C runtime ABI");"""
+  )
+
   private val integerFromInt: Code.Ident =
     RuntimeIdent("bsts_integer_from_int")
 

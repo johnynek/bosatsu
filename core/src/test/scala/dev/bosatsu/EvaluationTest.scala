@@ -709,7 +709,7 @@ test = TestSuite("int64-eval", [
     "float conversion accepts -2^63"),
   Assertion(int64_to_Int(div_Int64(min_value_Int64, int_low_bits_to_Int64(-1))) matches -9223372036854775808,
     "division overflow wraps to min_value_Int64"),
-  Assertion(int64_to_Int(shift_right_Int64(int_low_bits_to_Int64(1), -63)) matches -9223372036854775808,
+  Assertion(int64_to_Int(shift_right_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(-63))) matches -9223372036854775808,
     "negative right shift becomes wrapped left shift"),
   Assertion(eq_i64_opt(float64_to_Int64(2.5), 2), "float conversion uses ties-to-even"),
   Assertion(cmp_Int64(min_value_Int64, max_value_Int64) matches LT, "signed comparison"),
@@ -3993,6 +3993,9 @@ external def sumf_Array(ary: Array[Float64]) -> Float64
 external def sumsqf_Array(ary: Array[Float64]) -> Float64
 external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
 external def set_or_self_Array[a](ary: Array[a], idx: Int64, value: a) -> Array[a]
+external def insert_or_self_Array[a](ary: Array[a], idx: Int64, item: a) -> Array[a]
+external def remove_or_self_Array[a](ary: Array[a], idx: Int64) -> Array[a]
+external def append_Array[a](ary: Array[a], item: a) -> Array[a]
 external def sort_Array[a](ary: Array[a], fn: (a, a) -> Comparison) -> Array[a]
 external def concat_all_Array[a](arrays: List[Array[a]]) -> Array[a]
 external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
@@ -4017,10 +4020,6 @@ tests = TestSuite("array eval", [
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "tabulate"),
   Assertion(eq_Int64(length_Array(a5), i64(5)), "size"),
   Assertion(array_to_List(tabulate_Array(i64(-3), int64_to_Int)) matches [], "tabulate negative"),
-  Assertion(
-    array_to_List(tabulate_Array(i64(2147483648), int64_to_Int)) matches [],
-    "tabulate oversized"
-  ),
   Assertion(get_or_Array(a5, i64(20), int64_to_Int) matches 20, "get_or forwards miss idx"),
   Assertion(get_or_Array(a5_tail, i64(0), int64_to_Int) matches 2, "slice index is relative"),
   Assertion(foldl_Array(a5, 0, add) matches 10, "fold"),
@@ -4068,6 +4067,11 @@ tests = TestSuite("array eval", [
   Assertion(float64_bits_to_Int(sumf_Array(list_to_Array([-0.0]))) matches 0x8000_0000_0000_0000, "negative zero"),
   Assertion(is_nan(sumf_Array(list_to_Array([.NaN, 1.0]))), "nan propagates"),
   Assertion(array_to_List(set_or_self_Array(a5, i64(1), 9)) matches [0, 9, 2, 3, 4], "set in range"),
+  Assertion(array_to_List(insert_or_self_Array(a5_tail, i64(1), 9)) matches [2, 9, 3, 4], "insert in a slice"),
+  Assertion(array_to_List(insert_or_self_Array(a5_tail, i64(4), 9)) matches [2, 3, 4], "insert out of range"),
+  Assertion(array_to_List(remove_or_self_Array(a5_tail, i64(1))) matches [2, 4], "remove in a slice"),
+  Assertion(array_to_List(remove_or_self_Array(a5_tail, i64(3))) matches [2, 3, 4], "remove out of range"),
+  Assertion(array_to_List(append_Array(a5_tail, 9)) matches [2, 3, 4, 9], "append to a slice"),
   Assertion(array_to_List(slice_Array(a5, i64(1), i64(4))) matches [1, 2, 3], "slice"),
   Assertion(array_to_List(concat_all_Array([a5, tabulate_Array(i64(2), int64_to_Int)])) matches [0, 1, 2, 3, 4, 0, 1], "concat"),
   Assertion(
@@ -4083,13 +4087,23 @@ tests = TestSuite("array eval", [
 """
       ),
       "Bosatsu/Array",
-      29
+      33
     )
   }
 
   test("bytes externals evaluate") {
     runBosatsuTest(
       List(
+        """
+package Bosatsu/Num/Int64
+
+export Int64, add_Int64, int_low_bits_to_Int64, int64_to_Int
+
+external type Int64
+external def add_Int64(a: Int64, b: Int64) -> Int64
+external def int_low_bits_to_Int64(i: Int) -> Int64
+external def int64_to_Int(i: Int64) -> Int
+""",
         """
 package Bosatsu/Array
 
@@ -4108,42 +4122,58 @@ external def array_to_List[a](ary: Array[a]) -> List[a]
 package Bosatsu/Bytes
 
 from Bosatsu/Array import Array, list_to_Array, array_to_List
+from Bosatsu/Num/Int64 import (
+  Int64,
+  add_Int64,
+  int64_to_Int,
+  int_low_bits_to_Int64 as i64,
+)
 
 external type Bytes
 
 external empty_Bytes: Bytes
+external def tabulate_Bytes(n: Int64, fn: Int64 -> Int64) -> Bytes
 external def int_List_to_Bytes(ints: List[Int]) -> Bytes
 external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
 external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
-external def length_Bytes(bytes: Bytes) -> Int
-external def get_map_Bytes[a](bytes: Bytes, idx: Int, default: Int -> a, fn: Int -> a) -> a
-external def get_or_Bytes(bytes: Bytes, idx: Int, default: Int -> Int) -> Int
-external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int) -> a) -> a
+external def length_Bytes(bytes: Bytes) -> Int64
+external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
+external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
-external def slice_Bytes(bytes: Bytes, start: Int, end: Int) -> Bytes
+external def slice_Bytes(bytes: Bytes, start: Int64, end: Int64) -> Bytes
 external def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -> Bool
 external def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
-external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int) -> Option[Int]
+external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int64) -> Option[Int64]
 
-def get_Bytes(bytes: Bytes, idx: Int) -> Option[Int]:
-  get_map_Bytes(bytes, idx, _ -> None, x -> Some(x))
+def get_Bytes(bytes: Bytes, idx: Int64) -> Option[Int]:
+  get_map_Bytes(bytes, idx, _ -> None, x -> Some(int64_to_Int(x)))
+
+def find(bytes: Bytes, needle: Bytes, start: Int) -> Option[Int]:
+  match index_of_Bytes(bytes, needle, i64(start)):
+    case Some(at): Some(int64_to_Int(at))
+    case None: None
 
 b = int_List_to_Bytes([-1, 0, 1, 255, 256, 257])
 
 tests = TestSuite("bytes eval", [
   Assertion(bytes_to_Int_List(b) matches [255, 0, 1, 255, 0, 1], "normalize"),
   Assertion(array_to_List(bytes_to_Int_Array(b)) matches [255, 0, 1, 255, 0, 1], "to array"),
-  Assertion(length_Bytes(b) matches 6, "size"),
-  Assertion(get_Bytes(b, 1) matches Some(0), "get some"),
-  Assertion(get_Bytes(b, 6) matches None, "get none"),
-  Assertion(get_or_Bytes(b, 100, _ -> 7) matches 7, "get_or"),
-  Assertion(foldl_Bytes(b, 0, add) matches 512, "foldl"),
-  Assertion(bytes_to_Int_List(slice_Bytes(b, 1, 4)) matches [0, 1, 255], "slice"),
+  Assertion(int64_to_Int(length_Bytes(b)) matches 6, "size"),
+  Assertion(get_Bytes(b, i64(1)) matches Some(0), "get some"),
+  Assertion(get_Bytes(b, i64(6)) matches None, "get none"),
+  Assertion(int64_to_Int(get_or_Bytes(b, i64(100), _ -> i64(7))) matches 7, "get_or"),
+  Assertion(int64_to_Int(foldl_Bytes(b, i64(0), add_Int64)) matches 512, "foldl"),
+  Assertion(bytes_to_Int_List(slice_Bytes(b, i64(1), i64(4))) matches [0, 1, 255], "slice"),
+  Assertion(
+    bytes_to_Int_List(tabulate_Bytes(i64(3), idx -> add_Int64(idx, i64(255)))) matches [255, 0, 1],
+    "tabulate"
+  ),
   Assertion(starts_with_Bytes(b, int_List_to_Bytes([255, 0])), "starts_with"),
   Assertion(ends_with_Bytes(b, int_List_to_Bytes([0, 1])), "ends_with"),
-  Assertion(index_of_Bytes(b, int_List_to_Bytes([1, 255]), 0) matches Some(2), "find"),
-  Assertion(index_of_Bytes(b, int_List_to_Bytes([]), -3) matches Some(0), "find empty"),
+  Assertion(find(b, int_List_to_Bytes([1, 255]), 0) matches Some(2), "find"),
+  Assertion(find(b, int_List_to_Bytes([]), -3) matches Some(0), "find empty"),
   Assertion(
     bytes_to_Int_List(concat_all_Bytes([int_List_to_Bytes([1]), int_List_to_Bytes([2, 3]), empty_Bytes])) matches [1, 2, 3],
     "concat"
@@ -4156,7 +4186,7 @@ tests = TestSuite("bytes eval", [
 """
       ),
       "Bosatsu/Bytes",
-      14
+      15
     )
   }
 

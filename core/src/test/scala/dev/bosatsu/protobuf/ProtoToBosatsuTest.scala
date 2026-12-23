@@ -321,6 +321,78 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     assertGeneratedCodeCompiles(rendered)
   }
 
+  test("a singular bytes field is omitted when its Int64 length is zero") {
+    val pkg = PackageName.parts("Proto", "Blob", "V1")
+
+    val blobMessage =
+      MessageModel(
+        protoName = "Blob",
+        bosatsuName = "Blob",
+        packageName = pkg,
+        fields = Vector(
+          FieldModel(
+            protoName = "payload",
+            bosatsuName = "payload",
+            number = 1,
+            cardinality = Cardinality.Singular,
+            fieldType = FieldType.Scalar(ScalarType.BytesType),
+            packed = false
+          )
+        ),
+        oneofs = Vector.empty
+      )
+
+    val model =
+      ProtoFileModel(
+        fileName = "blob.proto",
+        protoPackage = Some("blob.v1"),
+        bosatsuPackage = pkg,
+        outputFilePath = "Proto/Blob/V1.bosatsu",
+        syntax = Syntax.Proto3,
+        enums = Vector.empty,
+        messages = Vector(blobMessage)
+      )
+
+    val rendered = ProtoToBosatsu.renderAll(Vector(model))
+    assertEquals(rendered.length, 1)
+
+    // length_Bytes returns an Int64, so the generated test for an empty
+    // field compares Int64 values. Running the codec checks that the
+    // generated package type-checks against Bosatsu/Bytes and that the test
+    // omits exactly the empty payload.
+    val blobTest =
+      """package BlobTest
+        |
+        |from Proto/Blob/V1 import Blob, encode_Blob, decode_Blob
+        |from Bosatsu/Bytes import (
+        |  Bytes, cmp_Bytes, empty_Bytes, int_List_to_Bytes, length_Bytes,
+        |)
+        |from Bosatsu/Num/Int64 import eq_Int64, int_low_bits_to_Int64 as i64
+        |
+        |def round_trips(payload: Bytes) -> Bool:
+        |  match decode_Blob(encode_Blob(Blob(payload))):
+        |    case Some(Blob(found)): cmp_Bytes(found, payload) matches EQ
+        |    case None: False
+        |
+        |tests = TestSuite("Blob", [
+        |  Assertion(
+        |    eq_Int64(length_Bytes(encode_Blob(Blob(empty_Bytes))), i64(0)),
+        |    "an empty bytes field is omitted"),
+        |  Assertion(
+        |    eq_Int64(length_Bytes(encode_Blob(Blob(int_List_to_Bytes([0])))), i64(3)),
+        |    "a one-byte payload is written with its key and length"),
+        |  Assertion(round_trips(empty_Bytes), "an empty payload round trips"),
+        |  Assertion(round_trips(int_List_to_Bytes([1, 2, 3])), "a payload round trips"),
+        |])
+        |""".stripMargin
+
+    TestUtils.runBosatsuTest(
+      ProtoTestSources.wire ++ rendered.map(_.content) :+ blobTest,
+      "BlobTest",
+      4
+    )
+  }
+
   test("renderAll is deterministic and includes cross-package codec imports") {
     val sharedPkg = PackageName.parts("Proto", "Shared")
     val appPkg = PackageName.parts("Proto", "App")

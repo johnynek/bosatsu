@@ -16,6 +16,7 @@ import PostLoweringCleanup.postLoweringCleanup
 import cats.{Defer, Monad, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.{Bindable, Constructor}
+import dev.bosatsu.Int64Intrinsics.LiteralConversion
 import dev.bosatsu.rankn.{DataRepr, RefSpace, Type}
 import dev.bosatsu.{
   Identifier,
@@ -197,20 +198,16 @@ object Lowering {
     ): Option[Expr[B]] =
       (fn, args) match {
         case (TypedExpr.Global(pack, fnName, _, _), literalArg :: Nil) =>
-          Int64Intrinsics.get(pack, fnName) match {
-            case Some(Int64Intrinsics.Intrinsic.IntLowBitsToInt64) =>
-              maybeLiteralIntValue(literalArg).map(value =>
-                LitInt64(value.longValue)
-              )
-            case Some(Int64Intrinsics.Intrinsic.IntToInt64) =>
-              maybeLiteralIntValue(literalArg).map { value =>
-                try optionSomeExpr(LitInt64(value.longValueExact()))
-                catch {
-                  case _: ArithmeticException => optionNoneExpr
-                }
-              }
-            case _ =>
-              None
+          for {
+            convert <- Int64Intrinsics.literalConversion(pack, fnName)
+            value <- maybeLiteralIntValue(literalArg)
+          } yield convert(value) match {
+            case LiteralConversion.Value(bits) =>
+              LitInt64(bits)
+            case LiteralConversion.SomeValue(bits) =>
+              optionSomeExpr(LitInt64(bits))
+            case LiteralConversion.NoValue =>
+              optionNoneExpr
           }
 
         case _ =>

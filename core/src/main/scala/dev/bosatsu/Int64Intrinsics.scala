@@ -3,16 +3,21 @@ package dev.bosatsu
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.{DefinedType, Type, TypeEnv}
+import java.math.BigInteger
 
 /** The `Bosatsu/Num/Int64` bindings that the compiler replaces by name.
   *
   * Matchless lowers `eq_Int64` and `cmp_Int64` to the builtin signed 64-bit
-  * compare. Matchless and the C backend fold `int_to_Int64` and
-  * `int_low_bits_to_Int64` applied to an `Int` literal into a constant. These
-  * rewrites only look at the package and binding name. They agree with the
-  * runtimes only when `Int64` is an external type, which each backend stores
-  * directly as a 64-bit integer (the C runtime packs it into the `BValue`),
-  * and each rewritten name is an `external def` with exactly the core type.
+  * compare. Lowering and the Matchless cleanup fold `int_to_Int64` and
+  * `int_low_bits_to_Int64` applied to an `Int` literal into a constant (see
+  * `literalConversion`), so the interpreter and every code generator
+  * receive an `Int64` constant.
+  *
+  * These rewrites only look at the package and binding name. They agree
+  * with the runtimes only when `Int64` is an external type, which each
+  * backend stores directly as a 64-bit integer (the C runtime packs it into
+  * the `BValue`), and each rewritten name is an `external def` with exactly
+  * the core type.
   *
   * The compiler establishes that precondition as follows. Library builds
   * reject `Bosatsu/` packages outside the core library, both in their own
@@ -79,6 +84,47 @@ object Int64Intrinsics {
   def get(pack: PackageName, name: Identifier): Option[Intrinsic] =
     if (pack == packageName) intrinsicByName.get(name)
     else None
+
+  /** The constant that a conversion intrinsic applied to an `Int` literal
+    * denotes. Bosatsu has no `Int64` literal syntax, so `i64(3)` is how
+    * programs write one, and the compiler folds it wherever it appears.
+    */
+  enum LiteralConversion derives CanEqual {
+    // `int_low_bits_to_Int64(literal)`
+    case Value(value: Long)
+    // `int_to_Int64(literal)` for a literal in the signed 64-bit range
+    case SomeValue(value: Long)
+    // `int_to_Int64(literal)` for any other literal
+    case NoValue
+  }
+
+  private val lowBitsOfLiteral: BigInteger => LiteralConversion =
+    literal => LiteralConversion.Value(literal.longValue)
+
+  private val checkedLiteral: BigInteger => LiteralConversion =
+    literal =>
+      // bitLength leaves out the sign bit, so at most 63 bits is exactly
+      // the range from -2^63 through 2^63 - 1.
+      if (literal.bitLength <= 63)
+        LiteralConversion.SomeValue(literal.longValue)
+      else LiteralConversion.NoValue
+
+  /** What `pack::name` applied to an `Int` literal evaluates to, when
+    * `pack::name` is a conversion intrinsic. Lowering folds a call it can
+    * see and the Matchless cleanup folds one that inlining exposes. Both
+    * fold through this function, so they cannot disagree. Looking up the
+    * name first lets a caller skip finding the argument's value for the
+    * many calls that are not conversions.
+    */
+  def literalConversion(
+      pack: PackageName,
+      name: Identifier
+  ): Option[BigInteger => LiteralConversion] =
+    get(pack, name).flatMap {
+      case Intrinsic.IntLowBitsToInt64            => Some(lowBitsOfLiteral)
+      case Intrinsic.IntToInt64                   => Some(checkedLiteral)
+      case Intrinsic.EqInt64 | Intrinsic.CmpInt64 => None
+    }
 
   enum Violation derives CanEqual {
     // `Int64` is missing, or is a struct, enum, alias or parameterized type.

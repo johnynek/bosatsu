@@ -196,6 +196,8 @@ x = 1
 #include <stdlib.h>
 #include "gc.h"
 
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
+
 static BValue __bsts_t_lambda0(BValue __bsts_b_a0, BValue __bsts_b_b0) {
     return alloc_tagless2(__bsts_b_a0, __bsts_b_b0);
 }
@@ -209,7 +211,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_build__List(BValue __bsts_b_fn0) {
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn1(___bsts_g_Bosatsu_l_Predef_l_build__List);
@@ -221,6 +223,8 @@ int main(int argc, char** argv) {
     assertPredefFns("foldr_List")("""#include "bosatsu_runtime.h"
 #include <stdlib.h>
 #include "gc.h"
+
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
 
 static BValue __bsts_t_lambda__loop0(BValue __bsts_b___a0,
     BValue __bsts_b___b0,
@@ -248,7 +252,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_foldr__List(BValue __bsts_b_list0,
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn3(___bsts_g_Bosatsu_l_Predef_l_foldr__List);
@@ -1551,35 +1555,227 @@ main = (
         int64Pack,
         """package Helper
 
-from Bosatsu/Num/Int64 import Int64, int_to_Int64
+from Bosatsu/Num/Int64 import Int64, int_low_bits_to_Int64, int_to_Int64
 
-export conv
+export conv, i64
 exposes Bosatsu/Num/Int64
 
 def conv(i: Int) -> Option[Int64]:
   int_to_Int64(i)
+
+def i64(i: Int) -> Int64:
+  int_low_bits_to_Int64(i)
 """,
         """package Test
 
-from Helper import conv
+from Bosatsu/Num/Int64 import add_Int64
+from Helper import conv, i64
 
 small = conv(5)
 large = conv(9223372036854775808)
-main = (small, large)
+seven = i64(7)
+def add_seven(x): add_Int64(x, i64(7))
+main = (small, large, seven, add_seven)
 """
       ),
       "main"
     )
     // The literal reaches int_to_Int64 only when conv is inlined, which is
-    // after the lowering that folds such a call in its own package.
+    // after the lowering that folds such a call in its own package. The
+    // Matchless cleanup folds it then, to the same Some and None that
+    // lowering builds: alloc_tagless1 is what bsts_option_some expands to,
+    // and alloc_enum0(0) is bsts_option_none.
     val small = extractCFunction(rendered, "___bsts_c_Test_l_small(void)")
     assert(
-      small.contains("return bsts_option_some(bsts_int64_from_int64(5));"),
+      small.contains("return alloc_tagless1(bsts_int64_from_int64(5));"),
       small
     )
     // 2^63 is not an Int64
     val large = extractCFunction(rendered, "___bsts_c_Test_l_large(void)")
-    assert(large.contains("return bsts_option_none();"), large)
+    assert(large.contains("return alloc_enum0(0);"), large)
+    // A program's own i64 helper costs what an Int64 literal would: the
+    // constant, with no call and no Int built to convert.
+    val seven = extractCFunction(rendered, "___bsts_c_Test_l_seven(void)")
+    assert(seven.contains("return bsts_int64_from_int64(7);"), seven)
+    val addSeven =
+      extractCFunction(rendered, "___bsts_g_Test_l_add__seven(BValue __bsts_b_x0)")
+    assert(addSeven.contains("bsts_int64_from_int64(7)"), addSeven)
+    assert(!addSeven.contains("bsts_integer_from_int"), addSeven)
+    assert(!rendered.contains("int__low__bits__to__Int64("), rendered)
+    assert(!rendered.contains("int__to__Int64("), rendered)
+  }
+
+  test("a variant with one field is a cell of its own, whatever the field is") {
+    // An enum with one variant that has fields tells it from the others by
+    // its being a pointer. A Bool, an Int64 or an inner None is a word that
+    // could be read as one of those others (True and the Int64 1 are the
+    // word of None), so the variant is allocated even when it has a single
+    // field. A struct with a single field is the field: nothing else has
+    // its type.
+    val rendered = renderedC(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+
+from Bosatsu/Num/Int64 import Int64
+
+enum Middle: Before, Holds(x: Int64), After
+struct Wrap(x: Int64)
+
+def some_bool(b: Bool) -> Option[Bool]: Some(b)
+def some_i64(x: Int64) -> Option[Int64]: Some(x)
+def some_none(o: Option[Int64]) -> Option[Option[Int64]]: Some(o)
+def holds(x: Int64) -> Middle: Holds(x)
+def wrap(x: Int64) -> Wrap: Wrap(x)
+def middle_number(m: Middle) -> Int:
+  match m:
+    case Before: 0
+    case Holds(_): 1
+    case After: 2
+
+main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before, After)
+"""
+      ),
+      "main"
+    )
+    // main holds each function as a value, in order. The bodies are small
+    // enough to be shared, so find each by the name main gives it.
+    val main = extractCFunction(rendered, "___bsts_c_Test_l_main(void)")
+    val fns = "alloc_boxed_pure_fn1\\((\\w+)\\)".r
+      .findAllMatchIn(main)
+      .map(_.group(1))
+      .toList
+    assertEquals(fns.length, 6, main)
+    val bodies = fns.map(name => extractCFunction(rendered, s"$name(BValue"))
+    // some_bool, some_i64, some_none and holds
+    bodies.take(4).foreach { body =>
+      assert(
+        "return alloc_tagless1\\(__bsts_b_\\w+\\);".r.findFirstIn(body).nonEmpty,
+        body
+      )
+    }
+    // wrap returns its argument
+    val wrap = bodies(4)
+    assert(!wrap.contains("alloc_"), wrap)
+    assert(
+      "\\(BValue (__bsts_b_\\w+)\\) \\{\\s+return \\1;".r.findFirstIn(wrap).nonEmpty,
+      wrap
+    )
+
+    // The variants without fields are immediates, also the one that comes
+    // after the variant with a field, and telling the variant with a field
+    // from them asks only whether the value is a pointer.
+    val number = bodies(5)
+    assert(number.contains("== alloc_enum0(0)"), number)
+    assert(number.contains("bsts_is_tagless_boxed("), number)
+    assert(!number.contains("get_variant("), number)
+    assert(!number.contains("get_enum_index("), number)
+    // None, Before and After
+    assert(
+      "alloc_enum0\\(0\\),\\s+alloc_enum0\\(0\\),\\s+alloc_enum0\\(2\\)\\);".r
+        .findFirstIn(main)
+        .nonEmpty,
+      main
+    )
+  }
+
+  test("Int64 operators compile to direct calls of the runtime's inline functions") {
+    val rendered = renderedC(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+
+from Bosatsu/Num/Int64 import (
+  Int64,
+  mod_Int64,
+  popcount_Int64,
+  shift_right_unsigned_Int64,
+  int_low_bits_to_Int64 as i64,
+  operator +,
+  operator -,
+  operator *,
+  operator /,
+  operator &,
+  operator |,
+  operator ^,
+  operator <<,
+  operator >>,
+)
+
+def arith(a: Int64, b: Int64) -> Int64:
+  q = ((a + b) * (a - b)) / b
+  r = mod_Int64(q, b)
+  bits = ((q & r) | (a ^ b)) << i64(3)
+  popcount_Int64(shift_right_unsigned_Int64(bits >> i64(1), b))
+
+main = (arith, 0)
+"""
+      ),
+      "main"
+    )
+    val arith = extractCFunction(
+      rendered,
+      "___bsts_g_Test_l_arith(BValue __bsts_b_a0, BValue __bsts_b_b0)"
+    )
+    val int64Prefix = "___bsts_g_Bosatsu_l_Num_l_Int64_l_"
+    val expected = List(
+      "add",
+      "sub",
+      "mul",
+      "div",
+      "mod",
+      "and",
+      "or",
+      "xor",
+      "shift__left",
+      "shift__right",
+      "shift__right__unsigned",
+      "popcount"
+    ).map(op => s"$int64Prefix${op}__Int64")
+    // Each operator wrapper is inlined to the external it names, and the
+    // external is called by name with its arguments. The header defines
+    // that name inline, so the C compiler sees the operation itself.
+    val called = "___bsts_g_[A-Za-z0-9_]+(?=\\()".r
+      .findAllIn(arith)
+      .toSet - "___bsts_g_Test_l_arith"
+    assertEquals(called, expected.toSet, arith)
+    // Nothing is called through a function value.
+    assert(!arith.contains("call_fn"), arith)
+    // A literal shift count is a constant, not a conversion at run time.
+    assert(arith.contains("bsts_int64_from_int64(3)"), arith)
+    assert(!arith.contains("bsts_integer_from_int"), arith)
+  }
+
+  test("the C header defines every Int64 external inline but the checked conversions") {
+    // An Int64 operation is promised to compile to fixed machine code.
+    // Generated C calls each external by name, so that holds when the
+    // header it includes defines the function inline.
+    val header =
+      Predef.loadFileInCompile("c_runtime/bosatsu_ext_Bosatsu_l_Num_l_Int64.h")
+    // `external def name(` and `external name:`, but not `external type`.
+    // Matched a line at a time: Scala.js has no multiline flag.
+    val externalDecl = "external (?:def )?([a-z][A-Za-z0-9_]*)[(:].*".r
+    val externals = int64Pack.linesIterator.collect {
+      case externalDecl(name) => name.nn
+    }.toList
+    // These two branch on the size of an Int or the range of a Float64
+    // and call into the runtime.
+    val outOfLine = Set("int_to_Int64", "float64_to_Int64")
+    assert(outOfLine.subsetOf(externals.toSet), externals)
+    assert(externals.contains("add_Int64"), externals)
+    assert(externals.contains("min_value_Int64"), externals)
+    externals.foreach { name =>
+      val symbol =
+        s"BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_${name.replace("_", "__")}("
+      assert(header.contains(symbol), name)
+      assertEquals(
+        header.contains(s"static inline $symbol"),
+        !outOfLine(name),
+        name
+      )
+    }
   }
 
   test(
@@ -1714,6 +1910,8 @@ main = (small, large)
 #include <stdlib.h>
 #include "gc.h"
 
+_Static_assert(BSTS_RUNTIME_ABI == 1, "Incompatible Bosatsu C runtime ABI");
+
 static BValue ___bsts_g_Bosatsu_l_Predef_l_foldl__List(BValue __bsts_b_lst0,
     BValue __bsts_b_item0,
     BValue __bsts_b_fn0) {
@@ -1782,7 +1980,7 @@ static BValue ___bsts_g_Bosatsu_l_Predef_l_reverse__concat(BValue __bsts_b_front
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
-    bsts_gc_init();
+    BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
     BValue main_value = alloc_boxed_pure_fn2(___bsts_g_Bosatsu_l_Predef_l_reverse__concat);

@@ -25,6 +25,12 @@ touch_paths:
   - c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Bytes.c
   - c_runtime/bosatsu_ext_Bosatsu_l_IO_l_Core.c
   - c_runtime/bosatsu_ext_Bosatsu_l_Num_l_Int64.c
+  - c_runtime/bosatsu_ext_Bosatsu_l_Bytes.h
+  - c_runtime/bosatsu_array_internal.h
+  - c_runtime/bosatsu_runtime.h
+  - core/src/main/scala/dev/bosatsu/Int64Intrinsics.scala
+  - core/src/main/scala/dev/bosatsu/matchless/OptionExpr.scala
+  - core/src/main/scala/dev/bosatsu/matchless/SimplifyKnownConditions.scala
   - test_workspace/ProgExt.py
   - test_workspace/Prog.bosatsu_externals
   - test_workspace/core_alpha_conf.json
@@ -226,9 +232,9 @@ current entry points are externals.
 | Current API | Version 10 | Matches |
 |---|---|---:|
 | `foldr_Array(xs, init, fn)` | `foldr_Array(xs, fn, init)`, with `fn(item, acc)` like `foldr_List` | 4 |
-| `get_or_Bytes(bs, i, default)` | On a miss call `default(i)` with the requested `Int` index | 3 |
+| `get_or_Bytes(bs, i, default)` | On a miss call `default(i)` with the requested `Int64` index | 3 |
 | `get_map_Bytes(bs, i, default, fn)` | Same fallback. On a hit call `fn(byte)` only | 3 |
-| `find_Bytes(bs, needle, start)` | `index_of_Bytes(bs, needle, start) -> Option[Int]` | 9 |
+| `find_Bytes(bs, needle, start)` | `index_of_Bytes(bs, needle, start) -> Option[Int64]` | 9 |
 
 Use `foldl_T(xs, init, fn)` with `fn(acc, item)` and `foldr_T(xs, fn, init)`
 with `fn(item, acc)`. Keep `foldl_List`, `foldl_Array`, `foldl_Bytes` and
@@ -237,8 +243,9 @@ when next touching the private `range_foldr`.
 
 `get_or_Array` and `get_map_Array` already pass the original index to a
 fallback. Preserve Array's
-[deliberate Int64 indexing](2307-leverage-int64-in-array.md) and use `Int`
-for Bytes and List. A constant Bytes fallback changes from `() -> value` to
+[deliberate Int64 indexing](2307-leverage-int64-in-array.md), give Bytes
+the same indexing, and use `Int` for List. [Int and Int64](#int-and-int64)
+gives the rule. A constant Bytes fallback changes from `() -> value` to
 `_ -> value`. A failed lookup on a slice passes the caller's index even if
 the backing storage has a different offset.
 
@@ -246,6 +253,156 @@ the backing storage has a different offset.
 the start to `[0, length_Bytes(bs)]` and return that position for an empty
 needle. Translate the native −1 sentinel to `None` behind the package
 boundary. Update Path's sentinel check to match on the option.
+
+### Int and Int64
+
+The C backend stores `Int64` in one word and performs arithmetic and
+bitwise operations on raw words without allocating. Checked conversions
+can allocate, and Python boxes `Int64` values. `Int` is simpler to reason
+about because it never wraps. The library needs both, so
+[the naming guide](../src/main/paradox/naming_conventions.md#choosing-int-or-int64)
+states one rule for choosing between them. `Int` is the default. `Int64`
+is for values that are 64-bit words by nature and for the hot path of the
+flat containers Array and Bytes. A loop over a proposed signature must not
+convert between the two in its body.
+
+Version 9 applied that rule to Array and not to Bytes, which is a flat
+array of one-byte items. Zafu shows the cost. Of 217 lines that call an
+index-typed Array function, 90 convert between `Int` and `Int64` on the
+same line and 46 of those convert a value that is not a literal. Its hash
+map converts the result of `popcount_Int64` back to `Int64` before every
+child lookup.
+
+| Area | Version 9 | Version 10 | Rule |
+|---|---|---|---|
+| `length_Bytes`, `slice_Bytes`, `index_of_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | `Int` index and length | `Int64` index and length | 2: Bytes is a flat container, indexed like Array |
+| `get_or_Bytes`, `get_map_Bytes`, `get_Bytes`, `foldl_Bytes` | `Int` index and `Int` byte | `Int64` index and `Int64` byte, from 0 through 255 | 3: a checksum or decoder combines bytes with `Int64` operations |
+| `tabulate_Bytes(n, fn)` | none | `n: Int64`, `fn: Int64 -> Int64`, keeping the low eight bits of each result | 3: build Bytes without a list of `Int` |
+| `foldr_Bytes(bs, fn, init)` | none | `fn: (Int64, a) -> a`, in the argument order of `foldr_Array` | 3: Bytes has the folds Array has |
+| `get_le32_or_Bytes`, `get_be32_or_Bytes` | none | `(Bytes, Int64, default: Int64) -> Int64`. A read is 0 through `0xffffffff`, so a default outside that range marks a miss, and the default need not be a function | 2: a fixed-width field is a wire word. A decoder read it a byte at a time, with an `Option` for each byte. |
+| `get_le64_map_Bytes`, `get_be64_map_Bytes` | none | `(Bytes, Int64, default: Int64 -> a, fn: Int64 -> a) -> a`. Every `Int64` is a possible read, so a miss cannot be an `Int64` | 2, as above |
+| `int_List_to_Bytes`, `bytes_to_Int_List`, `int_Array_to_Bytes`, `bytes_to_Int_Array` | `Int` | unchanged | 4: the name says the items are `Int` |
+| `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | `Int` count | `Int64` count | 3: the count comes from other `Int64` arithmetic |
+| `popcount_Int64` | returns `Int` | returns `Int64` | 3: the count indexes an Array |
+| `float64_bits_to_Int64`, `int64_bits_to_Float64` | none | added to `Num/Int64` | 2: float bits are a 64-bit word. The `Int` pair in `Num/Float64` stays for unsigned values. |
+| Array indexes and lengths | `Int64` | unchanged | 2 |
+| List and String lengths and indexes | `Int` | unchanged | 1 |
+| `read_bytes`, `read_all_bytes`, `copy_bytes`, `random_bytes`, `seek`, `truncate` | `Int` | unchanged | 1: the system call dominates the cost |
+| Protobuf field numbers | `Int` | unchanged | 1 |
+
+`int_to_Int64` and `int_low_bits_to_Int64` applied to an `Int` literal
+compile to a constant on every backend, including a literal that reaches
+the call only after inlining. A constant written `i64(3)` therefore costs
+what an `Int64` literal would. Lowering folds a call it can see, and the
+shared Matchless cleanup folds one that inlining exposes, so the
+interpreter and the code generators all receive the constant.
+
+Recursion is checked on `Int`. A loop that walks indexes therefore keeps an
+`Int` count of the steps left beside its `Int64` index, and converts once
+before the loop. `last_component` in `Bosatsu/IO/Path` and the readers in
+`Bosatsu/Proto/Wire` are written this way.
+
+Single-element updates on Array complete the same hot path. Zafu's hash
+map and vector build each insert, removal and append from slices and
+`concat_all_Array`, which allocates about ten, six and seven objects where
+two suffice. Add `insert_or_self_Array(xs, i, item)`,
+`remove_or_self_Array(xs, i)` and `append_Array(xs, item)`. The first two
+return `xs` for an index out of range, like `set_or_self_Array`. An insert
+accepts `length_Array(xs)` as its index. The checked `insert_Array` and
+`remove_Array` return an `Option` like `set_Array`. All four fixed-width
+reads also have checked wrappers returning `Option[Int64]`. The 64-bit
+`_map` fallbacks receive the original index on a miss.
+
+A result too long for the runtime to represent is a failure to allocate,
+not an empty value. `tabulate_Array`, `tabulate_Bytes`, `flat_map_Array`,
+`concat_all_Array`, `concat_all_Bytes` and the single-element inserts
+report the length and the limit and stop the program, as String operations
+do. A count of zero or less still gives the empty value. The C runtime
+stores an Array or Bytes length as a `size_t`, so that its limit is
+available memory, which also removes the empty result that
+`string_to_utf8_Bytes` gave for a String over 2^31 bytes. The JVM and
+JavaScript evaluator keeps its limit of 2^31 - 1 items, and Python has
+none.
+
+In the C runtime an Array and a Bytes are each a two-word header: a
+pointer to the first item and a length. A slice points at its first item
+inside the storage it shares, so there is no offset to add on each read.
+The header takes the collector's smallest cell of 16 bytes, as it did in
+version 9 with two 32-bit fields, where a 64-bit offset and length would
+take 32. The collector has to honor a pointer into the middle of an
+allocation, which is its default and was already needed by a Bytes made
+from a String slice. `BSTS_GC_INIT()` now asks for it.
+
+The generated C records the required `BSTS_RUNTIME_ABI` in a static
+assertion. The runtime uses that version in its initialization symbol,
+so a stale archive fails to link even with the right headers. Bump the
+number in `bosatsu_runtime.h` and `ClangGen` when breaking the contract.
+
+The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
+`bosatsu_ext_Bosatsu_l_Bytes.h`, are part of the runtime's interface.
+Generated code may read the pointer and the length, which keeps open
+compiling a fold or a map over a known function to a loop over the items,
+without a change to the runtime. Both `data` pointers are `const`: the
+items are never written once Bosatsu code can see the value. The header
+is the only form of an Array. A Bytes has a second one, described below.
+
+A String that is not an immediate has the same two-word header, a pointer
+to its bytes and a length. Version 9 used three words: a length with a
+flag bit, then either an offset and a pointer or 16 bytes held inline.
+The offset goes for the reason it went from Array and Bytes. Without it
+the inline form could hold 8 bytes, and a String of up to 5 is already an
+immediate, so the inline form goes too. A String the runtime builds puts
+its bytes straight after its header, in one allocation that the collector
+does not scan. On the collector built for releases:
+
+| String | Version 9 | Version 10 |
+|---|---|---|
+| Built, 6 to 15 bytes | 32 bytes, one allocation | 32 bytes, one allocation |
+| Built, 16 bytes | 32 bytes, one allocation | 48 bytes, one allocation |
+| Built, 17 to 31 bytes | 64 bytes, two allocations | 48 bytes, one allocation |
+| Built, 64 bytes | 112 bytes, two allocations | 96 bytes, one allocation |
+| Substring of 16 bytes or more | 32 bytes | 16 bytes |
+| Static literal over 5 bytes | 24 bytes and the text | 16 bytes and the text |
+
+Building a 24-byte String takes about 16 ns where it took 26, and a
+million of them fill 67 MiB of heap where they filled 83. A substring of
+at most 15 bytes is still copied, so that a few bytes do not keep a large
+String alive.
+
+A Bytes of at most 5 bytes is an immediate, with the encoding of a tiny
+String. Parsers and encoders make many such values: a field key, a
+length prefix, the four bytes of a number. Each one took a 16-byte
+header, and the empty value took one too. On the release collector:
+
+| Operation | Before | Now |
+|---|---|---|
+| `slice_Bytes` of 4 bytes | 16 bytes, 7.0 ns | no allocation, 2.5 ns |
+| `string_to_utf8_Bytes` of 3 bytes | 32 bytes, 18 ns | no allocation, 1.6 ns |
+| `concat_all_Bytes` of 1 and 2 bytes | 32 bytes, 19 ns | no allocation, 9.7 ns |
+| `get_or_Bytes` on 1 KiB | 0.50 ns | 0.55 ns |
+| `foldl_Bytes` over 1 KiB | 965 ns | 969 ns |
+
+A short String and its UTF-8 bytes are the same word, so converting
+between them costs a validity check and nothing else. C code that reads
+a Bytes takes its bytes with `bsts_bytes_view`, which handles both forms.
+For an immediate the view points into the variable that holds the word,
+so IO code that writes over several steps takes the view again at each
+step and does not keep the pointer.
+
+The rule all three layouts rest on is in `bosatsu_runtime.h` under
+"Pointers into the middle of an allocation": nothing turns the collector's
+interior-pointer mode off, storage that a slice can point into does not
+come from the collector's `ignore_off_page` allocators, and a header never
+holds the address just past a buffer's last item.
+
+`Int64` arithmetic follows the laws of `Int`. `div_Int64` is floor
+division and `a = b * div_Int64(a, b) + mod_Int64(a, b)` in wrapping
+arithmetic. Dividing by zero gives zero with a remainder of `a`, and
+`min_value_Int64` divided by -1 wraps to `min_value_Int64` with a
+remainder of zero. In C every `Int64` external but the two checked
+conversions is an inline function in the package's header, so `add_Int64`,
+`sub_Int64` and `mul_Int64` compile to one instruction and the others to
+a short sequence with no call.
 
 ### Move or retire exports
 
@@ -421,6 +578,8 @@ affects equality.
    `exposes` declarations and example imports. Run `ReservedNamesTest` and
    the four runtime suites. Test a noncommutative fold, both bounds on slices,
    empty needles, absent matches and UTF-8 reads split across scalar boundaries.
+   For each `Int64` signature test both ends of the 64-bit range as an index
+   or count.
 3. **Publish the exports.** Update the [allowlist test](../../core/.jvm/src/test/scala/dev/bosatsu/library/LibConfigJvmTest.scala)
    and configuration. At this stage List and Option are public, Nat stays
    private and only Option exports `if_Some`. Migrate workspace consumers.

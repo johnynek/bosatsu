@@ -41,6 +41,50 @@ When the choice is close, keep the shorter name for a new operation and
 the existing name for a published one. A possible future collision is
 weak evidence for a rename.
 
+## Choosing Int or Int64
+
+`Int` is exact at any size. `Int64` wraps at 64 bits. On the C backend,
+`Int64` occupies one machine word. Arithmetic and bitwise operations on
+those words require no allocation. Checked conversions can allocate a
+`Some`, conversions to `Int` can allocate a large integer, and Python
+boxes `Int64` values. Use the same rule when choosing between them.
+
+1. **Use `Int` unless the next rule applies.** Literals, patterns and
+   recursion work on `Int`. List and String lengths, counts passed to IO
+   and any number whose cost is small next to the call around it stay
+   `Int`.
+2. **Use `Int64` where callers need that guarantee.** This covers values
+   that are 64-bit words by nature, such as hashes, bit masks, float bits
+   and wire words. It also covers the flat containers `Array` and `Bytes`:
+   their indexes and lengths, and the bytes that `Bytes` reads and writes.
+3. **A loop does not change type.** Write the obvious loop over a proposed
+   signature and count the conversions in its body. There should be none.
+   A fold over `Bytes` hands each byte to the callback as `Int64`, so a
+   checksum adds with `add_Int64` and never builds an `Int`. `shift_left_Int64`
+   takes its count as `Int64` and `popcount_Int64` returns one, because both
+   sit between other `Int64` operations.
+4. **A function that crosses says so in its name.** `int64_to_Int`,
+   `int_to_Int64` and `int_List_to_Bytes` name both sides, following the
+   conversion rule above. Convert once at the edge of the loop, not inside
+   it.
+
+The compiler folds `int_low_bits_to_Int64` and `int_to_Int64` applied to
+an `Int` literal. The C backend emits the raw word for `i64(1)`. Building
+an `Option` or boxing the result can still cost an allocation.
+
+Recursion is checked on `Int`, so rule 3 does not ban `Int` from a loop. A
+loop that walks indexes recurs on an `Int` count of the steps left and
+carries its `Int64` index beside it. What the body must not do is convert
+one into the other.
+
+```bosatsu
+from Bosatsu/Bytes import Bytes, foldl_Bytes
+from Bosatsu/Num/Int64 import Int64, add_Int64, int_low_bits_to_Int64 as i64
+
+def sum_Bytes(bytes: Bytes) -> Int64:
+  foldl_Bytes(bytes, i64(0), add_Int64)
+```
+
 ## When two names meet
 
 A directory listing gives an ordinary reason to use two kinds of mapping
@@ -82,3 +126,7 @@ For a proposed rename motivated by a clash, look for callers that need
 **both names**, including callers that already use aliases. Importing both
 packages is insufficient evidence. If one caller has an unusual combination,
 put the alias there.
+
+For a signature that takes or returns a number, say which rule of
+[Choosing Int or Int64](#choosing-int-or-int64) picks its type. If it is
+`Int64`, show the loop and confirm its body converts nothing.

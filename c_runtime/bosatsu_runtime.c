@@ -16,7 +16,6 @@
 _Static_assert(sizeof(void*) == 8, "Bosatsu runtime currently requires 64-bit pointers");
 _Static_assert(sizeof(uintptr_t) == 8, "Bosatsu runtime assumes 64-bit uintptr_t");
 _Static_assert(sizeof(size_t) == 8, "Bosatsu runtime assumes 64-bit size_t");
-_Static_assert(sizeof(BSTS_String) == 24, "BSTS_String should remain 24 bytes on 64-bit platforms");
 _Static_assert(BSTS_SMALL_INT_PAYLOAD_BITS == 63, "small-int payload bits must remain 63");
 
 /*
@@ -57,15 +56,16 @@ or gced big integers
 #define TINY_STRING_LEN_SHIFT ((uintptr_t)2)
 #define TINY_STRING_LEN_MASK ((uintptr_t)0x7)
 #define TINY_STRING_MAX_LEN BSTS_TINY_STRING_MAX_LEN
-#define MEDIUM_STRING_MAX_LEN ((size_t)16)
-#define BSTS_STRING_LEN_LIMIT BSTS_STRING_INLINE16_FLAG
+// A String this short is copied where a longer one would share another
+// value's bytes (a substring, a String made from a Bytes). The copy takes one
+// cell of 32 bytes: the header, the bytes and the byte BSTS_BUFFER_BYTES
+// adds. Sharing would take a header of 16 and keep all of the other value's
+// storage alive for as long as these few bytes are in use.
+#define BSTS_STRING_COPY_MAX_LEN ((size_t)15)
+#define BSTS_STRING_LEN_LIMIT (BSTS_STRING_MAX_LEN + 1)
 
 static inline _Bool bsts_is_tiny_string(BValue value) {
   return (value & TAG_MASK) == TINY_STRING_TAG;
-}
-
-static inline const char* bsts_tiny_string_data_ptr(const BValue* value_ref) {
-  return ((const char*)(const void*)value_ref) + 1;
 }
 
 static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_name) {
@@ -279,7 +279,6 @@ _Static_assert(offsetof(Enum0, tag) == 0, "an enum's tag must be at the start of
 #include "bosatsu_generated.h"
 
 DEFINE_BSTS_OBJ(BSTS_External, void* external;);
-DEFINE_BSTS_OBJ(BSTS_Integer, size_t len; _Bool sign; uint32_t words[];);
 
 typedef struct {
     size_t len;
@@ -513,7 +512,7 @@ static BSTS_OBJ* pop(void) {
 #define BSTS_GC_MARKERS 1
 
 // A main calls this once, first.
-void bsts_gc_init(void) {
+void BSTS_GC_INIT(void) {
   // GC_set_markers_count arrived in bdwgc 8.2.0, and gc.h declares it for a
   // threaded build only. With an older collector the number stays the
   // collector's own choice.
@@ -522,10 +521,16 @@ void bsts_gc_init(void) {
   // GC_init reads it, and only then.
   GC_set_markers_count(BSTS_GC_MARKERS);
 #endif
+  // An Array or Bytes slice, and a Bytes or String that shares another
+  // value's bytes, keep only a pointer into the middle of the storage they
+  // read. This is the collector's default, set here because the runtime
+  // depends on it: see "Pointers into the middle of an allocation" in
+  // bosatsu_runtime.h.
+  GC_set_all_interior_pointers(1);
   GC_init();
 }
 
-// Generated mains call this once, straight after bsts_gc_init.
+// Generated mains call this once, straight after BSTS_GC_INIT.
 void init_statics(void) {
   Stack empty;
   empty.head = NULL;
@@ -568,37 +573,10 @@ void* get_external(BValue v) {
 
 static char bsts_empty_string_bytes[1] = {0};
 
-static inline size_t bsts_string_len_of(const BSTS_String* str) {
-  return str->len_meta & (BSTS_STRING_INLINE16_FLAG - 1);
-}
-
-static inline _Bool bsts_string_is_inline16(const BSTS_String* str) {
-  return (str->len_meta & BSTS_STRING_INLINE16_FLAG) != 0;
-}
-
-static inline void bsts_string_set_len_meta(BSTS_String* str, size_t len, _Bool is_inline16) {
-  if (len >= BSTS_STRING_LEN_LIMIT) {
-    bsts_abort_string_len_too_large(len, "bsts_string_set_len_meta");
-  }
-  str->len_meta = len | (is_inline16 ? BSTS_STRING_INLINE16_FLAG : (size_t)0);
-}
-
+// The bytes of a String behind a pointer. Never NULL, so that a caller can
+// hand them to memcpy or fwrite with a length of zero.
 static inline const char* bsts_string_data_ptr(const BSTS_String* str) {
-  size_t len = bsts_string_len_of(str);
-  if (len == 0) return bsts_empty_string_bytes;
-  if (bsts_string_is_inline16(str)) {
-    return (const char*)str->payload.inl;
-  }
-  return str->payload.ext.bytes + str->payload.ext.offset;
-}
-
-static inline char* bsts_string_mut_data_ptr(BSTS_String* str) {
-  size_t len = bsts_string_len_of(str);
-  if (len == 0) return bsts_empty_string_bytes;
-  if (bsts_string_is_inline16(str)) {
-    return (char*)str->payload.inl;
-  }
-  return (char*)(str->payload.ext.bytes + str->payload.ext.offset);
+  return (str->len == 0) ? bsts_empty_string_bytes : str->bytes;
 }
 
 BSTS_String_View bsts_string_view_ref(const BValue* value_ref) {
@@ -611,7 +589,7 @@ BSTS_String_View bsts_string_view_ref(const BValue* value_ref) {
   }
   const BSTS_String* str = BSTS_CONST_PTR(BSTS_String, value);
   BSTS_String_View view;
-  view.len = bsts_string_len_of(str);
+  view.len = str->len;
   view.bytes = bsts_string_data_ptr(str);
   return view;
 }
@@ -624,75 +602,25 @@ const char* bsts_string_utf8_bytes_ref(const BValue* str) {
   return bsts_string_view_ref(str).bytes;
 }
 
-char* bsts_string_utf8_bytes_mut(BValue value) {
-  if (bsts_is_tiny_string(value)) {
-    fprintf(stderr, "attempted mutable access to tiny inline string\n");
-    abort();
-  }
-  BSTS_String* str = BSTS_PTR(BSTS_String, value);
-  if (bsts_string_is_inline16(str)) {
-    return (char*)str->payload.inl;
-  }
-  if (bsts_string_len_of(str) == 0) return bsts_empty_string_bytes;
-  if (str->payload.ext.offset != 0) {
-    fprintf(stderr, "attempted mutable access to sliced string bytes\n");
-    abort();
-  }
-  if (GC_base((void*)str->payload.ext.bytes) == NULL) {
-    fprintf(stderr, "attempted mutable access to non-owned string bytes\n");
-    abort();
-  }
-  return (char*)str->payload.ext.bytes;
-}
-
-static inline BValue bsts_string_inline16_from_bytes_copy(size_t len, const char* bytes) {
-  if (len > 0 && bytes == NULL) {
-    fprintf(stderr, "bsts_string_inline16_from_bytes_copy: non-zero length with NULL bytes\n");
-    abort();
-  }
-  BSTS_String* str = GC_malloc(sizeof(BSTS_String));
+// The header and the bytes are one allocation, with the bytes straight
+// after the header. It is atomic: the only pointer in it is `bytes`, which
+// points into the allocation itself, and whatever holds the String keeps
+// that alive. A String or Bytes that shares these bytes has a header of its
+// own, which the collector does scan.
+BValue bsts_string_alloc(size_t len, char** out) {
+  bsts_abort_string_len_too_large(len, "bsts_string_alloc");
+  BSTS_String* str = GC_malloc_atomic(sizeof(BSTS_String) + BSTS_BUFFER_BYTES(len));
   if (str == NULL) {
-    perror("failed to GC_malloc in bsts_string_inline16_from_bytes_copy");
+    perror("failed to GC_malloc in bsts_string_alloc");
     abort();
   }
-  bsts_string_set_len_meta(str, len, 1);
-  if (len > 0) {
-    memcpy(str->payload.inl, bytes, len);
-  }
-  if (len < MEDIUM_STRING_MAX_LEN) {
-    str->payload.inl[len] = 0;
-  }
-  return BSTS_VALUE_FROM_PTR(str);
-}
-
-BValue bsts_string_mut(size_t len) {
-  bsts_abort_string_len_too_large(len, "bsts_string_mut");
-  if (len <= MEDIUM_STRING_MAX_LEN) {
-    BSTS_String* str = GC_malloc(sizeof(BSTS_String));
-    if (str == NULL) {
-      perror("failed to GC_malloc in bsts_string_mut");
-      abort();
-    }
-    bsts_string_set_len_meta(str, len, 1);
-    if (len < MEDIUM_STRING_MAX_LEN) {
-      str->payload.inl[len] = 0;
-    }
-    return BSTS_VALUE_FROM_PTR(str);
-  }
-
-  BSTS_String* str = GC_malloc(sizeof(BSTS_String));
-  if (str == NULL) {
-      perror("failed to GC_malloc in bsts_string_mut");
-      abort();
-  }
-  bsts_string_set_len_meta(str, len, 0);
-  str->payload.ext.offset = 0;
-  char* bytes = GC_malloc_atomic(BSTS_BUFFER_BYTES(sizeof(char) * len));
-  if (bytes == NULL) {
-      perror("failed to GC_malloc in bsts_string_mut");
-      abort();
-  }
-  str->payload.ext.bytes = bytes;
+  char* bytes = (char*)(str + 1);
+  // BSTS_BUFFER_BYTES asked for this byte. A NUL in it costs nothing and
+  // makes a String readable in a debugger, though nothing relies on it.
+  bytes[len] = 0;
+  *out = bytes;
+  str->bytes = bytes;
+  str->len = len;
   return BSTS_VALUE_FROM_PTR(str);
 }
 
@@ -707,29 +635,24 @@ BValue bsts_string_from_utf8_bytes_copy(size_t len, const char* bytes) {
     if (len == 0) return bsts_tiny_string_from_bytes(0, "");
     return bsts_tiny_string_from_bytes(len, bytes);
   }
-  if (len <= MEDIUM_STRING_MAX_LEN) {
-    return bsts_string_inline16_from_bytes_copy(len, bytes);
-  }
-  BValue result = bsts_string_mut(len);
-  if (len > 0) {
-    memcpy(bsts_string_utf8_bytes_mut(result), bytes, len);
-  }
+  char* out;
+  BValue result = bsts_string_alloc(len, &out);
+  memcpy(out, bytes, len);
   return result;
 }
 
-
+// A String of bytes that stay valid and unchanged for as long as it is in
+// use: static data, or storage the collector owns, such as the bytes of a
+// Bytes. A long String shares them. A short one is copied, as
+// BSTS_STRING_COPY_MAX_LEN explains.
 BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   bsts_abort_string_len_too_large(len, "bsts_string_from_utf8_bytes_static");
   if (len > 0 && bytes == NULL) {
     fprintf(stderr, "bsts_string_from_utf8_bytes_static: non-zero length with NULL bytes\n");
     abort();
   }
-  if (len <= TINY_STRING_MAX_LEN) {
-    if (len == 0) return bsts_tiny_string_from_bytes(0, "");
-    return bsts_tiny_string_from_bytes(len, bytes);
-  }
-  if (len <= MEDIUM_STRING_MAX_LEN) {
-    return bsts_string_inline16_from_bytes_copy(len, bytes);
+  if (len <= BSTS_STRING_COPY_MAX_LEN) {
+    return bsts_string_from_utf8_bytes_copy(len, bytes);
   }
   // Not GC_malloc_atomic: the collector has to see the pointer to bytes,
   // which may be memory it owns (utf8_Bytes_to_String shares the buffer of
@@ -740,14 +663,8 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
     perror("failed to GC_malloc in bsts_string_from_utf8_bytes_static");
     abort();
   }
-  bsts_string_set_len_meta(str, len, 0);
-  str->payload.ext.offset = 0;
-  if (len == 0 && bytes == NULL) {
-    str->payload.ext.bytes = bsts_empty_string_bytes;
-  }
-  else {
-    str->payload.ext.bytes = bytes;
-  }
+  str->bytes = bytes;
+  str->len = len;
   return BSTS_VALUE_FROM_PTR(str);
 }
 
@@ -804,15 +721,16 @@ BValue bsts_string_from_utf8_lossy(size_t len, const char* bytes) {
   // at most three, so out_len <= 3 * len, far from overflowing a 64-bit size_t.
   const unsigned char* p = (const unsigned char*)bytes;
   size_t out_len = bsts_utf8_lossy_decode(p, len, NULL);
-  if (out_len <= MEDIUM_STRING_MAX_LEN) {
-    // bsts_string_from_utf8_bytes_copy picks the tiny or inline form a string
-    // this short must have, which bsts_string_mut does not.
-    char small[MEDIUM_STRING_MAX_LEN];
+  if (out_len <= TINY_STRING_MAX_LEN) {
+    // bsts_string_from_utf8_bytes_copy makes the immediate a string this
+    // short should be, which bsts_string_alloc does not.
+    char small[TINY_STRING_MAX_LEN];
     bsts_utf8_lossy_decode(p, len, small);
     return bsts_string_from_utf8_bytes_copy(out_len, small);
   }
-  BValue result = bsts_string_mut(out_len);
-  bsts_utf8_lossy_decode(p, len, bsts_string_utf8_bytes_mut(result));
+  char* out;
+  BValue result = bsts_string_alloc(out_len, &out);
+  bsts_utf8_lossy_decode(p, len, out);
   return result;
 }
 
@@ -1068,8 +986,11 @@ BValue bsts_string_char_at(BValue value, size_t offset) {
 BValue bsts_string_substring(BValue value, size_t start, size_t end) {
   BSTS_String_View view = bsts_string_view_ref(&value);
   size_t len = view.len;
-  if (end < start || end > len) {
-    // this is invalid
+  // A valid UTF-8 string has a boundary at every non-continuation
+  // byte and at its end. Check bounds before inspecting either byte.
+  if (end < start || end > len ||
+      (start < len && (view.bytes[start] & 0xc0) == 0x80) ||
+      (end < len && (view.bytes[end] & 0xc0) == 0x80)) {
     return 0;
   }
   size_t new_len = end - start;
@@ -1077,28 +998,11 @@ BValue bsts_string_substring(BValue value, size_t start, size_t end) {
     // empty string, should probably be a constant
     return bsts_string_from_utf8_bytes_static(0, NULL);
   }
-  else if (new_len <= MEDIUM_STRING_MAX_LEN) {
-    return bsts_string_from_utf8_bytes_copy(new_len, view.bytes + start);
-  }
-  else {
-    if (bsts_is_tiny_string(value)) {
-      return bsts_string_from_utf8_bytes_copy(new_len, view.bytes + start);
-    }
-    const BSTS_String* str = BSTS_CONST_PTR(BSTS_String, value);
-    if (bsts_string_is_inline16(str)) {
-      return bsts_string_from_utf8_bytes_copy(new_len, view.bytes + start);
-    }
-    // Keep the base pointer and track the offset to avoid copying.
-    BSTS_String* res = GC_malloc(sizeof(BSTS_String));
-    if (res == NULL) {
-      perror("failed to GC_malloc in bsts_string_substring");
-      abort();
-    }
-    bsts_string_set_len_meta(res, new_len, 0);
-    res->payload.ext.offset = str->payload.ext.offset + start;
-    res->payload.ext.bytes = str->payload.ext.bytes;
-    return BSTS_VALUE_FROM_PTR(res);
-  }
+  // A short substring is copied, and a long one shares the bytes: its
+  // header points at its first byte, inside the storage of `value`. That
+  // storage is never the word of an immediate, which is too short to have a
+  // long substring.
+  return bsts_string_from_utf8_bytes_static(new_len, view.bytes + start);
 }
 
 // (String, size_t) -> String
@@ -1997,8 +1901,8 @@ BValue bsts_integer_to_string(BValue v) {
 
         size_t digit_count =
             (size_t)first_chunk_len + (chunk_count - 1U) * 9U + (sign ? 1U : 0U);
-        BSTS_String* res = BSTS_PTR(BSTS_String, bsts_string_mut(digit_count));
-        char* out = bsts_string_mut_data_ptr(res);
+        char* out;
+        BValue res = bsts_string_alloc(digit_count, &out);
         size_t out_pos = 0;
         if (sign) {
             out[out_pos++] = '-';
@@ -2019,7 +1923,7 @@ BValue bsts_integer_to_string(BValue v) {
         free(chunks);
         free(words_copy);
 
-        return BSTS_VALUE_FROM_PTR(res);
+        return res;
     }
 }
 

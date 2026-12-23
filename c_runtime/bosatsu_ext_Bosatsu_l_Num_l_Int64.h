@@ -31,6 +31,16 @@ static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int64__to__Float64(BValue
 
 BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_float64__to__Int64(BValue a);
 
+// An Int64 and a Float64 are both the raw 64 bits of a BValue, so these
+// two only change how the word is read.
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int64__bits__to__Float64(BValue a) {
+  return bsts_float64_from_bits(bsts_int64_to_bits(a));
+}
+
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_float64__bits__to__Int64(BValue a) {
+  return bsts_int64_from_bits(bsts_float64_to_bits(a));
+}
+
 static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_add__Int64(BValue a, BValue b) {
   return bsts_int64_from_bits(bsts_int64_to_bits(a) + bsts_int64_to_bits(b));
 }
@@ -90,13 +100,73 @@ static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_not__Int64(BValue a) {
   return bsts_int64_from_bits(~bsts_int64_to_bits(a));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(BValue a, BValue b);
+// All ones for a negative value and zero otherwise.
+static inline uint64_t bsts_int64_sign_fill_bits(uint64_t bits) {
+  return UINT64_C(0) - (bits >> 63);
+}
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(BValue a, BValue b);
+// Arithmetic right shift for 0 <= shift <= 63. Shifting a negative signed
+// value right is implementation-defined in C, so fill the sign bits by hand.
+// The fill is shifted in two steps because a shift by 64 is undefined.
+static inline uint64_t bsts_int64_arithmetic_shift_right_bits(uint64_t bits, unsigned shift) {
+  return (bits >> shift) | ((bsts_int64_sign_fill_bits(bits) << (63U - shift)) << 1);
+}
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(BValue a, BValue b);
+// The three shifts share one contract. The count is an Int64. A count of 64
+// or more shifts out every bit, and a negative count shifts the other way.
+// Each compares with -64 before negating, so INT64_MIN needs no special
+// case, and narrows the count only once it is known to be below 64.
+static inline uint64_t bsts_int64_shift_left_bits(uint64_t bits, int64_t count) {
+  if (count >= 0) return (count >= 64) ? UINT64_C(0) : (bits << (unsigned)count);
+  if (count <= -64) return bsts_int64_sign_fill_bits(bits);
+  return bsts_int64_arithmetic_shift_right_bits(bits, (unsigned)(-count));
+}
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_popcount__Int64(BValue a);
+static inline uint64_t bsts_int64_shift_right_bits(uint64_t bits, int64_t count) {
+  if (count >= 0) {
+    return (count >= 64)
+        ? bsts_int64_sign_fill_bits(bits)
+        : bsts_int64_arithmetic_shift_right_bits(bits, (unsigned)count);
+  }
+  return (count <= -64) ? UINT64_C(0) : (bits << (unsigned)(-count));
+}
+
+static inline uint64_t bsts_int64_shift_right_unsigned_bits(uint64_t bits, int64_t count) {
+  if (count >= 0) return (count >= 64) ? UINT64_C(0) : (bits >> (unsigned)count);
+  return (count <= -64) ? UINT64_C(0) : (bits << (unsigned)(-count));
+}
+
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(BValue a, BValue b) {
+  return bsts_int64_from_bits(
+      bsts_int64_shift_left_bits(bsts_int64_to_bits(a), bsts_int64_to_int64(b)));
+}
+
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__Int64(BValue a, BValue b) {
+  return bsts_int64_from_bits(
+      bsts_int64_shift_right_bits(bsts_int64_to_bits(a), bsts_int64_to_int64(b)));
+}
+
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_shift__right__unsigned__Int64(BValue a, BValue b) {
+  return bsts_int64_from_bits(
+      bsts_int64_shift_right_unsigned_bits(bsts_int64_to_bits(a), bsts_int64_to_int64(b)));
+}
+
+static inline uint32_t bsts_int64_popcount_bits(uint64_t bits) {
+#if defined(__clang__) || defined(__GNUC__)
+  return (uint32_t)__builtin_popcountll(bits);
+#else
+  uint32_t total = 0U;
+  while (bits != 0U) {
+    bits &= (bits - UINT64_C(1));
+    total += 1U;
+  }
+  return total;
+#endif
+}
+
+static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_popcount__Int64(BValue a) {
+  return bsts_int64_from_int64((int64_t)bsts_int64_popcount_bits(bsts_int64_to_bits(a)));
+}
 
 static inline BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_eq__Int64(BValue a, BValue b) {
   return bsts_bool(bsts_int64_to_bits(a) == bsts_int64_to_bits(b));

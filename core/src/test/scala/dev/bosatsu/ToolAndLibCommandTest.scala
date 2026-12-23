@@ -3826,11 +3826,11 @@ class ToolAndLibCommandTest extends FunSuite {
     val bytesSrc =
       """package Bosatsu/Bytes
 |
-|export Bytes, string_to_utf8_Bytes, length_Bytes
+|export Bytes, string_to_utf8_Bytes, bytes_to_Int_List
 |
 |external type Bytes
 |external def string_to_utf8_Bytes(s: String) -> Bytes
-|external def length_Bytes(bytes: Bytes) -> Int
+|external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
 |""".stripMargin
     val ioCoreSrc =
       """package Bosatsu/IO/File
@@ -3857,13 +3857,13 @@ class ToolAndLibCommandTest extends FunSuite {
       """package MyLib/ListDirPathRepr
 |
 |from Bosatsu/Prog import Main, await, pure, recover
-|from Bosatsu/Bytes import length_Bytes
+|from Bosatsu/Bytes import bytes_to_Int_List
 |from Bosatsu/IO/File import current_dir, path_to_Bytes, list_dir
 |
 |main = Main(_ -> (
 |  paths <- list_dir(current_dir).await()
 |  match paths:
-|    case [h, *_] if cmp_Int(length_Bytes(path_to_Bytes(h)), 0) matches GT: pure(0)
+|    case [h, *_] if bytes_to_Int_List(path_to_Bytes(h)) matches [_, *_]: pure(0)
 |    case _: pure(1)
 |).recover(_ -> pure(1)))
 |""".stripMargin
@@ -7910,11 +7910,10 @@ external def int64_to_Int(i: Int64) -> Int
     val bytesPkgSrc =
       """package Bosatsu/Bytes
 |
-|export Bytes, int_List_to_Bytes, length_Bytes
+|export Bytes, int_List_to_Bytes
 |
 |external type Bytes
 |external def int_List_to_Bytes(ints: List[Int]) -> Bytes
-|external def length_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val bytesFiles = coreLibFiles(bytesSrc) :+ (
       Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesPkgSrc
@@ -8346,12 +8345,11 @@ external def int64_to_Int(i: Int64) -> Int
     val bytesPkgSrc =
       """package Bosatsu/Bytes
 |
-|export Bytes, int_List_to_Bytes, bytes_to_Int_List, length_Bytes
+|export Bytes, int_List_to_Bytes, bytes_to_Int_List
 |
 |external type Bytes
 |external def int_List_to_Bytes(ints: List[Int]) -> Bytes
 |external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
-|external def length_Bytes(bytes: Bytes) -> Int
 |""".stripMargin
     val bytesFnFiles = coreLibFiles(bytesFnSrc) :+ (
       Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesPkgSrc

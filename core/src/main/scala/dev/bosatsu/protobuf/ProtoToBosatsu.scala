@@ -1133,7 +1133,7 @@ object ProtoToBosatsu {
           case WireKind.LengthDelimited =>
             val isEmpty = fieldType match {
               case FieldType.Scalar(ScalarType.BytesType) =>
-                call("eq_Int", call("length_Bytes", value), intLit(0))
+                call("eq_Int64", call("length_Bytes", value), int64Lit(0))
               case _ =>
                 Declaration.Matches(
                   value,

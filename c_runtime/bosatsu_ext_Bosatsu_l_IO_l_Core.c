@@ -1089,13 +1089,13 @@ static int bsts_core_decode_stdio_config(
 // paths too, and use only the bytes inside the slice.
 static char *bsts_path_to_cstr(BValue path)
 {
-  BSTS_Bytes *bytes = bsts_bytes_unbox(path);
-  if (bytes->len <= 0)
+  BSTS_Bytes bytes = bsts_bytes_view(&path);
+  if (bytes.len == 0)
   {
     errno = EINVAL;
     return NULL;
   }
-  return bsts_copy_os_arg(bytes->data + bytes->offset, (size_t)bytes->len);
+  return bsts_copy_os_arg(bytes.data, bytes.len);
 }
 
 static BValue bsts_path_from_cstr(const char *path)
@@ -1108,7 +1108,7 @@ static BValue bsts_path_from_cstr(const char *path)
     abort();
   }
   memcpy(data, path, len);
-  return bsts_bytes_wrap(data, 0, (int)len);
+  return bsts_bytes_wrap(data, len);
 }
 
 static int bsts_read_chunk_size(BValue value, int *out)
@@ -1496,14 +1496,15 @@ static BValue bsts_core_transfer_bytes(uint8_t *data, size_t size, size_t capaci
 {
   if (size == 0)
     return bsts_bytes_empty();
-  // A small short read should not keep its entire request buffer alive.
-  if (size < capacity / 2)
+  // A small short read should not keep its entire request buffer alive. One
+  // that fits an immediate is copied out of the buffer by bsts_bytes_wrap.
+  if (size > BSTS_TINY_BYTES_MAX_LEN && size < capacity / 2)
   {
     data = GC_realloc(data, BSTS_BUFFER_BYTES(size));
     if (data == NULL)
       abort();
   }
-  return bsts_bytes_wrap(data, 0, (int)size);
+  return bsts_bytes_wrap(data, size);
 }
 
 static void bsts_core_transfer_result(BSTS_Core_Transfer *t, ssize_t count)
@@ -1620,8 +1621,19 @@ static ssize_t bsts_core_transfer_syscall(BSTS_Core_Transfer *t, int fd, size_t 
       result = write(fd, view.bytes + t->cursor, amount);
       GC_reachable_here(value);
     }
+    else if (t->kind == BSTS_WRITE_BYTES)
+    {
+      // Like the String above, a short Bytes is an immediate whose bytes
+      // are in the word itself, so the view is taken from a copy of the
+      // word each time and not kept in the transfer.
+      BValue value = get_struct_index(t->args, 1);
+      BSTS_Bytes bytes = bsts_bytes_view(&value);
+      result = write(fd, bytes.data + t->cursor, amount);
+      GC_reachable_here(value);
+    }
     else
     {
+      // A copy writes what it just read into its own buffer.
       result = write(fd, t->buffer + t->cursor, amount);
     }
   }
@@ -1973,9 +1985,7 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
     }
     else
     {
-      BSTS_Bytes *bytes = bsts_bytes_unbox(value);
-      t->length = (size_t)bytes->len;
-      t->buffer = bytes->data + bytes->offset;
+      t->length = bsts_bytes_view(&value).len;
     }
     if (t->length == 0)
     {
@@ -2229,12 +2239,12 @@ static BValue bsts_core_random_bytes_work(BValue count)
   if (len == 0) return file_ok(bsts_bytes_empty());
 
   // Run synchronously on our IO worker, never on libuv's thread pool.
-  uint8_t *data = bsts_bytes_alloc_data(len);
+  uint8_t *data = bsts_bytes_alloc_data((size_t)len);
   if (bsts_core_test_random_started != NULL)
     bsts_core_test_random_started();
   int rc = uv_random(NULL, NULL, data, (size_t)len, 0, NULL);
   if (rc < 0) return file_error(-rc, "random_bytes");
-  return file_ok(bsts_bytes_wrap(data, 0, len));
+  return file_ok(bsts_bytes_wrap(data, (size_t)len));
 }
 
 static BValue bsts_core_random_bytes_effect(BValue count)
@@ -4328,7 +4338,9 @@ typedef struct
   uv_file output_fds[2];
   uv_poll_t writer;
   int input_fd;
-  int sent;
+  // How much of the input has been sent. It counts up to the length of a
+  // Bytes value, which can pass INT_MAX.
+  size_t sent;
   int handles;
   int started;
   int exited;
@@ -4347,7 +4359,7 @@ typedef struct
 
 static BValue bsts_capture_bytes(BSTS_Capture_Buffer *buf)
 {
-  return buf->size ? bsts_bytes_wrap(buf->data, 0, buf->size) : bsts_bytes_empty();
+  return buf->size ? bsts_bytes_wrap(buf->data, (size_t)buf->size) : bsts_bytes_empty();
 }
 
 static void bsts_capture_closed(uv_handle_t *handle);
@@ -4516,6 +4528,11 @@ static void bsts_capture_read(uv_stream_t *stream, ssize_t count, const uv_buf_t
   }
 }
 
+static size_t bsts_capture_input_len(BValue bytes)
+{
+  return bsts_bytes_view(&bytes).len;
+}
+
 // A nonblocking socketpair lets us suppress SIGPIPE per write. This
 // also avoids invoking an embedding application's custom signal handler.
 static void bsts_capture_write(uv_poll_t *poll, int status, int events)
@@ -4527,18 +4544,20 @@ static void bsts_capture_write(uv_poll_t *poll, int status, int events)
     bsts_capture_io_error(c, status);
     return;
   }
-  BValue input = get_struct_index(c->args, 1);
-  BSTS_Bytes *bytes = bsts_bytes_unbox(bsts_option_get(input));
-  ssize_t sent = send(c->input_fd, bytes->data + bytes->offset + c->sent,
-                      (size_t)(bytes->len - c->sent), MSG_NOSIGNAL);
+  // The view is taken from this copy of the word on every call: a short
+  // Bytes is an immediate whose bytes are in the word itself.
+  BValue input = bsts_option_get(get_struct_index(c->args, 1));
+  BSTS_Bytes bytes = bsts_bytes_view(&input);
+  ssize_t sent = send(c->input_fd, bytes.data + c->sent,
+                      bytes.len - c->sent, MSG_NOSIGNAL);
   if (sent < 0)
   {
     if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
       bsts_capture_io_error(c, uv_translate_sys_error(errno));
     return;
   }
-  c->sent += (int)sent;
-  if (c->sent == bytes->len)
+  c->sent += (size_t)sent;
+  if (c->sent == bytes.len)
     uv_close((uv_handle_t *)poll, bsts_capture_closed);
 }
 
@@ -4566,7 +4585,7 @@ static BValue bsts_capture_launch(BValue arg)
   }
 
   BValue input = get_struct_index(c->args, 1);
-  if (rc == 0 && get_variant_tagless(input, 1) && bsts_bytes_unbox(bsts_option_get(input))->len)
+  if (rc == 0 && get_variant_tagless(input, 1) && bsts_capture_input_len(bsts_option_get(input)))
   {
     uv_os_sock_t fds[2];
     rc = uv_socketpair(SOCK_STREAM, 0, fds, UV_NONBLOCK_PIPE, 0);

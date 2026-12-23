@@ -2,6 +2,7 @@ package Bosatsu/IO/Random
 
 from Bosatsu/Bytes import Bytes, cmp_Bytes, foldl_Bytes, int_List_to_Bytes, bytes_to_hex_String, length_Bytes
 from Bosatsu/IO/Error import IOError, InvalidArgument, error_to_String
+from Bosatsu/Num/Int64 import int64_to_Int
 from Bosatsu/Prog import Prog, ProgTest, await, map, new_var, pure, raise_error, recover, recursive, get_and_update
 from Bosatsu/Prog/Concurrent import both
 
@@ -36,7 +37,8 @@ def sample_below(bound: Int, draw: Int -> Prog[IOError, Bytes]) -> Prog[IOError,
   sample = draw(bits.add(7).div(8))
   recursive(retry -> _ -> (
     bytes <- sample.await()
-    value = foldl_Bytes(bytes, 0, (acc, byte) -> acc.shift_left_Int(8).or_Int(byte)).and_Int(mask)
+    # The result has no fixed width, so each byte crosses to Int here.
+    value = foldl_Bytes(bytes, 0, (acc, byte) -> acc.shift_left_Int(8).or_Int(int64_to_Int(byte))).and_Int(mask)
     if cmp_Int(value, bound) matches LT: pure(value)
     else: retry(())
   ))(())
@@ -98,9 +100,9 @@ tests = ProgTest(_ -> recover((
     check_bound(n).map(test -> [test, *rest])
   )).await()
   pure(TestSuite("Random", [
-    Assertion(length_Bytes(empty) matches 0, "empty"),
-    Assertion(length_Bytes(one) matches 1, "one byte"),
-    Assertion(length_Bytes(large) matches 1048576, "large draw"),
+    Assertion(int64_to_Int(length_Bytes(empty)) matches 0, "empty"),
+    Assertion(int64_to_Int(length_Bytes(one)) matches 1, "one byte"),
+    Assertion(int64_to_Int(length_Bytes(large)) matches 1048576, "large draw"),
     Assertion(cmp_Bytes(left, right) matches LT | GT, "fresh bytes on each execution"),
     Assertion(length_String(token) matches 32, "hex length"),
     Assertion(negative, "negative count"),

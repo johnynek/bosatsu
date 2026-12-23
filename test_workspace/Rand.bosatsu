@@ -8,6 +8,8 @@ from Bosatsu/Num/BinNat import (BinNat, Zero as BZero, Odd, Even,
 
 from Bosatsu/Num/Int64 import (
   Int64,
+  and_Int64,
+  eq_Int64,
   int64_to_Int,
   int_low_bits_to_Int64,
   mul_Int64,
@@ -15,6 +17,7 @@ from Bosatsu/Num/Int64 import (
   popcount_Int64,
   shift_left_Int64,
   shift_right_unsigned_Int64,
+  sub_Int64,
   xor_Int64,
 )
 
@@ -34,29 +37,35 @@ def operator |(a, b): a.or_Int(b)
 def operator ^(a, b): a.xor_Int(b)
 
 bitmask_64 = (1 << 64) - 1
+i64_1 = int_low_bits_to_Int64(1)
 i64_5 = int_low_bits_to_Int64(5)
+i64_7 = int_low_bits_to_Int64(7)
 i64_9 = int_low_bits_to_Int64(9)
+i64_17 = int_low_bits_to_Int64(17)
+i64_45 = int_low_bits_to_Int64(45)
+i64_64 = int_low_bits_to_Int64(64)
 
 def int64_to_unsigned_Int(i: Int64) -> Int:
   int64_to_Int(i) & bitmask_64
 
-def rotl(x: Int64, k: Int) -> Int64:
+# Rotate left by k bits, for k from 0 through 64.
+def rotl(x: Int64, k: Int64) -> Int64:
   lx = shift_left_Int64(x, k)
-  rx = shift_right_unsigned_Int64(x, 64 - k)
+  rx = shift_right_unsigned_Int64(x, sub_Int64(i64_64, k))
   or_Int64(lx, rx)
 
 # this is the Xoshiro256** algorithm
 def next(state: State) -> (State, Int64):
   State { s0, s1, s2, s3} = state
-  result = mul_Int64(rotl(mul_Int64(s1, i64_5), 7), i64_9)
-  t = shift_left_Int64(s1, 17)
+  result = mul_Int64(rotl(mul_Int64(s1, i64_5), i64_7), i64_9)
+  t = shift_left_Int64(s1, i64_17)
   s2 = xor_Int64(s2, s0)
   s3 = xor_Int64(s3, s1)
   s1 = xor_Int64(s1, s2)
   s0 = xor_Int64(s0, s3)
 
   s2 = xor_Int64(s2, t)
-  s3 = rotl(s3, 45)
+  s3 = rotl(s3, i64_45)
 
   (State { s0, s1, s2, s3}, result)
 
@@ -104,7 +113,7 @@ def const_Rand[a](a: a) -> Rand[a]: Rand(s -> (s, a))
 
 bool_Rand: Rand[Bool] = Rand(s -> (
   (s, i) = next(s)
-  (s, (popcount_Int64(i) & 1) matches 1)
+  (s, eq_Int64(and_Int64(popcount_Int64(i), i64_1), i64_1))
 ))
 
 def run_Rand[a](rand: Rand[a], seed: Int) -> a:

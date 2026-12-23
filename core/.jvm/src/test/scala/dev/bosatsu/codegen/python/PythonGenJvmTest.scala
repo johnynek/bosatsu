@@ -266,13 +266,14 @@ class PythonGenJvmTest extends munit.FunSuite {
   }
 
   // Float64 math at its poles and overflows, negative shift counts, Ints
-  // past Python 3.11's 4300-digit str limit, and top-level names that
-  // match Python builtins.
+  // past Python 3.11's 4300-digit str limit, top-level names that match
+  // Python builtins, and variants whose one field is any value at all.
   test("backend edge cases run in python") {
     runPythonTests(
       List(
         "test_workspace/BackendEdgeCases.bosatsu",
-        "test_workspace/Float64.bosatsu"
+        "test_workspace/Float64.bosatsu",
+        "test_workspace/Int64.bosatsu"
       ),
       PackageName.parts("BackendEdgeCases"),
       "tests"

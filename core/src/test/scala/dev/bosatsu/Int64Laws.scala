@@ -43,14 +43,24 @@ class Int64Laws extends munit.ScalaCheckSuite {
       1 -> genWideBigInt
     )
 
-  private val genShiftCount: Gen[BigInteger] =
+  // Counts near the width, both ends of the range, and counts that are
+  // ordinary in-range shifts once wrongly narrowed to 32 bits.
+  private val genShiftCount: Gen[Long] =
     Gen.frequency(
-      8 -> Gen.choose(-200L, 200L).map(BigInteger.valueOf(_)),
-      1 -> Gen.const(BigInteger.valueOf(64L)),
-      1 -> Gen.const(BigInteger.valueOf(-64L)),
-      1 -> Gen.const(BigInteger.valueOf(1000L)),
-      1 -> Gen.const(BigInteger.valueOf(-1000L))
+      8 -> Gen.choose(-200L, 200L),
+      1 -> Gen.oneOf(64L, -64L, Long.MaxValue, Long.MinValue),
+      2 -> (for {
+        high <- Gen.choose(1L, Int.MaxValue.toLong)
+        low <- Gen.choose(0L, 63L)
+        sign <- Gen.oneOf(1L, -1L)
+      } yield sign * ((high << 32) + low))
     )
+
+  // A value below 2^64 in magnitude shifted 64 or more places has the same
+  // low 64 bits as when it is shifted exactly 64, so the Int model only ever
+  // shifts by at most 64.
+  private def clampedShift(shift: Long): BigInteger =
+    BigInteger.valueOf(math.max(-64L, math.min(64L, shift)))
 
   private def int64Value(value: Value): Long =
     value match {
@@ -154,6 +164,39 @@ class Int64Laws extends munit.ScalaCheckSuite {
     }
   }
 
+  test("div_Int64 and mod_Int64 follow the Int laws on every pair of edge values") {
+    // Random values almost never pair the lowest value with -1, the one
+    // quotient that does not fit, or divide by zero.
+    val edges = List(
+      Long.MinValue, Long.MinValue + 1L, -1000000007L, -3L, -2L, -1L, 0L, 1L,
+      2L, 3L, 1000000007L, Long.MaxValue - 1L, Long.MaxValue
+    )
+    for {
+      left <- edges
+      right <- edges
+    } {
+      val quot = int64Value(PredefImpl.div_Int64(valueInt64(left), valueInt64(right)))
+      val rem = int64Value(PredefImpl.mod_Int64(valueInt64(left), valueInt64(right)))
+      val clue = s"left = $left, right = $right"
+      // x = d * (x / d) + (x mod d) in wrapping arithmetic.
+      assertEquals(right * quot + rem, left, clue)
+      assertBinaryLaw(left, right, PredefImpl.div_Int64, PredefImpl.divBigInteger)
+      assertBinaryLaw(left, right, PredefImpl.mod_Int64, PredefImpl.modBigInteger)
+      if (right == 0L) {
+        // Division by zero is zero and the remainder is the left value.
+        assertEquals(quot, 0L, clue)
+        assertEquals(rem, left, clue)
+      } else if (right > 0L) assert((0L <= rem) && (rem < right), clue)
+      else assert((right < rem) && (rem <= 0L), clue)
+    }
+  }
+
+  test("mod_Int64 matches Int mod followed by truncation") {
+    forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
+      assertBinaryLaw(left, right, PredefImpl.mod_Int64, PredefImpl.modBigInteger)
+    }
+  }
+
   test("bitwise Int64 functions match Int bitwise operations followed by truncation") {
     forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
       assertEquals(
@@ -181,13 +224,14 @@ class Int64Laws extends munit.ScalaCheckSuite {
 
   test("Int64 shifts match the Int shift model followed by truncation") {
     forAll(Arbitrary.arbitrary[Long], genShiftCount) { (value, shift) =>
-      val leftExpected = PredefImpl.shiftLeft(BigInteger.valueOf(value), shift).longValue()
-      val rightExpected = PredefImpl.shiftRight(BigInteger.valueOf(value), shift).longValue()
+      val count = clampedShift(shift)
+      val leftExpected = PredefImpl.shiftLeft(BigInteger.valueOf(value), count).longValue()
+      val rightExpected = PredefImpl.shiftRight(BigInteger.valueOf(value), count).longValue()
 
       val leftActual =
-        int64Value(PredefImpl.shift_left_Int64(valueInt64(value), valueInt(shift)))
+        int64Value(PredefImpl.shift_left_Int64(valueInt64(value), valueInt64(shift)))
       val rightActual =
-        int64Value(PredefImpl.shift_right_Int64(valueInt64(value), valueInt(shift)))
+        int64Value(PredefImpl.shift_right_Int64(valueInt64(value), valueInt64(shift)))
 
       assertEquals(leftActual, leftExpected)
       assertEquals(rightActual, rightExpected)
@@ -197,18 +241,12 @@ class Int64Laws extends munit.ScalaCheckSuite {
   test("Int64 unsigned right shifts match the raw-bit logical shift model") {
     forAll(Arbitrary.arbitrary[Long], genShiftCount) { (value, shift) =>
       val expected =
-        if (shift.signum == 0) value
-        else if (shift.signum > 0) {
-          if (shift.compareTo(BigInteger.valueOf(64L)) >= 0) 0L
-          else value >>> shift.intValue()
-        } else {
-          val absShift = shift.negate()
-          if (absShift.compareTo(BigInteger.valueOf(64L)) >= 0) 0L
-          else value << absShift.intValue()
-        }
+        if (shift >= 64L || shift <= -64L) 0L
+        else if (shift >= 0L) value >>> shift.toInt
+        else value << (-shift).toInt
 
       val actual =
-        int64Value(PredefImpl.shift_right_unsigned_Int64(valueInt64(value), valueInt(shift)))
+        int64Value(PredefImpl.shift_right_unsigned_Int64(valueInt64(value), valueInt64(shift)))
 
       assertEquals(actual, expected)
     }
@@ -217,9 +255,25 @@ class Int64Laws extends munit.ScalaCheckSuite {
   test("popcount_Int64 counts set bits in the raw 64-bit payload") {
     forAll(Arbitrary.arbitrary[Long]) { value =>
       assertEquals(
-        PredefImpl.popcount_Int64(valueInt64(value)),
-        Value.VInt(BigInteger.valueOf(java.lang.Long.bitCount(value).toLong))
+        int64Value(PredefImpl.popcount_Int64(valueInt64(value))),
+        java.lang.Long.bitCount(value).toLong
       )
+    }
+  }
+
+  test("Float64 bit conversions round trip and agree with the Int conversions") {
+    val unsignedMask = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)
+    forAll(Arbitrary.arbitrary[Long]) { bits =>
+      val float = PredefImpl.int64_bits_to_Float64(valueInt64(bits))
+      val back = int64Value(PredefImpl.float64_bits_to_Int64(float))
+      // float64_bits_to_Int gives the same bits as an unsigned Int.
+      assertEquals(
+        PredefImpl.float64_bits_to_Int(float),
+        valueInt(BigInteger.valueOf(back).and(unsignedMask))
+      )
+      // A platform may answer with a different NaN than it was given.
+      if (!java.lang.Double.isNaN(java.lang.Double.longBitsToDouble(bits)))
+        assertEquals(back, bits)
     }
   }
 

@@ -1,9 +1,16 @@
 package Bosatsu/IO/Path
 
 from Bosatsu/Bytes import (
-  Bytes, int_List_to_Bytes, length_Bytes, index_of_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes, get_Bytes,
+  Bytes, int_List_to_Bytes, length_Bytes, index_of_Bytes, cmp_Bytes, slice_Bytes, foldl_Bytes, get_or_Bytes,
   starts_with_Bytes, ends_with_Bytes, concat_all_Bytes,
   string_to_utf8_Bytes, utf8_Bytes_to_String,
+)
+from Bosatsu/Num/Int64 import (
+  Int64,
+  eq_Int64,
+  int64_to_Int,
+  int_low_bits_to_Int64 as i64,
+  sub_Int64,
 )
 from Bosatsu/Char import (
   string_to_Char_List,
@@ -279,9 +286,9 @@ def bytes_to_Path(bytes: Bytes) -> Option[Path]:
     match utf8_Bytes_to_String(bytes):
       case None: None
       case Some(s): string_to_portable_Path(s)
-  elif length_Bytes(bytes) matches 0:
+  elif eq_Int64(length_Bytes(bytes), i64(0)):
     None
-  elif index_of_Bytes(bytes, nul, 0) matches None:
+  elif index_of_Bytes(bytes, nul, i64(0)) matches None:
     Some(Path(bytes))
   else:
     None
@@ -327,7 +334,8 @@ def path_display(path: Path) -> String:
     case Some(text):
       concat_String([display_char(c) for c in string_to_Char_List(text)])
     case None:
-      def append(acc: List[String], b: Int) -> List[String]:
+      def append(acc: List[String], byte: Int64) -> List[String]:
+        b = int64_to_Int(byte)
         piece = match int_to_Char(b):
           case Some(c) if cmp_Int(b, 128) matches LT: display_char(c)
           case _: escape_byte(b)
@@ -360,26 +368,35 @@ def path_join(base: Path, child: Path) -> Path:
       Path(concat_all_Bytes([bs, slash, cs]))
 
 # Scan for the last nonempty component, without interpreting its bytes.
-def last_component(path: Path) -> Option[(Int, Int)]:
+# The result is the byte range of that component.
+def last_component(path: Path) -> Option[(Int64, Int64)]:
   # Repeated path_parent calls validate an entire directory walk. Stop
   # at the preceding slash so we do not rescan every prefix of the path.
   bytes = path_to_Bytes(path)
-  def scan(i: Int, end: Int) -> (Int, Int):
-    loop i:
-      if cmp_Int(i, 0) matches (LT | EQ):
-        (0, end)
+  size = length_Bytes(bytes)
+  zero = i64(0)
+  one = i64(1)
+  slash_byte = i64(47)
+  # left counts the bytes not yet scanned, which is what the recursion
+  # check follows. i is the same count as an Int64, which is what indexes
+  # Bytes, so the loop converts nothing.
+  def scan(left: Int, i: Int64, end: Int64) -> (Int64, Int64):
+    loop left:
+      if cmp_Int(left, 0) matches (LT | EQ):
+        (zero, end)
       else:
-        match get_Bytes(bytes, i.sub(1)):
-          case Some(47):
-            if end matches 0: scan(i.sub(1), 0)
-            else: (i, end)
-          case _: scan(i.sub(1), i if end matches 0 else end)
+        prev = sub_Int64(i, one)
+        if eq_Int64(get_or_Bytes(bytes, prev, _ -> zero), slash_byte):
+          if eq_Int64(end, zero): scan(left.sub(1), prev, zero)
+          else: (i, end)
+        else:
+          scan(left.sub(1), prev, i if eq_Int64(end, zero) else end)
 
-  (start, end) = scan(length_Bytes(bytes), 0)
-  if end matches 0:
+  (start, end) = scan(int64_to_Int(size), size, zero)
+  if eq_Int64(end, zero):
     None
   elif path_sep matches "\\":
-    match utf8_Bytes_to_String(slice_Bytes(bytes, 0, end)):
+    match utf8_Bytes_to_String(slice_Bytes(bytes, zero, end)):
       case Some(s) if orb(is_drive_prefix(s), is_unc_root(s)): None
       case _: Some((start, end))
   else:
@@ -391,19 +408,22 @@ def last_component(path: Path) -> Option[(Int, Int)]:
 # to resolve symlinks or determine a canonical parent.
 def path_parent(path: Path) -> Option[Path]:
   bytes = path_to_Bytes(path)
+  zero = i64(0)
+  one = i64(1)
   match last_component(path):
-    case None | Some((0, _)): None
-    case Some((1, _)): Some(Path(slash))
+    case None: None
+    case Some((start, _)) if eq_Int64(start, zero): None
+    case Some((start, _)) if eq_Int64(start, one): Some(Path(slash))
     case Some((start, _)):
-      parent = slice_Bytes(bytes, 0, start.sub(1))
+      parent = slice_Bytes(bytes, zero, sub_Int64(start, one))
       if path_sep matches "\\":
         match utf8_Bytes_to_String(parent):
-          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, 0, start)))
+          case Some(s) if is_drive_prefix(s): Some(Path(slice_Bytes(bytes, zero, start)))
           case _: Some(Path(parent))
       elif last_component(Path(parent)) matches None:
         # Keep the root spelling. POSIX can give exactly two leading
         # slashes a different meaning from one or three.
-        Some(Path(slice_Bytes(bytes, 0, start)))
+        Some(Path(slice_Bytes(bytes, zero, start)))
       else:
         Some(Path(parent))
 
@@ -419,7 +439,7 @@ def path_file_name(path: Path) -> Option[Path]:
 # Validate the whole input. Taking its basename would accept "../child".
 def is_file_name(path: Path) -> Bool:
   bytes = path_to_Bytes(path)
-  if index_of_Bytes(bytes, slash, 0) matches None:
+  if index_of_Bytes(bytes, slash, i64(0)) matches None:
     match path_to_String(path):
       case Some(".") | Some(".."): False
       case Some(name) if path_sep matches "\\": is_drive_prefix(name) matches False
