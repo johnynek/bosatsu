@@ -12,21 +12,23 @@ public dependencies: [`Bosatsu/Num/Int64`](Num/Int64.html)
 ## Index
 
 - Types: [`Array`](#type-array)
-- Values: [`array_to_List`](#value-array-to-list),
+- Values: [`append_Array`](#value-append-array), [`array_to_List`](#value-array-to-list),
 [`char_Array_to_Int_Array`](#value-char-array-to-int-array),
 [`char_Array_to_String`](#value-char-array-to-string),
 [`concat_all_Array`](#value-concat-all-array), [`dotf_Array`](#value-dotf-array),
-[`empty_Array`](#value-empty-array), [`filter_Array`](#value-filter-array),
-[`flat_map_Array`](#value-flat-map-array), [`flatten_Array`](#value-flatten-array),
-[`foldl_Array`](#value-foldl-array), [`foldl_with_index_Array`](#value-foldl-with-index-array),
-[`foldr_Array`](#value-foldr-array), [`get_Array`](#value-get-array),
-[`get_map_Array`](#value-get-map-array), [`get_or_Array`](#value-get-or-array),
-[`index_in_range_Array`](#value-index-in-range-array),
+[`empty_Array`](#value-empty-array), [`eq_Array`](#value-eq-array),
+[`filter_Array`](#value-filter-array), [`flat_map_Array`](#value-flat-map-array),
+[`flatten_Array`](#value-flatten-array), [`foldl_Array`](#value-foldl-array),
+[`foldl_with_index_Array`](#value-foldl-with-index-array), [`foldr_Array`](#value-foldr-array),
+[`get_Array`](#value-get-array), [`get_map_Array`](#value-get-map-array),
+[`get_or_Array`](#value-get-or-array), [`index_in_range_Array`](#value-index-in-range-array),
+[`insert_Array`](#value-insert-array), [`insert_or_self_Array`](#value-insert-or-self-array),
 [`int_Array_to_Char_Array`](#value-int-array-to-char-array),
 [`int_Array_to_String`](#value-int-array-to-string), [`length_Array`](#value-length-array),
 [`list_to_Array`](#value-list-to-array), [`map_Array`](#value-map-array),
 [`map_with_index_Array`](#value-map-with-index-array), [`range_Array`](#value-range-array),
-[`range_from_Array`](#value-range-from-array), [`reverse_Array`](#value-reverse-array),
+[`range_from_Array`](#value-range-from-array), [`remove_Array`](#value-remove-array),
+[`remove_or_self_Array`](#value-remove-or-self-array), [`reverse_Array`](#value-reverse-array),
 [`set_Array`](#value-set-array), [`set_or_self_Array`](#value-set-or-self-array),
 [`slice_Array`](#value-slice-array), [`sort_Array`](#value-sort-array),
 [`string_to_Char_Array`](#value-string-to-char-array),
@@ -46,6 +48,16 @@ type Array[a: +*]
 ```
 
 ## Values
+
+<a id="value-append-array"></a>
+
+### `append_Array`
+
+references: [`Array`](#type-array)
+
+```bosatsu
+def append_Array[a](ary: Array[a], item: a) -> Array[a]
+```
 
 <a id="value-array-to-list"></a>
 
@@ -105,6 +117,16 @@ references: [`Array`](#type-array)
 
 ```bosatsu
 empty_Array: forall a: *. Array[a]
+```
+
+<a id="value-eq-array"></a>
+
+### `eq_Array`
+
+references: [`Array`](#type-array), [`Bool`](Predef.html#type-bool)
+
+```bosatsu
+def eq_Array[a](eq_a: (a, a) -> Bool) -> (Array[a], Array[a]) -> Bool
 ```
 
 <a id="value-filter-array"></a>
@@ -211,6 +233,32 @@ references: [`Array`](#type-array), [`Bool`](Predef.html#type-bool), [`Bosatsu/N
 def index_in_range_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -> Bool
 ```
 
+<a id="value-insert-array"></a>
+
+### `insert_Array`
+
+Insert before idx. An index equal to the length appends.
+
+references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def insert_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, item: a) -> Option[Array[a]]
+```
+
+<a id="value-insert-or-self-array"></a>
+
+### `insert_or_self_Array`
+
+Single-element updates. Each copies the array once. An index out of range
+returns ary unchanged, as set_or_self_Array does. An insert also accepts
+length_Array(ary), which appends.
+
+references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64)
+
+```bosatsu
+def insert_or_self_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, item: a) -> Array[a]
+```
+
 <a id="value-int-array-to-char-array"></a>
 
 ### `int_Array_to_Char_Array`
@@ -289,6 +337,26 @@ references: [`Array`](#type-array), [`Int`](Predef.html#type-int)
 
 ```bosatsu
 def range_from_Array(start: Int, n: Int) -> Array[Int]
+```
+
+<a id="value-remove-array"></a>
+
+### `remove_Array`
+
+references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def remove_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -> Option[Array[a]]
+```
+
+<a id="value-remove-or-self-array"></a>
+
+### `remove_or_self_Array`
+
+references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64)
+
+```bosatsu
+def remove_or_self_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -> Array[a]
 ```
 
 <a id="value-reverse-array"></a>

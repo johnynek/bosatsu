@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-b1032d65*
+0.0.0+1-a4650166*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-b1032d65*
+0.0.0+1-a4650166*
 </div>
 </div>
 <div class="nav-toc">
@@ -139,6 +139,22 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
   <li><strong>Would ordinary callers have to supply the same type distinction  repeatedly?</strong> Use a suffix if callers routinely need both operations  together, or if the type selects a function passed on its own. For  example, <code>words.map_List(length_String)</code> says which length to compute.  Otherwise keep the short name, such as <code>sleep</code>, <code>spawn</code> or <code>defer</code>.</li>
 </ol>
 <p>When the choice is close, keep the shorter name for a new operation and the existing name for a published one. A possible future collision is weak evidence for a rename.</p>
+<h2><a href="#choosing-int-or-int64" name="choosing-int-or-int64" class="anchor"><span class="anchor-link"></span></a>Choosing Int or Int64</h2>
+<p><code>Int</code> is exact at any size. <code>Int64</code> wraps at 64 bits. On the C backend, <code>Int64</code> occupies one machine word. Arithmetic and bitwise operations on those words require no allocation. Checked conversions can allocate a <code>Some</code>, conversions to <code>Int</code> can allocate a large integer, and Python boxes <code>Int64</code> values. Use the same rule when choosing between them.</p>
+<ol>
+  <li><strong>Use <code>Int</code> unless the next rule applies.</strong> Literals, patterns and  recursion work on <code>Int</code>. List and String lengths, counts passed to IO  and any number whose cost is small next to the call around it stay  <code>Int</code>.</li>
+  <li><strong>Use <code>Int64</code> where callers need that guarantee.</strong> This covers values  that are 64-bit words by nature, such as hashes, bit masks, float bits  and wire words. It also covers the flat containers <code>Array</code> and <code>Bytes</code>:  their indexes and lengths, and the bytes that <code>Bytes</code> reads and writes.</li>
+  <li><strong>A loop does not change type.</strong> Write the obvious loop over a proposed  signature and count the conversions in its body. There should be none.  A fold over <code>Bytes</code> hands each byte to the callback as <code>Int64</code>, so a  checksum adds with <code>add_Int64</code> and never builds an <code>Int</code>. <code>shift_left_Int64</code>  takes its count as <code>Int64</code> and <code>popcount_Int64</code> returns one, because both  sit between other <code>Int64</code> operations.</li>
+  <li><strong>A function that crosses says so in its name.</strong> <code>int64_to_Int</code>,  <code>int_to_Int64</code> and <code>int_List_to_Bytes</code> name both sides, following the  conversion rule above. Convert once at the edge of the loop, not inside  it.</li>
+</ol>
+<p>The compiler folds <code>int_low_bits_to_Int64</code> and <code>int_to_Int64</code> applied to an <code>Int</code> literal. The C backend emits the raw word for <code>i64(1)</code>. Building an <code>Option</code> or boxing the result can still cost an allocation.</p>
+<p>Recursion is checked on <code>Int</code>, so rule 3 does not ban <code>Int</code> from a loop. A loop that walks indexes recurs on an <code>Int</code> count of the steps left and carries its <code>Int64</code> index beside it. What the body must not do is convert one into the other.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import Bytes, foldl_Bytes
+from Bosatsu/Num/Int64 import Int64, add_Int64, int_low_bits_to_Int64 as i64
+
+def sum_Bytes(bytes: Bytes) -&gt; Int64:
+  foldl_Bytes(bytes, i64(0), add_Int64)
+</code></pre>
 <h2><a href="#when-two-names-meet" name="when-two-names-meet" class="anchor"><span class="anchor-link"></span></a>When two names meet</h2>
 <p>A directory listing gives an ordinary reason to use two kinds of mapping in one expression. The outer call transforms the program&rsquo;s result. The inner call transforms each path in the list.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/IO/File import list_dir
@@ -158,6 +174,7 @@ from Bosatsu/IO/Error import Other as OtherError
 <h2><a href="#reviewing-a-proposed-name" name="reviewing-a-proposed-name" class="anchor"><span class="anchor-link"></span></a>Reviewing a proposed name</h2>
 <p>Show the closest existing API and one realistic use. Try removing the suffix. Can you point to a conversion, a family convention, a shared Predef name or a distinction the reader loses? If none applies, use the short name.</p>
 <p>For a proposed rename motivated by a clash, look for callers that need <strong>both names</strong>, including callers that already use aliases. Importing both packages is insufficient evidence. If one caller has an unusual combination, put the alias there.</p>
+<p>For a signature that takes or returns a number, say which rule of <a href="#choosing-int-or-int64">Choosing Int or Int64</a> picks its type. If it is <code>Int64</code>, show the loop and confirm its body converts nothing.</p>
 <div class="source-github">
 The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/naming_conventions.md">here</a>.
 </div>
@@ -239,7 +256,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-b1032d65-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-a4650166-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

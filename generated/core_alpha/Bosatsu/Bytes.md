@@ -7,7 +7,7 @@ github.base_url=
 source code:
 - [`test_workspace/Bosatsu/Bytes.bosatsu`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Bytes.bosatsu)
 
-public dependencies: [`Bosatsu/Array`](Array.html)
+public dependencies: [`Bosatsu/Array`](Array.html), [`Bosatsu/Num/Int64`](Num/Int64.html)
 
 ## Index
 
@@ -16,13 +16,18 @@ public dependencies: [`Bosatsu/Array`](Array.html)
 [`bytes_to_Int_List`](#value-bytes-to-int-list),
 [`bytes_to_hex_String`](#value-bytes-to-hex-string), [`cmp_Bytes`](#value-cmp-bytes),
 [`concat_all_Bytes`](#value-concat-all-bytes), [`empty_Bytes`](#value-empty-bytes),
-[`ends_with_Bytes`](#value-ends-with-bytes), [`foldl_Bytes`](#value-foldl-bytes),
-[`get_Bytes`](#value-get-bytes), [`get_map_Bytes`](#value-get-map-bytes),
+[`ends_with_Bytes`](#value-ends-with-bytes), [`eq_Bytes`](#value-eq-bytes),
+[`foldl_Bytes`](#value-foldl-bytes), [`foldr_Bytes`](#value-foldr-bytes),
+[`get_Bytes`](#value-get-bytes), [`get_be32_Bytes`](#value-get-be32-bytes),
+[`get_be32_or_Bytes`](#value-get-be32-or-bytes), [`get_be64_Bytes`](#value-get-be64-bytes),
+[`get_be64_map_Bytes`](#value-get-be64-map-bytes), [`get_le32_Bytes`](#value-get-le32-bytes),
+[`get_le32_or_Bytes`](#value-get-le32-or-bytes), [`get_le64_Bytes`](#value-get-le64-bytes),
+[`get_le64_map_Bytes`](#value-get-le64-map-bytes), [`get_map_Bytes`](#value-get-map-bytes),
 [`get_or_Bytes`](#value-get-or-bytes), [`index_in_range_Bytes`](#value-index-in-range-bytes),
 [`index_of_Bytes`](#value-index-of-bytes), [`int_Array_to_Bytes`](#value-int-array-to-bytes),
 [`int_List_to_Bytes`](#value-int-list-to-bytes), [`length_Bytes`](#value-length-bytes),
 [`slice_Bytes`](#value-slice-bytes), [`starts_with_Bytes`](#value-starts-with-bytes),
-[`string_to_utf8_Bytes`](#value-string-to-utf8-bytes),
+[`string_to_utf8_Bytes`](#value-string-to-utf8-bytes), [`tabulate_Bytes`](#value-tabulate-bytes),
 [`utf8_Bytes_to_String`](#value-utf8-bytes-to-string), [`utf8_Char_at`](#value-utf8-char-at)
 
 ## Types
@@ -30,6 +35,10 @@ public dependencies: [`Bosatsu/Array`](Array.html)
 <a id="type-bytes"></a>
 
 ### `Bytes`
+
+An immutable sequence of bytes. Like Array, it is indexed by Int64, and
+reading a byte gives an Int64 from 0 through 255, so a loop over Bytes
+never has to build an Int. The Int conversions below say so in their names.
 
 ```bosatsu
 type Bytes
@@ -113,24 +122,151 @@ references: [`Bool`](Predef.html#type-bool), [`Bytes`](#type-bytes)
 def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
 ```
 
+<a id="value-eq-bytes"></a>
+
+### `eq_Bytes`
+
+references: [`Bool`](Predef.html#type-bool), [`Bytes`](#type-bytes)
+
+```bosatsu
+def eq_Bytes(left: Bytes, right: Bytes) -> Bool
+```
+
 <a id="value-foldl-bytes"></a>
 
 ### `foldl_Bytes`
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int) -> a) -> a
+def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Bosatsu/Num/Int64::Int64) -> a) -> a
+```
+
+<a id="value-foldr-bytes"></a>
+
+### `foldr_Bytes`
+
+Fold from the right: fn takes the unsigned byte, then the result for the
+bytes after it. The arguments are in the order of foldr_Array.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def foldr_Bytes[a](bytes: Bytes, fn: (Bosatsu/Num/Int64::Int64, a) -> a, init: a) -> a
 ```
 
 <a id="value-get-bytes"></a>
 
 ### `get_Bytes`
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int), [`Option`](Predef.html#type-option)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
 
 ```bosatsu
-def get_Bytes(bytes: Bytes, idx: Int) -> Option[Int]
+def get_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-be32-bytes"></a>
+
+### `get_be32_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_be32_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-be32-or-bytes"></a>
+
+### `get_be32_or_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_be32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+```
+
+<a id="value-get-be64-bytes"></a>
+
+### `get_be64_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_be64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-be64-map-bytes"></a>
+
+### `get_be64_map_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_be64_map_Bytes[a](
+    bytes: Bytes,
+    idx: Bosatsu/Num/Int64::Int64,
+    default: Bosatsu/Num/Int64::Int64 -> a,
+    fn: Bosatsu/Num/Int64::Int64 -> a
+) -> a
+```
+
+<a id="value-get-le32-bytes"></a>
+
+### `get_le32_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_le32_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-le32-or-bytes"></a>
+
+### `get_le32_or_Bytes`
+
+Read the 4 or 8 bytes that start at idx as one number. In the le
+(little-endian) readers the byte at idx is the least significant, and in
+the be (big-endian) readers it is the most significant. For example, on
+the bytes [1, 2, 3, 4], get_le32_or_Bytes at 0 is 0x04030201 and
+get_be32_or_Bytes at 0 is 0x01020304.
+Four bytes give a number from 0 through 0xffffffff. If they are not all
+in range the result is default, so a default outside that range, such as
+i64(-1), marks a miss.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_le32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+```
+
+<a id="value-get-le64-bytes"></a>
+
+### `get_le64_Bytes`
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_le64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-le64-map-bytes"></a>
+
+### `get_le64_map_Bytes`
+
+Eight bytes give the bits of an Int64, which is negative when the most
+significant byte is 128 or more. Every Int64 is a possible read, so no
+Int64 can mark a miss: on a hit the result is fn of the number, and if
+the bytes are not all in range it is default(idx), as in get_map_Bytes.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_le64_map_Bytes[a](
+    bytes: Bytes,
+    idx: Bosatsu/Num/Int64::Int64,
+    default: Bosatsu/Num/Int64::Int64 -> a,
+    fn: Bosatsu/Num/Int64::Int64 -> a
+) -> a
 ```
 
 <a id="value-get-map-bytes"></a>
@@ -140,30 +276,39 @@ def get_Bytes(bytes: Bytes, idx: Int) -> Option[Int]
 On a miss, call default with the original index, even for a slice.
 On a hit, call only fn with the unsigned byte.
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def get_map_Bytes[a](bytes: Bytes, idx: Int, default: Int -> a, fn: Int -> a) -> a
+def get_map_Bytes[a](
+    bytes: Bytes,
+    idx: Bosatsu/Num/Int64::Int64,
+    default: Bosatsu/Num/Int64::Int64 -> a,
+    fn: Bosatsu/Num/Int64::Int64 -> a
+) -> a
 ```
 
 <a id="value-get-or-bytes"></a>
 
 ### `get_or_Bytes`
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def get_or_Bytes(bytes: Bytes, idx: Int, default: Int -> Int) -> Int
+def get_or_Bytes(
+    bytes: Bytes,
+    idx: Bosatsu/Num/Int64::Int64,
+    default: Bosatsu/Num/Int64::Int64 -> Bosatsu/Num/Int64::Int64
+) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-index-in-range-bytes"></a>
 
 ### `index_in_range_Bytes`
 
-references: [`Bool`](Predef.html#type-bool), [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+references: [`Bool`](Predef.html#type-bool), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def index_in_range_Bytes(bytes: Bytes, idx: Int) -> Bool
+def index_in_range_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Bool
 ```
 
 <a id="value-index-of-bytes"></a>
@@ -173,10 +318,10 @@ def index_in_range_Bytes(bytes: Bytes, idx: Int) -> Bool
 Find the first occurrence at or after start. Clamp start to the range
 from zero to the length inclusive. An empty needle matches there.
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int), [`Option`](Predef.html#type-option)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
 
 ```bosatsu
-def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int) -> Option[Int]
+def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
 ```
 
 <a id="value-int-array-to-bytes"></a>
@@ -206,20 +351,24 @@ def int_List_to_Bytes(ints: List[Int]) -> Bytes
 
 ### `length_Bytes`
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def length_Bytes(bytes: Bytes) -> Int
+def length_Bytes(bytes: Bytes) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-slice-bytes"></a>
 
 ### `slice_Bytes`
 
-references: [`Bytes`](#type-bytes), [`Int`](Predef.html#type-int)
+The bytes from start up to end. A negative start counts as zero and an
+end past the length counts as the length. Any other range that holds no
+byte, such as a negative end, gives empty_Bytes.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
 
 ```bosatsu
-def slice_Bytes(bytes: Bytes, start: Int, end: Int) -> Bytes
+def slice_Bytes(bytes: Bytes, start: Bosatsu/Num/Int64::Int64, end: Bosatsu/Num/Int64::Int64) -> Bytes
 ```
 
 <a id="value-starts-with-bytes"></a>
@@ -242,6 +391,19 @@ references: [`Bytes`](#type-bytes), [`String`](Predef.html#type-string)
 def string_to_utf8_Bytes(str: String) -> Bytes
 ```
 
+<a id="value-tabulate-bytes"></a>
+
+### `tabulate_Bytes`
+
+The n bytes fn(0) through fn(n - 1), keeping the low eight bits of each
+result. A count of zero or less gives empty_Bytes.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def tabulate_Bytes(n: Bosatsu/Num/Int64::Int64, fn: Bosatsu/Num/Int64::Int64 -> Bosatsu/Num/Int64::Int64) -> Bytes
+```
+
 <a id="value-utf8-bytes-to-string"></a>
 
 ### `utf8_Bytes_to_String`
@@ -256,8 +418,8 @@ def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
 
 ### `utf8_Char_at`
 
-references: [`Bytes`](#type-bytes), [`Char`](Predef.html#type-char), [`Int`](Predef.html#type-int), [`Option`](Predef.html#type-option)
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Char`](Predef.html#type-char), [`Option`](Predef.html#type-option)
 
 ```bosatsu
-def utf8_Char_at(bytes: Bytes, idx: Int) -> Option[Char]
+def utf8_Char_at(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Char]
 ```

@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-b1032d65*
+0.0.0+1-a4650166*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-b1032d65*
+0.0.0+1-a4650166*
 </div>
 </div>
 <div class="nav-toc">
@@ -129,6 +129,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#migrating-to-core-alpha-10" name="migrating-to-core-alpha-10" class="anchor"><span class="anchor-link"></span></a>Migrating to core_alpha 10</h1>
 <p>Use the matching compiler, core library and runtime. Rebuild generated C and Python code and <a href="generating_protobuf.html">regenerate protobuf bindings</a>. Every C external in a moved package has a new symbol. Predef names stay the same.</p>
+<p>Generated C checks <code>BSTS_RUNTIME_ABI</code> in <code>bosatsu_runtime.h</code> at compile time. <code>BSTS_GC_INIT()</code> calls a versioned symbol, so linking against an incompatible runtime archive also fails. Recompile native externals with the matching installed headers. A C main must call <code>BSTS_GC_INIT()</code> before using Bosatsu values. Use <code>bsts_string_alloc(len, &amp;out)</code> to build a fresh String and finish writing its UTF-8 bytes before sharing it.</p>
 <h2><a href="#update-imports" name="update-imports" class="anchor"><span class="anchor-link"></span></a>Update imports</h2>
 <table>
   <thead>
@@ -295,7 +296,7 @@ test = Assertion(
 )
 </code></pre>
 <h2><a href="#adjust-protobuf-values" name="adjust-protobuf-values" class="anchor"><span class="anchor-link"></span></a>Adjust protobuf values</h2>
-<p>Regenerate bindings and update callers of <code>Bosatsu/Proto/Wire</code>. Integer fields, enum numbers and raw numeric bits now use <code>Int64</code> from <code>Bosatsu/Num/Int64</code>. Use <code>int_to_Int64</code> for checked signed values or <code>int_low_bits_to_Int64</code> to keep the low 64 bits. The <a href="generating_protobuf.html#numeric-fields">numeric field table</a> covers unsigned values and 32-bit conversions. Field numbers still use <code>Int</code>.</p>
+<p>Regenerate bindings and update callers of <code>Bosatsu/Proto/Wire</code>. Integer fields, enum numbers and raw numeric bits now use <code>Int64</code> from <code>Bosatsu/Num/Int64</code>. Use <code>int_to_Int64</code> for checked signed values or <code>int_low_bits_to_Int64</code> to keep the low 64 bits. The <a href="generating_protobuf.html#numeric-fields">numeric field table</a> covers unsigned values and 32-bit conversions. Field numbers still use <code>Int</code>. A length-delimited payload may contain at most <code>0x7fffffff</code> bytes. Encoding a larger payload stops with a length error before concatenation. Decoding an out-of-range length returns <code>None</code>.</p>
 <h2><a href="#adjust-arguments-and-results" name="adjust-arguments-and-results" class="anchor"><span class="anchor-link"></span></a>Adjust arguments and results</h2>
 <table>
   <thead>
@@ -311,7 +312,7 @@ test = Assertion(
     </tr>
     <tr>
       <td><code>get_or_Bytes(bs, i, () -&gt; value)</code> </td>
-      <td><code>get_or_Bytes(bs, i, _ -&gt; value)</code>. The fallback receives the requested <code>Int</code> index, even on a slice. </td>
+      <td><code>get_or_Bytes(bs, i, _ -&gt; value)</code>. The fallback receives the requested <code>Int64</code> index, even on a slice. </td>
     </tr>
     <tr>
       <td><code>get_map_Bytes(bs, i, default, fn)</code> </td>
@@ -323,6 +324,121 @@ test = Assertion(
     </tr>
   </tbody>
 </table>
+<h2><a href="#index-bytes-with-int64" name="index-bytes-with-int64" class="anchor"><span class="anchor-link"></span></a>Index Bytes with Int64</h2>
+<p>Bytes now uses <code>Int64</code> wherever Array does, and for each byte it reads or builds. <a href="naming_conventions.html#choosing-int-or-int64">Choosing Int or Int64</a> gives the rule. Shift counts and <code>popcount_Int64</code> follow it too.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Function </th>
+      <th>Change </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>length_Bytes(bs)</code> </td>
+      <td>Returns <code>Int64</code>. </td>
+    </tr>
+    <tr>
+      <td><code>get_Bytes</code>, <code>get_or_Bytes</code>, <code>get_map_Bytes</code>, <code>utf8_Char_at</code>, <code>index_in_range_Bytes</code> </td>
+      <td>Take an <code>Int64</code> index. A byte is an <code>Int64</code> from 0 through 255. </td>
+    </tr>
+    <tr>
+      <td><code>foldl_Bytes(bs, init, fn)</code> </td>
+      <td>Calls <code>fn(acc, byte)</code> with an <code>Int64</code> byte. </td>
+    </tr>
+    <tr>
+      <td><code>foldr_Bytes(bs, fn, init)</code> </td>
+      <td>New. Calls <code>fn(byte, acc)</code> from the last byte to the first, like <code>foldr_Array</code>. </td>
+    </tr>
+    <tr>
+      <td><code>get_le32_Bytes</code>, <code>get_be32_Bytes</code>, <code>get_le64_Bytes</code>, <code>get_be64_Bytes</code> </td>
+      <td>Return <code>Option[Int64]</code>. A negative index or too few bytes gives <code>None</code>. </td>
+    </tr>
+    <tr>
+      <td><code>get_le32_or_Bytes</code>, <code>get_be32_or_Bytes</code>, <code>get_le64_map_Bytes</code>, <code>get_be64_map_Bytes</code> </td>
+      <td>New. Read 4 or 8 bytes at an <code>Int64</code> index as one <code>Int64</code>. See below. </td>
+    </tr>
+    <tr>
+      <td><code>slice_Bytes(bs, start, end)</code> </td>
+      <td>Takes <code>Int64</code> bounds. </td>
+    </tr>
+    <tr>
+      <td><code>index_of_Bytes(bs, needle, start)</code> </td>
+      <td>Takes an <code>Int64</code> start and returns <code>Option[Int64]</code>. </td>
+    </tr>
+    <tr>
+      <td><code>shift_left_Int64</code>, <code>shift_right_Int64</code>, <code>shift_right_unsigned_Int64</code>, <code>&lt;&lt;</code>, <code>&gt;&gt;</code> </td>
+      <td>Take an <code>Int64</code> count. </td>
+    </tr>
+    <tr>
+      <td><code>popcount_Int64(x)</code> </td>
+      <td>Returns <code>Int64</code>. </td>
+    </tr>
+  </tbody>
+</table>
+<p>Import <code>int_low_bits_to_Int64 as i64</code> and write a constant index as <code>i64(0)</code>. The compiler turns that call into a constant. Convert a computed <code>Int</code> once, outside the loop, with <code>int_to_Int64</code> or <code>int_low_bits_to_Int64</code>, and convert a result back with <code>int64_to_Int</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import int_List_to_Bytes, get_or_Bytes, length_Bytes
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64 as i64, int64_to_Int
+
+data = int_List_to_Bytes([7, 8, 9])
+last = get_or_Bytes(data, i64(2), _ -&gt; i64(0))
+
+test = Assertion(
+  (int64_to_Int(length_Bytes(data)), int64_to_Int(last)) matches (3, 9),
+  &quot;Int64 length and byte&quot;
+)
+</code></pre>
+<p><code>get_le32_or_Bytes(bs, i, default)</code> reads the four bytes that start at <code>i</code> as one number, with the byte at <code>i</code> the least significant. <code>get_be32_or_Bytes</code> reads the byte at <code>i</code> as the most significant. Both give a number from 0 through <code>0xffffffff</code>, or <code>default</code> when the bytes are not all in range. <code>default</code> is an <code>Int64</code>, not a function, so a value outside that range, such as <code>i64(-1)</code>, marks a miss.</p>
+<p>Eight bytes are the bits of an <code>Int64</code>, and every <code>Int64</code> is a possible read, so no <code>Int64</code> can mark a miss. <code>get_le64_map_Bytes(bs, i, default, fn)</code> and <code>get_be64_map_Bytes</code> return <code>fn</code> of the number on a hit and <code>default(i)</code> on a miss. The fallback receives the original index, even for a slice. For a checked read use <code>get_le64_Bytes(bs, i)</code> or <code>get_be64_Bytes(bs, i)</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import (
+  int_List_to_Bytes,
+  get_le32_or_Bytes,
+  get_be32_or_Bytes,
+  get_le64_map_Bytes,
+)
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64 as i64, int64_to_Int
+
+header = int_List_to_Bytes([1, 2, 3, 4, 5, 0, 0, 0, 0])
+little = get_le32_or_Bytes(header, i64(0), i64(-1))
+big = get_be32_or_Bytes(header, i64(0), i64(-1))
+# only three bytes are left at index 6
+missing = get_le32_or_Bytes(header, i64(6), i64(-1))
+
+def le64(bs, i): get_le64_map_Bytes(bs, i, _ -&gt; None, bits -&gt; Some(int64_to_Int(bits)))
+
+read_test = Assertion(
+  (int64_to_Int(little), int64_to_Int(big), int64_to_Int(missing)) matches (0x04030201, 0x01020304, -1),
+  &quot;32-bit reads&quot;
+)
+
+wide_test = Assertion(
+  (le64(header, i64(1)), le64(header, i64(2))) matches (Some(0x05040302), None),
+  &quot;64-bit reads&quot;
+)
+</code></pre>
+<p><code>tabulate_Bytes(n, fn)</code> builds Bytes from an index function and keeps the low eight bits of each result. <code>float64_bits_to_Int64</code> and <code>int64_bits_to_Float64</code> in <code>Bosatsu/Num/Int64</code> convert float bits without going through <code>Int</code>. <code>insert_or_self_Array</code>, <code>remove_or_self_Array</code> and <code>append_Array</code> copy an Array once for a single-element change. <code>insert_Array</code> and <code>remove_Array</code> return <code>None</code> for invalid indexes, as <code>set_Array</code> does. Inserting at the length appends. For equality, use <code>eq_Array(eq_item)(left, right)</code> or <code>eq_Bytes(left, right)</code>.</p>
+<p>A result too long for the runtime to represent now stops the program with a message that names the function, the length and the limit, as running out of memory does. Before, <code>tabulate_Array</code>, <code>flat_map_Array</code>, <code>concat_all_Array</code>, <code>concat_all_Bytes</code> and <code>string_to_utf8_Bytes</code> could return an empty value instead, depending on the runtime. <code>range_Array</code> and <code>range_from_Array</code> also reject positive counts beyond the <code>Int64</code> range. Counts of zero or less still give an empty array.</p>
+<p>Recursion is still checked on <code>Int</code>. A loop that walks a Bytes or an Array by index keeps an <code>Int</code> count of the steps left and an <code>Int64</code> index side by side, so its body converts nothing:</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import Bytes, get_or_Bytes, length_Bytes, int_List_to_Bytes
+from Bosatsu/Num/Int64 import (
+  Int64, add_Int64, eq_Int64, int64_to_Int, int_low_bits_to_Int64 as i64,
+)
+
+# The index of the first zero byte, or the length when there is none.
+def first_zero(bytes: Bytes) -&gt; Int64:
+  def go(left: Int, idx: Int64) -&gt; Int64:
+    loop left:
+      if cmp_Int(left, 0) matches GT:
+        if eq_Int64(get_or_Bytes(bytes, idx, _ -&gt; i64(0)), i64(0)): idx
+        else: go(left.sub(1), add_Int64(idx, i64(1)))
+      else: idx
+  go(int64_to_Int(length_Bytes(bytes)), i64(0))
+
+test = Assertion(
+  int64_to_Int(first_zero(int_List_to_Bytes([5, 6, 0, 7]))) matches 2,
+  &quot;first zero&quot;
+)
+</code></pre>
 <h2><a href="#replace-retired-exports" name="replace-retired-exports" class="anchor"><span class="anchor-link"></span></a>Replace retired exports</h2>
 <table>
   <thead>
@@ -441,7 +557,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-b1032d65-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-a4650166-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

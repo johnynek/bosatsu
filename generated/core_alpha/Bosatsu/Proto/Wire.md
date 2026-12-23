@@ -41,7 +41,8 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/Num/Int64`](../
 ### `FieldValue`
 
 Numeric wire values carry bit patterns. In particular uint64 and fixed64
-use the high bit of Int64 too. Field numbers and byte offsets are Int.
+use the high bit of Int64 too. Field numbers are Int. Byte offsets are
+Int64, as Bytes indexes are, so the readers below build no Int per byte.
 
 ```bosatsu
 type FieldValue
@@ -429,6 +430,9 @@ def field_fixed64(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu
 <a id="value-field-length-delimited"></a>
 
 ### `field_length_delimited`
+
+An unrepresentable field fails before concatenation. Emitting an empty
+result would silently drop the field from the enclosing message.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Int`](../Predef.html#type-int)
 
