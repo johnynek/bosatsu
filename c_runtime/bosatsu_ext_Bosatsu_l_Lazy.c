@@ -28,11 +28,11 @@ static BValue bsts_lazy_wrap(BValue thunk) {
   return BSTS_VALUE_FROM_PTR(lazy);
 }
 
-BValue ___bsts_g_Bosatsu_l_Lazy_l_lazy(BValue fn) {
+BValue bsts_glob_Bosatsu_l_Lazy_l_lazy(BValue fn) {
   return bsts_lazy_wrap(fn);
 }
 
-BValue ___bsts_g_Bosatsu_l_Lazy_l_get__Lazy(BValue lazy_value) {
+BValue bsts_glob_Bosatsu_l_Lazy_l_get__Lazy(BValue lazy_value) {
   BSTS_Lazy* lazy = bsts_lazy_unbox(lazy_value);
 
   if (atomic_load_explicit(&lazy->forced, memory_order_acquire)) {

@@ -8,7 +8,7 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
-_INTERNAL_HEADERS = glob(["*_internal.h"])
+_INTERNAL_HEADERS = glob(["*_internal.h", "bosatsu_generated.h"])
 
 cc_library(
     name = "runtime",

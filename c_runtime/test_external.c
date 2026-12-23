@@ -1,20 +1,71 @@
-// A C external built with the installed headers and static library only.
-// An incompatible change here requires a runtime ABI bump.
+// A C external built with the installed static library. Keep this the
+// only Bosatsu include. Generated C can use every layout after inlining
+// all calls to the package that supplies its operations.
 #include "bosatsu_runtime.h"
-#include "bosatsu_ext_Bosatsu_l_Array.h"
-#include "bosatsu_ext_Bosatsu_l_Bytes.h"
 
 #undef NDEBUG
 #include <assert.h>
 #include <gc.h>
 #include <string.h>
 
-_Static_assert(BSTS_RUNTIME_ABI == 1, "Review the public layouts for this ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 2, "Review the public layouts for this ABI");
 _Static_assert(offsetof(BSTS_Array, data) == 0 && offsetof(BSTS_Array, len) == 8, "Array layout");
 _Static_assert(offsetof(BSTS_Bytes, data) == 0 && offsetof(BSTS_Bytes, len) == 8, "Bytes layout");
 _Static_assert(offsetof(BSTS_String, bytes) == 0 && offsetof(BSTS_String, len) == 8, "String layout");
 _Static_assert(offsetof(BSTS_Integer, len) == 0 && offsetof(BSTS_Integer, sign) == 8 &&
                offsetof(BSTS_Integer, words) == 12, "large Int layout");
+_Static_assert(offsetof(BSTS_Enum, tag) == 0 && offsetof(BSTS_Enum, fields) == 8,
+               "tagged enum layout");
+_Static_assert(offsetof(BSTS_Closure, fn) == 0 && offsetof(BSTS_Closure, slot_len) == 8 &&
+               offsetof(BSTS_Closure, slots) == 16, "closure layout");
+
+static BValue plus_one(BValue x) {
+  return x + 1;
+}
+
+static BValue add_captures(BValue* slots, BValue x) {
+  return x + slots[0] + slots[1];
+}
+
+static void check_functions(void) {
+  BValue pure = alloc_boxed_pure_fn1(plus_one);
+#if defined(BSTS_BOX_PURE_FUNCTIONS)
+  assert(!bsts_fn_is_immediate(pure));
+#endif
+  assert(call_fn1(pure, 4) == 5);
+  BValue boxed = bsts_boxed_fn_alloc((BSTS_AnyFn)plus_one);
+  assert(BSTS_CONST_PTR(BSTS_Closure, boxed)->slot_len == 0);
+  assert(call_fn1(boxed, 5) == 6);
+
+  BValue* slots = alloc_closure1_slots(2, add_captures);
+  slots[0] = 3;
+  slots[1] = 7;
+  BValue fn = bsts_closure_from_slots(slots);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
+  assert(closure->slot_len == 2 && closure->slots == slots);
+  assert(call_fn1(fn, 2) == 12);
+}
+
+static void* finalized;
+
+static void record_payload(void* payload) {
+  finalized = payload;
+}
+
+static void check_finalizer(void) {
+  static int payload;
+  BValue value = alloc_external(&payload, record_payload);
+  assert(get_external(value) == &payload);
+  // Take the callback back from the collector and run it synchronously.
+  // No assumption about when the collector finds an unreachable object.
+  GC_finalization_proc fn = NULL;
+  void* data = NULL;
+  void* wrapper = bsts_bvalue_to_ptr(value);
+  GC_register_finalizer(wrapper, NULL, NULL, &fn, &data);
+  assert(fn != NULL);
+  fn(wrapper, data);
+  assert(finalized == &payload);
+}
 
 static void check_integers(void) {
   uint32_t scratch[2];
@@ -52,7 +103,8 @@ static void check_strings(void) {
   assert(bsts_string_substring_tail(heap, 1) == 0);
   assert(bsts_string_equals(bsts_string_substring(heap, 0, 2), tiny));
 
-  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(heap);
+  BSTS_String_View utf8 = bsts_string_view_ref(&heap);
+  BValue bytes = bsts_bytes_wrap((const uint8_t*)utf8.bytes, utf8.len);
   BSTS_Bytes view = bsts_bytes_view(&bytes);
   assert(bsts_is_immediate(bytes) && view.len == 2 && memcmp(view.data, text, 2) == 0);
 }
@@ -64,10 +116,8 @@ static BValue slices(void) {
     items[i] = bsts_float64_from_double(i + 0.5);
     data[i] = (uint8_t)i;
   }
-  BValue start = bsts_int64_from_int64(1);
-  BValue end = bsts_int64_from_int64(9);
-  BValue array = ___bsts_g_Bosatsu_l_Array_l_slice__Array(bsts_array_wrap(items, 10), start, end);
-  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(bsts_bytes_wrap(data, 10), start, end);
+  BValue array = bsts_array_wrap(items + 1, 8);
+  BValue bytes = bsts_bytes_wrap(data + 1, 8);
   assert(BSTS_CONST_PTR(BSTS_Array, array)->data == items + 1);
   assert(bsts_bytes_view(&bytes).data == data + 1);
   return alloc_struct2(array, bytes);
@@ -75,6 +125,8 @@ static BValue slices(void) {
 
 int main(void) {
   BSTS_GC_INIT();
+  check_finalizer();
+  check_functions();
   check_integers();
   check_strings();
 
@@ -108,7 +160,13 @@ int main(void) {
   assert(bsts_option_is_some(some) && bsts_int64_to_int64(bsts_option_get(some)) == 1);
   BValue nested = bsts_option_some(bsts_option_none());
   assert(bsts_option_is_some(nested) && !bsts_option_is_some(bsts_option_get(nested)));
+  const BValue* fields = bsts_struct_fields(pair);
+  assert(fields[0] == get_struct_index(pair, 0) && fields[1] == bytes);
+  BValue tagless = alloc_tagless2(some, pair);
+  assert(get_tagless_index(tagless, 0) == some && get_tagless_index(tagless, 1) == pair);
   BValue tagged = alloc_enum2(3, some, pair);
+  const BSTS_Enum* variant = BSTS_CONST_PTR(BSTS_Enum, tagged);
+  assert(variant->tag == 3 && variant->fields[0] == some && variant->fields[1] == pair);
   assert(get_variant(tagged) == 3 && get_enum_index(tagged, 1) == pair);
   assert(get_variant(alloc_enum0(2)) == 2);
   assert(bsts_tag_of(bsts_tag_value(2)) == 2);

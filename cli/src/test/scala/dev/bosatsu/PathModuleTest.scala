@@ -404,7 +404,7 @@ class PathModuleTest extends munit.FunSuite {
           )
           assert(
             byName("bosatsu_ext_My_l_Native.h")
-              .contains("BValue ___bsts_g_My_l_Native_l_twice(BValue a);"),
+              .contains("BValue bsts_glob_My_l_Native_l_twice(BValue a);"),
             byName("bosatsu_ext_My_l_Native.h")
           )
           val code = byName("output.c")

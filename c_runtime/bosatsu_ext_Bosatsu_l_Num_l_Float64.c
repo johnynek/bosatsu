@@ -44,39 +44,39 @@ static _Bool parse_hex_64(const char* bytes, size_t len, uint64_t* out) {
   return 1;
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_acos(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_acos(BValue a) {
   return bsts_boxf(acos(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_asin(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_asin(BValue a) {
   return bsts_boxf(asin(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_atan(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_atan(BValue a) {
   return bsts_boxf(atan(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_atan2(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_atan2(BValue a, BValue b) {
   return bsts_boxf(atan2(bsts_unboxf(a), bsts_unboxf(b)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_cos(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_cos(BValue a) {
   return bsts_boxf(cos(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_cosh(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_cosh(BValue a) {
   return bsts_boxf(cosh(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_exp(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_exp(BValue a) {
   return bsts_boxf(exp(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_hypot(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_hypot(BValue a, BValue b) {
   return bsts_boxf(hypot(bsts_unboxf(a), bsts_unboxf(b)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__to__String(BValue a) {
   double d = bsts_unboxf(a);
   if (isinf(d)) {
     return signbit(d) ? bsts_string_from_utf8_bytes_static(4, "-\xE2\x88\x9E")
@@ -111,7 +111,7 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__String(BValue a) {
   return bsts_string_from_utf8_bytes_copy((size_t)len, buf);
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_string__to__Float64(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_string__to__Float64(BValue a) {
   BSTS_String_View view = bsts_string_view_ref(&a);
   size_t len = view.len;
   const char* bytes = view.bytes;
@@ -176,15 +176,15 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_string__to__Float64(BValue a) {
   return bsts_some(bsts_boxf(parsed));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(BValue a) {
   return bsts_float64_from_bits(bsts_integer_to_low_uint64(a));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__bits__to__Int(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__bits__to__Int(BValue a) {
   return bsts_uint64_to_int(bsts_float64_to_bits(a));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float32__bits__to__Float64(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float32__bits__to__Float64(BValue a) {
   uint32_t raw_bits = (uint32_t)bsts_integer_to_low_uint64(a);
   float as_float = 0.0f;
   // This is a raw IEEE754 bit reinterpretation, not a byte-order conversion.
@@ -192,7 +192,7 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float32__bits__to__Float64(BValue a) 
   return bsts_boxf((double)as_float);
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__float32__bits(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__to__float32__bits(BValue a) {
   float as_float = (float)bsts_unboxf(a);
   uint32_t raw_bits = 0;
   // Preserve host bit pattern exactly; wire endianness is handled elsewhere.
@@ -200,7 +200,7 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__float32__bits(BValue a) 
   return bsts_integer_from_uint64((uint64_t)raw_bits);
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__Int(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__to__Int(BValue a) {
   double d = bsts_unboxf(a);
   if (isnan(d) || isinf(d)) {
     return bsts_none();
@@ -209,30 +209,30 @@ BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_float64__to__Int(BValue a) {
   return bsts_some(bsts_integral_float64_to_integer(rounded));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_log(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_log(BValue a) {
   return bsts_boxf(log(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_log10(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_log10(BValue a) {
   return bsts_boxf(log10(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_pow(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_pow(BValue a, BValue b) {
   return bsts_boxf(pow(bsts_unboxf(a), bsts_unboxf(b)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_sin(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_sin(BValue a) {
   return bsts_boxf(sin(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_sinh(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_sinh(BValue a) {
   return bsts_boxf(sinh(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_tan(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_tan(BValue a) {
   return bsts_boxf(tan(bsts_unboxf(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Float64_l_tanh(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_tanh(BValue a) {
   return bsts_boxf(tanh(bsts_unboxf(a)));
 }

@@ -96,7 +96,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
     )
 
     val rendered = externalsStub("bosatsu_ext_Bosatsu_l_Prog.h").render(80)
-    assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_print"))
+    assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_print"))
     assert(!rendered.contains(dep))
   }
 
@@ -127,7 +127,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
     assert(
       supplied("bosatsu_ext_My_l_Native.h")
         .render(80)
-        .contains("___bsts_g_My_l_Native_l_twice")
+        .contains("bsts_glob_My_l_Native_l_twice")
     )
   }
 
@@ -357,14 +357,16 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
     val occupied: List[Option[String]] = None :: List(
       accessor,
-      accessor.replace("___bsts_g_", "___bsts_c_"),
-      accessor.replace("___bsts_g_", "___bsts_s_"),
+      accessor.replace("bsts_glob_", "bsts_init_"),
+      accessor.replace("bsts_glob_", "bsts_stat_"),
       libraryAccessor,
-      libraryAccessor.replace("___bsts_g_", "___bsts_c_"),
-      libraryAccessor.replace("___bsts_g_", "___bsts_s_"),
+      libraryAccessor.replace("bsts_glob_", "bsts_init_"),
+      libraryAccessor.replace("bsts_glob_", "bsts_stat_"),
       "main",
-      "__bsts_t_lifted0",
-      "__bsts_l_tmp1"
+      "_native",
+      "__native",
+      "bsts_c_t_lifted0",
+      "bsts_c_l_tmp1"
     ).map(Some(_))
     occupied.foreach { alias =>
       val message = resolve(alias).left.toOption.map(_.display.render(80))
@@ -408,8 +410,8 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val accessor = gen.generatedName(root, pack, name).name
     val emitted = List(
       accessor,
-      accessor.replace("___bsts_g_", "___bsts_s_"),
-      accessor.replace("___bsts_g_", "___bsts_c_")
+      accessor.replace("bsts_glob_", "bsts_stat_"),
+      accessor.replace("bsts_glob_", "bsts_init_")
     )
     emitted.foreach { symbol =>
       assert(rendered.contains(symbol), s"missing $symbol in:\n$rendered")

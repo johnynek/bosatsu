@@ -209,17 +209,17 @@ typedef struct {
   BSTS_Prog_Suspend_Start start;
 } BSTS_Prog_Suspend_Request;
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_pure(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_pure(BValue a)
 {
   return alloc_enum1(0, a);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_raise__error(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_raise__error(BValue a)
 {
   return alloc_enum1(1, a);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_apply__fix(BValue a, BValue f)
+BValue bsts_glob_Bosatsu_l_Prog_l_apply__fix(BValue a, BValue f)
 {
   return alloc_enum2(4, a, f);
 }
@@ -227,12 +227,12 @@ BValue ___bsts_g_Bosatsu_l_Prog_l_apply__fix(BValue a, BValue f)
 // Keep the program tree as written. The fiber loop pushes one frame per
 // bind, so a chain nested on the left costs heap, not C stack, and each
 // runner spends its turn budget at the same points.
-BValue ___bsts_g_Bosatsu_l_Prog_l_flat__map(BValue p, BValue f)
+BValue bsts_glob_Bosatsu_l_Prog_l_flat__map(BValue p, BValue f)
 {
   return alloc_enum2(2, p, f);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_recover(BValue p, BValue f)
+BValue bsts_glob_Bosatsu_l_Prog_l_recover(BValue p, BValue f)
 {
   return alloc_enum2(3, p, f);
 }
@@ -277,14 +277,14 @@ static BValue bsts_prog_new_var_effect(BValue initial)
   }
 
   atomic_init(&cell->value, initial);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(BSTS_VALUE_FROM_PTR(cell));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(BSTS_VALUE_FROM_PTR(cell));
 }
 
 static BValue bsts_prog_var_get_effect(BValue var_value)
 {
   BSTS_Prog_Var *cell = bsts_prog_unbox_var(var_value);
   BValue current = atomic_load_explicit(&cell->value, memory_order_acquire);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(current);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(current);
 }
 
 static BValue bsts_prog_var_set_effect(BValue pair)
@@ -293,7 +293,7 @@ static BValue bsts_prog_var_set_effect(BValue pair)
   BValue next_value = get_struct_index(pair, 1);
   BSTS_Prog_Var *cell = bsts_prog_unbox_var(var_value);
   atomic_store_explicit(&cell->value, next_value, memory_order_release);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 static BValue bsts_prog_var_swap_effect(BValue pair)
@@ -302,7 +302,7 @@ static BValue bsts_prog_var_swap_effect(BValue pair)
   BValue next_value = get_struct_index(pair, 1);
   BSTS_Prog_Var *cell = bsts_prog_unbox_var(var_value);
   BValue current = atomic_exchange_explicit(&cell->value, next_value, memory_order_acq_rel);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(current);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(current);
 }
 
 static BValue bsts_prog_var_update_effect(BValue pair)
@@ -326,32 +326,32 @@ static BValue bsts_prog_var_update_effect(BValue pair)
             memory_order_acq_rel,
             memory_order_acquire))
     {
-      return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
+      return bsts_glob_Bosatsu_l_Prog_l_pure(result);
     }
   }
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_new__var(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_new__var(BValue a)
 {
   return bsts_prog_effect1(a, bsts_prog_new_var_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_get(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_get(BValue a)
 {
   return bsts_prog_effect1(a, bsts_prog_var_get_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_set(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_Prog_l_set(BValue a, BValue b)
 {
   return bsts_prog_effect2(a, b, bsts_prog_var_set_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_swap(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_Prog_l_swap(BValue a, BValue b)
 {
   return bsts_prog_effect2(a, b, bsts_prog_var_swap_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_update(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_Prog_l_update(BValue a, BValue b)
 {
   return bsts_prog_effect2(a, b, bsts_prog_var_update_effect);
 }
@@ -362,17 +362,17 @@ static BValue bsts_prog_observe_effect(BValue arg)
 {
   bsts_prog_observe_sink = arg;
   bsts_prog_observe_sink = bsts_unit_value();
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_observe(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_observe(BValue a)
 {
   return bsts_prog_effect1(a, bsts_prog_observe_effect);
 }
 
 BValue bsts_prog_step_fix_closure(BValue *slots, BValue a)
 {
-  return ___bsts_g_Bosatsu_l_Prog_l_apply__fix(a, slots[0]);
+  return bsts_glob_Bosatsu_l_Prog_l_apply__fix(a, slots[0]);
 }
 
 BValue bsts_prog_step_fix(BValue arg, BValue fixfn)
@@ -575,18 +575,18 @@ void bsts_Bosatsu_Prog_suspended_interrupted(BSTS_Prog_Suspended *suspended, BVa
   bsts_Bosatsu_Prog_suspended_result(
       suspended,
       suspended->withdrawn
-          ? ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value())
-          : ___bsts_g_Bosatsu_l_Prog_l_raise__error(error));
+          ? bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value())
+          : bsts_glob_Bosatsu_l_Prog_l_raise__error(error));
 }
 
 void bsts_Bosatsu_Prog_suspended_success(BSTS_Prog_Suspended *suspended, BValue value)
 {
-  bsts_Bosatsu_Prog_suspended_result(suspended, ___bsts_g_Bosatsu_l_Prog_l_pure(value));
+  bsts_Bosatsu_Prog_suspended_result(suspended, bsts_glob_Bosatsu_l_Prog_l_pure(value));
 }
 
 void bsts_Bosatsu_Prog_suspended_error(BSTS_Prog_Suspended *suspended, BValue error)
 {
-  bsts_Bosatsu_Prog_suspended_result(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(error));
+  bsts_Bosatsu_Prog_suspended_result(suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(error));
 }
 
 #if !defined(_WIN32)
@@ -795,7 +795,7 @@ static void bsts_prog_worker_deliver(BSTS_Prog_Worker *worker)
     // can submit another (ProgPool Fifo and Conservation).
     bsts_prog_pool_dispatch(worker->pool);
     request->suspended->job = NULL;
-    BValue result = done ? request->result : ___bsts_g_Bosatsu_l_Prog_l_raise__error(request->error(failure));
+    BValue result = done ? request->result : bsts_glob_Bosatsu_l_Prog_l_raise__error(request->error(failure));
     request->complete(request->suspended, result);
   }
 }
@@ -1148,7 +1148,7 @@ static void bsts_prog_pool_dispatch(BSTS_Prog_Pool *pool)
       // failed worker would (ProgPool stranded). The model has no failed
       // post: this job fails even if another worker is still alive.
       job->suspended->job = NULL;
-      job->complete(job->suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(job->error(status)));
+      job->complete(job->suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(job->error(status)));
     }
   }
 }
@@ -1650,11 +1650,11 @@ static void bsts_prog_handoff(BSTS_Prog_Fiber *fiber, BValue body, BValue settle
   unsigned int variant = get_variant(out);
   if (variant == BSTS_PROG_OUTCOME_ERRORED)
   {
-    fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_raise__error(get_enum_index(out, 0));
+    fiber->prog = bsts_glob_Bosatsu_l_Prog_l_raise__error(get_enum_index(out, 0));
   }
   else if (variant == BSTS_PROG_OUTCOME_SUCCEEDED && !unwinding)
   {
-    fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(get_enum_index(out, 0));
+    fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(get_enum_index(out, 0));
   }
   else
   {
@@ -1891,7 +1891,7 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
   switch (get_variant(get_enum_index(request, 0)))
   {
   case BSTS_PROG_REQ_CEDE:
-    fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+    fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
     bsts_prog_make_ready(runtime, fiber);
     break;
   case BSTS_PROG_REQ_START:
@@ -1924,7 +1924,7 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
     else
       reserved->first = child;
     reserved->last = child;
-    fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(BSTS_VALUE_FROM_PTR(child));
+    fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(BSTS_VALUE_FROM_PTR(child));
     break;
   }
   case BSTS_PROG_REQ_JOIN_EITHER:
@@ -1935,11 +1935,11 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
     BSTS_Prog_Fiber *right = BSTS_PTR(BSTS_Prog_Fiber, get_struct_index(payload, 1));
     if (left->published && (!right->published || left == right || left->sequence < right->sequence))
     {
-      fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(alloc_enum1(0, left->outcome));
+      fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(alloc_enum1(0, left->outcome));
     }
     else if (right->published)
     {
-      fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(alloc_enum1(1, right->outcome));
+      fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(alloc_enum1(1, right->outcome));
     }
     else
     {
@@ -1953,12 +1953,12 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
     _Bool cancel = bsts_tag_of(get_struct_index(payload, 1)) == 1;
     if (target->published)
     {
-      fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(target->outcome);
+      fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(target->outcome);
     }
     else if (bsts_prog_reaches(runtime, target, fiber))
     {
       // A rejected wait changes nothing (ProgJoins RejectIsAtomic).
-      fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_unit_value());
+      fiber->prog = bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_unit_value());
     }
     else
     {
@@ -1974,7 +1974,7 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
   }
   case BSTS_PROG_REQ_REQUEST_CANCEL:
     bsts_prog_request_cancel(runtime, BSTS_PTR(BSTS_Prog_Fiber, payload));
-    fiber->prog = ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+    fiber->prog = bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
     break;
   case BSTS_PROG_REQ_SCOPED:
   {
@@ -2134,13 +2134,13 @@ static BValue bsts_prog_cede_request(void)
 // yield first, then evaluate on the loop.
 static BValue bsts_prog_compute_local(BValue *slots, BValue unit)
 {
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(call_fn1(slots[0], unit));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(call_fn1(slots[0], unit));
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
 {
   BValue captures[1] = {thunk};
-  return ___bsts_g_Bosatsu_l_Prog_l_flat__map(
+  return bsts_glob_Bosatsu_l_Prog_l_flat__map(
       bsts_prog_cede_request(), alloc_closure1(1, captures, bsts_prog_compute_local));
 }
 #else
@@ -2148,7 +2148,7 @@ BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
 // continuation, touches a handle or submits more work.
 static BValue bsts_prog_compute_work(BValue thunk)
 {
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(call_fn1(thunk, bsts_unit_value()));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(call_fn1(thunk, bsts_unit_value()));
 }
 
 static BValue bsts_prog_compute_error(int status)
@@ -2206,38 +2206,38 @@ static BValue bsts_prog_compute_effect(BValue thunk)
   return bsts_Bosatsu_Prog_suspend(thunk, bsts_prog_compute_start);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
 {
   return bsts_prog_effect1(thunk, bsts_prog_compute_effect);
 }
 #endif
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_cede(void)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_cede(void)
 {
   return bsts_prog_cede_request();
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_start(BValue prog)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_start(BValue prog)
 {
   return bsts_prog_request(BSTS_PROG_REQ_START, prog);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_join__either(BValue left, BValue right)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_join__either(BValue left, BValue right)
 {
   return bsts_prog_request(BSTS_PROG_REQ_JOIN_EITHER, alloc_struct2(left, right));
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(BValue fiber, BValue mode)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_wait__fiber(BValue fiber, BValue mode)
 {
   return bsts_prog_request(BSTS_PROG_REQ_WAIT_FIBER, alloc_struct2(fiber, mode));
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_request__cancel(BValue fiber)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_request__cancel(BValue fiber)
 {
   return bsts_prog_request(BSTS_PROG_REQ_REQUEST_CANCEL, fiber);
 }
 
-BValue ___bsts_g_Bosatsu_l_Prog_l_Concurrent_l_scoped(BValue acquire, BValue use, BValue settle, BValue finish)
+BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_scoped(BValue acquire, BValue use, BValue settle, BValue finish)
 {
   return bsts_prog_request(BSTS_PROG_REQ_SCOPED, alloc_struct4(acquire, use, settle, finish));
 }

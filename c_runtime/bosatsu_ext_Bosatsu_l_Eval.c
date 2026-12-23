@@ -36,7 +36,7 @@ static BValue bsts_eval_force_leaf(BValue leaf) {
   case BSTS_EVAL_LEAF_DONE:
     return get_enum_index(leaf, 0);
   case BSTS_EVAL_LEAF_LAZY_LEAF:
-    return ___bsts_g_Bosatsu_l_Lazy_l_get__Lazy(get_enum_index(leaf, 0));
+    return bsts_glob_Bosatsu_l_Lazy_l_get__Lazy(get_enum_index(leaf, 0));
   case BSTS_EVAL_LEAF_ALWAYS:
     return call_fn1(get_enum_index(leaf, 0), bsts_unit_value());
   default:
@@ -45,7 +45,7 @@ static BValue bsts_eval_force_leaf(BValue leaf) {
   }
 }
 
-BValue ___bsts_g_Bosatsu_l_Eval_l_eval__loop(BValue loop) {
+BValue bsts_glob_Bosatsu_l_Eval_l_eval__loop(BValue loop) {
   _Bool run_eval = 0;
   BValue current = bsts_unit_value();
   BValue stack = bsts_unit_value();

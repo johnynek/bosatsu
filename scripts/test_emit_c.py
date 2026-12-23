@@ -154,7 +154,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
     binding = work / "binding.c"
     binding.write_text(
         f'#include "{HEADER}"\n'
-        'BValue ___bsts_g_Demo_l_Native_l_native__id(BValue x) { return x; }\n'
+        'BValue bsts_glob_Demo_l_Native_l_native__id(BValue x) { return x; }\n'
     )
     for plain_ok, prog_ok in [(True, True), (False, True), (True, False)]:
         (producer / "Plain.bosatsu").write_text(
@@ -227,9 +227,9 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
     provider_impl.write_text(
         f'#include "{PROVIDER_HEADER}"\n'
         f'#include "{PROG_HEADER}"\n'
-        "BValue ___bsts_g_Demo_l_NativeProgram_l_get__program(BValue args) {\n"
+        "BValue bsts_glob_Demo_l_NativeProgram_l_get__program(BValue args) {\n"
         "    (void)args;\n"
-        "    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(7));\n"
+        "    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(7));\n"
         "}\n"
     )
     compile_program([action / "program_external.c", provider_impl], work / "program_external")
@@ -579,7 +579,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
                 "header": "bosatsu_ext_Bosatsu_l_Prog.h",
                 "symbols": [{
                     "name": "pure",
-                    "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+                    "c_symbol": "bsts_glob_Bosatsu_l_Prog_l_pure",
                 }],
             }],
             "matched_sources": [{
@@ -671,7 +671,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
         "sha256": native_prog_sha256,
         "header": "bosatsu_ext_Bosatsu_l_Prog.h",
         "symbols": [{
-            "name": "pure", "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+            "name": "pure", "c_symbol": "bsts_glob_Bosatsu_l_Prog_l_pure",
         }],
     }
 
@@ -1037,7 +1037,7 @@ def exercise(jar: Path, cc_conf: Path, work: Path, run_prefix: list[str]) -> Non
         "header": "bosatsu_ext_Bosatsu_l_Prog.h",
         "symbols": [{
             "name": "pure",
-            "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+            "c_symbol": "bsts_glob_Bosatsu_l_Prog_l_pure",
         }],
     }
     nested_runtime_external = {

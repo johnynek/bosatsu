@@ -773,9 +773,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         case Right(doc) =>
           val rendered = doc.render(120)
           val mainFn =
-            extractCFunction(rendered, "___bsts_g_Root_l_Main_l_main")
+            extractCFunction(rendered, "bsts_glob_Root_l_Main_l_main")
           assertEquals(
-            mainFn.contains("___bsts_g_Helper_l_Bool_l_choose"),
+            mainFn.contains("bsts_glob_Helper_l_Bool_l_choose"),
             false,
             mainFn
           )
@@ -860,9 +860,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         case Right(doc) =>
           val rendered = doc.render(120)
           assert(rendered.contains("bsts_test_run_prog"), rendered)
-          assert(rendered.contains("static BValue __bsts_t_test"), rendered)
+          assert(rendered.contains("static BValue bsts_c_t_test"), rendered)
           assert(rendered.contains("return alloc_boxed_pure_fn1("), rendered)
-          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 1,"), rendered)
+          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 2,"), rendered)
           val gcInit = rendered.indexOf("BSTS_GC_INIT();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
@@ -914,7 +914,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 1,"), rendered)
+          assert(rendered.contains("_Static_assert(BSTS_RUNTIME_ABI == 2,"), rendered)
           val gcInit = rendered.indexOf("BSTS_GC_INIT();")
           val initStatics = rendered.indexOf("init_statics();")
           val freeStatics = rendered.indexOf("atexit(free_statics);")
@@ -1012,7 +1012,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_observe"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_observe"), rendered)
         case Left(err) =>
           fail(err.display.render(80))
       }
@@ -1087,11 +1087,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_new__var"), rendered)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_set"), rendered)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_swap"), rendered)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_update"), rendered)
-          assert(rendered.contains("___bsts_g_Bosatsu_l_Prog_l_get"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_new__var"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_set"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_swap"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_update"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_get"), rendered)
         case Left(err) =>
           fail(err.display.render(80))
       }

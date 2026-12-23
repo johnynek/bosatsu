@@ -1720,7 +1720,7 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     run_program(ws, "//imports:score_demo", 83)
     generated = (ws.root / "bazel-bin" / "imports" / "score_demo.c").read_text()
     for version in ("1", "2"):
-        symbol = f"___bsts_g___shared_l_{version}_k_0_k_0_l_Shared_l_Api_l_pick"
+        symbol = f"bsts_glob___shared_l_{version}_k_0_k_0_l_Shared_l_Api_l_pick"
         check(symbol in generated, f"score_demo.c does not define {symbol}")
     # Loose bundles need the public owners to validate their interface
     # digests. Private dependencies must remain in the library's scope.

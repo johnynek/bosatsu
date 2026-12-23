@@ -222,7 +222,10 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               // depend on the rendering order.
               def occupiedBy(symbol: String): Option[String] =
                 if (symbol == "main") Some("the emitted C entry point")
-                else if (symbol.startsWith("__bsts_")) Some("compiler-private generated C helpers")
+                // Native functions are declared at file scope, where C
+                // reserves every leading underscore for the implementation.
+                else if (symbol.startsWith("_")) Some("the C implementation")
+                else if (symbol.startsWith("bsts_c_")) Some("compiler-private generated C helpers")
                 else if (predefSymbols.contains(symbol)) Some("the implicit Predef runtime")
                 else if (generatedValueSymbols.contains(symbol)) Some("an emitted Bosatsu value")
                 else None
@@ -455,16 +458,16 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
     ns.identOf(k, p).mkString_("/") + "/" + b.sourceCodeRepr
 
   def generatedName(k: K, p: PackageName, b: Bindable): Code.Ident =
-    Code.Ident(Idents.escape("___bsts_g_", fullName(k, p, b)))
+    Code.Ident(Idents.escape("bsts_glob_", fullName(k, p, b)))
 
   // A retained value's static cache and initializer use the same scoped full
   // name as its accessor. Emission and the native resolver's collision check
   // both call these, so the check follows what emission writes.
   private def staticValueIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
-    Code.Ident(Idents.escape("___bsts_s_", fullName(k, p, b)))
+    Code.Ident(Idents.escape("bsts_stat_", fullName(k, p, b)))
 
   private def constructorIdent(k: K, p: PackageName, b: Bindable): Code.Ident =
-    Code.Ident(Idents.escape("___bsts_c_", fullName(k, p, b)))
+    Code.Ident(Idents.escape("bsts_init_", fullName(k, p, b)))
 
   private object Impl {
     type AllValues = Map[(K, PackageName, Bindable), (Expr[K], Code.Ident)]
@@ -594,7 +597,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       /////////////////////////////////////////
 
       // This name has to be impossible to give out for any other purpose
-      val slotsArgName: Code.Ident = Code.Ident("__bstsi_slot")
+      val slotsArgName: Code.Ident = Code.Ident("bsts_c_slots")
 
       def bindAll[A](nel: NonEmptyList[Bindable])(in: T[A]): T[A] =
         bind(nel.head, directFn = None) {
@@ -1895,7 +1898,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 localFn: Option[DirectFnRef]
             ) extends BindingKind {
               val ident = Code.Ident(
-                Idents.escape("__bsts_b_", bn.sourceCodeRepr + idx.toString)
+                Idents.escape("bsts_c_b_", bn.sourceCodeRepr + idx.toString)
               )
             }
             case class Recursive(
@@ -2108,7 +2111,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             in
 
           def getAnon(idx: Long): T[Code.Ident] =
-            monadImpl.pure(Code.Ident(Idents.escape("__bsts_a_", idx.toString)))
+            monadImpl.pure(Code.Ident(Idents.escape("bsts_c_a_", idx.toString)))
 
           // a recursive function needs to remap the Bindable to the top-level mangling
           def recursiveName[A](
@@ -2151,11 +2154,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           // used for temporary variables of type BValue
           def newLocalName(tag: String): T[Code.Ident] =
             nextCnt.map { cnt =>
-              Code.Ident(Idents.escape("__bsts_l_", tag + cnt.toString))
+              Code.Ident(Idents.escape("bsts_c_l_", tag + cnt.toString))
             }
           def newTopName(tag: String): T[Code.Ident] =
             nextCnt.map { cnt =>
-              Code.Ident(Idents.escape("__bsts_t_", tag + cnt.toString))
+              Code.Ident(Idents.escape("bsts_c_t_", tag + cnt.toString))
             }
           // record that this name is a top level function, so applying it can be direct
           def directFn(
@@ -2529,7 +2532,7 @@ object ClangGen {
   // Bump together with BSTS_RUNTIME_ABI in bosatsu_runtime.h on any
   // incompatible change. Bake the requirement into C so recompiling with
   // a different header cannot silently change the ABI of generated code.
-  private[bosatsu] val runtimeAbi = 1
+  private[bosatsu] val runtimeAbi = 2
   private val gcInit = RuntimeIdent("BSTS_GC_INIT")
   private val runtimeCheck = Doc.text(
     s"""_Static_assert(BSTS_RUNTIME_ABI == $runtimeAbi, "Incompatible Bosatsu C runtime ABI");"""

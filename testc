@@ -66,7 +66,9 @@ else
 fi
 # The Prog runtime registers its worker threads with the collector, and
 # gc.h declares that interface only under GC_THREADS.
-GC_CFLAGS="-DGC_THREADS $GC_CFLAGS"
+# Exercise both ClangGen output and runtime sources as C11 in CI. glibc
+# hides the POSIX interfaces used by libuv and Prog in strict mode.
+GC_CFLAGS="-DGC_THREADS -D_DEFAULT_SOURCE -std=c11 -pedantic-errors $GC_CFLAGS"
 for pkg in Eval Lazy; do
   "$CC" $GC_CFLAGS -O2 -Wall -c "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.c" -o "$tmp_dir/bosatsu_ext_Bosatsu_l_$pkg.o"
 done

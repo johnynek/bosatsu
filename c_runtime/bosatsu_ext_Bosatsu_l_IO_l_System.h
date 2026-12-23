@@ -1,10 +1,10 @@
 #include "bosatsu_runtime.h"
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform(void);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(BValue name);
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_working__dir(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_home__dir(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_hostname(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_process__id(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_available__parallelism(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_native__platform(void);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_get__env(BValue name);
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_env__names(void);

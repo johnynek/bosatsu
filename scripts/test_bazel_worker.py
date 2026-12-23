@@ -2590,7 +2590,7 @@ def test_mixed_emit_worker(
         "header": "bosatsu_ext_Bosatsu_l_Prog.h",
         "symbols": [{
             "name": "pure",
-            "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+            "c_symbol": "bsts_glob_Bosatsu_l_Prog_l_pure",
         }],
     }
     runtime_path = f"{mixed_dir}/runtime.json"
@@ -2782,7 +2782,7 @@ def test_mixed_emit_worker(
             "header": "bosatsu_ext_Bosatsu_l_Prog.h",
             "symbols": [{
                 "name": "pure",
-                "c_symbol": "___bsts_g_Bosatsu_l_Prog_l_pure",
+                "c_symbol": "bsts_glob_Bosatsu_l_Prog_l_pure",
             }],
         }],
         "matched_sources": [{
@@ -2916,7 +2916,7 @@ def test_mixed_emit_worker(
         # entry point. Both selectors use this same resolver boundary and
         # must preserve their previous outputs on rejection.
         valid_alias = str(prog_provider["symbols"][0]["c_symbol"])
-        predef_symbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"
+        predef_symbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
         for name, command, outputs, request_id, symbol, owner in (
             ("mixed-program-predef-symbol", program_command, program_outputs, 716,
              predef_symbol, "implicit Predef runtime"),

@@ -2,7 +2,13 @@
 
 Use the matching compiler, core library and runtime. Rebuild generated C and
 Python code and [regenerate protobuf bindings](generating_protobuf.html).
-Every C external in a moved package has a new symbol. Predef names stay the same.
+The C runtime ABI is now 2. Regenerate external headers and update native
+definitions and provider manifests that use the default C symbol prefix.
+It changed from `___bsts_g_` to `bsts_glob_` for every package, including
+Predef, because C reserves names beginning with two underscores. For
+example, `___bsts_g_Bosatsu_l_Prog_l_pure` becomes
+`bsts_glob_Bosatsu_l_Prog_l_pure`. The compiler uses `bsts_c_` for private
+helpers. Custom C symbols must avoid that prefix and leading underscores.
 
 Generated C checks `BSTS_RUNTIME_ABI` in `bosatsu_runtime.h` at compile
 time. `BSTS_GC_INIT()` calls a versioned symbol, so linking against an
@@ -10,6 +16,23 @@ incompatible runtime archive also fails. Recompile native externals with
 the matching installed headers. A C main must call `BSTS_GC_INIT()` before
 using Bosatsu values. Use `bsts_string_alloc(len, &out)` to build a fresh
 String and finish writing its UTF-8 bytes before sharing it.
+
+Include `bosatsu_runtime.h` to access all value layouts, constructors and
+typed callers. Include a package header when calling its external functions.
+The runtime includes `bosatsu_decls_generated.h` for you. The allocator
+implementations in `bosatsu_generated.h` are private.
+
+- Read multi-field structs and boxed tagless variants as arrays of `BValue`.
+  A one-field struct is erased. A one-field variant such as `Some(x)`
+  still has its own cell.
+- Read a boxed tagged variant through `BSTS_Enum.tag` and `BSTS_Enum.fields`.
+  Use the arity of the active variant. The tag occupies the first word.
+- Use `call_fnN` at the known arity for any function value. On platforms
+  where function pointers cannot round-trip through `uintptr_t`, define
+  `BSTS_BOX_PURE_FUNCTIONS` for the runtime, generated C and externals to
+  use zero-slot closures for functions without captures.
+- The callback passed to `alloc_external` now receives the original payload
+  pointer. The garbage collector owns the wrapper.
 
 ## Update imports
 

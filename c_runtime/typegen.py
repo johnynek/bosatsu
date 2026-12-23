@@ -38,7 +38,7 @@ static inline BValue alloc_boxed_pure_fn{size}(BPureFn{size} fn) {{
 }}
 static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
   if (bsts_fn_is_immediate(fn)) {{
-    return ((BPureFn{size})(uintptr_t)(fn >> 2))({just_args});
+    return ((BPureFn{size})(BSTS_AnyFn)(uintptr_t)(fn >> 2))({just_args});
   }}
   BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {{
@@ -48,44 +48,30 @@ static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
 }}"""
   return template.format(size = size, arg_params = bvalue_arg(size), just_args = just_args(size))
 
-def struct_impl(size):
-  template = """DEFINE_BSTS_OBJ(Struct{size},{arg_decls});
+# The payload is always an array. Separately named members cannot be
+# indexed as one array, even when the compiler places them back-to-back.
+def payload_impl(size, tagged):
+  if tagged:
+    name = f"alloc_enum{size}"
+    params = "ENUM_TAG tag, " + bvalue_params(size)
+    setup = f"""BSTS_Enum* rc = bsts_alloc_cell(sizeof(BSTS_Enum) + {size} * sizeof(BValue), "GC_malloc failure in {name}");
+    rc->tag = tag;"""
+    fields = "rc->fields"
+  else:
+    # A one-field struct is erased, but a one-field tagless variant is boxed.
+    name = "alloc_tagless1" if size == 1 else f"alloc_struct{size}"
+    params = bvalue_params(size)
+    setup = f'BValue* rc = bsts_alloc_cell({size} * sizeof(BValue), "GC_malloc failure in {name}");'
+    fields = "rc"
 
-BValue alloc_struct{size}({arg_params}) {{
-    Struct{size}* rc = bsts_alloc_cell(sizeof(Struct{size}), "GC_malloc failure in alloc_struct{size}");
+  keeps = "\n    ".join(f"GC_reachable_here(b{i});" for i in range(size))
+  assigns = "\n    ".join(f"{fields}[{i}] = b{i};" for i in range(size))
+  return f"""BValue {name}({params}) {{
+    {setup}
     {keeps}
     {assigns}
     return BSTS_VALUE_FROM_PTR(rc);
 }}"""
-  arg_decls = "".join("BValue _{i};".format(i = i) for i in range(size))
-  keeps = "\n    ".join("GC_reachable_here(b{i});".format(i = i) for i in range(size))
-  assigns = "\n    ".join("rc->_{i} = b{i};".format(i = i) for i in range(size))
-  return template.format(size = size, arg_decls = arg_decls, arg_params = bvalue_params(size), keeps = keeps, assigns = assigns)
-
-def enum_impl(size):
-  template = """DEFINE_BSTS_ENUM(Enum{size},{arg_decls});
-
-BValue alloc_enum{size}(ENUM_TAG tag, {arg_params}) {{
-    Enum{size}* rc = bsts_alloc_cell(sizeof(Enum{size}), "GC_malloc failure in alloc_enum{size}");
-    rc->tag = tag;
-    {keeps}
-    {assigns}
-    return BSTS_VALUE_FROM_PTR(rc);
-}}"""
-  arg_decls = "".join("BValue _{i};".format(i = i) for i in range(size))
-  keeps = "\n    ".join("GC_reachable_here(b{i});".format(i = i) for i in range(size))
-  assigns = "\n    ".join("rc->_{i} = b{i};".format(i = i) for i in range(size))
-  return template.format(size = size, arg_decls = arg_decls, arg_params = bvalue_params(size), keeps = keeps, assigns = assigns)
-
-def tagless1_impl():
-  return """// The one variant with fields of a tagless enum, when it has a single field
-// (such as Some). With two or more fields it is laid out as a struct is.
-BValue alloc_tagless1(BValue b0) {
-    BValue* rc = bsts_alloc_cell(sizeof(BValue), "GC_malloc failure in alloc_tagless1");
-    GC_reachable_here(b0);
-    rc[0] = b0;
-    return BSTS_VALUE_FROM_PTR(rc);
-}"""
 
 def tagless_decl(size):
   if size == 1:
@@ -115,14 +101,14 @@ def print_impls():
   print("// STRUCTS")
   for i in range(1, MAX_ARITY):
     # there is no struct1 at runtime
-    print(struct_impl(i+1))
+    print(payload_impl(i+1, tagged=False))
     print("")
   print("// ENUMS")
   for i in range(MAX_ARITY):
-    print(enum_impl(i+1))
+    print(payload_impl(i+1, tagged=True))
     print("")
   print("// TAGLESS ENUMS")
-  print(tagless1_impl())
+  print(payload_impl(1, tagged=False))
   print("")
   print("// FUNCTIONS")
   for i in range(MAX_ARITY):
