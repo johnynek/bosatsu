@@ -1,0 +1,123 @@
+package dev.bosatsu.matchless
+
+import cats.data.NonEmptyList
+import dev.bosatsu.{Identifier, Lit, PackageName, PredefNames}
+import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
+
+class IntLoopTest extends munit.FunSuite {
+  private val run = LocalAnonMut(0)
+  private val result = LocalAnonMut(1)
+  private val rem = LocalAnonMut(2)
+  private val count = LocalAnonMut(3)
+  private val seed = Local(Identifier.Name("seed"))
+  private val zero = Literal(Lit(0))
+  private val one = Literal(Lit(1))
+  private val stop = CompareInt(rem, CompareRel.Lte, zero)
+  private val exit = Always.setAll(List(run -> FalseExpr, result -> count), UnitExpr)
+
+  private def adjust(x: Expr[Unit], step: Int): Expr[Unit] =
+    App(Global((), PackageName.PredefName, PredefNames.add), NonEmptyList.of(x, Literal(Lit(step))))
+
+  private def next(x: Expr[Unit], y: Expr[Unit]): Expr[Unit] = {
+    val a = LocalAnon(4)
+    val b = LocalAnon(5)
+    Let.bindAnons(
+      List(a -> x, b -> y),
+      Always.setAll(List(rem -> a, count -> b), UnitExpr)
+    )
+  }
+  private val step = next(adjust(rem, -1), adjust(count, 1))
+
+  private def loop(
+      fuel: Expr[Unit],
+      initial: Expr[Unit],
+      body: Expr[Unit]
+  ): LetMut[Unit] =
+    LetMut(run, LetMut.bindAll(
+      List(result, rem, count),
+      Always.setAll(
+        List(rem -> fuel, count -> initial, run -> TrueExpr),
+        WhileExpr(isTrueExpr(run), body, result)
+      )
+    ))
+
+  private def plan(l: LetMut[Unit]): Option[IntLoop.Plan[Unit]] =
+    IntLoop.plan(l, IntLoop.compilationBudget)._1
+
+  test("opposite unit updates share one guard or none for constant fuel") {
+    val body = If(stop, exit, step)
+    val fixed = plan(loop(one, zero, body)).getOrElse(fail("no fixed plan"))
+    assertEquals(fixed.constants, Map(rem -> 1L, count -> 0L))
+    assertEquals(fixed.guard, None)
+    val guarded = plan(loop(seed, zero, body)).getOrElse(fail("no guarded plan"))
+    assertEquals(guarded.guard, Some(rem))
+    assertEquals(guarded.slots, Set(rem, count))
+    assertEquals(plan(loop(seed, seed, body)).map(_.slots), Some(Set(rem)))
+    assertEquals(IntLoop.plan(loop(seed, zero, body), 1), (None, 0))
+    assertEquals(IntLoop.plan(loop(one, zero, body), 0), (None, 0))
+  }
+
+  test("an equality exit needs the nonnegative invariant, not just signed range") {
+    val body = If(CompareLit(rem, CompareRel.Eq, Lit(0)), exit,
+      Always(SetMut(rem, adjust(rem, -1)), UnitExpr))
+    assertEquals(plan(loop(one, zero, body)).map(_.slots), Some(Set(rem)))
+    val tooBig = Literal(Lit.Integer((BigInt(1) << 64).bigInteger))
+    assertEquals(plan(loop(tooBig, zero, body)), None)
+    assertEquals(plan(loop(Literal(Lit(-1)), zero, body)), None)
+  }
+
+  test("the reset interval is checked on both back edges") {
+    val n = Identifier.Name("next")
+    def reset(v: Expr[Unit]): Expr[Unit] =
+      Let(n, adjust(count, 1),
+        If(CompareLit(Local(n), CompareRel.Eq, Lit(8)),
+          Always(SetMut(count, v), UnitExpr),
+          Always(SetMut(count, Local(n)), UnitExpr)
+        )
+      )
+    val safe = If(stop, exit, reset(zero))
+    assertEquals(plan(loop(seed, zero, safe)).map(_.slots), Some(Set(count)))
+    assertEquals(plan(loop(seed, zero, If(stop, exit, reset(Literal(Lit(8)))))), None)
+    assertEquals(plan(loop(seed, zero, If(stop, exit, reset(seed)))), None)
+  }
+
+  test("shadowing, hidden writes and a swap do not preserve the old facts") {
+    val alias = Identifier.Name("current")
+    val body = Let(alias, rem, Let(alias, seed,
+      If(CompareInt(Local(alias), CompareRel.Lte, zero), exit, step)
+    ))
+    assertEquals(plan(loop(one, zero, body)), None)
+    assertEquals(plan(loop(one, zero, If(stop, exit, Always(SetMut(rem, seed), step)))), None)
+    val swap = If(CompareInt(count, CompareRel.Eq, zero), next(count, rem), step)
+    assertEquals(plan(loop(one, zero, If(stop, exit, swap))), None)
+    val sequential = Always.setAll(List(rem -> adjust(rem, -1), count -> rem), UnitExpr)
+    assertEquals(plan(loop(one, zero, If(stop, exit, sequential))), None)
+  }
+
+  test("reject unsafe intermediates even on exits and ignore unresolved operations") {
+    val tooFar = Let(Identifier.Name("tmp"), adjust(rem, 1), exit)
+    val body = If(CompareInt(rem, CompareRel.Gt, zero),
+      If(CompareInt(count, CompareRel.Eq, zero), tooFar, step), exit)
+    val max = Literal(Lit.Integer(BigInt(Long.MaxValue).bigInteger))
+    assertEquals(plan(loop(max, zero, body)), None)
+    val wrapped = next(adjust(adjust(rem, 1), -1), count)
+    assertEquals(plan(loop(max, zero, If(stop, exit, wrapped))), None)
+    val unknown = App(Global((), PackageName.parts("Other"), PredefNames.sub),
+      NonEmptyList.of(rem, one))
+    assertEquals(plan(loop(one, zero, If(stop, exit, next(unknown, count)))), None)
+  }
+
+  test("only small call-free bodies are copied, never nested loops") {
+    val worker = App(Local(Identifier.Name("work")), NonEmptyList.one(count))
+    val body = If(stop, exit, next(adjust(rem, -1), worker))
+    assertEquals(plan(loop(seed, zero, body)), None)
+    assertEquals(plan(loop(one, zero, body)).map(_.slots), Some(Set(rem)))
+    val inner = loop(seed, zero, If(stop, exit, step))
+    val nested = If(stop, exit, next(adjust(rem, -1), inner))
+    assertEquals(plan(loop(seed, zero, nested)), None)
+    val large = (1 to 300).foldLeft[Expr[Unit]](step) { (e, i) =>
+      Let(LocalAnon(100 + i), zero, e)
+    }
+    assertEquals(plan(loop(seed, zero, If(stop, exit, large))), None)
+  }
+}

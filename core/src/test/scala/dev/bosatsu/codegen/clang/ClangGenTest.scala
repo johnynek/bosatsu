@@ -1067,6 +1067,68 @@ main = pick
     assert(!code.contains("bsts_prepare_call("), code)
   }
 
+  test("C unboxes a fixed countdown and a resetting counter without cloning") {
+    val code = renderedC(List("""
+package Fixed
+
+export run
+
+def run(stop: Int) -> Int:
+  def go(rem: Int, bit: Int) -> Int:
+    loop rem:
+      case _ if bit.eq_Int(stop): rem
+      case _ if cmp_Int(rem, 0) matches LT | EQ: bit
+      case _:
+        next = bit.add(1)
+        if next.eq_Int(8):
+          go(rem.sub(1), 0)
+        else:
+          go(rem.sub(1), next)
+  go(50, 0)
+"""), "run")
+    val fn = extractCFunction(code, "Fixed_l_run(")
+    assertEquals("while ".r.findAllIn(fn).length, 1, fn)
+    assertEquals("int64_t ".r.findAllIn(fn).length, 2, fn)
+    assert(fn.contains(" = 50;"), fn)
+    assert(fn.contains(" + 1) == 8"), fn)
+    assert(fn.contains("bsts_integer_from_int64("), fn)
+    assert(!fn.contains("bsts_integer_is_small("), fn)
+    assert(!fn.contains("bsts_integer_cmp_zero("), fn)
+    assert(!fn.contains("bsts_integer_dec("), fn)
+    assert(!fn.contains("bsts_integer_inc("), fn)
+  }
+
+  test("C tests a computed seed once and keeps the original loop on failure") {
+    val code = renderedC(List("""
+package Guarded
+
+export run
+
+def run(n: Int, initial: Int) -> (Int, Int, Int):
+  def go(rem: Int, done: Int, acc: Int) -> (Int, Int, Int):
+    loop rem:
+      case _ if cmp_Int(rem, 0) matches LT | EQ: (rem, done, acc)
+      case _ if done.eq_Int(2): (rem, done, acc)
+      case _: go(rem.sub(1), done.add(1), acc.add(1))
+  go(n.mul(n).add(1), 0, initial)
+"""), "run")
+    val fn = extractCFunction(code, "Guarded_l_run(")
+    val check = fn.indexOf("bsts_integer_is_small(")
+    assertEquals("Predef_l_mul".r.findAllIn(fn).length, 1, fn)
+    assert(check > fn.indexOf("Predef_l_mul"), fn)
+    assertEquals(check, fn.lastIndexOf("bsts_integer_is_small("), fn)
+    assert(check < fn.indexOf("while ("), fn)
+    assertEquals("while ".r.findAllIn(fn).length, 2, fn)
+    assertEquals("int64_t ".r.findAllIn(fn).length, 2, fn)
+    val hot = fn.slice(fn.indexOf("while ("), fn.lastIndexOf("while ("))
+    assert(hot.contains("bsts_integer_inc("), hot)
+    assert(!hot.contains("bsts_integer_dec("), hot)
+    assert(hot.contains("bsts_integer_from_int64("), hot)
+    val slow = fn.drop(fn.lastIndexOf("while ("))
+    assert(slow.contains("bsts_integer_dec("), slow)
+    assertEquals("bsts_integer_inc".r.findAllIn(slow).length, 2, slow)
+  }
+
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
     import matchless.{App, Expr, Global, Lambda, Literal, Local}
 
@@ -2233,8 +2295,9 @@ main = a
           fail(err.toString)
         case Right(doc) =>
           val rendered = doc.render(80)
+          // Predef also boxes live loop counters. Inspect only literals.
           val int64Args =
-            "bsts_integer_from_int64\\(([^)]*)\\)".r
+            """bsts_integer_from_int64\(\s*(INT64_MIN|-?[0-9]+)\s*\)""".r
               .findAllMatchIn(rendered)
               .map(_.group(1).nn.trim)
               .toList

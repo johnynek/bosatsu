@@ -245,4 +245,36 @@ test_boxed = TestSuite("A variant with one field", [
   ),
 ])
 
-tests = TestSuite("Backend edge cases", [test_float, test_int, test_names, test_boxed])
+# Exit after two updates even for enormous inputs. The first two counters
+# sum to the original fuel. The third has an independent, unbounded seed.
+def counters(seed: Int, initial: Int) -> (Int, Int, Int):
+  def go(fuel: Int, steps: Int, acc: Int) -> (Int, Int, Int):
+    loop fuel:
+      case _ if cmp_Int(fuel, 0) matches LT | EQ:
+        (fuel, steps, acc)
+      case _ if steps.eq_Int(2):
+        (fuel, steps, acc)
+      case _:
+        go(fuel.sub(1), steps.add(1), acc.add(1))
+  go(seed, 0, initial)
+
+def check_counters(n: Int):
+  a = 9223372036854775807
+  (fuel, steps, acc) = counters(n, a)
+  expected = if cmp_Int(n, 0) matches LT | EQ: 0
+             elif n.eq_Int(1): 1
+             else: 2
+  Assertion(
+    and(eq_i(steps, expected), and(eq_i(fuel, n.sub(expected)), eq_i(acc, a.add(expected)))),
+    int_to_String(n)
+  )
+
+test_counters = TestSuite("Loop counters", [
+  check_counters(n) for n in [
+    -9223372036854775809, -9223372036854775808, -4611686018427387904,
+    -1, 0, 1, 2, 3, 4611686018427387903, 4611686018427387904,
+    9223372036854775807, 9223372036854775808, 18446744073709551619,
+  ]
+])
+
+tests = TestSuite("Backend edge cases", [test_float, test_int, test_names, test_boxed, test_counters])

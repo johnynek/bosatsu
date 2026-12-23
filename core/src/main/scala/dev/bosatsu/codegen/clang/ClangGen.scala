@@ -2,7 +2,7 @@ package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
 import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
-import dev.bosatsu.matchless.StringLoop
+import dev.bosatsu.matchless.{IntLoop, StringLoop}
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
@@ -31,7 +31,11 @@ import cats.syntax.all._
 import ClangGen.Error
 import Code.{DeclareVar, IfElse, IntLiteral, TypeIdent, block}
 
-class ClangGen[K](ns: CompilationNamespace[K]) {
+class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
+  // Allow paired measurements from the same JVM compiler jar.
+  def this(ns: CompilationNamespace[K]) =
+    this(ns, !Option(System.getProperty("bosatsu.c.disableIntLoops")).exists(_.equalsIgnoreCase("true")))
+
   given Show[K] = ns.keyShow
   // (function ident, isClosure, arity)
   type DirectFnRef = (Code.Ident, Boolean, Int)
@@ -586,6 +590,9 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           initialized: Set[LocalAnonMut]
       )(body: T[Code.Statement]): T[Code.Statement]
       def preparedCall(fn: Expr[K], value: Code.ValueLike): T[Option[Code.Ident]]
+      def intPlan[A <: K](block: LetMut[A]): T[Option[IntLoop.Plan[A]]]
+      def withNative[A](bindings: Map[Code.Ident, Code.Expression])(in: T[A]): T[A]
+      def boxed(id: Code.Ident): T[Code.Expression]
       def inFnStatement[A](in: T[A]): T[A]
       def currentTop: T[Option[(K, PackageName, Bindable)]]
       def staticValueName(k: K, p: PackageName, b: Bindable): T[Code.Ident]
@@ -1212,12 +1219,12 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             )
         }
 
-      def int64LiteralExpr(value: Long): Code.Expression = {
-        val int64Const =
-          if (value == Long.MinValue) Code.Ident("INT64_MIN")
-          else Code.IntLiteral(BigInt(value))
-        RuntimeIdent("bsts_int64_from_int64")(int64Const)
-      }
+      def signedLiteral(value: Long): Code.Expression =
+        if (value == Long.MinValue) Code.Ident("INT64_MIN")
+        else Code.IntLiteral(BigInt(value))
+
+      def int64LiteralExpr(value: Long): Code.Expression =
+        RuntimeIdent("bsts_int64_from_int64")(signedLiteral(value))
 
       def bindValue(nameHint: String, value: Code.ValueLike): T[Code.ValueLike] =
         for {
@@ -1428,6 +1435,107 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             applyExpr(fn, args.traverse(lowerArgument), ordered = false)
         }
 
+      def intLoop[A <: K](plan: IntLoop.Plan[A]): T[Code.ValueLike] = {
+        import IntLoop.{Body, Term}
+        val int64 = TypeIdent.Named("int64_t")
+        val loop = plan.loop
+        val initialized = plan.init.iterator.map(_._1).toSet
+        val selected = plan.init.toList.filter(p => plan.slots(p._1))
+        val small = RuntimeIdent("bsts_integer_small_value")
+
+        def fast(names: Map[LocalAnonMut, Code.Ident]): T[Code.Statement] = {
+          def native(t: Term): Code.Expression = t match {
+            case Term.Const(n) => signedLiteral(n)
+            case Term.Read(m, step) =>
+              val x = names(m)
+              if (step == 0) x
+              else if (step == 1) x + IntLiteral.One
+              else x - IntLiteral.One
+          }
+
+          def emit(body: Body[A]): T[Code.ValueLike] = body match {
+            case Body.Finish(exit) => innerToValue(exit)
+            case Body.Branch(cond, test, yes, no) =>
+              val check = test match {
+                case Some(IntLoop.Test(l, rel, r)) =>
+                  pv(native(l).bin(compareRelBinOp(rel), native(r)))
+                case _ => boolToValue(cond)
+              }
+              (check, emit(yes), emit(no)).flatMapN { (c, y, n) =>
+                Code.ValueLike.ifThenElseV(c, y, n)(newLocalName)
+              }
+            case Body.Bind(name, _, Some(t), in) =>
+              // Tests and updates already refer to the old slot directly.
+              // Ordinary consumers (including exits) box the value on use.
+              def alias(id: Code.Ident): T[Code.ValueLike] =
+                withNative(Map(id -> native(t)))(emit(in))
+              name match {
+                case Left(a) => getAnon(a.ident).flatMap(alias)
+                case Right(b) => bind(b, None)(getBinding(b).flatMap(alias))
+              }
+            case Body.Bind(name, rhs, _, in) => handleLet(name, rhs, emit(in))
+            case Body.Update(first, last) =>
+              // Lowering saved the arguments in temporaries. Keep old native
+              // values live through all boxed uses. Each native RHS depends
+              // only on its own slot or a constant, so these stores commute.
+              first.traverse { case (m, rhs) =>
+                (getAnon(m.ident), innerToValue(rhs)).mapN(_ := _)
+              }.map { boxed =>
+                val updates = last.map { case (m, t) => names(m) := native(t) }
+                (boxed ::: updates).foldRight[Code.ValueLike](Code.TrueLit)(_ +: _)
+              }
+          }
+
+          for {
+            values <- selected.traverse { case (m, _) =>
+              getAnon(m.ident).map(id => id -> names(m))
+            }
+            stmt <- withNative(values.toMap) {
+              whileStatement(loop, initialized, emit(plan.body))
+            }
+          } yield stmt
+        }
+
+        for {
+          res <- getAnon(loop.result.ident)
+          // Evaluate every dynamic initializer exactly once, in order. A
+          // fixed literal needs no BValue unless the fallback can read it.
+          init <- plan.init.traverse { case (m, e) =>
+            getAnon(m.ident).flatMap { id =>
+              if (plan.guard.isEmpty && plan.slots(m)) {
+                val value = signedLiteral(plan.constants(m))
+                monadImpl.pure(DeclareVar(Nil, int64, id, Some(value)))
+              } else
+                innerToValue(e).flatMap { v =>
+                  Code.ValueLike.declareVar(TypeIdent.BValue, id, v)(newLocalName)
+                }
+            }
+          }
+          stmt <- plan.guard match {
+            case None =>
+              selected.traverse { case (m, _) =>
+                getAnon(m.ident).map(m -> _)
+              }.flatMap(ps => fast(ps.toMap))
+            case Some(fuel) =>
+              for {
+                input <- getAnon(fuel.ident)
+                vars <- selected.traverse { case (m, _) =>
+                  val v = if (m == fuel) small(input) else signedLiteral(plan.constants(m))
+                  newLocalName("counter").map { id =>
+                    (m -> id, DeclareVar(Nil, int64, id, Some(v)))
+                  }
+                }
+                quick <- fast(vars.map(_._1).toMap)
+                slow <- whileStatement(loop, initialized, innerToValue(loop.effectExpr))
+              } yield {
+                val guard = RuntimeIdent("bsts_integer_is_small")(input) &&
+                  small(input).bin(Code.BinOp.GtEq, IntLiteral.Zero)
+                Code.ifThenElse(guard, vars.foldRight(quick)(_._2 + _), slow)
+              }
+          }
+        } yield (DeclareVar(Nil, TypeIdent.BValue, res, None) + Code.Statements(init) + stmt) +: res
+      }
+
       def stringLoop(fold: StringLoop.Fold[K]): T[Code.ValueLike] = {
         val count = StringLoop.countWhen(fold.state, fold.update)
         val fromZero = count.isDefined && fold.startsAtZero
@@ -1574,21 +1682,25 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                     pv(RuntimeIdent("bsts_closure_from_slots")(slotsArgName))
                   }
                 case None =>
-                  getBinding(arg).widen
+                  getBinding(arg).flatMap(boxed).widen
               }
           case ClosureSlot(idx) =>
             // we must be inside a closure function, so we should have a slots argument to access
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
-          case LocalAnon(ident)              => getAnon(ident).widen
-          case LocalAnonMut(ident)           => getAnon(ident).widen
+          case LocalAnon(ident)              => getAnon(ident).flatMap(boxed).widen
+          case LocalAnonMut(ident)           => getAnon(ident).flatMap(boxed).widen
           case StringLoop(fold) => stringLoop(fold)
-          case LetMut(LocalAnonMut(m), span) =>
-            bindAnon(m) {
-              for {
-                ident <- getAnon(m)
-                decl = Code.DeclareVar(Nil, Code.TypeIdent.BValue, ident, None)
-                res <- innerToValue(span)
-              } yield decl +: res
+          case block @ LetMut(LocalAnonMut(m), span) =>
+            intPlan(block).flatMap {
+              case Some(plan) => intLoop(plan)
+              case None =>
+                bindAnon(m) {
+                  for {
+                    ident <- getAnon(m)
+                    decl = Code.DeclareVar(Nil, Code.TypeIdent.BValue, ident, None)
+                    res <- innerToValue(span)
+                  } yield decl +: res
+                }
             }
           case Literal(lit)                 => literal(lit)
           case LitInt64(value)              => pv(int64LiteralExpr(value))
@@ -1738,23 +1850,30 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           initialized: Set[LocalAnonMut]
       ): T[Code.ValueLike] =
         for {
-          stmt <- withLoopCalls(loop, initialized) {
-            (boolToValue(loop.cond), innerToValue(loop.effectExpr), newLocalName("cond"))
-              .mapN { (cond, effect, condVar) =>
-                Code.Statements(
-                  Code.DeclareVar(Nil, Code.TypeIdent.Bool, condVar, None),
-                  condVar := cond,
-                  Code.While(
-                    condVar,
-                    Code.Block(
-                      NonEmptyList.one(condVar := cond).prependList(effect.discardValue.toList)
-                    )
-                  )
-                )
-              }
-          }
+          stmt <- whileStatement(loop, initialized, innerToValue(loop.effectExpr))
           res <- innerToValue(loop.result)
         } yield stmt +: res
+
+      def whileStatement[K1 <: K](
+          loop: WhileExpr[K1],
+          initialized: Set[LocalAnonMut],
+          body: T[Code.ValueLike]
+      ): T[Code.Statement] =
+        withLoopCalls(loop, initialized) {
+          (boolToValue(loop.cond), body, newLocalName("cond"))
+            .mapN { (cond, effect, condVar) =>
+              Code.Statements(
+                Code.DeclareVar(Nil, Code.TypeIdent.Bool, condVar, None),
+                condVar := cond,
+                Code.While(
+                  condVar,
+                  Code.Block(
+                    NonEmptyList.one(condVar := cond).prependList(effect.discardValue.toList)
+                  )
+                )
+              )
+            }
+        }
 
       def fnStatement[K1 <: K](
           fnName: Code.Ident,
@@ -1966,6 +2085,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               currentTop: Option[(K, PackageName, Bindable)],
               binds: Map[Bindable, BindState],
               loopCalls: Option[LoopCalls],
+              nativeInts: Map[Code.Ident, Code.Expression],
+              proofsLeft: Int,
               counter: Long,
               identCache: SortedMap[Expr[K], Code.Ident],
               staticFunctions: Map[Code.Ident, Code.Ident],
@@ -2012,6 +2133,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 None,
                 Map.empty,
                 None,
+                Map.empty,
+                if (specializeIntLoops) IntLoop.compilationBudget else 0,
                 0L,
                 SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
                 Map.empty,
@@ -2322,13 +2445,36 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               }
             }
 
+          def intPlan[A <: K](block: LetMut[A]): T[Option[IntLoop.Plan[A]]] =
+            update { s =>
+              val (plan, left) = IntLoop.plan(block, s.proofsLeft)
+              if (left == s.proofsLeft) (s, plan)
+              else (s.copy(proofsLeft = left), plan)
+            }
+
+          def withNative[A](bindings: Map[Code.Ident, Code.Expression])(in: T[A]): T[A] =
+            for {
+              prev <- update(s => (s.copy(nativeInts = s.nativeInts ++ bindings), s.nativeInts))
+              result <- in
+              _ <- update(s => (s.copy(nativeInts = prev), ()))
+            } yield result
+
+          def boxed(id: Code.Ident): T[Code.Expression] =
+            read(s => s.nativeInts.get(id) match {
+              case None => id
+              case Some(n) => RuntimeIdent("bsts_integer_from_int64")(n)
+            })
+
           def inFnStatement[A](ta: T[A]): T[A] =
             for {
               outer <- update { s =>
-                (s.copy(binds = Map.empty, loopCalls = None), (s.binds, s.loopCalls))
+                val inner = s.copy(binds = Map.empty, loopCalls = None, nativeInts = Map.empty)
+                (inner, (s.binds, s.loopCalls, s.nativeInts))
               }
               a <- ta
-              _ <- update(s => (s.copy(binds = outer._1, loopCalls = outer._2), ()))
+              _ <- update { s =>
+                (s.copy(binds = outer._1, loopCalls = outer._2, nativeInts = outer._3), ())
+              }
             } yield a
 
           def inTop[A](k: K, p: PackageName, bn: Bindable)(ta: T[A]): T[A] =
