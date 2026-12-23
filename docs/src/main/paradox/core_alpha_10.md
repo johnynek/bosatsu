@@ -17,6 +17,23 @@ the matching installed headers. A C main must call `BSTS_GC_INIT()` before
 using Bosatsu values. Use `bsts_string_alloc(len, &out)` to build a fresh
 String and finish writing its UTF-8 bytes before sharing it.
 
+Include `bosatsu_runtime.h` to access all value layouts, constructors and
+typed callers. Include a package header when calling its external functions.
+The runtime includes `bosatsu_decls_generated.h` for you. The allocator
+implementations in `bosatsu_generated.h` are private.
+
+- Read multi-field structs and boxed tagless variants as arrays of `BValue`.
+  A one-field struct is erased. A one-field variant such as `Some(x)`
+  still has its own cell.
+- Read a boxed tagged variant through `BSTS_Enum.tag` and `BSTS_Enum.fields`.
+  Use the arity of the active variant. The tag occupies the first word.
+- Use `call_fnN` at the known arity for any function value. On platforms
+  where function pointers cannot round-trip through `uintptr_t`, define
+  `BSTS_BOX_PURE_FUNCTIONS` for the runtime, generated C and externals to
+  use zero-slot closures for functions without captures.
+- The callback passed to `alloc_external` now receives the original payload
+  pointer. The garbage collector owns the wrapper.
+
 ## Update imports
 
 | Previous import | New import |

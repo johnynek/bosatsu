@@ -1,4 +1,4 @@
-#include "bosatsu_runtime.h"
+#include "bosatsu_ext_Bosatsu_l_Array.h"
 #include "bosatsu_array_internal.h"
 
 #include <gc.h>

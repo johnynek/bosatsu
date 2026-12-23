@@ -13,41 +13,10 @@
 
 #include <assert.h>
 
-_Static_assert(sizeof(void*) == 8, "Bosatsu runtime currently requires 64-bit pointers");
-_Static_assert(sizeof(uintptr_t) == 8, "Bosatsu runtime assumes 64-bit uintptr_t");
-_Static_assert(sizeof(size_t) == 8, "Bosatsu runtime assumes 64-bit size_t");
 _Static_assert(BSTS_SMALL_INT_PAYLOAD_BITS == 63, "small-int payload bits must remain 63");
 
-/*
-There are a few kinds of values:
-
-1. generic pure values: enum0 values, characters, small strings that can fit into 63 bits.
-2. pointers to gc'ed values
-
-to distinguish these cases we allocate pointers such that they are aligned to at least 4 byte
-boundaries:
-  a. ends with 01: pure value
-  b. ends with 00: gc pointer.
-
-Integer-specific helpers additionally treat any odd BValue as a small Int. This is
-safe because integer operations are type-directed.
-
-when it comes to functions there are two types, PureFn and closures. We have to box
-  pointers to them, but when we know we have a global PureFn we can directly call it.
-  if we have a static boxed value, it ends in 1, else 0.
-
-Nat-like values are represented by positive integers encoded as PURE_VALUE such that
-NAT(x) = (x << 2) | 1, since we don't have enough time to increment through 2^{62} values
-this is a safe encoding.
-
-Char values are stored as tiny UTF-8 strings (1..4 bytes) in type-directed contexts.
-
-String values are either pointers to BSTS_String objects or tiny strings packed
-directly into the BValue word in type-directed contexts.
-
-Integer values are either odd immediates (signed values packed into 63 payload bits),
-or gced big integers
-*/
+// See bosatsu_runtime.h for the encodings of each type. These masks only
+// distinguish aligned pointers from immediates in types that use both.
 #define TAG_MASK ((uintptr_t)0x3)
 #define PURE_VALUE_TAG ((uintptr_t)0x1)
 #define POINTER_TAG ((uintptr_t)0x0)
@@ -79,16 +48,6 @@ static inline void bsts_abort_string_len_too_large(size_t len, const char* fn_na
 }
 
 #define IS_POINTER(value) ((((value) & TAG_MASK)) == POINTER_TAG)
-
-#define DEFINE_BSTS_OBJ(name, fields) \
-    struct name { \
-      fields \
-    }; \
-    typedef struct name name
-
-#define DEFINE_BSTS_ENUM(name, fields) DEFINE_BSTS_OBJ(name, ENUM_TAG tag; int32_t pad; fields)
-
-DEFINE_BSTS_OBJ(BSTS_OBJ,);
 
 // Round finite Float64 to the nearest integer using IEEE-754 ties-to-even.
 // This matches the reference semantics used elsewhere in Bosatsu:
@@ -245,12 +204,13 @@ void bsts_cell_lists_release(void) {
 
 // Closures: see BSTS_Closure in bosatsu_runtime.h
 BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn) {
-#if defined(BSTS_RUNTIME_DEBUG_CHECKS)
-    if (slot_len == 0) {
-        fprintf(stderr, "bsts_closure_alloc: a closure has at least one slot; use bsts_boxed_pure_fn for a function that captures nothing\n");
+    // Zero slots select the pure calling convention in call_fnN. Also
+    // check that the header and all slots fit before computing the size.
+    const size_t max_slots = (PTRDIFF_MAX - sizeof(BSTS_Closure)) / sizeof(BValue);
+    if (BSTS_UNLIKELY(slot_len == 0 || slot_len > max_slots)) {
+        fprintf(stderr, "bsts_closure_alloc: invalid slot count %zu\n", slot_len);
         abort();
     }
-#endif
     BSTS_Closure* rc = bsts_alloc_cell(
         sizeof(BSTS_Closure) + slot_len * sizeof(BValue),
         "GC_malloc failure in bsts_closure_alloc");
@@ -268,17 +228,12 @@ BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn) {
     return BSTS_VALUE_FROM_PTR(rc);
 }
 
-// ENUM0 can always be encoded into a BValue, but we define it to
-// be able to get sizeof() to skip the header
-DEFINE_BSTS_ENUM(Enum0,);
-// get_variant and get_enum_index in bosatsu_runtime.h rely on this layout:
-// the tag is at the start, and the fields follow one BValue later.
-_Static_assert(sizeof(Enum0) == sizeof(BValue), "an enum's tag word must be one BValue wide");
-_Static_assert(offsetof(Enum0, tag) == 0, "an enum's tag must be at the start of the object");
-
 #include "bosatsu_generated.h"
 
-DEFINE_BSTS_OBJ(BSTS_External, void* external;);
+typedef struct {
+  void* external;
+  BSTS_FreeFn free_fn;
+} BSTS_External;
 
 typedef struct {
     size_t len;
@@ -315,7 +270,9 @@ static inline BValue bsts_small_int_from_int64_maybe(int64_t value) {
   return bsts_small_int_from_int64_unchecked(value);
 }
 
-#if defined(__SIZEOF_INT128__)
+// In strict C11 mode use the portable operations below.
+#if defined(__SIZEOF_INT128__) && !defined(__STRICT_ANSI__)
+#define BSTS_HAVE_INT128 1
 static inline __int128 bsts_bigint_to_i128(const BSTS_Integer* integer) {
   unsigned __int128 magnitude = (unsigned __int128)integer->words[0];
   if (integer->len > 1U) {
@@ -432,10 +389,9 @@ void bsts_integer_load_op(BValue v, uint32_t* buffer, BSTS_Int_Operand* operand)
     }
 }
 
-// A general structure for a reference counted memory block
-// it is always allocated with len BValue array immediately after
+// Keep the GC-managed values of initialized statics reachable until shutdown.
 typedef struct BSTS_StaticNode {
-  BSTS_OBJ* value;
+  void* value;
   struct BSTS_StaticNode* next;
 } Node;
 
@@ -445,7 +401,7 @@ typedef struct Stack {
 
 static _Atomic Stack statics;
 
-static void push(BSTS_OBJ* static_value) {
+static void push(void* static_value) {
   // TODO what if this malloc fails
   Node* node = GC_malloc_uncollectable(sizeof(Node));
   node->value = static_value;
@@ -461,12 +417,12 @@ static void push(BSTS_OBJ* static_value) {
 
 void free_on_close(BValue v) {
   if (IS_POINTER(v) && v != BSTS_BVALUE_NULL && GC_base(bsts_bvalue_to_ptr(v)) != NULL) {
-    push(BSTS_PTR(BSTS_OBJ, v));
+    push(bsts_bvalue_to_ptr(v));
   }
 }
 
-// Returns NULl when there is nothing to pop
-static BSTS_OBJ* pop(void) {
+// Returns NULL when there is nothing to pop
+static void* pop(void) {
   Stack next;
   Stack current;
   do {
@@ -476,7 +432,7 @@ static BSTS_OBJ* pop(void) {
     }
     next.head = current.head->next; //set the head to the next node
   } while(!atomic_compare_exchange_weak(&statics, &current, next));
-  BSTS_OBJ* rc = current.head->value;
+  void* rc = current.head->value;
   GC_free(current.head);
   return rc;
 }
@@ -547,21 +503,26 @@ void init_statics(void) {
 // alloc_external/get_external are for non-GC payloads that require explicit
 // finalization. GC-managed payloads should be represented directly as BValue
 // pointers and cast with BSTS_PTR/BSTS_VALUE_FROM_PTR.
-void free_external(void* ex, void* data) {
-  BSTS_FreeFn ex_free = (BSTS_FreeFn)data;
-#if defined(BSTS_RUNTIME_DEBUG_CHECKS)
-  assert(ex_free != NULL);
-#endif
-  ex_free(ex);
+// Keep the function pointer in a typed field. The collector's client
+// data is a void pointer and cannot portably carry a function pointer.
+static void free_external(void* wrapper, void* unused) {
+  (void)unused;
+  BSTS_External* ext = wrapper;
+  ext->free_fn(ext->external);
 }
 
-BValue alloc_external(void* data, BSTS_FreeFn free) {
+BValue alloc_external(void* data, BSTS_FreeFn free_fn) {
     BSTS_External* ext = GC_malloc(sizeof(BSTS_External));
-    ext->external = data;
+    if (ext == NULL) {
+        perror("GC_malloc failure in alloc_external");
+        abort();
+    }
 #if defined(BSTS_RUNTIME_DEBUG_CHECKS)
-    assert(free != NULL);
+    assert(free_fn != NULL);
 #endif
-    GC_register_finalizer(ext, free_external, free, NULL, NULL);
+    ext->external = data;
+    ext->free_fn = free_fn;
+    GC_register_finalizer(ext, free_external, NULL, NULL, NULL);
     return BSTS_VALUE_FROM_PTR(ext);
 }
 
@@ -1545,7 +1506,7 @@ int compare_abs(size_t len_a, uint32_t* words_a, size_t len_b, uint32_t* words_b
     }
 }
 
-#if !defined(__SIZEOF_INT128__)
+#if !defined(BSTS_HAVE_INT128)
 static _Bool bsts_mul_i64_overflow(int64_t left, int64_t right, int64_t* out) {
 #if defined(__has_builtin)
 #if __has_builtin(__builtin_mul_overflow)
@@ -1672,7 +1633,7 @@ BValue bsts_integer_add_slow(BValue l, BValue r) {
         int64_t r_int = GET_SMALL_INT(r);
         return bsts_integer_from_int64(l_int + r_int);
     }
-#if defined(__SIZEOF_INT128__)
+#if defined(BSTS_HAVE_INT128)
     if (!l_is_small && r_is_small && (GET_BIG_INT(l)->len <= 2U)) {
         return bsts_integer_from_i128(bsts_bigint_to_i128(GET_BIG_INT(l)) + (__int128)GET_SMALL_INT(r));
     }
@@ -1712,7 +1673,7 @@ BValue bsts_integer_sub_slow(BValue l, BValue r) {
         int64_t r_int = GET_SMALL_INT(r);
         return bsts_integer_from_int64(l_int - r_int);
     }
-#if defined(__SIZEOF_INT128__)
+#if defined(BSTS_HAVE_INT128)
     if (!l_is_small && r_is_small && (GET_BIG_INT(l)->len <= 2U)) {
         return bsts_integer_from_i128(bsts_bigint_to_i128(GET_BIG_INT(l)) - (__int128)GET_SMALL_INT(r));
     }
@@ -2286,7 +2247,7 @@ BValue bsts_integer_times_slow(BValue left, BValue right) {
     if (left_is_small && right_is_small) {
         int64_t l_int = GET_SMALL_INT(left);
         int64_t r_int = GET_SMALL_INT(right);
-#if defined(__SIZEOF_INT128__)
+#if defined(BSTS_HAVE_INT128)
         __int128 wide = ((__int128)l_int) * ((__int128)r_int);
         if ((wide >= (__int128)BSTS_SMALL_INT_MIN) && (wide <= (__int128)BSTS_SMALL_INT_MAX)) {
             return bsts_small_int_from_int64_unchecked((int64_t)wide);
@@ -3315,7 +3276,7 @@ BValue bsts_integer_mod(BValue l, BValue r) {
 }
 
 void free_statics(void) {
-  BSTS_OBJ* rc;
+  void* rc;
   do {
     rc = pop();
     if (rc == NULL) return;

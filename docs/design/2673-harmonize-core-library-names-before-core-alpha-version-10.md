@@ -338,8 +338,7 @@ assertion. The runtime uses that version in its initialization symbol,
 so a stale archive fails to link even with the right headers. Bump the
 number in `bosatsu_runtime.h` and `ClangGen` when breaking the contract.
 
-The two layouts, declared in `bosatsu_ext_Bosatsu_l_Array.h` and
-`bosatsu_ext_Bosatsu_l_Bytes.h`, are part of the runtime's interface.
+Both layouts are part of the public interface in `bosatsu_runtime.h`.
 Generated code may read the pointer and the length, which keeps open
 compiling a fold or a map over a known function to a loop over the items,
 without a change to the runtime. Both `data` pointers are `const`: the

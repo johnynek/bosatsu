@@ -1,7 +1,7 @@
 #ifndef BOSATSU_ARRAY_INTERNAL_H
 #define BOSATSU_ARRAY_INTERNAL_H
 
-#include "bosatsu_ext_Bosatsu_l_Array.h"
+#include "bosatsu_runtime.h"
 
 #include <stdint.h>
 #include <stdio.h>

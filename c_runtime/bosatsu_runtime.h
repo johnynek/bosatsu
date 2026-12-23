@@ -1,6 +1,7 @@
 #ifndef BOSATSU_RUNTIME_H
 #define BOSATSU_RUNTIME_H
 
+#include <float.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -47,15 +48,20 @@
  *   - Nat-like enums (zero, succ(n)): the small integer encoding.
  *   - Int64 and Float64: the raw 64 bits.
  *   - Char: the code point's UTF-8 bytes, packed into an immediate.
- *   - String: an immediate for up to 5 bytes of UTF-8, else a pointer to a
- *     BSTS_String.
- *   - functions: a function that captures nothing is its address, shifted
- *     into an immediate. A closure is a pointer to a BSTS_Closure.
+ *   - Array: a pointer to a BSTS_Array.
+ *   - String and Bytes: either an immediate holding up to 5 bytes or a
+ *     pointer to a BSTS_String or BSTS_Bytes, even for short values.
+ *   - functions: a pointer to a BSTS_Closure, or an immediate encoding
+ *     of a function pointer when there are no captures.
  */
 typedef uintptr_t BValue;
 // Bosatsu requires a 64-bit platform: Int64 and Float64 values are packed
 // directly into a BValue, so a narrower BValue would silently truncate them.
 _Static_assert(sizeof(BValue) == 8, "Bosatsu requires a 64-bit platform (BValue must be 64 bits)");
+_Static_assert(sizeof(void*) == 8 && sizeof(size_t) == 8, "Bosatsu requires 64-bit pointers and sizes");
+_Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 && DBL_MANT_DIG == 53 &&
+               DBL_MIN_EXP == -1021 && DBL_MAX_EXP == 1024,
+               "Bosatsu Float64 requires binary64 doubles");
 typedef uint32_t ENUM_TAG;
 
 // First-class single-field constructors (e.g. Duration) are boxed as
@@ -104,12 +110,11 @@ typedef struct BSTS_String_View {
 } BSTS_String_View;
 
 // The layout of a String that is not an immediate: `len` bytes of UTF-8
-// starting at `bytes`. It is the layout of a Bytes (BSTS_Bytes in
-// bosatsu_ext_Bosatsu_l_Bytes.h), whose short values are immediates with
-// the encoding of a tiny String, so a String and its UTF-8 bytes look
-// alike in both forms. Like the layout of a Bytes it is part of the
-// runtime's interface: generated code builds static strings with
-// BSTS_STATIC_STRING_INIT and may read both fields.
+// starting at `bytes`. It has the same field offsets as BSTS_Bytes below.
+// The immediate encodings are identical. Heap headers have distinct C
+// types. Share the byte storage between them without casting the headers.
+// Generated code builds static strings with BSTS_STATIC_STRING_INIT and
+// may read both fields.
 //   - bytes[0] through bytes[len - 1] are well-formed UTF-8. They are not
 //     written once Bosatsu code can see the String, and nothing promises a
 //     NUL after them.
@@ -147,16 +152,23 @@ typedef BValue (*BConstruct)(void);
 // generated code can inline them: each is one or two instructions, and
 // pattern matching does little else.
 
-// Whether a value is an immediate (low bits 01) and not a pointer (low bits
-// 00). No other low bits occur among enum, struct and function values, so
-// testing the lowest bit is enough.
+// Use this only for types that distinguish pointers from immediates by
+// the low bit. Raw Int64 and Float64 values, unboxed enum tags and erased
+// structs can have arbitrary low bits.
 static inline _Bool bsts_is_immediate(BValue v) {
   return (v & (BValue)0x1) != 0;
 }
 
-// (&BValue, int) -> &BValue
+// A struct of arity >= 2 is an array of exactly that many BValues.
+// A boxed tagless variant uses the same array layout, even at arity one.
+// The caller knows the arity from the type. There is no length or header.
+// A zero-field struct is unit and a one-field struct is its field. Neither
+// can be indexed. Only read fields in range, in declaration order.
+static inline const BValue* bsts_struct_fields(BValue v) {
+  return BSTS_CONST_PTR(BValue, v);
+}
 static inline BValue get_struct_index(BValue v, int idx) {
-  return BSTS_CONST_PTR(BValue, v)[idx];
+  return bsts_struct_fields(v)[idx];
 }
 
 // Enums none of whose variants has fields, such as Bool and Comparison: the
@@ -181,22 +193,33 @@ static inline ENUM_TAG get_variant_value(BValue v) {
 
 // Enums with two or more variants that have fields. Such a variant is a
 // pointer to a word holding its tag, followed by its fields (alloc_enumN).
-// The tag and the fields are read as a plain ENUM_TAG and as plain BValues,
-// which is what alloc_enumN stores, whichever variant it built.
+// The rest of the first word is padding. Read the tag through its own
+// type, then use the active variant's arity to index fields. A tag and
+// its fields do not form an array of BValues.
+typedef struct BSTS_Enum {
+  ENUM_TAG tag;
+  BValue fields[];
+} BSTS_Enum;
+
+_Static_assert(offsetof(BSTS_Enum, fields) == sizeof(BValue),
+               "enum fields must start one word after the tag");
+_Static_assert(sizeof(BSTS_Enum) == sizeof(BValue),
+               "the enum header must occupy one word");
 
 // &BValue -> Tag
 static inline ENUM_TAG get_variant(BValue v) {
   if (bsts_is_immediate(v)) return get_variant_value(v);
-  return *BSTS_CONST_PTR(ENUM_TAG, v);
+  return BSTS_CONST_PTR(BSTS_Enum, v)->tag;
 }
 // (&BValue, int) -> &BValue
 static inline BValue get_enum_index(BValue v, int idx) {
-  return BSTS_CONST_PTR(BValue, v)[idx + 1];
+  return BSTS_CONST_PTR(BSTS_Enum, v)->fields[idx];
 }
 
 // Enums with exactly one variant that has fields, such as Option and List.
 // Only that variant is a pointer, so it needs no tag: it is a pointer to its
 // fields (alloc_taglessN), and telling the variants apart reads no memory.
+// The fields form a BValue array in declaration order, even at arity one.
 //
 // The variant is always an object of its own, even with a single field: a
 // Some(x) is a pointer to a cell that holds x, and never x itself. That is
@@ -217,7 +240,7 @@ static inline ENUM_TAG get_variant_tagless(BValue v, ENUM_TAG boxed_variant) {
 }
 // (&BValue, int) -> &BValue
 static inline BValue get_tagless_index(BValue v, int idx) {
-  return BSTS_CONST_PTR(BValue, v)[idx];
+  return bsts_struct_fields(v)[idx];
 }
 
 // Both the copy and static constructors require well-formed UTF-8.
@@ -456,6 +479,8 @@ static inline int64_t bsts_integer_small_value(BValue value) {
 }
 
 // A non-small Int points to this layout. Published values are immutable.
+// Use integer->words. A flexible array member can start before the end
+// of the padding included in sizeof(BSTS_Integer).
 // sign is true for a negative number. words[0] holds the low 32 bits of
 // the absolute value and words[len - 1] is nonzero.
 typedef struct BSTS_Integer {
@@ -660,6 +685,130 @@ static inline _Bool bsts_index_in_range(int64_t idx, size_t len) {
   return (uint64_t)idx < (uint64_t)len;
 }
 
+// The layout of an Array value: `len` items starting at `data`.
+//
+// This layout is part of the runtime's interface. Generated code and other
+// externals may read both fields, so that a loop over an array can be
+// compiled to a loop over `data`. They may rely on the following.
+//
+//   - data[0] through data[len - 1] are the items in index order. They are
+//     never written once Bosatsu code can see the array.
+//   - When len is zero, data is not read and may be NULL.
+//   - A slice is another header whose data points into the same storage.
+//     So data is not always the start of an allocation. The collector has
+//     to follow a pointer into the middle of one, and what that asks of the
+//     runtime and of an external is under "Pointers into the middle of an
+//     allocation" below.
+//
+// The header is two words, the collector's smallest cell.
+typedef struct {
+  const BValue* data;
+  size_t len;
+} BSTS_Array;
+
+_Static_assert(sizeof(BSTS_Array) == 2 * sizeof(BValue), "an Array header must stay two words");
+
+// The longest array whose storage, with the collector's padding, has a size
+// that fits in ptrdiff_t.
+#define BSTS_ARRAY_MAX_LEN ((size_t)(PTRDIFF_MAX / sizeof(BValue)) - 1)
+
+// Allocate scanned storage for len BValues, or return NULL for zero.
+// An unsupported length or allocation failure aborts with a diagnostic
+// naming operation. Initialize every slot before publishing the array.
+// For Float64 elements use bsts_float64_from_double and
+// bsts_float64_to_double on individual BValues. Accessing these slots
+// through a double pointer violates C's aliasing rules.
+BValue* bsts_array_alloc_data(const char* operation, size_t len);
+
+// Share len initialized items without copying. Use storage from the
+// allocator above, a slice of it or static storage visible to the collector.
+// The items must stay alive and immutable for the lifetime of the Array.
+// Empty arrays keep no pointer. An invalid length or missing data aborts.
+BValue bsts_array_wrap(const BValue* data, size_t len);
+
+// A Bytes value has one of two forms.
+//
+//   - An immediate, for at most BSTS_TINY_BYTES_MAX_LEN bytes. It has the
+//     encoding of a tiny String (BSTS_TINY_STRING_LITERAL). The low
+//     byte holds the tag and length. The bytes follow in memory order.
+//     A short slice needs no allocation, and a tiny String and its
+//     UTF-8 bytes are the same word.
+//   - A pointer to a BSTS_Bytes: `len` bytes starting at `data`. This is the
+//     layout of an Array with one-byte items. As for BSTS_Array,
+//     the bytes are never written once Bosatsu code can see the value, data
+//     may be NULL when len is zero, and a slice points into the storage of
+//     the value it came from. A Bytes made from a String points into that
+//     String's storage.
+//
+// Both forms are part of the runtime's interface. Every Bytes the runtime
+// builds that fits an immediate is one. A reader does not rely on that,
+// since a BSTS_Bytes written by hand can be any length: it takes the bytes
+// with bsts_bytes_view, or tests bsts_is_immediate as that does.
+#define BSTS_TINY_BYTES_MAX_LEN BSTS_TINY_STRING_MAX_LEN
+
+typedef struct {
+  const uint8_t* data;
+  size_t len;
+} BSTS_Bytes;
+
+_Static_assert(sizeof(BSTS_Bytes) == 2 * sizeof(BValue), "a Bytes header must stay two words");
+
+// A tiny Bytes borrows the representation of a BValue. Reading an
+// arbitrary object's bytes this way requires a character type in C11.
+_Static_assert(_Generic((uint8_t)0, unsigned char: 1, default: 0),
+               "Bosatsu requires uint8_t to be unsigned char");
+
+// The bytes of a value in either form. For an immediate, data points into
+// the word at `value_ref`. It is good only while that word stays where it is
+// and unchanged, so it must not be kept in anything that outlives the
+// variable: copy the bytes, or keep the BValue and take the view again.
+static inline BSTS_Bytes bsts_bytes_view(const BValue* value_ref) {
+  BValue value = *value_ref;
+  if (bsts_is_immediate(value)) {
+    BSTS_Bytes view;
+    view.data = (const uint8_t*)bsts_tiny_string_data_ptr(value_ref);
+    view.len = bsts_tiny_string_len(value);
+    return view;
+  }
+  return *BSTS_CONST_PTR(BSTS_Bytes, value);
+}
+
+// Whether the `width` bytes that start at `idx` are all among `len` bytes.
+// Written so that nothing overflows for any idx.
+static inline _Bool bsts_width_in_range(int64_t idx, size_t len, size_t width) {
+  return idx >= 0 && len >= width && (uint64_t)idx <= (uint64_t)(len - width);
+}
+
+// These loads require 4 or 8 readable bytes. Check the visible length
+// with bsts_width_in_range before forming the pointer into a Bytes view.
+// Shifting individual bytes works at any alignment on either byte order.
+// Compilers can use one load with a byte swap when the orders differ.
+static inline uint32_t bsts_load_le32(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint32_t bsts_load_be32(const uint8_t* p) {
+  return (uint32_t)p[3] | ((uint32_t)p[2] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[0] << 24);
+}
+
+static inline uint64_t bsts_load_le64(const uint8_t* p) {
+  return (uint64_t)bsts_load_le32(p) | ((uint64_t)bsts_load_le32(p + 4) << 32);
+}
+
+static inline uint64_t bsts_load_be64(const uint8_t* p) {
+  return (uint64_t)bsts_load_be32(p + 4) | ((uint64_t)bsts_load_be32(p) << 32);
+}
+
+// Storage for `len` bytes, or NULL when `len` is zero. A length the address
+// space cannot hold, or a failed allocation, prints a message and aborts.
+uint8_t* bsts_bytes_alloc_data(size_t len);
+// A Bytes of the `len` bytes at `data`. At most BSTS_TINY_BYTES_MAX_LEN
+// bytes are copied into an immediate. More are shared: `data` must stay
+// valid, where the collector can see it or in static data, and must not be
+// written again.
+BValue bsts_bytes_wrap(const uint8_t* data, size_t len);
+BValue bsts_bytes_empty(void);
+
 // Int64 values are stored by packing signed two's-complement bits into the
 // BValue word.
 static inline BValue bsts_int64_from_bits(uint64_t bits) {
@@ -748,19 +897,19 @@ static inline int bsts_float64_cmp_total(BValue left, BValue right) {
 }
 
 // Wrap non-GC (e.g. malloc-backed) payload data with a finalizer callback.
-// Contract: free_fn is expected to be non-NULL for this representation.
+// The non-NULL callback receives the same payload passed to alloc_external
+// and returned by get_external. The collector owns the wrapper.
 // For GC-managed payloads with no finalizer, use BSTS_VALUE_FROM_PTR/BSTS_PTR directly.
-BValue alloc_external(void* eval, BSTS_FreeFn free_fn);
+BValue alloc_external(void* data, BSTS_FreeFn free_fn);
 // Unwrap payloads created by alloc_external.
 void* get_external(BValue v);
 
 // Function values.
 //
-// A function that captures nothing is its address, shifted into an
-// immediate. A closure is a pointer to a BSTS_Closure: the function, which
-// takes the captured values (the slots) as its first argument, then the
-// slots. A function whose address is too wide for an immediate is boxed as
-// a BSTS_Closure with no slots.
+// A capturing closure points to a BSTS_Closure. Its function takes the
+// captured values (slots) as its first argument. A function with no
+// captures uses either an immediate address or a zero-slot BSTS_Closure.
+// Call either representation through call_fnN with the correct arity.
 //
 // The function is stored without its type, since closures of every arity
 // share this layout. It is always called through the type it was given:
@@ -771,6 +920,9 @@ typedef struct BSTS_Closure {
   size_t slot_len;
   BValue slots[];
 } BSTS_Closure;
+
+_Static_assert(offsetof(BSTS_Closure, slots) == 2 * sizeof(BValue),
+               "closure slots must start after two words");
 
 // A new closure with slot_len > 0 slots, returned as its slots, which the
 // caller then fills in: they are all zero until it does. Use
@@ -798,10 +950,16 @@ static inline _Bool bsts_fn_is_immediate(BValue fn) {
 }
 
 static inline BValue bsts_boxed_pure_fn(BSTS_AnyFn fn) {
+  // Immediate functions require function pointers to round-trip through
+  // uintptr_t on this target. C11 guarantees that only for void pointers.
+  // Define BSTS_BOX_PURE_FUNCTIONS when building the runtime and generated
+  // code to use the existing zero-slot representation for every pure fn.
+#if !defined(BSTS_BOX_PURE_FUNCTIONS)
   uintptr_t fn_int = (uintptr_t)fn;
   if (BSTS_LIKELY(fn_int <= (UINTPTR_MAX >> 2))) {
     return (BValue)((fn_int << 2) | (uintptr_t)0x1);
   }
+#endif
   return bsts_boxed_fn_alloc(fn);
 }
 

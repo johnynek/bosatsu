@@ -2509,30 +2509,31 @@ static void assert_child_aborts(VoidFn fn, const char* message) {
   }
 }
 
-static void call_string_copy_too_large() {
+static void call_string_copy_too_large(void) {
   (void)bsts_string_from_utf8_bytes_copy(BSTS_STRING_MAX_LEN + 1, "x");
 }
 
-static void call_string_static_too_large() {
+static void call_string_static_too_large(void) {
   (void)bsts_string_from_utf8_bytes_static(BSTS_STRING_MAX_LEN + 1, "x");
 }
 
-static void call_string_alloc_too_large() {
+static void call_string_alloc_too_large(void) {
   char* out;
   (void)bsts_string_alloc(BSTS_STRING_MAX_LEN + 1, &out);
 }
 
-#if defined(BSTS_RUNTIME_DEBUG_CHECKS)
-static BValue closure_zero_abort_fn(BValue *slots, BValue arg) {
+static BValue closure_abort_fn(BValue *slots, BValue arg) {
   (void)slots;
   return arg;
 }
 
-static void call_alloc_closure_zero() {
-  (void)alloc_closure1(0, NULL, closure_zero_abort_fn);
+static void call_alloc_closure_zero(void) {
+  (void)alloc_closure1_slots(0, closure_abort_fn);
 }
-#endif
 
+static void call_alloc_closure_too_large(void) {
+  (void)alloc_closure1_slots(SIZE_MAX, closure_abort_fn);
+}
 #endif
 
 void assert_option_float_bits(BValue opt, uint64_t expected, const char* message) {
@@ -2634,7 +2635,7 @@ static BValue array_float_mul_fn(BValue left, BValue right) {
       bsts_float64_to_double(left) * bsts_float64_to_double(right));
 }
 
-void test_runtime_enum_struct() {
+void test_runtime_enum_struct(void) {
   BValue s1 = alloc_struct2(alloc_enum0(0), alloc_enum0(1));
   assert(get_variant(get_struct_index(s1, 0)) == 0, "index0 == alloc_enum0");
   assert(get_variant(get_struct_index(s1, 1)) == 1, "index0 == alloc_enum0(1)");
@@ -3015,7 +3016,7 @@ static void test_integer_inc_dec(void) {
   }
 }
 
-void test_integer() {
+void test_integer(void) {
   assert_int_string(bsts_integer_from_int(0), "0", "to_string 0");
   assert_int_string(bsts_integer_from_int(-1), "-1", "to_string -1");
   assert_int_string(bsts_integer_from_int(123456), "123456", "to_string 123456");
@@ -3576,7 +3577,7 @@ static void test_slices_keep_their_storage_alive(void) {
   }
 }
 
-void test_runtime_strings() {
+void test_runtime_strings(void) {
 
   char* hello = "hello1";
 
@@ -3896,7 +3897,7 @@ static int float64_reference_cmp(uint64_t left, uint64_t right) {
   return (left_key > right_key) - (left_key < right_key);
 }
 
-void test_float64() {
+void test_float64(void) {
   uint64_t bits_cases[] = {
     UINT64_C(0x0000000000000000),
     UINT64_C(0x8000000000000000),
@@ -4023,7 +4024,7 @@ void test_float64() {
   }
 }
 
-void test_int64() {
+void test_int64(void) {
   uint64_t bits_cases[] = {
     UINT64_C(0x0000000000000000),
     UINT64_C(0x0000000000000001),
@@ -5066,7 +5067,7 @@ static void test_bytes_int64(void) {
       "cmp_Bytes sorts a proper prefix first");
 }
 
-void test_array_int64() {
+void test_array_int64(void) {
   BValue tabulate_fn = alloc_boxed_pure_fn1(array_identity_i64_fn);
   BValue default_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
   BValue fold_index_fn = alloc_boxed_pure_fn3(array_fold_index_sum_fn);
@@ -5212,9 +5213,10 @@ void test_array_int64() {
       "zip_sumf_Array truncates before reading past the shorter input");
 }
 
-void test_prog_assoc() {
-#if !defined(_WIN32) && defined(BSTS_RUNTIME_DEBUG_CHECKS)
+void test_prog_assoc(void) {
+#if !defined(_WIN32)
   assert_child_aborts(call_alloc_closure_zero, "zero-capture closures must use alloc_boxed_pure_fn");
+  assert_child_aborts(call_alloc_closure_too_large, "closure allocation must check the slot count");
 #endif
 
   // The tree stays as written, so every runner pushes the same frames.
@@ -5584,7 +5586,7 @@ static void test_file_mtime(void) {
   assert(after.st_atime == before.st_atime, "set_mtime preserves access time");
 }
 
-void test_io_core_libuv_effects() {
+void test_io_core_libuv_effects(void) {
   BValue wall_test = alloc_boxed_pure_fn1(io_core_now_wall_test_fn);
   BValue wall = assert_prog_success(
       bsts_Bosatsu_Prog_run_test(wall_test),
@@ -7949,7 +7951,7 @@ static void test_run_teardown(void) {
 }
 #endif
 
-void test_prog_runner_loop() {
+void test_prog_runner_loop(void) {
   assert_prog_success_int(
       bsts_Bosatsu_Prog_run_test(alloc_boxed_pure_fn1(prog_runner_inline_test_fn)),
       "7", "Inline completion should resume on the loop and bound subsequent turns");

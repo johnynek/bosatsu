@@ -117,7 +117,7 @@ bosatsu_ext_Bosatsu_l_Prog.o: bosatsu_ext_Bosatsu_l_Prog.c bosatsu_ext_Bosatsu_l
 bosatsu_ext_Bosatsu_l_IO_l_Core.o: bosatsu_ext_Bosatsu_l_IO_l_Core.c bosatsu_ext_Bosatsu_l_Prog_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_IO_l_Core.c
 
-bosatsu_ext_Bosatsu_l_Bytes.o: bosatsu_ext_Bosatsu_l_Bytes.c bosatsu_ext_Bosatsu_l_Bytes.h bosatsu_array_internal.h bosatsu_ext_Bosatsu_l_Array.h bosatsu_runtime.o
+bosatsu_ext_Bosatsu_l_Bytes.o: bosatsu_ext_Bosatsu_l_Bytes.c bosatsu_ext_Bosatsu_l_Bytes.h bosatsu_array_internal.h bosatsu_runtime.o
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_ext_Bosatsu_l_Bytes.c
 
 bosatsu_ext_Bosatsu_l_Array.o: bosatsu_ext_Bosatsu_l_Array.c bosatsu_ext_Bosatsu_l_Array.h bosatsu_array_internal.h bosatsu_runtime.o
@@ -147,7 +147,6 @@ boehm_example: boehm_example.c
 IO_HEADERS := $(wildcard bosatsu_ext_Bosatsu_l_IO_l_*.h)
 
 PUBLIC_HEADERS := bosatsu_decls_generated.h \
-	bosatsu_generated.h \
 	bosatsu_ext_Bosatsu_l_Predef.h \
 	bosatsu_ext_Bosatsu_l_Prog.h \
 	bosatsu_ext_Bosatsu_l_Prog_l_Concurrent.h \
@@ -170,8 +169,14 @@ test_external: test_external.c bosatsu_platform.a $(PUBLIC_HEADERS)
 	set -eu; root=$$(mktemp -d); trap 'rm -rf "$$root"' EXIT; \
 	$(MAKE) install ROOTDIR="$$root" VERSION=test; \
 	prefix="$$root/.bosatsuc/test"; \
+	test ! -e "$$prefix/include/bosatsu_generated.h"; \
 	cp test_external.c "$$root/"; \
 	$(CC) -I"$$prefix/include" $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror \
 	  "$$root/test_external.c" "$$prefix/lib/bosatsu_platform.a" \
 	  $(LDFLAGS) $(ALL_LIBS) -o "$$root/test_external"; \
-	"$$root/test_external"
+	"$$root/test_external"; \
+	$(CC) -I"$$prefix/include" $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror \
+	  -std=c11 -pedantic-errors -D_DEFAULT_SOURCE -DBSTS_BOX_PURE_FUNCTIONS \
+	  "$$root/test_external.c" "$$prefix/lib/bosatsu_platform.a" \
+	  $(LDFLAGS) $(ALL_LIBS) -o "$$root/test_boxed"; \
+	"$$root/test_boxed"
