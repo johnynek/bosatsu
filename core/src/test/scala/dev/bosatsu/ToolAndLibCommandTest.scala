@@ -9339,8 +9339,8 @@ main = 0
     val src = """package Countdown
                 |def go(rem: Int, done: Int) -> Int:
                 |  loop rem:
-                |    case _ if cmp_Int(rem, 0) matches LT | EQ: done
-                |    case _: go(rem.sub(1), done.add(1))
+                |    if cmp_Int(rem, 0) matches LT | EQ: done
+                |    else: go(rem.sub(1), done.add(1))
                 |checks = Assertion(eq_Int(go(50, 0), 50), "countdown")
                 |""".stripMargin
     val input = "Countdown.bosatsu"

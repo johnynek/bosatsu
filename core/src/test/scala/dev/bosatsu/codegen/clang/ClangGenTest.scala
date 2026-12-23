@@ -1076,9 +1076,9 @@ export run
 def run(stop: Int) -> Int:
   def go(rem: Int, bit: Int) -> Int:
     loop rem:
-      case _ if bit.eq_Int(stop): rem
-      case _ if cmp_Int(rem, 0) matches LT | EQ: bit
-      case _:
+      if bit.eq_Int(stop): rem
+      if cmp_Int(rem, 0) matches LT | EQ: bit
+      else:
         next = bit.add(1)
         if next.eq_Int(8):
           go(rem.sub(1), 0)
@@ -1138,9 +1138,9 @@ export run
 def run(n: Int, initial: Int) -> (Int, Int, Int):
   def go(rem: Int, done: Int, acc: Int) -> (Int, Int, Int):
     loop rem:
-      case _ if cmp_Int(rem, 0) matches LT | EQ: (rem, done, acc)
-      case _ if done.eq_Int(2): (rem, done, acc)
-      case _: go(rem.sub(1), done.add(1), acc.add(1))
+      if cmp_Int(rem, 0) matches LT | EQ: (rem, done, acc)
+      if done.eq_Int(2): (rem, done, acc)
+      else: go(rem.sub(1), done.add(1), acc.add(1))
   go(n.mul(n).add(1), 0, initial)
 """), "run")
     val fn = extractCFunction(code, "Guarded_l_run(")

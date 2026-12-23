@@ -8,11 +8,11 @@ import dev.bosatsu.smt.{IntDecide, SmtExpr as S}
 import Expr.{FalseExpr, TrueExpr, UnitExpr}
 import ExprTraversal.foldNodesWhile
 
-/** A representation choice for C, made after Matchless cleanup and inlining.
-  * Only the control flow from Lowering.buildLoopExpr is interpreted here.
-  * Computations outside the linear fragment keep their ordinary representation.
+/** Find loop counters a backend can represent as signed 64-bit integers
+  * after Matchless cleanup and inlining. Only the control flow from
+  * Lowering.buildLoopExpr is interpreted here.
   */
-private[bosatsu] object IntLoop {
+object IntLoop {
   type Name = Either[LocalAnon, Bindable]
 
   // Every nonconstant term reads the value at the start of this iteration.
@@ -28,7 +28,7 @@ private[bosatsu] object IntLoop {
         case Read(slot, _) => slots(slot)
       }
 
-    def integer: S.IntExpr =
+    private[IntLoop] def integer: S.IntExpr =
       this match {
         case Const(n) => S.IntConst(n)
         case Read(slot, step) =>
@@ -38,8 +38,13 @@ private[bosatsu] object IntLoop {
   }
   import Term.*
 
+  // A single comparison supplies a fact on each branch and can be emitted
+  // directly. Nested Ifs already accumulate facts along a path. For a
+  // compound condition, a false conjunction does not tell us which operand
+  // failed. Keep the original short-circuit evaluation and assume nothing
+  // until we can model the paths through the operands.
   final case class Test(left: Term, rel: CompareRel, right: Term) {
-    def fact: S.BoolExpr = {
+    private[IntLoop] def fact: S.BoolExpr = {
       val a = left.integer
       val b = right.integer
       rel match {
@@ -53,7 +58,10 @@ private[bosatsu] object IntLoop {
     }
   }
 
-  // Retain the original RHS for every use which still needs a BValue.
+  /** Retain the original expressions for uses that need an ordinary Int.
+    * In an Update, evaluate boxed assignments before overwriting native
+    * slots. Each native assignment reads only its own old slot or a constant.
+    */
   enum Body[A] {
     case Bind(name: Name, rhs: Expr[A], term: Option[Term], in: Body[A])
     case Branch(cond: BoolExpr[A], test: Option[Test], yes: Body[A], no: Body[A])
@@ -64,6 +72,11 @@ private[bosatsu] object IntLoop {
     )
   }
 
+  /** Evaluate initializers once in order. With no guard, emit only `body`.
+    * Otherwise use `body` when the guard slot's initial Int is in
+    * [0, 2^63 - 1]. A backend may use a narrower check. On failure run
+    * `loop` with the original values. Only `slots` have a signed range proof.
+    */
   final case class Plan[A](
       init: NonEmptyList[(LocalAnonMut, Expr[A])],
       loop: WhileExpr[A],
@@ -77,6 +90,9 @@ private[bosatsu] object IntLoop {
   private def variable(slot: LocalAnonMut): S.IntExpr =
     S.Var(s"x${slot.ident}")
 
+  // BigInteger.bitLength excludes the sign bit. For negative n it is the
+  // bit length of -n - 1, so both -2^63 and 2^63 - 1 need 63 bits. The
+  // adjacent values outside the signed 64-bit range each need 64.
   private def literal[A](e: Expr[A]): Option[Long] = e match {
     case Literal(Lit.Integer(n)) if n.bitLength < 64 => Some(n.longValue)
     case _ => None
@@ -152,9 +168,12 @@ private[bosatsu] object IntLoop {
     foldNodesWhile(e, true)(identity) {
       case (_, SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)) => false
       case (_, m: LocalAnonMut) => !hidden(m)
-      case (_, App(fn, _)) =>
+      case (ok, App(fn, _)) =>
+        // This pre-order fold stops at the first false. Record the call
+        // here, then let the fold check the function and every argument
+        // for nested mutable bindings, writes and hidden reads.
         visitCall(fn)
-        true
+        ok
       case (ok, _) => ok
     }
 
@@ -165,6 +184,10 @@ private[bosatsu] object IntLoop {
   private val loopBudget = 64
   private val workLimit = 2000L
 
+  /** Analyze a loop together with its initializers. Start with
+    * `compilationBudget` and pass the remaining budget to the next call,
+    * even when the result is None.
+    */
   def plan[A](block: LetMut[A], budget: Int): (Option[Plan[A]], Int) = {
     var remaining = budget
     def prove(goal: S.BoolExpr, facts: Facts): Boolean =

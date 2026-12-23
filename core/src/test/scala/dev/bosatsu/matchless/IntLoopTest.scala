@@ -66,6 +66,40 @@ class IntLoopTest extends munit.FunSuite {
     assertEquals(plan(loop(Literal(Lit(-1)), zero, body)), None)
   }
 
+  test("signed literal seeds include both endpoints and exclude their neighbors") {
+    val body = If(stop, exit, Always(SetMut(rem, adjust(rem, -1)), UnitExpr))
+    def initial(n: BigInt): Option[Map[LocalAnonMut, Long]] =
+      plan(loop(Literal(Lit.Integer(n.bigInteger)), zero, body)).map(_.constants)
+
+    val limit = BigInt(1) << 63
+    assertEquals(initial(-limit - 1), None)
+    assertEquals(initial(-limit), Some(Map(rem -> Long.MinValue)))
+    assertEquals(initial(limit - 1), Some(Map(rem -> Long.MaxValue)))
+    assertEquals(initial(limit), None)
+  }
+
+  test("a false conjunction cannot justify decrementing the counter") {
+    val both = And(stop, CompareInt(count, CompareRel.Eq, zero))
+    // After one step, rem is zero but count is one. Only the second
+    // comparison fails, so the next decrement would take rem below zero.
+    assertEquals(plan(loop(one, zero, If(both, exit, step))), None)
+    val checked = If(stop, exit, If(both, exit, step))
+    assertEquals(plan(loop(one, zero, checked)).map(_.slots), Some(Set(rem, count)))
+  }
+
+  test("read-only checks descend into the callee and all arguments") {
+    val fn = Local(Identifier.Name("work"))
+    def accepts(f: Expr[Unit], arg: Expr[Unit]): Boolean = {
+      val call = App(f, NonEmptyList.of(count, arg))
+      val body = If(stop, exit, next(adjust(rem, -1), call))
+      plan(loop(one, zero, body)).isDefined
+    }
+    assert(accepts(fn, one))
+    assert(!accepts(Always(SetMut(rem, zero), fn), one))
+    assert(!accepts(fn, LetMut(LocalAnonMut(6), one)))
+    assert(!accepts(fn, Always(SetMut(rem, zero), one)))
+  }
+
   test("the reset interval is checked on both back edges") {
     val n = Identifier.Name("next")
     def reset(v: Expr[Unit]): Expr[Unit] =

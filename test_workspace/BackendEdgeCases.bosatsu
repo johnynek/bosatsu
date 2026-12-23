@@ -250,11 +250,11 @@ test_boxed = TestSuite("A variant with one field", [
 def counters(seed: Int, initial: Int) -> (Int, Int, Int):
   def go(fuel: Int, steps: Int, acc: Int) -> (Int, Int, Int):
     loop fuel:
-      case _ if cmp_Int(fuel, 0) matches LT | EQ:
+      if cmp_Int(fuel, 0) matches LT | EQ:
         (fuel, steps, acc)
-      case _ if steps.eq_Int(2):
+      if steps.eq_Int(2):
         (fuel, steps, acc)
-      case _:
+      else:
         go(fuel.sub(1), steps.add(1), acc.add(1))
   go(seed, 0, initial)
 
