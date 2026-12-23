@@ -1599,9 +1599,124 @@ class RingOptLaws extends munit.ScalaCheckSuite {
     lawProp
   }
 
+  property("unConstMult pulls constant-sum signs through products") {
+    def productShapes(
+        x: Expr[BigInt],
+        y: Expr[BigInt],
+        k: Expr[BigInt]
+    ): List[Expr[BigInt]] =
+      List(
+        Mult(x, Mult(y, k)),
+        Mult(x, Mult(k, y)),
+        Mult(Mult(x, k), y),
+        Mult(Mult(k, x), y)
+      )
+
+    def check(
+        x: Expr[BigInt],
+        y: Expr[BigInt],
+        k: Expr[BigInt],
+        c: BigInt
+    ): Unit = {
+      assertEquals(Expr.toValue(k), BigInt(-1))
+      assert(c.abs >= 2)
+
+      val expected: Option[(BigInt, Expr[BigInt])] = Some((-c, Mult(x, y)))
+      val products = productShapes(x, y, k)
+      products.foreach { product =>
+        val expressions: List[Expr[BigInt]] = List(
+          Mult(product, Integer(c)),
+          Mult(Integer(c), product)
+        )
+        expressions.foreach { expr =>
+          val result = expr.unConstMult
+          assertEquals(result, expected, show"expr=$expr")
+
+          result.foreach { case (coefficient, residual) =>
+            val reconstructed: Expr[BigInt] = Mult(Integer(coefficient), residual)
+            assertEquals(Expr.toValue(reconstructed), Expr.toValue(expr))
+
+            val originalCounts = Expr.opCounts(expr)
+            val extractedCounts = Expr.opCounts(reconstructed)
+            assert(
+              extractedCounts.asCheapOrCheaperThan(originalCounts),
+              show"expr=$expr, reconstructed=$reconstructed"
+            )
+            assertEquals(residual.unConstMult, None, show"residual=$residual")
+          }
+        }
+      }
+    }
+
+    val symbols: List[Expr[BigInt]] =
+      List(Symbol(BigInt(0)), Symbol(BigInt(1)))
+    val negativeUnitSums: List[Expr[BigInt]] = List(
+      Add(Zero, Integer(BigInt(-1))),
+      Add(Integer(BigInt(-1)), Zero),
+      Add(Integer(BigInt(1)), Integer(BigInt(-2))),
+      Add(Integer(BigInt(-2)), Integer(BigInt(1)))
+    )
+    val coefficients = List(BigInt(2), BigInt(-2), BigInt(3), BigInt(-3))
+
+    val x = Symbol(BigInt(0))
+    val y = Symbol(BigInt(1))
+
+    def checkBoundary(
+        k: Expr[BigInt],
+        expected: (BigInt, Expr[BigInt])
+    ): Unit =
+      productShapes(x, y, k).foreach { product =>
+        val expressions: List[Expr[BigInt]] = List(
+          Mult(product, Integer(BigInt(2))),
+          Mult(Integer(BigInt(2)), product)
+        )
+        expressions.foreach { expr =>
+          assertEquals(expr.unConstMult, Some(expected), show"expr=$expr")
+        }
+      }
+
+    checkBoundary(
+      Add(Zero, Integer(BigInt(1))),
+      (BigInt(2), Mult(x, y))
+    )
+    checkBoundary(Add(Zero, Integer(BigInt(0))), (BigInt(0), Zero))
+    List(
+      Add(Zero, Integer(BigInt(1))),
+      Add(Zero, Integer(BigInt(-1)))
+    ).foreach { k => assertEquals(k.unConstMult, None) }
+
+    negativeUnitSums.foreach { k =>
+      symbols.foreach { x =>
+        symbols.foreach { y =>
+          coefficients.foreach { c => check(x, y, k, c) }
+        }
+      }
+    }
+
+    forAll {
+      (
+          xValue: BigInt,
+          yValue: BigInt,
+          a: BigInt,
+          n: BigInt,
+          negative: Boolean
+      ) =>
+        val magnitude = n.abs + 2
+        val c = if (negative) -magnitude else magnitude
+        val k = Add(Integer(a), Integer(BigInt(-1) - a))
+        check(Symbol(xValue), Symbol(yValue), k, c)
+    }
+  }
+
   property("unConstMult can always remove * const") {
     val regressions: List[(Expr[BigInt], BigInt)] =
       (
+        Mult(
+          Symbol(BigInt(0)),
+          Mult(Symbol(BigInt(1)), Add(Zero, Integer(BigInt(-1))))
+        ),
+        BigInt(2)
+      ) :: (
         Add(
           Add(
             Neg(One),
