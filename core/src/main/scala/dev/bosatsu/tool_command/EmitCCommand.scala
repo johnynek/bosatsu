@@ -352,14 +352,14 @@ object EmitCCommand {
       (
         Opts.option[P]("runtime-manifest", "local runtime graph JSON"),
         modeOpts,
-        ClangTranspiler.specializeIntLoops,
         Opts.option[P]("out", "generated C translation unit"),
+        ClangTranspiler.specializeIntLoops,
         Opts.options[P]("extern-header-out", "generated external declaration header (repeatable)").orEmpty,
         Opts.option[P](
           "implementation-labels",
           "JSON map from each runtime manifest bundle to the build label diagnostics print"
         ).orNone
-      ).mapN { (file, mode, intLoops, out, headerPaths, labelsFile) =>
+      ).mapN { (file, mode, out, intLoops, headerPaths, labelsFile) =>
         platform.withEC {
           val selected = mode.fold(identity, _._1)
           for {

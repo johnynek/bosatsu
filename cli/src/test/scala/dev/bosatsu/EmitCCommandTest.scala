@@ -1836,6 +1836,7 @@ class EmitCCommandTest extends FileCommandFixtures {
       .swap.toOption.getOrElse(fail("expected emit-c help")).toString
     val usage = help.linesIterator.drop(1).takeWhile(_.nonEmpty).toList
     assertEquals(usage.length, 2, help)
+    assert(usage.forall(_.contains("[--disable-int-loops]")), help)
     assert(usage.exists(_.contains("--test-packages <path> --out")), help)
     assert(usage.exists(_.contains("--main-packages <path> --main-package <packageName> --out")), help)
   }
