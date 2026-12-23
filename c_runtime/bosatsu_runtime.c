@@ -1,4 +1,5 @@
 #include "bosatsu_runtime.h"
+#include "bosatsu_alloc_internal.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_utf8_internal.h"
 
@@ -9,7 +10,6 @@
 #include <limits.h>
 #include <math.h>
 #include <time.h>
-#include "gc.h"
 
 #include <assert.h>
 
@@ -98,36 +98,14 @@ double bsts_round_ties_even(double d) {
   return (bits & BSTS_FLOAT64_SIGN_MASK) ? -rounded : rounded;
 }
 
-// The fixed layout cells (structs, enum variants and closures) are most of
-// what a program allocates, so each thread keeps its own lists of free
-// cells, one list for each width in words, and takes a cell from the head
-// of a list without calling the collector. A list is refilled a block at a
-// time with GC_malloc_many, which hands back zeroed cells linked through
-// their first word.
-//
-// A list belongs to one thread, and nothing else reads or writes it: there
-// is no lock and nothing atomic on this path. The collector only reads the
-// lists, with the world stopped.
-//
 // The collector does not scan thread-local variables. So the list heads
 // live in a block from GC_malloc_uncollectable, which the collector treats
 // as a root: it finds the parked cells through the block, following the
 // links, and keeps the block until bsts_cell_lists_release frees it. The
 // thread-local variable only tells the thread where its block is.
-//
-// A cell wider than the lists cover, or narrower than a word, comes from
-// GC_malloc.
-#define BSTS_CELL_LIST_COUNT 17
+_Thread_local void** bsts_cell_lists = NULL;
 
-#if defined(__GNUC__) || defined(__clang__)
-#define BSTS_COLD __attribute__((noinline, cold))
-#else
-#define BSTS_COLD
-#endif
-
-static _Thread_local void** bsts_cell_lists = NULL;
-
-static BSTS_COLD void* bsts_alloc_cell_slow(size_t size, size_t words, const char* fn_name) {
+void* bsts_alloc_cell_slow(size_t size, size_t words, const char* fn_name) {
     void* cell;
     if (words == 0 || words >= BSTS_CELL_LIST_COUNT) {
         // No list holds these, and GC_malloc_many does not take a request
@@ -169,29 +147,6 @@ static BSTS_COLD void* bsts_alloc_cell_slow(size_t size, size_t words, const cha
         abort();
     }
     return cell;
-}
-
-// Allocate one of the fixed layout cells (a struct, an enum variant or a
-// closure). The request is for exactly `size` bytes, and must be: when the
-// collector pads its objects (see BSTS_BUFFER_BYTES) it takes the padding
-// from the request, and does not scan the last word of an object for
-// pointers, so every word we store into has to be within the size asked for.
-// A list holds cells that were asked for at exactly its width, for the same
-// reason: a size that is not a whole number of words is rounded up to one.
-// The cell comes back zeroed, as GC_malloc returns it.
-static inline void* bsts_alloc_cell(size_t size, const char* fn_name) {
-    size_t words = (size + sizeof(BValue) - 1) / sizeof(BValue);
-    void** lists = bsts_cell_lists;
-    if (BSTS_LIKELY(lists != NULL) && BSTS_LIKELY(words < BSTS_CELL_LIST_COUNT)) {
-        void* cell = lists[words];
-        if (BSTS_LIKELY(cell != NULL)) {
-            lists[words] = GC_NEXT(cell);
-            // the link was the only word that was not zero
-            GC_NEXT(cell) = NULL;
-            return cell;
-        }
-    }
-    return bsts_alloc_cell_slow(size, words, fn_name);
 }
 
 void bsts_cell_lists_release(void) {
@@ -513,11 +468,7 @@ static void free_external(void* wrapper, void* unused) {
 }
 
 BValue alloc_external(void* data, BSTS_FreeFn free_fn) {
-    BSTS_External* ext = GC_malloc(sizeof(BSTS_External));
-    if (ext == NULL) {
-        perror("GC_malloc failure in alloc_external");
-        abort();
-    }
+    BSTS_External* ext = bsts_alloc_cell(sizeof(*ext), "GC_malloc failure in alloc_external");
 #if defined(BSTS_RUNTIME_DEBUG_CHECKS)
     assert(free_fn != NULL);
 #endif
@@ -620,11 +571,8 @@ BValue bsts_string_from_utf8_bytes_static(size_t len, const char* bytes) {
   // which may be memory it owns (utf8_Bytes_to_String shares the buffer of
   // its Bytes). An atomic header would let that buffer be collected while
   // the String is still in use.
-  BSTS_String* str = GC_malloc(sizeof(BSTS_String));
-  if (str == NULL) {
-    perror("failed to GC_malloc in bsts_string_from_utf8_bytes_static");
-    abort();
-  }
+  BSTS_String* str = bsts_alloc_cell(sizeof(*str), "failed to GC_malloc in bsts_string_from_utf8_bytes_static");
+  GC_reachable_here(bytes);
   str->bytes = bytes;
   str->len = len;
   return BSTS_VALUE_FROM_PTR(str);

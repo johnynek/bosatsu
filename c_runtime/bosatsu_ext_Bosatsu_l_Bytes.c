@@ -1,8 +1,8 @@
 #define BSTS_BYTES_INLINE
 #include "bosatsu_ext_Bosatsu_l_Bytes.h"
 #include "bosatsu_array_internal.h"
+#include "bosatsu_alloc_internal.h"
 
-#include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,12 +49,8 @@ BValue bsts_bytes_wrap(const uint8_t *data, size_t len)
     return bsts_tiny_string_from_bytes(len, (const char *)data);
   }
 
-  BSTS_Bytes *bytes = (BSTS_Bytes *)GC_malloc(sizeof(BSTS_Bytes));
-  if (bytes == NULL)
-  {
-    perror("GC_malloc failure in bsts_bytes_wrap");
-    abort();
-  }
+  BSTS_Bytes *bytes = bsts_alloc_cell(sizeof(*bytes), "GC_malloc failure in bsts_bytes_wrap");
+  GC_reachable_here(data);
 
   bytes->data = data;
   bytes->len = len;

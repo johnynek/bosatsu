@@ -40,7 +40,7 @@
 #include <pwd.h>
 #include <unistd.h>
 #endif
-#include "gc.h"
+#include "bosatsu_alloc_internal.h"
 
 unsigned int bsts_core_test_uv_io_chunk_size(size_t len);
 uint64_t bsts_core_test_timeout_millis_from_nanos(BValue nanos_value);
@@ -2550,25 +2550,11 @@ static BSTS_Array* test_array_unbox(BValue array) {
 }
 
 static BValue test_array_from_values(size_t len, const BValue* values) {
-  BValue* data = NULL;
+  BValue* data = bsts_array_alloc_data("test_array_from_values", len);
   if (len > 0) {
-    data = (BValue*)GC_malloc(sizeof(BValue) * len);
-    if (data == NULL) {
-      perror("GC_malloc failure in test_array_from_values data");
-      exit(1);
-    }
     memcpy(data, values, sizeof(BValue) * len);
   }
-
-  BSTS_Array* arr = (BSTS_Array*)GC_malloc(sizeof(BSTS_Array));
-  if (arr == NULL) {
-    perror("GC_malloc failure in test_array_from_values array");
-    exit(1);
-  }
-
-  arr->data = data;
-  arr->len = len;
-  return BSTS_VALUE_FROM_PTR(arr);
+  return bsts_array_wrap(data, len);
 }
 
 static void assert_int_array_equals(BValue array, const int* expected, size_t expected_len, const char* message) {
@@ -2756,6 +2742,47 @@ static void test_cells_keep_their_fields(void) {
     }
   }
   for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    cell_test_roots[i] = 0;
+  }
+}
+
+// Header and one-item buffer both use the two-word list. With the
+// padding byte, 15 items fit in the widest list and 16 go to GC_malloc.
+// Only the last item keeps the pair alive, and only the slice keeps the
+// buffer alive. Drop the thread's lists before checking the live values.
+static void test_array_cells(void) {
+  // Exercise each entry point with no lists yet. A direct GC_malloc
+  // would leave the thread without lists.
+  bsts_cell_lists_release();
+  (void)bsts_array_wrap(NULL, 0);
+  assert(bsts_cell_lists != NULL, "Array headers use the thread's cell lists");
+  bsts_cell_lists_release();
+  (void)bsts_array_alloc_data("test_array_cells", 1);
+  assert(bsts_cell_lists != NULL, "small Array buffers use the thread's cell lists");
+
+  const size_t lengths[] = { 1, 2, 15, 16 };
+  for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    size_t len = lengths[i % (sizeof(lengths) / sizeof(lengths[0]))];
+    BValue* items = bsts_array_alloc_data("test_array_cells", len);
+    assert(GC_base(items + len) == items, "the end pointer must be inside the allocation");
+    for (size_t j = 0; j + 1 < len; j++) {
+      items[j] = bsts_unit_value();
+    }
+    items[len - 1] = alloc_struct2(bsts_integer_from_int(i), bsts_integer_from_int(-i));
+    cell_test_roots[i] = bsts_array_wrap(items + len - 1, 1);
+    if (i % 1500 == 1499) {
+      GC_gcollect();
+    }
+  }
+  bsts_cell_lists_release();
+  GC_gcollect();
+  for (int i = 0; i < CELL_TEST_COUNT; i++) {
+    BSTS_Array* slice = bsts_array_unbox(cell_test_roots[i]);
+    assert(slice->len == 1 && slice->data != NULL, "a live slice keeps its header");
+    BValue pair = slice->data[0];
+    assert(get_struct_index(pair, 0) == bsts_integer_from_int(i)
+        && get_struct_index(pair, 1) == bsts_integer_from_int(-i),
+        "a live slice keeps the pointer in the last item of its buffer");
     cell_test_roots[i] = 0;
   }
 }
@@ -9086,6 +9113,7 @@ int main(int argc, char** argv) {
   test_runtime_enum_struct();
   test_single_boxed_variant_holds_any_word();
   test_cells_keep_their_fields();
+  test_array_cells();
   test_closure_cells_start_zero();
 #if !defined(_WIN32)
   test_cells_on_threads();

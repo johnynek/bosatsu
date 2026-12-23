@@ -4,7 +4,7 @@
 
 // Register the IO thread explicitly so startup errors can be reported.
 #define GC_NO_THREAD_REDIRECTS
-#include <gc.h>
+#include "bosatsu_alloc_internal.h"
 #if !defined(_WIN32)
 #include <errno.h>
 #include <pthread.h>
@@ -240,12 +240,7 @@ BValue bsts_glob_Bosatsu_l_Prog_l_recover(BValue p, BValue f)
 BValue bsts_Bosatsu_Prog_suspend(BValue request, BSTS_Prog_Suspend_Start start)
 {
   BSTS_Prog_Suspend_Request *suspend_request =
-      (BSTS_Prog_Suspend_Request *)GC_malloc(sizeof(BSTS_Prog_Suspend_Request));
-  if (suspend_request == NULL)
-  {
-    perror("GC_malloc failure in bsts_Bosatsu_Prog_suspend");
-    abort();
-  }
+      bsts_alloc_cell(sizeof(*suspend_request), "GC_malloc failure in bsts_Bosatsu_Prog_suspend");
 
   suspend_request->request = request;
   suspend_request->start = start;
@@ -259,12 +254,7 @@ static BSTS_Prog_Var *bsts_prog_unbox_var(BValue var_value)
 
 static BValue bsts_prog_new_var_effect(BValue initial)
 {
-  BSTS_Prog_Var *cell = (BSTS_Prog_Var *)GC_malloc(sizeof(BSTS_Prog_Var));
-  if (cell == NULL)
-  {
-    perror("GC_malloc failure in bsts_prog_new_var_effect");
-    abort();
-  }
+  BSTS_Prog_Var *cell = bsts_alloc_cell(sizeof(*cell), "GC_malloc failure in bsts_prog_new_var_effect");
 
   atomic_init(&cell->value, initial);
   return bsts_glob_Bosatsu_l_Prog_l_pure(BSTS_VALUE_FROM_PTR(cell));
@@ -1202,12 +1192,7 @@ static int bsts_prog_pool_submit(
     return status;
   }
 
-  BSTS_Prog_Job *job = GC_malloc(sizeof(*job));
-  if (job == NULL)
-  {
-    perror("GC_malloc failure in bsts_prog_pool_submit");
-    abort();
-  }
+  BSTS_Prog_Job *job = bsts_alloc_cell(sizeof(*job), "GC_malloc failure in bsts_prog_pool_submit");
   job->suspended = suspended;
   job->work = work;
   job->error = error;
@@ -1261,12 +1246,8 @@ static void bsts_prog_runtime_suspend(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fibe
 {
   BSTS_Prog_Suspend_Request *suspend_request =
       BSTS_PTR(BSTS_Prog_Suspend_Request, get_enum_index(request, 0));
-  BSTS_Prog_Suspended *suspended = GC_malloc(sizeof(*suspended));
-  if (suspended == NULL)
-  {
-    perror("GC_malloc failure in bsts_prog_runtime_suspend");
-    abort();
-  }
+  BSTS_Prog_Suspended *suspended =
+      bsts_alloc_cell(sizeof(*suspended), "GC_malloc failure in bsts_prog_runtime_suspend");
 
   suspended->runtime = runtime;
   suspended->fiber = fiber;
@@ -1378,24 +1359,14 @@ static void bsts_prog_deliver(BSTS_Prog_Fiber *fiber)
 
 static void bsts_prog_park_join(BSTS_Prog_Fiber *fiber, BSTS_Prog_Fiber *first, BSTS_Prog_Fiber *second)
 {
-  BSTS_Prog_Join *join = GC_malloc(sizeof(*join));
-  if (join == NULL)
-  {
-    perror("GC_malloc failure in bsts_prog_park_join");
-    abort();
-  }
+  BSTS_Prog_Join *join = bsts_alloc_cell(sizeof(*join), "GC_malloc failure in bsts_prog_park_join");
   join->fiber = fiber;
   join->targets[0] = first;
   join->targets[1] = second;
   join->count = second == NULL ? 1 : 2;
   for (int i = 0; i < join->count; i++)
   {
-    BSTS_Prog_Waiter *waiter = GC_malloc(sizeof(*waiter));
-    if (waiter == NULL)
-    {
-      perror("GC_malloc failure in bsts_prog_park_join");
-      abort();
-    }
+    BSTS_Prog_Waiter *waiter = bsts_alloc_cell(sizeof(*waiter), "GC_malloc failure in bsts_prog_park_join");
     BSTS_Prog_Fiber *target = join->targets[i];
     waiter->join = join;
     waiter->next = NULL;
@@ -1898,12 +1869,7 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
       bsts_prog_fault(runtime, fiber, "start outside an acquisition");
       break;
     }
-    BSTS_Prog_Fiber *child = GC_malloc(sizeof(*child));
-    if (child == NULL)
-    {
-      perror("GC_malloc failure in bsts_prog_perform");
-      abort();
-    }
+    BSTS_Prog_Fiber *child = bsts_alloc_cell(sizeof(*child), "GC_malloc failure in bsts_prog_perform");
     child->prog = payload;
     child->stack = alloc_enum0(BSTS_PROG_FRAME_DONE);
     child->state = BSTS_PROG_RESERVED;
@@ -1974,12 +1940,8 @@ static void bsts_prog_perform(BSTS_Prog_Runtime *runtime, BSTS_Prog_Fiber *fiber
     break;
   case BSTS_PROG_REQ_SCOPED:
   {
-    BSTS_Prog_Reservation *reserved = GC_malloc(sizeof(*reserved));
-    if (reserved == NULL)
-    {
-      perror("GC_malloc failure in bsts_prog_perform");
-      abort();
-    }
+    BSTS_Prog_Reservation *reserved =
+        bsts_alloc_cell(sizeof(*reserved), "GC_malloc failure in bsts_prog_perform");
     reserved->outer = fiber->reservations;
     fiber->reservations = reserved;
     fiber->mask += 1;
