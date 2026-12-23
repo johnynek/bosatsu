@@ -3,6 +3,7 @@
 #endif
 
 #include "bosatsu_ext_Bosatsu_l_IO_l_Core.h"
+#include "bosatsu_alloc_internal.h"
 #include "bosatsu_ext_Bosatsu_l_Bytes.h"
 #include "bosatsu_ext_Bosatsu_l_Prog.h"
 #include "bosatsu_ext_Bosatsu_l_Prog_internal.h"
@@ -10,7 +11,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <gc.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -410,9 +410,7 @@ static BSTS_Core_Run *bsts_core_run(BSTS_Prog_Suspended *suspended)
   void **slot = bsts_Bosatsu_Prog_io_state(suspended);
   if (*slot == NULL)
   {
-    *slot = GC_malloc(sizeof(BSTS_Core_Run));
-    if (*slot == NULL)
-      abort();
+    *slot = bsts_alloc_cell(sizeof(BSTS_Core_Run), "GC_malloc failure in bsts_core_run");
     bsts_Bosatsu_Prog_on_teardown(suspended, bsts_core_teardown);
   }
   return *slot;
@@ -634,12 +632,8 @@ static BValue bsts_core_io_suspend(BValue arg)
 static BValue bsts_core_io_operation(
     BValue args, BValue (*work)(BValue), BValue (*opened)(BValue), BValue handle, _Bool closing)
 {
-  BSTS_Core_IO_Operation *operation = GC_malloc(sizeof(*operation));
-  if (operation == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_io_effect");
-    abort();
-  }
+  BSTS_Core_IO_Operation *operation =
+      bsts_alloc_cell(sizeof(*operation), "GC_malloc failure in bsts_core_io_effect");
   operation->args = args;
   operation->work = work;
   operation->opened = opened;
@@ -691,12 +685,7 @@ static BValue bsts_core_make_handle(
 {
   // This allocation does not cross an unboxed Bosatsu object: all inputs are
   // primitive or native handles, and the returned handle is rooted by callers.
-  BSTS_Core_Handle *h = (BSTS_Core_Handle *)GC_malloc(sizeof(BSTS_Core_Handle));
-  if (h == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_make_handle");
-    abort();
-  }
+  BSTS_Core_Handle *h = bsts_alloc_cell(sizeof(*h), "GC_malloc failure in bsts_core_make_handle");
   h->kind = kind;
   h->file = file;
   h->stdio_file = stdio_file;
@@ -1759,9 +1748,7 @@ static void bsts_core_ready_poll(uv_poll_t *poll, int status, int events)
 
 static void bsts_core_transfer_poll(BSTS_Core_Transfer *t, BSTS_Core_Handle *h)
 {
-  BSTS_Core_Ready *ready = GC_malloc(sizeof(*ready));
-  if (ready == NULL)
-    abort();
+  BSTS_Core_Ready *ready = bsts_alloc_cell(sizeof(*ready), "GC_malloc failure in bsts_core_transfer_poll");
   ready->transfer = t;
   ready->fd = fcntl(h->file, F_DUPFD_CLOEXEC, 3);
   if (ready->fd < 0)
@@ -2036,9 +2023,7 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
 
 static BValue bsts_core_transfer_prepare(BValue args)
 {
-  BSTS_Core_Transfer *t = GC_malloc(sizeof(*t));
-  if (t == NULL)
-    abort();
+  BSTS_Core_Transfer *t = bsts_alloc_cell(sizeof(*t), "GC_malloc failure in bsts_core_transfer_prepare");
   t->kind = get_variant(get_struct_index(args, 0));
   t->args = get_struct_index(args, 1);
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(t), bsts_core_transfer_start);
@@ -4268,15 +4253,8 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
 
 static BValue bsts_core_spawn_effect(BValue pair)
 {
-  BSTS_Core_Spawn_Request *request = GC_malloc(sizeof(*request));
-  BSTS_Core_Process *process = GC_malloc(sizeof(*process));
-  if (request == NULL || process == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_spawn_effect");
-    abort();
-  }
-  memset(request, 0, sizeof(*request));
-  memset(process, 0, sizeof(*process));
+  BSTS_Core_Spawn_Request *request = bsts_alloc_cell(sizeof(*request), "GC_malloc failure in bsts_core_spawn_effect");
+  BSTS_Core_Process *process = bsts_alloc_cell(sizeof(*process), "GC_malloc failure in bsts_core_spawn_effect");
   request->args = pair;
   request->process = process;
   process->magic = BSTS_CORE_PROCESS_MAGIC;
@@ -4707,6 +4685,7 @@ static int bsts_capture_start(BSTS_Prog_Suspended *suspended)
 
 static BValue bsts_capture_effect(BValue args)
 {
+  // Capture reports allocation failure to the caller instead of aborting.
   BSTS_Capture *c = GC_malloc(sizeof(BSTS_Capture));
   if (c == NULL)
     return bsts_glob_Bosatsu_l_Prog_l_raise__error(
@@ -4780,9 +4759,7 @@ static int bsts_core_wait_start(BSTS_Prog_Suspended *suspended)
 
 static BValue bsts_core_wait_suspend(BSTS_Core_Process *process, uint64_t timeout)
 {
-  BSTS_Core_Wait_Request *request = GC_malloc(sizeof(*request));
-  if (request == NULL)
-    abort();
+  BSTS_Core_Wait_Request *request = bsts_alloc_cell(sizeof(*request), "GC_malloc failure in bsts_core_wait_suspend");
   request->process = process;
   request->timeout_millis = timeout;
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(request), bsts_core_wait_start);
@@ -5196,12 +5173,7 @@ static int bsts_core_sleep_start(BSTS_Prog_Suspended *suspended)
 static BValue bsts_core_sleep_effect(BValue duration)
 {
   BSTS_Core_Sleep_Request *request =
-      (BSTS_Core_Sleep_Request *)GC_malloc(sizeof(BSTS_Core_Sleep_Request));
-  if (request == NULL)
-  {
-    perror("GC_malloc failure in bsts_core_sleep_effect");
-    abort();
-  }
+      bsts_alloc_cell(sizeof(*request), "GC_malloc failure in bsts_core_sleep_effect");
 
   request->remaining_nanos = duration;
   BValue suspended = bsts_Bosatsu_Prog_suspend(

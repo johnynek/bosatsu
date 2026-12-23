@@ -1,9 +1,7 @@
 #include "bosatsu_ext_Bosatsu_l_Lazy.h"
+#include "bosatsu_alloc_internal.h"
 
-#include <gc.h>
 #include <stdatomic.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 typedef struct {
   _Atomic _Bool forced;
@@ -16,11 +14,7 @@ static BSTS_Lazy* bsts_lazy_unbox(BValue lazy_value) {
 }
 
 static BValue bsts_lazy_wrap(BValue thunk) {
-  BSTS_Lazy* lazy = (BSTS_Lazy*)GC_malloc(sizeof(BSTS_Lazy));
-  if (lazy == NULL) {
-    perror("GC_malloc failure in bsts_lazy_wrap");
-    abort();
-  }
+  BSTS_Lazy* lazy = bsts_alloc_cell(sizeof(*lazy), "GC_malloc failure in bsts_lazy_wrap");
 
   atomic_init(&lazy->forced, 0);
   atomic_init(&lazy->thunk, thunk);

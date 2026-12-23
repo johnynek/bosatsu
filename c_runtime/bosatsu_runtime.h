@@ -963,12 +963,12 @@ BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn);
 // For externals that only know the function pointer at runtime.
 BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn);
 
-// Structs, enum variants and closures are allocated from lists of free
-// cells that belong to the calling thread. A thread that has allocated any
-// calls this before it stops allocating for good, which for a thread that
-// registered itself with the collector is before it unregisters: the lists
-// are held in memory the collector never frees by itself. The cells still
-// on them are collected afterwards. Calling it more than once, or on a
+// The runtime uses per-thread free lists for small scanned allocations,
+// including structs, closures and Array, Bytes and shared String headers.
+// Every thread using the runtime should release its lists when it stops
+// allocating, before it unregisters with the collector. The list heads are
+// held in memory the collector never frees by itself. The cells still on
+// them are collected afterwards. Calling this more than once, or on a
 // thread that allocated nothing, does nothing.
 void bsts_cell_lists_release(void);
 
@@ -1045,7 +1045,8 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // bytes or words and never a pointer. The collector does not look inside an
 // atomic allocation, so a pointer stored in one does not keep what it points
 // to alive. A struct that holds a pointer, such as the header of a String or
-// of a Bytes that shares another value's buffer, is allocated with GC_malloc.
+// of a Bytes that shares another value's buffer, needs scanned storage
+// from the runtime's cell allocator or GC_malloc.
 
 // Pointers into the middle of an allocation.
 //
@@ -1057,8 +1058,8 @@ static inline BValue bsts_comparison_from_int(int cmp) {
 // That is the default of its own builds, and BSTS_GC_INIT turns it on for
 // any other build. The runtime does not work without it, so:
 //   - Nothing turns the mode off (GC_set_all_interior_pointers(0)).
-//   - Storage that another value may point into comes from GC_malloc or
-//     GC_malloc_atomic. The collector's ignore_off_page allocators are not
+//   - Storage that another value may point into comes from GC_malloc,
+//     GC_malloc_many or GC_malloc_atomic. The ignore_off_page allocators are not
 //     used: they need a pointer into the first block of the storage to stay
 //     alive, and a slice of its end keeps none.
 //   - A header points at an item it reads. A value with no items keeps NULL

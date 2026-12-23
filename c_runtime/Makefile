@@ -91,7 +91,7 @@ bosatsu_generated.h: typegen.py
 bosatsu_decls_generated.h: typegen.py
 	python3 typegen.py headers > bosatsu_decls_generated.h
 
-bosatsu_runtime.o: bosatsu_runtime.h bosatsu_runtime.c bosatsu_utf8_internal.h bosatsu_decls_generated.h bosatsu_generated.h
+bosatsu_runtime.o: bosatsu_runtime.h bosatsu_runtime.c bosatsu_alloc_internal.h bosatsu_utf8_internal.h bosatsu_decls_generated.h bosatsu_generated.h
 	$(CC) $(ALL_CPPFLAGS) $(CFLAGS) -Wall -Werror -c bosatsu_runtime.c
 
 # this has test code for the runtime and selected predef/prog/io externs
