@@ -1,8 +1,8 @@
 #define BSTS_ARRAY_INLINE
 #include "bosatsu_ext_Bosatsu_l_Array.h"
 #include "bosatsu_array_internal.h"
+#include "bosatsu_alloc_internal.h"
 
-#include <gc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,11 +16,9 @@ BValue* bsts_array_alloc_data(const char* operation, size_t len) {
     bsts_abort_length_too_large(operation, len, BSTS_ARRAY_MAX_LEN);
   }
 
-  BValue* data = (BValue*)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BValue) * len));
-  if (data == NULL) {
-    bsts_abort_out_of_memory(operation, len);
-  }
-  return data;
+  // A short buffer fits in a free list too. Include the padding byte
+  // even here so a pointer just past the last item keeps it alive.
+  return bsts_alloc_cell(BSTS_BUFFER_BYTES(sizeof(BValue) * len), operation);
 }
 
 // An Array of the `len` items at `data`, which must not be written again.
@@ -32,11 +30,8 @@ BValue bsts_array_wrap(const BValue* data, size_t len) {
     fprintf(stderr, "bsts_array_wrap: non-zero length with NULL data\n");
     abort();
   }
-  BSTS_Array* arr = (BSTS_Array*)GC_malloc(sizeof(BSTS_Array));
-  if (arr == NULL) {
-    perror("GC_malloc failure in bsts_array_wrap");
-    abort();
-  }
+  BSTS_Array* arr = bsts_alloc_cell(sizeof(*arr), "GC_malloc failure in bsts_array_wrap");
+  GC_reachable_here(data);
 
   arr->data = len == 0 ? NULL : data;
   arr->len = len;
@@ -46,11 +41,7 @@ BValue bsts_array_wrap(const BValue* data, size_t len) {
 // Scratch space for the arrays a flat_map produces. `len` is the length of
 // an existing array and is not zero, so the size cannot overflow.
 static BSTS_Array** bsts_array_alloc_parts(size_t len) {
-  BSTS_Array** parts = (BSTS_Array**)GC_malloc(BSTS_BUFFER_BYTES(sizeof(BSTS_Array*) * len));
-  if (parts == NULL) {
-    bsts_abort_out_of_memory("flat_map_Array", len);
-  }
-  return parts;
+  return bsts_alloc_cell(BSTS_BUFFER_BYTES(sizeof(BSTS_Array*) * len), "flat_map_Array");
 }
 
 static int bsts_array_cmp(BSTS_Call cmp_fn, BValue left, BValue right) {
