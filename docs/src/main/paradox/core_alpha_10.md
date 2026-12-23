@@ -2,7 +2,13 @@
 
 Use the matching compiler, core library and runtime. Rebuild generated C and
 Python code and [regenerate protobuf bindings](generating_protobuf.html).
-Every C external in a moved package has a new symbol. Predef names stay the same.
+The C runtime ABI is now 2. Regenerate external headers and update native
+definitions and provider manifests that use the default C symbol prefix.
+It changed from `___bsts_g_` to `bsts_glob_` for every package, including
+Predef, because C reserves names beginning with two underscores. For
+example, `___bsts_g_Bosatsu_l_Prog_l_pure` becomes
+`bsts_glob_Bosatsu_l_Prog_l_pure`. The compiler uses `bsts_c_` for private
+helpers. Custom C symbols must avoid that prefix and leading underscores.
 
 Generated C checks `BSTS_RUNTIME_ABI` in `bosatsu_runtime.h` at compile
 time. `BSTS_GC_INIT()` calls a versioned symbol, so linking against an

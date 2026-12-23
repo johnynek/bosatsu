@@ -434,9 +434,9 @@ void bsts_integer_load_op(BValue v, uint32_t* buffer, BSTS_Int_Operand* operand)
 
 // A general structure for a reference counted memory block
 // it is always allocated with len BValue array immediately after
-typedef struct _Node {
+typedef struct BSTS_StaticNode {
   BSTS_OBJ* value;
-  struct _Node* next;
+  struct BSTS_StaticNode* next;
 } Node;
 
 typedef struct Stack {

@@ -9,7 +9,7 @@
 #include <gc.h>
 #include <string.h>
 
-_Static_assert(BSTS_RUNTIME_ABI == 1, "Review the public layouts for this ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 2, "Review the public layouts for this ABI");
 _Static_assert(offsetof(BSTS_Array, data) == 0 && offsetof(BSTS_Array, len) == 8, "Array layout");
 _Static_assert(offsetof(BSTS_Bytes, data) == 0 && offsetof(BSTS_Bytes, len) == 8, "Bytes layout");
 _Static_assert(offsetof(BSTS_String, bytes) == 0 && offsetof(BSTS_String, len) == 8, "String layout");
@@ -52,7 +52,7 @@ static void check_strings(void) {
   assert(bsts_string_substring_tail(heap, 1) == 0);
   assert(bsts_string_equals(bsts_string_substring(heap, 0, 2), tiny));
 
-  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(heap);
+  BValue bytes = bsts_glob_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(heap);
   BSTS_Bytes view = bsts_bytes_view(&bytes);
   assert(bsts_is_immediate(bytes) && view.len == 2 && memcmp(view.data, text, 2) == 0);
 }
@@ -66,8 +66,8 @@ static BValue slices(void) {
   }
   BValue start = bsts_int64_from_int64(1);
   BValue end = bsts_int64_from_int64(9);
-  BValue array = ___bsts_g_Bosatsu_l_Array_l_slice__Array(bsts_array_wrap(items, 10), start, end);
-  BValue bytes = ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(bsts_bytes_wrap(data, 10), start, end);
+  BValue array = bsts_glob_Bosatsu_l_Array_l_slice__Array(bsts_array_wrap(items, 10), start, end);
+  BValue bytes = bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(bsts_bytes_wrap(data, 10), start, end);
   assert(BSTS_CONST_PTR(BSTS_Array, array)->data == items + 1);
   assert(bsts_bytes_view(&bytes).data == data + 1);
   return alloc_struct2(array, bytes);

@@ -170,12 +170,12 @@ static _Bool bsts_decode_utf8_code_point(
   return 0;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_empty__Bytes(void)
+BValue bsts_glob_Bosatsu_l_Bytes_l_empty__Bytes(void)
 {
   return bsts_bytes_empty();
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn)
 {
   int64_t count = bsts_int64_to_int64(n);
   if (count <= 0)
@@ -195,7 +195,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, BValue fn)
   return bsts_bytes_wrap(data, len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
+BValue bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
 {
   size_t count = 0;
   BValue current = ints;
@@ -225,7 +225,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints)
   return bsts_bytes_wrap(data, count);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
+BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
 {
   BSTS_Array *arr = BSTS_PTR(BSTS_Array, ints);
   if (arr->len == 0)
@@ -243,7 +243,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
   return bsts_bytes_wrap(data, arr->len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
+BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -257,7 +257,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
   return result;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
+BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   if (b.len == 0)
@@ -275,7 +275,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes)
   return bsts_array_wrap(data, b.len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
+BValue bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
 {
   BSTS_Bytes a = bsts_bytes_view(&left);
   BSTS_Bytes b = bsts_bytes_view(&right);
@@ -290,13 +290,13 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right)
   return bsts_tag_value(cmp < 0 ? 0 : cmp > 0 ? 2 : 1);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes)
+BValue bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   return bsts_int64_from_int64((int64_t)b.len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
+BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
 {
   static const char digits[] = "0123456789abcdef";
   BSTS_Bytes src = bsts_bytes_view(&bytes);
@@ -312,7 +312,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_bytes__to__hex__String(BValue bytes)
   return result;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -325,7 +325,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__map__Bytes(BValue bytes, BValue index, B
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -338,7 +338,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BV
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -349,7 +349,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue ind
   return default_value;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -360,7 +360,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue ind
   return default_value;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -371,7 +371,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__le64__map__Bytes(BValue bytes, BValue in
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue index, BValue default_fn, BValue map_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);
@@ -382,7 +382,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_get__be64__map__Bytes(BValue bytes, BValue in
   return call_fn1(default_fn, index);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn)
+BValue bsts_glob_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValue fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -395,7 +395,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_foldl__Bytes(BValue bytes, BValue init, BValu
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, BValue fn, BValue init)
+BValue bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, BValue fn, BValue init)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -408,7 +408,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, BValue fn, BValue 
   return acc;
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
+BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
 {
   size_t total = 0;
   BValue current = chunks;
@@ -451,7 +451,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
   return bsts_bytes_wrap(data, total);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end)
+BValue bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   size_t slice_start = 0;
@@ -470,7 +470,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BVal
   return bsts_bytes_wrap(b.data + slice_start, slice_len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix)
+BValue bsts_glob_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   BSTS_Bytes p = bsts_bytes_view(&prefix);
@@ -491,7 +491,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue pref
   return bsts_bool(equal);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix)
+BValue bsts_glob_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   BSTS_Bytes s = bsts_bytes_view(&suffix);
@@ -513,7 +513,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix
   return bsts_bool(equal);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle, BValue start)
+BValue bsts_glob_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle, BValue start)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   BSTS_Bytes n = bsts_bytes_view(&needle);
@@ -552,7 +552,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle,
   return bsts_option_none();
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
+BValue bsts_glob_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
 {
   BSTS_String_View view = bsts_string_view_ref(&str);
   // A short String becomes an immediate, which is the String's own word when
@@ -561,7 +561,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str)
   return bsts_bytes_wrap((const uint8_t *)view.bytes, view.len);
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
+BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   if (b.len == 0)
@@ -580,7 +580,7 @@ BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
   return bsts_option_some(bsts_string_from_utf8_bytes_static(b.len, (const char *)data));
 }
 
-BValue ___bsts_g_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
+BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);

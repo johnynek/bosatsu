@@ -842,10 +842,10 @@ class EmitCCommandTest extends FileCommandFixtures {
         native <- read(root, nativeHeader)
         _ = assert(c.contains("int main("), c)
         _ = assert(c.contains("bsts_Bosatsu_Prog_run_main"), c)
-        _ = assert(c.contains("___bsts_g_Demo_l_Program_l_main"), c)
+        _ = assert(c.contains("bsts_glob_Demo_l_Program_l_main"), c)
         _ = assert(c.contains("bosatsu_ext_Bosatsu_l_Prog.h") && c.contains(nativeHeader), c)
-        _ = assert(prog.contains("___bsts_g_Bosatsu_l_Prog_l_pure("), prog)
-        _ = assert(native.contains("___bsts_g_Demo_l_Native_l_active("), native)
+        _ = assert(prog.contains("bsts_glob_Bosatsu_l_Prog_l_pure("), prog)
+        _ = assert(native.contains("bsts_glob_Demo_l_Native_l_active("), native)
         again <- emitProgram(runner, root, "program.pkg", "Demo/Program", "program.c",
           progHeader, nativeHeader)
         _ = success(again)
@@ -865,7 +865,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         c <- read(root, "mixed-program.c")
         header <- read(root, "headers/prog_impl.h")
         _ = assert(c.contains("int main("), c)
-        _ = assert(c.contains("___bsts_g_Demo_l_MixedProgram_l_main"), c)
+        _ = assert(c.contains("bsts_glob_Demo_l_MixedProgram_l_main"), c)
         _ = assert(c.contains("prog_impl.h") && c.contains("mixed_pure"), c)
         _ = assert(header.contains("mixed_pure("), header)
         suite <- emit(runner, root, "suite.pkg", "mixed-tests.c")
@@ -967,9 +967,9 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("mixed native aliases cannot steal Predef, retained value, or generated C symbols") {
     withRunner { (root, runner) =>
-      val predefSymbol = "___bsts_g_Bosatsu_l_Predef_l_not__Int"
-      val programValueSymbol = "___bsts_g_Demo_l_MixedProgram_l_main"
-      val testValueSymbol = "___bsts_g_Demo_l_MixedSuite_l_checks"
+      val predefSymbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
+      val programValueSymbol = "bsts_glob_Demo_l_MixedProgram_l_main"
+      val testValueSymbol = "bsts_glob_Demo_l_MixedSuite_l_checks"
       val programOutput = "alias-check/program.c"
       val programHeader = "alias-check/program/prog_impl.h"
       val testsOutput = "alias-check/tests.c"
@@ -1031,15 +1031,15 @@ class EmitCCommandTest extends FileCommandFixtures {
         // compiler-private prefix.
         _ <- List(
           "main",
-          programValueSymbol.replace("___bsts_g_", "___bsts_s_"),
-          programValueSymbol.replace("___bsts_g_", "___bsts_c_"),
-          "__bsts_t_lifted0"
+          programValueSymbol.replace("bsts_glob_", "bsts_stat_"),
+          programValueSymbol.replace("bsts_glob_", "bsts_init_"),
+          "bsts_c_t_lifted0"
         ).traverse_ { symbol =>
           checkAlias(symbol, programOutput, programHeader, () => emitProgram(
             runner, root, "program.pkg", "Demo/MixedProgram", programOutput, programHeader
           ), "already owned by")
         }
-        _ <- List("main", testValueSymbol.replace("___bsts_g_", "___bsts_c_")).traverse_ {
+        _ <- List("main", testValueSymbol.replace("bsts_glob_", "bsts_init_")).traverse_ {
           symbol =>
             checkAlias(symbol, testsOutput, testsHeader, () =>
               emit(runner, root, "suite.pkg", testsOutput, testsHeader), "already owned by"
@@ -1080,8 +1080,8 @@ class EmitCCommandTest extends FileCommandFixtures {
         progHeaderBytes <- bytes(root, "headers/prog_impl.h")
         appHeader <- read(root, "headers/native_impl.h")
         nativeHeaderBytes <- bytes(root, "headers/native_impl.h")
-        _ = assert(programCode.contains("___bsts_g___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick"), programCode)
-        _ = assert(programCode.contains("___bsts_g_Client_l_Program_l_main"), programCode)
+        _ = assert(programCode.contains("bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick"), programCode)
+        _ = assert(programCode.contains("bsts_glob_Client_l_Program_l_main"), programCode)
         _ = assert(programCode.contains("prog_impl.h") && programCode.contains("native_impl.h"), programCode)
         _ = assert(progHeader.contains("mixed_pure("), progHeader)
         _ = assert(appHeader.contains("imported_active("), appHeader)
@@ -1592,7 +1592,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         programForwardBytes <- bytes(root, "main-forward.c")
         programForwardHeader <- bytes(root, "headers/forward/prog_impl.h")
         programForwardText <- read(root, "main-forward.c")
-        _ = assert(programForwardText.contains("___bsts_g_Demo_l_A_l_main"), programForwardText)
+        _ = assert(programForwardText.contains("bsts_glob_Demo_l_A_l_main"), programForwardText)
         testsForward <- emit(runner, root, "local-common.pkg", "tests-forward.c")
         _ = success(testsForward)
         testsForwardBytes <- bytes(root, "tests-forward.c")
@@ -1954,7 +1954,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         updated <- read(root, "program.c")
         native <- read(root, generatedNativeHeader)
         _ = assertNotEquals(updated, oldC)
-        _ = assert(native.contains("___bsts_g_Demo_l_Native_l_active("), native)
+        _ = assert(native.contains("bsts_glob_Demo_l_Native_l_active("), native)
       } yield ()
     }
   }
@@ -2093,7 +2093,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         code <- read(root, "test.c")
         header <- read(root, s"generated/$nativeHeader")
         _ = assert(code.contains("#include \"" + nativeHeader + "\""), code)
-        _ = assert(header.contains("___bsts_g_Demo_l_Native_l_active("), header)
+        _ = assert(header.contains("bsts_glob_Demo_l_Native_l_active("), header)
         _ = assert(!header.contains("dormant"), header)
         removed <- manifest(root, deps, Nil) *> emit(runner, root, "suite.pkg", "test.c", s"generated/$nativeHeader")
         _ = failure(removed)
@@ -2298,7 +2298,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = success(result)
         c <- read(root, "out.c")
         _ = assert(c.contains("bsts_int64_from_int64(4)"), c)
-        _ = assert(!c.contains("___bsts_g_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64"), c)
+        _ = assert(!c.contains("bsts_glob_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64"), c)
       } yield ()
     }
   }
@@ -2492,7 +2492,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         c1 <- read(root, "runner.c")
         h1 <- read(root, header)
         _ = assert(!c1.contains(nativeHeader), c1)
-        _ = assert(h1.contains("___bsts_g_Demo_l_Native_l_dormant(") && !h1.contains("active"), h1)
+        _ = assert(h1.contains("bsts_glob_Demo_l_Native_l_dormant(") && !h1.contains("active"), h1)
         _ <- compile(runner, root, "native", List("Native.bosatsu" -> native.replace(
           "dormant(x: Int)", "dormant(x: Int, y: Int)")), Nil)
         second <- emit(runner, root, "root.pkg", "runner.c", header)
@@ -2551,7 +2551,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         c <- read(root, "out.c")
         _ = assert(c.contains(nativeHeader) && c.contains(callbackHeader), c)
         h <- read(root, callbackHeader)
-        _ = assert(h.contains("___bsts_g_Demo_l_Callback_l_invoke("), h)
+        _ = assert(h.contains("bsts_glob_Demo_l_Callback_l_invoke("), h)
       } yield ()
     }
   }
@@ -2679,8 +2679,8 @@ class EmitCCommandTest extends FileCommandFixtures {
           // Core externals use the matched runtime's standard header and
           // symbols; core values are never emitted as loose packages.
           assert(c.contains("#include \"" + progHeader + "\""), c)
-          assert(c.contains("___bsts_g_Bosatsu_l_Prog_l_pure("), c)
-          assert(!c.contains("___bsts_g_Core_l_Util"), c)
+          assert(c.contains("bsts_glob_Bosatsu_l_Prog_l_pure("), c)
+          assert(!c.contains("bsts_glob_Core_l_Util"), c)
         }
         _ = assert(testC.contains("core suite"), testC)
         withoutCore <- IO.blocking(Files.delete(root.resolve("tests.c"))) *>
@@ -2811,9 +2811,9 @@ class EmitCCommandTest extends FileCommandFixtures {
         // Library code keeps its release in its C names, so both private
         // releases of Shared/Api link into one program beside Parser.
         _ = List(
-          "___bsts_g___parser_l_1_k_0_k_0_l_Parser_l_parse__score",
-          "___bsts_g___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
-          "___bsts_g___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
+          "bsts_glob___parser_l_1_k_0_k_0_l_Parser_l_parse__score",
+          "bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
+          "bsts_glob___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
         ).foreach(symbol => assert(code.contains(symbol), symbol))
       } yield ()
     }
@@ -2869,7 +2869,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         // The runtime implements the verified replacement's externals under
         // their standard header and C names, as it does core's.
         _ = assert(code.contains("#include \"" + progHeader + "\""), code)
-        _ = assert(code.contains("___bsts_g_Bosatsu_l_Prog_l_pure("), code)
+        _ = assert(code.contains("bsts_glob_Bosatsu_l_Prog_l_pure("), code)
       } yield ()
     }
   }

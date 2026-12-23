@@ -15,7 +15,7 @@
 // Generated C checks the header and calls the matching versioned symbol.
 // Derive the definition from this number so a mismatched archive fails to
 // link too. Never alias an older entry point to an incompatible version.
-#define BSTS_RUNTIME_ABI 1
+#define BSTS_RUNTIME_ABI 2
 #define BSTS_GC_INIT_NAME_(abi) bsts_gc_init_abi_##abi
 #define BSTS_GC_INIT_NAME(abi) BSTS_GC_INIT_NAME_(abi)
 #define BSTS_GC_INIT BSTS_GC_INIT_NAME(BSTS_RUNTIME_ABI)

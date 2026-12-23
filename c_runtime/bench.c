@@ -67,7 +67,7 @@ static void bench_sub(const char* name, size_t iters, BValue left, BValue right)
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    acc = ___bsts_g_Bosatsu_l_Predef_l_sub(left, right);
+    acc = bsts_glob_Bosatsu_l_Predef_l_sub(left, right);
   }
   sink = acc;
   uint64_t end = now_ns();
@@ -103,7 +103,7 @@ static void bench_not(const char* name, size_t iters, BValue value) {
   uint64_t start = now_ns();
   BValue acc = value;
   for (size_t i = 0; i < iters; i++) {
-    acc = ___bsts_g_Bosatsu_l_Predef_l_not__Int(value);
+    acc = bsts_glob_Bosatsu_l_Predef_l_not__Int(value);
   }
   sink = acc;
   uint64_t end = now_ns();
@@ -175,7 +175,7 @@ static void bench_div_mod_external(const char* name, size_t iters, BValue left, 
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    acc = ___bsts_g_Bosatsu_l_Predef_l_div__mod(left, right);
+    acc = bsts_glob_Bosatsu_l_Predef_l_div__mod(left, right);
   }
   sink = acc;
   uint64_t end = now_ns();
@@ -187,8 +187,8 @@ static void bench_div_then_mod(const char* name, size_t iters, BValue left, BVal
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    BValue div = ___bsts_g_Bosatsu_l_Predef_l_div(left, right);
-    BValue mod = ___bsts_g_Bosatsu_l_Predef_l_mod__Int(left, right);
+    BValue div = bsts_glob_Bosatsu_l_Predef_l_div(left, right);
+    BValue mod = bsts_glob_Bosatsu_l_Predef_l_mod__Int(left, right);
     acc = alloc_struct2(div, mod);
   }
   sink = acc;
@@ -201,7 +201,7 @@ static void bench_gcd(const char* name, size_t iters, BValue left, BValue right)
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    acc = ___bsts_g_Bosatsu_l_Predef_l_gcd__Int(left, right);
+    acc = bsts_glob_Bosatsu_l_Predef_l_gcd__Int(left, right);
   }
   sink = acc;
   uint64_t end = now_ns();

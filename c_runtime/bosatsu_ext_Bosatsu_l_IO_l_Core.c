@@ -571,7 +571,7 @@ static void bsts_core_maybe_close(BSTS_Core_Handle *handle)
       suspended, bsts_core_close_work, bsts_core_io_worker_error, bsts_core_close_complete);
   if (status < 0)
   {
-    bsts_core_close_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_core_io_worker_error(status)));
+    bsts_core_close_complete(suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_core_io_worker_error(status)));
   }
 }
 
@@ -1672,7 +1672,7 @@ static BValue bsts_core_transfer_work(BValue arg)
   ssize_t result = t->writing && t->cursor == 0 && bsts_core_rewind_pending(h) < 0
       ? uv_translate_sys_error(errno)
       : bsts_core_transfer_syscall(t, h->file, bsts_core_uv_io_chunk_size(t->length - t->cursor));
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int((int)result));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int((int)result));
 }
 
 static void bsts_core_transfer_work_done(BSTS_Prog_Suspended *suspended, BValue result)
@@ -1896,8 +1896,8 @@ static BValue bsts_core_transfer_setup(BValue arg)
   if (status == 0)
     status = bsts_core_transfer_classify(t->dst, &t->dst_kind);
   return status < 0
-      ? ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "preparing handle IO"))
-      : ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+      ? bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "preparing handle IO"))
+      : bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 static void bsts_core_transfer_setup_done(BSTS_Prog_Suspended *suspended, BValue result)
@@ -2043,7 +2043,7 @@ static int bsts_core_transfer_start(BSTS_Prog_Suspended *suspended)
   }
   else
   {
-    bsts_core_transfer_setup_done(suspended, ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value()));
+    bsts_core_transfer_setup_done(suspended, bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value()));
   }
   return 0;
 }
@@ -2068,13 +2068,13 @@ static BValue bsts_core_flush_effect(BValue handle_value)
   BSTS_Core_Handle *handle = bsts_core_unbox_handle(handle_value);
   if (handle->closed)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_bad_fd("flushing closed handle"));
   }
 
   if (!handle->writable)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
   }
 
   if (!handle->close_on_close)
@@ -2083,13 +2083,13 @@ static BValue bsts_core_flush_effect(BValue handle_value)
     errno = 0;
     if (handle->stdio_file != NULL && fflush(handle->stdio_file) != 0)
     {
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_errno_default(errno, "flushing handle"));
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
   }
 
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 static BValue bsts_core_close_effect(BValue handle_value)
@@ -2102,17 +2102,17 @@ static BValue bsts_core_close_effect(BValue handle_value)
     uv_fs_req_cleanup(&req);
     if (status < 0)
     {
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "closing handle"));
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(status, "closing handle"));
     }
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 // File and directory operations use the descriptor from the original open.
 // AT_FDCWD is reserved for ordinary paths, never an emulation of *_at.
 static BValue file_ok(BValue value)
 {
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(value);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(value);
 }
 
 static BValue file_error(int err, const char *context)
@@ -2120,7 +2120,7 @@ static BValue file_error(int err, const char *context)
   BValue error = (err == ENOTSUP || err == ENOSYS)
       ? bsts_ioerror_unsupported(context)
       : bsts_ioerror_from_errno_default(err, context);
-  return ___bsts_g_Bosatsu_l_Prog_l_raise__error(error);
+  return bsts_glob_Bosatsu_l_Prog_l_raise__error(error);
 }
 
 static BValue file_result(int rc, const char *context)
@@ -2251,7 +2251,7 @@ static BValue bsts_core_random_bytes_effect(BValue count)
 {
   if (bsts_integer_cmp(count, bsts_integer_from_int(0)) < 0 ||
       bsts_integer_cmp(count, bsts_integer_from_int(INT32_MAX)) > 0)
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_argument("random_bytes count"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_argument("random_bytes count"));
   return bsts_core_io_effect(count, bsts_core_random_bytes_work);
 }
 
@@ -2329,7 +2329,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         sizeof(context),
         "create_temp_file(dir=%s, prefix=<invalid String>, suffix=<unknown>): decoding prefix failed",
         dir_tag_context);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2343,7 +2343,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         dir_tag_context,
         prefix_raw);
     free(prefix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2358,7 +2358,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         suffix_raw);
     free(prefix_raw);
     free(suffix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument(context));
   }
   if (!bsts_temp_name_part_valid(suffix_raw))
@@ -2372,7 +2372,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         suffix_raw);
     free(prefix_raw);
     free(suffix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument(context));
   }
 
@@ -2388,7 +2388,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
         suffix_raw);
     free(prefix_raw);
     free(suffix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument(context));
   }
   const char *dir_for_context = has_dir ? dir_path : bsts_default_tmp_dir();
@@ -2409,7 +2409,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2433,7 +2433,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2455,7 +2455,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_utf8(context));
   }
 
@@ -2485,7 +2485,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_unsupported(context));
 #endif
   }
@@ -2517,7 +2517,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(err);
   }
 
   BValue path_out = bsts_path_from_cstr(template_path);
@@ -2534,7 +2534,7 @@ static BValue bsts_core_create_temp_file_effect(BValue args3)
     free(dir_path);
   }
 
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(out);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(out);
 }
 
 static BValue bsts_core_create_temp_dir_effect(BValue pair)
@@ -2561,7 +2561,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         sizeof(context),
         "create_temp_dir(dir=%s, prefix=<invalid String>): decoding prefix failed",
         dir_tag_context);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2574,7 +2574,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         dir_tag_context,
         prefix_raw);
     free(prefix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument(context));
   }
 
@@ -2588,7 +2588,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
         "create_temp_dir(dir=<invalid Path option>, prefix=%s): invalid temp dir",
         prefix_raw);
     free(prefix_raw);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_argument(context));
   }
   const char *dir_for_context = has_dir ? dir_path : bsts_default_tmp_dir();
@@ -2607,7 +2607,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2629,7 +2629,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, context));
   }
 
@@ -2649,7 +2649,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_utf8(context));
   }
 
@@ -2673,7 +2673,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
     {
       free(dir_path);
     }
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(err);
   }
 
   BValue out = bsts_path_from_cstr(created);
@@ -2685,7 +2685,7 @@ static BValue bsts_core_create_temp_dir_effect(BValue pair)
   {
     free(dir_path);
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(out);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(out);
 }
 
 static BValue bsts_core_list_dir_effect(BValue path_value)
@@ -2693,7 +2693,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
   char *path = bsts_path_to_cstr(path_value);
   if (!path)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, "listing directory"));
   }
 
@@ -2705,7 +2705,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
     (void)result;
     BValue err = bsts_ioerror_from_errno_default(errno, "listing directory");
     free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(err);
   }
   if (req.result < 0)
   {
@@ -2713,7 +2713,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
     (void)result;
     BValue err = bsts_ioerror_from_errno_default(errno, "listing directory");
     free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(err);
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(err);
   }
 
   size_t cap = 16;
@@ -2723,7 +2723,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
   {
     uv_fs_req_cleanup(&req);
     free(path);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, "allocating directory list"));
   }
 
@@ -2742,7 +2742,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
       uv_fs_req_cleanup(&req);
       free(path);
       errno = saved_errno;
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_errno_default(errno, "reading directory entry"));
     }
 
@@ -2769,7 +2769,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
       free(items);
       uv_fs_req_cleanup(&req);
       free(path);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_invalid_utf8(context));
     }
 
@@ -2786,7 +2786,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
         free(items);
         uv_fs_req_cleanup(&req);
         free(path);
-        return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+        return bsts_glob_Bosatsu_l_Prog_l_raise__error(
             bsts_ioerror_from_errno_default(errno, "growing directory list"));
       }
       items = next_items;
@@ -2803,7 +2803,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
       free(items);
       uv_fs_req_cleanup(&req);
       free(path);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_errno_default(errno, "joining child path"));
     }
 
@@ -2828,7 +2828,7 @@ static BValue bsts_core_list_dir_effect(BValue path_value)
   }
   free(items);
 
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(result);
 }
 
 static BValue file_stat_value(struct stat st)
@@ -3222,10 +3222,10 @@ static BValue bsts_core_env_value_result(const char *name, const char *value)
   {
     char context[512];
     bsts_contextf(context, sizeof(context), "get_env(%s): value is not UTF-8", name);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_utf8(context));
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(
+  return bsts_glob_Bosatsu_l_Prog_l_pure(
       bsts_option_some(bsts_string_from_utf8_bytes_copy(len, value)));
 }
 
@@ -3236,7 +3236,7 @@ static BValue bsts_core_env_names_effect(BValue unit)
   int count;
   int rc = uv_os_environ(&items, &count);
   if (rc < 0)
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "env_names"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "env_names"));
 
   BValue names = bsts_list_empty();
   for (int i = count; i > 0; i--)
@@ -3246,12 +3246,12 @@ static BValue bsts_core_env_names_effect(BValue unit)
     if (!bsts_utf8_is_valid(name, len))
     {
       uv_os_free_environ(items, count);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_utf8("env_names"));
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_invalid_utf8("env_names"));
     }
     names = bsts_list_cons(bsts_string_from_utf8_bytes_copy(len, name), names);
   }
   uv_os_free_environ(items, count);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(names);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(names);
 }
 
 static char *bsts_core_env_entry(const char *name, size_t n, const char *value, size_t len)
@@ -3355,7 +3355,7 @@ static BValue bsts_core_get_env_effect(BValue name_value)
   char *name = bsts_string_to_cstr(name_value);
   if (!name)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_errno_default(errno, "reading environment"));
   }
 
@@ -3365,7 +3365,7 @@ static BValue bsts_core_get_env_effect(BValue name_value)
   if (getenv_result == UV_ENOENT)
   {
     free(name);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_option_none());
   }
 
   if (getenv_result == UV_ENOBUFS)
@@ -3375,7 +3375,7 @@ static BValue bsts_core_get_env_effect(BValue name_value)
     if (!heap_value)
     {
       free(name);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_errno_default(errno, "reading environment"));
     }
 
@@ -3385,7 +3385,7 @@ static BValue bsts_core_get_env_effect(BValue name_value)
     {
       free(name);
       free(heap_value);
-      return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+      return bsts_glob_Bosatsu_l_Prog_l_raise__error(
           bsts_ioerror_from_uv(getenv_result, "reading environment"));
     }
 
@@ -3398,7 +3398,7 @@ static BValue bsts_core_get_env_effect(BValue name_value)
   if (getenv_result != 0)
   {
     free(name);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(getenv_result, "reading environment"));
   }
 
@@ -4180,10 +4180,10 @@ static BValue bsts_core_spawn_work(BValue arg)
   if (status < 0)
   {
     bsts_core_spawn_close_parent_pipe_ends(request);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         error ? error : bsts_ioerror_from_uv(status, "spawning process"));
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_process_spawn_result(request));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_core_process_spawn_result(request));
 }
 
 // Hand off the launched pid to the loop before resuming spawn. The worker
@@ -4259,7 +4259,7 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
   BValue borrow_error = bsts_core_spawn_reserve_borrows(suspended, request);
   if (borrow_error)
   {
-    bsts_core_spawn_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(borrow_error));
+    bsts_core_spawn_complete(suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(borrow_error));
     return 0;
   }
   int status = bsts_child_watch_new(bsts_Bosatsu_Prog_suspended_loop(suspended), request->process,
@@ -4274,7 +4274,7 @@ static int bsts_core_spawn_start(BSTS_Prog_Suspended *suspended)
         suspended, bsts_core_spawn_work, bsts_core_io_worker_error, bsts_core_spawn_complete);
   }
   if (status < 0)
-    bsts_core_spawn_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    bsts_core_spawn_complete(suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(status, "starting process launch")));
   return 0;
 }
@@ -4613,10 +4613,10 @@ static BValue bsts_capture_launch(BValue arg)
     bsts_core_close_fd_if_open(&c->input_fd);
     bsts_core_close_fd_if_open(&c->output_fds[0]);
     bsts_core_close_fd_if_open(&c->output_fds[1]);
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "spawning process"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "spawning process"));
   }
   c->pid = command.pid;
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
 static void bsts_capture_launch_complete(BSTS_Prog_Suspended *suspended, BValue result)
@@ -4713,7 +4713,7 @@ static int bsts_capture_start(BSTS_Prog_Suspended *suspended)
         suspended, bsts_capture_launch, bsts_core_io_worker_error, bsts_capture_launch_complete);
   }
   if (rc < 0)
-    bsts_capture_launch_complete(suspended, ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    bsts_capture_launch_complete(suspended, bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(rc, "starting capture launch")));
   return 0;
 }
@@ -4722,7 +4722,7 @@ static BValue bsts_capture_effect(BValue args)
 {
   BSTS_Capture *c = GC_malloc(sizeof(BSTS_Capture));
   if (c == NULL)
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         alloc_enum1(BSTS_RUN_StartFailed, bsts_ioerror_from_uv(UV_ENOMEM, "allocating capture")));
   memset(c, 0, sizeof(*c));
   c->args = args;
@@ -4732,7 +4732,7 @@ static BValue bsts_capture_effect(BValue args)
   return bsts_Bosatsu_Prog_suspend(BSTS_VALUE_FROM_PTR(c), bsts_capture_start);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
 {
   return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
 }
@@ -4805,7 +4805,7 @@ static BValue bsts_core_wait_effect(BValue process)
   BSTS_Core_Process *state = bsts_core_unbox_process(process);
   if (state == NULL)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting on invalid process"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting on invalid process"));
   }
   return bsts_core_wait_suspend(state, 0);
 }
@@ -4815,14 +4815,14 @@ static BValue bsts_core_poll_effect(BValue process)
   BSTS_Core_Process *process_state = bsts_core_unbox_process(process);
   if (process_state == NULL)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_bad_fd("polling invalid process"));
   }
 
   bsts_child_watch_refresh(process_state->watch);
   if (process_state->exit_error < 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
   }
 
@@ -4830,7 +4830,7 @@ static BValue bsts_core_poll_effect(BValue process)
       ? bsts_core_process_exit_option(process_state)
       : bsts_option_none();
   GC_reachable_here(process);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(result);
 }
 
 static BValue bsts_core_stop_process_effect(BValue args2)
@@ -4840,21 +4840,21 @@ static BValue bsts_core_stop_process_effect(BValue args2)
   BSTS_Core_Process *process_state = bsts_core_unbox_process(process);
   if (process_state == NULL)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_bad_fd("stopping invalid process"));
   }
 
   bsts_child_watch_refresh(process_state->watch);
   if (process_state->exit_error < 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(process_state->exit_error, "waiting for process exit"));
   }
 
   if (process_state->exited)
   {
     GC_reachable_here(args2);
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_already_exited());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_core_already_exited());
   }
 
   int signal_number = (int)bsts_integer_to_low_uint64(signal_value);
@@ -4862,11 +4862,11 @@ static BValue bsts_core_stop_process_effect(BValue args2)
   GC_reachable_here(args2);
   if (kill_result != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(kill_result, "stopping process"));
   }
 
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_core_stop_sent());
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_core_stop_sent());
 }
 
 static BValue bsts_core_wait_timeout_effect(BValue args2)
@@ -4875,7 +4875,7 @@ static BValue bsts_core_wait_timeout_effect(BValue args2)
   BSTS_Core_Process *state = bsts_core_unbox_process(process);
   if (state == NULL)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting with timeout on invalid process"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_bad_fd("waiting with timeout on invalid process"));
   }
   BValue duration = get_struct_index(args2, 1);
   if (bsts_integer_cmp(duration, bsts_integer_from_int(0)) <= 0)
@@ -4890,7 +4890,7 @@ static BValue bsts_core_now_wall_effect(BValue unit)
   int time_result = uv_gettimeofday(&tv);
   if (time_result != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_from_uv(time_result, "reading wall clock"));
   }
 
@@ -4898,13 +4898,13 @@ static BValue bsts_core_now_wall_effect(BValue unit)
   BValue billion = bsts_integer_from_int(1000000000);
   BValue nsec_i = bsts_integer_from_int64((int64_t)tv.tv_usec * 1000);
   BValue nanos = bsts_integer_add(bsts_integer_times(sec_i, billion), nsec_i);
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(nanos);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(nanos);
 }
 
 static BValue bsts_core_now_mono_effect(BValue unit)
 {
   (void)unit;
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_uint64(uv_hrtime()));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_uint64(uv_hrtime()));
 }
 
 // Bosatsu/IO/System. These are direct effects: each is one host call that
@@ -4955,14 +4955,14 @@ static BValue bsts_core_working_dir_effect(BValue unit)
   int rc = bsts_core_text_query(uv_cwd, stack, sizeof(stack), &dir);
   if (rc != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "working_dir"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "working_dir"));
   }
   BValue path = bsts_path_from_cstr(dir);
   if (dir != stack)
   {
     free(dir);
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(path);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(path);
 }
 
 // A home directory is an absolute path. NULL is an account that has none.
@@ -5009,13 +5009,13 @@ static BValue bsts_core_home_dir_effect(BValue unit)
   // An account with no entry in the database has no home directory.
   if (rc == UV_ENOENT)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_option_none());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_option_none());
   }
   if (rc != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "home_dir"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "home_dir"));
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(result);
+  return bsts_glob_Bosatsu_l_Prog_l_pure(result);
 }
 
 static BValue bsts_core_hostname_effect(BValue unit)
@@ -5027,26 +5027,26 @@ static BValue bsts_core_hostname_effect(BValue unit)
   int rc = uv_os_gethostname(name, &size);
   if (rc != 0)
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "hostname"));
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(bsts_ioerror_from_uv(rc, "hostname"));
   }
   if (!bsts_utf8_is_valid(name, size))
   {
-    return ___bsts_g_Bosatsu_l_Prog_l_raise__error(
+    return bsts_glob_Bosatsu_l_Prog_l_raise__error(
         bsts_ioerror_invalid_utf8("hostname: name is not UTF-8"));
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_string_from_utf8_bytes_copy(size, name));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_string_from_utf8_bytes_copy(size, name));
 }
 
 static BValue bsts_core_process_id_effect(BValue unit)
 {
   (void)unit;
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_integer_from_int64((int64_t)uv_os_getpid()));
+  return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int64((int64_t)uv_os_getpid()));
 }
 
 static BValue bsts_core_available_parallelism_effect(BValue unit)
 {
   (void)unit;
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(
+  return bsts_glob_Bosatsu_l_Prog_l_pure(
       bsts_integer_from_uint64(bsts_Bosatsu_Prog_available_cpus()));
 }
 
@@ -5062,7 +5062,7 @@ static BValue bsts_core_native_platform_effect(BValue unit)
     names.sysname[0] = '\0';
     names.machine[0] = '\0';
   }
-  return ___bsts_g_Bosatsu_l_Prog_l_pure(alloc_struct2(
+  return bsts_glob_Bosatsu_l_Prog_l_pure(alloc_struct2(
       bsts_string_from_utf8_lossy(strlen(names.sysname), names.sysname),
       bsts_string_from_utf8_lossy(strlen(names.machine), names.machine)));
 }
@@ -5223,7 +5223,7 @@ static BValue bsts_core_sleep_effect(BValue duration)
   return suspended;
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Path_l_path__sep(void)
 {
 #ifdef _WIN32
   static const BSTS_String sep = BSTS_STATIC_STRING_INIT(1, "\\");
@@ -5233,248 +5233,248 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Path_l_path__sep(void)
   return BSTS_VALUE_FROM_PTR(&sep);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdin(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_stdin(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDIN, (uv_file)fileno(stdin), stdin, 1, 0, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stdout(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_stdout(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDOUT, (uv_file)fileno(stdout), stdout, 0, 1, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_stderr(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_stderr(void)
 {
   return bsts_core_make_handle(BSTS_HANDLE_STDERR, (uv_file)fileno(stderr), stderr, 0, 1, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_read__utf8(BValue h, BValue max_chars)
 {
   return bsts_core_transfer(BSTS_READ_UTF8, alloc_struct2(h, max_chars));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_write__utf8(BValue h, BValue s)
 {
   return bsts_core_transfer(BSTS_WRITE_UTF8, alloc_struct2(h, s));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_read__bytes(BValue h, BValue max_bytes)
 {
   return bsts_core_transfer(BSTS_READ_BYTES, alloc_struct2(h, max_bytes));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_write__bytes(BValue h, BValue bytes)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_write__bytes(BValue h, BValue bytes)
 {
   return bsts_core_transfer(BSTS_WRITE_BYTES, alloc_struct2(h, bytes));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_read__all__bytes(BValue h, BValue chunk_size)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_read__all__bytes(BValue h, BValue chunk_size)
 {
   return bsts_core_transfer(BSTS_READ_ALL_BYTES, alloc_struct2(h, chunk_size));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_copy__bytes(BValue src, BValue dst, BValue chunk_size, BValue max_total)
 {
   return bsts_core_transfer(BSTS_COPY_BYTES, alloc_struct4(src, dst, chunk_size, max_total));
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_flush(BValue h)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_flush(BValue h)
 {
   return bsts_core_io_handle_effect(h, bsts_core_flush_effect, h, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Handle_l_close(BValue h)
+BValue bsts_glob_Bosatsu_l_IO_l_Handle_l_close(BValue h)
 {
   return bsts_core_io_handle_effect(h, bsts_core_close_effect, h, 1);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__file(BValue a, BValue b)
 {
   return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_file_effect, bsts_core_opened_handle);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__file__follow(BValue a, BValue b)
 {
   return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_file_follow_effect, bsts_core_opened_handle);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__at(BValue a, BValue b, BValue c)
 {
   return bsts_core_open_effect(alloc_struct3(a, b, c), bsts_core_open_at_effect, bsts_core_opened_handle);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__stat(BValue a)
 {
   return bsts_core_io_effect(a, bsts_core_stat_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__stat__at(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_stat_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_canonicalize(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_canonicalize(BValue a)
 {
   return bsts_core_io_effect(a, bsts_core_canonicalize_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mtime(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_set__mtime(BValue a, BValue b)
 {
   return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_set_mtime_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__set__mtime__at(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__set__mtime__at(BValue a, BValue b, BValue c)
 {
   return bsts_core_io_handle_effect(alloc_struct3(a, b, c), bsts_core_set_mtime_at_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__hard__link(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_hard_link_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b, BValue c, BValue d)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__hard__link__at(BValue a, BValue b, BValue c, BValue d)
 {
   return bsts_core_io_effect(alloc_struct4(a, b, c, d), bsts_core_create_hard_link_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__symlink(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_symlink_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__symlink__at(BValue a, BValue b, BValue c)
 {
   return bsts_core_io_handle_effect(alloc_struct3(a, b, c), bsts_core_create_symlink_at_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__read__link(BValue a)
 {
   return bsts_core_io_effect(a, bsts_core_read_link_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__read__link__at(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__read__link__at(BValue a, BValue b)
 {
   return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_read_link_at_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_stat__handle(BValue a)
 {
   return bsts_core_io_handle_effect(a, bsts_core_stat_handle_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_same__file(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_same_file_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_set__mode(BValue a, BValue b)
 {
   return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_set_mode_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_seek(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_seek(BValue a, BValue b)
 {
   return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_seek_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_truncate(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_truncate(BValue a, BValue b)
 {
   return bsts_core_io_handle_effect(alloc_struct2(a, b), bsts_core_truncate_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_sync(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_sync(BValue a)
 {
   return bsts_core_io_handle_effect(a, bsts_core_sync_effect, a, 0);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a)
 {
   return bsts_core_open_effect(a, bsts_core_open_dir_effect, bsts_core_opened_handle);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b)
 {
   return bsts_core_open_effect(alloc_struct2(a, b), bsts_core_open_dir_at_effect, bsts_core_opened_handle);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
 {
   return bsts_core_io_effect(a, bsts_core_list_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a)
 {
   return bsts_core_io_effect(a, bsts_core_list_dir_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue b, BValue c)
 {
   return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_create_dir_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_remove_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__remove__at(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__remove__at(BValue a, BValue b, BValue c)
 {
   return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_remove_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__rename(BValue a, BValue b, BValue c)
 {
   return bsts_core_io_effect(alloc_struct3(a, b, c), bsts_core_rename_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c, BValue d, BValue e)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__rename__at(BValue a, BValue b, BValue c, BValue d, BValue e)
 {
   return bsts_core_io_effect(alloc_struct5(a, b, c, d, e), bsts_core_rename_at_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_create__temp__file(BValue a, BValue b, BValue c)
 {
   return bsts_core_open_effect(
       alloc_struct3(a, b, c), bsts_core_create_temp_file_effect, bsts_core_opened_temp_file);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
 {
   return bsts_core_io_effect(alloc_struct2(a, b), bsts_core_create_temp_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Random_l_random__bytes(BValue count)
+BValue bsts_glob_Bosatsu_l_IO_l_Random_l_random__bytes(BValue count)
 {
   return bsts_prog_effect1(count, bsts_core_random_bytes_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_get__env(BValue name)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_get__env(BValue name)
 {
   return bsts_prog_effect1(name, bsts_core_get_env_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_env__names(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_env__names(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(BValue cmd, BValue stdio)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(BValue cmd, BValue stdio)
 {
   return bsts_prog_effect2(cmd, stdio, bsts_core_spawn_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_wait(BValue process)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_wait(BValue process)
 {
   return bsts_prog_effect1(process, bsts_core_wait_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
 {
 #ifdef SIGTERM
   int signal_number = SIGTERM;
@@ -5487,7 +5487,7 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
       bsts_core_stop_process_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(BValue process)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_kill(BValue process)
 {
 #ifdef SIGKILL
   int signal_number = SIGKILL;
@@ -5502,71 +5502,71 @@ BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_kill(BValue process)
       bsts_core_stop_process_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_poll(BValue process)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_poll(BValue process)
 {
   return bsts_prog_effect1(process, bsts_core_poll_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue duration)
+BValue bsts_glob_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue duration)
 {
   return bsts_prog_effect2(process, duration, bsts_core_wait_timeout_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__wall(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Time_l_now__wall(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_wall_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_now__mono(void)
+BValue bsts_glob_Bosatsu_l_IO_l_Time_l_now__mono(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_mono_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
+BValue bsts_glob_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
 {
   // Struct-1 values are represented as identity in C codegen.
   if (bsts_integer_cmp_zero(duration) <= 0)
-    return ___bsts_g_Bosatsu_l_Prog_l_pure(bsts_unit_value());
+    return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 
   return bsts_prog_effect1(duration, bsts_core_sleep_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_working__dir(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_working__dir(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_working_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_home__dir(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_home__dir(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_home_dir_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_hostname(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_hostname(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_hostname_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_process__id(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_process__id(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_process_id_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_available__parallelism(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_available__parallelism(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_available_parallelism_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_System_l_native__platform(void)
+BValue bsts_glob_Bosatsu_l_IO_l_System_l_native__platform(void)
 {
   return bsts_prog_effect1(bsts_unit_value(), bsts_core_native_platform_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Terminal_l_is__terminal(BValue h)
+BValue bsts_glob_Bosatsu_l_IO_l_Terminal_l_is__terminal(BValue h)
 {
   return bsts_prog_effect1(h, bsts_core_is_terminal_effect);
 }
 
-BValue ___bsts_g_Bosatsu_l_IO_l_Terminal_l_terminal__size(BValue h)
+BValue bsts_glob_Bosatsu_l_IO_l_Terminal_l_terminal__size(BValue h)
 {
   return bsts_prog_effect1(h, bsts_core_terminal_size_effect);
 }

@@ -4,7 +4,7 @@
 #include <string.h>
 
 // a is a List[Char]
-BValue ___bsts_g_Bosatsu_l_Predef_l_char__List__to__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_char__List__to__String(BValue a) {
   BValue amut = a;
   ENUM_TAG v = get_variant_tagless(amut, 1);
   if (v == 0) {
@@ -38,7 +38,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_char__List__to__String(BValue a) {
 }
 
 // a is a List[String]
-BValue ___bsts_g_Bosatsu_l_Predef_l_concat__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_concat__String(BValue a) {
   BValue amut = a;
   BValue res;
   ENUM_TAG v = get_variant_tagless(amut, 1);
@@ -82,7 +82,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_concat__String(BValue a) {
   return res;
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b) {
   BValue zero = bsts_integer_from_int(0);
   while(!bsts_integer_equals(b, zero)) {
     BValue tb = b;
@@ -95,7 +95,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b) {
   return a;
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_int__to__Char(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_int__to__Char(BValue a) {
   BValue zero = bsts_integer_from_int(0);
   BValue max_cp = bsts_integer_from_int(0x10FFFF);
   if ((bsts_integer_cmp(a, zero) < 0) || (bsts_integer_cmp(a, max_cp) > 0)) {
@@ -112,7 +112,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_int__to__Char(BValue a) {
   return bsts_option_some(bsts_char_from_code_point(codepoint));
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_partition__String(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Predef_l_partition__String(BValue a, BValue b) {
   size_t blen = bsts_string_utf8_len_ref(&b);
   BValue res;
   if (blen == 0) {
@@ -134,7 +134,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_partition__String(BValue a, BValue b) {
   return res;
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b) {
   size_t blen = bsts_string_utf8_len_ref(&b);
   if (blen == 0) {
     // the result has to give proper substrings, so here we return None
@@ -154,7 +154,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b) {
   return bsts_option_some(alloc_struct2(x, y));
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_uncons__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_uncons__String(BValue a) {
   size_t alen = bsts_string_utf8_len_ref(&a);
   if (alen == 0) {
     return bsts_option_none();
@@ -167,7 +167,7 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_uncons__String(BValue a) {
   return bsts_option_some(alloc_struct2(head, tail));
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a) {
   size_t alen = bsts_string_utf8_len_ref(&a);
   if (alen == 0) {
     return bsts_string_from_utf8_bytes_static(0, NULL);
@@ -178,12 +178,12 @@ BValue ___bsts_g_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a) {
   return bsts_string_substring_tail(a, head_bytes);
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_shift__right__Int(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Predef_l_shift__right__Int(BValue a, BValue b) {
   BValue negb = bsts_integer_negate(b);
   return bsts_integer_shift_left(a, negb);
 }
 
-BValue ___bsts_g_Bosatsu_l_Predef_l_trace(BValue a, BValue b) {
+BValue bsts_glob_Bosatsu_l_Predef_l_trace(BValue a, BValue b) {
   bsts_string_println(a);
   return b;
 }

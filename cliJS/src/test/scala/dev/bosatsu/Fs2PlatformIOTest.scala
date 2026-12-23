@@ -1050,7 +1050,7 @@ class Fs2PlatformIOTest extends FunSuite {
         good <- emit(dir / "good.c", nested)
         _ = assertEquals(good, ExitCode.Success)
         content <- Fs2PlatformIO.readUtf8(nested)
-        _ = assert(content.contains("___bsts_g_Native_l_native__value("), content)
+        _ = assert(content.contains("bsts_glob_Native_l_native__value("), content)
       } yield ()
     }.unsafeToFuture()
   }

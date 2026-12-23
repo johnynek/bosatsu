@@ -116,7 +116,7 @@ class ClangGenBooleanCodegenTest extends munit.FunSuite {
     }
 
   private def extractFunction(name: String): String = {
-    val marker = s"BValue ___bsts_g_Test_l_BooleanTruthTable_l_${name}("
+    val marker = s"BValue bsts_glob_Test_l_BooleanTruthTable_l_${name}("
     val start = rendered.indexOf(marker)
     assert(start >= 0, s"missing function for $name")
 
@@ -144,54 +144,54 @@ class ClangGenBooleanCodegenTest extends munit.FunSuite {
   private val binaryExpectations: Map[Int, Expectation] = Map(
     0 -> Expectation.Const(0),
     1 -> Expectation.Expr(
-      "(__bsts_b_a0 != 1) && (__bsts_b_b0 != 1)"
+      "(bsts_c_b_a0 != 1) && (bsts_c_b_b0 != 1)"
     ),
     2 -> Expectation.Expr(
-      "(__bsts_b_a0 != 1) && (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 != 1) && (bsts_c_b_b0 == 1)"
     ),
     3 -> Expectation.Expr(
-      "__bsts_b_a0 != 1"
+      "bsts_c_b_a0 != 1"
     ),
     4 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) && (__bsts_b_b0 != 1)"
+      "(bsts_c_b_a0 == 1) && (bsts_c_b_b0 != 1)"
     ),
     5 -> Expectation.Expr(
-      "__bsts_b_b0 != 1"
+      "bsts_c_b_b0 != 1"
     ),
     6 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) != (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 == 1) != (bsts_c_b_b0 == 1)"
     ),
     7 -> Expectation.Expr(
-      "(__bsts_b_a0 != 1) || (__bsts_b_b0 != 1)"
+      "(bsts_c_b_a0 != 1) || (bsts_c_b_b0 != 1)"
     ),
     8 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) && (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 == 1) && (bsts_c_b_b0 == 1)"
     ),
     9 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) == (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 == 1) == (bsts_c_b_b0 == 1)"
     ),
     10 -> Expectation.Expr(
-      "__bsts_b_b0 == 1"
+      "bsts_c_b_b0 == 1"
     ),
     11 -> Expectation.Expr(
-      "(__bsts_b_a0 != 1) || (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 != 1) || (bsts_c_b_b0 == 1)"
     ),
     12 -> Expectation.Expr(
-      "__bsts_b_a0 == 1"
+      "bsts_c_b_a0 == 1"
     ),
     13 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) || (__bsts_b_b0 != 1)"
+      "(bsts_c_b_a0 == 1) || (bsts_c_b_b0 != 1)"
     ),
     14 -> Expectation.Expr(
-      "(__bsts_b_a0 == 1) || (__bsts_b_b0 == 1)"
+      "(bsts_c_b_a0 == 1) || (bsts_c_b_b0 == 1)"
     ),
     15 -> Expectation.Const(1)
   )
 
   private val unaryExpectations: Map[Int, Expectation] = Map(
     0 -> Expectation.Const(0),
-    1 -> Expectation.Expr("__bsts_b_a0 != 1"),
-    2 -> Expectation.Expr("__bsts_b_a0 == 1"),
+    1 -> Expectation.Expr("bsts_c_b_a0 != 1"),
+    2 -> Expectation.Expr("bsts_c_b_a0 == 1"),
     3 -> Expectation.Const(1)
   )
 
@@ -209,10 +209,10 @@ class ClangGenBooleanCodegenTest extends munit.FunSuite {
       // Bool has no variant with fields, so a Bool is its variant number
       case Expectation.Const(value) =>
         assert(fn.contains(s"(BValue)($value)"), fn)
-        assert(!fn.contains("__bsts_b_a0 =="), fn)
-        assert(!fn.contains("__bsts_b_a0 !="), fn)
-        assert(!fn.contains("__bsts_b_b0 =="), fn)
-        assert(!fn.contains("__bsts_b_b0 !="), fn)
+        assert(!fn.contains("bsts_c_b_a0 =="), fn)
+        assert(!fn.contains("bsts_c_b_a0 !="), fn)
+        assert(!fn.contains("bsts_c_b_b0 =="), fn)
+        assert(!fn.contains("bsts_c_b_b0 !="), fn)
       case Expectation.Expr(expr)   =>
         if (checkExactExpr) {
           val expected = s"return (BValue)($expr);"

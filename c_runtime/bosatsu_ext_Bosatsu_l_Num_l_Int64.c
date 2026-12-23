@@ -29,13 +29,13 @@ static BValue bsts_i64_max_bound(void) {
   return bsts_read_or_build(&bsts_i64_max_bound_value, bsts_i64_max_bound_cons);
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_int__to__Int64(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Int64_l_int__to__Int64(BValue a) {
   if (bsts_integer_cmp(a, bsts_i64_min_bound()) < 0) return bsts_none();
   if (bsts_integer_cmp(a, bsts_i64_max_bound()) > 0) return bsts_none();
   return bsts_some(bsts_int64_from_bits(bsts_integer_to_low_uint64(a)));
 }
 
-BValue ___bsts_g_Bosatsu_l_Num_l_Int64_l_float64__to__Int64(BValue a) {
+BValue bsts_glob_Bosatsu_l_Num_l_Int64_l_float64__to__Int64(BValue a) {
   double value = bsts_float64_to_double(a);
   if (isnan(value) || isinf(value)) {
     return bsts_none();
