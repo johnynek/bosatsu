@@ -442,11 +442,14 @@ object RingOpt {
                   }
                 }
               }
-              .filter { case (coeff, _) =>
-                // Inside multiplication, extracting +/-1 from additions is
-                // counterproductive: we can re-introduce extra ops while not
-                // changing the coefficient product.
-                (coeff == 0) || !insideMult || ((coeff != 1) && (coeff != -1))
+              .filter { case (coeff, residual) =>
+                // Inside multiplication, extracting +/-1 from a nonconstant
+                // addition is counterproductive: it can re-introduce extra
+                // ops without changing the coefficient product. A constant
+                // addition has residual One, so keep its sign to combine with
+                // enclosing factors.
+                (coeff == 0) || !insideMult || ((coeff != 1) && (coeff != -1)) ||
+                  residual.isOne
               }
           case Mult(x, y) =>
             // Inside Mult we are more permissive to allow integers to bubble up
