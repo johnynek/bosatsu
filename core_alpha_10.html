@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-a4650166*
+0.0.0+1-a9543c14*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-a4650166*
+0.0.0+1-a9543c14*
 </div>
 </div>
 <div class="nav-toc">
@@ -128,8 +128,15 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#migrating-to-core-alpha-10" name="migrating-to-core-alpha-10" class="anchor"><span class="anchor-link"></span></a>Migrating to core_alpha 10</h1>
-<p>Use the matching compiler, core library and runtime. Rebuild generated C and Python code and <a href="generating_protobuf.html">regenerate protobuf bindings</a>. Every C external in a moved package has a new symbol. Predef names stay the same.</p>
+<p>Use the matching compiler, core library and runtime. Rebuild generated C and Python code and <a href="generating_protobuf.html">regenerate protobuf bindings</a>. The C runtime ABI is now 2. Regenerate external headers and update native definitions and provider manifests that use the default C symbol prefix. It changed from <code>___bsts_g_</code> to <code>bsts_glob_</code> for every package, including Predef, because C reserves names beginning with two underscores. For example, <code>___bsts_g_Bosatsu_l_Prog_l_pure</code> becomes <code>bsts_glob_Bosatsu_l_Prog_l_pure</code>. The compiler uses <code>bsts_c_</code> for private helpers. Custom C symbols must avoid that prefix and leading underscores.</p>
 <p>Generated C checks <code>BSTS_RUNTIME_ABI</code> in <code>bosatsu_runtime.h</code> at compile time. <code>BSTS_GC_INIT()</code> calls a versioned symbol, so linking against an incompatible runtime archive also fails. Recompile native externals with the matching installed headers. A C main must call <code>BSTS_GC_INIT()</code> before using Bosatsu values. Use <code>bsts_string_alloc(len, &amp;out)</code> to build a fresh String and finish writing its UTF-8 bytes before sharing it.</p>
+<p>Include <code>bosatsu_runtime.h</code> to access all value layouts, constructors and typed callers. Include a package header when calling its external functions. The runtime includes <code>bosatsu_decls_generated.h</code> for you. The allocator implementations in <code>bosatsu_generated.h</code> are private.</p>
+<ul>
+  <li>Read multi-field structs and boxed tagless variants as arrays of <code>BValue</code>.  A one-field struct is erased. A one-field variant such as <code>Some(x)</code>  still has its own cell.</li>
+  <li>Read a boxed tagged variant through <code>BSTS_Enum.tag</code> and <code>BSTS_Enum.fields</code>.  Use the arity of the active variant. The tag occupies the first word.</li>
+  <li>Use <code>call_fnN</code> at the known arity for any function value. On platforms  where function pointers cannot round-trip through <code>uintptr_t</code>, define  <code>BSTS_BOX_PURE_FUNCTIONS</code> for the runtime, generated C and externals to  use zero-slot closures for functions without captures.</li>
+  <li>The callback passed to <code>alloc_external</code> now receives the original payload  pointer. The garbage collector owns the wrapper.</li>
+</ul>
 <h2><a href="#update-imports" name="update-imports" class="anchor"><span class="anchor-link"></span></a>Update imports</h2>
 <table>
   <thead>
@@ -557,7 +564,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-a4650166-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-a9543c14-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>

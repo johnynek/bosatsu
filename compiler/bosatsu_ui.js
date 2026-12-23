@@ -78305,13 +78305,13 @@ $p.bKw = (function(values, externals) {
   return $p_Ldev_bosatsu_codegen_clang_ClangGen__render__O__Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver__s_util_Either(this, this.a8Y.ddP(values), externals);
 });
 $p.b5w = (function(k, p, b) {
-  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("___bsts_g_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
+  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_glob_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
 });
 $p.cq4 = (function(k, p, b) {
-  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("___bsts_s_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
+  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_stat_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
 });
 $p.cq3 = (function(k, p, b) {
-  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("___bsts_c_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
+  return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_init_", $p_Ldev_bosatsu_codegen_clang_ClangGen__fullName__O__Ldev_bosatsu_PackageName__Ldev_bosatsu_Identifier$Bindable__T(this, k, p, b)));
 });
 var $d_Ldev_bosatsu_codegen_clang_ClangGen = new $TypeData().i($c_Ldev_bosatsu_codegen_clang_ClangGen, "dev.bosatsu.codegen.clang.ClangGen", ({
   aoh: 1
@@ -78325,7 +78325,7 @@ function $c_Ldev_bosatsu_codegen_clang_ClangGen$() {
   this.c0T = null;
   this.c0W = 0;
   $n_Ldev_bosatsu_codegen_clang_ClangGen$ = this;
-  this.c0V = 1;
+  this.c0V = 2;
   this.bvp = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("BSTS_GC_INIT");
   this.c0U = $m_Lorg_typelevel_paiges_Doc$().D((("_Static_assert(BSTS_RUNTIME_ABI == " + this.c0V) + ", \"Incompatible Bosatsu C runtime ABI\");"));
   this.bvq = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_integer_from_int");
@@ -78554,7 +78554,7 @@ function $p_Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver__toStmt$1__Ldev
   return new $c_Ldev_bosatsu_codegen_clang_Code$DeclareFn($m_sci_Nil$(), $m_Ldev_bosatsu_codegen_clang_Code$TypeIdent$().nF, cIdent, ($m_sci_List$(), $m_sci_Nil$().J(args)), $m_s_None$());
 }
 function $p_Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver$__occupiedBy$1__sci_Set__sci_Set__T__s_Option($thiz, predefSymbols$1, generatedValueSymbols$1, symbol) {
-  return ((symbol === "main") ? new $c_s_Some("the emitted C entry point") : ((!(!symbol.startsWith("__bsts_"))) ? new $c_s_Some("compiler-private generated C helpers") : (predefSymbols$1.L(symbol) ? new $c_s_Some("the implicit Predef runtime") : (generatedValueSymbols$1.L(symbol) ? new $c_s_Some("an emitted Bosatsu value") : $m_s_None$()))));
+  return ((symbol === "main") ? new $c_s_Some("the emitted C entry point") : ((!(!symbol.startsWith("_"))) ? new $c_s_Some("the C implementation") : ((!(!symbol.startsWith("bsts_c_"))) ? new $c_s_Some("compiler-private generated C helpers") : (predefSymbols$1.L(symbol) ? new $c_s_Some("the implicit Predef runtime") : (generatedValueSymbols$1.L(symbol) ? new $c_s_Some("an emitted Bosatsu value") : $m_s_None$())))));
 }
 function $p_Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver$__ResolvedNative$lzyINIT1$1__sr_LazyRef__Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver$ResolvedNative$3$($thiz, ResolvedNative$lzy1$1) {
   return (ResolvedNative$lzy1$1.X ? ResolvedNative$lzy1$1.Y : ResolvedNative$lzy1$1.aJ(new $c_Ldev_bosatsu_codegen_clang_ClangGen$ExternalResolver$ResolvedNative$3$($thiz)));
@@ -79035,7 +79035,7 @@ var $d_Ldev_bosatsu_codegen_clang_ClangGen$Impl$EnumLayout$ = new $TypeData().i(
   aou: 1
 }));
 function $f_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env__$init$__V($thiz) {
-  $thiz.aOc = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("__bstsi_slot");
+  $thiz.aOc = new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_c_slots");
   $thiz.bvz = $thiz.amX().bvF.cmI(new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_integer_inc"));
   $thiz.bvy = $thiz.amX().bvF.cmI(new $c_Ldev_bosatsu_codegen_clang_Code$Ident("bsts_integer_dec"));
 }
@@ -191796,7 +191796,7 @@ $p.aEE = (function(bn) {
   })));
 });
 $p.TE = (function(idx_$_lo, idx_$_hi) {
-  return this.av.T(new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("__bsts_a_", $m_RTLong$().t6(idx_$_lo, idx_$_hi))));
+  return this.av.T(new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_c_a_", $m_RTLong$().t6(idx_$_lo, idx_$_hi))));
 });
 $p.dd3 = (function(fnName, bn, isClosure, arity, in$1) {
   var init = this.Uh(new $c_sr_AbstractFunction1_$$Lambda$7afc3dd0acc1681fb022ef921c83979087aaa919(((s$2) => {
@@ -191864,7 +191864,7 @@ $p.fi = (function(tag) {
     var $x_1 = $uJ(cnt$3);
     var cnt$2_$_lo = $x_1.l;
     var cnt$2_$_hi = $x_1.h;
-    return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("__bsts_l_", (("" + tag) + $m_RTLong$().t6(cnt$2_$_lo, cnt$2_$_hi))));
+    return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_c_l_", (("" + tag) + $m_RTLong$().t6(cnt$2_$_lo, cnt$2_$_hi))));
   })), new $c_Lcats_data_EitherTInstances1$$anon$19($m_Lcats_Eval$().bJ));
 });
 $p.aFt = (function(tag) {
@@ -191872,7 +191872,7 @@ $p.aFt = (function(tag) {
     var $x_1 = $uJ(cnt$3);
     var cnt$2_$_lo = $x_1.l;
     var cnt$2_$_hi = $x_1.h;
-    return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("__bsts_t_", (("" + tag) + $m_RTLong$().t6(cnt$2_$_lo, cnt$2_$_hi))));
+    return new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_c_t_", (("" + tag) + $m_RTLong$().t6(cnt$2_$_lo, cnt$2_$_hi))));
   })), new $c_Lcats_data_EitherTInstances1$$anon$19($m_Lcats_Eval$().bJ));
 });
 $p.bkm = (function(k, pack, b) {
@@ -368231,7 +368231,7 @@ function $c_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env$$anon$6$BindingKind$Nor
     throw $ct_jl_NullPointerException__(new $c_jl_NullPointerException());
   }
   this.aOd = outer;
-  this.c1t = new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("__bsts_b_", (("" + bn.aN()) + idx)));
+  this.c1t = new $c_Ldev_bosatsu_codegen_clang_Code$Ident($m_Ldev_bosatsu_codegen_Idents$().Gp("bsts_c_b_", (("" + bn.aN()) + idx)));
 }
 $p = $c_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env$$anon$6$BindingKind$Normal.prototype = new $h_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env$$anon$6$BindingKind();
 $p.constructor = $c_Ldev_bosatsu_codegen_clang_ClangGen$Impl$Env$$anon$6$BindingKind$Normal;
@@ -479119,9 +479119,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.ar4 = null;
   this.bR4 = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.Yr = "0.0.0+1-a4650166-SNAPSHOT";
+  this.Yr = "0.0.0+1-a9543c14-SNAPSHOT";
   this.b9e = "3.8.2";
-  this.a7L = new $c_s_Some("a46501662da74e1cc1117fc1f8bff2aa43c4b9f8");
+  this.a7L = new $c_s_Some("a9543c1409ecbf4eed8a56e7843cb6527e3fbb2c");
   this.ar4 = "";
   this.bR4 = ((((((("version: " + this.Yr) + ", scalaVersion: ") + this.b9e) + ", gitHeadCommit: ") + this.a7L) + ", cRuntimeArchiveHash: ") + this.ar4);
 }
