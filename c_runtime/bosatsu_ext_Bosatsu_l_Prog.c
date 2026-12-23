@@ -237,16 +237,6 @@ BValue bsts_glob_Bosatsu_l_Prog_l_recover(BValue p, BValue f)
   return alloc_enum2(3, p, f);
 }
 
-static BValue bsts_prog_effect1(BValue a, BValue (*fn)(BValue))
-{
-  return alloc_enum2(5, a, alloc_boxed_pure_fn1(fn));
-}
-
-static BValue bsts_prog_effect2(BValue a, BValue b, BValue (*fn)(BValue))
-{
-  return alloc_enum2(5, alloc_struct2(a, b), alloc_boxed_pure_fn1(fn));
-}
-
 BValue bsts_Bosatsu_Prog_suspend(BValue request, BSTS_Prog_Suspend_Start start)
 {
   BSTS_Prog_Suspend_Request *suspend_request =
@@ -333,27 +323,32 @@ static BValue bsts_prog_var_update_effect(BValue pair)
 
 BValue bsts_glob_Bosatsu_l_Prog_l_new__var(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_prog_new_var_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_new_var_effect);
+  return bsts_prog_effect(a, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_Prog_l_get(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_prog_var_get_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_var_get_effect);
+  return bsts_prog_effect(a, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_Prog_l_set(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_prog_var_set_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_var_set_effect);
+  return bsts_prog_effect(alloc_struct2(a, b), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_Prog_l_swap(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_prog_var_swap_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_var_swap_effect);
+  return bsts_prog_effect(alloc_struct2(a, b), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_Prog_l_update(BValue a, BValue b)
 {
-  return bsts_prog_effect2(a, b, bsts_prog_var_update_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_var_update_effect);
+  return bsts_prog_effect(alloc_struct2(a, b), &effect);
 }
 
 static volatile BValue bsts_prog_observe_sink = (BValue)0;
@@ -367,7 +362,8 @@ static BValue bsts_prog_observe_effect(BValue arg)
 
 BValue bsts_glob_Bosatsu_l_Prog_l_observe(BValue a)
 {
-  return bsts_prog_effect1(a, bsts_prog_observe_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_observe_effect);
+  return bsts_prog_effect(a, &effect);
 }
 
 BValue bsts_prog_step_fix_closure(BValue *slots, BValue a)
@@ -2208,7 +2204,8 @@ static BValue bsts_prog_compute_effect(BValue thunk)
 
 BValue bsts_glob_Bosatsu_l_Prog_l_Concurrent_l_compute(BValue thunk)
 {
-  return bsts_prog_effect1(thunk, bsts_prog_compute_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_compute_effect);
+  return bsts_prog_effect(thunk, &effect);
 }
 #endif
 

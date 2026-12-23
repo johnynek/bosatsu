@@ -24,9 +24,9 @@ def just_args(cnt):
 
 def fn_decls(size):
   """
-  The function values of one arity. Calling one is two tests and an
-  indirect call, so call_fnN is defined in the header, as is boxing a
-  function that captures nothing, which is a shift.
+  The slot count selects the calling convention. Keep dispatch inline so
+  a known static closure can reduce to a direct call. Externals can still
+  box a function pointer that is only known at runtime.
   """
   template = """BValue alloc_closure{size}(size_t size, BValue* data, BClosure{size} fn);
 // A new closure, returned as its slots, for the caller to fill in.
@@ -34,17 +34,16 @@ static inline BValue* alloc_closure{size}_slots(size_t slot_len, BClosure{size} 
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }}
 static inline BValue alloc_boxed_pure_fn{size}(BPureFn{size} fn) {{
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
+}}
+static inline BValue call_prepared{size}(BSTS_Call call, {arg_params}) {{
+  if (call.slots == NULL) {{
+    return ((BPureFn{size})call.fn)({just_args});
+  }}
+  return ((BClosure{size})call.fn)(call.slots, {just_args});
 }}
 static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
-  if (bsts_fn_is_immediate(fn)) {{
-    return ((BPureFn{size})(BSTS_AnyFn)(uintptr_t)(fn >> 2))({just_args});
-  }}
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
-  if (closure->slot_len == 0) {{
-    return ((BPureFn{size})closure->fn)({just_args});
-  }}
-  return ((BClosure{size})closure->fn)(closure->slots, {just_args});
+  return call_prepared{size}(bsts_prepare_call(fn), {just_args});
 }}"""
   return template.format(size = size, arg_params = bvalue_arg(size), just_args = just_args(size))
 
