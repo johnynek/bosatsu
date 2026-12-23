@@ -2572,7 +2572,8 @@ object Command {
             outputSpecOpt,
             compileCacheDirOpt,
             ClangTranspiler.EmitMode.opts,
-            ClangTranspiler.GenExternalsMode.opts
+            ClangTranspiler.GenExternalsMode.opts,
+            ClangTranspiler.specializeIntLoops
           ).tupled
 
         (buildArgs, Colorize.optsConsoleDefault).mapN {
@@ -2583,7 +2584,8 @@ object Command {
                   (outDirOpt, output),
                   cacheDirFn,
                   emit,
-                  gen
+                  gen,
+                  intLoops
                 ),
                 colorize
               ) =>
@@ -2620,6 +2622,7 @@ object Command {
                     m,
                     emit,
                     gen,
+                    intLoops,
                     output,
                     outDir,
                     platformIO
@@ -2692,12 +2695,13 @@ object Command {
             clangOut,
             ClangTranspiler.EmitMode.opts,
             ClangTranspiler.GenExternalsMode.opts,
+            ClangTranspiler.specializeIntLoops,
             compileCacheDirOpt,
             Transpiler.outDir[P].orNone
           ).tupled
 
         (testArgs, Colorize.optsConsoleDefault).mapN {
-          case ((fcc, test, lintMode, out, emit, gen, cacheDirFn, outDirOpt), colorize) =>
+          case ((fcc, test, lintMode, out, emit, gen, intLoops, cacheDirFn, outDirOpt), colorize) =>
             def runtimePreflight(
                 output: ClangTranspiler.Output[F, P]
             ): F[ClangTranspiler.Output[F, P]] =
@@ -2739,6 +2743,7 @@ object Command {
                     test,
                     emit,
                     gen,
+                    intLoops,
                     preflightOut,
                     outDir,
                     platformIO

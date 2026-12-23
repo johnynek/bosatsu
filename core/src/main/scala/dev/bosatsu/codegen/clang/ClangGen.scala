@@ -17,7 +17,6 @@ import dev.bosatsu.{
   Package,
   PackageName,
   Predef,
-  PredefNames,
   TypeName
 }
 import dev.bosatsu.matchless.Expr
@@ -32,9 +31,7 @@ import ClangGen.Error
 import Code.{DeclareVar, IfElse, IntLiteral, TypeIdent, block}
 
 class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
-  // Allow paired measurements from the same JVM compiler jar.
-  def this(ns: CompilationNamespace[K]) =
-    this(ns, !Option(System.getProperty("bosatsu.c.disableIntLoops")).exists(_.equalsIgnoreCase("true")))
+  def this(ns: CompilationNamespace[K]) = this(ns, specializeIntLoops = true)
 
   given Show[K] = ns.keyShow
   // (function ident, isClosure, arity)
@@ -567,7 +564,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       )(in: T[A]): T[A]
       def getBinding(bn: Bindable): T[Code.Ident]
       def bindAnon[A](idx: Long)(in: T[A]): T[A]
-      def getAnon(idx: Long): T[Code.Ident]
+      def anonIdent(idx: Long): Code.Ident =
+        Code.Ident(Idents.escape("bsts_c_a_", idx.toString))
+      def getAnon(idx: Long): T[Code.Ident] = monadImpl.pure(anonIdent(idx))
       // a recursive function needs to remap the Bindable to the top-level mangling
       def recursiveName[A](
           fnName: Code.Ident,
@@ -591,8 +590,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       )(body: T[Code.Statement]): T[Code.Statement]
       def preparedCall(fn: Expr[K], value: Code.ValueLike): T[Option[Code.Ident]]
       def intPlan[A <: K](block: LetMut[A]): T[Option[IntLoop.Plan[A]]]
-      def withNative[A](bindings: Map[Code.Ident, Code.Expression])(in: T[A]): T[A]
-      def boxed(id: Code.Ident): T[Code.Expression]
+      def withNative[A](bindings: Map[Code.Ident, T[Code.ValueLike]])(in: T[A]): T[A]
+      def boxed(id: Code.Ident): T[Code.ValueLike]
       def inFnStatement[A](in: T[A]): T[A]
       def currentTop: T[Option[(K, PackageName, Bindable)]]
       def staticValueName(k: K, p: PackageName, b: Bindable): T[Code.Ident]
@@ -1360,15 +1359,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       val increment = AppStep.IntUnit(RuntimeIdent("bsts_integer_inc"))
       val decrement = AppStep.IntUnit(RuntimeIdent("bsts_integer_dec"))
 
-      def intUnit(arg: Expr[K]): Int =
-        arg match {
-          case Literal(Lit.Integer(value)) =>
-            if (value == BigInteger.ONE) 1
-            else if (value == ClangGen.negativeOne) -1
-            else 0
-          case _ => 0
-        }
-
       def lowerAppChain(app: Expr[K]): T[Code.ValueLike] = {
         // Follow the right operand of each binary call, or the operand kept
         // by a unit adjustment. Collect inside-out to lower the chain in one
@@ -1380,24 +1370,10 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         ): (List[AppStep], Expr[K]) =
           expr match {
             case App(fn, NonEmptyList(left, right :: Nil)) =>
-              val leftUnit = fn match {
-                case Global(_, PackageName.PredefName, PredefNames.add) =>
-                  intUnit(left)
-                case _ => 0
-              }
-              if (leftUnit != 0)
-                collect(right, (if (leftUnit == 1) increment else decrement) :: steps)
-              else {
-                val rightUnit = fn match {
-                  case Global(_, PackageName.PredefName, PredefNames.add) =>
-                    intUnit(right)
-                  case Global(_, PackageName.PredefName, PredefNames.sub) =>
-                    -intUnit(right)
-                  case _ => 0
-                }
-                if (rightUnit != 0)
-                  collect(left, (if (rightUnit == 1) increment else decrement) :: steps)
-                else collect(right, AppStep.Binary(fn, left) :: steps)
+              IntLoop.unitStep(fn, left, right) match {
+                case Some((arg, step)) =>
+                  collect(arg, (if (step == 1) increment else decrement) :: steps)
+                case None => collect(right, AppStep.Binary(fn, left) :: steps)
               }
             case _ => (steps, expr)
           }
@@ -1453,6 +1429,14 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               else x - IntLiteral.One
           }
 
+          // Resolve a boxed read only if an ordinary consumer needs it.
+          // Use the usual literal cache for non-immediate constants to
+          // avoid allocating a fresh Int at each use.
+          def box(t: Term): T[Code.ValueLike] = t match {
+            case Term.Const(n) => literal(Lit(n))
+            case r: Term.Read  => pv(RuntimeIdent("bsts_integer_from_int64")(native(r)))
+          }
+
           def emit(body: Body[A]): T[Code.ValueLike] = body match {
             case Body.Finish(exit) => innerToValue(exit)
             case Body.Branch(cond, test, yes, no) =>
@@ -1468,9 +1452,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               // Tests and updates already refer to the old slot directly.
               // Ordinary consumers (including exits) box the value on use.
               def alias(id: Code.Ident): T[Code.ValueLike] =
-                withNative(Map(id -> native(t)))(emit(in))
+                withNative(Map(id -> box(t)))(emit(in))
               name match {
-                case Left(a) => getAnon(a.ident).flatMap(alias)
+                case Left(a) => alias(anonIdent(a.ident))
                 case Right(b) => bind(b, None)(getBinding(b).flatMap(alias))
               }
             case Body.Bind(name, rhs, _, in) => handleLet(name, rhs, emit(in))
@@ -1479,46 +1463,41 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               // values live through all boxed uses. Each native RHS depends
               // only on its own slot or a constant, so these stores commute.
               first.traverse { case (m, rhs) =>
-                (getAnon(m.ident), innerToValue(rhs)).mapN(_ := _)
+                innerToValue(rhs).map(anonIdent(m.ident) := _)
               }.map { boxed =>
                 val updates = last.map { case (m, t) => names(m) := native(t) }
                 (boxed ::: updates).foldRight[Code.ValueLike](Code.TrueLit)(_ +: _)
               }
           }
 
-          for {
-            values <- selected.traverse { case (m, _) =>
-              getAnon(m.ident).map(id => id -> names(m))
-            }
-            stmt <- withNative(values.toMap) {
-              whileStatement(loop, initialized, emit(plan.body))
-            }
-          } yield stmt
+          val values = selected.iterator.map { case (m, _) =>
+            anonIdent(m.ident) -> box(Term.Read(m, 0))
+          }.toMap
+          withNative(values) {
+            whileStatement(loop, initialized, emit(plan.body))
+          }
         }
 
+        val res = anonIdent(loop.result.ident)
         for {
-          res <- getAnon(loop.result.ident)
           // Evaluate every dynamic initializer exactly once, in order. A
           // fixed literal needs no BValue unless the fallback can read it.
           init <- plan.init.traverse { case (m, e) =>
-            getAnon(m.ident).flatMap { id =>
-              if (plan.guard.isEmpty && plan.slots(m)) {
-                val value = signedLiteral(plan.constants(m))
-                monadImpl.pure(DeclareVar(Nil, int64, id, Some(value)))
-              } else
-                innerToValue(e).flatMap { v =>
-                  Code.ValueLike.declareVar(TypeIdent.BValue, id, v)(newLocalName)
-                }
-            }
+            val id = anonIdent(m.ident)
+            if (plan.guard.isEmpty && plan.slots(m)) {
+              val value = signedLiteral(plan.constants(m))
+              monadImpl.pure(DeclareVar(Nil, int64, id, Some(value)))
+            } else
+              innerToValue(e).flatMap { v =>
+                Code.ValueLike.declareVar(TypeIdent.BValue, id, v)(newLocalName)
+              }
           }
           stmt <- plan.guard match {
             case None =>
-              selected.traverse { case (m, _) =>
-                getAnon(m.ident).map(m -> _)
-              }.flatMap(ps => fast(ps.toMap))
+              fast(selected.iterator.map { case (m, _) => m -> anonIdent(m.ident) }.toMap)
             case Some(fuel) =>
+              val input = anonIdent(fuel.ident)
               for {
-                input <- getAnon(fuel.ident)
                 vars <- selected.traverse { case (m, _) =>
                   val v = if (m == fuel) small(input) else signedLiteral(plan.constants(m))
                   newLocalName("counter").map { id =>
@@ -1682,13 +1661,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                     pv(RuntimeIdent("bsts_closure_from_slots")(slotsArgName))
                   }
                 case None =>
-                  getBinding(arg).flatMap(boxed).widen
+                  getBinding(arg).flatMap(boxed)
               }
           case ClosureSlot(idx) =>
             // we must be inside a closure function, so we should have a slots argument to access
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
-          case LocalAnon(ident)              => getAnon(ident).flatMap(boxed).widen
-          case LocalAnonMut(ident)           => getAnon(ident).flatMap(boxed).widen
+          case LocalAnon(ident)              => boxed(anonIdent(ident))
+          case LocalAnonMut(ident)           => boxed(anonIdent(ident))
           case StringLoop(fold) => stringLoop(fold)
           case block @ LetMut(LocalAnonMut(m), span) =>
             intPlan(block).flatMap {
@@ -2085,7 +2064,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               currentTop: Option[(K, PackageName, Bindable)],
               binds: Map[Bindable, BindState],
               loopCalls: Option[LoopCalls],
-              nativeInts: Map[Code.Ident, Code.Expression],
+              nativeInts: Map[Code.Ident, T[Code.ValueLike]],
               proofsLeft: Int,
               counter: Long,
               identCache: SortedMap[Expr[K], Code.Ident],
@@ -2292,9 +2271,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             // we don't care
             in
 
-          def getAnon(idx: Long): T[Code.Ident] =
-            monadImpl.pure(Code.Ident(Idents.escape("bsts_c_a_", idx.toString)))
-
           // a recursive function needs to remap the Bindable to the top-level mangling
           def recursiveName[A](
               fnName: Code.Ident,
@@ -2452,18 +2428,20 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               else (s.copy(proofsLeft = left), plan)
             }
 
-          def withNative[A](bindings: Map[Code.Ident, Code.Expression])(in: T[A]): T[A] =
+          def withNative[A](bindings: Map[Code.Ident, T[Code.ValueLike]])(in: T[A]): T[A] =
             for {
               prev <- update(s => (s.copy(nativeInts = s.nativeInts ++ bindings), s.nativeInts))
               result <- in
               _ <- update(s => (s.copy(nativeInts = prev), ()))
             } yield result
 
-          def boxed(id: Code.Ident): T[Code.Expression] =
-            read(s => s.nativeInts.get(id) match {
-              case None => id
-              case Some(n) => RuntimeIdent("bsts_integer_from_int64")(n)
-            })
+          def boxed(id: Code.Ident): T[Code.ValueLike] =
+            StateT { s =>
+              s.nativeInts.get(id) match {
+                case None       => result(s, id)
+                case Some(read) => read.run(s)
+              }
+            }
 
           def inFnStatement[A](ta: T[A]): T[A] =
             for {
@@ -2792,8 +2770,6 @@ object ClangGen {
 
   private val integerFromInt: Code.Ident =
     RuntimeIdent("bsts_integer_from_int")
-
-  private val negativeOne: BigInteger = BigInteger.ONE.negate()
 
   // BSTS_SMALL_INT_PAYLOAD_BITS in bosatsu_runtime.h: an Int that fits in
   // this many bits, its sign among them, is held in the BValue itself, and

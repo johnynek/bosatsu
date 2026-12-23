@@ -9335,6 +9335,42 @@ main = 0
     }
   }
 
+  test("disable-int-loops applies only to the requested C emission") {
+    val src = """package Countdown
+                |def go(rem: Int, done: Int) -> Int:
+                |  loop rem:
+                |    case _ if cmp_Int(rem, 0) matches LT | EQ: done
+                |    case _: go(rem.sub(1), done.add(1))
+                |checks = Assertion(eq_Int(go(50, 0), 50), "countdown")
+                |""".stripMargin
+    val input = "Countdown.bosatsu"
+    val files = List(Chain.one(input) -> src)
+    val cmd = List("tool", "transpile", "--input", input, "c", "--test", "--outdir", "out")
+    val disable = "--disable-int-loops"
+    def render(args: List[String]): String =
+      runWithFiles(files)(args) match {
+        case Right(Output.TranspileOut((_, doc) :: Nil)) => doc.render(80)
+        case Right(other) => fail(s"unexpected output: $other")
+        case Left(err) => fail(err.getMessage)
+      }
+
+    val enabled = render(cmd)
+    val disabled = render(cmd :+ disable)
+    assert(enabled.contains("int64_t "), enabled)
+    assert(!disabled.contains("int64_t "), disabled)
+    assert(disabled.contains("bsts_integer_dec("), disabled)
+    assertEquals(render(cmd), enabled)
+
+    List(
+      List("build", "--repo_root", "repo", "--outdir", "out"),
+      List("test", "--repo_root", "repo"),
+      List("tool", "emit-c", "--runtime-manifest", "runtime.json",
+        "--test-packages", "tests.pkg", "--out", "out.c")
+    ).foreach { args =>
+      module.run(args :+ disable).left.foreach(help => fail(help.toString))
+    }
+  }
+
   test("build defaults to tree-shaking unused external packages") {
     val progSrc =
       """package Bosatsu/Prog

@@ -22,7 +22,7 @@ private[bosatsu] object IntLoop {
     case Const(value: Long)
     case Read(slot: LocalAnonMut, step: -1 | 0 | 1)
 
-    def available(slots: Set[LocalAnonMut]): Boolean =
+    def available(slots: LocalAnonMut => Boolean): Boolean =
       this match {
         case Const(_)      => true
         case Read(slot, _) => slots(slot)
@@ -90,23 +90,38 @@ private[bosatsu] object IntLoop {
     case _               => literal(e).map(Const(_))
   }
 
-  private def term[A](e: Expr[A], env: Aliases): Option[Term] = {
-    def adjust(x: Expr[A], by: Expr[A], sign: Int): Option[Term] =
-      for {
-        n <- literal(by) if n == 1L || n == -1L
-        r <- atom(x, env).collect {
-          case Read(m, 0) => Read(m, if (n == sign) 1 else -1)
-        }
-      } yield r
+  private val one = Literal(Lit(1))
+  private val minusOne = Literal(Lit(-1))
 
+  // Keep the proof and the ordinary C lowering in agreement, including
+  // subtraction of a negative unit and a unit on the left of addition.
+  def unitStep[A](fn: Expr[A], left: Expr[A], right: Expr[A]): Option[(Expr[A], -1 | 1)] =
+    fn match {
+      case Global(_, PackageName.PredefName, PredefNames.add) =>
+        (left, right) match {
+          case (`one`, x)      => Some((x, 1))
+          case (`minusOne`, x) => Some((x, -1))
+          case (x, `one`)      => Some((x, 1))
+          case (x, `minusOne`) => Some((x, -1))
+          case _               => None
+        }
+      case Global(_, PackageName.PredefName, PredefNames.sub) =>
+        right match {
+          case `one`      => Some((left, -1))
+          case `minusOne` => Some((left, 1))
+          case _          => None
+        }
+      case _ => None
+    }
+
+  private def term[A](e: Expr[A], env: Aliases): Option[Term] =
     e match {
-      case App(Global(_, PackageName.PredefName, PredefNames.sub), NonEmptyList(a, b :: Nil)) =>
-        adjust(a, b, -1)
-      case App(Global(_, PackageName.PredefName, PredefNames.add), NonEmptyList(a, b :: Nil)) =>
-        adjust(a, b, 1).orElse(adjust(b, a, 1))
+      case App(fn, NonEmptyList(a, b :: Nil)) =>
+        unitStep(fn, a, b).flatMap { step =>
+          atom(step._1, env).collect { case Read(m, 0) => Read(m, step._2) }
+        }
       case _ => atom(e, env)
     }
-  }
 
   private def comparison[A](c: BoolExpr[A], env: Aliases): Option[Test] =
     c match {
@@ -244,9 +259,10 @@ private[bosatsu] object IntLoop {
         case If(c, yes, no) if readOnly(c, hidden) =>
           val test = comparison(c, env)
           test.foreach(t => tests += t)
+          val fact = test.map(_.fact)
           for {
-            y <- parse(yes, env, test.fold(facts)(_.fact :: facts))
-            n <- parse(no, env, test.fold(facts)(t => S.Not(t.fact) :: facts))
+            y <- parse(yes, env, fact.fold(facts)(_ :: facts))
+            n <- parse(no, env, fact.fold(facts)(f => S.Not(f) :: facts))
           } yield chosen => {
             val native = test.filter(t => t.left.available(chosen) && t.right.available(chosen))
             Body.Branch(c, native, y(chosen), n(chosen))
@@ -324,7 +340,7 @@ private[bosatsu] object IntLoop {
       val names = group.map(_._1)
       val assumption = inv(names.map(variable))
       back.forall { e =>
-        names.forall(m => e.next(m).exists(_.available(Set(m))))
+        names.forall(m => e.next(m).exists(_.available(_ == m)))
       } &&
       prove(inv(group.map(_._2)), entry) &&
       used.forall { case (r, path) =>

@@ -276,6 +276,15 @@ case object ClangTranspiler extends Transpiler {
           )
         )
   }
+  val specializeIntLoops: Opts[Boolean] =
+    Opts
+      .flag(
+        "disable-int-loops",
+        "disable native 64-bit specialization of proven Int loop counters in generated C"
+      )
+      .orFalse
+      .map(disabled => !disabled)
+
   case class GenExternalsMode(generate: Boolean)
   object GenExternalsMode {
     val opts: Opts[GenExternalsMode] =
@@ -440,6 +449,7 @@ case object ClangTranspiler extends Transpiler {
       mode: Mode[F],
       emit: EmitMode,
       generateExternals: GenExternalsMode,
+      specializeIntLoops: Boolean,
       output: Output[F, P],
       outDir: P,
       platformIO: PlatformIO[F, P]
@@ -456,13 +466,14 @@ case object ClangTranspiler extends Transpiler {
       modeOutOpts,
       EmitMode.opts,
       GenExternalsMode.opts,
+      specializeIntLoops,
       Transpiler.outDir(using platformIO.pathArg)
-    ).mapN { (mOut, e, g, outDir) =>
+    ).mapN { (mOut, e, g, intLoops, outDir) =>
       (
         mOut,
         Transpiler.optioned(this) {
           val (m, out) = extract(mOut)
-          Arguments(m, e, g, out, outDir, platformIO)
+          Arguments(m, e, g, intLoops, out, outDir, platformIO)
         }
       )
     }
@@ -792,7 +803,7 @@ case object ClangTranspiler extends Transpiler {
                     validMain(t) match {
                       case Right(mainRun) =>
                         val ns1 = args.emit(ns, Set((p, b)))
-                        val clangGen = new ClangGen(ns1)
+                        val clangGen = new ClangGen(ns1, args.specializeIntLoops)
                         moduleIOMonad.pure(
                           clangGen
                             .renderMain(p, b, mainRun)
@@ -847,7 +858,7 @@ case object ClangTranspiler extends Transpiler {
                       (p, entry.bindable: Identifier)
                     }.toSet
                     val ns1 = args.emit(ns, roots)
-                    val clangGen = new ClangGen(ns1)
+                    val clangGen = new ClangGen(ns1, args.specializeIntLoops)
                     val r = clangGen.renderTests(values = tvs)
 
                     val exeIO = args.output match {
@@ -897,7 +908,7 @@ case object ClangTranspiler extends Transpiler {
               else args.output.cOut
             val externalHeaders =
               if (args.generateExternals.generate) {
-                (new ClangGen(ns)).generateSuppliedExternalsStub.iterator.map {
+                (new ClangGen(ns, args.specializeIntLoops)).generateSuppliedExternalsStub.iterator.map {
                   case (n, d) =>
                     resolve(args.outDir, n) -> d
                 }.toList

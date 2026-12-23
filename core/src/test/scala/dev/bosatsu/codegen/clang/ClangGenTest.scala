@@ -1098,6 +1098,37 @@ def run(stop: Int) -> Int:
     assert(!fn.contains("bsts_integer_inc("), fn)
   }
 
+  test("a boxed literal in a native loop still uses the shared literal cache") {
+    import matchless.*
+
+    val run = LocalAnonMut(0)
+    val result = LocalAnonMut(1)
+    val rem = LocalAnonMut(2)
+    val acc = LocalAnonMut(3)
+    val f = Identifier.Name("f")
+    val big = Identifier.Name("big")
+    val zero = Literal(Lit(0))
+    val sub = Global((), PackageName.PredefName, PredefNames.sub)
+    val next = App(sub, NonEmptyList.of(rem, Literal(Lit(1))))
+    val call = App(Local(f), NonEmptyList.one(Local(big)))
+    val exit = Always(SetMut(run, Expr.FalseExpr), Always(SetMut(result, acc), Expr.UnitExpr))
+    val update = Let(big, Literal(Lit(Long.MinValue)),
+      Always(SetMut(acc, call), Always(SetMut(rem, next), Expr.UnitExpr)))
+    val body = If(CompareInt(rem, CompareRel.Lte, zero), exit, update)
+    val loop = WhileExpr(Expr.isTrueExpr(run), body, result)
+    val init = Always(SetMut(rem, Literal(Lit(50))),
+      Always(SetMut(acc, zero), Always(SetMut(run, Expr.TrueExpr), loop)))
+    val main = Lambda(Nil, None, NonEmptyList.one(f),
+      LetMut(run, LetMut(result, LetMut(rem, LetMut(acc, init)))))
+    val code = renderMatchlessMain(main, Map.empty)
+    val fn = extractCFunction(code, "_l_main(BValue")
+    assert(fn.contains("int64_t bsts_c_a_2 = 50;"), fn)
+    assert(fn.contains("bsts_c_t_lit__read"), fn)
+    assert(!fn.contains("bsts_integer_from_int64(INT64_MIN)"), fn)
+    assert(fn.contains("bsts_prepare_call("), fn)
+    assert(fn.indexOf("bsts_prepare_call(") < fn.indexOf("while ("), fn)
+  }
+
   test("C tests a computed seed once and keeps the original loop on failure") {
     val code = renderedC(List("""
 package Guarded
@@ -2302,8 +2333,8 @@ main = a
               .map(_.group(1).nn.trim)
               .toList
 
-          assert(int64Args.nonEmpty)
-          assert(!int64Args.contains("-9223372036854775808"))
+          assert(int64Args.contains("4294967296"), rendered)
+          assert(!rendered.contains("-9223372036854775808"), rendered)
           assert(
             int64Args.forall { arg =>
               (arg == "INT64_MIN") || {

@@ -88,8 +88,17 @@ class IntLoopTest extends munit.FunSuite {
     ))
     assertEquals(plan(loop(one, zero, body)), None)
     assertEquals(plan(loop(one, zero, If(stop, exit, Always(SetMut(rem, seed), step)))), None)
-    val swap = If(CompareInt(count, CompareRel.Eq, zero), next(count, rem), step)
-    assertEquals(plan(loop(one, zero, If(stop, exit, swap))), None)
+    // Distinct temporary IDs keep the shadowing check from masking a swap.
+    def branch(x: Expr[Unit], y: Expr[Unit]): Option[IntLoop.Plan[Unit]] = {
+      val a = LocalAnon(6)
+      val b = LocalAnon(7)
+      val write = Let.bindAnons(List(a -> x, b -> y),
+        Always.setAll(List(rem -> a, count -> b), UnitExpr))
+      val either = If(CompareInt(count, CompareRel.Eq, zero), write, step)
+      plan(loop(one, zero, If(stop, exit, either)))
+    }
+    assertEquals(branch(adjust(rem, -1), count).map(_.slots), Some(Set(rem, count)))
+    assertEquals(branch(count, rem), None)
     val sequential = Always.setAll(List(rem -> adjust(rem, -1), count -> rem), UnitExpr)
     assertEquals(plan(loop(one, zero, If(stop, exit, sequential))), None)
   }
@@ -115,9 +124,15 @@ class IntLoopTest extends munit.FunSuite {
     val inner = loop(seed, zero, If(stop, exit, step))
     val nested = If(stop, exit, next(adjust(rem, -1), inner))
     assertEquals(plan(loop(seed, zero, nested)), None)
-    val large = (1 to 300).foldLeft[Expr[Unit]](step) { (e, i) =>
-      Let(LocalAnon(100 + i), zero, e)
+    def padded(n: Int): Expr[Unit] = {
+      val large = (1 to n).foldLeft[Expr[Unit]](step) { (e, i) =>
+        Let(LocalAnon(100 + i), zero, e)
+      }
+      If(stop, exit, large)
     }
-    assertEquals(plan(loop(seed, zero, If(stop, exit, large))), None)
+    // Too large to duplicate, still small enough to analyze once.
+    assertEquals(plan(loop(seed, zero, padded(35))), None)
+    assertEquals(plan(loop(one, zero, padded(35))).map(_.slots), Some(Set(rem, count)))
+    assertEquals(plan(loop(one, zero, padded(20000))), None)
   }
 }
