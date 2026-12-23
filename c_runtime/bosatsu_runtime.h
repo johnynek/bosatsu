@@ -16,7 +16,7 @@
 // Generated C checks the header and calls the matching versioned symbol.
 // Derive the definition from this number so a mismatched archive fails to
 // link too. Never alias an older entry point to an incompatible version.
-#define BSTS_RUNTIME_ABI 2
+#define BSTS_RUNTIME_ABI 3
 #define BSTS_GC_INIT_NAME_(abi) bsts_gc_init_abi_##abi
 #define BSTS_GC_INIT_NAME(abi) BSTS_GC_INIT_NAME_(abi)
 #define BSTS_GC_INIT BSTS_GC_INIT_NAME(BSTS_RUNTIME_ABI)
@@ -28,7 +28,7 @@
  * the type of each value they touch, so the encodings below only have to be
  * distinguishable within one type.
  *
- *   - A pointer to a garbage collected object. Its low two bits are 00.
+ *   - A pointer to a GC-managed or static object. Its low two bits are 00.
  *   - An immediate, with low two bits 01: the payload is in the upper 62 bits.
  *
  * By type:
@@ -51,8 +51,7 @@
  *   - Array: a pointer to a BSTS_Array.
  *   - String and Bytes: either an immediate holding up to 5 bytes or a
  *     pointer to a BSTS_String or BSTS_Bytes, even for short values.
- *   - functions: a pointer to a BSTS_Closure, or an immediate encoding
- *     of a function pointer when there are no captures.
+ *   - functions: a pointer to a BSTS_Closure.
  */
 typedef uintptr_t BValue;
 // Bosatsu requires a 64-bit platform: Int64 and Float64 values are packed
@@ -906,10 +905,10 @@ void* get_external(BValue v);
 
 // Function values.
 //
-// A capturing closure points to a BSTS_Closure. Its function takes the
-// captured values (slots) as its first argument. A function with no
-// captures uses either an immediate address or a zero-slot BSTS_Closure.
-// Call either representation through call_fnN with the correct arity.
+// Every function value points to a BSTS_Closure. A capturing function
+// takes the captured values (slots) as its first argument. A function
+// without captures has zero slots and can share a static object across
+// all uses, even when the caller stores it for later.
 //
 // The function is stored without its type, since closures of every arity
 // share this layout. It is always called through the type it was given:
@@ -924,11 +923,16 @@ typedef struct BSTS_Closure {
 _Static_assert(offsetof(BSTS_Closure, slots) == 2 * sizeof(BValue),
                "closure slots must start after two words");
 
+// Initializer for a static const BSTS_Closure. Check the calling convention
+// before erasing the type. Pass the object's address via BSTS_VALUE_FROM_PTR.
+#define BSTS_STATIC_FN_INIT(arity, function) \
+  { .fn = (BSTS_AnyFn)_Generic((function), BPureFn##arity: (function)), .slot_len = 0 }
+
 // A new closure with slot_len > 0 slots, returned as its slots, which the
 // caller then fills in: they are all zero until it does. Use
 // bsts_closure_from_slots for the closure's value.
 BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn);
-// A BSTS_Closure with no slots, for a function that captures nothing.
+// For externals that only know the function pointer at runtime.
 BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn);
 
 // Structs, enum variants and closures are allocated from lists of free
@@ -943,24 +947,6 @@ void bsts_cell_lists_release(void);
 // Given the slots variable return the closure fn value
 static inline BValue bsts_closure_from_slots(BValue* slots) {
   return (BValue)((uintptr_t)slots - offsetof(BSTS_Closure, slots));
-}
-
-static inline _Bool bsts_fn_is_immediate(BValue fn) {
-  return (fn & (BValue)0x3) == (BValue)0x1;
-}
-
-static inline BValue bsts_boxed_pure_fn(BSTS_AnyFn fn) {
-  // Immediate functions require function pointers to round-trip through
-  // uintptr_t on this target. C11 guarantees that only for void pointers.
-  // Define BSTS_BOX_PURE_FUNCTIONS when building the runtime and generated
-  // code to use the existing zero-slot representation for every pure fn.
-#if !defined(BSTS_BOX_PURE_FUNCTIONS)
-  uintptr_t fn_int = (uintptr_t)fn;
-  if (BSTS_LIKELY(fn_int <= (UINTPTR_MAX >> 2))) {
-    return (BValue)((fn_int << 2) | (uintptr_t)0x1);
-  }
-#endif
-  return bsts_boxed_fn_alloc(fn);
 }
 
 // The typed constructors and callers for each arity:

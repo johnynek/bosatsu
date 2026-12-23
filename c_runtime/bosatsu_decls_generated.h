@@ -236,17 +236,14 @@ static inline BValue* alloc_closure1_slots(size_t slot_len, BClosure1 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn1(BPureFn1 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn1(BValue fn, BValue arg0) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn1)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn1)closure->fn)(arg0);
   }
-  return ((BClosure1)closure->fn)(closure->slots, arg0);
+  return ((BClosure1)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0);
 }
 
 BValue alloc_closure2(size_t size, BValue* data, BClosure2 fn);
@@ -255,17 +252,14 @@ static inline BValue* alloc_closure2_slots(size_t slot_len, BClosure2 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn2(BPureFn2 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn2(BValue fn, BValue arg0, BValue arg1) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn2)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn2)closure->fn)(arg0, arg1);
   }
-  return ((BClosure2)closure->fn)(closure->slots, arg0, arg1);
+  return ((BClosure2)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1);
 }
 
 BValue alloc_closure3(size_t size, BValue* data, BClosure3 fn);
@@ -274,17 +268,14 @@ static inline BValue* alloc_closure3_slots(size_t slot_len, BClosure3 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn3(BPureFn3 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn3(BValue fn, BValue arg0, BValue arg1, BValue arg2) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn3)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn3)closure->fn)(arg0, arg1, arg2);
   }
-  return ((BClosure3)closure->fn)(closure->slots, arg0, arg1, arg2);
+  return ((BClosure3)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2);
 }
 
 BValue alloc_closure4(size_t size, BValue* data, BClosure4 fn);
@@ -293,17 +284,14 @@ static inline BValue* alloc_closure4_slots(size_t slot_len, BClosure4 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn4(BPureFn4 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn4(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn4)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn4)closure->fn)(arg0, arg1, arg2, arg3);
   }
-  return ((BClosure4)closure->fn)(closure->slots, arg0, arg1, arg2, arg3);
+  return ((BClosure4)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3);
 }
 
 BValue alloc_closure5(size_t size, BValue* data, BClosure5 fn);
@@ -312,17 +300,14 @@ static inline BValue* alloc_closure5_slots(size_t slot_len, BClosure5 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn5(BPureFn5 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn5(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn5)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn5)closure->fn)(arg0, arg1, arg2, arg3, arg4);
   }
-  return ((BClosure5)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4);
+  return ((BClosure5)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4);
 }
 
 BValue alloc_closure6(size_t size, BValue* data, BClosure6 fn);
@@ -331,17 +316,14 @@ static inline BValue* alloc_closure6_slots(size_t slot_len, BClosure6 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn6(BPureFn6 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn6(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn6)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn6)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5);
   }
-  return ((BClosure6)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5);
+  return ((BClosure6)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5);
 }
 
 BValue alloc_closure7(size_t size, BValue* data, BClosure7 fn);
@@ -350,17 +332,14 @@ static inline BValue* alloc_closure7_slots(size_t slot_len, BClosure7 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn7(BPureFn7 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn7(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn7)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn7)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
   }
-  return ((BClosure7)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6);
+  return ((BClosure7)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 BValue alloc_closure8(size_t size, BValue* data, BClosure8 fn);
@@ -369,17 +348,14 @@ static inline BValue* alloc_closure8_slots(size_t slot_len, BClosure8 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn8(BPureFn8 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn8(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn8)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn8)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
   }
-  return ((BClosure8)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+  return ((BClosure8)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 BValue alloc_closure9(size_t size, BValue* data, BClosure9 fn);
@@ -388,17 +364,14 @@ static inline BValue* alloc_closure9_slots(size_t slot_len, BClosure9 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn9(BPureFn9 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn9(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn9)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn9)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
   }
-  return ((BClosure9)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+  return ((BClosure9)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
 }
 
 BValue alloc_closure10(size_t size, BValue* data, BClosure10 fn);
@@ -407,17 +380,14 @@ static inline BValue* alloc_closure10_slots(size_t slot_len, BClosure10 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn10(BPureFn10 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn10(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn10)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn10)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
   }
-  return ((BClosure10)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
+  return ((BClosure10)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9);
 }
 
 BValue alloc_closure11(size_t size, BValue* data, BClosure11 fn);
@@ -426,17 +396,14 @@ static inline BValue* alloc_closure11_slots(size_t slot_len, BClosure11 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn11(BPureFn11 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn11(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn11)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn11)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
   }
-  return ((BClosure11)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
+  return ((BClosure11)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10);
 }
 
 BValue alloc_closure12(size_t size, BValue* data, BClosure12 fn);
@@ -445,17 +412,14 @@ static inline BValue* alloc_closure12_slots(size_t slot_len, BClosure12 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn12(BPureFn12 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn12(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn12)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn12)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
   }
-  return ((BClosure12)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
+  return ((BClosure12)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11);
 }
 
 BValue alloc_closure13(size_t size, BValue* data, BClosure13 fn);
@@ -464,17 +428,14 @@ static inline BValue* alloc_closure13_slots(size_t slot_len, BClosure13 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn13(BPureFn13 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn13(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn13)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn13)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12);
   }
-  return ((BClosure13)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12);
+  return ((BClosure13)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12);
 }
 
 BValue alloc_closure14(size_t size, BValue* data, BClosure14 fn);
@@ -483,17 +444,14 @@ static inline BValue* alloc_closure14_slots(size_t slot_len, BClosure14 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn14(BPureFn14 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn14(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn14)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn14)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13);
   }
-  return ((BClosure14)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13);
+  return ((BClosure14)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13);
 }
 
 BValue alloc_closure15(size_t size, BValue* data, BClosure15 fn);
@@ -502,17 +460,14 @@ static inline BValue* alloc_closure15_slots(size_t slot_len, BClosure15 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn15(BPureFn15 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn15(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn15)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn15)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14);
   }
-  return ((BClosure15)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14);
+  return ((BClosure15)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14);
 }
 
 BValue alloc_closure16(size_t size, BValue* data, BClosure16 fn);
@@ -521,17 +476,14 @@ static inline BValue* alloc_closure16_slots(size_t slot_len, BClosure16 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn16(BPureFn16 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn16(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn16)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn16)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15);
   }
-  return ((BClosure16)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15);
+  return ((BClosure16)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15);
 }
 
 BValue alloc_closure17(size_t size, BValue* data, BClosure17 fn);
@@ -540,17 +492,14 @@ static inline BValue* alloc_closure17_slots(size_t slot_len, BClosure17 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn17(BPureFn17 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn17(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn17)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn17)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16);
   }
-  return ((BClosure17)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16);
+  return ((BClosure17)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16);
 }
 
 BValue alloc_closure18(size_t size, BValue* data, BClosure18 fn);
@@ -559,17 +508,14 @@ static inline BValue* alloc_closure18_slots(size_t slot_len, BClosure18 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn18(BPureFn18 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn18(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn18)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn18)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17);
   }
-  return ((BClosure18)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17);
+  return ((BClosure18)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17);
 }
 
 BValue alloc_closure19(size_t size, BValue* data, BClosure19 fn);
@@ -578,17 +524,14 @@ static inline BValue* alloc_closure19_slots(size_t slot_len, BClosure19 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn19(BPureFn19 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn19(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn19)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn19)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18);
   }
-  return ((BClosure19)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18);
+  return ((BClosure19)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18);
 }
 
 BValue alloc_closure20(size_t size, BValue* data, BClosure20 fn);
@@ -597,17 +540,14 @@ static inline BValue* alloc_closure20_slots(size_t slot_len, BClosure20 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn20(BPureFn20 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn20(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn20)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn20)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19);
   }
-  return ((BClosure20)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19);
+  return ((BClosure20)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19);
 }
 
 BValue alloc_closure21(size_t size, BValue* data, BClosure21 fn);
@@ -616,17 +556,14 @@ static inline BValue* alloc_closure21_slots(size_t slot_len, BClosure21 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn21(BPureFn21 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn21(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn21)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn21)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20);
   }
-  return ((BClosure21)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20);
+  return ((BClosure21)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20);
 }
 
 BValue alloc_closure22(size_t size, BValue* data, BClosure22 fn);
@@ -635,17 +572,14 @@ static inline BValue* alloc_closure22_slots(size_t slot_len, BClosure22 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn22(BPureFn22 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn22(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn22)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn22)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21);
   }
-  return ((BClosure22)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21);
+  return ((BClosure22)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21);
 }
 
 BValue alloc_closure23(size_t size, BValue* data, BClosure23 fn);
@@ -654,17 +588,14 @@ static inline BValue* alloc_closure23_slots(size_t slot_len, BClosure23 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn23(BPureFn23 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn23(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn23)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn23)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22);
   }
-  return ((BClosure23)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22);
+  return ((BClosure23)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22);
 }
 
 BValue alloc_closure24(size_t size, BValue* data, BClosure24 fn);
@@ -673,17 +604,14 @@ static inline BValue* alloc_closure24_slots(size_t slot_len, BClosure24 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn24(BPureFn24 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn24(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn24)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn24)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23);
   }
-  return ((BClosure24)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23);
+  return ((BClosure24)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23);
 }
 
 BValue alloc_closure25(size_t size, BValue* data, BClosure25 fn);
@@ -692,17 +620,14 @@ static inline BValue* alloc_closure25_slots(size_t slot_len, BClosure25 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn25(BPureFn25 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn25(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn25)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn25)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24);
   }
-  return ((BClosure25)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24);
+  return ((BClosure25)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24);
 }
 
 BValue alloc_closure26(size_t size, BValue* data, BClosure26 fn);
@@ -711,17 +636,14 @@ static inline BValue* alloc_closure26_slots(size_t slot_len, BClosure26 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn26(BPureFn26 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn26(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn26)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn26)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25);
   }
-  return ((BClosure26)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25);
+  return ((BClosure26)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25);
 }
 
 BValue alloc_closure27(size_t size, BValue* data, BClosure27 fn);
@@ -730,17 +652,14 @@ static inline BValue* alloc_closure27_slots(size_t slot_len, BClosure27 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn27(BPureFn27 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn27(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn27)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn27)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26);
   }
-  return ((BClosure27)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26);
+  return ((BClosure27)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26);
 }
 
 BValue alloc_closure28(size_t size, BValue* data, BClosure28 fn);
@@ -749,17 +668,14 @@ static inline BValue* alloc_closure28_slots(size_t slot_len, BClosure28 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn28(BPureFn28 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn28(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26, BValue arg27) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn28)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn28)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27);
   }
-  return ((BClosure28)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27);
+  return ((BClosure28)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27);
 }
 
 BValue alloc_closure29(size_t size, BValue* data, BClosure29 fn);
@@ -768,17 +684,14 @@ static inline BValue* alloc_closure29_slots(size_t slot_len, BClosure29 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn29(BPureFn29 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn29(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26, BValue arg27, BValue arg28) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn29)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn29)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28);
   }
-  return ((BClosure29)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28);
+  return ((BClosure29)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28);
 }
 
 BValue alloc_closure30(size_t size, BValue* data, BClosure30 fn);
@@ -787,17 +700,14 @@ static inline BValue* alloc_closure30_slots(size_t slot_len, BClosure30 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn30(BPureFn30 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn30(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26, BValue arg27, BValue arg28, BValue arg29) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn30)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn30)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29);
   }
-  return ((BClosure30)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29);
+  return ((BClosure30)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29);
 }
 
 BValue alloc_closure31(size_t size, BValue* data, BClosure31 fn);
@@ -806,17 +716,14 @@ static inline BValue* alloc_closure31_slots(size_t slot_len, BClosure31 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn31(BPureFn31 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn31(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26, BValue arg27, BValue arg28, BValue arg29, BValue arg30) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn31)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn31)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30);
   }
-  return ((BClosure31)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30);
+  return ((BClosure31)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30);
 }
 
 BValue alloc_closure32(size_t size, BValue* data, BClosure32 fn);
@@ -825,16 +732,13 @@ static inline BValue* alloc_closure32_slots(size_t slot_len, BClosure32 fn) {
   return bsts_closure_alloc(slot_len, (BSTS_AnyFn)fn);
 }
 static inline BValue alloc_boxed_pure_fn32(BPureFn32 fn) {
-  return bsts_boxed_pure_fn((BSTS_AnyFn)fn);
+  return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }
 static inline BValue call_fn32(BValue fn, BValue arg0, BValue arg1, BValue arg2, BValue arg3, BValue arg4, BValue arg5, BValue arg6, BValue arg7, BValue arg8, BValue arg9, BValue arg10, BValue arg11, BValue arg12, BValue arg13, BValue arg14, BValue arg15, BValue arg16, BValue arg17, BValue arg18, BValue arg19, BValue arg20, BValue arg21, BValue arg22, BValue arg23, BValue arg24, BValue arg25, BValue arg26, BValue arg27, BValue arg28, BValue arg29, BValue arg30, BValue arg31) {
-  if (bsts_fn_is_immediate(fn)) {
-    return ((BPureFn32)(BSTS_AnyFn)(uintptr_t)(fn >> 2))(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30, arg31);
-  }
-  BSTS_Closure* closure = BSTS_PTR(BSTS_Closure, fn);
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   if (closure->slot_len == 0) {
     return ((BPureFn32)closure->fn)(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30, arg31);
   }
-  return ((BClosure32)closure->fn)(closure->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30, arg31);
+  return ((BClosure32)closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18, arg19, arg20, arg21, arg22, arg23, arg24, arg25, arg26, arg27, arg28, arg29, arg30, arg31);
 }
 

@@ -402,21 +402,6 @@ static inline BValue bsts_ioerror_unsupported(const char *context)
   return bsts_ioerror_known(BSTS_IOERR_Unsupported, context);
 }
 
-static BValue bsts_prog_effect1(BValue a, BValue (*fn)(BValue))
-{
-  return alloc_enum2(5, a, alloc_boxed_pure_fn1(fn));
-}
-
-static BValue bsts_prog_effect2(BValue a, BValue b, BValue (*fn)(BValue))
-{
-  return alloc_enum2(5, alloc_struct2(a, b), alloc_boxed_pure_fn1(fn));
-}
-
-static BValue bsts_prog_effect3(BValue a, BValue b, BValue c, BValue (*fn)(BValue))
-{
-  return alloc_enum2(5, alloc_struct3(a, b, c), alloc_boxed_pure_fn1(fn));
-}
-
 static int bsts_core_teardown(void *io_state, BSTS_Prog_Teardown_Phase phase);
 
 // The run's state, created on first use together with its teardown.
@@ -660,7 +645,8 @@ static BValue bsts_core_io_operation(
   operation->opened = opened;
   operation->handle = handle ? BSTS_PTR(BSTS_Core_Handle, handle) : NULL;
   operation->closing = closing;
-  return bsts_prog_effect1(BSTS_VALUE_FROM_PTR(operation), bsts_core_io_suspend);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_io_suspend);
+  return bsts_prog_effect(BSTS_VALUE_FROM_PTR(operation), &effect);
 }
 
 static BValue bsts_core_io_handle_effect(BValue args, BValue (*work)(BValue), BValue handle, _Bool closing)
@@ -2060,7 +2046,8 @@ static BValue bsts_core_transfer_prepare(BValue args)
 
 static BValue bsts_core_transfer(BSTS_Core_Transfer_Kind kind, BValue args)
 {
-  return bsts_prog_effect2(alloc_enum0(kind), args, bsts_core_transfer_prepare);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_transfer_prepare);
+  return bsts_prog_effect(alloc_struct2(alloc_enum0(kind), args), &effect);
 }
 
 static BValue bsts_core_flush_effect(BValue handle_value)
@@ -4734,7 +4721,8 @@ static BValue bsts_capture_effect(BValue args)
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_native__capture__prepared(BValue cmd, BValue input, BValue limits)
 {
-  return bsts_prog_effect3(cmd, input, limits, bsts_capture_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_capture_effect);
+  return bsts_prog_effect(alloc_struct3(cmd, input, limits), &effect);
 }
 
 static void bsts_core_wait_timeout_timer_cb(uv_timer_t *timer)
@@ -5451,27 +5439,38 @@ BValue bsts_glob_Bosatsu_l_IO_l_File_l_create__temp__dir(BValue a, BValue b)
 
 BValue bsts_glob_Bosatsu_l_IO_l_Random_l_random__bytes(BValue count)
 {
-  return bsts_prog_effect1(count, bsts_core_random_bytes_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_random_bytes_effect);
+  return bsts_prog_effect(count, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_get__env(BValue name)
 {
-  return bsts_prog_effect1(name, bsts_core_get_env_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_get_env_effect);
+  return bsts_prog_effect(name, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_env__names(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_env_names_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_env_names_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_native__spawn__prepared(BValue cmd, BValue stdio)
 {
-  return bsts_prog_effect2(cmd, stdio, bsts_core_spawn_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_spawn_effect);
+  return bsts_prog_effect(alloc_struct2(cmd, stdio), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_wait(BValue process)
 {
-  return bsts_prog_effect1(process, bsts_core_wait_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_wait_effect);
+  return bsts_prog_effect(process, &effect);
+}
+
+static BValue bsts_core_stop_process(BValue process, int signal_number)
+{
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_stop_process_effect);
+  return bsts_prog_effect(alloc_struct2(process, bsts_integer_from_int(signal_number)), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
@@ -5481,10 +5480,7 @@ BValue bsts_glob_Bosatsu_l_IO_l_Process_l_terminate(BValue process)
 #else
   int signal_number = 15;
 #endif
-  return bsts_prog_effect2(
-      process,
-      bsts_integer_from_int(signal_number),
-      bsts_core_stop_process_effect);
+  return bsts_core_stop_process(process, signal_number);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_kill(BValue process)
@@ -5496,30 +5492,31 @@ BValue bsts_glob_Bosatsu_l_IO_l_Process_l_kill(BValue process)
 #else
   int signal_number = 9;
 #endif
-  return bsts_prog_effect2(
-      process,
-      bsts_integer_from_int(signal_number),
-      bsts_core_stop_process_effect);
+  return bsts_core_stop_process(process, signal_number);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_poll(BValue process)
 {
-  return bsts_prog_effect1(process, bsts_core_poll_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_poll_effect);
+  return bsts_prog_effect(process, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue duration)
 {
-  return bsts_prog_effect2(process, duration, bsts_core_wait_timeout_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_wait_timeout_effect);
+  return bsts_prog_effect(alloc_struct2(process, duration), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Time_l_now__wall(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_wall_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_now_wall_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Time_l_now__mono(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_now_mono_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_now_mono_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
@@ -5528,45 +5525,54 @@ BValue bsts_glob_Bosatsu_l_IO_l_Time_l_sleep(BValue duration)
   if (bsts_integer_cmp_zero(duration) <= 0)
     return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 
-  return bsts_prog_effect1(duration, bsts_core_sleep_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_sleep_effect);
+  return bsts_prog_effect(duration, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_working__dir(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_working_dir_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_working_dir_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_home__dir(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_home_dir_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_home_dir_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_hostname(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_hostname_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_hostname_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_process__id(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_process_id_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_process_id_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_available__parallelism(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_available_parallelism_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_available_parallelism_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_System_l_native__platform(void)
 {
-  return bsts_prog_effect1(bsts_unit_value(), bsts_core_native_platform_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_native_platform_effect);
+  return bsts_prog_effect(bsts_unit_value(), &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Terminal_l_is__terminal(BValue h)
 {
-  return bsts_prog_effect1(h, bsts_core_is_terminal_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_is_terminal_effect);
+  return bsts_prog_effect(h, &effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_Terminal_l_terminal__size(BValue h)
 {
-  return bsts_prog_effect1(h, bsts_core_terminal_size_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_terminal_size_effect);
+  return bsts_prog_effect(h, &effect);
 }

@@ -2,7 +2,7 @@
 
 Use the matching compiler, core library and runtime. Rebuild generated C and
 Python code and [regenerate protobuf bindings](generating_protobuf.html).
-The C runtime ABI is now 2. Regenerate external headers and update native
+The C runtime ABI is now 3. Regenerate external headers and update native
 definitions and provider manifests that use the default C symbol prefix.
 It changed from `___bsts_g_` to `bsts_glob_` for every package, including
 Predef, because C reserves names beginning with two underscores. For
@@ -27,10 +27,14 @@ implementations in `bosatsu_generated.h` are private.
   still has its own cell.
 - Read a boxed tagged variant through `BSTS_Enum.tag` and `BSTS_Enum.fields`.
   Use the arity of the active variant. The tag occupies the first word.
-- Use `call_fnN` at the known arity for any function value. On platforms
-  where function pointers cannot round-trip through `uintptr_t`, define
-  `BSTS_BOX_PURE_FUNCTIONS` for the runtime, generated C and externals to
-  use zero-slot closures for functions without captures.
+- Use `call_fnN` at the known arity for any function value. All function
+  values point to a `BSTS_Closure`. A function without captures has zero
+  slots. For a known C function, declare
+  `static const BSTS_Closure step_fn = BSTS_STATIC_FN_INIT(2, step);`
+  and pass `BSTS_VALUE_FROM_PTR(&step_fn)`. Static storage keeps the
+  pointer valid if the callee saves it. For a function pointer chosen at
+  runtime, `alloc_boxed_pure_fnN` allocates a zero-slot closure.
+  Remove `BSTS_BOX_PURE_FUNCTIONS` from build flags.
 - The callback passed to `alloc_external` now receives the original payload
   pointer. The garbage collector owns the wrapper.
 

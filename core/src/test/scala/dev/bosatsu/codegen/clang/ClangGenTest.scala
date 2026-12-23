@@ -196,17 +196,23 @@ x = 1
 #include <stdlib.h>
 #include "gc.h"
 
-_Static_assert(BSTS_RUNTIME_ABI == 2, "Incompatible Bosatsu C runtime ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 3, "Incompatible Bosatsu C runtime ABI");
 
 static BValue bsts_c_t_lambda0(BValue bsts_c_b_a0, BValue bsts_c_b_b0) {
     return alloc_tagless2(bsts_c_b_a0, bsts_c_b_b0);
 }
 
+static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(2,
+    bsts_c_t_lambda0);
+
 static BValue bsts_glob_Bosatsu_l_Predef_l_build__List(BValue bsts_c_b_fn0) {
     return call_fn2(bsts_c_b_fn0,
-        alloc_boxed_pure_fn2(bsts_c_t_lambda0),
+        BSTS_VALUE_FROM_PTR(&bsts_c_fn_0),
         alloc_enum0(0));
 }
+
+static const BSTS_Closure bsts_c_fn_1 = BSTS_STATIC_FN_INIT(1,
+    bsts_glob_Bosatsu_l_Predef_l_build__List);
 
 int run_main(BValue main_value, int argc, char** argv);
 
@@ -214,7 +220,7 @@ int main(int argc, char** argv) {
     BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
-    BValue main_value = alloc_boxed_pure_fn1(bsts_glob_Bosatsu_l_Predef_l_build__List);
+    BValue main_value = BSTS_VALUE_FROM_PTR(&bsts_c_fn_1);
     return run_main(main_value, argc, argv);
 }""")
 
@@ -224,7 +230,7 @@ int main(int argc, char** argv) {
 #include <stdlib.h>
 #include "gc.h"
 
-_Static_assert(BSTS_RUNTIME_ABI == 2, "Incompatible Bosatsu C runtime ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 3, "Incompatible Bosatsu C runtime ABI");
 
 static BValue bsts_c_t_lambda__loop0(BValue bsts_c_b___a0,
     BValue bsts_c_b___b0,
@@ -249,13 +255,16 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldr__List(BValue bsts_c_b_list0,
     return bsts_c_t_lambda__loop0(bsts_c_b_acc0, bsts_c_b_fn0, bsts_c_b_list0);
 }
 
+static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(3,
+    bsts_glob_Bosatsu_l_Predef_l_foldr__List);
+
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
     BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
-    BValue main_value = alloc_boxed_pure_fn3(bsts_glob_Bosatsu_l_Predef_l_foldr__List);
+    BValue main_value = BSTS_VALUE_FROM_PTR(&bsts_c_fn_0);
     return run_main(main_value, argc, argv);
 }""")
   }
@@ -294,7 +303,8 @@ main = foldr_local
           )
           assert(!rendered.contains("return call_fn3(bsts_c_b_loop"))
           assert(
-            !rendered.contains("alloc_boxed_pure_fn3(bsts_c_t_lambda__loop")
+            """BSTS_STATIC_FN_INIT\(3,\s*bsts_c_t_lambda__loop""".r
+              .findFirstIn(rendered).isEmpty
           )
       }
     }
@@ -486,6 +496,48 @@ main = foo_before_bar
     }
   }
 
+  private def staticUnaryFunctions(code: String): Map[String, String] =
+    """static const BSTS_Closure (bsts_c_fn_\d+) = BSTS_STATIC_FN_INIT\(1,\s*(\w+)\);""".r
+      .findAllMatchIn(code)
+      .map(m => m.group(1).nn -> m.group(2).nn)
+      .toMap
+
+  private def staticFunctionRefs(code: String): List[String] =
+    """BSTS_VALUE_FROM_PTR\(&(bsts_c_fn_\d+)\)""".r
+      .findAllMatchIn(code)
+      .map(_.group(1).nn)
+      .toList
+
+  test("a recursive function passed as a value has a declaration before its static closure") {
+    val code = renderedC(
+      List("""package Test
+        |
+        |enum Cont[a: *]:
+        |  Item(a: a)
+        |  Next(use: (Cont[a] -> a) -> a)
+        |
+        |def loop[a](box: Cont[a]) -> a:
+        |  recur box:
+        |    case Item(a): a
+        |    case Next(cont_fn): cont_fn(loop)
+        |
+        |main = loop
+        |""".stripMargin),
+      "loop"
+    )
+    val symbol = "bsts_glob_Test_l_loop"
+    val values = staticUnaryFunctions(code).filter(_._2 == symbol)
+    assertEquals(values.size, 1)
+    val name = values.head._1
+    val decl = code.indexOf(s"static BValue $symbol(")
+    val init = code.indexOf(s"static const BSTS_Closure $name =")
+    val body = code.lastIndexOf(s"static BValue $symbol(")
+    assert(decl >= 0 && decl < init && init < body)
+    val loop = extractCFunction(code.substring(body), s"$symbol(")
+    assertEquals(staticFunctionRefs(loop), List(name))
+    assert(code.contains(s"BValue main_value = BSTS_VALUE_FROM_PTR(&$name);"))
+  }
+
   test("identity definitions and first-class constructors share one C function pointer") {
     TestUtils.checkPackageMap("""
       |struct Box(value: Int)
@@ -508,7 +560,10 @@ main = foo_before_bar
         assertEquals(targets.distinct.size, 1)
         val shared = targets.head
         assertEquals(code.linesIterator.count(_.startsWith(s"static BValue $shared(")), 1)
-        assert(code.contains(s"alloc_boxed_pure_fn1($shared)"))
+        val values = staticUnaryFunctions(code).filter(_._2 == shared)
+        assertEquals(values.size, 1)
+        val main = extractCFunction(code, "bsts_init_Test_l_main(void)")
+        assertEquals(staticFunctionRefs(main), List.fill(4)(values.head._1))
         assert(!code.contains("alloc_struct1("))
       }
     }
@@ -1642,10 +1697,7 @@ main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before
     // main holds each function as a value, in order. The bodies are small
     // enough to be shared, so find each by the name main gives it.
     val main = extractCFunction(rendered, "bsts_init_Test_l_main(void)")
-    val fns = "alloc_boxed_pure_fn1\\((\\w+)\\)".r
-      .findAllMatchIn(main)
-      .map(_.group(1))
-      .toList
+    val fns = staticFunctionRefs(main).map(staticUnaryFunctions(rendered))
     assertEquals(fns.length, 6, main)
     val bodies = fns.map(name => extractCFunction(rendered, s"$name(BValue"))
     // some_bool, some_i64, some_none and holds
@@ -1836,8 +1888,8 @@ main = (arith, 0)
             "bsts_glob_Euler_l_P6_l_int__loop(bsts_c_b_n0,"
           )
         )
-        val boxedLambda = "alloc_boxed_pure_fn2\\(bsts_c_t_lambda\\d+\\)".r
-        assert(boxedLambda.findFirstIn(rendered).nonEmpty)
+        val staticLambda = """BSTS_STATIC_FN_INIT\(2,\s*bsts_c_t_lambda\d+\)""".r
+        assert(staticLambda.findFirstIn(rendered).nonEmpty)
         assert(
           !rendered.contains("call_fn2(bsts_glob_Euler_l_P6_l_int__loop")
         )
@@ -1910,7 +1962,7 @@ main = (arith, 0)
 #include <stdlib.h>
 #include "gc.h"
 
-_Static_assert(BSTS_RUNTIME_ABI == 2, "Incompatible Bosatsu C runtime ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 3, "Incompatible Bosatsu C runtime ABI");
 
 static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
     BValue bsts_c_b_item0,
@@ -1977,13 +2029,16 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front
     return bsts_c_a_9;
 }
 
+static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(2,
+    bsts_glob_Bosatsu_l_Predef_l_reverse__concat);
+
 int run_main(BValue main_value, int argc, char** argv);
 
 int main(int argc, char** argv) {
     BSTS_GC_INIT();
     init_statics();
     atexit(free_statics);
-    BValue main_value = alloc_boxed_pure_fn2(bsts_glob_Bosatsu_l_Predef_l_reverse__concat);
+    BValue main_value = BSTS_VALUE_FROM_PTR(&bsts_c_fn_0);
     return run_main(main_value, argc, argv);
 }"""
     )

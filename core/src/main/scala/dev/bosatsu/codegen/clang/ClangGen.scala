@@ -1080,8 +1080,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
 
       }
 
-      def boxFn(ident: Code.Ident, arity: Int): Code.Expression =
-        Code.Ident(s"alloc_boxed_pure_fn$arity")(ident)
+      def boxFn(ident: Code.Ident, arity: Int): T[Code.Expression]
 
       def liftedFnName(lambda: Lambda[K]): T[Code.Ident] = {
         val fn = canonicalLambda(lambda)
@@ -1103,9 +1102,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       // create any nesting
       def innerFn(fn: Lambda[K]): T[Code.ValueLike] =
         if (fn.captures.isEmpty) {
-          liftedFnName(fn).map { ident =>
-            boxFn(ident, fn.arity);
-          }
+          liftedFnName(fn).flatMap(boxFn(_, fn.arity)).widen
         } else {
           // we create the function, then we allocate the closure and
           // store the captured values into its slots:
@@ -1544,7 +1541,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       // Read it the same way as any other first-class global.
       def globalValue(k: K, pack: PackageName, name: Bindable): T[Code.Expression] =
         directFn(k, pack, name).flatMap {
-          case Some((ident, arity)) => monadImpl.pure(boxFn(ident, arity))
+          case Some((ident, arity)) => boxFn(ident, arity)
           case None                 => globalIdent(k, pack, name).map(nm => nm())
         }
 
@@ -1565,7 +1562,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 case Some((nm, isClosure, arity)) =>
                   if (!isClosure) {
                     // a closure can't be a static name
-                    pv(boxFn(nm, arity))
+                    boxFn(nm, arity).widen
                   } else {
                     // recover the pointer to this closure from the slots argument
                     pv(RuntimeIdent("bsts_closure_from_slots")(slotsArgName))
@@ -1699,13 +1696,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               )
             }
           case MakeStruct(arity) =>
-            pv {
-              if (arity == 0) RuntimeIdent("bsts_unit_value")()
-              else {
-                val allocStructFn = s"alloc_struct$arity"
-                boxFn(Code.Ident(allocStructFn), arity)
-              }
-            }
+            if (arity == 0) pv(RuntimeIdent("bsts_unit_value")())
+            else boxFn(Code.Ident(s"alloc_struct$arity"), arity).widen
           case ZeroNat =>
             pv(RuntimeIdent("BSTS_NAT_0"))
           case SuccNat =>
@@ -1947,6 +1939,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               binds: Map[Bindable, BindState],
               counter: Long,
               identCache: SortedMap[Expr[K], Code.Ident],
+              staticFunctions: Map[Code.Ident, Code.Ident],
               staticStringCache: Map[List[Int], Code.Ident],
               // the function that reads each allocated literal
               staticLiteralCache: Map[Lit, Code.Ident]
@@ -1992,6 +1985,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 0L,
                 SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
                 Map.empty,
+                Map.empty,
                 Map.empty
               )
             }
@@ -2012,7 +2006,42 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               .map(_._1.finalFile)
 
           def appendStatement(stmt: Code.Statement): T[Unit] =
-            StateT.modify(s => s.copy(stmts = s.stmts :+ stmt))
+            StateT.modify { s =>
+              val before = stmt match {
+                // A recursive function can pass itself as a value. In that
+                // case its static initializer precedes the definition.
+                case fn: Code.DeclareFn if s.staticFunctions.contains(fn.ident) =>
+                  fn.copy(value = None) +: s.stmts
+                case _ => s.stmts
+              }
+              s.copy(stmts = before :+ stmt)
+            }
+
+          // Only functions used as values need a closure. The address of
+          // this immutable object remains valid even if the value escapes.
+          def boxFn(ident: Code.Ident, arity: Int): T[Code.Expression] =
+            update { s =>
+              val values = s.staticFunctions
+              def address(name: Code.Ident) =
+                RuntimeIdent("BSTS_VALUE_FROM_PTR")(name.addr)
+
+              values.get(ident) match {
+                case Some(name) => (s, address(name))
+                case None =>
+                  val name = Code.Ident(s"bsts_c_fn_${values.size}")
+                  val decl = DeclareVar(
+                    Code.Attr.Static :: Nil,
+                    TypeIdent.Named("const BSTS_Closure"),
+                    name,
+                    Some(RuntimeIdent("BSTS_STATIC_FN_INIT")(IntLiteral(arity), ident))
+                  )
+                  val next = s.copy(
+                    staticFunctions = values.updated(ident, name),
+                    stmts = s.stmts :+ decl
+                  )
+                  (next, address(name))
+              }
+            }
 
           def errorRes[A](e: => Error): EitherT[Eval, Error, A] =
             EitherT[Eval, Error, A](Eval.later(Left(e)))
@@ -2177,7 +2206,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   state.allValues.get(key) match {
                     case Some((fn: matchless.Lambda[K], ident))
                         if fn.captures.isEmpty =>
-                      result(state, Some((ident, fn.arity)))
+                      // Identity aliases also share the same static closure.
+                      val target =
+                        if (isIdentity(fn)) state.identCache.getOrElse(Expr.Identity, ident)
+                        else ident
+                      result(state, Some((target, fn.arity)))
                     case Some((matchless.Global(nextK, nextPack, nextB), _)) =>
                       val nextKey = (ns.depFor(nextK, nextPack), nextPack, nextB)
                       loop(state, nextKey, seen + key)
@@ -2419,13 +2452,14 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               case Some((ident, arity)) =>
                 for {
                   name <- newTopName("test")
+                  value <- boxFn(ident, arity)
                   _ <- appendStatement(
                     Code.DeclareFn(
                       Code.Attr.Static :: Nil,
                       Code.TypeIdent.BValue,
                       name,
                       Nil,
-                      Some(Code.block(Code.returnValue(boxFn(ident, arity))))
+                      Some(Code.block(Code.returnValue(value)))
                     )
                   )
                 } yield name
@@ -2532,7 +2566,7 @@ object ClangGen {
   // Bump together with BSTS_RUNTIME_ABI in bosatsu_runtime.h on any
   // incompatible change. Bake the requirement into C so recompiling with
   // a different header cannot silently change the ABI of generated code.
-  private[bosatsu] val runtimeAbi = 2
+  private[bosatsu] val runtimeAbi = 3
   private val gcInit = RuntimeIdent("BSTS_GC_INIT")
   private val runtimeCheck = Doc.text(
     s"""_Static_assert(BSTS_RUNTIME_ABI == $runtimeAbi, "Incompatible Bosatsu C runtime ABI");"""

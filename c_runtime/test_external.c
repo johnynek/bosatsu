@@ -8,7 +8,7 @@
 #include <gc.h>
 #include <string.h>
 
-_Static_assert(BSTS_RUNTIME_ABI == 2, "Review the public layouts for this ABI");
+_Static_assert(BSTS_RUNTIME_ABI == 3, "Review the public layouts for this ABI");
 _Static_assert(offsetof(BSTS_Array, data) == 0 && offsetof(BSTS_Array, len) == 8, "Array layout");
 _Static_assert(offsetof(BSTS_Bytes, data) == 0 && offsetof(BSTS_Bytes, len) == 8, "Bytes layout");
 _Static_assert(offsetof(BSTS_String, bytes) == 0 && offsetof(BSTS_String, len) == 8, "String layout");
@@ -27,13 +27,20 @@ static BValue add_captures(BValue* slots, BValue x) {
   return x + slots[0] + slots[1];
 }
 
+static BValue saved_function(void) {
+  static const BSTS_Closure plus = BSTS_STATIC_FN_INIT(1, plus_one);
+  return alloc_struct2(BSTS_VALUE_FROM_PTR(&plus), 4);
+}
+
 static void check_functions(void) {
-  BValue pure = alloc_boxed_pure_fn1(plus_one);
-#if defined(BSTS_BOX_PURE_FUNCTIONS)
-  assert(!bsts_fn_is_immediate(pure));
-#endif
-  assert(call_fn1(pure, 4) == 5);
-  BValue boxed = bsts_boxed_fn_alloc((BSTS_AnyFn)plus_one);
+  BValue pair = saved_function();
+  GC_gcollect();
+  BValue pure = get_struct_index(pair, 0);
+  assert(pure == get_struct_index(saved_function(), 0));
+  assert(BSTS_CONST_PTR(BSTS_Closure, pure)->slot_len == 0);
+  assert(call_fn1(pure, get_struct_index(pair, 1)) == 5);
+
+  BValue boxed = alloc_boxed_pure_fn1(plus_one);
   assert(BSTS_CONST_PTR(BSTS_Closure, boxed)->slot_len == 0);
   assert(call_fn1(boxed, 5) == 6);
 
