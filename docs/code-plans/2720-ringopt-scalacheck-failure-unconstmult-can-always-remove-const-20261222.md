@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2720` RingOpt scalacheck failure: unConstMult can always remove * const (20261222)
-- Pending steps: `2`
-- Completed steps: `0`
+- Pending steps: `1`
+- Completed steps: `1`
 - Total steps: `2`
 
 ## Summary
@@ -31,7 +31,7 @@ The existing law requires `(e * Integer(c)).unConstMult` and `(Integer(c) * e).u
 
 ## Steps
 
-1. [ ] `step_1` Lock in the constant-sum sign regression
+1. [x] `step_1` Lock in the constant-sum sign regression
 
 Change only `core/src/test/scala/dev/bosatsu/RingOptLaws.scala` in this step. Add the issue's exact minimized tuple `(Mult(Symbol(BigInt(0)), Mult(Symbol(BigInt(1)), Add(Zero, Integer(BigInt(-1))))), BigInt(2))` to the existing `unConstMult can always remove * const` regression list.
 
@@ -58,6 +58,10 @@ Add small boundary assertions for constant sums equal to +1 and 0 inside the sam
 - Add the exact minimized issue tuple to the existing regression list.
 - Exercise all 512 cases in the reproduced bounded family through the focused property's local checker.
 - Check constant-sum +1 and zero product controls, and rejection of standalone unit-valued constant sums.
+
+#### Completion Notes
+
+Added the minimized issue tuple and focused raw-AST checks for the 512 deterministic cases, generated BigInt cases, exact extraction, evaluation, componentwise operation counts, residual extraction, and +1/0 and standalone-unit boundaries. `sbt "coreJVM/Test/compile"` succeeded; the requested legacy `coreJVM/test:compile` form was rejected by SBT 2.1.4 before compilation. The focused test run passed the boundary controls, then reproduced the defect on unchanged production code: the first negative-sum case returned `None` instead of `Some((-2, Mult(Symbol(0), Symbol(0))))`. The exact minimized regression also failed. Generated checks are present but await the repair before they can run.
 
 2. [ ] `step_2` Preserve constant signs in the existing addition filter
 
