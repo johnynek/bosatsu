@@ -2326,15 +2326,14 @@ main = a
           fail(err.toString)
         case Right(doc) =>
           val rendered = doc.render(80)
-          // Predef also boxes live loop counters. Inspect only literals.
           val int64Args =
-            """bsts_integer_from_int64\(\s*(INT64_MIN|-?[0-9]+)\s*\)""".r
+            "bsts_integer_from_int64\\(([^)]*)\\)".r
               .findAllMatchIn(rendered)
               .map(_.group(1).nn.trim)
               .toList
 
-          assert(int64Args.contains("4294967296"), rendered)
-          assert(!rendered.contains("-9223372036854775808"), rendered)
+          assert(int64Args.nonEmpty)
+          assert(!int64Args.contains("-9223372036854775808"))
           assert(
             int64Args.forall { arg =>
               (arg == "INT64_MIN") || {

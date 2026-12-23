@@ -116,6 +116,16 @@ class IntLoopTest extends munit.FunSuite {
     assertEquals(plan(loop(one, zero, If(stop, exit, next(unknown, count)))), None)
   }
 
+  test("guarded loops can construct their result but must not duplicate a builder") {
+    val pair = App(MakeStruct(2), NonEmptyList.of(rem, count))
+    val build = If(stop, exit, next(adjust(rem, -1), pair))
+    assertEquals(plan(loop(seed, seed, build)), None)
+    assertEquals(plan(loop(one, seed, build)).map(_.slots), Some(Set(rem)))
+    val finish = Always.setAll(List(run -> FalseExpr, result -> pair), UnitExpr)
+    val body = If(stop, finish, step)
+    assertEquals(plan(loop(seed, zero, body)).flatMap(_.guard), Some(rem))
+  }
+
   test("only small call-free bodies are copied, never nested loops") {
     val worker = App(Local(Identifier.Name("work")), NonEmptyList.one(count))
     val body = If(stop, exit, next(adjust(rem, -1), worker))

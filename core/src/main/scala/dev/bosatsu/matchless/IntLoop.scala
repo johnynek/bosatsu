@@ -144,10 +144,17 @@ private[bosatsu] object IntLoop {
   private val maxSlots = 16
   private val maxClonedNodes = 64
 
-  private def readOnly[A](e: ExprOrBool[A], hidden: Set[LocalAnonMut]): Boolean =
+  private def readOnly[A](
+      e: ExprOrBool[A],
+      hidden: Set[LocalAnonMut],
+      visitCall: Expr[A] => Unit
+  ): Boolean =
     foldNodesWhile(e, true)(identity) {
       case (_, SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)) => false
       case (_, m: LocalAnonMut) => !hidden(m)
+      case (_, App(fn, _)) =>
+        visitCall(fn)
+        true
       case (ok, _) => ok
     }
 
@@ -188,7 +195,7 @@ private[bosatsu] object IntLoop {
                 acc: List[(LocalAnonMut, Expr[A])]
             ): Option[Plan[A]] = (rest, cur) match {
               case (m :: tail, Always(SetMut(dest, rhs), in))
-                  if m == dest && readOnly(rhs, all) =>
+                  if m == dest && readOnly(rhs, all, _ => ()) =>
                 inputs(tail, in, (m, rhs) :: acc)
               case (Nil, Always(SetMut(`run`, TrueExpr), WhileExpr(`running`, body, `result`))) =>
                 val init = NonEmptyList(run -> TrueExpr, acc).reverse
@@ -211,7 +218,6 @@ private[bosatsu] object IntLoop {
       slots: Set[LocalAnonMut],
       prove: (S.BoolExpr, Facts) => Boolean
   ): Option[Plan[A]] = {
-    var canClone = true
     // ClangGen gives anonymous locals and slots the same C namespace.
     // Lowering normally freshens them. Decline a shadowed anonymous ID.
     var ids = (slots + run + loop.result).map(_.ident)
@@ -224,15 +230,22 @@ private[bosatsu] object IntLoop {
           n + 1
         }
       case (_, LetBool(Left(_), _, _)) => maxNodes + 1
-      case (n, App(MakeStruct(_) | MakeEnum(_, _, _), _)) => n + 1
-      case (n, App(Global(_, PackageName.PredefName, PredefNames.add | PredefNames.sub), _)) =>
-        n + 1
-      case (n, App(_, _)) =>
-        canClone = false
-        n + 1
       case (n, _) => n + 1
     }
     if (size > maxNodes) return None
+
+    // Duplicating the allocator in a list builder costs more than the
+    // cheaper countdown saves. A constructor in the return value runs
+    // only once. Neither restriction applies to a single, unguarded loop.
+    var canClone = size <= maxClonedNodes
+    val repeatedCall: Expr[A] => Unit = {
+      case Global(_, PackageName.PredefName, PredefNames.add | PredefNames.sub) => ()
+      case _ => canClone = false
+    }
+    val exitCall: Expr[A] => Unit = {
+      case MakeStruct(_) | MakeEnum(_, _, _) => ()
+      case fn => repeatedCall(fn)
+    }
 
     val hidden = Set(run, loop.result)
     val edges = List.newBuilder[Edge]
@@ -249,14 +262,14 @@ private[bosatsu] object IntLoop {
     type Build = Set[LocalAnonMut] => Body[A]
     def parse(e: Expr[A], env: Aliases, facts: Facts): Option[Build] =
       e match {
-        case Let(name, rhs, in) if readOnly(rhs, hidden) =>
+        case Let(name, rhs, in) if readOnly(rhs, hidden, repeatedCall) =>
           val t = term(rhs, env)
           record(t, facts)
           val next = t.fold(env - name)(v => env.updated(name, v))
           parse(in, next, facts).map { build => chosen =>
             Body.Bind(name, rhs, t.filter(_.available(chosen)), build(chosen))
           }
-        case If(c, yes, no) if readOnly(c, hidden) =>
+        case If(c, yes, no) if readOnly(c, hidden, repeatedCall) =>
           val test = comparison(c, env)
           test.foreach(t => tests += t)
           val fact = test.map(_.fact)
@@ -268,14 +281,14 @@ private[bosatsu] object IntLoop {
             Body.Branch(c, native, y(chosen), n(chosen))
           }
         case Always(SetMut(`run`, FalseExpr), Always(SetMut(dest, ret), UnitExpr))
-            if dest == loop.result && readOnly(ret, hidden) =>
+            if dest == loop.result && readOnly(ret, hidden, exitCall) =>
           Some(_ => Body.Finish(e))
         case Always.SetChain(sets, UnitExpr) =>
           // Only a terminal chain can write. Reject sequential dependencies
           // on an earlier write, but allow the old values saved by lowering.
           var written = Set.empty[LocalAnonMut]
           val ok = sets.forall { case (m, rhs) =>
-            val valid = slots(m) && !written(m) && readOnly(rhs, hidden ++ written)
+            val valid = slots(m) && !written(m) && readOnly(rhs, hidden ++ written, repeatedCall)
             written += m
             valid
           }
@@ -305,10 +318,9 @@ private[bosatsu] object IntLoop {
         case (_, LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_)) => None
         case (m, _) => Some(m -> None)
       }
-      val cloneSmall = canClone && size <= maxClonedNodes
       if (back.isEmpty || used.isEmpty) None
       else {
-        val (fixed, guarded) = select(seeds, back, used, comparisons, cloneSmall, prove)
+        val (fixed, guarded) = select(seeds, back, used, comparisons, canClone, prove)
         val chosen = fixed ++ guarded.toList.flatMap(_._2)
         Option.when(chosen.nonEmpty) {
           val constants = seeds.collect { case (m, Some(n)) if chosen(m) => m -> n }.toMap
