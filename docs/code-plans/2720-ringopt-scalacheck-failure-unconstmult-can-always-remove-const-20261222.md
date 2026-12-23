@@ -7,8 +7,8 @@
 
 - Flow: `bugfix`
 - Issue: `#2720` RingOpt scalacheck failure: unConstMult can always remove * const (20261222)
-- Pending steps: `1`
-- Completed steps: `1`
+- Pending steps: `0`
+- Completed steps: `2`
 - Total steps: `2`
 
 ## Summary
@@ -63,7 +63,7 @@ Add small boundary assertions for constant sums equal to +1 and 0 inside the sam
 
 Added the minimized issue tuple and focused raw-AST checks for the 512 deterministic cases, generated BigInt cases, exact extraction, evaluation, componentwise operation counts, residual extraction, and +1/0 and standalone-unit boundaries. `sbt "coreJVM/Test/compile"` succeeded; the requested legacy `coreJVM/test:compile` form was rejected by SBT 2.1.4 before compilation. The focused test run passed the boundary controls, then reproduced the defect on unchanged production code: the first negative-sum case returned `None` instead of `Some((-2, Mult(Symbol(0), Symbol(0))))`. The exact minimized regression also failed. Generated checks are present but await the repair before they can run.
 
-2. [ ] `step_2` Preserve constant signs in the existing addition filter
+2. [x] `step_2` Preserve constant signs in the existing addition filter
 
 In `core/src/main/scala/dev/bosatsu/RingOpt.scala`, change the final filter in the local `Add` branch of `Expr.unConstMult.loop`. Inspect both the coefficient and residual. Continue allowing the existing cases, and additionally retain unit coefficients inside multiplication when the already computed residual is provably one using the existing `isOne` predicate. This lets a constant addition contribute its sign just as `Integer(-1)` already does, so the enclosing `Mult` combines it with the outer nonunit coefficient before rebuilding the residual.
 
@@ -91,3 +91,7 @@ Compile with `sbt "coreJVM/test:compile"`, rerun the focused extraction tests, a
 - Verify all 512 previously failing bounded cases now return the expected negative coefficient and symbol product.
 - Verify the minimized expression extracts `Some((-2, Mult(Symbol(0), Symbol(1))))` in both multiplication orders.
 - Verify the unit and zero boundary assertions from step 1 pass.
+
+#### Completion Notes
+
+Updated the existing `Add` filter in `RingOpt.scala` to retain unit coefficients when the residual is `One`, and clarified why unit extraction from nonconstant additions remains restricted. The focused tests reproduced the regression before the change and passed afterward. `sbt "coreJVM/Test/compile"`, `sbt 'coreJVM/testOnly dev.bosatsu.RingOptLaws -- *unConstMult*'`, `sbt 'coreJVM/testOnly dev.bosatsu.RingOptLaws'`, and `git diff --check` passed.
