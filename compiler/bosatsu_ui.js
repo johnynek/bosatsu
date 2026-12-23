@@ -41705,7 +41705,8 @@ function $p_Ldev_bosatsu_RingOpt$Expr__loop$1__Ldev_bosatsu_RingOpt$Expr__Z__s_O
     } else {
       var x0$2 = this$41.f();
       var coeff = x0$2.g();
-      var $x_1 = (($m_sr_BoxesRunTime$().by(coeff, 0) || (!insideMult)) || ((!$m_sr_BoxesRunTime$().by(coeff, 1)) && (!$m_sr_BoxesRunTime$().by(coeff, (-1)))));
+      var residual = x0$2.h();
+      var $x_1 = ((($m_sr_BoxesRunTime$().by(coeff, 0) || (!insideMult)) || ((!$m_sr_BoxesRunTime$().by(coeff, 1)) && (!$m_sr_BoxesRunTime$().by(coeff, (-1))))) || $f_Ldev_bosatsu_RingOpt$Expr__isOne__Z(residual));
     }
     if ($x_1) {
       return this$41;
@@ -480058,9 +480059,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.arg = null;
   this.bRr = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.YA = "0.0.0+1-96155c0b-SNAPSHOT";
+  this.YA = "0.0.0+1-3689163d-SNAPSHOT";
   this.b9x = "3.8.2";
-  this.a7U = new $c_s_Some("96155c0b7ef040938bfece91e801ac478b711697");
+  this.a7U = new $c_s_Some("3689163db56e4d28821596e822ded04290e28d86");
   this.arg = "";
   this.bRr = ((((((("version: " + this.YA) + ", scalaVersion: ") + this.b9x) + ", gitHeadCommit: ") + this.a7U) + ", cRuntimeArchiveHash: ") + this.arg);
 }
