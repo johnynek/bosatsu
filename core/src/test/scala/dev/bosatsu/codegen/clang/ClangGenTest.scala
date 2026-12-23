@@ -1003,6 +1003,70 @@ main = pick
       .fold(err => fail(err.toString), _.render(120))
   }
 
+  test("C prepares a stable loop parameter once and retains its original value") {
+    import matchless._
+
+    val f = Identifier.Name("f")
+    val g = Identifier.Name("g")
+    val step = LocalAnonMut(0)
+    val state = LocalAnonMut(1)
+    def applyTo(fn: Expr[Unit], x: Expr[Unit]): Expr[Unit] =
+      App(fn, NonEmptyList.one(x))
+
+    def render(update: Expr[Unit]): String = {
+      val body = Always(SetMut(state, update), Expr.UnitExpr)
+      val loop = WhileExpr(Expr.isTrueExpr(state), body, state)
+      val init = Always(SetMut(step, Local(f)), Always(SetMut(state, Expr.TrueExpr), loop))
+      val main = Lambda(Nil, None, NonEmptyList.of(f, g), LetMut(step, LetMut(state, init)))
+      renderMatchlessMain(main, Map.empty)
+    }
+
+    val twice = applyTo(step, applyTo(step, state))
+    val stable = render(twice)
+    val prepare = stable.indexOf("bsts_prepare_call(bsts_c_a_0)")
+    assert(prepare > stable.indexOf("bsts_c_a_0 = bsts_c_b_f0;"), stable)
+    assert(prepare < stable.indexOf("while ("), stable)
+    assertEquals(stable.lastIndexOf("bsts_prepare_call("), prepare, stable)
+    assertEquals("call_prepared1".r.findAllIn(stable).length, 2, stable)
+
+    // Passing the callback on still needs the BValue, even in the same call.
+    val forwarded = render(applyTo(Local(g), step))
+    assert(forwarded.contains("bsts_prepare_call(bsts_c_b_g0)"), forwarded)
+    assert(forwarded.contains("call_prepared1(bsts_c_l_call0, bsts_c_a_0)"), forwarded)
+
+    // A write on just one path invalidates dispatch for the entire loop.
+    val changes = render(
+      If(Expr.isTrueExpr(state), twice, Always(SetMut(step, Local(g)), Expr.FalseExpr))
+    )
+    assert(!changes.contains("bsts_prepare_call("), changes)
+    assert(changes.contains("call_fn1(bsts_c_a_0,"), changes)
+
+    val shadow = render(Let(f, Local(g), applyTo(Local(f), state)))
+    assert(!shadow.contains("bsts_prepare_call("), shadow)
+    assert(shadow.contains("call_fn1(bsts_c_b_f1,"), shadow)
+  }
+
+  test("a lifted closure has its own loop scope and retains its captures") {
+    import matchless._
+
+    val f = Identifier.Name("f")
+    val x = Identifier.Name("x")
+    val state = LocalAnonMut(0)
+    val step = App(ClosureSlot(0), NonEmptyList.one(Local(x)))
+    val closure = Lambda(List(Local(f)), None, NonEmptyList.one(x), step)
+    val update = App(closure, NonEmptyList.one(state))
+    val body = Always(SetMut(state, update), Expr.UnitExpr)
+    val loop = WhileExpr(Expr.isTrueExpr(state), body, state)
+    val main = Lambda(Nil, None, NonEmptyList.one(f),
+      LetMut(state, Always(SetMut(state, Expr.TrueExpr), loop)))
+    val code = renderMatchlessMain(main, Map.empty)
+    assert(code.contains("BSTS_NEW_CLOSURE(1, 1,"), code)
+    assert(code.contains("->slots[0] = bsts_c_b_f0;"), code)
+    assert(code.contains("BSTS_VALUE_FROM_PTR(bsts_c_l_captures"), code)
+    assert(code.contains("call_fn1(bsts_c_slots[0],"), code)
+    assert(!code.contains("bsts_prepare_call("), code)
+  }
+
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
     import matchless.{App, Expr, Global, Lambda, Literal, Local}
 
@@ -1974,6 +2038,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
     bsts_c_a_2 = bsts_c_b_lst0;
     bsts_c_a_3 = bsts_c_b_item0;
     bsts_c_a_0 = (BValue)(1);
+    const BSTS_Call bsts_c_l_call0 = bsts_prepare_call(bsts_c_b_fn0);
     _Bool bsts_c_l_cond0;
     bsts_c_l_cond0 = bsts_c_a_0 == 1;
     while (bsts_c_l_cond0) {
@@ -1987,7 +2052,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
             BValue bsts_c_b_head0 = bsts_c_a_4;
             BValue bsts_c_b_tail0 = bsts_c_a_5;
             BValue bsts_c_a_6 = bsts_c_b_tail0;
-            BValue bsts_c_a_7 = call_fn2(bsts_c_b_fn0,
+            BValue bsts_c_a_7 = call_prepared2(bsts_c_l_call0,
                 bsts_c_a_3,
                 bsts_c_b_head0);
             bsts_c_a_2 = bsts_c_a_6;

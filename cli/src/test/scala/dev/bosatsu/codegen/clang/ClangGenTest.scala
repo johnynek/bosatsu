@@ -45,7 +45,7 @@ class ClangGenTest extends munit.FunSuite {
       To inspect the code, change the hash, and it will print the code out
      */
     testFilesCompilesToHash("test_workspace/Ackermann.bosatsu")(
-      "42e5be613faf9c71907f7d7744f3c5c9"
+      "f474456c3d45d0403867c483cf8219ab"
     )
   }
 }

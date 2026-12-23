@@ -39,6 +39,8 @@ static void check_functions(void) {
   assert(pure == get_struct_index(saved_function(), 0));
   assert(BSTS_CONST_PTR(BSTS_Closure, pure)->slot_len == 0);
   assert(call_fn1(pure, get_struct_index(pair, 1)) == 5);
+  const BSTS_Call step = bsts_prepare_call(pure);
+  assert(step.slots == NULL && call_prepared1(step, 8) == 9);
 
   BValue boxed = alloc_boxed_pure_fn1(plus_one);
   assert(BSTS_CONST_PTR(BSTS_Closure, boxed)->slot_len == 0);
@@ -51,6 +53,15 @@ static void check_functions(void) {
   const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
   assert(closure->slot_len == 2 && closure->slots == slots);
   assert(call_fn1(fn, 2) == 12);
+
+  BSTS_Closure* fresh = BSTS_NEW_CLOSURE(1, 2, add_captures);
+  fresh->slots[0] = 4;
+  fresh->slots[1] = 5;
+  const BSTS_Call add = bsts_prepare_call(BSTS_VALUE_FROM_PTR(fresh));
+  assert(add.slots == fresh->slots);
+  GC_gcollect();
+  assert(call_prepared1(add, 3) == 12);
+  assert(call_prepared1(add, 4) == 13);
 }
 
 static void* finalized;

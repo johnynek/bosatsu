@@ -203,7 +203,7 @@ void bsts_cell_lists_release(void) {
 }
 
 // Closures: see BSTS_Closure in bosatsu_runtime.h
-BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn) {
+BSTS_Closure* bsts_closure_storage(size_t slot_len) {
     // Zero slots select the pure calling convention in call_fnN. Also
     // check that the header and all slots fit before computing the size.
     const size_t max_slots = (PTRDIFF_MAX - sizeof(BSTS_Closure)) / sizeof(BValue);
@@ -211,12 +211,13 @@ BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn) {
         fprintf(stderr, "bsts_closure_alloc: invalid slot count %zu\n", slot_len);
         abort();
     }
-    BSTS_Closure* rc = bsts_alloc_cell(
+    return bsts_alloc_cell(
         sizeof(BSTS_Closure) + slot_len * sizeof(BValue),
         "GC_malloc failure in bsts_closure_alloc");
-    rc->fn = fn;
-    rc->slot_len = slot_len;
-    return rc->slots;
+}
+
+BValue* bsts_closure_alloc(size_t slot_len, BSTS_AnyFn fn) {
+    return bsts_new_closure(slot_len, fn)->slots;
 }
 
 BValue bsts_boxed_fn_alloc(BSTS_AnyFn fn) {

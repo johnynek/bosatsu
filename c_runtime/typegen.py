@@ -36,12 +36,14 @@ static inline BValue* alloc_closure{size}_slots(size_t slot_len, BClosure{size} 
 static inline BValue alloc_boxed_pure_fn{size}(BPureFn{size} fn) {{
   return bsts_boxed_fn_alloc((BSTS_AnyFn)fn);
 }}
-static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
-  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, fn);
-  if (closure->slot_len == 0) {{
-    return ((BPureFn{size})closure->fn)({just_args});
+static inline BValue call_prepared{size}(BSTS_Call call, {arg_params}) {{
+  if (call.slots == NULL) {{
+    return ((BPureFn{size})call.fn)({just_args});
   }}
-  return ((BClosure{size})closure->fn)(BSTS_PTR(BSTS_Closure, fn)->slots, {just_args});
+  return ((BClosure{size})call.fn)(call.slots, {just_args});
+}}
+static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
+  return call_prepared{size}(bsts_prepare_call(fn), {just_args});
 }}"""
   return template.format(size = size, arg_params = bvalue_arg(size), just_args = just_args(size))
 

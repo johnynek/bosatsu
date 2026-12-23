@@ -35,6 +35,13 @@ implementations in `bosatsu_generated.h` are private.
   pointer valid if the callee saves it. For a function pointer chosen at
   runtime, `alloc_boxed_pure_fnN` allocates a zero-slot closure.
   Remove `BSTS_BOX_PURE_FUNCTIONS` from build flags.
+- For a capturing callback, `BSTS_NEW_CLOSURE(arity, count, function)`
+  returns a heap-allocated `BSTS_Closure*`. Fill its `count` slots before
+  passing it with `BSTS_VALUE_FROM_PTR`. Keep the function pointer and slot
+  count fixed. When calling the same callback in a loop, you can prepare
+  `const BSTS_Call step = bsts_prepare_call(fn);` once and use
+  `call_prepared2(step, acc, item)` for each item. Store or return the
+  original function value when it needs to escape.
 - The callback passed to `alloc_external` now receives the original payload
   pointer. The garbage collector owns the wrapper.
 

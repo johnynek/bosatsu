@@ -928,6 +928,34 @@ _Static_assert(offsetof(BSTS_Closure, slots) == 2 * sizeof(BValue),
 #define BSTS_STATIC_FN_INIT(arity, function) \
   { .fn = (BSTS_AnyFn)_Generic((function), BPureFn##arity: (function)), .slot_len = 0 }
 
+// Allocate zeroed storage for a positive number of captures. Keep the
+// header stores in the caller so it can propagate the target into a loop.
+// The entry and calling convention stay fixed for the life of the value.
+BSTS_Closure* bsts_closure_storage(size_t slot_len);
+
+static inline BSTS_Closure* bsts_new_closure(size_t slot_len, BSTS_AnyFn fn) {
+  BSTS_Closure* closure = bsts_closure_storage(slot_len);
+  closure->fn = fn;
+  closure->slot_len = slot_len;
+  return closure;
+}
+
+#define BSTS_NEW_CLOSURE(arity, count, function) \
+  bsts_new_closure((count), (BSTS_AnyFn)_Generic((function), BClosure##arity: (function)))
+
+// Keep only the dispatch information in a loop. A NULL slots pointer
+// selects BPureFnN. Captures still live in the original closure.
+typedef struct {
+  BSTS_AnyFn fn;
+  BValue* slots;
+} BSTS_Call;
+
+static inline BSTS_Call bsts_prepare_call(BValue value) {
+  const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, value);
+  BValue* slots = closure->slot_len == 0 ? NULL : BSTS_PTR(BSTS_Closure, value)->slots;
+  return (BSTS_Call){ closure->fn, slots };
+}
+
 // A new closure with slot_len > 0 slots, returned as its slots, which the
 // caller then fills in: they are all zero until it does. Use
 // bsts_closure_from_slots for the closure's value.
@@ -951,7 +979,7 @@ static inline BValue bsts_closure_from_slots(BValue* slots) {
 
 // The typed constructors and callers for each arity:
 // alloc_structN, alloc_enumN, alloc_taglessN, alloc_closureN,
-// alloc_closureN_slots, alloc_boxed_pure_fnN and call_fnN.
+// alloc_closureN_slots, alloc_boxed_pure_fnN, call_preparedN and call_fnN.
 #include "bosatsu_decls_generated.h"
 
 // Option and List are tagless enums. These name their two variants for

@@ -24,7 +24,7 @@ import dev.bosatsu.matchless.Expr
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.hashing.{Algo, HashValue}
 import org.typelevel.paiges.Doc
-import scala.collection.immutable.{SortedMap, SortedSet}
+import scala.collection.immutable.{SortedMap, SortedSet, VectorMap}
 
 import cats.syntax.all._
 
@@ -581,6 +581,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
       ): T[Option[(Code.Ident, Int)]]
       def directFn(b: Bindable): T[Option[DirectFnRef]]
       def inTop[A](k: K, p: PackageName, bn: Bindable)(ta: T[A]): T[A]
+      def withLoopCalls(
+          loop: Expr[K],
+          initialized: Set[LocalAnonMut]
+      )(body: T[Code.Statement]): T[Code.Statement]
+      def preparedCall(fn: Expr[K], value: Code.ValueLike): T[Option[Code.Ident]]
       def inFnStatement[A](in: T[A]): T[A]
       def currentTop: T[Option[(K, PackageName, Bindable)]]
       def staticValueName(k: K, p: PackageName, b: Bindable): T[Code.Ident]
@@ -1104,29 +1109,24 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
         if (fn.captures.isEmpty) {
           liftedFnName(fn).flatMap(boxFn(_, fn.arity)).widen
         } else {
-          // we create the function, then we allocate the closure and
-          // store the captured values into its slots:
-          //
-          // BValue* slots = alloc_closure<n>_slots(capLen, fnName);
-          // slots[0] = capture0;
-          // ...
-          // bsts_closure_from_slots(slots)
-          //
+          // Keep the allocation base. The inline constructor exposes the
+          // header stores to the caller, even without link-time optimization.
           // The values are stored one by one, not passed in a local array,
           // because an array whose address escapes into a call stops the C
           // compiler from making a tail call from the enclosing function,
           // and makes it add a stack protector check.
           for {
             ident <- liftedFnName(fn)
-            slots <- newLocalName("captures")
+            closure <- newLocalName("captures")
             capValues <- fn.captures.traverse(innerToValue(_))
           } yield {
             val alloc = Code.DeclareVar(
               Nil,
-              Code.TypeIdent.BValue.ptr,
-              slots,
+              TypeIdent.Named("BSTS_Closure").ptr,
+              closure,
               Some(
-                Code.Ident(s"alloc_closure${fn.arity}_slots")(
+                RuntimeIdent("BSTS_NEW_CLOSURE")(
+                  Code.IntLiteral(fn.arity),
                   Code.IntLiteral(BigInt(fn.captures.length)),
                   ident
                 )
@@ -1136,11 +1136,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             // a capture's own statements to run, and to allocate, after the
             // closure exists.
             val stores = capValues.zipWithIndex.map { case (value, idx) =>
-              slots.bracket(Code.IntLiteral(idx)) := value
+              closure.deref.select("slots").bracket(Code.IntLiteral(idx)) := value
             }
             Code.WithValue(
               alloc ++ stores,
-              RuntimeIdent("bsts_closure_from_slots")(slots)
+              RuntimeIdent("BSTS_VALUE_FROM_PTR")(closure)
             )
           }
         }
@@ -1268,13 +1268,19 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             fnValue: Code.ValueLike,
             argsVL: NonEmptyList[Code.ValueLike]
         ): T[Code.ValueLike] = {
-          val callee =
-            if (ordered || argsVL.exists(hasSetup)) bindValue("app_fn", fnValue)
-            else pv(fnValue)
-          val callFn = Code.Ident(s"call_fn${argsVL.length}")
-          callee.flatMap(value =>
-            Code.ValueLike.applyArgs(callFn, value :: argsVL)(newLocalName)
-          )
+          preparedCall(fn, fnValue).flatMap {
+            case Some(call) =>
+              val invoke = Code.Ident(s"call_prepared${argsVL.length}")
+              Code.ValueLike.applyArgs(invoke, call :: argsVL)(newLocalName)
+            case None =>
+              val callee =
+                if (ordered || argsVL.exists(hasSetup)) bindValue("app_fn", fnValue)
+                else pv(fnValue)
+              val callFn = Code.Ident(s"call_fn${argsVL.length}")
+              callee.flatMap(value =>
+                Code.ValueLike.applyArgs(callFn, value :: argsVL)(newLocalName)
+              )
+          }
         }
 
         fn match {
@@ -1524,7 +1530,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   else declare(state, fold.seed).map { seed =>
                     if (fold.inputFirst) input + seed else seed + input
                   }
-          loop <- scan(owner, view, state, i)
+          loop <- withLoopCalls(fold.update, Set.empty)(scan(owner, view, state, i))
           result <- innerToValue(fold.finish)
         } yield {
           // A tiny view points inside owner. Keep that slot stable and keep
@@ -1653,7 +1659,11 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                   vl <- innerToValue(v)
                 } yield (name := vl)
               },
-              innerToValue(result)
+              result match {
+                case loop @ WhileExpr(_, _, _) =>
+                  whileValue(loop, setmuts.iterator.map(_._1).toSet)
+                case _ => innerToValue(result)
+              }
             ).mapN { (assigns, result) =>
               Code.Statements(assigns) +: result
             }
@@ -1720,32 +1730,31 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 NonEmptyList.one(argVL)
               )(newLocalName)
             }
-          case WhileExpr(cond, effect, res) =>
-            (
-              boolToValue(cond),
-              innerToValue(effect),
-              innerToValue(res),
-              newLocalName("cond")
-            )
-              .mapN { (cond, effect, res, condVar) =>
+          case loop @ WhileExpr(_, _, _) => whileValue(loop, Set.empty)
+        }
+
+      def whileValue[K1 <: K](
+          loop: WhileExpr[K1],
+          initialized: Set[LocalAnonMut]
+      ): T[Code.ValueLike] =
+        for {
+          stmt <- withLoopCalls(loop, initialized) {
+            (boolToValue(loop.cond), innerToValue(loop.effectExpr), newLocalName("cond"))
+              .mapN { (cond, effect, condVar) =>
                 Code.Statements(
                   Code.DeclareVar(Nil, Code.TypeIdent.Bool, condVar, None),
                   condVar := cond,
                   Code.While(
                     condVar,
                     Code.Block(
-                      NonEmptyList
-                        .one(
-                          condVar := cond
-                        )
-                        .prependList(
-                          effect.discardValue.toList
-                        )
+                      NonEmptyList.one(condVar := cond).prependList(effect.discardValue.toList)
                     )
                   )
-                ) +: res
+                )
               }
-        }
+          }
+          res <- innerToValue(loop.result)
+        } yield stmt +: res
 
       def fnStatement[K1 <: K](
           fnName: Code.Ident,
@@ -1880,6 +1889,8 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
           implicitly
 
         new Env {
+          import matchless._
+
           sealed abstract class BindingKind {
             def ident: Code.Ident
           }
@@ -1929,6 +1940,23 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
             val empty: BindState = BindState(0, Nil)
           }
 
+          // Only cache dispatch for values already bound on entry. A tail
+          // call can overwrite a loop parameter, and a local can shadow an
+          // outer name. Conservatively exclude both throughout the loop.
+          case class LoopCalls(
+              excluded: Set[Expr[Nothing]],
+              initialized: Set[LocalAnonMut],
+              calls: VectorMap[Code.Expression, Code.Ident]
+          ) {
+            def stable(fn: Expr[K]): Boolean = fn match {
+              case m: LocalAnonMut => initialized(m) && !excluded(m)
+              case name: Local => !excluded(name)
+              case anon: LocalAnon => !excluded(anon)
+              case ClosureSlot(_) => true
+              case _ => false
+            }
+          }
+
           case class State(
               allValues: AllValues,
               externals: ExternalResolver,
@@ -1937,6 +1965,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               stmts: Chain[Code.Statement],
               currentTop: Option[(K, PackageName, Bindable)],
               binds: Map[Bindable, BindState],
+              loopCalls: Option[LoopCalls],
               counter: Long,
               identCache: SortedMap[Expr[K], Code.Ident],
               staticFunctions: Map[Code.Ident, Code.Ident],
@@ -1982,6 +2011,7 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
                 Chain.empty,
                 None,
                 Map.empty,
+                None,
                 0L,
                 SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
                 Map.empty,
@@ -2250,13 +2280,55 @@ class ClangGen[K](ns: CompilationNamespace[K]) {
               }
             }
 
+          def withLoopCalls(
+              loop: Expr[K],
+              initialized: Set[LocalAnonMut]
+          )(body: T[Code.Statement]): T[Code.Statement] = {
+            val excluded = ExprTraversal.foldNodes(loop, Set.empty[Expr[Nothing]]) {
+              case (acc, Let(name, _, _))     => acc + name.fold(identity, Local(_))
+              case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
+              case (acc, LetMut(m, _))        => acc + m
+              case (acc, LetMutBool(m, _))    => acc + m
+              case (acc, SetMut(m, _))        => acc + m
+              case (acc, _)                   => acc
+            }
+            val current = LoopCalls(excluded, initialized, VectorMap.empty)
+            for {
+              outer <- update(s => (s.copy(loopCalls = Some(current)), s.loopCalls))
+              stmt <- body
+              calls <- update(s => (s.copy(loopCalls = outer), s.loopCalls.toList.flatMap(_.calls)))
+            } yield calls.foldRight(stmt) { case ((value, name), rest) =>
+              DeclareVar(
+                Nil,
+                TypeIdent.Named("const BSTS_Call"),
+                name,
+                Some(RuntimeIdent("bsts_prepare_call")(value))
+              ) + rest
+            }
+          }
+
+          def preparedCall(fn: Expr[K], value: Code.ValueLike): T[Option[Code.Ident]] =
+            update { s =>
+              (s.loopCalls, value) match {
+                case (Some(loop), expr: Code.Expression) if loop.stable(fn) =>
+                  loop.calls.get(expr) match {
+                    case Some(name) => (s, Some(name))
+                    case None =>
+                      val name = Code.Ident(s"bsts_c_l_call${s.counter}")
+                      val next = loop.copy(calls = loop.calls.updated(expr, name))
+                      (s.copy(loopCalls = Some(next), counter = s.counter + 1), Some(name))
+                  }
+                case _ => (s, None)
+              }
+            }
+
           def inFnStatement[A](ta: T[A]): T[A] =
             for {
-              bindState <- update { (s: State) =>
-                (s.copy(binds = Map.empty), s.binds)
+              outer <- update { s =>
+                (s.copy(binds = Map.empty, loopCalls = None), (s.binds, s.loopCalls))
               }
               a <- ta
-              _ <- update((s: State) => (s.copy(binds = bindState), ()))
+              _ <- update(s => (s.copy(binds = outer._1, loopCalls = outer._2), ()))
             } yield a
 
           def inTop[A](k: K, p: PackageName, bn: Bindable)(ta: T[A]): T[A] =
