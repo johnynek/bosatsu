@@ -18,6 +18,10 @@ object SplitProducts {
   private def ref(name: Binding): Local | LocalAnon =
     name.fold(identity, Local(_))
 
+  // Unit has no fields and newtypes are erased. Each additional field can
+  // cost a loop slot, a temporary for simultaneous updates and a word copied
+  // on return if the worker isn't inlined. Start with the eight-word budget
+  // suggested in #2710. Wider products are valid and stay boxed for now.
   private def supported(size: Int): Boolean = size >= 2 && size <= 8
 
   // Moving the continuation into an inlined producer must not capture a
@@ -40,8 +44,13 @@ object SplitProducts {
     }
   }
 
-  /** A nonrecursive function with a single fresh product at the end of a
-    * chain of lets. Keep the lets innermost first for rebuilding the body.
+  /** The return of a nonrecursive function that builds a fresh product
+    * after zero or more lets. The lets are innermost first so a left fold
+    * around the fields restores their original scopes.
+    *
+    * The lets and fields may refer to the parameters of the lambda in
+    * `Plan.expr`. They must be emitted under that lambda's bindings.
+    * `arity` is only for checking that a direct call is saturated.
     */
   final case class Result[A](
       arity: Int,
@@ -64,6 +73,9 @@ object SplitProducts {
       }
 
     expr match {
+      // ClangGen.fnStatement binds this same lambda's args in order before
+      // running the worker body. A direct global call supplies just those
+      // arguments. A closure would also need its instance's captured slots.
       case Lambda(Nil, None, args, body) => loop(args.length, body, Nil)
       case _                            => None
     }
@@ -88,6 +100,19 @@ object SplitProducts {
       }
   }
 
+  /** Plan one complete top-level definition after inlining and cleanup.
+    *
+    * `Plan.expr` is equivalent to the input and can be emitted on its own.
+    * It replaces projection-only local products with field bindings, leaving
+    * calls and the function's calling convention unchanged.
+    *
+    * For a backend that supports returning fields directly, first collect
+    * each definition's optional `Plan.result`. Then use `Plan.directCalls`
+    * with a resolver for those results to map eligible caller bindings to
+    * their callees. The map applies only to this plan's expression. Emit
+    * each selected call and its projections together with the corresponding
+    * callee's worker. All other calls keep the ordinary entry point.
+    */
   def plan[A](expr: Expr[A]): Plan[A] = {
     // Each copy constrains both ends to use the same representation. A
     // repeated binder (including shadowing) rules out its entire group.

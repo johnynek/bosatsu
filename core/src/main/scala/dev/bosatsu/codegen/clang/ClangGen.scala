@@ -1877,6 +1877,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       ): T[Code.Statement] =
         inFnStatement(fn match {
           case Lambda(captures, name, args, expr) =>
+            // Both branches build a computation that runs inside bindAll
+            // below. The worker reuses this lambda's parameters, and each
+            // handleLet can shadow them just as in the ordinary body.
             val value = worker match {
               case None => innerToValue(expr)
               case Some(w) =>

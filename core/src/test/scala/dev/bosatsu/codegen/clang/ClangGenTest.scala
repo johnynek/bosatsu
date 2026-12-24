@@ -958,6 +958,12 @@ main = pick
   private def renderMatchlessMain(
       mainExpr: matchless.Expr[Unit],
       externalFns: Map[PackageName, List[(Identifier.Bindable, Type)]]
+  ): String =
+    renderMatchlessProgram(List(Identifier.Name("main") -> mainExpr), externalFns)
+
+  private def renderMatchlessProgram(
+      definitions: List[(Identifier.Bindable, matchless.Expr[Unit])],
+      externalFns: Map[PackageName, List[(Identifier.Bindable, Type)]]
   ): String = {
     val pn = PackageName.parts("Test")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
@@ -970,9 +976,7 @@ main = pick
       def rootKey: Unit = ()
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
-      val compiled = SortedMap(
-        () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
-      )
+      val compiled = SortedMap(() -> Map(pn -> definitions))
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean
@@ -1204,6 +1208,35 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     assert(fn.contains(".f0;") && fn.contains(".f1;"), fn)
     assert(code.contains("BSTS_STATIC_FN_INIT(2, bsts_glob_Products_l_move)"), code)
     assert(code.contains("return alloc_struct2(bsts_c_result.f0, bsts_c_result.f1);"), code)
+  }
+
+  test("a product worker preserves parameter order and lets that shadow parameters") {
+    import matchless._
+
+    // Construct the final Matchless body so inlining cannot remove the
+    // call or rename the shadowing let before the worker is selected.
+    val swap = Identifier.Name("swap")
+    val z = Identifier.Name("z")
+    val a = Identifier.Name("a")
+    val saved = Identifier.Name("saved")
+    val fields = App(MakeStruct(2), NonEmptyList.of(Local(z), Local(saved)))
+    val body = Let(saved, Local(z), Let(z, Local(a), fields))
+    val fn = Lambda(Nil, None, NonEmptyList.of(z, a), body)
+    val p = LocalAnon(0)
+    val call = App(Global((), PackageName.parts("Test"), swap), NonEmptyList.of(Local(a), Local(z)))
+    val main = Lambda(Nil, None, NonEmptyList.of(z, a), Let(p, call, GetStructElement(p, 0, 2)))
+    val code = renderMatchlessProgram(
+      List(swap -> fn, Identifier.Name("main") -> main),
+      Map.empty
+    ).linesIterator.map(_.trim).mkString(" ")
+
+    val worker = "bsts_c_fields_bsts_glob_Test_l_swap"
+    assert(code.contains(s"$worker(BValue bsts_c_b_z0, BValue bsts_c_b_a0)"), code)
+    assert(code.contains("BValue bsts_c_b_saved0 = bsts_c_b_z0;"), code)
+    assert(code.contains("BValue bsts_c_b_z1 = bsts_c_b_a0;"), code)
+    assert(code.contains("return (struct bsts_c_product2){bsts_c_b_z1, bsts_c_b_saved0};"), code)
+    assert(code.contains(s"$worker(bsts_c_b_z0, bsts_c_b_a0)"), code)
+    assert(code.contains(s"$worker(bsts_c_b_a0, bsts_c_b_z0)"), code)
   }
 
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
