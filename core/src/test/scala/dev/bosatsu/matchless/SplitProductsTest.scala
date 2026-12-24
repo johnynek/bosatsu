@@ -24,7 +24,7 @@ class SplitProductsTest extends munit.FunSuite {
     }
     assertEquals(values.map(_.value), List(expected, expected))
     assert(!ExprTraversal.foldNodes(split, false) {
-      case (_, MakeStruct(2) | GetStructElement(_, _, 2)) => true
+      case (_, App(MakeStruct(_), _) | GetStructElement(_, _, _)) => true
       case (acc, _) => acc
     })
   }
@@ -51,6 +51,76 @@ class SplitProductsTest extends munit.FunSuite {
     )
     val init = pair(Always(SetMut(slot, one), zero), slot)
     checkValue(LetMut(slot, Let(p, init, second(p))), Value.VInt(1))
+  }
+
+  test("a branch evaluates the test once and its selected fields in order") {
+    // The guard succeeds only once. The last field reads the write in
+    // the first, even though the continuation ignores the first field.
+    val guard = And(CompareInt(slot, CompareRel.Eq, zero), SetMut(slot, one))
+    val two = Literal(Lit(2))
+    val yes = pair(Always(SetMut(slot, two), zero), slot)
+    val no = pair(Always(SetMut(slot, zero), one), one)
+    val use = If(CompareInt(slot, CompareRel.Eq, two), second(p), zero)
+    val choose = Let(p, If(guard, yes, no), use)
+    checkValue(LetMut(slot, Always(SetMut(slot, zero), choose)), Value.VInt(2))
+  }
+
+  test("a boolean binding reads earlier fields after the whole branch has run") {
+    val triple = App(
+      MakeStruct(3),
+      NonEmptyList.of(zero, one, Always(SetMut(slot, one), zero))
+    )
+    val family = List(0, 0)
+    val rhs = SwitchVariant(
+      Local(a),
+      family,
+      NonEmptyList.of(0 -> triple, 1 -> triple),
+      None
+    )
+    val check = And(
+      CompareInt(GetStructElement(p, 0, 3), CompareRel.Eq, zero),
+      CompareInt(GetStructElement(p, 1, 3), CompareRel.Eq, slot)
+    )
+    val read = If(LetBool(Left(p), rhs, check), one, zero)
+    val expr = Let(a, MakeEnum(1, 0, family), LetMut(slot, Always(SetMut(slot, zero), read)))
+    checkValue(expr, Value.VInt(1))
+  }
+
+  test("nested switches share one continuation and keep branch bindings local") {
+    val family = List(0, 0, 0)
+    val cases = NonEmptyList.of(
+      0 -> Let(a, zero, pair(one, Local(a))),
+      1 -> If(TrueConst, pair(zero, one), pair(one, zero))
+    )
+    val other = LetMut(slot, Always(SetMut(slot, one), pair(slot, Literal(Lit(2)))))
+    val alias = LocalAnon(2)
+    val use = If(CompareInt(first(alias), CompareRel.Eq, Local(a)), second(alias), one)
+    def choose(i: Int) = {
+      val switch = SwitchVariant(Local(b), family, cases, Some(other))
+      Let(a, one, Let(b, MakeEnum(i, 0, family), Let(p, switch, Let(alias, p, use))))
+    }
+    checkValue(choose(0), Value.VInt(0))
+    checkValue(choose(1), Value.VInt(1))
+    checkValue(choose(2), Value.VInt(2))
+    assertEquals(ExprTraversal.foldNodes(SplitProducts.plan(choose(0)).expr, 0) {
+      case (n, CompareInt(_, _, _)) => n + 1
+      case (n, _)                   => n
+    }, 1)
+  }
+
+  test("an opaque exit, different arities or a whole use keep branch results boxed") {
+    val init = pair(zero, one)
+    val triple = App(MakeStruct(3), NonEmptyList.of(one, one, one))
+    val cases = NonEmptyList.of(0 -> init, 1 -> init)
+    val mixed = SwitchVariant(Local(a), List(0, 0, 0), cases, Some(Local(b)))
+    List(
+      Let(p, If(TrueConst, init, Local(a)), first(p)),
+      Let(p, If(TrueConst, triple, init), first(p)),
+      Let(p, mixed, second(p)),
+      Let(p, If(TrueConst, init, init), pair(first(p), p))
+    ).foreach { expr =>
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
   }
 
   test("a snapshot through an immutable alias survives a subsequent write") {
@@ -157,5 +227,15 @@ class SplitProductsTest extends munit.FunSuite {
       case (n, Let(_, _, _)) => n + 1
       case (n, _)            => n
     }, 2)
+  }
+
+  test("deeply nested product exits are stack safe") {
+    val init = pair(one, zero)
+    val rhs = (1 to 20000).foldLeft(init)((rest, _) => If(TrueConst, init, rest))
+    val split = SplitProducts.plan(Let(p, rhs, first(p))).expr
+    assertEquals(ExprTraversal.foldNodes(split, 0) {
+      case (n, SetMut(_, _)) => n + 1
+      case (n, _)            => n
+    }, 20001)
   }
 }

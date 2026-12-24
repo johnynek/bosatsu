@@ -170,22 +170,45 @@ object SplitProducts {
     def bind(name: Binding, value: Expr[A], in: Option[Expr[A]]): Unit = {
       val id = ref(name)
       val u = declare(id)
+
       @annotation.tailrec
-      def producer(e: Expr[A]): Unit = e match {
-        case Let(_, _, tail)  => producer(tail)
-        case LetMut(_, tail)  => producer(tail)
-        case Always(_, tail)  => producer(tail)
-        case WhileExpr(_, _, result) => write(id, result)
+      def producer(e: Expr[A]): Expr[A] = e match {
+        case Let(_, _, tail) => producer(tail)
+        case LetMut(_, tail) => producer(tail)
+        case Always(_, tail) => producer(tail)
+        case _               => e
+      }
+
+      // Only the exits supply fields to the join. An opaque or already
+      // boxed exit disqualifies the binding, including all of its aliases.
+      @annotation.tailrec
+      def branches(todo: List[Expr[A]]): Unit = todo match {
+        case head :: rest if !u.boxed =>
+          producer(head) match {
+            case If(_, t, f) => branches(t :: f :: rest)
+            case SwitchVariant(_, _, cases, default) =>
+              branches(cases.toList.map(_._2) ::: default.toList ::: rest)
+            case product @ App(MakeStruct(_), _) =>
+              write(id, product)
+              branches(rest)
+            case _ => u.boxed = true
+          }
+        case _ => ()
+      }
+
+      def writeResult(e: Expr[A]): Unit = e match {
+        case If(_, _, _) | SwitchVariant(_, _, _, _) => branches(e :: Nil)
+        case WhileExpr(_, _, result) if in.isDefined => write(id, result)
         case _ => write(id, e)
       }
+
       value match {
         case App(Global(k, p, b), args) =>
           u.call = Some((name, Global(k, p, b), args.length))
         case Let(_, _, _) | LetMut(_, _) | Always(_, _) if in.isDefined =>
           u.scope = in.map((value, _))
-          producer(value)
-        case WhileExpr(_, _, result) if in.isDefined => write(id, result)
-        case _ => write(id, value)
+          writeResult(producer(value))
+        case _ => writeResult(value)
       }
     }
 
@@ -294,11 +317,25 @@ object SplitProducts {
       case _ => sys.error("unexpected producer of a split product")
     }
 
-    def bindings(name: Binding, rhs: Expr[A]): Eval[List[(Binding, Expr[A])]] = {
+    def bindings(
+        name: Binding,
+        rhs: Expr[A]
+    ): Eval[(List[LocalAnonMut], List[(Binding, Expr[A])])] = {
       val id = ref(name)
-      if (sizes.contains(id))
-        values(rhs).map(locals(id).map(Left(_)).zip(_))
-      else loop(rhs).map(v => (name, v) :: Nil)
+      if (!sizes.contains(id)) loop(rhs).map(v => (Nil, (name, v) :: Nil))
+      else rhs match {
+        case If(_, _, _) | SwitchVariant(_, _, _, _) =>
+          // Evaluate the branch once. It writes the first n-1 fields into
+          // fresh slots and returns the last, preserving left-to-right order.
+          // Bind the result before reading the slots in the shared continuation.
+          val names = locals(id)
+          val prefix = names.init.map(Left(_))
+          val out = prefix.map(_ => LocalAnonMut(fresh()))
+          loopInto(rhs, out).map { last =>
+            (out, (Left(names.last), last) :: prefix.zip(out))
+          }
+        case _ => values(rhs).map(vs => (Nil, locals(id).map(Left(_)).zip(vs)))
+      }
     }
 
     def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer {
@@ -312,8 +349,10 @@ object SplitProducts {
         case CheckVariantSet(a, vs, n, fam) => cheap(a).map(CheckVariantSet(_, vs, n, fam))
         case And(l, r) => (bool(l), bool(r)).mapN(And(_, _))
         case LetBool(name, rhs, in) =>
-          (bindings(name, rhs), bool(in)).mapN { (bs, tail) =>
-            bs.foldRight(tail) { case ((n, v), rest) => LetBool(n, v, rest) }
+          (bindings(name, rhs), bool(in)).mapN { case ((ms, bs), tail) =>
+            LetMutBool(ms, bs.foldRight(tail) { case ((n, v), rest) =>
+              LetBool(n, v, rest)
+            })
           }
         case LetMutBool(id, in) =>
           val ids = if (sizes.contains(id)) muts(id) else id :: Nil
@@ -334,35 +373,44 @@ object SplitProducts {
       }
     }
 
-    def loop(e: Expr[A]): Eval[Expr[A]] = Eval.defer {
+    def loop(e: Expr[A]): Eval[Expr[A]] = loopInto(e, Nil)
+
+    // Only result positions checked by branches inherit the output slots.
+    // Conditions, let initializers and constructor arguments start afresh.
+    def loopInto(e: Expr[A], out: List[LocalAnonMut]): Eval[Expr[A]] = Eval.defer {
       e match {
         case c: CheapExpr[A] => cheap(c)
         case Lambda(cs, rec, args, body) =>
           (cs.traverse(loop), loop(body)).mapN(Lambda(_, rec, args, _))
         case WhileExpr(c, effect, result) =>
           (bool(c), loop(effect)).mapN(WhileExpr(_, _, result))
+        case App(MakeStruct(_), args) if out.nonEmpty =>
+          args.traverse(loop).map(vs => Always.setAll(out.zip(vs.init), vs.last))
         case App(fn, args) => (loop(fn), args.traverse(loop)).mapN(App(_, _))
         case Let(n, Let(x, v, tail), in) if sizes.contains(ref(n)) =>
-          loop(Let(x, v, Let(n, tail, in)))
+          loopInto(Let(x, v, Let(n, tail, in)), out)
         case Let(n, LetMut(m, tail), in) if sizes.contains(ref(n)) =>
-          loop(LetMut(m, Let(n, tail, in)))
+          loopInto(LetMut(m, Let(n, tail, in)), out)
         case Let(n, Always(c, tail), in) if sizes.contains(ref(n)) =>
-          loop(Always(c, Let(n, tail, in)))
+          loopInto(Always(c, Let(n, tail, in)), out)
         case Let(name, rhs, in) =>
-          (bindings(name, rhs), loop(in)).mapN(Let.bindAll(_, _))
+          (bindings(name, rhs), loopInto(in, out)).mapN { case ((ms, bs), tail) =>
+            LetMut.bindAll(ms, Let.bindAll(bs, tail))
+          }
         case LetMut(id, in) =>
           val ids = if (sizes.contains(id)) muts(id) else id :: Nil
-          loop(in).map(LetMut.bindAll(ids, _))
-        case If(c, t, f) => (bool(c), loop(t), loop(f)).mapN(If(_, _, _))
+          loopInto(in, out).map(LetMut.bindAll(ids, _))
+        case If(c, t, f) =>
+          (bool(c), loopInto(t, out), loopInto(f, out)).mapN(If(_, _, _))
         case SwitchVariant(on, fam, cases, default) =>
           (cheap(on), cases.traverse { case (v, branch) =>
-            loop(branch).map((v, _))
-          }, default.traverse(loop)).mapN(SwitchVariant(_, fam, _, _))
+            loopInto(branch, out).map((v, _))
+          }, default.traverse(loopInto(_, out))).mapN(SwitchVariant(_, fam, _, _))
         // Lowering already saves tail-call arguments in immutable lets.
         // Preserve the assignment chain recognized by loop optimizations.
         case Always(SetMut(id, src: Ref), in) if sizes.contains(id) =>
-          loop(in).map(Always.setAll(muts(id).zip(fields(src)), _))
-        case Always(c, in) => (bool(c), loop(in)).mapN(Always(_, _))
+          loopInto(in, out).map(Always.setAll(muts(id).zip(fields(src)), _))
+        case Always(c, in) => (bool(c), loopInto(in, out)).mapN(Always(_, _))
         case PrevNat(of)   => loop(of).map(PrevNat(_))
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat => Eval.now(e)
       }
