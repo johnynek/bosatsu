@@ -123,6 +123,126 @@ class SplitProductsTest extends munit.FunSuite {
     }
   }
 
+  private val option = List(0, 1)
+  private def payload = GetEnumElement(p, 1, 0, 1, option)
+  private def select(rhs: Expr[Unit], some: Expr[Unit]): Expr[Unit] =
+    Let(p, rhs, If(CheckVariant(p, 1, 1, option), some, zero))
+
+  private def checkEnum(expr: Expr[Unit], expected: Int): Expr[Unit] = {
+    val split = SplitProducts.plan(expr).expr
+    val values = ToValue.traverse(List(expr, split)) { (_, _, _) => fail("global") }
+    assertEquals(values.map(_.value), List.fill(2)(Value.VInt(expected)))
+    assert(!ExprTraversal.foldNodes(split, false) {
+      case (_, App(MakeEnum(_, _, _), _) | GetEnumElement(_, _, _, _, _)) => true
+      case (acc, _) => acc
+    })
+    split
+  }
+
+  test("a local match splits Some and a projected pair through aliases") {
+    val read = Let(a, payload, Let(b, Local(a), second(Local(b))))
+    val slotName = LocalAnon(3)
+    val yes = Let(slotName, one, OptionExpr.some(pair(zero, slotName)))
+    val no = OptionExpr.None
+    val rhs = If(TrueConst, yes, If(TrueConst, no, yes))
+    val split = checkEnum(select(rhs, read), 1)
+    assert(!ExprTraversal.foldNodes(split, false) {
+      case (_, MakeStruct(2) | GetStructElement(_, _, _)) => true
+      case (acc, _) => acc
+    })
+    checkEnum(select(If(TrueConst, no, yes), read), 0)
+  }
+
+  test("a switch shares the widest payload and evaluates its fields once in order") {
+    val family = List(0, 1, 2)
+    val narrow = App(MakeEnum(1, 1, family), NonEmptyList.one(one))
+    val wide = App(
+      MakeEnum(2, 2, family),
+      NonEmptyList.of(Always(SetMut(slot, Literal(Lit(2))), zero), slot)
+    )
+    val cases = NonEmptyList.of(
+      0 -> zero,
+      1 -> GetEnumElement(p, 1, 0, 1, family),
+      2 -> GetEnumElement(p, 2, 1, 2, family)
+    )
+    val read = SwitchVariant(p, family, cases, None)
+    def run(i: Int): Expr[Unit] = {
+      val tags = List(0, 0, 0)
+      val choose = SwitchVariant(
+        Local(a),
+        tags,
+        NonEmptyList.of(0 -> MakeEnum(0, 0, family), 1 -> narrow),
+        Some(wide)
+      )
+      Let(
+        a,
+        MakeEnum(i, 0, tags),
+        LetMut(slot, Always(SetMut(slot, zero), Let(p, choose, read)))
+      )
+    }
+    val _ = checkEnum(run(0), 0)
+    val _ = checkEnum(run(1), 1)
+    val split = checkEnum(run(2), 2)
+    assertEquals(ExprTraversal.foldNodes(split, 0) {
+      case (n, LetMut(_, _)) => n + 1
+      case (n, _)            => n
+    }, 3)
+    // The wide arm is unreachable here, but its projection still rewrites.
+    checkEnum(Let(p, narrow, read), 1)
+  }
+
+  test("a variant set uses the new tag and leaves the consumer shared") {
+    val family = List(1, 0, 0)
+    val value = App(MakeEnum(0, 1, family), NonEmptyList.one(one))
+    val test = CheckVariantSet(p, NonEmptyList.of(1, 2), 0, family)
+    val rhs = If(TrueConst, value, MakeEnum(2, 0, family))
+    val expr = Let(p, rhs, If(test, zero, GetEnumElement(p, 0, 0, 1, family)))
+    val split = checkEnum(expr, 1)
+    assertEquals(ExprTraversal.foldNodes(split, 0) {
+      case (n, CheckVariantSet(_, _, 0, List(0, 0, 0))) => n + 1
+      case (n, _) => n
+    }, 1)
+  }
+
+  test("keep the pair boxed if the payload escapes or comes from an existing pair") {
+    val fresh = OptionExpr.some(pair(zero, one))
+    val escaped = Let(
+      b,
+      Let(p, fresh, If(CheckVariant(p, 1, 1, option), payload, pair(zero, zero))),
+      second(Local(b))
+    )
+    val repeated = select(fresh, Let(a, payload, second(payload)))
+    val mixed = Let(
+      b,
+      pair(zero, one),
+      select(If(TrueConst, OptionExpr.some(Local(b)), fresh), Let(a, payload, second(Local(a))))
+    )
+    List(escaped, repeated, mixed).foreach { expr =>
+      val split = checkEnum(expr, 1)
+      assert(ExprTraversal.foldNodes(split, false) {
+        case (_, MakeStruct(2)) => true
+        case (acc, _) => acc
+      })
+    }
+  }
+
+  test("opaque exits, whole enum uses, shadowing and incompatible families stay boxed") {
+    val fresh = OptionExpr.some(one)
+    List(
+      select(If(TrueConst, fresh, Local(a)), payload),
+      select(If(TrueConst, fresh, MakeEnum(0, 0, List(0, 2))), payload),
+      select(fresh, pair(payload, p)),
+      select(fresh, Let(a, p, Local(a))),
+      select(fresh, Lambda(List(p), None, NonEmptyList.one(a), ClosureSlot(0))),
+      select(fresh, Let(Left(p), zero, p)),
+      select(fresh, GetEnumElement(p, 1, 1, 1, option)),
+      select(fresh, GetEnumElement(p, 1, 0, 1, List(1, 1))),
+      select(OptionExpr.None, payload)
+    ).foreach { expr =>
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
+  }
+
   test("a snapshot through an immutable alias survives a subsequent write") {
     val write = Always(SetMut(slot, pair(one, zero)), first(p))
     val save = Let(p, slot, write)
