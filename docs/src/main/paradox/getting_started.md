@@ -256,3 +256,8 @@ To override compile/link flags for a single invocation, use repeatable flags:
 ./bosatsu test --cc_flag=-O0 --cc_lib=-lm
 ./bosatsu build --main_pack MyLib/Hello --exe_out app --cc_flag=-O0
 ```
+
+The C backend uses native 64-bit counters when it can prove the loop's
+integer operations stay in range. To compare the generated code with
+ordinary `Int` arithmetic, pass `--disable-int-loops` to `build`, `test`,
+`tool transpile … c` or `tool emit-c`. The flag applies to one invocation.

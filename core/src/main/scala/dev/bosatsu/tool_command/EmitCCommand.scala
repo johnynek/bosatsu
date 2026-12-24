@@ -194,17 +194,22 @@ object EmitCCommand {
         }
       }
 
+  private final case class Target[P](
+      out: P,
+      headers: List[(String, P)],
+      specializeIntLoops: Boolean
+  )
+
   private def renderOutput[P: Show, K](
       scope: LocalRuntime[P],
       namespace: CompilationNamespace[K],
       roots: Set[(PackageName, Identifier)],
-      headers: List[(String, P)],
-      out: P
+      target: Target[P]
   )(
       render: ClangGen[K] => Either[ClangGen.Error, (Doc, SortedMap[String, Doc])]
   )(using Par.EC): Either[Throwable, Output[P]] = {
     val ns = namespace.treeShake(roots)
-    val gen = new ClangGen(ns)
+    val gen = new ClangGen(ns, target.specializeIntLoops)
     for {
       rendered <- render(gen).leftMap {
         case err @ ClangGen.Error.UnknownValue(_, pack, name, _)
@@ -213,19 +218,18 @@ object EmitCCommand {
         case err => CliException.Basic(err.display.render(80))
       }
       (program, stubs) = rendered
-      headerDocs <- headers.traverse { case (name, path) =>
+      headerDocs <- target.headers.traverse { case (name, path) =>
         stubs.get(name).map(path -> _).toRight(
           CliException.Basic(show"no declared external bindings generate header $path"))
       }
-    } yield Output.TranspileOut((out -> program) :: headerDocs)
+    } yield Output.TranspileOut((target.out -> program) :: headerDocs)
   }
 
   private def renderTests[P](
       scope: LocalRuntime[P],
       selected: P,
       members: NonEmptyList[PackageName],
-      headers: List[(String, P)],
-      out: P,
+      target: Target[P],
       pathShow: Show[P]
   )(using Par.EC): Either[Throwable, Output[P]] = {
     given Show[P] = pathShow
@@ -250,7 +254,7 @@ object EmitCCommand {
       output <- scope.mixed match {
         case None =>
           val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
-          renderOutput(scope, namespace, roots, headers, out) { gen =>
+          renderOutput(scope, namespace, roots, target) { gen =>
             // Resolve standard native names only when the runtime manifest declares
             // the implementation, after tree shaking and inlining have removed dead
             // references.
@@ -260,7 +264,7 @@ object EmitCCommand {
         case Some(mixed) =>
           import MixedCompilationSource.compilationSource
           val namespace = CompilationSource.namespace(mixed)
-          renderOutput(scope, namespace, roots, headers, out) { gen =>
+          renderOutput(scope, namespace, roots, target) { gen =>
             checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
               gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
             }
@@ -274,8 +278,7 @@ object EmitCCommand {
       namespace: CompilationNamespace[K],
       members: NonEmptyList[PackageName],
       mainPackage: PackageName,
-      headers: List[(String, P)],
-      out: P
+      target: Target[P]
   )(
       render: (ClangGen[K], Identifier.Bindable, Code.Ident) =>
         Either[ClangGen.Error, (Doc, SortedMap[String, Doc])]
@@ -299,7 +302,7 @@ object EmitCCommand {
               ))
             case Right(runner) =>
               val roots = Set((mainPackage, bindable: Identifier))
-              renderOutput(scope, namespace, roots, headers, out) { gen =>
+              renderOutput(scope, namespace, roots, target) { gen =>
                 render(gen, bindable, runner)
               }
           }
@@ -311,13 +314,12 @@ object EmitCCommand {
       scope: LocalRuntime[P],
       members: NonEmptyList[PackageName],
       mainPackage: PackageName,
-      headers: List[(String, P)],
-      out: P
+      target: Target[P]
   )(using Par.EC): Either[Throwable, Output[P]] = {
     scope.mixed match {
       case None =>
         val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
-        renderMainInNamespace(scope, namespace, members, mainPackage, headers, out) {
+        renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
             val bindings = declaredExternals(gen, scope)
             gen.renderMain(mainPackage, bindable, runner, bindings)
@@ -326,7 +328,7 @@ object EmitCCommand {
       case Some(mixed) =>
         import MixedCompilationSource.compilationSource
         val namespace = CompilationSource.namespace(mixed)
-        renderMainInNamespace(scope, namespace, members, mainPackage, headers, out) {
+        renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
             checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
               gen.renderMain(mainPackage, bindable, runner, bindings)
@@ -351,12 +353,13 @@ object EmitCCommand {
         Opts.option[P]("runtime-manifest", "local runtime graph JSON"),
         modeOpts,
         Opts.option[P]("out", "generated C translation unit"),
+        ClangTranspiler.specializeIntLoops,
         Opts.options[P]("extern-header-out", "generated external declaration header (repeatable)").orEmpty,
         Opts.option[P](
           "implementation-labels",
           "JSON map from each runtime manifest bundle to the build label diagnostics print"
         ).orNone
-      ).mapN { (file, mode, out, headerPaths, labelsFile) =>
+      ).mapN { (file, mode, out, intLoops, headerPaths, labelsFile) =>
         platform.withEC {
           val selected = mode.fold(identity, _._1)
           for {
@@ -384,11 +387,12 @@ object EmitCCommand {
             _ <- outputs.find(inputs).traverse_(p =>
               moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))
             _ <- OutputPathChecks.checkOutputFiles(platform, inputs.toList, outputs)
+            target = Target(out, headers, intLoops)
             rendered = mode match {
               case Left(selectedBundle) =>
-                renderTests(scope, selectedBundle, scope.members(selectedBundle), headers, out, labeled)
+                renderTests(scope, selectedBundle, scope.members(selectedBundle), target, labeled)
               case Right((selectedBundle, main)) =>
-                renderMain(scope, scope.members(selectedBundle), main, headers, out)
+                renderMain(scope, scope.members(selectedBundle), main, target)
             }
             result <- platform.canPromiseF.compute(rendered).flatMap(moduleIOMonad.fromEither)
           } yield result

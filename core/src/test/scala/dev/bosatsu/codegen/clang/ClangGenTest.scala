@@ -1067,6 +1067,99 @@ main = pick
     assert(!code.contains("bsts_prepare_call("), code)
   }
 
+  test("C unboxes a fixed countdown and a resetting counter without cloning") {
+    val code = renderedC(List("""
+package Fixed
+
+export run
+
+def run(stop: Int) -> Int:
+  def go(rem: Int, bit: Int) -> Int:
+    loop rem:
+      if bit.eq_Int(stop): rem
+      if cmp_Int(rem, 0) matches LT | EQ: bit
+      else:
+        next = bit.add(1)
+        if next.eq_Int(8):
+          go(rem.sub(1), 0)
+        else:
+          go(rem.sub(1), next)
+  go(50, 0)
+"""), "run")
+    val fn = extractCFunction(code, "Fixed_l_run(")
+    assertEquals("while ".r.findAllIn(fn).length, 1, fn)
+    assertEquals("int64_t ".r.findAllIn(fn).length, 2, fn)
+    assert(fn.contains(" = 50;"), fn)
+    assert(fn.contains(" + 1) == 8"), fn)
+    assert(fn.contains("bsts_integer_from_int64("), fn)
+    assert(!fn.contains("bsts_integer_is_small("), fn)
+    assert(!fn.contains("bsts_integer_cmp_zero("), fn)
+    assert(!fn.contains("bsts_integer_dec("), fn)
+    assert(!fn.contains("bsts_integer_inc("), fn)
+  }
+
+  test("a boxed literal in a native loop still uses the shared literal cache") {
+    import matchless.*
+
+    val run = LocalAnonMut(0)
+    val result = LocalAnonMut(1)
+    val rem = LocalAnonMut(2)
+    val acc = LocalAnonMut(3)
+    val f = Identifier.Name("f")
+    val big = Identifier.Name("big")
+    val zero = Literal(Lit(0))
+    val sub = Global((), PackageName.PredefName, PredefNames.sub)
+    val next = App(sub, NonEmptyList.of(rem, Literal(Lit(1))))
+    val call = App(Local(f), NonEmptyList.one(Local(big)))
+    val exit = Always(SetMut(run, Expr.FalseExpr), Always(SetMut(result, acc), Expr.UnitExpr))
+    val update = Let(big, Literal(Lit(Long.MinValue)),
+      Always(SetMut(acc, call), Always(SetMut(rem, next), Expr.UnitExpr)))
+    val body = If(CompareInt(rem, CompareRel.Lte, zero), exit, update)
+    val loop = WhileExpr(Expr.isTrueExpr(run), body, result)
+    val init = Always(SetMut(rem, Literal(Lit(50))),
+      Always(SetMut(acc, zero), Always(SetMut(run, Expr.TrueExpr), loop)))
+    val main = Lambda(Nil, None, NonEmptyList.one(f),
+      LetMut(run, LetMut(result, LetMut(rem, LetMut(acc, init)))))
+    val code = renderMatchlessMain(main, Map.empty)
+    val fn = extractCFunction(code, "_l_main(BValue")
+    assert(fn.contains("int64_t bsts_c_a_2 = 50;"), fn)
+    assert(fn.contains("bsts_c_t_lit__read"), fn)
+    assert(!fn.contains("bsts_integer_from_int64(INT64_MIN)"), fn)
+    assert(fn.contains("bsts_prepare_call("), fn)
+    assert(fn.indexOf("bsts_prepare_call(") < fn.indexOf("while ("), fn)
+  }
+
+  test("C tests a computed seed once and keeps the original loop on failure") {
+    val code = renderedC(List("""
+package Guarded
+
+export run
+
+def run(n: Int, initial: Int) -> (Int, Int, Int):
+  def go(rem: Int, done: Int, acc: Int) -> (Int, Int, Int):
+    loop rem:
+      if cmp_Int(rem, 0) matches LT | EQ: (rem, done, acc)
+      if done.eq_Int(2): (rem, done, acc)
+      else: go(rem.sub(1), done.add(1), acc.add(1))
+  go(n.mul(n).add(1), 0, initial)
+"""), "run")
+    val fn = extractCFunction(code, "Guarded_l_run(")
+    val check = fn.indexOf("bsts_integer_is_small(")
+    assertEquals("Predef_l_mul".r.findAllIn(fn).length, 1, fn)
+    assert(check > fn.indexOf("Predef_l_mul"), fn)
+    assertEquals(check, fn.lastIndexOf("bsts_integer_is_small("), fn)
+    assert(check < fn.indexOf("while ("), fn)
+    assertEquals("while ".r.findAllIn(fn).length, 2, fn)
+    assertEquals("int64_t ".r.findAllIn(fn).length, 2, fn)
+    val hot = fn.slice(fn.indexOf("while ("), fn.lastIndexOf("while ("))
+    assert(hot.contains("bsts_integer_inc("), hot)
+    assert(!hot.contains("bsts_integer_dec("), hot)
+    assert(hot.contains("bsts_integer_from_int64("), hot)
+    val slow = fn.drop(fn.lastIndexOf("while ("))
+    assert(slow.contains("bsts_integer_dec("), slow)
+    assertEquals("bsts_integer_inc".r.findAllIn(slow).length, 2, slow)
+  }
+
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
     import matchless.{App, Expr, Global, Lambda, Literal, Local}
 
