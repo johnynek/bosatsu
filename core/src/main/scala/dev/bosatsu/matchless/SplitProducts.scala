@@ -446,8 +446,11 @@ object SplitProducts {
       case App(MakeStruct(_), args) => args.toList.traverse(loop)
       case id: Ref                  => Eval.now(fields(id))
       case WhileExpr(c, effect, result) =>
-        // WhileExpr returns one slot. Run it once to obtain the first
-        // field and read the other result slots immediately afterwards.
+        // The LetMut or LetMutBool enclosing WhileExpr binds result and
+        // is rewritten to bind every slot in ms at the same scope. A
+        // SetMut of (x, y) under a body-local Let(y, ...) still evaluates
+        // y inside that Let. Run the loop once for ms.head, then read
+        // only the stored values in ms.tail before the continuation runs.
         val ms = muts(result)
         (bool(c), loop(effect)).mapN(WhileExpr(_, _, ms.head) :: ms.tail)
       case _ => sys.error("unexpected producer of a split product")

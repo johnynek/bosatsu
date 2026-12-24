@@ -274,6 +274,37 @@ class SplitProductsTest extends munit.FunSuite {
     }, 1)
   }
 
+  test("the second field of a loop result uses the Let inside the loop body") {
+    val run = LocalAnonMut(2)
+    val step = Let(
+      a,
+      one,
+      Always.setAll(
+        List(slot -> pair(zero, Local(a)), run -> Expr.FalseExpr),
+        Expr.UnitExpr
+      )
+    )
+    val loop = WhileExpr(Expr.isTrueExpr(run), step, slot)
+    val read = Always(SetMut(run, Expr.TrueExpr), Let(p, loop, second(p)))
+    // Evaluating Local(a) after the loop would pick up the outer zero.
+    checkValue(Let(a, zero, LetMut.bindAll(List(run, slot), read)), Value.VInt(1))
+  }
+
+  test("bind a loop directly and snapshot a field computed from a body-local slot") {
+    val tmp = LocalAnonMut(2)
+    val step = LetMut(
+      tmp,
+      Always.setAll(List(tmp -> first(slot), slot -> pair(one, tmp)), Expr.UnitExpr)
+    )
+    val loop = WhileExpr(CompareInt(first(slot), CompareRel.Eq, zero), step, slot)
+    // Overwrite the result after the loop, before reading the saved field.
+    val read = Let(p, loop, Always(SetMut(slot, pair(zero, one)), second(p)))
+    def run(initial: Expr[Unit]) = LetMut(slot, Always(SetMut(slot, initial), read))
+
+    checkValue(run(pair(zero, one)), Value.VInt(0))
+    checkValue(run(pair(one, Literal(Lit(2)))), Value.VInt(2)) // zero iterations
+  }
+
   test("a producer's inner let must not capture a name in the continuation") {
     val init = Let(a, one, pair(Local(a), zero))
     val expr = Let(a, zero, Let(p, init, pair(first(p), Local(a))))
