@@ -2,7 +2,8 @@ package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
 import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
-import dev.bosatsu.matchless.{IntLoop, StringLoop}
+import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop}
+import ProductValues.Worker
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
@@ -410,14 +411,33 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       }
       .toMap
 
+  // Plan on the final, tree-shaken Matchless expressions. Resolve a global
+  // in its originating dependency scope, just as directFn does.
+  private val products = allValues.valuesIterator.map { case (expr, id) =>
+    id -> SplitProducts.plan(expr)
+  }.toMap
+
+  private val (calls, workers) = {
+    val results = products.flatMap { case (id, plan) => plan.result.map(id -> _) }
+    val selected = products.map { case (id, plan) =>
+      id -> plan.directCalls { (k, p, b) =>
+        val target = generatedName(ns.depFor(k, p), p, b)
+        results.get(target).map(target -> _)
+      }
+    }
+    val used = selected.valuesIterator.flatMap(_.valuesIterator).toSet
+    (selected, used.iterator.map(id => id -> Worker(id, results(id))).toMap)
+  }
+
   private val env = Impl.Env.impl
   private val deps = {
     import env._
-    Traverse[Vector]
-      .compose[NonEmptyList]
-      .traverse_(sortedEnv) { case (k, pn, values) =>
-        values.traverse_ { case (bindable, expr) =>
-          renderTop(k, pn, bindable, expr)
+    val layouts = workers.valuesIterator.map(_.layout).toList.distinct.sortBy(_.size)
+    layouts.traverse_(l => appendStatement(l.definition)) *>
+      Traverse[Vector].compose[NonEmptyList].traverse_(sortedEnv) { case (k, pn, values) =>
+        values.traverse_ { case (bindable, _) =>
+          val id = generatedName(k, pn, bindable)
+          renderTop(k, pn, bindable, products(id).expr)
         }
       }
   }
@@ -676,75 +696,52 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             )
         }
 
+      def productCalls: T[Map[SplitProducts.Binding, Code.Ident]]
+
       def handleLet(
-          name: Either[LocalAnon, Bindable],
+          name: SplitProducts.Binding,
           argV: Expr[K],
           in: T[Code.ValueLike]
-      ): T[Code.ValueLike] =
-        name match {
-          case Right(arg) =>
-            argV match {
-              case fn: Lambda[K] if fn.captures.isEmpty =>
-                // Non-closure lambdas can be called directly by lifted static name.
-                for {
-                  fnName <- liftedFnName(fn)
-                  result <- bind(arg, Some((fnName, false, fn.arity)))(in)
-                } yield result
-              case Global(k, pack, fnName) =>
-                // Preserve direct-call metadata through simple aliases:
-                // let f = globalFn in f(x) should stay a direct call.
-                directFn(k, pack, fnName).flatMap {
-                  case Some((ident, arity)) =>
-                    bind(arg, Some((ident, false, arity)))(in)
-                  case None =>
-                    // arg isn't in scope for argV
-                    innerToValue(argV).flatMap { v =>
-                      bind(arg, directFn = None) {
-                        for {
-                          name <- getBinding(arg)
-                          result <- in
-                          stmt <- Code.ValueLike.declareVar(
-                            Code.TypeIdent.BValue,
-                            name,
-                            v
-                          )(newLocalName)
-                        } yield stmt +: result
-                      }
-                    }
-                }
-              case _ =>
-                // arg isn't in scope for argV
-                innerToValue(argV).flatMap { v =>
-                  bind(arg, directFn = None) {
-                    for {
-                      name <- getBinding(arg)
-                      result <- in
-                      stmt <- Code.ValueLike.declareVar(
-                        Code.TypeIdent.BValue,
-                        name,
-                        v
-                      )(newLocalName)
-                    } yield stmt +: result
-                  }
-                }
-            }
-          case Left(LocalAnon(idx)) =>
-            // LocalAnon(idx) isn't in scope for argV
-            innerToValue(argV)
-              .flatMap { v =>
-                bindAnon(idx) {
-                  for {
-                    name <- getAnon(idx)
-                    result <- in
-                    stmt <- Code.ValueLike.declareVar(
-                      Code.TypeIdent.BValue,
-                      name,
-                      v
-                    )(newLocalName)
-                  } yield stmt +: result
-                }
-              }
+      ): T[Code.ValueLike] = {
+        def declare(tpe: TypeIdent, value: Code.ValueLike): T[Code.ValueLike] = {
+          def body(id: T[Code.Ident]): T[Code.ValueLike] =
+            for {
+              ident <- id
+              result <- in
+              stmt <- Code.ValueLike.declareVar(tpe, ident, value)(newLocalName)
+            } yield stmt +: result
+
+          name match {
+            case Right(arg) => bind(arg, directFn = None)(body(getBinding(arg)))
+            case Left(LocalAnon(idx)) => bindAnon(idx)(body(getAnon(idx)))
+          }
         }
+
+        // The binder isn't in scope for its own right hand side.
+        def ordinary = innerToValue(argV).flatMap(declare(TypeIdent.BValue, _))
+        (name, argV) match {
+          case (Right(arg), fn: Lambda[K]) if fn.captures.isEmpty =>
+            liftedFnName(fn).flatMap(id => bind(arg, Some((id, false, fn.arity)))(in))
+          case (Right(arg), Global(k, pack, fnName)) =>
+            // Preserve direct-call metadata through simple aliases.
+            directFn(k, pack, fnName).flatMap {
+              case Some((id, arity)) => bind(arg, Some((id, false, arity)))(in)
+              case None              => ordinary
+            }
+          case (_, App(Global(_, _, _), args)) =>
+            productCalls.flatMap { selected =>
+              selected.get(name) match {
+                case Some(target) =>
+                  val w = workers(target)
+                  buildProductArgs(args)(es => w.name(es*))
+                    .flatMap(declare(w.layout.tpe, _))
+                case None => ordinary
+              }
+            }
+          case _ => ordinary
+        }
+      }
+
       // The type of this value must be a C _Bool
       def compareRelBinOp(rel: matchless.CompareRel): Code.BinOp =
         rel match {
@@ -1103,7 +1100,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         cachedIdent(fn) {
           for {
             ident <- newTopName(prefix + nameSuffix)
-            stmt <- fnStatement(ident, fn)
+            stmt <- fnStatement(ident, fn, None)
             _ <- appendStatement(stmt)
           } yield ident
         }
@@ -1251,12 +1248,11 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           case _                  => true
         }
 
-      def applyExpr(
-          fn: Expr[K],
+      def orderedArgs(
           arguments: T[NonEmptyList[CallArgument]],
           ordered: Boolean
-      ): T[Code.ValueLike] = {
-        val args: T[NonEmptyList[Code.ValueLike]] = arguments.flatMap { values =>
+      ): T[NonEmptyList[Code.ValueLike]] =
+        arguments.flatMap { values =>
           // A spill can also come from a nested call in an argument. Its
           // setup must run after the earlier operands have been evaluated.
           val before =
@@ -1269,6 +1265,20 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               else pv(arg.value)
             }
         }
+
+      def buildProductArgs(
+          args: NonEmptyList[Expr[K]]
+      )(build: List[Code.Expression] => Code.Expression): T[Code.ValueLike] =
+        orderedArgs(args.traverse(lowerArgument), ordered = false).flatMap { values =>
+          Code.ValueLike.buildArgs(values)(build)(newLocalName)
+        }
+
+      def applyExpr(
+          fn: Expr[K],
+          arguments: T[NonEmptyList[CallArgument]],
+          ordered: Boolean
+      ): T[Code.ValueLike] = {
+        val args = orderedArgs(arguments, ordered)
 
         def applyIndirect(
             fnValue: Code.ValueLike,
@@ -1335,7 +1345,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           case MakeStruct(arity) =>
             args.flatMap { argsVL =>
               Code.ValueLike.applyArgs(
-                Code.Ident(s"alloc_struct$arity"),
+                ProductValues.allocator(arity),
                 argsVL
               )(newLocalName)
             }
@@ -1766,9 +1776,15 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               v.onExpr(e => pv(layout.field(e, index)))(newLocalName)
             }
           case GetStructElement(arg, index, _) =>
-            innerToValue(arg).flatMap { v =>
+            (innerToValue(arg), productCalls).flatMapN { (v, selected) =>
+              val direct = arg match {
+                case Local(n)      => selected.contains(Right(n))
+                case id: LocalAnon => selected.contains(Left(id))
+                case _             => false
+              }
               v.onExpr { e =>
-                pv(RuntimeIdent("get_struct_index")(e, Code.IntLiteral(index)))
+                if (direct) pv(e.select(ProductValues.field(index)))
+                else pv(ProductValues.getField(e, Code.IntLiteral(index)))
               }(newLocalName)
             }
           case makeEnum @ MakeEnum(variant, arity, famArities) =>
@@ -1798,7 +1814,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
           case MakeStruct(arity) =>
             if (arity == 0) pv(RuntimeIdent("bsts_unit_value")())
-            else boxFn(Code.Ident(s"alloc_struct$arity"), arity).widen
+            else boxFn(ProductValues.allocator(arity), arity).widen
           case ZeroNat =>
             pv(RuntimeIdent("BSTS_NAT_0"))
           case SuccNat =>
@@ -1856,11 +1872,25 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def fnStatement[K1 <: K](
           fnName: Code.Ident,
-          fn: Lambda[K1]
+          fn: Lambda[K1],
+          worker: Option[Worker[K]]
       ): T[Code.Statement] =
         inFnStatement(fn match {
           case Lambda(captures, name, args, expr) =>
-            val body = innerToValue(expr).map(Code.returnValue(_))
+            // Both branches build a computation that runs inside bindAll
+            // below. The worker reuses this lambda's parameters, and each
+            // handleLet can shadow them just as in the ordinary body.
+            val value = worker match {
+              case None => innerToValue(expr)
+              case Some(w) =>
+                val result = buildProductArgs(w.result.fields)(
+                  Code.CompoundLiteral(w.layout.tpe, _)
+                )
+                w.result.lets.foldLeft(result) { case (in, (n, rhs)) =>
+                  handleLet(n, rhs, in)
+                }
+            }
+            val body = value.map(Code.returnValue(_))
             val body1 = name match {
               case None      => body
               case Some(rec) =>
@@ -1886,16 +1916,22 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                       slotsArgName
                     ) :: argParams
                   }
-              } yield Code.DeclareFn(
-                // Nothing outside this file calls generated functions, and
-                // saying so lets the C compiler specialize them, or drop
-                // them once they are inlined.
-                Code.Attr.Static :: Nil,
-                Code.TypeIdent.BValue,
-                fnName,
-                allArgs.toList,
-                Some(Code.block(fnBody))
-              )
+              } yield {
+                // Nothing outside this file calls generated functions.
+                def declare(id: Code.Ident, tpe: TypeIdent) =
+                  Code.DeclareFn(
+                    Code.Attr.Static :: Nil,
+                    tpe,
+                    id,
+                    allArgs.toList,
+                    Some(Code.block(fnBody))
+                  )
+                worker match {
+                  case None => declare(fnName, TypeIdent.BValue)
+                  case Some(w) =>
+                    declare(w.name, w.layout.tpe) + w.wrapper(allArgs.toList)
+                }
+              }
             }
         })
 
@@ -1912,7 +1948,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             case fn: Lambda[K] if fn.captures.isEmpty =>
               for {
                 fnName <- globalIdent(k, p, b)
-                stmt <- fnStatement(fnName, fn)
+                stmt <- fnStatement(fnName, fn, workers.get(fnName))
                 _ <- appendStatement(stmt)
               } yield ()
             case someValue =>
@@ -2062,6 +2098,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               includes: Chain[Code.Include],
               stmts: Chain[Code.Statement],
               currentTop: Option[(K, PackageName, Bindable)],
+              productCalls: Map[SplitProducts.Binding, Code.Ident],
               binds: Map[Bindable, BindState],
               loopCalls: Option[LoopCalls],
               nativeInts: Map[Code.Ident, T[Code.ValueLike]],
@@ -2110,6 +2147,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 Chain.fromSeq(defaultIncludes),
                 Chain.empty,
                 None,
+                Map.empty,
                 Map.empty,
                 None,
                 Map.empty,
@@ -2459,15 +2497,22 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             for {
               bindState <- update { (s: State) =>
                 (
-                  s.copy(binds = Map.empty, currentTop = Some((k, p, bn))),
+                  s.copy(
+                    binds = Map.empty,
+                    currentTop = Some((k, p, bn)),
+                    productCalls = calls(generatedName(k, p, bn))
+                  ),
                   s.binds
                 )
               }
               a <- ta
               _ <- update { (s: State) =>
-                (s.copy(currentTop = None, binds = bindState), ())
+                (s.copy(currentTop = None, productCalls = Map.empty, binds = bindState), ())
               }
             } yield a
+
+          val productCalls: T[Map[SplitProducts.Binding, Code.Ident]] =
+            StateT(s => result(s, s.productCalls))
 
           val currentTop: T[Option[(K, PackageName, Bindable)]] =
             StateT((s: State) => result(s, s.currentTop))

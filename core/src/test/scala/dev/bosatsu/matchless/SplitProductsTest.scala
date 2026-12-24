@@ -1,0 +1,161 @@
+package dev.bosatsu.matchless
+
+import cats.data.NonEmptyList
+import dev.bosatsu.{Identifier, Lit, PackageName, Value}
+
+class SplitProductsTest extends munit.FunSuite {
+  private val a = Identifier.Name("a")
+  private val b = Identifier.Name("b")
+  private val p = LocalAnon(0)
+  private val slot = LocalAnonMut(1)
+  private val zero = Literal(Lit(0))
+  private val one = Literal(Lit(1))
+
+  private def pair(x: Expr[Unit], y: Expr[Unit]): Expr[Unit] =
+    App(MakeStruct(2), NonEmptyList.of(x, y))
+
+  private def first(x: CheapExpr[Unit]) = GetStructElement(x, 0, 2)
+  private def second(x: CheapExpr[Unit]) = GetStructElement(x, 1, 2)
+
+  private def checkValue(expr: Expr[Unit], expected: Value): Unit = {
+    val split = SplitProducts.plan(expr).expr
+    val values = ToValue.traverse(List(expr, split)) { (_, _, _) =>
+      fail("unexpected global")
+    }
+    assertEquals(values.map(_.value), List(expected, expected))
+    assert(!ExprTraversal.foldNodes(split, false) {
+      case (_, MakeStruct(2) | GetStructElement(_, _, 2)) => true
+      case (acc, _) => acc
+    })
+  }
+
+  test("bind each field once, including repeated reads through an alias") {
+    val call = App(Local(b), NonEmptyList.one(zero))
+    val expr = Let(a, pair(call, one), Let(p, Local(a), pair(first(p), first(p))))
+    SplitProducts.plan(expr).expr match {
+      case Let(Left(x), rhs, Let(Left(_), y, Let(Left(z), src, Let(Left(_), _, in)))) =>
+        assertEquals(rhs, call)
+        assertEquals(y, one)
+        assertEquals(src, x)
+        assertEquals(in, pair(z, z))
+      case other => fail(s"unexpected split: $other")
+    }
+  }
+
+  test("evaluate fields in order and save both old fields before swapping") {
+    val swap = SetMut(slot, pair(second(slot), first(slot)))
+    val read = If(CompareInt(first(slot), CompareRel.Eq, one), second(slot), one)
+    checkValue(
+      LetMut(slot, Always(SetMut(slot, pair(zero, one)), Always(swap, read))),
+      Value.VInt(0)
+    )
+    val init = pair(Always(SetMut(slot, one), zero), slot)
+    checkValue(LetMut(slot, Let(p, init, second(p))), Value.VInt(1))
+  }
+
+  test("a snapshot through an immutable alias survives a subsequent write") {
+    val write = Always(SetMut(slot, pair(one, zero)), first(p))
+    val save = Let(p, slot, write)
+    checkValue(
+      LetMut(slot, Always(SetMut(slot, pair(zero, one)), save)),
+      Value.VInt(0)
+    )
+  }
+
+  test("destructure a loop result when only the last field is read") {
+    val run = LocalAnonMut(2)
+    val result = LocalAnonMut(3)
+    val init = List(slot -> pair(zero, one), run -> Expr.TrueExpr)
+    val step = Let(
+      a,
+      Let(b, first(slot), pair(second(slot), Local(b))),
+      Always.setAll(List(result -> Local(a), run -> Expr.FalseExpr), Expr.UnitExpr)
+    )
+    val loop = LetMut.bindAll(
+      List(run, slot, result),
+      Always.setAll(init, WhileExpr(Expr.isTrueExpr(run), step, result))
+    )
+    checkValue(Let(p, loop, second(p)), Value.VInt(0))
+    // The returned pair must stay boxed. Its independent inputs can split.
+    val boxed = SplitProducts.plan(loop).expr
+    assertEquals(ExprTraversal.foldNodes(boxed, 0) {
+      case (n, MakeStruct(2)) => n + 1
+      case (n, _)             => n
+    }, 1)
+  }
+
+  test("a producer's inner let must not capture a name in the continuation") {
+    val init = Let(a, one, pair(Local(a), zero))
+    val expr = Let(a, zero, Let(p, init, pair(first(p), Local(a))))
+    assertEquals(SplitProducts.plan(expr).expr, expr)
+    val use = If(CompareInt(Local(a), CompareRel.Eq, one), one, zero)
+    checkValue(Let(p, init, Let(a, first(p), use)), Value.VInt(1))
+  }
+
+  test("split boolean bindings and preserve nested boxed fields") {
+    val test = LetMutBool(slot, LetBool(Left(p), pair(one, zero),
+      And(SetMut(slot, p), CompareLit(second(slot), CompareRel.Eq, Lit(0)))))
+    checkValue(If(test, one, zero), Value.VInt(1))
+    val nested = Let(p, pair(pair(one, zero), zero), first(first(p)))
+    val split = SplitProducts.plan(nested).expr
+    assertEquals(ToValue.traverse(List(split))((_, _, _) => fail("global")).head.value, Value.VInt(1))
+    assertEquals(ExprTraversal.foldNodes(split, 0) {
+      case (n, MakeStruct(2)) => n + 1
+      case (n, _)             => n
+    }, 1)
+  }
+
+  test("whole uses, ambiguous writes, bad projections and shadowing keep the group boxed") {
+    val init = pair(zero, one)
+    val triple = App(MakeStruct(3), NonEmptyList.of(one, one, one))
+    val use = first(p)
+    def write(v: Expr[Unit]) =
+      LetMut(slot, Always(SetMut(slot, p), Always(SetMut(slot, v), first(slot))))
+    List[Expr[Unit]](
+      pair(use, p),
+      App(Local(b), NonEmptyList.of(use, p)),
+      Lambda(List(p), None, NonEmptyList.one(a), ClosureSlot(0)),
+      Let(p, init, use),
+      Let(a, p, pair(use, Local(a))),
+      GetStructElement(p, 2, 2),
+      GetStructElement(p, 0, 3),
+      write(triple),
+      write(Local(a)),
+      LetMut(slot, Always(SetMut(slot, p), WhileExpr(TrueConst, first(slot), slot)))
+    ).foreach { body =>
+      val expr = Let(p, init, body)
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
+  }
+
+  test("only saturated calls to known fresh producers with projected results qualify") {
+    val fn = Global((), PackageName.PredefName, a)
+    val producer = Lambda(Nil, None, NonEmptyList.one(b), pair(Local(b), zero))
+    val summary = SplitProducts.plan(producer).result
+    def selected(call: Expr[Unit], in: Expr[Unit]) =
+      SplitProducts.plan(Let(p, call, in)).directCalls { (_, pack, name) =>
+        if (pack == fn.pack && name == a) summary.map(r => (name, r))
+        else None
+      }
+    val direct = App(fn, NonEmptyList.one(one))
+    assertEquals(selected(direct, second(p)).get(Left(p)), Some(a))
+    assert(selected(direct, pair(first(p), p)).isEmpty)
+    assert(selected(App(fn, NonEmptyList.of(one, one)), first(p)).isEmpty)
+    assert(selected(App(fn.copy(name = b), NonEmptyList.one(one)), first(p)).isEmpty)
+    assert(selected(App(Local(a), NonEmptyList.one(one)), first(p)).isEmpty)
+    assert(SplitProducts.result(producer.copy(recursiveName = Some(a))).isEmpty)
+    assert(SplitProducts.result(producer.copy(captures = List(one))).isEmpty)
+    assert(SplitProducts.result(producer.copy(body = If(TrueConst, producer.body, Local(b)))).isEmpty)
+  }
+
+  test("a deep expression can be rewritten without using the call stack") {
+    val body = (1 to 20000).foldLeft[Expr[Unit]](first(p)) { (acc, _) =>
+      App(Local(a), NonEmptyList.of(one, acc))
+    }
+    val split = SplitProducts.plan(Let(p, pair(zero, one), body)).expr
+    assertEquals(ExprTraversal.foldNodes(split, 0) {
+      case (n, Let(_, _, _)) => n + 1
+      case (n, _)            => n
+    }, 2)
+  }
+}
