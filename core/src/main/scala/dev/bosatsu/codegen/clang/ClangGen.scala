@@ -1335,7 +1335,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           case MakeStruct(arity) =>
             args.flatMap { argsVL =>
               Code.ValueLike.applyArgs(
-                Code.Ident(s"alloc_struct$arity"),
+                ProductValues.allocator(arity),
                 argsVL
               )(newLocalName)
             }
@@ -1768,7 +1768,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           case GetStructElement(arg, index, _) =>
             innerToValue(arg).flatMap { v =>
               v.onExpr { e =>
-                pv(RuntimeIdent("get_struct_index")(e, Code.IntLiteral(index)))
+                pv(ProductValues.getField(e, Code.IntLiteral(index)))
               }(newLocalName)
             }
           case makeEnum @ MakeEnum(variant, arity, famArities) =>
@@ -1798,7 +1798,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
           case MakeStruct(arity) =>
             if (arity == 0) pv(RuntimeIdent("bsts_unit_value")())
-            else boxFn(Code.Ident(s"alloc_struct$arity"), arity).widen
+            else boxFn(ProductValues.allocator(arity), arity).widen
           case ZeroNat =>
             pv(RuntimeIdent("BSTS_NAT_0"))
           case SuccNat =>
@@ -2073,7 +2073,11 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               // the function that reads each allocated literal
               staticLiteralCache: Map[Lit, Code.Ident]
           ) {
-            def finalFile: Doc =
+            def finalFile: Doc = {
+              val direct = allValues.valuesIterator.collect {
+                case (Lambda(Nil, None, _, _), id) => id
+              }.toSet
+              val optimized = ProductValues(stmts, direct)
               Doc.intercalate(
                 Doc.hardLine,
                 includes.iterator.map(Code.toDoc(_)).toList
@@ -2082,8 +2086,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 Doc.hardLine + Doc.hardLine +
                 Doc.intercalate(
                   Doc.hardLine + Doc.hardLine,
-                  stmts.iterator.map(Code.toDoc(_)).toList
+                  optimized.map(Code.toDoc(_))
                 )
+            }
 
             def include(incl: Code.Include): State =
               if (includeSet(incl)) this

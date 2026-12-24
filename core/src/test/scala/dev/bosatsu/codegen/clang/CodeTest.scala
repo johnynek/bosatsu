@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import cats.data.NonEmptyList
+import cats.data.{Chain, NonEmptyList}
 import dev.bosatsu.StringUtil
 import java.nio.charset.StandardCharsets
 import org.scalacheck.Gen
@@ -94,6 +94,74 @@ class CodeTest extends munit.ScalaCheckSuite {
         rendered
       )
     }
+  }
+
+  test("a single incompatible write or escaping alias keeps the whole loop boxed") {
+    val slot = Ident("slot")
+    val alias = Ident("alias")
+    val pair = Ident("alloc_struct2")(IntLiteral.Zero, IntLiteral.One)
+    val first = Ident("get_struct_index")(slot, IntLiteral.Zero)
+    def render(step: Statement): String = {
+      val body = block(
+        DeclareVar(Nil, TypeIdent.BValue, slot, Some(pair)),
+        While(first, block(
+          DeclareVar(Nil, TypeIdent.BValue, alias, Some(slot)),
+          step
+        )),
+        first.ret
+      )
+      val fn = DeclareFn(Nil, TypeIdent.BValue, Ident("run"), Nil, Some(body))
+      ProductValues(Chain.one(fn), Set.empty).map(toDoc(_).render(120)).mkString
+    }
+
+    val swap = slot := Ident("alloc_struct2")(
+      Ident("get_struct_index")(alias, IntLiteral.One), first
+    )
+    val split = render(swap)
+    assert(split.contains("slot = (struct bsts_c_product2){alias.f1, slot.f0};"), split)
+    val incompatible = List(
+      slot := Ident("unknown")(),
+      slot := Ident("alloc_struct3")(first, first, first),
+      slot := Ident("alloc_tagless2")(first, first),
+      slot := Ident("alloc_enum2")(IntLiteral.Zero, first, first),
+      Ident("consume")(alias).stmt,
+      Ident("closure").select("capture") := alias,
+      Ident("save")(slot.addr).stmt,
+      block(DeclareVar(Nil, TypeIdent.BValue, slot, Some(pair))),
+      alias.ret
+    )
+    incompatible.foreach { other =>
+      val code = render(ifThenElse(first, swap, other))
+      assert(!code.contains("bsts_c_product"), code)
+    }
+  }
+
+  test("a worker needs fresh results on every path and a known saturated call") {
+    val f = Ident("make")
+    val x = Ident("x")
+    val p = Ident("p")
+    val pair = Ident("alloc_struct2")(x, x)
+    val args = List(Param(TypeIdent.BValue, x))
+    def render(other: Expression, call: Expression, direct: Set[Ident]): String = {
+      val make = block(ifThenElse(x, pair.ret, other.ret))
+      val use = block(
+        DeclareVar(Nil, TypeIdent.BValue, p, Some(call)),
+        Ident("get_struct_index")(p, IntLiteral.One).ret
+      )
+      val program = Chain[Statement](
+        DeclareFn(Nil, TypeIdent.BValue, f, args, Some(make)),
+        DeclareFn(Nil, TypeIdent.BValue, Ident("use"), args, Some(use))
+      )
+      ProductValues(program, direct).map(toDoc(_).render(120)).mkString
+    }
+
+    val known = Set(f)
+    val nested = render(Ident("alloc_struct2")(x, pair), f(x), known)
+    assert(nested.contains("return (struct bsts_c_product2){x, alloc_struct2(x, x)};"), nested)
+    assert(nested.contains("return p.f1;"), nested)
+    assert(!render(x, f(x), known).contains("bsts_c_fields"))
+    assert(!render(pair, f(x, x), known).contains("bsts_c_fields"))
+    assert(!render(pair, f(x), Set.empty).contains("bsts_c_fields"))
   }
 
   test("basic renders") {

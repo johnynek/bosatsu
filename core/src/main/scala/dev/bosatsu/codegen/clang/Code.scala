@@ -603,6 +603,7 @@ object Code {
   def FalseLit: Expression = IntLiteral.Zero
 
   case class Cast(tpe: TypeIdent, expr: Expression) extends Expression
+  case class CompoundLiteral(tpe: TypeIdent, fields: List[Expression]) extends Expression
   case class Apply(fn: Expression, args: List[Expression]) extends Expression
   case class Select(target: Expression, name: Ident) extends Expression
   case class BinExpr(left: Expression, op: BinOp, right: Expression)
@@ -856,6 +857,9 @@ object Code {
           case _        => par(toDoc(expr))
         }
         par(TypeIdent.toDoc(tpe)) + edoc
+      case CompoundLiteral(tpe, fields) =>
+        par(TypeIdent.toDoc(tpe)) + leftCurly +
+          Doc.intercalate(commaLine, fields.map(toDoc)).grouped.nested(4) + rightCurly
       case Apply(fn, args) =>
         val fnDoc = fn match {
           case Ident(n) => Doc.text(n)

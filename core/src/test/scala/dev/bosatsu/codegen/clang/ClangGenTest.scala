@@ -1160,6 +1160,52 @@ def run(n: Int, initial: Int) -> (Int, Int, Int):
     assertEquals("bsts_integer_inc".r.findAllIn(slow).length, 2, slow)
   }
 
+  test("C keeps a pair in a loop and saves both old fields before a swap") {
+    val code = renderedC(List("""
+package Products
+export rotate
+
+struct Pair(first: Int, second: Int)
+
+def rotate(n: Int, a: Int, b: Int) -> Int:
+  def go(rem: Int, pair: Pair) -> Int:
+    Pair(x, y) = pair
+    loop rem:
+      if cmp_Int(rem, 0) matches LT | EQ: x
+      if x.eq_Int(17): y
+      else: go(rem.sub(1), Pair(y, x))
+  go(n, Pair(a, b))
+"""), "rotate")
+    val fn = extractCFunction(code, "Products_l_rotate(")
+    assert(!fn.contains("alloc_struct"), fn)
+    assert(!fn.contains("get_struct_index"), fn)
+    val loop = fn.drop(fn.indexOf("while ("))
+    assert(loop.contains(".f0;") && loop.contains(".f1;"), fn)
+    assert(loop.contains("(struct bsts_c_product2){bsts_c_b_y0,"), fn)
+    assert(loop.contains("bsts_c_b_x0};"), fn)
+  }
+
+  test("C selects a flat worker for projections but boxes the same function as a value") {
+    val code = renderedC(List("""
+package Products
+export move, use
+
+def move(a: Int, b: Int) -> (Int, Int):
+  x = a.mul(a).add(b).mul(3).add(1)
+  y = b.mul(b).add(a).mul(4).add(5)
+  (x.add(y), y.sub(x))
+
+def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> Int:
+  (x, y) = move(a, b)
+  x.add(y).add(call(move, b, a))
+"""), "use")
+    val fn = extractCFunction(code, "Products_l_use(")
+    assert(fn.contains("bsts_c_fields_bsts_glob_Products_l_move("), fn)
+    assert(fn.contains(".f0;") && fn.contains(".f1;"), fn)
+    assert(code.contains("BSTS_STATIC_FN_INIT(2, bsts_glob_Products_l_move)"), code)
+    assert(code.contains("return alloc_struct2(bsts_c_result.f0, bsts_c_result.f1);"), code)
+  }
+
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
     import matchless.{App, Expr, Global, Lambda, Literal, Local}
 
