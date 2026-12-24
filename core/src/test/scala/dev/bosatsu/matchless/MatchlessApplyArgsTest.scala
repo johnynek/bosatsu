@@ -107,6 +107,56 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
+  test("inlineApplyArgs binds a product once even for one branch-only use in a loop") {
+    val arg = Identifier.Name("arg")
+    val consume = Identifier.Name("consume")
+    val result = LocalAnonMut(0)
+    val pair = App(
+      MakeStruct(2),
+      NonEmptyList.of(Local(Identifier.Name("key")), Local(Identifier.Name("value")))
+    )
+    val read = App(Local(consume), NonEmptyList.one(Local(arg)))
+    val branch = If(TrueConst, read, Literal(Lit.fromInt(0)))
+    val loop = LetMut(result, WhileExpr(TrueConst, branch, result))
+    val lam = Lambda(Nil, None, NonEmptyList.one(arg), loop)
+
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
+      case Let(Right(tmp), `pair`, LetMut(_, WhileExpr(_, If(_, call, _), _))) =>
+        assertEquals(call, App(Local(consume), NonEmptyList.one(Local(tmp))))
+      case other => fail(s"expected one pair binding outside the loop, found: $other")
+    }
+  }
+
+  test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
+    val arg = Identifier.Name("arg")
+    val result = LocalAnonMut(0)
+    val zero = Literal(Lit.fromInt(0))
+    val compute = App(Local(Identifier.Name("compute")), NonEmptyList.one(zero))
+    val pair = App(MakeStruct(2), NonEmptyList.of(compute, zero))
+    val branch = If(TrueConst, Local(arg), zero)
+    val loop = LetMut(result, WhileExpr(TrueConst, branch, result))
+    val lam = Lambda(Nil, None, NonEmptyList.one(arg), loop)
+
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
+      case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
+      case other => fail(s"expected the field computation inside the branch, found: $other")
+    }
+  }
+
+  test("inlineApplyArgs substitutes a product used only after a loop") {
+    val arg = Identifier.Name("arg")
+    val result = LocalAnonMut(0)
+    val zero = Literal(Lit.fromInt(0))
+    val pair = App(MakeStruct(2), NonEmptyList.of(zero, zero))
+    val loop = LetMut(result, WhileExpr(TrueConst, zero, result))
+    val body = Let(LocalAnon(1), loop, Local(arg))
+    val lam = Lambda(Nil, None, NonEmptyList.one(arg), body)
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
+      case Let(Left(_), LetMut(_, WhileExpr(_, _, _)), `pair`) => ()
+      case other => fail(s"expected direct substitution after the loop, found: $other")
+    }
+  }
+
   test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
     val arg = Identifier.Name("arg")
     val consume = Identifier.Name("consume")

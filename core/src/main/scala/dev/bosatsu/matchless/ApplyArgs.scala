@@ -649,9 +649,29 @@ object ApplyArgs {
       val bodyWithCaptures =
         substituteClosureSlots(captureTmpLocals.toVector, body)
 
-      def needsMemo(arg: Expr[A], demand: ParamDemand): Boolean =
+      // A single syntactic use can run many times. In get_key, for example,
+      // substituting (key, v) into contains rebuilds the pair at every tree
+      // comparison. The callee's binders have already been freshened, so
+      // a reference to this parameter inside a loop is unambiguous.
+      def usedInLoop(name: Bindable): Boolean =
+        ExprTraversal.foldNodesWhile(body, false)(seen => !seen) {
+          case (_, loop @ WhileExpr(_, _, _)) => Expr.referencesBindable(loop, name)
+          case (seen, _)                      => seen
+        }
+
+      // The loop may run zero times or skip the branch that uses the
+      // argument. Only move construction when the fields are already values.
+      def available(field: Expr[A]): Boolean = field match {
+        case Local(_) | LocalAnon(_) | ClosureSlot(_) | Literal(_) | LitInt64(_) =>
+          true
+        case _ => false
+      }
+
+      def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
         !demand.unused && (arg match {
           case _: CheapExpr[A] => false
+          case App(MakeStruct(_), fields) if fields.forall(available) && usedInLoop(name) =>
+            true
           case _ =>
             // Any eager use means the original call would have evaluated the
             // argument before entering the helper, so binding it once at the
@@ -669,7 +689,7 @@ object ApplyArgs {
         .zip(args.toList)
         .zip(paramDemand)
         .collect {
-          case ((argName, argExpr), demand) if needsMemo(argExpr, demand) =>
+          case ((argName, argExpr), demand) if needsMemo(argName, argExpr, demand) =>
             (argName, argExpr)
         }
       val argMemoNames =
