@@ -162,8 +162,21 @@ object GlobalInlining {
       }
 
     val publishedHere = published -- priorSummaries.keySet
+    // Use the completed local bodies, before any product expansion. This
+    // keeps a large expansion out of the ordinary inlining summaries.
+    val producers = rewrittenByName.flatMap { case (name, expr) =>
+      InlineProducts.candidate(expr).map(name -> _)
+    }
     val finalLets = cleanedLets.map { case (name, expr) =>
-      (name, rewrittenByName.getOrElse(name, expr))
+      val body = rewrittenByName.getOrElse(name, expr)
+      val result =
+        if (producers.isEmpty) body
+        else InlineProducts(body) { (from, pn, target) =>
+          if (pn == pack && target != name && Order[K].eqv(depFor(from, pn), scope))
+            producers.get(target)
+          else None
+        }
+      (name, result)
     }
 
     (scope, pack, finalLets, publishedHere)
