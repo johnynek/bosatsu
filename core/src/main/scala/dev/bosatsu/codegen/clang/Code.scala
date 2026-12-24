@@ -427,20 +427,22 @@ object Code {
         args: NonEmptyList[ValueLike]
     )(newLocalName: String => F[Code.Ident]): F[ValueLike] =
       fn.onExpr { fnExpr =>
-        def loop(
-            rest: List[ValueLike],
-            acc: NonEmptyList[Expression]
-        ): F[ValueLike] =
-          rest match {
-            case Nil    => Monad[F].pure[ValueLike](fnExpr(acc.reverse.toList*))
-            case h :: t =>
-              h.onExpr(hexpr => loop(t, hexpr :: acc))(newLocalName)
-          }
-
-        args.head.onExpr { hexpr =>
-          loop(args.tail, NonEmptyList.one(hexpr))
-        }(newLocalName)
+        buildArgs(args)(es => fnExpr(es*))(newLocalName)
       }(newLocalName)
+
+    def buildArgs[F[_]: Monad](
+        args: NonEmptyList[ValueLike]
+    )(build: List[Expression] => Expression)(
+        newLocalName: String => F[Code.Ident]
+    ): F[ValueLike] = {
+      def loop(rest: List[ValueLike], acc: List[Expression]): F[ValueLike] =
+        rest match {
+          case Nil    => Monad[F].pure[ValueLike](build(acc.reverse))
+          case h :: t => h.onExpr(e => loop(t, e :: acc))(newLocalName)
+        }
+
+      loop(args.toList, Nil)
+    }
 
     def declareArray[F[_]: Monad](
         ident: Ident,

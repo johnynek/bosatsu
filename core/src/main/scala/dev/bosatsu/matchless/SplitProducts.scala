@@ -1,0 +1,348 @@
+package dev.bosatsu.matchless
+
+import cats.Eval
+import cats.data.NonEmptyList
+import cats.syntax.all.*
+import dev.bosatsu.Identifier.Bindable
+import dev.bosatsu.{PackageName, StackSafe}
+import scala.collection.mutable
+
+/** Scalar replacement on final Matchless bodies, after inlining. The local
+  * rewrite needs no special representation in the backend. For calls the
+  * backend supplies the known callees and implements the return convention.
+  */
+object SplitProducts {
+  type Binding = Either[LocalAnon, Bindable]
+  private type Ref = Local | LocalAnon | LocalAnonMut
+
+  private def ref(name: Binding): Local | LocalAnon =
+    name.fold(identity, Local(_))
+
+  private def supported(size: Int): Boolean = size >= 2 && size <= 8
+
+  // Moving the continuation into an inlined producer must not capture a
+  // reference. Include nested lets since they may themselves be split.
+  private def canSink[A](value: Expr[A], in: Expr[A]): Boolean = {
+    val bound = ExprTraversal.foldNodes(value, Set.empty[Ref]) {
+      case (acc, Let(n, _, _)) => acc + ref(n)
+      case (acc, LetMut(m, _)) => acc + m
+      case (acc, _)            => acc
+    }
+    val conflicts = ExprTraversal.foldNodes(in, Set.empty[Ref]) {
+      case (acc, id: Ref) if bound(id) => acc + id
+      case (acc, _)                    => acc
+    }
+    conflicts.forall {
+      // The continuation can bind the same name again. Only a free
+      // reference to the outer name would be captured by the move.
+      case Local(n) => StackSafe.onStackOverflow(!Expr.referencesBindable(in, n))(false)
+      case _        => false
+    }
+  }
+
+  /** A nonrecursive function with a single fresh product at the end of a
+    * chain of lets. Keep the lets innermost first for rebuilding the body.
+    */
+  final case class Result[A](
+      arity: Int,
+      lets: List[(Binding, Expr[A])],
+      fields: NonEmptyList[Expr[A]]
+  )
+
+  private[matchless] def result[A](expr: Expr[A]): Option[Result[A]] = {
+    @annotation.tailrec
+    def loop(
+        arity: Int,
+        body: Expr[A],
+        lets: List[(Binding, Expr[A])]
+    ): Option[Result[A]] =
+      body match {
+        case Let(name, rhs, in) => loop(arity, in, (name, rhs) :: lets)
+        case App(MakeStruct(n), fields) if supported(n) && fields.length == n =>
+          Some(Result(arity, lets, fields))
+        case _ => None
+      }
+
+    expr match {
+      case Lambda(Nil, None, args, body) => loop(args.length, body, Nil)
+      case _                            => None
+    }
+  }
+
+  private final case class Call[A](fn: Global[A], arity: Int, size: Int)
+
+  final class Plan[A] private[SplitProducts] (
+      val expr: Expr[A],
+      calls: Map[Binding, Call[A]]
+  ) {
+    val result: Option[Result[A]] = SplitProducts.result(expr)
+
+    def directCalls[B](
+        resolve: (A, PackageName, Bindable) => Option[(B, Result[A])]
+    ): Map[Binding, B] =
+      calls.flatMap { case (id, Call(Global(k, p, b), arity, size)) =>
+        resolve(k, p, b).collect {
+          case (target, res) if res.arity == arity && res.fields.length == size =>
+            id -> target
+        }
+      }
+  }
+
+  def plan[A](expr: Expr[A]): Plan[A] = {
+    // Each copy constrains both ends to use the same representation. A
+    // repeated binder (including shadowing) rules out its entire group.
+    class Uses {
+      var declared = false
+      var rebound = false
+      var boxed = false
+      var whole = 0
+      var projected = false
+      var size = 0
+      var constructed = false
+      var copies = List.empty[Ref]
+      var scope = Option.empty[(Expr[A], Expr[A])]
+      var call = Option.empty[(Binding, Global[A], Int)]
+
+      def expect(n: Int): Unit =
+        if (size == 0) size = n
+        else if (size != n) boxed = true
+    }
+
+    val uses = mutable.LinkedHashMap.empty[Ref, Uses]
+    var next = 0L
+    def use(id: Ref): Uses =
+      uses.getOrElseUpdate(id, {
+        id match {
+          case LocalAnon(n)    => next = next.max(n + 1)
+          case LocalAnonMut(n) => next = next.max(n + 1)
+          case Local(_)        => ()
+        }
+        new Uses
+      })
+
+    def declare(id: Ref): Uses = {
+      val u = use(id)
+      if (u.declared) u.rebound = true
+      u.declared = true
+      u
+    }
+
+    def write(id: Ref, value: Expr[A]): Unit = {
+      val u = use(id)
+      value match {
+        case App(MakeStruct(n), fields) if supported(n) && fields.length == n =>
+          u.expect(n)
+          u.constructed = true
+        case other: Ref =>
+          val src = use(other)
+          src.whole -= 1
+          src.copies = id :: src.copies
+          u.copies = other :: u.copies
+        case _ => u.boxed = true
+      }
+    }
+
+    def bind(name: Binding, value: Expr[A], in: Option[Expr[A]]): Unit = {
+      val id = ref(name)
+      val u = declare(id)
+      @annotation.tailrec
+      def producer(e: Expr[A]): Unit = e match {
+        case Let(_, _, tail)  => producer(tail)
+        case LetMut(_, tail)  => producer(tail)
+        case Always(_, tail)  => producer(tail)
+        case WhileExpr(_, _, result) => write(id, result)
+        case _ => write(id, e)
+      }
+      value match {
+        case App(Global(k, p, b), args) =>
+          u.call = Some((name, Global(k, p, b), args.length))
+        case Let(_, _, _) | LetMut(_, _) | Always(_, _) if in.isDefined =>
+          u.scope = in.map((value, _))
+          producer(value)
+        case WhileExpr(_, _, result) if in.isDefined => write(id, result)
+        case _ => write(id, value)
+      }
+    }
+
+    // foldNodes visits every reference, including mutable declarations
+    // and assignment targets. Discount just the occurrences accounted for
+    // here. A capture, return, argument or other whole read remains counted.
+    ExprTraversal.foldNodes(expr, ()) {
+      case (_, id: Ref)            => use(id).whole += 1
+      case (_, Let(id, v, in))     => bind(id, v, Some(in))
+      case (_, LetBool(id, v, _))  => bind(id, v, None)
+      case (_, LetMut(id, _))      => declare(id).whole -= 1
+      case (_, LetMutBool(id, _))  => declare(id).whole -= 1
+      case (_, SetMut(id, v)) =>
+        use(id).whole -= 1
+        write(id, v)
+      case (_, Lambda(_, rec, args, _)) =>
+        rec.foreach(n => declare(Local(n)).boxed = true)
+        args.toList.foreach(n => declare(Local(n)).boxed = true)
+      case (_, GetStructElement(id: Ref, index, n)) if index >= 0 && index < n =>
+        val u = use(id)
+        u.whole -= 1
+        u.expect(n)
+        u.projected = true
+      case _ => ()
+    }
+
+    val seen = mutable.Set.empty[Ref]
+    def component(root: Ref): List[Ref] = {
+      var pending = root :: Nil
+      var group = List.empty[Ref]
+      while (pending.nonEmpty) {
+        val id = pending.head
+        pending = pending.tail
+        if (seen.add(id)) {
+          group = id :: group
+          pending = uses(id).copies ::: pending
+        }
+      }
+      group
+    }
+
+    val split = Map.newBuilder[Ref, Int]
+    val calls = Map.newBuilder[Binding, Call[A]]
+    uses.foreach { case (id, u) =>
+      if (u.declared && !u.rebound && !u.boxed && u.whole == 0) {
+        if (u.constructed && !seen(id)) {
+          val group = component(id)
+          def compatible(other: Ref): Boolean = {
+            val v = uses(other)
+            v.declared && !v.rebound && !v.boxed && v.whole == 0 && v.call.isEmpty &&
+              (v.size == 0 || v.size == u.size) &&
+              v.scope.forall { case (value, in) => canSink(value, in) }
+          }
+          if (group.forall(compatible) && group.exists(uses(_).projected))
+            group.foreach(k => split += k -> u.size)
+        }
+        // Only direct, projection-only let bindings use the worker ABI.
+        if (u.projected && u.copies.isEmpty)
+          u.call.foreach { case (name, fn, arity) =>
+            calls += name -> Call(fn, arity, u.size)
+          }
+      }
+    }
+    val sizes = split.result()
+    new Plan(if (sizes.isEmpty) expr else rewrite(expr, sizes, next), calls.result())
+  }
+
+  private def rewrite[A](expr: Expr[A], sizes: Map[Ref, Int], first: Long): Expr[A] = {
+    var next = first
+    def fresh(): Long = {
+      val n = next
+      next += 1
+      n
+    }
+    // Allocate names on demand in traversal order, independent of hash order.
+    val immutable = mutable.Map.empty[Ref, List[LocalAnon]]
+    val slots = mutable.Map.empty[LocalAnonMut, List[LocalAnonMut]]
+    def locals(id: Ref): List[LocalAnon] =
+      immutable.getOrElseUpdate(id, List.fill(sizes(id))(LocalAnon(fresh())))
+    def muts(id: LocalAnonMut): List[LocalAnonMut] =
+      slots.getOrElseUpdate(id, List.fill(sizes(id))(LocalAnonMut(fresh())))
+    def fields(id: Ref): List[CheapExpr[Nothing]] = id match {
+      case m: LocalAnonMut => muts(m)
+      case _               => locals(id)
+    }
+
+    def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = Eval.defer {
+      e match {
+        case GetStructElement(id: Ref, i, _) if sizes.contains(id) =>
+          Eval.now(fields(id)(i))
+        case GetStructElement(a, i, n) => cheap(a).map(GetStructElement(_, i, n))
+        case GetEnumElement(a, v, i, n, fam) =>
+          cheap(a).map(GetEnumElement(_, v, i, n, fam))
+        case _ => Eval.now(e)
+      }
+    }
+
+    def values(rhs: Expr[A]): Eval[List[Expr[A]]] = rhs match {
+      case App(MakeStruct(_), args) => args.toList.traverse(loop)
+      case id: Ref                  => Eval.now(fields(id))
+      case WhileExpr(c, effect, result) =>
+        // WhileExpr returns one slot. Run it once to obtain the first
+        // field and read the other result slots immediately afterwards.
+        val ms = muts(result)
+        (bool(c), loop(effect)).mapN(WhileExpr(_, _, ms.head) :: ms.tail)
+      case _ => sys.error("unexpected producer of a split product")
+    }
+
+    def bindings(name: Binding, rhs: Expr[A]): Eval[List[(Binding, Expr[A])]] = {
+      val id = ref(name)
+      if (sizes.contains(id))
+        values(rhs).map(locals(id).map(Left(_)).zip(_))
+      else loop(rhs).map(v => (name, v) :: Nil)
+    }
+
+    def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer {
+      b match {
+        case CompareLit(a, r, l) => cheap(a).map(CompareLit(_, r, l))
+        case CompareInt(a, r, b) => (cheap(a), cheap(b)).mapN(CompareInt(_, r, _))
+        case CompareInt64(a, r, b) => (cheap(a), cheap(b)).mapN(CompareInt64(_, r, _))
+        case CompareFloat64(a, r, b) => (cheap(a), cheap(b)).mapN(CompareFloat64(_, r, _))
+        case EqualsNat(a, n) => cheap(a).map(EqualsNat(_, n))
+        case CheckVariant(a, v, n, fam) => cheap(a).map(CheckVariant(_, v, n, fam))
+        case CheckVariantSet(a, vs, n, fam) => cheap(a).map(CheckVariantSet(_, vs, n, fam))
+        case And(l, r) => (bool(l), bool(r)).mapN(And(_, _))
+        case LetBool(name, rhs, in) =>
+          (bindings(name, rhs), bool(in)).mapN { (bs, tail) =>
+            bs.foldRight(tail) { case ((n, v), rest) => LetBool(n, v, rest) }
+          }
+        case LetMutBool(id, in) =>
+          val ids = if (sizes.contains(id)) muts(id) else id :: Nil
+          bool(in).map(tail => ids.foldRight(tail)(LetMutBool(_, _)))
+        case SetMut(id, rhs) if sizes.contains(id) =>
+          // A later field can read any old slot, as in (p.second, p.first).
+          // Snapshot the entire right hand side before the first write.
+          values(rhs).map { vs =>
+            val saved = vs.map(_ => LocalAnon(fresh()))
+            val writes: List[BoolExpr[A]] =
+              muts(id).zip(saved).map { case (m, v) => SetMut(m, v) }
+            vs.zip(saved).foldRight(writes.reduceRight(And(_, _))) {
+              case ((v, n), rest) => LetBool(Left(n), v, rest)
+            }
+          }
+        case SetMut(id, rhs) => loop(rhs).map(SetMut(id, _))
+        case TrueConst       => Eval.now(TrueConst)
+      }
+    }
+
+    def loop(e: Expr[A]): Eval[Expr[A]] = Eval.defer {
+      e match {
+        case c: CheapExpr[A] => cheap(c)
+        case Lambda(cs, rec, args, body) =>
+          (cs.traverse(loop), loop(body)).mapN(Lambda(_, rec, args, _))
+        case WhileExpr(c, effect, result) =>
+          (bool(c), loop(effect)).mapN(WhileExpr(_, _, result))
+        case App(fn, args) => (loop(fn), args.traverse(loop)).mapN(App(_, _))
+        case Let(n, Let(x, v, tail), in) if sizes.contains(ref(n)) =>
+          loop(Let(x, v, Let(n, tail, in)))
+        case Let(n, LetMut(m, tail), in) if sizes.contains(ref(n)) =>
+          loop(LetMut(m, Let(n, tail, in)))
+        case Let(n, Always(c, tail), in) if sizes.contains(ref(n)) =>
+          loop(Always(c, Let(n, tail, in)))
+        case Let(name, rhs, in) =>
+          (bindings(name, rhs), loop(in)).mapN(Let.bindAll(_, _))
+        case LetMut(id, in) =>
+          val ids = if (sizes.contains(id)) muts(id) else id :: Nil
+          loop(in).map(LetMut.bindAll(ids, _))
+        case If(c, t, f) => (bool(c), loop(t), loop(f)).mapN(If(_, _, _))
+        case SwitchVariant(on, fam, cases, default) =>
+          (cheap(on), cases.traverse { case (v, branch) =>
+            loop(branch).map((v, _))
+          }, default.traverse(loop)).mapN(SwitchVariant(_, fam, _, _))
+        // Lowering already saves tail-call arguments in immutable lets.
+        // Preserve the assignment chain recognized by loop optimizations.
+        case Always(SetMut(id, src: Ref), in) if sizes.contains(id) =>
+          loop(in).map(Always.setAll(muts(id).zip(fields(src)), _))
+        case Always(c, in) => (bool(c), loop(in)).mapN(Always(_, _))
+        case PrevNat(of)   => loop(of).map(PrevNat(_))
+        case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat => Eval.now(e)
+      }
+    }
+
+    loop(expr).value
+  }
+}

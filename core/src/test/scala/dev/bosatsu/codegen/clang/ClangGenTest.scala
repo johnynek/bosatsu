@@ -1179,10 +1179,10 @@ def rotate(n: Int, a: Int, b: Int) -> Int:
     val fn = extractCFunction(code, "Products_l_rotate(")
     assert(!fn.contains("alloc_struct"), fn)
     assert(!fn.contains("get_struct_index"), fn)
+    assert(!fn.contains("bsts_c_product"), fn)
     val loop = fn.drop(fn.indexOf("while ("))
-    assert(loop.contains(".f0;") && loop.contains(".f1;"), fn)
-    assert(loop.contains("(struct bsts_c_product2){bsts_c_b_y0,"), fn)
-    assert(loop.contains("bsts_c_b_x0};"), fn)
+    assert(loop.contains(" = bsts_c_b_y0;"), fn)
+    assert(loop.contains(" = bsts_c_b_x0;"), fn)
   }
 
   test("C selects a flat worker for projections but boxes the same function as a value") {
