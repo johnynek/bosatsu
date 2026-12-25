@@ -1452,26 +1452,21 @@ object Command {
                     )
                 }
                 prevLib <- prevLibPath.traverse(platformIO.readLibrary(_))
-                prevLibDec <- prevLib.traverse { lib =>
-                  PreviousLibrary.load(lib, conf.nextVersion)(DecodedLibrary.decode(_, Nil))
-                }
                 packages <- platformIO.readPackages(packs)
                 depLibs <- deps.traverse(platformIO.readLibrary(_))
                 decLibs <- depLibs.traverse(DecodedLibrary.decode(_))
                 depMap = decLibs.iterator.map { lib =>
-                  ((lib.protoLib.name, lib.version), lib)
+                  ((lib.name, lib.version), lib)
                 }.toMap
                 directDeps = conf.publicDeps ::: conf.privateDeps
                 directDepDecodes = directDeps.flatMap { dep =>
-                  depMap.get((dep.name, Library.versionOrZero(dep)))
+                  depMap.get((Name(dep.name), Library.versionOrZero(dep)))
                 }
                 publicDepClosureLibs <-
                   if (directDepDecodes.isEmpty) moduleIOMonad.pure(Nil)
                   else publicDepClosureFromCas(cas, directDepDecodes)
-                prevPublicDepLibs <- prevLibDec match {
-                  case None          => moduleIOMonad.pure(Nil)
-                  case Some(prevDec) =>
-                    val prevDeps = prevDec.publicDepsForDiff
+                previous <-
+                  PreviousLibrary.loadForAssembly(prevLib, conf.nextVersion, depMap) { prevDeps =>
                     if (prevDeps.isEmpty) moduleIOMonad.pure(Nil)
                     else {
                       def fromCas(
@@ -1484,7 +1479,7 @@ object Command {
                       val initial = prevDeps
                         .traverse { dep =>
                           depMap.get(
-                            (dep.name, Library.versionOrZero(dep))
+                            (Name(dep.name), Library.versionOrZero(dep))
                           ) match {
                             case Some(existing) =>
                               moduleIOMonad.pure(Some(existing))
@@ -1539,7 +1534,8 @@ object Command {
                         }
                       }
                     }
-                }
+                  }
+                (prevLibDec, prevPublicDepLibs) = previous
                 maybeNewLib = conf.assemble(
                   vcsIdent = gitSha,
                   prevLibDec,

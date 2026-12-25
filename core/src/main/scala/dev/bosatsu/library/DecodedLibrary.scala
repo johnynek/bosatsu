@@ -38,16 +38,56 @@ object PreviousLibrary {
     def publicDepsForDiff: List[proto.LibDependency] = Nil
   }
 
+  private def historyOnly[A](
+      lib: Hashed[A, proto.Library],
+      next: Version
+  ): Option[History[A]] =
+    Library.getVersion(lib.arg).collect {
+      case v if v.justBefore(next) && v.diffKindTo(next).isMajor =>
+        History(v, lib.hash, lib.arg)
+    }
+
   private[bosatsu] def load[F[_]: Applicative, A](
       lib: Hashed[A, proto.Library],
       next: Version
   )(
       decode: Hashed[A, proto.Library] => F[DecodedLibrary[A]]
   ): F[PreviousLibrary[A]] =
-    Library.getVersion(lib.arg) match {
-      case Some(v) if v.justBefore(next) && v.diffKindTo(next).isMajor =>
-        Applicative[F].pure(History(v, lib.hash, lib.arg))
-      case _ => decode(lib).widen[PreviousLibrary[A]]
+    historyOnly(lib, next) match {
+      case Some(history) => Applicative[F].pure(history)
+      case None          => decode(lib).widen[PreviousLibrary[A]]
+    }
+
+  // Resolve the old public dependencies before decoding. Both the previous
+  // packages and the API comparison need their interfaces. A major release
+  // skips both operations, even if the old dependencies are unavailable.
+  private[bosatsu] def loadForAssembly[F[_], A: Algo](
+      previous: Option[Hashed[A, proto.Library]],
+      next: Version,
+      supplied: Map[(Name, Version), DecodedLibrary[A]]
+  )(
+      resolvePublic: List[proto.LibDependency] => F[List[DecodedLibrary[A]]]
+  )(implicit
+      F: MonadError[F, Throwable],
+      C: CanPromise[F]
+  ): F[(Option[PreviousLibrary[A]], List[DecodedLibrary[A]])] =
+    previous match {
+      case None => F.pure((None, Nil))
+      case Some(lib) =>
+        historyOnly(lib, next) match {
+          case Some(history) => F.pure((Some(history), Nil))
+          case None =>
+            resolvePublic(lib.arg.publicDependencies.toList).flatMap { public =>
+              val available = supplied ++ public.map(dep => (dep.name, dep.version) -> dep)
+              val interfaces = DecodedLibrary.allDeps(lib.arg).flatMap { dep =>
+                available
+                  .get((Name(dep.name), Library.versionOrZero(dep)))
+                  .toList
+                  .flatMap(_.interfaces)
+              }
+              DecodedLibrary.decode(lib, interfaces).map(decoded => (Some(decoded), public))
+            }
+        }
     }
 }
 
@@ -286,6 +326,13 @@ object DecodedLibrary {
       decoded <- F.fromTry(tryDecoded)
     } yield decoded
 
+  private[library] def allDeps(lib: proto.Library): List[proto.LibDependency] =
+    (
+      lib.publicDependencies.toList :::
+        lib.privateDependencies.toList :::
+        lib.unusedTransitivePublicDependencies.toList
+    ).distinct
+
   def decodeWithDeps[F[_], A: Algo](
       protoLib: Hashed[A, proto.Library]
   )(getDep: proto.LibDependency => F[Hashed[A, proto.Library]])(implicit
@@ -295,13 +342,6 @@ object DecodedLibrary {
     type Key = (Name, Version)
     type Cache = Map[Key, DecodedLibrary[A]]
     type Cached[T] = StateT[F, Cache, T]
-
-    def allDeps(lib: proto.Library): List[proto.LibDependency] =
-      (
-        lib.publicDependencies.toList :::
-          lib.privateDependencies.toList :::
-          lib.unusedTransitivePublicDependencies.toList
-      ).distinct
 
     def depKey(dep: proto.LibDependency): F[Key] =
       Library.getVersion(dep) match {

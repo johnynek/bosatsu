@@ -81,6 +81,28 @@ class LibConfigTest extends munit.FunSuite {
     }
   }
 
+  test("validation rejects skipped versions and history loaded for a different release") {
+    val old = lib("root", Version(1, 2, 3), Nil, Nil)
+    val history = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, Version(2, 0, 0)) {
+      _ => fail("a major release only needs history")
+    }
+
+    def errors(next: Version, previous: Option[PreviousLibrary[Algo.Blake3]]) =
+      LibConfig.init(old.name, "repo", next)
+        .validatePacks(previous, Nil, Nil, Nil, Nil)
+        .fold(_.toList, _ => fail(s"expected validation to reject $next"))
+
+    val skipped = Version(1, 2, 5)
+    assertEquals(
+      errors(skipped, Some(old)),
+      List(LibConfig.Error.VersionNotAdjacent(old.version, skipped))
+    )
+    assertEquals(
+      errors(Version(1, 2, 4), history),
+      List(LibConfig.Error.InvalidPreviousLib("API comparison needs decoded packages", old.protoLib))
+    )
+  }
+
   private def typeCheckOne(src: String): PackageMap.Compiled =
     Par.noParallelism {
       val pack = dev.bosatsu.Parser.unsafeParse(Package.parser, src)
