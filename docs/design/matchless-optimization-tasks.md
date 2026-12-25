@@ -1,11 +1,11 @@
 # Matchless correctness and optimization tasks
 
-Keep the shared IR small. Put pattern semantics in [StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
-and [PatternCompiler](../../core/src/main/scala/dev/bosatsu/matchless/PatternCompiler.scala).
-Let backends choose how to scan, slice and dispatch. Preserve the evaluation order of
-`And`, the effects of `Always` and `SetMut`, and the current loop exit protocol.
-Those already translate to straightforward C. Avoid reintroducing a backend-specific
-pattern interpreter or adding boolean nodes without a concrete use.
+Plan string and list searches once in the compiler. Lower the plan through
+[StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
+and [PatternCompiler](../../core/src/main/scala/dev/bosatsu/matchless/PatternCompiler.scala)
+to existing Matchless expressions. Backends specialize scans, slices and
+dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
+`SetMut`, and the current loop exit protocol.
 
 ## 1. Correctness
 
@@ -56,84 +56,179 @@ pattern interpreter or adding boolean nodes without a concrete use.
   tests the tag. Regressions check capture writes before branch selection and
   reads before a later write.
 
-## 2. String pattern matching and dispatch
+## 2. String and list pattern matching
 
-Today lowering uses `CompareLit` and four Predef calls, `partition_String`,
-`rpartition_String`, `uncons_String` and `tail_or_empty_String`. Most searches
-represent the current position as a suffix string. The costs below come from
-reviewing generated C. Record Matchless and C for each case, then measure runtime
-and allocation changes separately.
+Use one compile-time algorithm to choose which positions to try, in what order,
+and when to stop. A string cursor is a position in the original string. A list
+cursor is the remaining list. Neither needs a new `Expr` or `BoolExpr` variant.
+The planner disappears during lowering. Generated code should contain direct
+tests and loops with only the state the pattern needs. Track both the size
+of the Matchless tree and the work in the generated code. A smaller tree
+that hides a second scan or allocates a suffix is a regression.
 
-### 2.1 Simplify common shapes with the existing IR
+### 2.1 Share the search algorithm
 
-- [ ] For `"http://${_}"`, skip the unused partition in `withPrefixRest` after
-  the two range comparisons. With a cursor, use a length check and a prefix
-  comparison. For `"prefix:${rest}"`, slice at the known boundary without
-  rechecking the prefix or allocating an option and a tuple.
-- [ ] For `"${k}=${v}"`, use the two results of one partition. The search
-  loop can partition up to three times to reconstruct captures. For
-  `"${_}foo${_}"`, only existence matters.
-- [ ] For `"${_}!"`, use one reverse partition and check for an empty right
-  side. Avoid visiting every `!`. With a cursor, compare at the end directly.
-- [ ] For a terminal literal, use equality on the remaining string. For one
-  wildcard character followed by an ignored tail, use a nonempty test.
-- [ ] Apply the shortcuts only when the continuation cannot require another split.
-  Include repeated and overlapping delimiters and guard failures in regressions.
-- [ ] Reconsider `buildStringSearchPlan` after consuming a deterministic prefix.
-  For `"p${_}a${_}b"` on `p` followed by many `a`s with no `b`, avoid
-  rescanning the same suffix for each candidate. Compare work at doubled lengths.
-  Replace tests that require a particular number of loops with checks for the
-  intended search behavior.
+- [ ] Replace the separate segment planners in `StringMatcher` and
+  `PatternCompiler` with a shared planner parameterized by the operations for
+  each sequence. Keep literal runs intact for native string search. Let list
+  items use the full pattern compiler, including nested patterns and unions.
+- [ ] Consume the anchored prefix first, then plan the remainder. Divide it
+  into fixed-width runs separated by globs (`${...}` or `*...`). A run consumes
+  a known number of code points or list elements, even when the encoded byte
+  length varies. Anchor the final run at the end unless a trailing glob can
+  absorb the rest. A lone remaining glob takes the entire suffix.
+- [ ] Try each unanchored run at the earliest legal position. On a partial
+  match or a retry, advance one element from the candidate **start** so
+  overlaps survive. For example, `"${_}aa${rest}"` on `aaa` must allow a
+  guard to reject `rest = "a"` and accept `rest = ""`.
+- [ ] Stop once a run matches and the remaining pattern starts with a glob
+  but has no structural match. Any solution from a later position would
+  also work here by letting that glob absorb the extra gap.
 
-### 2.2 Represent positions without allocating suffix strings
+For example, match `"p${_}a${_}b"` and `[.'p', *_, .'a', *_, .'b']` against
+`p` followed by many `a`s. After consuming `p`, the first `a` leaves a suffix
+that cannot end in `b`. Trying every later `a` repeats the same failed search.
+Lists already stop after the first such failure in
+`searchFixedListWindowEarlyStop`. Strings currently call
+`buildStringSearchPlan` only at entry, missing this case after a prefix.
 
-- [ ] Prototype compiler-private intrinsics using `App(Global(...))`, following
-  `Int64Intrinsics`. Keep the subject fixed and use opaque positions. Test
-  success with `CompareInt64` against zero. A search miss returns `-1`.
-  Define the contract for each operation before implementing it.
+- [ ] Preserve the first complete decomposition accepted by the continuation.
+  Try glob lengths shortest first, varying the rightmost choice fastest.
+  Exhaust each outer union arm in source order. For a union inside a list
+  item, try its arms at the current position before advancing the window.
+  Preserve this order even without a guard.
+- [ ] Distinguish a structural miss from rejection of a particular binding.
+  A failed guard can depend on an earlier capture. Resume at the next
+  choice in order. Skip retries only with a proof that the continuation
+  cannot distinguish them. Keep candidate bindings local until success.
 
-  | Operation | Result |
-  | --- | --- |
-  | `len(s)` | End position |
-  | `match_lit(s, at, lit)` | End of an anchored match or a miss |
-  | `find_lit(s, from, lit)`, `ends_lit(s, from, lit)` | Start of the first or end-anchored match in the remaining range, or a miss |
-  | `next_char(s, at)`, `char_at(s, at)` | Next boundary or a miss, and the character at a known valid position |
-  | `substring(s, start, end)` | Materialized capture over a half-open range |
+### 2.2 Lower the plan to cursors
 
-- [ ] Keep offsets internal. Use UTF-8 bytes in C, UTF-16 units on the JVM and
-  code points in Python. Only intrinsics advance positions. On retry, advance one
-  code point from the candidate **start** so overlaps survive. Define empty
-  literal behavior and guarantee progress. Materialize only captures needed by
-  a guard or a selected branch, as late as possible.
-- [ ] In C, check bounds before byte comparisons, handle embedded NULs, and
-  keep the owner alive across scans. Verify both inline and heap strings.
-  Avoid pointers into temporary inline values. Check conversions between runtime
-  lengths and signed positions.
-- [ ] If offsets prove too cumbersome, evaluate **one alternative** before
-  expanding the IR. A deterministic `StringSplit` predicate could support
-  prefix, suffix, find and uncons with optional output cells written only on
-  success. With no outputs it is a pure test. Compare allocation, complexity
-  and code size against the intrinsic prototype. Keep retry logic in Matchless.
-- [ ] Carry a cursor across loop iterations when a variable is used only as
-  the subject and updated only to its own suffix. Generalize [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
-  beyond the two-argument fold. Test a three-argument tokenizer, early exit,
-  reassignment, escaping suffixes and the existing optimized counting loop.
+| Operation | `String` | `List[A]` |
+| --- | --- | --- |
+| Start and save | Start at zero and save offsets | Start at the list and save tails |
+| Test exhaustion | Compare with the end position | Test for the empty constructor |
+| Read and advance | Decode one code point and advance to its end | Project head and tail after the nonempty test |
+| Find a run | Search for its leading literal when present | Slide a fixed window over successive tails |
+| Anchor at the end | Compare a final literal directly at the end | Advance a lead cursor one run ahead of a lagging cursor |
+| Capture | Slice a half-open range | Reuse a suffix or construct a bounded prefix |
 
-### 2.3 Share literal dispatch and measure the result
+- [ ] Bind the subject once. Emit comparisons, projections and `If` directly
+  for deterministic tests. Use `Let` and `LetBool` to share results and
+  `WhileExpr` for scans. Keep the remaining search outside the retry loop
+  when a segment can commit to its first match. Avoid duplicating the
+  continuation in the tree or allocating runtime iterators and closures.
+- [ ] Use [ListExpr](../../core/src/main/scala/dev/bosatsu/matchless/ListExpr.scala)
+  for list cursors. An ignored splice needs no accumulator. Reuse a captured
+  tail directly. For a named prefix, defer reversal until a guard or the
+  selected body needs the value. Avoid rebuilding it for rejected candidates
+  whose guards inspect only other bindings.
+- [ ] Express string operations as compiler-private, saturated
+  `App(Global(...), ...)` calls. Centralize identities, signatures and
+  extractors following [Int64Intrinsics](../../core/src/main/scala/dev/bosatsu/Int64Intrinsics.scala).
+  Expose the recognizer to backend authors. Handle these calls directly in
+  the interpreter and backends, outside source Predef and ordinary global
+  dependency resolution. Bind a computed position once and use
+  `CompareInt64` to check `position >= 0`.
 
-- [ ] Group keys with a shared destination, preserving source priority and guard
-  fallthrough. Try recovering a dispatch table from existing comparisons first.
-  Consider a shared `SwitchLit` only if lowering discards information that
-  backends need. Keep the existing `SwitchVariant` fast path.
-- [ ] Decode a character once for a C switch or range test. Check that
+| String operation | Contract |
+| --- | --- |
+| `len(s)` | End position in the backend's native units |
+| `match_lit(s, at, lit)` | End of a literal anchored at `at`, or `-1` |
+| `find_lit(s, from, lit)` | First start at or after `from`, or `-1` |
+| `after_lit(start, lit)` | End of a proven match, computed from the literal's native width |
+| `ends_lit(s, from, lit)` | Start of a match ending at `len(s)` and starting at or after `from`, or `-1` |
+| `next_char(s, at)` | Next code point boundary, or `-1` at the end |
+| `char_at(s, at)` | Code point at a valid nonterminal boundary |
+| `substring(s, start, end)` | The capture over `[start, end)` |
+
+- [ ] Keep positions opaque outside these operations. Use UTF-8 bytes in C,
+  UTF-16 units on the JVM and code points in Python. Only pass valid code
+  point boundaries for the same subject. Fold the width in `after_lit` at
+  code generation time. Fuse character reads and advances into one decode.
+  Empty literals match at the supplied position, or at the end for
+  `ends_lit`. Elide empty runs and ensure every retry advances or stops.
+- [ ] In C, keep positions unboxed in the scan, validate signed length
+  conversions, check bounds before byte comparisons and handle embedded NULs.
+  Keep the owner alive for inline and heap strings. Never retain a pointer
+  into a temporary inline value.
+- [ ] Track string captures as boundaries. Materialize only the values a
+  guard reads, then any remaining live captures on success. Reuse values
+  across the guard and body when the binding is unchanged.
+
+### 2.3 Check equivalent patterns with ScalaCheck
+
+- [ ] Extend the [exhaustive split tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala)
+  with a generator for a subject, a pattern and a guard in the common
+  language. Render each case as both a `String` and a `List[Char]`. Expand a
+  literal into individual characters, map `$.{c}` to `c` and `${xs}` to
+  `*xs`, and translate wildcards likewise. Separate globs with at least one
+  item. Generate ordered alternatives with the same binders and translate
+  guards over captures, such as equality and prefix tests, to both forms.
+  Shrink the shared case so both renderings stay valid.
+- [ ] Build an independent oracle over small vectors of Unicode scalar values.
+  Enumerate arms and legal splits in language order, test each complete
+  binding with the generated guard and take the first accepted result.
+  Represent failure distinctly from a successful match with empty captures.
+  Normalize strings and captured spans to code point sequences before comparison.
+- [ ] **Equivalence.** Require both normalized results to equal the oracle's
+  result, including success, selected branch and every bound value. Run with
+  optimizations on and off. When several splits yield identical values, use
+  named spans to make the split observable in additional cases.
+- [ ] **Priority and retry.** An always-true guard must agree with no guard.
+  Rejecting early candidates must select the first later acceptable split
+  or fall through when none exists. Include guards on several captures,
+  overlapping delimiters, repeated literals, competing arms and all-reject
+  cases. Retain separate list tests for nested patterns and item unions.
+- [ ] Exercise empty inputs and captures, exact boundaries, ASCII, multibyte
+  and astral characters, and embedded NULs. Replay a reproducible sample and
+  minimized counterexamples through the interpreter, C and Python against
+  the same oracle.
+
+### 2.4 Verify generated code and search cost
+
+Use the following as acceptance tests for the cursor lowering. Record the
+[Matchless output](matchless-edn.md) and generated C before and after. Check
+for redundant nodes and duplicated continuations. Verify that scans avoid
+temporary suffixes, partition tuples and options. Assert the work performed
+and allocations independently of the number of IR loops.
+
+| Pattern without a guard | Expected work |
+| --- | --- |
+| `"http://${_}"` | One bounded prefix test, no slice |
+| `"prefix:${rest}"` | One prefix test and at most one live suffix slice |
+| `"${k}=${v}"` | One find, reuse both boundaries, slice only live captures |
+| `"${_}foo${_}"` | Existence test only |
+| `"${_}!"` | One anchored suffix comparison |
+| `"$.{c}end"` | Decode once and compare exactly the remaining range with `end` |
+| `"$.{_}${_}"` | Nonempty test only |
+| `[head, *tail]` | One nonempty test and live projections, no copy |
+| `[*_, x, y]` | One traversal with a two-item lag, no prefix allocation |
+
+- [ ] For a **fixed, flat, unguarded** pattern with constant-cost item tests
+  and no nested choices, require linear search work in the input length.
+  Count inspected units inside scans as well as cursor steps. Double the
+  input length on the missing-`b` example in §2.1, with and without the
+  prefix, and check a linear bound for both representations.
+- [ ] Count candidate visits, guard calls and capture allocations separately.
+  For `[*_, x, *_, y, *_] if pred(x, y)` and its string equivalent, an
+  arbitrary predicate can reject all `n(n-1)/2` pairs. Preserve the required
+  calls while avoiding repeated work unrelated to the guard.
+- [ ] Teach [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
+  to recognize cursor operations alongside existing Predef calls. Carry the
+  cursor across iterations when the subject is used only for matching and
+  updated only to its own suffix. Check a three-argument tokenizer, early
+  exit, reassignment, escaping suffixes and the optimized counting loop.
+- [ ] Share literal dispatch across arms using existing comparisons. Preserve
+  priority, guard fallthrough and the `SwitchVariant` fast path. Decode a
+  character once for a C switch or range test. Check that
   `.'0' | .'1' | .'2'` shares its branch and remains recognizable to
-  `StringLoop.countWhen`. For exact string cases try length buckets and shared
-  prefixes before final equality. Compare with the current linear chain.
-- [ ] Use the [JSON parser](../../test_workspace/Bosatsu/Json.bosatsu) to exercise
-  common escape prefixes and four consecutive hex characters. Compare generated
-  size, scans, allocations and throughput for short and long subjects, hits and
-  misses. Include ASCII, multibyte, astral and embedded-NUL input. Check results
-  across the interpreter, C and Python against the same reference cases.
+  `StringLoop.countWhen`. For exact strings, compare length buckets and
+  shared prefix tests with the current linear chain.
+- [ ] Measure generated code size, scans, allocations and throughput for short
+  and long subjects, hits and misses. Include the [JSON parser](../../test_workspace/Bosatsu/Json.bosatsu)
+  for escape prefixes and four consecutive hex characters, and equivalent
+  list workloads for splices, late failures and captures.
 
 ## 3. Consistency and a smaller AST
 
