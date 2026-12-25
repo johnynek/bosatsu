@@ -257,12 +257,12 @@ object Expr {
   @annotation.tailrec
   def readsMutable[A](expr: Expr[A]): Boolean =
     expr match {
+      case _: Capture[A] | _: ConsExpr => false
       // Cheap arguments are common when inlining. Follow a chain of
       // projections to its base without allocating a traversal worklist.
       case GetEnumElement(base, _, _, _, _) => readsMutable(base)
       case GetStructElement(base, _, _)     => readsMutable(base)
       case LocalAnonMut(_)                  => true
-      case _: CheapExpr[A] | _: ConsExpr    => false
       case _ =>
         ExprTraversal.existsValue(expr, enterBodies = true) {
           case LocalAnonMut(_) | WhileExpr(_, _, _) => true
@@ -341,9 +341,7 @@ object Expr {
           loopExpr(ge.arg)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
-        case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
-            MakeStruct(_) | SuccNat | ZeroNat =>
+        case _: Capture[A] | LocalAnonMut(_) | _: ConsExpr =>
           false
       }
 
@@ -420,9 +418,7 @@ object Expr {
           loopExpr(ge.arg)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
-        case Local(_) | ClosureSlot(_) | LocalAnonMut(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat =>
+        case _: Capture[A] | LocalAnonMut(_) | _: ConsExpr =>
           false
       }
 

@@ -29,17 +29,8 @@ object ReuseConstructors {
 
     def isImmutableCheap(ex: Expr[A]): Boolean =
       ex match {
-        case Local(_) | ClosureSlot(_) | LocalAnon(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) =>
-          true
-        case ge: GetEnumElement[?] =>
-          isImmutableCheap(ge.arg)
-        case gs: GetStructElement[?] =>
-          isImmutableCheap(gs.arg)
-        case LocalAnonMut(_) =>
-          false
-        case _ =>
-          false
+        case cheap: CheapExpr[A] => !Expr.readsMutable(cheap)
+        case _                   => false
       }
 
     // Only share constructor creation with immutable cheap args.

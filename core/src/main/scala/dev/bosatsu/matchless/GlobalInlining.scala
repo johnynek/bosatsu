@@ -843,10 +843,8 @@ object GlobalInlining {
   private def freeMutableAnonIds[A](expr: Expr[A]): Set[Long] = {
     def loopExpr(ex: Expr[A], boundMuts: Set[Long]): Set[Long] =
       ex match {
-        case Lambda(captures, _, _, body) =>
-          captures.iterator.foldLeft(loopExpr(body, boundMuts)) { case (acc, cap) =>
-            acc ++ loopExpr(cap, boundMuts)
-          }
+        case Lambda(_, _, _, body) =>
+          loopExpr(body, boundMuts)
         case WhileExpr(cond, effectExpr, result) =>
           val resultIds =
             if (boundMuts(result.ident)) Set.empty else Set(result.ident)
@@ -880,10 +878,7 @@ object GlobalInlining {
           loopExpr(ge.arg, boundMuts)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) |
-            LocalAnon(_) | Literal(_) | LitInt64(_) |
-            MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
+        case _: Capture[A] | _: ConsExpr =>
           Set.empty
       }
 
