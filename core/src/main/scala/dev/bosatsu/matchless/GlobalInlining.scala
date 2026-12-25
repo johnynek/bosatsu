@@ -147,11 +147,14 @@ object GlobalInlining {
                 s"missing let $name in cleaned Matchless package $pack for scope $scope"
               )
             )
+          // Fold with the local known-value environment after inlining, so
+          // cleanup can decide branches and callers see the folded summary.
           val rewrittenExpr =
             refreshAnonBinders(
               postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
-                localPassOptions
+                localPassOptions,
+                foldConstants = true
               )
             )
           val available1 =
@@ -461,7 +464,7 @@ object GlobalInlining {
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
-            .fold(global: Expr[K])(loop)
+            .fold(FoldConstants.global(global): Expr[K])(loop)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -481,7 +484,7 @@ object GlobalInlining {
       ex match {
         case global @ Global(from, pack, name) =>
           inlineCheapReference(from, pack, name)
-            .fold(global: CheapExpr[K])(loopCheap)
+            .fold(FoldConstants.global(global))(loopCheap)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)

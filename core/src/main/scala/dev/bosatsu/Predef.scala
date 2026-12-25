@@ -945,22 +945,22 @@ object PredefImpl {
   // -64 before negating so that Long.MinValue needs no special case, and
   // they check the range themselves because the JVM uses only the low six
   // bits of a shift count.
-  private def shiftLeftInt64(value: Long, amount: Long): Long =
+  private[bosatsu] def shiftLeftInt64(value: Long, amount: Long): Long =
     if (amount >= 64L) 0L
     else if (amount >= 0L) value << amount.toInt
     else shiftRightInt64(value, if (amount <= -64L) 64L else -amount)
 
-  private def shiftRightInt64(value: Long, amount: Long): Long =
+  private[bosatsu] def shiftRightInt64(value: Long, amount: Long): Long =
     if (amount >= 64L) { if (value < 0L) -1L else 0L }
     else if (amount >= 0L) value >> amount.toInt
     else shiftLeftInt64(value, if (amount <= -64L) 64L else -amount)
 
-  private def shiftRightUnsignedInt64(value: Long, amount: Long): Long =
+  private[bosatsu] def shiftRightUnsignedInt64(value: Long, amount: Long): Long =
     if (amount >= 64L) 0L
     else if (amount >= 0L) value >>> amount.toInt
     else shiftLeftInt64(value, if (amount <= -64L) 64L else -amount)
 
-  private def floorDivInt64(left: Long, right: Long): Long =
+  private[bosatsu] def floorDivInt64(left: Long, right: Long): Long =
     if (right == 0L) 0L
     else if ((left == Long.MinValue) && (right == -1L)) Long.MinValue
     else {
@@ -970,7 +970,7 @@ object PredefImpl {
       else quot
     }
 
-  private def floorModInt64(left: Long, right: Long): Long =
+  private[bosatsu] def floorModInt64(left: Long, right: Long): Long =
     if (right == 0L) left
     else if ((left == Long.MinValue) && (right == -1L)) 0L
     else {

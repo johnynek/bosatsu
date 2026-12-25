@@ -11,13 +11,15 @@ import java.math.BigInteger
   * compare. Lowering and the Matchless cleanup fold `int_to_Int64` and
   * `int_low_bits_to_Int64` applied to an `Int` literal into a constant (see
   * `literalConversion`), so the interpreter and every code generator
-  * receive an `Int64` constant.
+  * receive an `Int64` constant. Before publishing each inlining summary,
+  * Matchless also folds the signed bounds, arithmetic, shifts and the
+  * conversion back to `Int` on known operands.
   *
   * These rewrites only look at the package and binding name. They agree
   * with the runtimes only when `Int64` is an external type, which each
   * backend stores directly as a 64-bit integer (the C runtime packs it into
-  * the `BValue`), and each rewritten name is an `external def` with exactly
-  * the core type.
+  * the `BValue`), and each rewritten name is an external with the core
+  * type.
   *
   * The compiler establishes that precondition as follows. Library builds
   * reject `Bosatsu/` packages outside the core library, both in their own
@@ -75,6 +77,45 @@ object Int64Intrinsics {
           ReservedPackage.Int64.value("int_low_bits_to_Int64"),
           Type.Fun(Type.IntType, int64Type)
         )
+    case Int64ToInt
+        extends Intrinsic(
+          ReservedPackage.Int64.value("int64_to_Int"),
+          Type.Fun(int64Type, Type.IntType)
+        )
+    // Folded during global inlining.
+    case MinValue
+        extends Intrinsic(ReservedPackage.Int64.value("min_value_Int64"), int64Type)
+    case MaxValue
+        extends Intrinsic(ReservedPackage.Int64.value("max_value_Int64"), int64Type)
+    case Add
+        extends Intrinsic(ReservedPackage.Int64.value("add_Int64"), binary(int64Type))
+    case Sub
+        extends Intrinsic(ReservedPackage.Int64.value("sub_Int64"), binary(int64Type))
+    case Mul
+        extends Intrinsic(ReservedPackage.Int64.value("mul_Int64"), binary(int64Type))
+    case Div
+        extends Intrinsic(ReservedPackage.Int64.value("div_Int64"), binary(int64Type))
+    case Mod
+        extends Intrinsic(ReservedPackage.Int64.value("mod_Int64"), binary(int64Type))
+    case ShiftLeft
+        extends Intrinsic(ReservedPackage.Int64.value("shift_left_Int64"), binary(int64Type))
+    case ShiftRight
+        extends Intrinsic(ReservedPackage.Int64.value("shift_right_Int64"), binary(int64Type))
+    case ShiftRightUnsigned
+        extends Intrinsic(
+          ReservedPackage.Int64.value("shift_right_unsigned_Int64"),
+          binary(int64Type)
+        )
+
+    // core_alpha 9 used Int shift counts. Its artifacts must still decode
+    // for version comparisons. Folding requires two LitInt64 operands, so
+    // calls with that signature never match.
+    def accepts(found: Type): Boolean =
+      found.sameAs(expectedType) || (this match {
+        case ShiftLeft | ShiftRight | ShiftRightUnsigned =>
+          found.sameAs(Type.Fun(NonEmptyList.of(int64Type, Type.IntType), int64Type))
+        case _ => false
+      })
   }
 
   private val intrinsicByName: Map[Identifier, Intrinsic] =
@@ -121,9 +162,9 @@ object Int64Intrinsics {
       name: Identifier
   ): Option[BigInteger => LiteralConversion] =
     get(pack, name).flatMap {
-      case Intrinsic.IntLowBitsToInt64            => Some(lowBitsOfLiteral)
-      case Intrinsic.IntToInt64                   => Some(checkedLiteral)
-      case Intrinsic.EqInt64 | Intrinsic.CmpInt64 => None
+      case Intrinsic.IntLowBitsToInt64 => Some(lowBitsOfLiteral)
+      case Intrinsic.IntToInt64        => Some(checkedLiteral)
+      case _                          => None
     }
 
   enum Violation derives CanEqual {
@@ -156,7 +197,8 @@ object Int64Intrinsics {
         case Violation.Int64NotExternal =>
           "Int64 must be declared `external type Int64`"
         case Violation.NotExternalDef(i) =>
-          s"${i.name.sourceCodeRepr} must be declared `external def` with type ${showType(i.expectedType)}"
+          val declaration = if (i.expectedType.sameAs(int64Type)) "external" else "external def"
+          s"${i.name.sourceCodeRepr} must be declared `$declaration` with type ${showType(i.expectedType)}"
         case Violation.WrongType(i, found) =>
           s"${i.name.sourceCodeRepr} must have type ${showType(i.expectedType)}, found ${showType(found)}"
       }
@@ -191,10 +233,10 @@ object Int64Intrinsics {
         if (types.getType(packageName, typeName).exists(isExternalType)) Nil
         else Violation.Int64NotExternal :: Nil
       val defs = Intrinsic.values.toList.flatMap { i =>
-        // TypeEnv values hold exactly the external defs.
+        // TypeEnv values hold exactly the externals.
         types.getExternalValue(packageName, i.name) match {
           case Some(found) =>
-            if (found.sameAs(i.expectedType)) Nil
+            if (i.accepts(found)) Nil
             else Violation.WrongType(i, found) :: Nil
           case None =>
             if (letNames(i.name)) Violation.NotExternalDef(i) :: Nil
@@ -235,7 +277,7 @@ object Int64Intrinsics {
       val defs = iface.exports.flatMap {
         case ExportedName.Binding(name, Referant.Value(found)) =>
           intrinsicByName.get(name).toList.flatMap { i =>
-            if (found.sameAs(i.expectedType)) Nil
+            if (i.accepts(found)) Nil
             else Violation.WrongType(i, found) :: Nil
           }
         case _ => Nil

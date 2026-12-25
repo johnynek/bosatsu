@@ -345,11 +345,25 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       },
       (Intrinsic.IntLowBitsToInt64, true) :: Nil
     )
-    // Names that are not intrinsics are unconstrained.
     assertEquals(
       violations(
         header + "export Int64, add_Int64\nexternal type Int64\n" +
           "external def add_Int64(a: Int64, b: Int) -> Int\n"
+      ).collect { case Violation.WrongType(i, _) => i },
+      Intrinsic.Add :: Nil
+    )
+    assertEquals(
+      violations(
+        header + "export Int64, min_value_Int64\nexternal type Int64\n" +
+          "external other: Int64\nmin_value_Int64 = other\n"
+      ),
+      Violation.NotExternalDef(Intrinsic.MinValue) :: Nil
+    )
+    // Names that are not intrinsics are unconstrained.
+    assertEquals(
+      violations(
+        header + "export Int64, and_Int64\nexternal type Int64\n" +
+          "external def and_Int64(a: Int64, b: Int) -> Int\n"
       ),
       Nil
     )
@@ -416,6 +430,15 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     val expected = "eq_Int64 must have type (Int64, Int64) -> Bool, found (Int64, Int64) -> Int"
     assertDecodeRejects(ProtoConverter.packagesFromProto(Nil, impl :: Nil), expected)
     assertDecodeRejects(ProtoConverter.interfaceFromProto(iface), expected)
+  }
+
+  test("core_alpha 9 Int64 shift signatures still decode") {
+    val (iface, impl) = renamedToInt64(
+      "package Bosatsu/Num/Int64\nexport Int64, shift_left_Int64\nexternal type Int64\n" +
+        "external def shift_left_Int64(a: Int64, n: Int) -> Int64\n"
+    )
+    assert(ProtoConverter.packagesFromProto(Nil, impl :: Nil).isSuccess)
+    assert(ProtoConverter.interfaceFromProto(iface).isSuccess)
   }
 
   test("decoding an interface whose Int64 is not an external type fails") {

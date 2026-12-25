@@ -4,16 +4,18 @@ import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.{canonicalLambda, hasSideEffect, isIdentity}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Int64Intrinsics.LiteralConversion
 import dev.bosatsu.rankn.DataRepr
-import dev.bosatsu.{Int64Intrinsics, Lit, StackSafe}
+import dev.bosatsu.{Lit, StackSafe}
 
 import cats.implicits._
 
 object SimplifyKnownConditions {
   // Evaluate selector-like tests against locally known pure values so inlining
   // can collapse branches such as `let x = False in if x then ... else ...`.
-  def simplifyKnownConditions[A](expr: Expr[A]): Expr[A] = {
+  def simplifyKnownConditions[A](
+      expr: Expr[A],
+      foldConstants: Boolean = false
+  ): Expr[A] = {
     case class KnownEnv(
         bindables: Map[Bindable, Expr[A]],
         anons: Map[Long, Expr[A]]
@@ -305,37 +307,28 @@ object SimplifyKnownConditions {
         case _ => canonicalLambda(fn)
       }
 
-    // Lowering folds an Int64 conversion of an Int literal that it can see.
-    // Inlining a helper or a constant can put a literal under such a call
-    // afterwards. Folding again here gives the interpreter and every code
-    // generator the constant, so `i64(3)` never costs a call at run time.
-    // Recognizing the call by name is sound for the reason given in
-    // Int64Intrinsics. This runs for every call that is not inlined, so it
-    // looks up the name, which is cheap, before the argument's value.
-    // The constant replaces the argument too. That drops no effect, because
-    // knownValue only sees through locals, constructors and projections.
-    def foldInt64Literal(
+    // Only known literals can replace the operands. In particular, never
+    // evaluate an arbitrary call, discard an effect or read a mutable slot.
+    def foldCall(
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         env: KnownEnv
-    ): Option[Expr[A]] =
+    ): Option[Expr[A]] = {
+      def resolve(arg: Expr[A]): Expr[A] =
+        knownValue(arg, env, Set.empty, Set.empty).getOrElse(arg)
+
       fn match {
-        case Global(_, pack, name) if args.tail.isEmpty =>
-          Int64Intrinsics.literalConversion(pack, name).flatMap { convert =>
-            knownValue(args.head, env, Set.empty, Set.empty).collect {
-              case Literal(Lit.Integer(value)) =>
-                convert(value) match {
-                  case LiteralConversion.Value(bits) =>
-                    LitInt64(bits)
-                  case LiteralConversion.SomeValue(bits) =>
-                    OptionExpr.some(LitInt64(bits))
-                  case LiteralConversion.NoValue =>
-                    OptionExpr.None
-                }
-            }
+        case Global(_, pack, name) =>
+          args.tail match {
+            case Nil =>
+              FoldConstants.unary(pack, name, resolve(args.head), foldConstants)
+            case right :: Nil if foldConstants =>
+              FoldConstants.binary(pack, name, resolve(args.head), resolve(right))
+            case _ => None
           }
         case _ => None
       }
+    }
 
     def recurExpr(ex: Expr[A], env: KnownEnv): Expr[A] =
       ex match {
@@ -364,7 +357,7 @@ object SimplifyKnownConditions {
             case lam: Lambda[A] if lam.arity == args1.length =>
               recurExpr(inlineApplyArgs(lam, args1), env)
             case _ =>
-              foldInt64Literal(resolvedFn, args1, env)
+              foldCall(resolvedFn, args1, env)
                 .getOrElse(App(resolvedFn, args1))
           }
         case Let(arg, value, in) =>
