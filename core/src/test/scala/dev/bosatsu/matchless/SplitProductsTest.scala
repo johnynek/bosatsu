@@ -243,6 +243,92 @@ class SplitProductsTest extends munit.FunSuite {
     }
   }
 
+  test("a search loop returns an existing entry and keeps the final Some(value)") {
+    val index = LocalAnonMut(2)
+    val done = Literal(Lit(2))
+    def exit(value: Expr[Unit]) =
+      Always.setAll(List(index -> done, slot -> value), Expr.UnitExpr)
+
+    def lookup(key: Int, expected: Value): Unit = {
+      val step = If(
+        CompareInt(index, CompareRel.Eq, Literal(Lit(key))),
+        Let(a, pair(index, one), exit(OptionExpr.some(Local(a)))),
+        If(
+          CompareInt(index, CompareRel.Eq, zero),
+          Always(SetMut(index, one), Expr.UnitExpr),
+          exit(OptionExpr.None)
+        )
+      )
+      val loop = WhileExpr(CompareInt(index, CompareRel.Lt, done), step, slot)
+      val search = LetMut.bindAll(List(slot, index), Always(SetMut(index, zero), loop))
+      val read = If(
+        CheckVariant(p, 1, 1, option),
+        OptionExpr.some(second(payload)),
+        OptionExpr.None
+      )
+      val expr = Let(p, search, read)
+      val split = SplitProducts.plan(expr).expr
+      val values = ToValue.traverse(List(expr, split)) { (_, _, _) => fail("global") }
+      assertEquals(values.map(_.value), List.fill(2)(expected))
+      assertEquals(ExprTraversal.foldNodes(split, 0) {
+        case (n, App(MakeEnum(_, _, _), _)) => n + 1
+        case (n, _) => n
+      }, 1)
+    }
+    lookup(0, Value.VOption.some(Value.VInt(1)))
+    lookup(1, Value.VOption.some(Value.VInt(1)))
+    lookup(2, Value.VOption.none)
+  }
+
+  test("zero iterations use the initial payload and later exits can change the tag") {
+    val run = LocalAnonMut(2)
+    val init = OptionExpr.some(pair(one, zero))
+    val step = Always.setAll(List(slot -> OptionExpr.None, run -> Expr.FalseExpr), Expr.UnitExpr)
+    def search(start: Expr[Unit]) = {
+      val loop = WhileExpr(Expr.isTrueExpr(run), step, slot)
+      val rhs = LetMut.bindAll(
+        List(run, slot),
+        Always.setAll(List(slot -> init, run -> start), loop)
+      )
+      select(rhs, Let(a, payload, first(Local(a))))
+    }
+    val split = checkEnum(search(Expr.FalseExpr), 1)
+    assert(!ExprTraversal.foldNodes(split, false) {
+      case (_, MakeStruct(2)) => true
+      case (acc, _)           => acc
+    })
+    checkEnum(search(Expr.TrueExpr), 0)
+  }
+
+  test("a nested assignment in a later field cannot overwrite the first field") {
+    val fam = List(0, 2)
+    def wide(x: Expr[Unit], y: Expr[Unit]) =
+      App(MakeEnum(1, 2, fam), NonEmptyList.of(x, y))
+    val secondField = Always(SetMut(slot, wide(zero, zero)), zero)
+    val skip = WhileExpr(CompareInt(zero, CompareRel.Eq, one), Expr.UnitExpr, slot)
+    val rhs = LetMut(slot, Always(SetMut(slot, wide(one, secondField)), skip))
+    val read = If(CheckVariant(p, 1, 2, fam), GetEnumElement(p, 1, 0, 2, fam), zero)
+    checkEnum(Let(p, rhs, read), 1)
+  }
+
+  test("shared slots, other reads and opaque loop writes stay boxed") {
+    val init = SetMut(slot, OptionExpr.some(one))
+    val loop = WhileExpr(CompareInt(zero, CompareRel.Eq, one), Expr.UnitExpr, slot)
+    def search(step: Expr[Unit]) =
+      select(LetMut(slot, Always(init, loop.copy(effectExpr = step))), payload)
+    val overwrite = Always(SetMut(slot, OptionExpr.some(zero)), payload)
+    List(
+      LetMut(slot, Always(init, select(loop, overwrite))),
+      search(slot),
+      search(Let(a, slot, Local(a))),
+      search(Always(SetMut(slot, Local(b)), Expr.UnitExpr)),
+      search(Always(SetMut(slot, MakeEnum(0, 0, List(0, 2))), Expr.UnitExpr)),
+      search(LetMut(slot, Always(init, Expr.UnitExpr)))
+    ).foreach { expr =>
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
+  }
+
   test("a snapshot through an immutable alias survives a subsequent write") {
     val write = Always(SetMut(slot, pair(one, zero)), first(p))
     val save = Let(p, slot, write)

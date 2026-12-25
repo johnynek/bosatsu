@@ -48,10 +48,21 @@ object SplitProducts {
   private final case class EnumLayout(
       tags: List[Int],
       width: Int,
-      unpack: Option[Int]
+      unpack: Option[Int],
+      result: Option[LocalAnonMut]
   )
 
-  private final class EnumMatch[A](family: List[Int], rhs: Expr[A]) {
+  private final class EnumMatch[A](
+      family: List[Int],
+      rhs: Expr[A],
+      val result: Option[LocalAnonMut]
+  ) {
+    // An ordinary let produces its result directly. A loop produces it
+    // at each write to its private result slot, including initialization
+    // before a possible zero-trip loop.
+    private var sources = if (result.isEmpty) rhs :: Nil else Nil
+    def assign(value: Expr[A]): Unit = sources = value :: sources
+
     private var projections = 0
     private var nested = Option.empty[(Int, Ref)]
 
@@ -63,7 +74,7 @@ object SplitProducts {
       // Nullary constructors are already immediate. Require at least one
       // allocation to remove before introducing any mutable slots.
       var allocates = false
-      width <= MaxFields && exits(rhs :: Nil) {
+      width <= MaxFields && exits(sources) {
         case MakeEnum(v, 0, fam) => fam == family && family.lift(v).contains(0)
         case App(MakeEnum(v, n, fam), args) =>
           allocates = true
@@ -85,7 +96,7 @@ object SplitProducts {
     // the same fresh product arity on every exit producing that variant.
     def product(variant: Int, id: Ref): Option[Int] = {
       var size = Option.empty[Int]
-      val consistent = projections == 1 && exits(rhs :: Nil) {
+      val consistent = projections == 1 && exits(sources) {
         case App(MakeEnum(v, _, _), args) if v == variant =>
           args.head match {
             case App(MakeStruct(n), fs)
@@ -106,8 +117,8 @@ object SplitProducts {
     def layout(sizes: Map[Ref, Int]): EnumLayout =
       nested match {
         case Some((v, id)) if sizes.contains(id) =>
-          EnumLayout(family.map(_ => 0), width.max(sizes(id)), Some(v))
-        case _ => EnumLayout(family.map(_ => 0), width, None)
+          EnumLayout(family.map(_ => 0), width.max(sizes(id)), Some(v), result)
+        case _ => EnumLayout(family.map(_ => 0), width, None, result)
       }
   }
 
@@ -223,6 +234,7 @@ object SplitProducts {
 
     val uses = mutable.LinkedHashMap.empty[Ref, Uses]
     val matches = mutable.Map.empty[Ref, EnumMatch[A]]
+    val loopResults = mutable.Map.empty[LocalAnonMut, EnumMatch[A]]
     var payloadReads = List.empty[(Ref, Int, Ref)]
     var next = 0L
     def use(id: Ref): Uses =
@@ -278,7 +290,10 @@ object SplitProducts {
             case _ => false
           }
           if (!fresh) u.boxed = true
-        case WhileExpr(_, _, result) if in.isDefined => write(id, result)
+        // A matched enum uses the slot as its tag. It is not a copy
+        // between two product bindings.
+        case WhileExpr(_, _, result) if in.isDefined && !matches.contains(id) =>
+          write(id, result)
         case _ => write(id, e)
       }
 
@@ -291,8 +306,16 @@ object SplitProducts {
         case SwitchVariant(x: Ref, fam, _, _) if x == id => fam
       }
       family.foreach { fam =>
-        val candidate = new EnumMatch(fam, value)
-        if (!u.rebound && candidate.fresh) matches.update(id, candidate)
+        // foldNodes visits this Let before the RHS. A result slot already
+        // declared here belongs to an enclosing scope, which could write
+        // it again after the loop and invalidate a payload read.
+        val result = producer(value) match {
+          case WhileExpr(_, _, slot) if !use(slot).declared => Some(slot)
+          case _                                           => None
+        }
+        val candidate = new EnumMatch(fam, value, result)
+        matches.update(id, candidate)
+        result.foreach(slot => loopResults.update(slot, candidate))
       }
 
       value match {
@@ -319,6 +342,7 @@ object SplitProducts {
       case (_, LetMutBool(id, _))  => declare(id).whole -= 1
       case (_, SetMut(id, v)) =>
         use(id).whole -= 1
+        loopResults.get(id).foreach(_.assign(v))
         write(id, v)
       case (_, Lambda(_, rec, args, _)) =>
         rec.foreach(n => declare(Local(n)).boxed = true)
@@ -335,9 +359,18 @@ object SplitProducts {
 
     // The product walk discounts aliases and struct projections from
     // whole, so rule those out explicitly before counting enum reads.
+    def isolated(u: Uses): Boolean =
+      u.declared && !u.rebound && u.copies.isEmpty && !u.projected
+
     val enums = matches.filter { case (id, candidate) =>
       val u = uses(id)
-      !u.rebound && u.copies.isEmpty && !u.projected && candidate.local(u.whole)
+      // WhileExpr itself must be the sole reader. Reading the slot on
+      // a back edge would require splitting loop-carried enum state.
+      val privateResult = candidate.result.forall { slot =>
+        val r = uses(slot)
+        isolated(r) && r.whole == 1
+      }
+      isolated(u) && candidate.local(u.whole) && privateResult && candidate.fresh
     }
     // Resolve the deferred writes before considering any alias group.
     // If the enum escapes, its payload must come from the original box.
@@ -425,6 +458,9 @@ object SplitProducts {
       case Product(slots: List[LocalAnonMut])
       case Variant(slots: List[LocalAnonMut], layout: EnumLayout)
     }
+    val owners = enums.iterator.flatMap { case (id, layout) =>
+      layout.result.map(_ -> id)
+    }.toMap
     val payloads = mutable.Map.empty[Ref, List[LocalAnonMut]]
     def payload(id: Ref): List[LocalAnonMut] =
       payloads.getOrElseUpdate(id, List.fill(enums(id).width)(LocalAnonMut(fresh())))
@@ -506,6 +542,12 @@ object SplitProducts {
         case LetMutBool(id, in) =>
           val ids = if (sizes.contains(id)) muts(id) else id :: Nil
           bool(in).map(tail => ids.foldRight(tail)(LetMutBool(_, _)))
+        case SetMut(id, rhs) if owners.contains(id) =>
+          // Keep the original slot and WhileExpr for the tag. The payload
+          // slots enclose the let, so writes stay in scope at each exit
+          // and the match can read them after the loop's private lets end.
+          val owner = owners(id)
+          loopInto(rhs, Output.Variant(payload(owner), enums(owner))).map(SetMut(id, _))
         case SetMut(id, rhs) if sizes.contains(id) =>
           // A later field can read any old slot, as in (p.second, p.first).
           // Snapshot the entire right hand side before the first write.
@@ -555,7 +597,14 @@ object SplitProducts {
               // Only the selected variant can read these slots. Write all
               // its fields in source order before publishing the tag.
               inputs.traverse(loop).map { vs =>
-                Always.setAll(ms.zip(vs.toList), MakeEnum(v, 0, layout.tags))
+                val tag = MakeEnum(v, 0, layout.tags)
+                if (layout.result.isDefined && vs.tail.nonEmpty) {
+                  // A later field can itself write the result slot. Finish
+                  // evaluating the outer assignment before publishing it.
+                  val saved = vs.toList.map(_ => LocalAnon(fresh()))
+                  Let.bindAnons(saved.zip(vs.toList), Always.setAll(ms.zip(saved), tag))
+                }
+                else Always.setAll(ms.zip(vs.toList), tag)
               }
             case _ => args.traverse(loop).map(App(fn, _))
           }
