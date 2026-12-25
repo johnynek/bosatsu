@@ -28,7 +28,7 @@ import dev.bosatsu.{
   TypeName,
   Value
 }
-import cats.{Eval, Order}
+import cats.{Eq, Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
 import Syntax.{matchless, matchlessBool, ml, mlBool}
@@ -1535,23 +1535,23 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("Matchless.Expr order is lawful") {
+  property("Matchless.Expr order is lawful and agrees with structural equality") {
     forAll(
       genMatchlessExprLawful,
       genMatchlessExprLawful,
       genMatchlessExprLawful
     ) { (a, b, c) =>
-      OrderingLaws.forOrder(a, b, c)
+      OrderingLaws.forOrderWithEq(a, b, c)(Eq.fromUniversalEquals[Expr[Unit]])
     }
   }
 
-  test("Matchless.BoolExpr order is lawful") {
+  property("Matchless.BoolExpr order is lawful and agrees with structural equality") {
     forAll(
       genMatchlessBoolExprLawful,
       genMatchlessBoolExprLawful,
       genMatchlessBoolExprLawful
     ) { (a, b, c) =>
-      OrderingLaws.forOrder(a, b, c)
+      OrderingLaws.forOrderWithEq(a, b, c)(Eq.fromUniversalEquals[BoolExpr[Unit]])
     }
   }
 

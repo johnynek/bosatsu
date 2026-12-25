@@ -1,21 +1,18 @@
 package dev.bosatsu
 
-import cats.Order
-import cats.syntax.all._
+import cats.{Eq, Order}
 import munit.Assertions._
 
 object OrderingLaws {
   def law[A: Ordering](a: A, b: A, c: A): Unit = {
     val ord = implicitly[Ordering[A]]
-    given Order[A] = Order.fromOrdering(using ord)
 
-    if (ord.lteq(a, b) && ord.lteq(b, c)) assert(ord.lteq(a, c), s"$a $b $c")
-    if (ord.gteq(a, b) && ord.gteq(b, c)) assert(ord.gteq(a, c), s"$a $b $c")
-    if (ord.lt(a, b) && ord.lt(b, c)) assert(ord.lt(a, c), s"$a $b $c")
-    if (ord.gt(a, b) && ord.gt(b, c)) assert(ord.gt(a, c), s"$a $b $c")
-    if (ord.equiv(a, b) && ord.equiv(b, c)) assert(ord.equiv(a, c), s"$a $b $c")
+    if (ord.lteq(a, b) && ord.lteq(b, c)) assert(ord.lteq(a, c))
+    if (ord.gteq(a, b) && ord.gteq(b, c)) assert(ord.gteq(a, c))
+    if (ord.lt(a, b) && ord.lt(b, c)) assert(ord.lt(a, c))
+    if (ord.gt(a, b) && ord.gt(b, c)) assert(ord.gt(a, c))
+    if (ord.equiv(a, b) && ord.equiv(b, c)) assert(ord.equiv(a, c))
 
-    if (a === b) assert(ord.equiv(a, b))
     if (ord.lteq(a, b) && ord.gteq(a, b)) assert(ord.equiv(a, b))
 
     assertEquals(ord.lt(a, b), !ord.gteq(a, b))
@@ -42,4 +39,20 @@ object OrderingLaws {
 
   def forOrder[A: Order](a: A, b: A, c: A) =
     law(a, b, c)(using Order[A].toOrdering)
+
+  // Take the reference Eq explicitly. Implicit search can return the very
+  // Order we are testing, masking distinct keys that compare as equal.
+  def forOrderWithEq[A: Order](a: A, b: A, c: A)(expected: Eq[A]): Unit = {
+    forOrder(a, b, c)
+
+    def check(x: A, y: A): Unit = {
+      val same = expected.eqv(x, y)
+      assertEquals(Order[A].compare(x, y) == 0, same)
+      assertEquals(Order[A].eqv(x, y), same)
+    }
+
+    check(a, b)
+    check(b, c)
+    check(c, a)
+  }
 }

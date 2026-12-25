@@ -171,8 +171,8 @@ object Expr {
           else compareExpr(thenL, thenR)
 
         case (
-              GetEnumElement(argL, variantL, indexL, sizeL, _),
-              GetEnumElement(argR, variantR, indexR, sizeR, _)
+              GetEnumElement(argL, variantL, indexL, sizeL, famAritiesL),
+              GetEnumElement(argR, variantR, indexR, sizeR, famAritiesR)
             ) =>
           val c1 = compareExpr(argL, argR)
           if (c1 != 0) c1
@@ -182,7 +182,12 @@ object Expr {
             else {
               val c3 = java.lang.Integer.compare(indexL, indexR)
               if (c3 != 0) c3
-              else java.lang.Integer.compare(sizeL, sizeR)
+              else {
+                val c4 = java.lang.Integer.compare(sizeL, sizeR)
+                if (c4 != 0) c4
+                // Other variants determine whether this field follows a tag in C.
+                else Order[List[Int]].compare(famAritiesL, famAritiesR)
+              }
             }
           }
 
