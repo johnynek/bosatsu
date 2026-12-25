@@ -638,6 +638,16 @@ main = set_in_range_ok
     }
   }
 
+  test("lifted lambdas keep distinct accessors for different enum families") {
+    val main = ml"""
+      [(fn [x] (get-enum x 1 0 [0 1]))
+       (fn [x] (get-enum x 1 0 [1 1]))]
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assert(code.contains("get_tagless_index("), code)
+    assert(code.contains("get_enum_index("), code)
+  }
+
   test("lambdas that differ only in the sign of a zero stay two C functions") {
     // C caches lifted lambdas by their Matchless expression, so the cache
     // key has to tell 0.0 from -0.0
