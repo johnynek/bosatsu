@@ -887,16 +887,16 @@ main = pick
   }
 
   test("CheckVariantSet guards compile to direct variant membership comparisons") {
-    val mainExpr = ml("""
+    val mainExpr = ml"""
       (fn [v]
         (cond
-          (variant-set? v [0 1] 0 [0 0 0 0 0]) 1
-          (variant-set? v [3 4] 0 [0 0 0 0 0]) 2
-          (variant-set? v [1 3] 0 [0 0 0 0 0]) 3
-          (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 4
-          (variant-set? v [0 1 2 3 4] 0 [0 0 0 0 0]) 5
+          (variant-set? v [0 1] [0 0 0 0 0]) 1
+          (variant-set? v [3 4] [0 0 0 0 0]) 2
+          (variant-set? v [1 3] [0 0 0 0 0]) 3
+          (variant-set? v [0 2 4] [0 0 0 0 0]) 4
+          (variant-set? v [0 1 2 3 4] [0 0 0 0 0]) 5
           :else 0))
-    """)
+    """
     val rendered = renderMatchlessMain(mainExpr, Map.empty)
     assert(rendered.contains("< 2"), rendered)
     assert(rendered.contains(">= 3"), rendered)
@@ -969,24 +969,19 @@ main = pick
   }
 
   test("C prepares a stable loop parameter once and retains its original value") {
-    import matchless._
-
-    val f = Identifier.Name("f")
-    val g = Identifier.Name("g")
-    val step = LocalAnonMut(0)
-    val state = LocalAnonMut(1)
-    def applyTo(fn: Expr[Unit], x: Expr[Unit]): Expr[Unit] =
-      App(fn, NonEmptyList.one(x))
-
-    def render(update: Expr[Unit]): String = {
-      val body = Always(SetMut(state, update), Expr.UnitExpr)
-      val loop = WhileExpr(Expr.isTrueExpr(state), body, state)
-      val init = Always(SetMut(step, Local(f)), Always(SetMut(state, Expr.TrueExpr), loop))
-      val main = Lambda(Nil, None, NonEmptyList.of(f, g), LetMut(step, LetMut(state, init)))
+    def render(update: matchless.Expr[Unit]): String = {
+      val main = ml"""
+        (fn [f g]
+          (let-mut [!0 !1]
+            (do (set! !0 f)
+                (set! !1 true)
+                (while !1 (do (set! !1 $update) nil))
+                !1)))
+      """
       renderMatchlessMain(main, Map.empty)
     }
 
-    val twice = applyTo(step, applyTo(step, state))
+    val twice = ml"(!0 (!0 !1))"
     val stable = render(twice)
     val prepare = stable.indexOf("bsts_prepare_call(bsts_c_a_0)")
     assert(prepare > stable.indexOf("bsts_c_a_0 = bsts_c_b_f0;"), stable)
@@ -995,35 +990,29 @@ main = pick
     assertEquals("call_prepared1".r.findAllIn(stable).length, 2, stable)
 
     // Passing the callback on still needs the BValue, even in the same call.
-    val forwarded = render(applyTo(Local(g), step))
+    val forwarded = render(ml"(g !0)")
     assert(forwarded.contains("bsts_prepare_call(bsts_c_b_g0)"), forwarded)
     assert(forwarded.contains("call_prepared1(bsts_c_l_call0, bsts_c_a_0)"), forwarded)
 
     // A write on just one path invalidates dispatch for the entire loop.
-    val changes = render(
-      If(Expr.isTrueExpr(state), twice, Always(SetMut(step, Local(g)), Expr.FalseExpr))
-    )
+    val changes = render(ml"(if !1 $twice (do (set! !0 g) false))")
     assert(!changes.contains("bsts_prepare_call("), changes)
     assert(changes.contains("call_fn1(bsts_c_a_0,"), changes)
 
-    val shadow = render(Let(f, Local(g), applyTo(Local(f), state)))
+    val shadow = render(ml"(let [f g] (f !1))")
     assert(!shadow.contains("bsts_prepare_call("), shadow)
     assert(shadow.contains("call_fn1(bsts_c_b_f1,"), shadow)
   }
 
   test("a lifted closure has its own loop scope and retains its captures") {
-    import matchless._
-
-    val f = Identifier.Name("f")
-    val x = Identifier.Name("x")
-    val state = LocalAnonMut(0)
-    val step = App(ClosureSlot(0), NonEmptyList.one(Local(x)))
-    val closure = Lambda(List(Local(f)), None, NonEmptyList.one(x), step)
-    val update = App(closure, NonEmptyList.one(state))
-    val body = Always(SetMut(state, update), Expr.UnitExpr)
-    val loop = WhileExpr(Expr.isTrueExpr(state), body, state)
-    val main = Lambda(Nil, None, NonEmptyList.one(f),
-      LetMut(state, Always(SetMut(state, Expr.TrueExpr), loop)))
+    val closure = ml"(fn [x] {:captures [f]} (slot-0 x))"
+    val main = ml"""
+      (fn [f]
+        (let-mut [!0]
+          (do (set! !0 true)
+              (while !0 (do (set! !0 ($closure !0)) nil))
+              !0)))
+    """
     val code = renderMatchlessMain(main, Map.empty)
     assert(code.contains("BSTS_NEW_CLOSURE(1, 1,"), code)
     assert(code.contains("->slots[0] = bsts_c_b_f0;"), code)
@@ -1064,27 +1053,20 @@ def run(stop: Int) -> Int:
   }
 
   test("a boxed literal in a native loop still uses the shared literal cache") {
-    import matchless.*
-
-    val run = LocalAnonMut(0)
-    val result = LocalAnonMut(1)
-    val rem = LocalAnonMut(2)
-    val acc = LocalAnonMut(3)
-    val f = Identifier.Name("f")
-    val big = Identifier.Name("big")
-    val zero = Literal(Lit(0))
-    val sub = Global((), PackageName.PredefName, PredefNames.sub)
-    val next = App(sub, NonEmptyList.of(rem, Literal(Lit(1))))
-    val call = App(Local(f), NonEmptyList.one(Local(big)))
-    val exit = Always(SetMut(run, Expr.FalseExpr), Always(SetMut(result, acc), Expr.UnitExpr))
-    val update = Let(big, Literal(Lit(Long.MinValue)),
-      Always(SetMut(acc, call), Always(SetMut(rem, next), Expr.UnitExpr)))
-    val body = If(CompareInt(rem, CompareRel.Lte, zero), exit, update)
-    val loop = WhileExpr(Expr.isTrueExpr(run), body, result)
-    val init = Always(SetMut(rem, Literal(Lit(50))),
-      Always(SetMut(acc, zero), Always(SetMut(run, Expr.TrueExpr), loop)))
-    val main = Lambda(Nil, None, NonEmptyList.one(f),
-      LetMut(run, LetMut(result, LetMut(rem, LetMut(acc, init)))))
+    val exit = ml"(do (set! !0 false) (set! !1 !3) nil)"
+    val update = ml"""
+      (let [big -9223372036854775808]
+        (do (set! !3 (f big)) (set! !2 (Bosatsu.Predef/sub !2 1)) nil))
+    """
+    val main = ml"""
+      (fn [f]
+        (let-mut [!0 !1 !2 !3]
+          (do (set! !2 50)
+              (set! !3 0)
+              (set! !0 true)
+              (while !0 (if (int/<= !2 0) $exit $update))
+              !1)))
+    """
     val code = renderMatchlessMain(main, Map.empty)
     val fn = extractCFunction(code, "_l_main(BValue")
     assert(fn.contains("int64_t bsts_c_a_2 = 50;"), fn)
@@ -1172,20 +1154,11 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
   }
 
   test("a product worker preserves parameter order and lets that shadow parameters") {
-    import matchless._
-
     // Construct the final Matchless body so inlining cannot remove the
     // call or rename the shadowing let before the worker is selected.
     val swap = Identifier.Name("swap")
-    val z = Identifier.Name("z")
-    val a = Identifier.Name("a")
-    val saved = Identifier.Name("saved")
-    val fields = App(MakeStruct(2), NonEmptyList.of(Local(z), Local(saved)))
-    val body = Let(saved, Local(z), Let(z, Local(a), fields))
-    val fn = Lambda(Nil, None, NonEmptyList.of(z, a), body)
-    val p = LocalAnon(0)
-    val call = App(Global((), PackageName.parts("Test"), swap), NonEmptyList.of(Local(a), Local(z)))
-    val main = Lambda(Nil, None, NonEmptyList.of(z, a), Let(p, call, GetStructElement(p, 0, 2)))
+    val fn = ml"(fn [z a] (let [saved z z a] [z saved]))"
+    val main = ml"(fn [z a] (let [%0 (Test/swap a z)] (get-struct %0 0 2)))"
     val code = renderMatchlessProgram(
       List(swap -> fn, Identifier.Name("main") -> main),
       Map.empty
@@ -1201,22 +1174,11 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
   }
 
   test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
-    import matchless.{App, Expr, Global, Lambda, Literal, Local}
+    import matchless.{Expr, Literal}
 
     val predef = PackageName.PredefName
     val other = PackageName.parts("Other")
-    val add = Global((), predef, PredefNames.add)
-    val sub = Global((), predef, PredefNames.sub)
-    val otherAdd = Global((), other, PredefNames.add)
-    val x = Identifier.Name("x")
-    val f = Identifier.Name("f")
-    val g = Identifier.Name("g")
-    val operand = App(Local(f), NonEmptyList.one(Local(x)))
-    val one = Literal(Lit(1))
-    val negOne = Literal(Lit(-1))
-
-    def call(fn: Expr[Unit], left: Expr[Unit], right: Expr[Unit]): Expr[Unit] =
-      App(fn, NonEmptyList.of(left, right))
+    val operand = ml"(f x)"
 
     val intBinType =
       Type.Fun(NonEmptyList.of(Type.IntType, Type.IntType), Type.IntType)
@@ -1226,7 +1188,7 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     )
 
     def render(body: Expr[Unit]): String = {
-      val main = Lambda(Nil, None, NonEmptyList.of(f, g, x), body)
+      val main = ml"(fn [f g x] $body)"
       extractCFunction(renderMatchlessMain(main, externals), "_l_main(BValue")
     }
 
@@ -1240,12 +1202,12 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     // Supply Matchless directly to cover both operand orders before any
     // normalization can commute or combine the literals.
     val specialized = List(
-      call(add, one, operand) -> inc,
-      call(add, operand, one) -> inc,
-      call(add, negOne, operand) -> dec,
-      call(add, operand, negOne) -> dec,
-      call(sub, operand, one) -> dec,
-      call(sub, operand, negOne) -> inc
+      ml"(Bosatsu.Predef/add 1 $operand)" -> inc,
+      ml"(Bosatsu.Predef/add $operand 1)" -> inc,
+      ml"(Bosatsu.Predef/add -1 $operand)" -> dec,
+      ml"(Bosatsu.Predef/add $operand -1)" -> dec,
+      ml"(Bosatsu.Predef/sub $operand 1)" -> dec,
+      ml"(Bosatsu.Predef/sub $operand -1)" -> inc
     )
     specialized.foreach { case (body, helper) =>
       val code = render(body)
@@ -1257,12 +1219,12 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
 
     val huge = BigInteger.ONE.shiftLeft(64)
     val ordinary = List(
-      call(add, operand, Literal(Lit(2))) -> genericAdd,
-      call(add, Literal(Lit(huge.add(BigInteger.ONE))), operand) -> genericAdd,
-      call(add, operand, Literal(Lit(huge.subtract(BigInteger.ONE)))) -> genericAdd,
-      call(sub, one, operand) -> genericSub,
-      call(otherAdd, one, operand) -> "bsts_glob_Other_l_add(",
-      call(Local(g), one, operand) -> "call_fn2("
+      ml"(Bosatsu.Predef/add $operand 2)" -> genericAdd,
+      ml"(Bosatsu.Predef/add ${Literal(Lit(huge.add(BigInteger.ONE)))} $operand)" -> genericAdd,
+      ml"(Bosatsu.Predef/add $operand ${Literal(Lit(huge.subtract(BigInteger.ONE)))})" -> genericAdd,
+      ml"(Bosatsu.Predef/sub 1 $operand)" -> genericSub,
+      ml"(Other/add 1 $operand)" -> "bsts_glob_Other_l_add(",
+      ml"(g 1 $operand)" -> "call_fn2("
     )
     ordinary.foreach { case (body, callee) =>
       val code = render(body)
@@ -1273,8 +1235,8 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
 
     val rounds = 75
     val chain = (0 until rounds).foldLeft(operand: Expr[Unit]) { (tail, _) =>
-      val afterIncrements = call(add, call(add, one, tail), one)
-      call(add, call(add, negOne, afterIncrements), negOne)
+      val afterIncrements = ml"(Bosatsu.Predef/add (Bosatsu.Predef/add 1 $tail) 1)"
+      ml"(Bosatsu.Predef/add (Bosatsu.Predef/add -1 $afterIncrements) -1)"
     }
     val code = render(chain)
     assertEquals(occurrences(code, inc), rounds * 2, code)
@@ -1283,7 +1245,7 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     assert(occurrences(code, "BValue bsts_c_l_app__tail") > 1, code)
     assert(maxParenDepth(code) <= 40, code)
 
-    val mixed = render(call(add, App(Local(g), NonEmptyList.one(Local(x))), chain))
+    val mixed = render(ml"(Bosatsu.Predef/add (g x) $chain)")
     val first = mixed.indexOf("call_fn1(bsts_c_b_g")
     val last = mixed.indexOf("call_fn1(bsts_c_b_f")
     assert(first >= 0 && last > first, mixed)

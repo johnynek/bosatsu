@@ -2,14 +2,12 @@ package dev.bosatsu.matchless
 
 import dev.bosatsu.{
   Identifier,
-  Int64Intrinsics,
   Lit,
   matchless as Matchless,
   PackageName,
   Par,
   Platform,
   PredefImpl,
-  PredefNames,
   RecursionKind,
   TestUtils,
   TypedExpr,
@@ -17,7 +15,7 @@ import dev.bosatsu.{
 }
 import cats.Eval
 import cats.Order
-import Syntax.ml
+import Syntax.{ml, mlBool}
 import cats.data.NonEmptyList
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.DataRepr
@@ -29,23 +27,23 @@ class MatchlessRegressionTest extends munit.FunSuite {
   override val munitTimeout = 2.minutes
 
   private def nestedLetMut(depth: Int): Matchless.Expr[Unit] =
-    (0 until depth).foldLeft[Matchless.Expr[Unit]](Matchless.MakeStruct(0)) {
+    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") {
       case (acc, idx) =>
         Matchless.LetMut(Matchless.LocalAnonMut(idx.toLong), acc)
     }
 
   private def nestedLet(depth: Int): Matchless.Expr[Unit] =
-    (0 until depth).foldLeft[Matchless.Expr[Unit]](Matchless.MakeStruct(0)) {
+    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") {
       case (acc, idx) =>
         Matchless.Let(
           Identifier.synthetic(s"issue1652_$idx"),
-          Matchless.MakeStruct(0),
+          ml"nil",
           acc
         )
     }
 
   private def nestedLetMutBool(depth: Int): Matchless.BoolExpr[Unit] =
-    (0 until depth).foldLeft[Matchless.BoolExpr[Unit]](Matchless.TrueConst) {
+    (0 until depth).foldLeft[Matchless.BoolExpr[Unit]](mlBool"true") {
       case (acc, idx) =>
         Matchless.LetMutBool(Matchless.LocalAnonMut(idx.toLong), acc)
     }
@@ -413,21 +411,17 @@ main = (count, keep)
 
   test("string fold count analysis is stack safe and rejects hidden reads and writes") {
     val n = Matchless.LocalAnonMut(1L)
-    val inc = Matchless.App(
-      Matchless.Global((), PackageName.PredefName, PredefNames.add),
-      NonEmptyList.of(n, Matchless.Literal(Lit(1)))
-    )
+    val inc = ml"(Bosatsu.Predef/add $n 1)"
     def canCount(test: Matchless.BoolExpr[Unit]): Boolean = {
       val deep = (0 until 20000).foldLeft(test) { (prev, _) =>
-        Matchless.And(prev, Matchless.TrueConst)
+        mlBool"(and $prev true)"
       }
-      StringLoop.countWhen(n, Matchless.If(deep, inc, n)).isDefined
+      StringLoop.countWhen(n, ml"(if $deep $inc $n)").isDefined
     }
 
-    assert(canCount(Matchless.TrueConst))
-    assert(!canCount(Matchless.CompareLit(n, Matchless.CompareRel.Eq, Lit(0))))
-    val write = Matchless.SetMut(Matchless.LocalAnonMut(2L), Matchless.Literal(Lit(1)))
-    assert(!canCount(write))
+    assert(canCount(mlBool"true"))
+    assert(!canCount(mlBool"(= $n 0)"))
+    assert(!canCount(mlBool"(set! !2 1)"))
   }
 
   test("matrix match does not duplicate large terminal fallback") {
@@ -474,24 +468,14 @@ def branch_blowup(args: L) -> Nat:
   test(
     "issue 1652: deeply nested LetMutBool condition does not overflow reuseConstructors"
   ) {
-    val expr =
-      Matchless.If(
-        nestedLetMutBool(20000),
-        Matchless.MakeStruct(0),
-        Matchless.MakeStruct(0)
-      )
+    val expr = ml"(if ${nestedLetMutBool(20000)} nil nil)"
     assertReuseConstructorsNoStackOverflow(expr)
   }
 
   test(
     "issue 1942: deeply nested LetMutBool condition does not overflow ToValue"
   ) {
-    val expr =
-      Matchless.If(
-        nestedLetMutBool(20000),
-        Matchless.MakeStruct(0),
-        Matchless.MakeStruct(0)
-      )
+    val expr = ml"(if ${nestedLetMutBool(20000)} nil nil)"
     assertToValueNoStackOverflow(expr)
   }
 
@@ -502,8 +486,8 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("ToValue evaluates static If conditions without dynamic branching") {
-    val trueIf = ml("(if true 1 2)")
-    val falseIf = ml("(if (= 1 2) 3 4)")
+    val trueIf = ml"(if true 1 2)"
+    val falseIf = ml"(if (= 1 2) 3 4)"
 
     val evaluated =
       ToValue
@@ -514,14 +498,14 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("ToValue evaluates CheckVariantSet guards") {
-    val enumGuard = ml("""
+    val enumGuard = ml"""
       (fn [v]
-        (if (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 1 0))
-    """)
-    val evalExprs = Vector(0, 1).map { tag =>
-      val arg = Matchless.MakeEnum(tag, 0, List(0, 0, 0, 0, 0))
-      Matchless.App(enumGuard, NonEmptyList.one(arg))
-    }
+        (if (variant-set? v [0 2 4] [0 0 0 0 0]) 1 0))
+    """
+    val evalExprs = Vector(
+      ml"($enumGuard (enum 0 [0 0 0 0 0]))",
+      ml"($enumGuard (enum 1 [0 0 0 0 0]))"
+    )
 
     val evaluated =
       ToValue
@@ -532,10 +516,10 @@ def branch_blowup(args: L) -> Nat:
 
   test("ToValue evaluates LtEqLit for Int and Char literals") {
     val evalExprs = Vector(
-      ml("(if (<= -5 -1) 1 0)"),
-      ml("(if (<= 1099511627777 1099511627776) 1 0)"),
-      ml("""(if (<= (char "😀") (char "🙂")) 1 0)"""),
-      ml("""(if (<= (char "🙂") (char "😀")) 1 0)""")
+      ml"(if (<= -5 -1) 1 0)",
+      ml"(if (<= 1099511627777 1099511627776) 1 0)",
+      ml"""(if (<= (char "😀") (char "🙂")) 1 0)""",
+      ml"""(if (<= (char "🙂") (char "😀")) 1 0)"""
     )
 
     val evaluated =
@@ -732,64 +716,17 @@ main = three
     }
   }
 
-  // Hand-built programs, so each test meets the pass with an exact shape.
-  private def predefFn(name: String): Matchless.Expr[Unit] =
-    Matchless.Global((), PackageName.PredefName, Identifier.Name(name))
-
-  private def compared(
-      fn: Matchless.Expr[Unit],
-      left: Matchless.Expr[Unit],
-      right: Matchless.Expr[Unit]
-  ): Matchless.Expr[Unit] =
-    Matchless.App(fn, NonEmptyList.of(left, right))
-
-  private def isVariant(
-      subject: Matchless.CheapExpr[Unit],
-      variant: Int
-  ): Matchless.BoolExpr[Unit] =
-    Matchless.CheckVariant(subject, variant, 0, comparisonVariantArities)
-
-  private def isVariantIn(
-      subject: Matchless.CheapExpr[Unit],
-      variant: Int,
-      rest: Int*
-  ): Matchless.BoolExpr[Unit] =
-    Matchless.CheckVariantSet(
-      subject,
-      NonEmptyList(variant, rest.toList),
-      0,
-      comparisonVariantArities
-    )
-
-  private val cmpA = Identifier.Name("a")
-  private val cmpB = Identifier.Name("b")
-  private val cmpC = Identifier.Name("c")
-  private val localA: Matchless.CheapExpr[Unit] = Matchless.Local(cmpA)
-  private val localB: Matchless.CheapExpr[Unit] = Matchless.Local(cmpB)
-  private val localC: Matchless.CheapExpr[Unit] = Matchless.Local(cmpC)
-  private val intOne: Matchless.Expr[Unit] = Matchless.Literal(Lit.fromInt(1))
-  private val intTwo: Matchless.Expr[Unit] = Matchless.Literal(Lit.fromInt(2))
-  private val intThree: Matchless.Expr[Unit] = Matchless.Literal(Lit.fromInt(3))
-
-  private def intRel(
-      left: Matchless.CheapExpr[Unit],
-      rel: Matchless.CompareRel,
-      right: Matchless.CheapExpr[Unit]
-  ): Matchless.BoolExpr[Unit] =
-    Matchless.CompareInt(left, rel, right)
-
+  private val compareAB = ml"(Bosatsu.Predef/cmp_Int a b)"
+  private val addOne = ml"(Bosatsu.Predef/add a 1)"
   // The values a program of the Int locals a and b has for every way the two
   // can compare. The pass must not change any of them.
   private def valuesOverIntPairs(program: Matchless.Expr[Unit]): Vector[Value] = {
-    val fn = Matchless.Lambda(Nil, None, NonEmptyList.of(cmpA, cmpB), program)
-    val calls =
-      for {
-        a <- Vector(-1, 0, 1)
-        b <- Vector(-1, 0, 1)
-      } yield Matchless.App(
-        fn,
-        NonEmptyList.of(Matchless.Literal(Lit.fromInt(a)), Matchless.Literal(Lit.fromInt(b)))
-      )
+    val fn = ml"(fn [a b] $program)"
+    val inputs = Vector(ml"-1", ml"0", ml"1")
+    val calls = for {
+      a <- inputs
+      b <- inputs
+    } yield ml"($fn $a $b)"
 
     ToValue
       .traverse[Vector, Unit](calls) {
@@ -820,443 +757,227 @@ main = three
   }
 
   test("a comparison that is only tested becomes relations of its operands") {
-    val cmpInt = predefFn("cmp_Int")
-    val anon3 = Matchless.LocalAnon(3)
-    val anon7 = Matchless.LocalAnon(7)
-    val mut1 = Matchless.LocalAnonMut(1)
-    val sum = compared(predefFn("add"), localA, intOne)
-
-    // operands that read the same value everywhere are read by each test
+    // Operands that read the same value everywhere are read by each test.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(isVariant(localC, 2), intOne, intTwo)
-      ),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Gt, localB), intOne, intTwo),
+      ml"(let [c $compareAB] (if (variant? c 2 [0 0 0]) 1 2))",
+      ml"(if (int/> a b) 1 2)",
       closed = true
     )
 
-    // an operand that is computed is computed once, in the binding the
-    // Comparison had
+    // Compute the operand once, in the binding the Comparison had.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, sum, localB),
-        Matchless.If(isVariant(localC, 0), intOne, intTwo)
-      ),
-      Matchless.Let(
-        cmpC,
-        sum,
-        Matchless.If(intRel(localC, Matchless.CompareRel.Lt, localB), intOne, intTwo)
-      ),
+      ml"(let [c (Bosatsu.Predef/cmp_Int $addOne b)] (if (variant? c 0 [0 0 0]) 1 2))",
+      ml"(let [c $addOne] (if (int/< c b) 1 2))",
       closed = true
     )
 
-    // a mutable local may be assigned before a later test reads it
+    // A mutable local may be assigned before a later test reads it.
     assertTestsDirectly(
-      Matchless.LetMut(
-        mut1,
-        Matchless.Let(
-          anon7,
-          compared(cmpInt, localA, mut1),
-          Matchless.If(isVariantIn(anon7, 0, 1), intOne, intTwo)
-        )
-      ),
-      Matchless.LetMut(
-        mut1,
-        Matchless.Let(
-          anon7,
-          mut1,
-          Matchless.If(intRel(localA, Matchless.CompareRel.Lte, anon7), intOne, intTwo)
-        )
-      ),
+      ml"""
+        (let-mut [!1]
+          (let [%7 (Bosatsu.Predef/cmp_Int a !1)]
+            (if (variant-set? %7 [0 1] [0 0 0]) 1 2)))
+      """,
+      ml"(let-mut [!1] (let [%7 !1] (if (int/<= a %7) 1 2)))",
       closed = false
     )
 
-    // two computed operands need a second binding, and keep their order
+    // Two computed operands need a second binding and keep their order.
     assertTestsDirectly(
-      Matchless.Let(
-        anon3,
-        compared(predefFn("cmp_Float64"), sum, Matchless.ClosureSlot(0)),
-        Matchless.If(isVariant(anon3, 2), intOne, intTwo)
-      ),
-      Matchless.Let(
-        anon3,
-        sum,
-        Matchless.Let(
-          Matchless.LocalAnon(4),
-          Matchless.ClosureSlot(0),
-          Matchless.If(
-            Matchless.CompareFloat64(anon3, Matchless.CompareRel.Gt, Matchless.LocalAnon(4)),
-            intOne,
-            intTwo
-          )
-        )
-      ),
+      ml"""
+        (let [%3 (Bosatsu.Predef/cmp_Float64 $addOne slot-0)]
+          (if (variant? %3 2 [0 0 0]) 1 2))
+      """,
+      ml"(let [%3 $addOne %4 slot-0] (if (f64/> %3 %4) 1 2))",
       closed = false
     )
 
-    // a local that is bound again before a test does not read the same
-    // value there
+    // A local that is bound again before a test reads a different value there.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.Let(cmpA, intThree, Matchless.If(isVariant(localC, 2), localA, intTwo))
-      ),
-      Matchless.Let(
-        cmpC,
-        localA,
-        Matchless.Let(
-          cmpA,
-          intThree,
-          Matchless.If(intRel(localC, Matchless.CompareRel.Gt, localB), localA, intTwo)
-        )
-      ),
+      ml"(let [c $compareAB a 3] (if (variant? c 2 [0 0 0]) a 2))",
+      ml"(let [c a a 3] (if (int/> c b) a 2))",
       closed = true
     )
 
-    // every test of the binding is rewritten, wherever it is
+    // Every test of the binding is rewritten, wherever it is.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(
-          Matchless.And(isVariantIn(localC, 0, 1, 2), isVariant(localC, 1)),
-          Matchless.If(isVariantIn(localC, 0, 2), intOne, intTwo),
-          intThree
-        )
-      ),
-      Matchless.If(
-        Matchless.And(Matchless.TrueConst, intRel(localA, Matchless.CompareRel.Eq, localB)),
-        Matchless.If(intRel(localA, Matchless.CompareRel.Ne, localB), intOne, intTwo),
-        intThree
-      ),
+      ml"""
+        (let [c $compareAB]
+          (if (and (variant-set? c [0 1 2] [0 0 0]) (variant? c 1 [0 0 0]))
+            (if (variant-set? c [0 2] [0 0 0]) 1 2)
+            3))
+      """,
+      ml"(if (and true (int/= a b)) (if (int/not= a b) 1 2) 3)",
       closed = true
     )
 
-    // a result that tests something else is a result like any other
+    // A result that tests something else is a result like any other.
+    val other = ml"(if (int/= b a) 1 2)"
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(
-          isVariant(localC, 2),
-          Matchless.If(intRel(localB, Matchless.CompareRel.Eq, localA), intOne, intTwo),
-          intThree
-        )
-      ),
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Gt, localB),
-        Matchless.If(intRel(localB, Matchless.CompareRel.Eq, localA), intOne, intTwo),
-        intThree
-      ),
+      ml"(let [c $compareAB] (if (variant? c 2 [0 0 0]) $other 3))",
+      ml"(if (int/> a b) $other 3)",
       closed = true
     )
 
-    // the Int64 comparison is an intrinsic of its own package
+    // The Int64 comparison is an intrinsic of its own package.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(
-          Matchless.Global((), Int64Intrinsics.packageName, Identifier.Name("cmp_Int64")),
-          localA,
-          localB
-        ),
-        Matchless.If(isVariantIn(localC, 1, 2), intOne, intTwo)
-      ),
-      Matchless.If(
-        Matchless.CompareInt64(localA, Matchless.CompareRel.Gte, localB),
-        intOne,
-        intTwo
-      ),
+      ml"""
+        (let [c (Bosatsu.Num.Int64/cmp_Int64 a b)]
+          (if (variant-set? c [1 2] [0 0 0]) 1 2))
+      """,
+      ml"(if (i64/>= a b) 1 2)",
       closed = false
     )
   }
 
   test("a comparison that is used as a value is left as it is") {
-    val cmpInt = predefFn("cmp_Int")
-    val threeWay: Matchless.Expr[Unit] =
-      Matchless.If(
-        isVariant(localC, 0),
-        intOne,
-        Matchless.If(isVariant(localC, 1), intTwo, intThree)
-      )
-
-    val kept = List[Matchless.Expr[Unit]](
-      // the Comparison is also a result
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(isVariant(localC, 0), localC, Matchless.MakeEnum(1, 0, comparisonVariantArities))
-      ),
-      // three results: one comparison, where each relation would compare again
-      Matchless.Let(cmpC, compared(cmpInt, localA, localB), threeWay),
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.SwitchVariant(
-          localC,
-          comparisonVariantArities,
-          NonEmptyList.of((0, intOne), (1, intTwo)),
-          Some(intThree)
-        )
-      ),
-      // never read
-      Matchless.Let(cmpC, compared(cmpInt, localA, localB), intOne),
-      // an operand under the binding's own name is the outer local
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localC, localB),
-        Matchless.If(isVariant(localC, 0), intOne, intTwo)
-      ),
-      // the name is bound again where a test would read it
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(
-          isVariant(localC, 0),
-          Matchless.Let(cmpC, intOne, Matchless.If(isVariant(localC, 0), intOne, intTwo)),
-          intTwo
-        )
-      ),
-      // not a variant of Comparison
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(Matchless.CheckVariant(localC, 3, 0, 0 :: 0 :: 0 :: 0 :: Nil), intOne, intTwo)
-      ),
-      // not one of the built-in comparisons
-      Matchless.Let(
-        cmpC,
-        compared(predefFn("cmp_String"), localA, localB),
-        Matchless.If(isVariant(localC, 0), intOne, intTwo)
-      ),
-      // a single test is already one relation
-      Matchless.If(intRel(localA, Matchless.CompareRel.Gt, localB), intOne, intTwo),
-      // nested tests of another comparison say nothing about this one
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, localB),
-        intOne,
-        Matchless.If(intRel(localB, Matchless.CompareRel.Eq, localA), intOne, intTwo)
-      ),
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, localB),
-        intOne,
-        Matchless.If(
-          Matchless.CompareInt64(localA, Matchless.CompareRel.Eq, localB),
-          intOne,
-          intTwo
-        )
-      ),
-      // nested tests with three results
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, localB),
-        intOne,
-        Matchless.If(intRel(localA, Matchless.CompareRel.Eq, localB), intTwo, intThree)
-      )
+    val isLt = mlBool"(variant? c 0 [0 0 0])"
+    val threeWay = ml"(cond $isLt 1 (variant? c 1 [0 0 0]) 2 :else 3)"
+    val kept = List(
+      // The Comparison is also a result.
+      ml"(let [c $compareAB] (if $isLt c (enum 1 [0 0 0])))",
+      // Three results would require comparing the operands again.
+      ml"(let [c $compareAB] $threeWay)",
+      ml"(let [c $compareAB] (case (tag c [0 0 0]) 0 1 1 2 3))",
+      // Never read.
+      ml"(let [c $compareAB] 1)",
+      // An operand under the binding's own name is the outer local.
+      ml"(let [c (Bosatsu.Predef/cmp_Int c b)] (if $isLt 1 2))",
+      // The name is bound again where a test would read it.
+      ml"(let [c $compareAB] (if $isLt (let [c 1] (if $isLt 1 2)) 2))",
+      // A different enum family.
+      ml"(let [c $compareAB] (if (variant? c 3 [0 0 0 0]) 1 2))",
+      // An ordinary comparison function.
+      ml"(let [c (Bosatsu.Predef/cmp_String a b)] (if $isLt 1 2))",
+      // A single test is already one relation.
+      ml"(if (int/> a b) 1 2)",
+      // Nested tests of another comparison say nothing about this one.
+      ml"(cond (int/< a b) 1 (int/= b a) 1 :else 2)",
+      ml"(cond (int/< a b) 1 (i64/= a b) 1 :else 2)",
+      // Nested tests with three results.
+      ml"(cond (int/< a b) 1 (int/= a b) 2 :else 3)"
     )
 
     kept.foreach(program => assertTestsDirectly(program, program, closed = false))
   }
 
   test("nested tests of one comparison that reach two results are one relation") {
-    def nested(
-        outer: Matchless.CompareRel,
-        whenOuter: Matchless.Expr[Unit],
-        inner: Matchless.CompareRel,
-        whenInner: Matchless.Expr[Unit],
-        otherwise: Matchless.Expr[Unit]
-    ): Matchless.Expr[Unit] =
-      Matchless.If(
-        intRel(localA, outer, localB),
-        whenOuter,
-        Matchless.If(intRel(localA, inner, localB), whenInner, otherwise)
-      )
-
     // LT -> 1, EQ -> 1, GT -> 2
     assertTestsDirectly(
-      nested(Matchless.CompareRel.Lt, intOne, Matchless.CompareRel.Eq, intOne, intTwo),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Lte, localB), intOne, intTwo),
+      ml"(cond (int/< a b) 1 (int/= a b) 1 :else 2)",
+      ml"(if (int/<= a b) 1 2)",
       closed = true
     )
     // LT -> 1, EQ -> 2, GT -> 1
     assertTestsDirectly(
-      nested(Matchless.CompareRel.Lt, intOne, Matchless.CompareRel.Eq, intTwo, intOne),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Ne, localB), intOne, intTwo),
+      ml"(cond (int/< a b) 1 (int/= a b) 2 :else 1)",
+      ml"(if (int/not= a b) 1 2)",
       closed = true
     )
     // LT -> 1, EQ -> 2, GT -> 2: the inner test decides nothing
     assertTestsDirectly(
-      nested(Matchless.CompareRel.Lt, intOne, Matchless.CompareRel.Gt, intTwo, intTwo),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Lt, localB), intOne, intTwo),
+      ml"(cond (int/< a b) 1 (int/> a b) 2 :else 2)",
+      ml"(if (int/< a b) 1 2)",
       closed = true
     )
     // every variant reaches the same result
     assertTestsDirectly(
-      nested(Matchless.CompareRel.Lt, intOne, Matchless.CompareRel.Eq, intOne, intOne),
-      intOne,
+      ml"(cond (int/< a b) 1 (int/= a b) 1 :else 1)",
+      ml"1",
       closed = true
     )
     // the nested test is in the branch taken when the outer one holds
     assertTestsDirectly(
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Gte, localB),
-        Matchless.If(intRel(localA, Matchless.CompareRel.Eq, localB), intOne, intTwo),
-        intOne
-      ),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Lte, localB), intOne, intTwo),
+      ml"(if (int/>= a b) (if (int/= a b) 1 2) 1)",
+      ml"(if (int/<= a b) 1 2)",
       closed = true
     )
-    // lowering `GT | EQ` copies its branch, and each copy numbers its own
+    // lowering GT | EQ copies its branch, and each copy numbers its own
     // binders: the copies are one result
-    def copied(id: Long): Matchless.Expr[Unit] =
-      Matchless.Let(
-        Matchless.LocalAnon(id),
-        compared(predefFn("add"), localA, intOne),
-        compared(predefFn("add"), Matchless.LocalAnon(id), localB)
-      )
+    val gt = ml"(let [%10 $addOne] (Bosatsu.Predef/add %10 b))"
+    val eq = ml"(let [%11 $addOne] (Bosatsu.Predef/add %11 b))"
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(predefFn("cmp_Int"), localA, localB),
-        Matchless.If(
-          isVariant(localC, 2),
-          copied(10),
-          Matchless.If(isVariant(localC, 1), copied(11), intTwo)
-        )
-      ),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Lt, localB), intTwo, copied(11)),
+      ml"""
+        (let [c $compareAB]
+          (cond (variant? c 2 [0 0 0]) $gt
+                (variant? c 1 [0 0 0]) $eq
+                :else 2))
+      """,
+      ml"(if (int/< a b) 2 $eq)",
       closed = true
     )
     // the tests of a binding merge once they are relations
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        compared(predefFn("cmp_Int"), localA, localB),
-        Matchless.If(
-          isVariant(localC, 0),
-          intOne,
-          Matchless.If(isVariant(localC, 1), intOne, intTwo)
-        )
-      ),
-      Matchless.If(intRel(localA, Matchless.CompareRel.Lte, localB), intOne, intTwo),
+      ml"""
+        (let [c $compareAB]
+          (cond (variant? c 0 [0 0 0]) 1
+                (variant? c 1 [0 0 0]) 1
+                :else 2))
+      """,
+      ml"(if (int/<= a b) 1 2)",
       closed = true
     )
   }
 
   test("a comparison is judged by its own scope, whatever else has its name") {
-    val cmpInt = predefFn("cmp_Int")
-    val cheapOne: Matchless.CheapExpr[Unit] = Matchless.Literal(Lit.fromInt(1))
-    def bound(in: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
-      Matchless.Let(cmpC, compared(cmpInt, localA, localB), in)
-    val tested: Matchless.Expr[Unit] =
-      Matchless.If(isVariant(localC, 2), intOne, intTwo)
-    val testedDirectly: Matchless.Expr[Unit] =
-      Matchless.If(intRel(localA, Matchless.CompareRel.Gt, localB), intOne, intTwo)
-    val switched: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        localC,
-        comparisonVariantArities,
-        NonEmptyList.of((0, intOne), (1, intTwo)),
-        Some(intThree)
-      )
+    def bound(in: Matchless.Expr[Unit]) = ml"(let [c $compareAB] $in)"
+    val isGt = mlBool"(variant? c 2 [0 0 0])"
+    val tested = ml"(if $isGt 1 2)"
+    val testedDirectly = ml"(if (int/> a b) 1 2)"
+    val boundTest = bound(tested)
+    val boundSwitch = bound(ml"(case (tag c [0 0 0]) 0 1 1 2 3)")
 
-    // two bindings of one name in separate branches: one is only tested,
-    // the other is switched on
+    // Two bindings of one name in separate branches. Only one is switched on.
     assertTestsDirectly(
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, cheapOne),
-        bound(tested),
-        bound(switched)
-      ),
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, cheapOne),
-        testedDirectly,
-        bound(switched)
-      ),
+      ml"(if (int/< a 1) $boundTest $boundSwitch)",
+      ml"(if (int/< a 1) $testedDirectly $boundSwitch)",
       closed = true
     )
     assertTestsDirectly(
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, cheapOne),
-        bound(switched),
-        bound(tested)
-      ),
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, cheapOne),
-        bound(switched),
-        testedDirectly
-      ),
+      ml"(if (int/< a 1) $boundSwitch $boundTest)",
+      ml"(if (int/< a 1) $boundSwitch $testedDirectly)",
       closed = true
     )
 
-    // a read of the name before the binding is a read of something else
+    // A read before the binding refers to something else.
     assertTestsDirectly(
-      Matchless.Let(
-        cmpC,
-        intOne,
-        Matchless.If(intRel(localC, Matchless.CompareRel.Eq, cheapOne), bound(tested), intThree)
-      ),
-      Matchless.Let(
-        cmpC,
-        intOne,
-        Matchless.If(intRel(localC, Matchless.CompareRel.Eq, cheapOne), testedDirectly, intThree)
-      ),
+      ml"(let [c 1] (if (int/= c 1) $boundTest 3))",
+      ml"(let [c 1] (if (int/= c 1) $testedDirectly 3))",
       closed = true
     )
 
-    // the outer binding's scope binds the name again, the inner one's does not
+    // Only the outer binding's scope binds the name again.
     assertTestsDirectly(
-      bound(Matchless.If(isVariant(localC, 2), bound(tested), intThree)),
-      bound(Matchless.If(isVariant(localC, 2), testedDirectly, intThree)),
+      bound(ml"(if $isGt $boundTest 3)"),
+      bound(ml"(if $isGt $testedDirectly 3)"),
       closed = true
     )
 
-    // an operand that binds the name for itself does not read the outer local
-    val applied: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Lambda(Nil, None, NonEmptyList.of(cmpC), localC),
-        NonEmptyList.of(localA)
-      )
+    // An operand that binds the name for itself does not read the outer local.
+    val applied = ml"((fn [c] c) a)"
     assertTestsDirectly(
-      Matchless.Let(cmpC, compared(cmpInt, applied, localB), tested),
-      Matchless.Let(
-        cmpC,
-        applied,
-        Matchless.If(intRel(localC, Matchless.CompareRel.Gt, localB), intOne, intTwo)
-      ),
+      ml"(let [c (Bosatsu.Predef/cmp_Int $applied b)] $tested)",
+      ml"(let [c $applied] (if (int/> c b) 1 2))",
       closed = true
     )
 
-    // a function in the scope that takes an operand's name as its argument
-    // binds it again
-    val shadowing: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Lambda(Nil, None, NonEmptyList.of(cmpB), localB),
-        NonEmptyList.of(intThree)
-      )
+    // A function parameter shadows an operand.
+    val shadowing = ml"((fn [b] b) 3)"
     assertTestsDirectly(
-      bound(Matchless.If(isVariant(localC, 2), shadowing, intTwo)),
-      Matchless.Let(
-        cmpC,
-        localB,
-        Matchless.If(intRel(localA, Matchless.CompareRel.Gt, localC), shadowing, intTwo)
-      ),
+      bound(ml"(if $isGt $shadowing 2)"),
+      ml"(let [c b] (if (int/> a c) $shadowing 2))",
       closed = true
     )
   }
 
   test("many comparisons in one expression are each tested directly") {
-    val cmpInt = predefFn("cmp_Int")
-    val add = predefFn("add")
     val count = 200
-    def literal(i: Int): Matchless.CheapExpr[Unit] = Matchless.Literal(Lit.fromInt(i))
     def total(i: Int): Matchless.CheapExpr[Unit] =
-      if (i == 0) localB else Matchless.Local(Identifier.Name(s"total$i"))
-    def step(i: Int, cond: Matchless.BoolExpr[Unit]): Matchless.Expr[Unit] =
-      Matchless.If(cond, compared(add, total(i - 1), intOne), total(i - 1))
+      if (i == 0) ml"b" else Matchless.Local(Identifier.Name(s"total$i"))
+    def step(i: Int, cond: Matchless.BoolExpr[Unit]): Matchless.Expr[Unit] = {
+      val previous = total(i - 1)
+      ml"(if $cond (Bosatsu.Predef/add $previous 1) $previous)"
+    }
 
     // total_i is total_(i - 1) plus one when a is above i - 100
     val (before, after) =
@@ -1264,17 +985,16 @@ main = three
         case ((before, after), i) =>
           val result = Identifier.Name(s"total$i")
           val comparison = Matchless.LocalAnon(i.toLong)
+          val limit = Matchless.Literal(Lit.fromInt(i - 100))
+          val byTag = mlBool"(variant? $comparison 2 [0 0 0])"
+          val directly = mlBool"(int/> a $limit)"
           (
             Matchless.Let(
               Left(comparison),
-              compared(cmpInt, localA, literal(i - 100)),
-              Matchless.Let(Right(result), step(i, isVariant(comparison, 2)), before)
+              ml"(Bosatsu.Predef/cmp_Int a $limit)",
+              Matchless.Let(Right(result), step(i, byTag), before)
             ),
-            Matchless.Let(
-              Right(result),
-              step(i, intRel(localA, Matchless.CompareRel.Gt, literal(i - 100))),
-              after
-            )
+            Matchless.Let(Right(result), step(i, directly), after)
           )
       }
 
@@ -1282,39 +1002,30 @@ main = three
   }
 
   test("results are told apart by size before their binders are renumbered") {
-    val cmpInt = predefFn("cmp_Int")
+    val intOne = ml"1"
+    val intTwo = ml"2"
+    val intThree = ml"3"
     // `length` bindings, five nodes each, around `last`
     def chain(firstId: Long, length: Int, last: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
       (0 until length).foldRight(last) { (i, in) =>
-        Matchless.Let(
-          Left(Matchless.LocalAnon(firstId + i)),
-          compared(predefFn("add"), localA, intOne),
-          in
-        )
+        Matchless.Let(Left(Matchless.LocalAnon(firstId + i)), addOne, in)
       }
     def threeWay(
         forLt: Matchless.Expr[Unit],
         forEq: Matchless.Expr[Unit],
         forGt: Matchless.Expr[Unit]
     ): Matchless.Expr[Unit] =
-      Matchless.Let(
-        cmpC,
-        compared(cmpInt, localA, localB),
-        Matchless.If(
-          isVariant(localC, 2),
-          forGt,
-          Matchless.If(isVariant(localC, 1), forEq, forLt)
-        )
-      )
+      ml"""
+        (let [c $compareAB]
+          (cond (variant? c 2 [0 0 0]) $forGt
+                (variant? c 1 [0 0 0]) $forEq
+                :else $forLt))
+      """
 
     // large copies that differ only in the ids of their binders are one result
     assertTestsDirectly(
       threeWay(intTwo, chain(200, 20, intOne), chain(100, 20, intOne)),
-      Matchless.If(
-        intRel(localA, Matchless.CompareRel.Lt, localB),
-        intTwo,
-        chain(200, 20, intOne)
-      ),
+      ml"(if (int/< a b) 2 ${chain(200, 20, intOne)})",
       closed = true
     )
 
@@ -1327,14 +1038,14 @@ main = three
       threeWay(chain(100, 20, intOne), intThree, intTwo),
       threeWay(intTwo, intThree, chain(100, 20, intOne)),
       // small results of different sizes
-      threeWay(intTwo, compared(predefFn("add"), localA, intOne), intThree)
+      threeWay(intTwo, addOne, intThree)
     )
     kept.foreach(program => assertTestsDirectly(program, program, closed = true))
   }
 
   test("foldNodesWhile visits no node once its condition fails") {
     // App, Global, Local and Literal
-    val expr = compared(predefFn("add"), localA, intOne)
+    val expr = addOne
     def count(limit: Int): Int =
       ExprTraversal.foldNodesWhile(expr, 0)(_ < limit)((seen, _) => seen + 1)
 
@@ -1351,27 +1062,17 @@ main = three
     val callerPack = PackageName.parts("Compare", "Alias", "Caller")
     val aliasName = Identifier.Name("cmp_alias")
     val escapedName = Identifier.Name("escaped")
-    val limit: Matchless.CheapExpr[Unit] = Matchless.Literal(Lit.Float64.fromDouble(4.0))
-
+    val limit = ml"4.0"
+    val caller = ml"""
+      (fn [a b]
+        (let [c (Compare.Alias.Helper/cmp_alias a $limit)]
+          (if (variant? c 2 [0 0 0]) b 1)))
+    """
     val rawCompiled =
       SortedMap(
         () -> Map(
-          helperPack -> List((aliasName, predefFn("cmp_Float64"))),
-          callerPack -> List(
-            (
-              escapedName,
-              Matchless.Lambda(
-                Nil,
-                None,
-                NonEmptyList.of(cmpA, cmpB),
-                Matchless.Let(
-                  cmpC,
-                  compared(Matchless.Global((), helperPack, aliasName), localA, limit),
-                  Matchless.If(isVariant(localC, 2), localB, intOne)
-                )
-              )
-            )
-          )
+          helperPack -> List((aliasName, ml"Bosatsu.Predef/cmp_Float64")),
+          callerPack -> List((escapedName, caller))
         )
       )
     val topoSort =
@@ -1392,16 +1093,7 @@ main = three
 
     assertEquals(
       optimized(())(callerPack).toMap.apply(escapedName),
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.of(cmpA, cmpB),
-        Matchless.If(
-          Matchless.CompareFloat64(localA, Matchless.CompareRel.Gt, limit),
-          localB,
-          intOne
-        )
-      )
+      ml"(fn [a b] (if (f64/> a $limit) b 1))"
     )
   }
 
@@ -1414,7 +1106,7 @@ main = three
   )
 
   test("SwitchVariant.toIfElse preserves ToValue semantics") {
-    val switchExpr = ml("""
+    val switchExpr = ml"""
       (fn [v]
         (case (tag v [0 0 0 0 0])
           0 10
@@ -1422,7 +1114,7 @@ main = three
           3 30
           4 40
           99))
-    """)
+    """
     val evalExprs = switchExpr match {
       case fn @ Matchless.Lambda(
             _,
@@ -1431,9 +1123,13 @@ main = three
             body @ Matchless.SwitchVariant(_, fam, _, _)
           ) =>
         val ifElseExpr = fn.copy(body = body.toIfElse)
-        Vector(2, 1, 4).flatMap { tag =>
-          val args = NonEmptyList.one(Matchless.MakeEnum(tag, 0, fam))
-          Vector(Matchless.App(fn, args), Matchless.App(ifElseExpr, args))
+        assertEquals(fam, List.fill(5)(0))
+        Vector(
+          ml"(enum 2 [0 0 0 0 0])",
+          ml"(enum 1 [0 0 0 0 0])",
+          ml"(enum 4 [0 0 0 0 0])"
+        ).flatMap { arg =>
+          Vector(ml"($fn $arg)", ml"($ifElseExpr $arg)")
         }
       case other =>
         fail(s"expected a lambda with a switch body, found: $other")

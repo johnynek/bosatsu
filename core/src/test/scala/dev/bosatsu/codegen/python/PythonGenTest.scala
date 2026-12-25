@@ -700,16 +700,16 @@ main = before_astral
   }
 
   test("CheckVariantSet guards compile to direct Python membership comparisons") {
-    val mainExpr = ml("""
+    val mainExpr = ml"""
       (fn [v]
         (cond
-          (variant-set? v [0 1] 0 [0 0 0 0 0]) 1
-          (variant-set? v [3 4] 0 [0 0 0 0 0]) 2
-          (variant-set? v [1 3] 0 [0 0 0 0 0]) 3
-          (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 4
-          (variant-set? v [0 1 2 3 4] 0 [0 0 0 0 0]) 5
+          (variant-set? v [0 1] [0 0 0 0 0]) 1
+          (variant-set? v [3 4] [0 0 0 0 0]) 2
+          (variant-set? v [1 3] [0 0 0 0 0]) 3
+          (variant-set? v [0 2 4] [0 0 0 0 0]) 4
+          (variant-set? v [0 1 2 3 4] [0 0 0 0 0]) 5
           :else 0))
-    """)
+    """
     val pn = PackageName.parts("Test", "GuardCoverage")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
@@ -822,7 +822,7 @@ main = classify_char
   }
 
   test("SwitchVariant compiles through toIfElse in Python") {
-    val mainExpr = ml("""
+    val mainExpr = ml"""
       (fn [v]
         (case (tag v [0 0 1 0 0])
           0 1
@@ -830,7 +830,7 @@ main = classify_char
           3 3
           4 4
           0))
-    """)
+    """
     val pn = PackageName.parts("Test", "SwitchCoverage")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
