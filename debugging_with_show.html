@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-44df8924*
+0.0.0+1-d7ea7874*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-44df8924*
+0.0.0+1-d7ea7874*
 </div>
 </div>
 <div class="nav-toc">
@@ -128,7 +128,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#inspecting-compiled-output-with-show" name="inspecting-compiled-output-with-show" class="anchor"><span class="anchor-link"></span></a>Inspecting Compiled Output with <code>show</code></h1>
-<p><code>show</code> prints fully typechecked package data as EDN. It is useful when you want to inspect what Bosatsu inferred and what the compiler is lowering. Use <code>--json</code> when you want machine-readable output for tooling.</p>
+<p><code>show</code> prints typed expressions or lowered Matchless code as EDN. Use it to inspect what Bosatsu inferred and how the compiler lowered a definition. Use <code>--json</code> when you want machine-readable output for tooling.</p>
 <h2><a href="#quick-examples" name="quick-examples" class="anchor"><span class="anchor-link"></span></a>Quick examples</h2>
 <p>All commands below assume running from this repository root.</p>
 <h3><a href="#show-a-whole-package" name="show-a-whole-package" class="anchor"><span class="anchor-link"></span></a>Show a whole package</h3>
@@ -142,7 +142,48 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <h3><a href="#show-matchless-ir-instead-of-typedexpr" name="show-matchless-ir-instead-of-typedexpr" class="anchor"><span class="anchor-link"></span></a>Show Matchless IR instead of typedexpr</h3>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --package Bosatsu/Char --ir matchless --color none
 </code></pre>
-<p>This lowers the selected package to Matchless before rendering. The top-level <code>show</code> form reports <code>:ir matchless</code> and <code>:matchless-passes</code>. Matchless output is intentionally value-only: it omits typed sections such as <code>:interfaces</code> and package <code>:types</code>.</p>
+<p>The top-level <code>show</code> form reports <code>:ir matchless</code> and <code>:matchless-passes</code>. Matchless output omits typed sections such as <code>:interfaces</code> and package <code>:types</code>. Each entry in <code>:defs</code> has the form <code>(def name body)</code>. The body is the exact expression after the selected passes. A recursive function keeps its name in <code>fn</code>. A branch that returns functions stays a branch.</p>
+<h3><a href="#copy-a-matchless-body-into-a-scala-test" name="copy-a-matchless-body-into-a-scala-test" class="anchor"><span class="anchor-link"></span></a>Copy a Matchless body into a Scala test</h3>
+<p>Run the following command to inspect a single definition.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --value Bosatsu/Char::char_to_Int --ir matchless
+</code></pre>
+<p>For example, with version 9.1.0 the definition is</p>
+<pre class="prettyprint"><code class="language-clojure">(def char_to_Int
+  (with-origins [[&quot;core_alpha&quot; &quot;9.1.0&quot;]]
+    Bosatsu.Predef/char_to_Int))
+</code></pre>
+<p>Copy the third element of <code>def</code>, including any <code>with-origins</code> wrapper. It records the library and version of each global. The first entry is the default, and <code>(at 1 Some.Package/f)</code> refers to the second entry.</p>
+<p>The public Scala 3 macros ship in the main <code>compiler-core</code> artifact. If you maintain a separate backend, put that artifact on your test classpath and paste the body into <code>mlLibrary</code> to check it at compile time.</p>
+<pre class="prettyprint"><code class="language-scala">import dev.bosatsu.matchless.Syntax.*
+
+val expr = mlLibrary(&quot;&quot;&quot;
+  (with-origins [[&quot;core_alpha&quot; &quot;9.1.0&quot;]]
+    Bosatsu.Predef/char_to_Int)
+&quot;&quot;&quot;)
+</code></pre>
+<p>Use <code>ml</code> for <code>tool show</code> or a body lowered with global inlining disabled. Use <code>mlBool</code> or <code>mlLibraryBool</code> for a standalone condition. The reader determines whether <code>let</code> produces a value or a condition.</p>
+<pre class="prettyprint"><code class="language-scala">val value = ml&quot;(let [x 1 y x] true)&quot;     // Let → Let → TrueExpr
+val pred  = mlBool&quot;(let [x 1 y x] true)&quot; // LetBool → LetBool → TrueConst
+</code></pre>
+<p>You can splice whole trees into the interpolators. Scala checks the literal parts and the type of each splice at compile time.</p>
+<pre class="prettyprint"><code class="language-scala">val x = ml&quot;x&quot;
+val guard = mlBool&quot;(= $x 0)&quot;
+val step = ml&quot;(Demo/step $x)&quot;
+val fn = ml&quot;(fn [x] (if $guard nil $step))&quot;
+</code></pre>
+<p>The condition takes a <code>BoolExpr[Unit]</code> and the branches take <code>Expr[Unit]</code>. Comparison operands require <code>CheapExpr[Unit]</code>, which Scala infers for <code>ml&quot;x&quot;</code>. Closure slots copy directly from <code>show</code>, as in <code>ml&quot;(slot-1 $x)&quot;</code>. For a literal dollar sign elsewhere in the EDN, use <code>$$</code> or paste the body into the ordinary <code>ml(&quot;…&quot;)</code> method.</p>
+<p>For strings read at runtime, <code>tryMl</code> and <code>tryMlBool</code> return a Scala <code>Try</code>. Invalid EDN or Matchless syntax yields a <code>Failure</code> with the reader&rsquo;s message.</p>
+<pre class="prettyprint"><code class="language-scala">def guarded(body: String, condition: String) =
+  for {
+    value &lt;- tryMl(body)
+    test &lt;- tryMlBool(condition)
+  } yield ml&quot;(if $test $value nil)&quot;
+</code></pre>
+<p>If your backend uses its own origin type, use <code>matchless</code> and <code>matchlessBool</code> to supply one origin for every global in a body without an origin table.</p>
+<pre class="prettyprint"><code class="language-scala">val call = matchless(&quot;fixture&quot;)(&quot;(Demo/run Demo/input)&quot;)
+val ready = matchlessBool(&quot;fixture&quot;)(&quot;Demo/ready&quot;)
+</code></pre>
+<p>For a runtime string with library origins, import <code>dev.bosatsu.matchless.MatchlessEdn</code> and call <code>MatchlessEdn.parseExpr</code> or <code>MatchlessEdn.parseBool</code> with the origin type <code>(library.Name, library.Version)</code>. Use <code>MatchlessEdn.exprDoc(tree).render(80)</code> or <code>MatchlessEdn.boolDoc(test).render(80)</code> to print a tree with the same layout as <code>show</code>.</p>
 <h3><a href="#show-a-single-type" name="show-a-single-type" class="anchor"><span class="anchor-link"></span></a>Show a single type</h3>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --type Bosatsu/Option::Option --color none
 </code></pre>
@@ -284,7 +325,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-44df8924-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d7ea7874-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
