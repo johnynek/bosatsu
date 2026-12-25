@@ -5653,10 +5653,10 @@ main = (
     )
   }
 
-  test("wildcard separators select the first suffix accepted by a guard") {
-    // All inputs of length 0 to 4 over two symbols. The string version
+  test("guarded string and list searches agree with exhaustive split enumeration") {
+    // All inputs of length 0 to 5 over two symbols. The string version
     // includes a code point that takes two UTF-16 code units.
-    val inputs = (0 to 4).toList.flatMap { size =>
+    val inputs = (0 to 5).toList.flatMap { size =>
       (0 until (1 << size)).toList.map { bits =>
         List.tabulate(size)(i => (bits >> i) & 1)
       }
@@ -5665,9 +5665,31 @@ main = (
       xs.map(n => if (n == 1) "a" else "😄").mkString
 
     // Each split consumes the leading glob and exactly one more item.
-    val expected = inputs.map { xs =>
+    val suffixes = inputs.map { xs =>
       xs.tails.drop(1).find(_.headOption.contains(1)).getOrElse(Nil)
     }
+
+    // Exhaust each union arm in order. For each length of the first
+    // capture, try the middle capture from shortest to longest.
+    val triples = inputs.map { xs =>
+      val candidates = for {
+        first <- Iterator(1, 0)
+        i <- xs.indices.iterator if xs(i) == first
+        j <- (i + 1 until xs.length).iterator if xs(j) == 1
+        middle = xs.slice(i + 1, j)
+        end = xs.drop(j + 1)
+        if middle == List(0) || end.headOption.contains(1)
+      } yield (xs.take(i), middle, end)
+      candidates.nextOption().getOrElse((Nil, Nil, Nil))
+    }
+
+    def stringValue(xs: List[Int]): Value = Str(stringOf(xs))
+    def listValue(xs: List[Int]): Value = VList(xs.map(VInt(_)))
+    def captures(toValue: List[Int] => Value): Value =
+      VList(triples.map { case (a, b, c) =>
+        Tuple(toValue(a), toValue(b), toValue(c))
+      })
+
     val strings =
       inputs.map(xs => Lit.Str(stringOf(xs)).repr).mkString("[", ", ", "]")
     val lists = inputs.map(_.mkString("[", ", ", "]")).mkString("[", ", ", "]")
@@ -5683,10 +5705,29 @@ def list_suffix(xs: List[Int]) -> List[Int]:
     case [*_, _, *rest] if rest matches [1, *_]: rest
     case _: []
 
-""" + s"main = ($strings.map_List(string_suffix), $lists.map_List(list_suffix))",
+def string_parts(s: String) -> (String, String, String):
+  match s:
+    case ("${a}a${b}a${c}" | "${a}😄${b}a${c}") if (b, c) matches (("😄", _) | (_, "a${_}")): (a, b, c)
+    case _: ("", "", "")
+
+def list_parts(xs: List[Int]) -> (List[Int], List[Int], List[Int]):
+  match xs:
+    case ([*a, 1, *b, 1, *c] | [*a, 0, *b, 1, *c]) if (b, c) matches (([0], _) | (_, [1, *_])): (a, b, c)
+    case _: ([], [], [])
+
+""" + s"""
+strings = $strings
+lists = $lists
+main = (
+  strings.map_List(string_suffix), lists.map_List(list_suffix),
+  strings.map_List(string_parts), lists.map_List(list_parts),
+)
+""",
       Tuple(
-        VList(expected.map(xs => Str(stringOf(xs)))),
-        VList(expected.map(xs => VList(xs.map(VInt(_)))))
+        VList(suffixes.map(stringValue)),
+        VList(suffixes.map(listValue)),
+        captures(stringValue),
+        captures(listValue)
       )
     )
   }

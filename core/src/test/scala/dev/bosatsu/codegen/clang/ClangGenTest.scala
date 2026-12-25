@@ -446,6 +446,31 @@ main = classify
     }
   }
 
+  test("embedded NUL string comparisons negate equality and share one literal") {
+    val fn = ml"""
+      (fn [s]
+        [(if (= s "ab\u0000cde") 1 0)
+         (if (not= s "ab\u0000cde") 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assertEquals("bsts_string_equals".r.findAllIn(code).length, 2, code)
+    assertEquals("!bsts_string_equals".r.findAllIn(code).length, 1, code)
+    assertEquals("BSTS_STATIC_STRING_INIT".r.findAllIn(code).length, 1, code)
+    assert(code.contains("""BSTS_STATIC_STRING_INIT(6, "ab" "\x0" "cde")"""), code)
+    assert(!code.contains("bsts_string_from_utf8_bytes_copy"), code)
+  }
+
+  test("numeric literal inequalities negate the runtime equality predicates") {
+    val fn = ml"""
+      (fn [n f]
+        [(if (not= n 18446744073709551617N) 1 0)
+         (if (not= f -0.0) 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assert(code.contains("!bsts_integer_equals"), code)
+    assert(code.contains("!bsts_float64_equals"), code)
+  }
+
   test("segmented string search lowers cleanly in C") {
     val hasFooPm = typeCheckPackage("""package Test
 
@@ -567,6 +592,46 @@ main = foo_before_bar
         assertEquals(staticFunctionRefs(main), List.fill(4)(values.head._1))
         assert(!code.contains("alloc_struct1("))
       }
+    }
+  }
+
+  test("tree shaking keeps reverse for named list splices before other items") {
+    TestUtils.checkPackageMap("""
+def before(xs: List[Int]) -> List[Int]:
+  match xs:
+    case ([*pre, 1, *rest] | [*pre, 0, *rest]) if rest matches [1, *_]: pre
+    case _: []
+
+def after(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*_, 1, *rest]: rest
+    case _: []
+
+def guard(xs: List[Int]) -> List[Int]:
+  match xs:
+    case _ if xs matches [*pre, 1, *_]: pre
+    case _: []
+""") { pm =>
+      val pack = TestUtils.testPackage
+      val predef = PackageName.PredefName
+      def check(name: String, needsReverse: Boolean): Unit = {
+        val main = Identifier.Name(name)
+        val (_, expr) = pm.toMap(pack).program._1.getLet(main)
+          .getOrElse(fail(s"missing $name"))
+        assert(!expr.globals((predef, PredefNames.reverse)))
+        val shaken = PackageMap.treeShake(pm, Set((pack, main)))
+        assertEquals(
+          shaken.toMap(predef).program._1.getLet(PredefNames.reverse).isDefined,
+          needsReverse
+        )
+        Par.withEC {
+          ClangGen(shaken).renderMain(pack, main, Code.Ident("run_main"))
+            .fold(err => fail(err.display.render(80)), _ => ())
+        }
+      }
+      check("before", needsReverse = true)
+      check("after", needsReverse = false)
+      check("guard", needsReverse = true)
     }
   }
 

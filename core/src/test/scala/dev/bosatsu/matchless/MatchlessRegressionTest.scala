@@ -485,6 +485,76 @@ def branch_blowup(args: L) -> Nat:
     assertToValueNoStackOverflow(nestedLetMut(20000))
   }
 
+  private def evaluateClosed(expr: Expr[Unit]): Value =
+    ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+
+  test("static let bodies still evaluate each initializer exactly once") {
+    // The cell ends at zero if skipped and two if repeated.
+    val tick = ml"(do (set! !0 (if (= !0 0) 1 2)) nil)"
+    val effects = List(
+      ml"(let [x $tick] nil)",
+      ml"(let [%1 $tick] nil)",
+      ml"(do (assert (let [x $tick] true)) nil)",
+      ml"(do (assert (let [%1 $tick] true)) nil)"
+    )
+    effects.foreach { effect =>
+      val program = ml"""
+        (let-mut [!0]
+          (do (set! !0 0) (let [unused $effect] !0)))
+      """
+      assertEquals(evaluateClosed(program), Value.VInt(1), effect)
+    }
+    val rejected = ml"""
+      (let-mut [!0]
+        (do (set! !0 0) (if (let [x $tick] (= 0 1)) 9 !0)))
+    """
+    assertEquals(evaluateClosed(rejected), Value.VInt(1))
+    val skipped = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+            (if (and (= !0 1) (let [x $tick] true)) 9 !0)))
+    """
+    assertEquals(evaluateClosed(skipped), Value.VInt(0))
+  }
+
+  test("lambda capture writes happen before branch selection") {
+    val fn = ml"(fn [x] {:captures [(do (set! !0 1) 2)]} slot-0)"
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+            (let [f $fn] (if (= !0 1) !0 (f nil)))))
+    """
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(
+      evaluateClosed(SinkBranchOnlyLets.sinkBranchOnlyLets(program)),
+      Value.VInt(1)
+    )
+    assert(Expr.hasSideEffect(fn))
+    assert(!Expr.hasSideEffect(ml"(fn [x] (let-mut [!0] (do (set! !0 x) !0)))"))
+  }
+
+  test("lambda capture reads keep the value from before a later write") {
+    val fn = ml"(fn [x] {:captures [!0]} slot-0)"
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 1)
+            (let [f $fn] (if (set! !0 2) (f nil) 0))))
+    """
+    assert(Expr.readsMutable(fn))
+    assert(!Expr.hasSideEffect(fn))
+    assertEquals(
+      evaluateClosed(SinkBranchOnlyLets.sinkBranchOnlyLets(program)),
+      Value.VInt(1)
+    )
+  }
+
+  test("a zero-iteration loop still reads its result cell") {
+    val loop = ml"(do (while (= 1 2) nil) !0)"
+    val program = ml"(let-mut [!0] (do (set! !0 42) $loop))"
+    assertEquals(evaluateClosed(program), Value.VInt(42))
+    assert(Expr.readsMutable(loop))
+  }
+
   test("ToValue evaluates static If conditions without dynamic branching") {
     val trueIf = ml"(if true 1 2)"
     val falseIf = ml"(if (= 1 2) 3 4)"

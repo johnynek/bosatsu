@@ -29,26 +29,32 @@ pattern interpreter or adding boolean nodes without a concrete use.
   and Matchless use the same list conversion. It keeps the last wildcard
   between splices. Originally adjacent splices remain invalid.
 - [x] **Check suffix guards against exhaustive search.** [Evaluation tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala)
-  compare both matchers with a left-to-right enumeration of splits for all
-  inputs of up to four items over two symbols, including an astral character.
+  compare both matchers with a left-to-right enumeration of splits for all 63
+  inputs of up to five items over two symbols, including an astral character.
   They exercise optimized and unoptimized evaluation, nested patterns, multiple
   wildcard separators, rejection of all candidates and competing valid splits.
-- [ ] Extend the exhaustive comparison to more complex patterns with several
-  captured segments and overlapping union arms in `PatternCompiler.doesMatchK`.
-- [ ] **Keep initializer effects in the interpreter.** Check `ToValue.withScopeI`
-  for `Let` and `LetBool` with a static body. Initialize a cell to zero, write
-  one in an unused initializer and read the cell afterward. Require the write
-  to run exactly once. Compare with compiled execution.
-- [ ] **Negate every form of string equality in C.** Test `CompareLit` with
-  `Ne` against a long literal containing an embedded NUL, such as `"ab\u0000cde"`.
-  Exercise both equal and unequal inputs. Apply negation to the result even when
-  [ClangGen](../../core/src/main/scala/dev/bosatsu/codegen/clang/ClangGen.scala)
-  emits setup statements for the literal. Check whether the existing escaped
-  static literal representation can handle this path directly.
-- [ ] **Audit effects before eliminating more bindings.** Check evaluated
-  lambda captures in `hasSideEffect`, the final result cell of `WhileExpr` in
-  `readsMutable`, and the purity comment on `CheckVariant`. Test a capture
-  with a write and a mutable read separated from its use by a write.
+- [x] **Check several captures and overlapping union arms.** The same tests
+  compare all three bindings returned by `PatternCompiler.doesMatchK` with
+  enumeration in arm order, then by increasing length of the first and middle
+  captures. Guards can reject a split based on the middle or final capture.
+- [x] **Retain the list reversal needed by captured splices.** Tree shaking
+  runs before Matchless introduces `Predef.reverse`. [Codegen dependencies](../../core/src/main/scala/dev/bosatsu/TypedExpr.scala)
+  now include it for a named splice followed by more items, including within
+  union arms and guards. A named tail can still use the existing list directly.
+- [x] **Keep initializer effects in the interpreter.** [ToValue](../../core/src/main/scala/dev/bosatsu/matchless/ToValue.scala)
+  shares the binding logic for `Let` and `LetBool`. A static body still runs
+  the initializer exactly once. [Regressions](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessRegressionTest.scala)
+  cover named and anonymous bindings, a false guard and short-circuiting.
+- [x] **Negate every form of string equality in C.** [ClangGen](../../core/src/main/scala/dev/bosatsu/codegen/clang/ClangGen.scala)
+  negates the predicate after preparing its operands. Long literals containing
+  NULs now share an escaped, length-delimited static string. [Codegen tests](../../core/src/test/scala/dev/bosatsu/codegen/clang/ClangGenTest.scala)
+  check negation for strings, integers and Float64. [Backend tests](../../test_workspace/StringPatternBranchTests.bosatsu)
+  compare equal strings and strings differing after the NUL.
+- [x] **Audit effects before eliminating more bindings.** `hasSideEffect` inspects
+  the captures evaluated at closure creation. `readsMutable` counts the result
+  cell of a `WhileExpr` even when it runs zero iterations. `CheckVariant` only
+  tests the tag. Regressions check capture writes before branch selection and
+  reads before a later write.
 
 ## 2. String pattern matching and dispatch
 

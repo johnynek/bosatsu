@@ -16,7 +16,6 @@ import dev.bosatsu.{
   Lit,
   PackageName,
   Pattern,
-  PredefName,
   PredefNames
 }
 
@@ -59,9 +58,8 @@ private[matchless] object PatternCompiler {
   private val empty = (PackageName.PredefName, PredefNames.EmptyList)
   private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
-  private val revName = PredefName.value("reverse")
   private def reverseFn[A](from: A) =
-    Global[A](from, PackageName.PredefName, revName)
+    Global[A](from, PackageName.PredefName, PredefNames.reverse)
 }
 
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](

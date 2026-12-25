@@ -318,7 +318,9 @@ object PackageMap {
         case b: Identifier.Bindable =>
           p.toMap.get(pn) match {
             case Some(pack) =>
-              pack.program._1.getLet(b).toList.flatMap(_._2.globals)
+              pack.program._1.getLet(b).toList.flatMap { case (_, expr) =>
+                TypedExpr.globalsForCodegen(expr)
+              }
             case None => Nil
           }
         case _ => Nil

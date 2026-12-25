@@ -762,6 +762,18 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       def charCodePoint(expr: Code.Expression): Code.Expression =
         RuntimeIdent("bsts_char_code_point_from_value")(expr)
 
+      private def binaryPredicate(
+          predicate: Code.Expression,
+          left: Code.Expression,
+          right: Code.ValueLike,
+          negated: Boolean
+      ): T[Code.ValueLike] =
+        // Keep any operand setup outside the negation.
+        right.onExpr { rhs =>
+          val result = predicate(left, rhs)
+          pv(if (negated) !result else result)
+        }(newLocalName)
+
       def compareIntExpr(
           left: Code.Expression,
           rel: matchless.CompareRel,
@@ -769,18 +781,12 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       ): T[Code.ValueLike] =
         rel match {
           case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
-            Code.ValueLike
-              .applyArgs(
-                RuntimeIdent("bsts_integer_equals"),
-                NonEmptyList(left, right :: Nil)
-              )(newLocalName)
-              .map {
-                case expr: Code.Expression
-                    if rel == matchless.CompareRel.Ne =>
-                  !expr
-                case other =>
-                  other
-              }
+            binaryPredicate(
+              RuntimeIdent("bsts_integer_equals"),
+              left,
+              right,
+              rel == matchless.CompareRel.Ne
+            )
           case _ =>
             Code.ValueLike
               .applyArgs(
@@ -836,17 +842,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             case matchless.CompareRel.Gte =>
               (RuntimeIdent("bsts_float64_gte"), false)
           }
-        Code.ValueLike
-          .applyArgs(
-            predicate,
-            NonEmptyList(left, right :: Nil)
-          )(newLocalName)
-          .map {
-            case expr: Code.Expression if negated =>
-              !expr
-            case other =>
-              other
-          }
+        binaryPredicate(predicate, left, right, negated)
       }
 
       def boolToValue(boolExpr: BoolExpr[K]): T[Code.ValueLike] =
@@ -870,18 +866,12 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                     literal(lit).flatMap { litStr =>
                       rel match {
                         case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
-                          Code.ValueLike
-                            .applyArgs(
-                              RuntimeIdent("bsts_string_equals"),
-                              NonEmptyList(e, litStr :: Nil)
-                            )(newLocalName)
-                            .map {
-                              case expr: Code.Expression
-                                  if rel == matchless.CompareRel.Ne =>
-                                !expr
-                              case other =>
-                                other
-                            }
+                          binaryPredicate(
+                            RuntimeIdent("bsts_string_equals"),
+                            e,
+                            litStr,
+                            rel == matchless.CompareRel.Ne
+                          )
                         case _ =>
                           Code.ValueLike
                             .applyArgs(
@@ -2542,11 +2532,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   (Code.IntLiteral(bytes.length) :: padded.map(Code.IntLiteral(_)))*
                 )
               )
-            } else if (bytes.forall(_.toInt != 0)) {
-              val dataExpr =
-                if (bytes.isEmpty) Code.Ident("NULL")
-                else Code.StrLiteral(s)
-
+            } else {
+              // StrLiteral escapes embedded NULs. The runtime uses the byte length.
               def declareStaticStringObject(ident: Code.Ident): T[Unit] =
                 appendStatement(
                   Code.DeclareVar(
@@ -2556,7 +2543,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                     Some(
                       RuntimeIdent("BSTS_STATIC_STRING_INIT")(
                         Code.IntLiteral(bytes.length),
-                        dataExpr
+                        Code.StrLiteral(s)
                       )
                     )
                   )
@@ -2582,18 +2569,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                     } yield ident
                 }
               } yield RuntimeIdent("BSTS_VALUE_FROM_PTR")(ident.addr)
-            } else {
-              val lits =
-                bytes.iterator.map { byte =>
-                  Code.IntLiteral(byte.toInt & 0xff)
-                }.toList
-              newLocalName("str").map { ident =>
-                Code.DeclareArray(Nil, Code.TypeIdent.Char, ident, Right(lits)) +:
-                  RuntimeIdent("bsts_string_from_utf8_bytes_copy")(
-                    Code.IntLiteral(lits.length),
-                    ident
-                  )
-              }
             }
           }
 
