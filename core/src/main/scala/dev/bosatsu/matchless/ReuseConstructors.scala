@@ -323,9 +323,8 @@ object ReuseConstructors {
       val (rewritten, st1) =
         ex match {
           case Lambda(captures, recursiveName, args, body) =>
-            val (captures1, stCaptures) = mapExprs(captures, st)
-            val (body1, stBody) = recurExpr(body, stCaptures)
-            (Lambda(captures1, recursiveName, args, body1), stBody)
+            val (body1, stBody) = recurExpr(body, st)
+            (Lambda(captures, recursiveName, args, body1), stBody)
           case WhileExpr(cond, effectExpr, result) =>
             val (cond1, stCond) = recurBool(cond, st)
             val (effectExpr1, stEffect) = recurExpr(effectExpr, stCond)

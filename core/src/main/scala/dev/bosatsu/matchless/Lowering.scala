@@ -198,7 +198,7 @@ object Lowering {
 
     case class LambdaState(
         name: Option[Bindable],
-        slots: Map[Bindable, Expr[B]]
+        slots: Map[Bindable, Capture[B]]
     ) {
       def names: Set[Bindable] =
         slots.keySet ++ name.iterator
@@ -216,13 +216,13 @@ object Lowering {
           else copy(slots = slots1)
         }
 
-      def apply(b: Bindable): Expr[B] =
+      def apply(b: Bindable): Capture[B] =
         slots.get(b) match {
           case Some(expr) => expr
           case None       => Local(b)
         }
 
-      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Expr[B]]) =
+      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Capture[B]]) =
         name match {
           case None =>
             val newSlots = frees.iterator.zipWithIndex.map { case (b, idx) =>
@@ -324,9 +324,9 @@ object Lowering {
           // outer substitution map. The body additionally excludes lambda-bound
           // names (args and optional recursive name).
           val bodyMap = m -- as.toList -- r.toList
-          val c1 = c.map(substituteLocals(m, _))
+          val c1 = c.map(substituteLocalsCheap(m, _))
           val b1 = substituteLocals(bodyMap, b)
-          Lambda(c1, r, as, b1)
+          Lambda.withCaptures(c1, r, as, b1)
         case WhileExpr(c, ef, r) =>
           WhileExpr(substituteLocalsBool(m, c), substituteLocals(m, ef), r)
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>

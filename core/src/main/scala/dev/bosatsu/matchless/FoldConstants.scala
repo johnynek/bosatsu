@@ -29,7 +29,7 @@ private[matchless] object FoldConstants {
   // Check the magnitude before shifting. Negative counts reverse direction.
   private val MaxShiftBits = 10 // |count| <= 1023
 
-  def global[A](g: Global[A]): CheapExpr[A] =
+  def global[A](g: Global[A]): Capture[A] =
     g match {
       case Global(_, Int64Intrinsics.packageName, Intrinsic.MinValue.name) =>
         LitInt64(Long.MinValue)

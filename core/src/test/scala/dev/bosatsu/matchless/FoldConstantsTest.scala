@@ -64,6 +64,83 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
+  test("selecting a closure with a folded condition runs its capture once") {
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) !0)]} slot-0)]
+             (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3)) f (fn [x] 9)))
+           nil)))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a discarded closure's capture runs before the selected function's argument") {
+    val program = ml"""
+      (let-mut [!0]
+        (let [res ((let [f (fn [u] {:captures [(do (set! !0 1) 1)]} slot-0)]
+                     (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3))
+                       (fn [x] x) f))
+                   (do (set! !0 2) 2))]
+          !0))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(2))
+  }
+
+  private def checkPreservesOne(program: Expr[Unit]): Unit = {
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("callee selection precedes an argument write") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((if (= !0 0) (fn [x] 1) (fn [x] 2))
+           (do (set! !0 1) nil))))
+    """)
+  }
+
+  test("callee writes precede an argument read") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((do (set! !0 1) (fn [x] x)) !0)))
+    """)
+  }
+
+  test("a returned closure snapshots a mutable read before a later write") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 1)
+          ((let [f (fn [x] {:captures [!0]} slot-0)]
+             (do (set! !0 2) f))
+           nil)))
+    """)
+  }
+
+  test("a returned closure snapshots a projection of a mutable read") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 [1 2])
+          ((let [f (fn [x] {:captures [(get-struct !0 0 2)]} slot-0)]
+             (do (set! !0 [2 3]) f))
+           nil)))
+    """)
+  }
+
+  test("selecting a closure under a shadowing let keeps its original local") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 2)
+          (let [a 1]
+            ((let [f (fn [x] {:captures [a]} slot-0)
+                   a !0]
+               (if (= a 2) f (fn [x] 9)))
+             nil))))
+    """)
+  }
+
   test("folding away the last use of a closure preserves its capture write") {
     // A skipped capture leaves the cell at zero. Repeating it sets the cell to two.
     val program = ml"""

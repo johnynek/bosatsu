@@ -46,13 +46,12 @@ object SimplifyKnownConditions {
         case Local(name)   => env.bindables.get(name)
         case LocalAnon(id) => env.anons.get(id)
         case lam: Lambda[A] if lam.recursiveName.isEmpty =>
-          // Captures run at closure creation. Only forward a closure when
-          // its captures are already values independent of later writes
-          // and shadowing at the call site.
+          // Resolve each capture in its defining scope. A local name or
+          // closure slot can denote a different value at the call site.
           if (lam.captures.isEmpty) Some(lam)
           else
             lam.captures
-              .traverse(knownAtom(_, env))
+              .traverse(c => knownValue(c, env).collect { case v: Capture[A] => v })
               .map(cs => lam.copy(captures = cs))
         case global @ Global(_, _, _) =>
           Some(global)
@@ -155,9 +154,7 @@ object SimplifyKnownConditions {
 
     def canDiscardBinding(value: Expr[A], known: Option[Expr[A]]): Boolean =
       known.isDefined || (value match {
-        // An unused closure still evaluates its captures, but never its body.
-        case lam: Lambda[A] => !hasSideEffect(lam)
-        case Local(_) | ClosureSlot(_) | LocalAnon(_) | _: ConsExpr => true
+        case _: Lambda[A] | _: Capture[A] | _: ConsExpr => true
         case _ => false
       })
 
@@ -308,7 +305,7 @@ object SimplifyKnownConditions {
             env.copy(bindables = env.bindables -- recursiveName.toSet -- args.toList)
           simplifyLambda(
             Lambda(
-              captures.map(recurExpr(_, env)),
+              captures,
               recursiveName,
               args,
               recurExpr(body, bodyEnv)
@@ -322,7 +319,15 @@ object SimplifyKnownConditions {
           val resolvedFn =
             knownValue(fn1, env).getOrElse(fn1)
 
-          recoverTopLevelLambda(resolvedFn) match {
+          // Recovery puts callee selection inside the new lambda body.
+          // Argument lets would then run first, before that selection.
+          val callee = resolvedFn match {
+            case Let(_, _, _) | LetMut(_, _) | If(_, _, _) | Always(_, _) |
+                SwitchVariant(_, _, _, _) if args1.forall(Expr.isStable(_)) =>
+              recoverTopLevelLambda(resolvedFn)
+            case _ => resolvedFn
+          }
+          callee match {
             case lam: Lambda[A] if args1.tail.isEmpty && isIdentity(lam) =>
               args1.head
             case lam: Lambda[A] if lam.arity == args1.length =>

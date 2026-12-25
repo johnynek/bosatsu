@@ -317,17 +317,17 @@ object GlobalInlining {
           case summary: ValueSummary[K]  => summary.value
         }
 
-    // A reference in a cheap position can only be replaced by a cheap value.
-    def inlineCheapReference(
+    // Only literals and globals among value summaries can fill a slot.
+    def inlineCaptureReference(
         from: K,
         pack: PackageName,
         name: Bindable
-    ): Option[CheapExpr[K]] =
+    ): Option[Capture[K]] =
       summaries
         .get(summaryKey(from, pack, name))
         .filter(shouldInlineReference)
         .flatMap {
-          case ValueSummary(cheap: CheapExpr[K], _, _, _) => Some(cheap)
+          case ValueSummary(value: Capture[K], _, _, _) => Some(value)
           case _: ValueSummary[K] | _: LambdaSummary[K]            => None
         }
 
@@ -428,7 +428,7 @@ object GlobalInlining {
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(loop), recursiveName, args, loop(body))
+          Lambda(captures.map(loopCapture), recursiveName, args, loop(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(loopBool(cond), loop(effectExpr), result)
         case app @ App(fn, args) =>
@@ -480,11 +480,17 @@ object GlobalInlining {
           ex
       }
 
-    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+    def loopCapture(ex: Capture[K]): Capture[K] =
       ex match {
         case global @ Global(from, pack, name) =>
-          inlineCheapReference(from, pack, name)
-            .fold(FoldConstants.global(global))(loopCheap)
+          inlineCaptureReference(from, pack, name)
+            .fold(FoldConstants.global(global))(loopCapture)
+        case _ => ex
+      }
+
+    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+      ex match {
+        case global: Global[K] => loopCapture(global)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)

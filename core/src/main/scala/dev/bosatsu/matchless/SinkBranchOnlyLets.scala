@@ -89,7 +89,7 @@ object SinkBranchOnlyLets {
     def loopExpr(ex: Expr[A]): Expr[A] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(loopExpr), recursiveName, args, loopExpr(body))
+          Lambda(captures, recursiveName, args, loopExpr(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(loopBool(cond), loopExpr(effectExpr), result)
         case App(fn, args) =>

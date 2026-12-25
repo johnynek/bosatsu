@@ -33,6 +33,29 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("capture computations become ordered lets and preserve existing locals") {
+    import Syntax.*
+    val input = ml"""
+      (fn [x] {:captures [!0 %0 (do (set! !0 2) !0) (get-struct p 0 2)]} slot-0)
+    """
+    val expected = ml"""
+      (let [%1 !0 %2 (do (set! !0 2) !0) %3 (get-struct p 0 2)]
+        (fn [x] {:captures [%1 %0 %2 %3]} slot-0))
+    """
+    exact(input, expected)
+    exact(tryMl(exprDoc(input).render(40)).get, expected)
+  }
+
+  test("choose snapshot ids and order after expanding expression splices") {
+    import Syntax.*
+    val first = ml"(do (set! !0 1) 3)"
+    val local = ml"%0"
+    exact(
+      ml"(fn [x] {:captures [$first !0 $local]} slot-1)",
+      ml"(let [%1 $first %2 !0] (fn [x] {:captures [%1 %2 %0]} slot-1))"
+    )
+  }
+
   generated.exprRoots(4).foreach { case (kind, gen) =>
     property(s"Expr: exact EDN and text round trip for $kind") {
       forAll(gen, widths)((e, w) => MatchlessEdnLaws.expr(e, w))

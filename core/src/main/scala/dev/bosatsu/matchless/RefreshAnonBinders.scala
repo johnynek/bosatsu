@@ -58,13 +58,12 @@ object RefreshAnonBinders {
         case cheap: CheapExpr[A] =>
           loopCheap(cheap, env, st)
         case Lambda(captures, recName, args, body) =>
-          val (captures1Rev, st1) =
-            captures.foldLeft((List.empty[Expr[A]], st)) { case ((acc, stN), capture) =>
-              val (capture1, stN1) = loopExpr(capture, env, stN)
-              (capture1 :: acc, stN1)
-            }
-          val (body1, st2) = loopExpr(body, env, st1)
-          (canonicalLambda(Lambda(captures1Rev.reverse, recName, args, body1)), st2)
+          val captures1 = captures.map {
+            case local @ LocalAnon(id) => env.anons.get(id).fold(local)(LocalAnon(_))
+            case other                 => other
+          }
+          val (body1, st1) = loopExpr(body, env, st)
+          (canonicalLambda(Lambda(captures1, recName, args, body1)), st1)
         case WhileExpr(cond, effectExpr, result) =>
           val result1 =
             env.muts.get(result.ident).fold(result)(LocalAnonMut(_))

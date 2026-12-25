@@ -494,7 +494,7 @@ object Expr {
   def hasSideEffect[A](expr: ExprOrBool[A]): Boolean =
     expr match {
       case SetMut(_, _) | WhileExpr(_, _, _) => true
-      case _: CheapExpr[A] | _: ConsExpr | _: TrueConst.type |
+      case _: CheapExpr[A] | _: Lambda[A] | _: ConsExpr | _: TrueConst.type |
           CheckVariantSet(_, _, _, _) | Compare(_, _, _, _) | EqualsNat(_, _) =>
         false
       case _ =>
@@ -534,9 +534,15 @@ object Expr {
   */
 sealed trait CheapExpr[+A] extends Expr[A]
 
+/** An immutable operand that a closure can store directly. A capture is
+  * stable in its defining scope. Moving it across a binder still requires
+  * respecting lexical scope, including the enclosing lambda's slots.
+  */
+sealed trait Capture[+A] extends CheapExpr[A]
+
 // name is set for recursive (but not tail recursive) methods
 case class Lambda[+A](
-    captures: List[Expr[A]],
+    captures: List[Capture[A]],
     recursiveName: Option[Bindable],
     args: NonEmptyList[Bindable],
     body: Expr[A]
@@ -545,6 +551,36 @@ case class Lambda[+A](
     RecursionKind.recursive(recursiveName.isDefined)
 
   def arity: Int = args.length
+}
+
+object Lambda {
+  /** Evaluate computations and mutable reads once, in capture order, in the
+    * enclosing scope. Only the new immutable references enter the closure.
+    */
+  def withCaptures[A](
+      values: List[Expr[A]],
+      recursiveName: Option[Bindable],
+      args: NonEmptyList[Bindable],
+      body: Expr[A]
+  ): Expr[A] = {
+    // In an interpolated or decoded expression a later operand can already
+    // read an anonymous local. Never shadow it with an earlier snapshot.
+    lazy val used = values.foldLeft(ExprTraversal.allLocalAnonIds(body)) {
+      (ids, value) => ids ++ ExprTraversal.allLocalAnonIds(value)
+    }
+    var next = 0L
+    val bindings = List.newBuilder[(LocalAnon, Expr[A])]
+    val captures = values.map {
+      case value: Capture[A] => value
+      case value =>
+        while (used(next)) next += 1
+        val local = LocalAnon(next)
+        next += 1
+        bindings += ((local, value))
+        local
+    }
+    Let.bindAnons(bindings.result(), Lambda(captures, recursiveName, args, body))
+  }
 }
 
 // This is a while loop, the result of which is result and the body is evaluated
@@ -564,13 +600,13 @@ private[matchless] object PredefGlobal {
 }
 
 case class Global[+A](from: A, pack: PackageName, name: Bindable)
-    extends CheapExpr[A]
+    extends Capture[A]
 
 // these are immutable (but can be shadowed)
-case class Local(arg: Bindable) extends CheapExpr[Nothing]
-case class ClosureSlot(idx: Int) extends CheapExpr[Nothing]
+case class Local(arg: Bindable) extends Capture[Nothing]
+case class ClosureSlot(idx: Int) extends Capture[Nothing]
 // Anonymous locals have a separate namespace from named locals.
-case class LocalAnon(ident: Long) extends CheapExpr[Nothing]
+case class LocalAnon(ident: Long) extends Capture[Nothing]
 // As an operand this reads the current value of a cell. SetMut writes it.
 case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 
@@ -656,8 +692,8 @@ object LetMut {
     }
 }
 
-case class Literal(lit: Lit) extends CheapExpr[Nothing]
-case class LitInt64(value: Long) extends CheapExpr[Nothing]
+case class Literal(lit: Lit) extends Capture[Nothing]
+case class LitInt64(value: Long) extends Capture[Nothing]
 
 // these result in Int values which are also used as booleans
 // evaluating these CAN have side effects of mutating LocalAnon

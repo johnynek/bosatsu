@@ -2204,9 +2204,14 @@ main = (cmp_guard, enum_guard)
       ml"(fn k [x y] (Test/k x y))",
       ml"(fn [x y] (Test/k x))",
       ml"(fn [x y] ((Test/k nil) x y))",
-      ml"(fn [x y] (x x y))",
-      ml"(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))"
+      ml"(fn [x y] (x x y))"
     ).foreach(fn => assertExpr(clean(fn), fn))
+
+    val computed = ml"(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))"
+    assertExpr(
+      RefreshAnonBinders.refreshAnonBindersFrom(clean(computed), 0L),
+      ml"(let [%0 (Test/k nil)] (fn [x y] {:captures [k %0]} (slot-0 x y)))"
+    )
   }
 
   test("ApplyArgs.applyArgs beta-reduces Lambda into Lets") {
@@ -5494,6 +5499,12 @@ def pick(v):
       )(fnFromTypeEnv(rankn.TypeEnv.empty))
 
     assertEquals(Matchless.Expr.referencesBindable(lowered, loopArg), false)
+    val snapshots = ExprTraversal.foldNodes(lowered, 0) {
+      case (n, Let(Left(id), LocalAnonMut(_), Lambda(List(local), _, _, _)))
+          if local == id => n + 1
+      case (n, _) => n
+    }
+    assertEquals(snapshots, 1)
   }
 
   test("optimized Matchless always inlines Bosatsu/Predef.and and Bosatsu/Predef.or") {
