@@ -62,11 +62,27 @@ class SyntaxTest extends munit.FunSuite {
   test(
     "interpolator leaves EDN escapes, dollar signs and literal text intact"
   ) {
-    val arg = ml"slot$$0"
+    val arg = ml"slot-0"
     exact(
-      ml"""["#ml0#" $arg "a\nλ" \space (global "Bosatsu/Predef" splice)]""",
-      ml("""["#ml0#" slot$0 "a\nλ" \space (global "Bosatsu/Predef" splice)]""")
+      ml"""["#ml0# $$" $arg "a\nλ" \space (global "Bosatsu/Predef" splice)]""",
+      ml("""["#ml0# $" slot-0 "a\nλ" \space (global "Bosatsu/Predef" splice)]""")
     )
+  }
+
+  test("printed closure slots work verbatim in both interpolators") {
+    val slot = ClosureSlot(1)
+    val cond = isTrueExpr(slot)
+    assertEquals(MatchlessEdn.exprDoc[Unit](slot).render(80), "slot-1")
+    assertEquals(MatchlessEdn.boolDoc[Unit](cond).render(80), "slot-1")
+    exact(ml"slot-1", slot)
+    exact(mlBool"slot-1", cond)
+    val arg = ml"x"
+    exact(ml"(slot-1 $arg)", App(slot, NonEmptyList.one(arg)))
+    exact(ml"""(name "slot-1")""", Local(Identifier.Name("slot-1")))
+    exact(ml("slot$1"), slot)
+    exact(mlBool"slot$$1", cond)
+    exact(tryMl("slot$1").get, slot)
+    exact(tryMlBool("slot$1").get, cond)
   }
 
   test("splices run once in source order across deferred subtrees") {
@@ -115,7 +131,7 @@ class SyntaxTest extends munit.FunSuite {
           0 nil
           2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
                   %1 (get-enum x 2 1 2 [0 0 2 0])]
-              (slot$0 [%1 %0]))
+              (slot-0 [%1 %0]))
           (dispatch Test/fallback)))
     """)
     checkExpr("(case (tag x [0 0]) 1 true 0 false)")

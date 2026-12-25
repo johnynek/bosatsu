@@ -94,8 +94,9 @@ val fn = ml"(fn [x] (if $guard nil $step))"
 
 The condition takes a `BoolExpr[Unit]` and the branches take `Expr[Unit]`.
 Comparison operands require `CheapExpr[Unit]`, which Scala infers for
-`ml"x"`. Use `ml"slot$$0"` for a literal dollar sign, or keep the method
-form `ml("slot$0")` when pasting from `show`.
+`ml"x"`. Closure slots copy directly from `show`, as in `ml"(slot-1 $x)"`.
+For a literal dollar sign elsewhere in the EDN, use `$$` or paste the body
+into the ordinary `ml("…")` method.
 
 For strings read at runtime, `tryMl` and `tryMlBool` return a Scala `Try`.
 Invalid EDN or Matchless syntax yields a `Failure` with the reader's message.

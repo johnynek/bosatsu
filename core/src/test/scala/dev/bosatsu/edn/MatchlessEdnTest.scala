@@ -98,7 +98,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
         |    0 nil
         |    2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
         |            %1 (get-enum x 2 1 2 [0 0 2 0])]
-        |        (slot$0 [%1 %0]))
+        |        (slot-0 [%1 %0]))
         |    (dispatch Test/fallback)))""".stripMargin
     val tree = value(text)
     assertEquals(exprDoc(tree).render(48), text)
@@ -183,7 +183,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       App(Global((), pack, Identifier.Name("if")), NonEmptyList.one(variable))
     )
     exact(
-      value("(fn self [x] {:captures [y]} (slot$0 x))"),
+      value("(fn self [x] {:captures [y]} (slot-0 x))"),
       Lambda(
         List(Local(y)),
         Some(Identifier.Name("self")),

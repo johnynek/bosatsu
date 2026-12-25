@@ -153,7 +153,7 @@ kinds of let. It cannot introduce a temporary to make an operand cheap.
 | Spelling | Meaning |
 | --- | --- |
 | `x`, `+` | A local name or operator in expression position, the bindable itself in a binder position |
-| `%12`, `!12`, `slot$2` | `LocalAnon(12L)`, `LocalAnonMut(12L)`, `ClosureSlot(2)` |
+| `%12`, `!12`, `slot-2` | `LocalAnon(12L)`, `LocalAnonMut(12L)`, `ClosureSlot(2)` |
 | `_bsts_apply_0` | An `Identifier.Synthetic` or a reference to it |
 | `Bosatsu.Predef/add` | `Global(from, PackageName.parts("Bosatsu", "Predef"), Name("add"))` |
 | `(global "Bosatsu/Predef" (operator "/"))` | Explicit global with a quoted package path and bindable |
@@ -227,7 +227,7 @@ partial and over-applied constructors with explicit constructors and calls.
 | `(f x y)`, `(Test/f x)`, `((fn [x] x) y)` | `App` of any expression to one or more arguments |
 | `(app fn x)` | Explicit call of a local named `fn` |
 | `(fn [x y] e)`, `(fn self [x] (self x))` | `Lambda` with nonempty bindable parameters and an optional recursive name |
-| `(fn [x] {:captures [k]} (slot$0 x))` | `Lambda` with explicit, ordered capture expressions |
+| `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered capture expressions |
 | `(let [x e] body)`, `(let [%0 e1 y e2] body)` | One or more sequential `Let` nodes |
 | `(let-mut [!0 !1] body)` | Two nested `LetMut` nodes with uninitialized cells |
 | `(if b yes no)`, `(when b yes)`, `(when-not b no)` | `If`. The omitted branch in a `when` form is exactly `nil` |
@@ -272,7 +272,7 @@ from an explicit `nil`.
     0 nil
     2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
             %1 (get-enum x 2 1 2 [0 0 2 0])]
-        (slot$0 [%1 %0]))
+        (slot-0 [%1 %0]))
     (dispatch Test/fallback)))
 ```
 
@@ -321,7 +321,7 @@ The tests of `if`, `when`, `when-not`, `cond` and `while`, the argument of
 | `(set! !0 e)` | `SetMut`, which returns true |
 | `(let [x e1 y e2] b)`, `(let-mut [!0 !1] b)` | Sequential `LetBool` and `LetMutBool` nodes with a predicate body |
 
-In predicate position a bare reference such as `flag`, `%0`, `!0`, `slot$0` or
+In predicate position a bare reference such as `flag`, `%0`, `!0`, `slot-0` or
 `Test/ready` abbreviates `(true? ref)`. This tests the Bosatsu True variant.
 There is no general truthiness rule. Print `true?` explicitly for other cheap
 operands. `true` itself is always `TrueConst` in this position.
@@ -472,8 +472,10 @@ retains that type for cheap results such as `x` above. Binders, numeric
 fields, string contents and parts of symbols cannot contain splices.
 
 The template reader uses raw string parts so EDN processes backslash escapes
-once. Use `slot$$0` in an interpolator for `slot$0`. The method form
-`ml("slot$0")` still accepts a literal copied directly from `show`.
+once. The printer uses `slot-1` for a closure slot so a copied reference
+works in both `ml"slot-1"` and `ml("slot-1")`. Readers also accept the older
+`slot$1` spelling. Scala requires `$$` for a literal dollar sign in an
+interpolator, including inside an EDN string.
 
 At expansion time each hole has a fresh symbol and a private origin index.
 Only the template decoder recognizes the symbols. Literal globals have no

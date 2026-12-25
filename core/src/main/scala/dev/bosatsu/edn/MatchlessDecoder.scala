@@ -160,7 +160,10 @@ final private[bosatsu] class MatchlessDecoder[A] private (
 
   private def reference(e: Edn, s: String): CheapExpr[A] =
     if (s.contains('/')) global(e, 0)
-    else if (s.startsWith("slot$")) ClosureSlot(int(ESymbol(s.drop(5))))
+    // Keep reading slot$N from earlier fixtures. A dollar followed by a
+    // digit fails in Scala interpolated strings before the macro can run.
+    else if (s.startsWith("slot-") || s.startsWith("slot$"))
+      ClosureSlot(int(ESymbol(s.drop(5))))
     else if (s.startsWith("!") && integer.matches(s.tail)) cell(e)
     else binder(e).fold(identity, Local(_))
 

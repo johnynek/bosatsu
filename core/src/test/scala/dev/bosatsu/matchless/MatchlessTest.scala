@@ -2157,10 +2157,10 @@ main = (cmp_guard, enum_guard)
 
     val lambdaWithSwitch = ml("""
       (fn [x] {:captures [cap]}
-        (case (tag slot$0 [0 0])
-          0 slot$0
+        (case (tag slot-0 [0 0])
+          0 slot-0
           1 x
-          slot$0))
+          slot-0))
     """)
     val betaReduced =
       ApplyArgs.applyArgs(lambdaWithSwitch, NonEmptyList.one(ml("7")))
@@ -2282,7 +2282,7 @@ main = (cmp_guard, enum_guard)
     val outer = ml("""
       (fn [k]
         (fn [x] {:captures [k]}
-          (Test/wrap (slot$0 x))))
+          (Test/wrap (slot-0 x))))
     """)
     val raw = SortedMap(() -> Map(pack -> List(wrap -> Identity, use -> outer)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
@@ -2299,7 +2299,7 @@ main = (cmp_guard, enum_guard)
       postLoweringCleanup(e, LocalPassOptions.Default)
 
     assertExpr(clean(ml("(fn [x y] (Test/k x y))")), ml("Test/k"))
-    assertExpr(clean(ml("(fn [x y] {:captures [k]} (slot$0 x y))")), ml("k"))
+    assertExpr(clean(ml("(fn [x y] {:captures [k]} (slot-0 x y))")), ml("k"))
     assertExpr(
       clean(ml("(fn [x y] (let [%0 x] (Test/k %0 y)))")),
       ml("Test/k")
@@ -2314,7 +2314,7 @@ main = (cmp_guard, enum_guard)
       ml("(fn [x y] (Test/k x))"),
       ml("(fn [x y] ((Test/k nil) x y))"),
       ml("(fn [x y] (x x y))"),
-      ml("(fn [x y] {:captures [k (Test/k nil)]} (slot$0 x y))")
+      ml("(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))")
     ).foreach(fn => assertExpr(clean(fn), fn))
   }
 
