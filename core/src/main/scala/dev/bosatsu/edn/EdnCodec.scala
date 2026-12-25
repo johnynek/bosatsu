@@ -7,8 +7,10 @@ trait EdnCodec[A] {
   def encode(a: A): Edn
   def decode(edn: Edn): Either[String, A]
 
+  protected def layout(edn: Edn): Doc = Edn.toDoc(edn)
+
   final def toDoc(a: A): Doc =
-    Edn.toDoc(encode(a))
+    layout(encode(a))
 
   final def render(a: A, width: Int = 100): String =
     toDoc(a).render(width)

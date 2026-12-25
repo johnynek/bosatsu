@@ -17,11 +17,11 @@ import dev.bosatsu.{
 }
 import cats.Eval
 import cats.Order
+import Syntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.rankn.Type
-import java.math.BigInteger
 import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
 
@@ -502,18 +502,8 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("ToValue evaluates static If conditions without dynamic branching") {
-    val trueIf =
-      Matchless.If(
-        Matchless.TrueConst,
-        Matchless.Literal(Lit(1)),
-        Matchless.Literal(Lit(2))
-      )
-    val falseIf =
-      Matchless.If(
-        Matchless.EqualsLit(Matchless.Literal(Lit(1)), Lit(2)),
-        Matchless.Literal(Lit(3)),
-        Matchless.Literal(Lit(4))
-      )
+    val trueIf = ml("(if true 1 2)")
+    val falseIf = ml("(if (= 1 2) 3 4)")
 
     val evaluated =
       ToValue
@@ -524,35 +514,14 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("ToValue evaluates CheckVariantSet guards") {
-    val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
-    val arg = Identifier.Name("v")
-    val enumGuard: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(arg),
-        Matchless.If(
-          Matchless.CheckVariantSet(
-            Matchless.Local(arg),
-            NonEmptyList.of(0, 2, 4),
-            0,
-            famArities
-          ),
-          Matchless.Literal(Lit(1)),
-          Matchless.Literal(Lit(0))
-        )
-      )
-
-    val evalExprs = Vector(
-      Matchless.App(
-        enumGuard,
-        NonEmptyList.one(Matchless.MakeEnum(0, 0, famArities))
-      ),
-      Matchless.App(
-        enumGuard,
-        NonEmptyList.one(Matchless.MakeEnum(1, 0, famArities))
-      )
-    )
+    val enumGuard = ml("""
+      (fn [v]
+        (if (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 1 0))
+    """)
+    val evalExprs = Vector(0, 1).map { tag =>
+      val arg = Matchless.MakeEnum(tag, 0, List(0, 0, 0, 0, 0))
+      Matchless.App(enumGuard, NonEmptyList.one(arg))
+    }
 
     val evaluated =
       ToValue
@@ -562,44 +531,11 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("ToValue evaluates LtEqLit for Int and Char literals") {
-    val big = BigInteger("1099511627776")
-    val bigger = BigInteger("1099511627777")
-    val grin = Lit.fromCodePoint(0x1f600)
-    val smile = Lit.fromCodePoint(0x1f642)
-
     val evalExprs = Vector(
-      Matchless.If(
-        Matchless.LtEqLit(
-          Matchless.Literal(Lit.fromInt(-5)),
-          Lit.fromInt(-1)
-        ),
-        Matchless.Literal(Lit(1)),
-        Matchless.Literal(Lit(0))
-      ),
-      Matchless.If(
-        Matchless.LtEqLit(
-          Matchless.Literal(Lit(bigger)),
-          Lit(big)
-        ),
-        Matchless.Literal(Lit(1)),
-        Matchless.Literal(Lit(0))
-      ),
-      Matchless.If(
-        Matchless.LtEqLit(
-          Matchless.Literal(grin),
-          smile
-        ),
-        Matchless.Literal(Lit(1)),
-        Matchless.Literal(Lit(0))
-      ),
-      Matchless.If(
-        Matchless.LtEqLit(
-          Matchless.Literal(smile),
-          grin
-        ),
-        Matchless.Literal(Lit(1)),
-        Matchless.Literal(Lit(0))
-      )
+      ml("(if (<= -5 -1) 1 0)"),
+      ml("(if (<= 1099511627777 1099511627776) 1 0)"),
+      ml("""(if (<= (char "😀") (char "🙂")) 1 0)"""),
+      ml("""(if (<= (char "🙂") (char "😀")) 1 0)""")
     )
 
     val evaluated =
@@ -1478,61 +1414,30 @@ main = three
   )
 
   test("SwitchVariant.toIfElse preserves ToValue semantics") {
-    val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
-    val arg = Identifier.Name("v")
-    val switchBody: Matchless.SwitchVariant[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(arg),
-        famArities,
-        NonEmptyList.of(
-          0 -> Matchless.Literal(Lit(10)),
-          2 -> Matchless.Literal(Lit(20)),
-          3 -> Matchless.Literal(Lit(30)),
-          4 -> Matchless.Literal(Lit(40))
-        ),
-        Some(Matchless.Literal(Lit(99)))
-      )
-    val switchExpr: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(arg),
-        switchBody
-      )
-    val ifElseExpr: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(arg),
-        switchBody.toIfElse
-      )
-
-    val evalExprs = Vector(
-      Matchless.App(
-        switchExpr,
-        NonEmptyList.one(Matchless.MakeEnum(2, 0, famArities))
-      ),
-      Matchless.App(
-        ifElseExpr,
-        NonEmptyList.one(Matchless.MakeEnum(2, 0, famArities))
-      ),
-      Matchless.App(
-        switchExpr,
-        NonEmptyList.one(Matchless.MakeEnum(1, 0, famArities))
-      ),
-      Matchless.App(
-        ifElseExpr,
-        NonEmptyList.one(Matchless.MakeEnum(1, 0, famArities))
-      ),
-      Matchless.App(
-        switchExpr,
-        NonEmptyList.one(Matchless.MakeEnum(4, 0, famArities))
-      ),
-      Matchless.App(
-        ifElseExpr,
-        NonEmptyList.one(Matchless.MakeEnum(4, 0, famArities))
-      )
-    )
+    val switchExpr = ml("""
+      (fn [v]
+        (case (tag v [0 0 0 0 0])
+          0 10
+          2 20
+          3 30
+          4 40
+          99))
+    """)
+    val evalExprs = switchExpr match {
+      case fn @ Matchless.Lambda(
+            _,
+            _,
+            _,
+            body @ Matchless.SwitchVariant(_, fam, _, _)
+          ) =>
+        val ifElseExpr = fn.copy(body = body.toIfElse)
+        Vector(2, 1, 4).flatMap { tag =>
+          val args = NonEmptyList.one(Matchless.MakeEnum(tag, 0, fam))
+          Vector(Matchless.App(fn, args), Matchless.App(ifElseExpr, args))
+        }
+      case other =>
+        fail(s"expected a lambda with a switch body, found: $other")
+    }
 
     val evaluated =
       ToValue

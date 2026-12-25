@@ -1,8 +1,10 @@
 package dev.bosatsu.edn
 
+import cats.Hash
 import cats.parse.{Parser => P, Parser0 => P0}
 import dev.bosatsu.Parser
 import org.typelevel.paiges.{Doc, Document}
+import scala.util.hashing.MurmurHash3
 
 enum Edn {
   case ENil
@@ -16,6 +18,60 @@ enum Edn {
 }
 
 object Edn {
+  // Constructor and arity delimit a group in preorder. Compare and hash only
+  // these headers and atom values, never the recursive case-class fields.
+  private def preorder(root: Edn): Iterator[Edn] = new Iterator[Edn] {
+    private var pending: List[Edn] = List(root)
+    def hasNext: Boolean = pending.nonEmpty
+    def next(): Edn = {
+      val node = pending.head
+      pending = pending.tail
+      node match {
+        case EList(xs)   => pending = xs ::: pending
+        case EVector(xs) => pending = xs ::: pending
+        case EMap(kvs) =>
+          kvs.reverseIterator.foreach { case (k, v) => pending = k :: v :: pending }
+        case _ => ()
+      }
+      node
+    }
+  }
+
+  given Hash[Edn] with {
+    def eqv(left: Edn, right: Edn): Boolean =
+      preorder(left).corresponds(preorder(right)) {
+        case (EList(xs), EList(ys))     => xs.length == ys.length
+        case (EVector(xs), EVector(ys)) => xs.length == ys.length
+        case (EMap(xs), EMap(ys))       => xs.length == ys.length
+        case (EString(a), EString(b))   => a == b
+        case (ESymbol(a), ESymbol(b))   => a == b
+        case (EKeyword(a), EKeyword(b)) => a == b
+        case (EBool(a), EBool(b))       => a == b
+        case (_: ENil.type, _: ENil.type) => true
+        case _ => false
+      }
+
+    def hash(root: Edn): Int = {
+      var h = MurmurHash3.seqSeed
+      var count = 0
+      preorder(root).foreach { node =>
+        val field = node match {
+          case EList(xs)    => xs.length
+          case EVector(xs)  => xs.length
+          case EMap(xs)     => xs.length
+          case EString(s)   => Hash[String].hash(s)
+          case ESymbol(s)   => Hash[String].hash(s)
+          case EKeyword(s)  => Hash[String].hash(s)
+          case EBool(value) => if (value) 1 else 0
+          case _: ENil.type => 0
+        }
+        h = MurmurHash3.mix(MurmurHash3.mix(h, node.ordinal), field)
+        count += 2
+      }
+      MurmurHash3.finalizeHash(h, count)
+    }
+  }
+
   private def isTerminator(c: Char): Boolean =
     c.isWhitespace ||
       c == ',' || c == '(' || c == ')' || c == '[' || c == ']' ||
@@ -41,35 +97,58 @@ object Edn {
   private val str: P[Edn] =
     Parser.escapedString('"').map(EString(_))
 
-  val parser: P[Edn] =
-    P.recursive[Edn] { recurse =>
-      val item: P[Edn] = recurse <* ws0
-      val items0: P0[List[Edn]] = ws0 *> item.rep0
+  // A recursive Parser consumes the JVM/JS stack on long application spines.
+  // Keep open delimiters and the reversed children of each group explicitly.
+  private case class Frame(close: Char, rev: List[Edn])
 
-      val list: P[Edn] =
-        (P.char('(') *> items0 <* P.char(')')).map(EList(_))
-      val vec: P[Edn] =
-        (P.char('[') *> items0 <* P.char(']')).map(EVector(_))
-      val mapLike: P[Edn] =
-        (P.char('{') *> items0 <* P.char('}')).mapFilter { ls =>
-          if ((ls.length % 2) == 0) {
-            val pairs = ls.grouped(2).collect {
-              case k :: v :: Nil => (k, v)
-            }.toList
-            Some(EMap(pairs))
-          } else None
+  private val start: P[Either[Char, Edn]] =
+    P.charIn("([{")
+      .map(Left(_))
+      .orElse(keyword.orElse(str).orElse(symbolOrConst).map(Right(_)))
+
+  private val inside: P[Either[Char, Edn]] =
+    ws0.with1 *> P.charIn(")]}").map(Left(_)).orElse(start)
+
+  val parser: P[Edn] =
+    P.tailRecM[List[Frame], Edn](Nil) { stack =>
+      def push(value: Edn, frames: List[Frame]): Either[List[Frame], Edn] =
+        frames match {
+          case Nil                       => Right(value)
+          case Frame(close, rev) :: tail =>
+            Left(Frame(close, value :: rev) :: tail)
         }
 
-      list
-        .orElse(vec)
-        .orElse(mapLike)
-        .orElse(keyword)
-        .orElse(str)
-        .orElse(symbolOrConst)
+      // At the root, leave a closing delimiter for the enclosing parser.
+      // Consuming it before failing would commit a surrounding rep0 or orElse.
+      val next = if (stack.isEmpty) start else inside
+      next.mapFilter {
+        case Right(atom) => Some(push(atom, stack))
+        case Left('(')   => Some(Left(Frame(')', Nil) :: stack))
+        case Left('[')   => Some(Left(Frame(']', Nil) :: stack))
+        case Left('{')   => Some(Left(Frame('}', Nil) :: stack))
+        case Left(close) =>
+          stack match {
+            case Frame(`close`, rev) :: tail =>
+              close match {
+                case ')' => Some(push(EList(rev.reverse), tail))
+                case ']' => Some(push(EVector(rev.reverse), tail))
+                case '}' if rev.length % 2 == 0 =>
+                  val pairs = rev.reverse
+                    .grouped(2)
+                    .collect { case k :: v :: Nil =>
+                      (k, v)
+                    }
+                    .toList
+                  Some(push(EMap(pairs), tail))
+                case _ => None
+              }
+            case _ => None
+          }
+      }
     }
 
   def parseAll(input: String): Either[P.Error, Edn] =
-    parser.parseAll(input)
+    (ws0.with1 *> parser <* ws0).parseAll(input)
 
   private def block(open: Char, close: Char, docs: List[Doc]): Doc =
     docs match {
@@ -102,11 +181,11 @@ object Edn {
   private def renderString(str: String): Doc =
     Doc.char('"') + Doc.text(escapeEdnString(str)) + Doc.char('"')
 
-  private val MaxPrettyDepth = 20
+  private[bosatsu] val MaxPrettyDepth = 20
 
   // Keep the same EDN forms at depth, without growing the call stack or
   // padding every line of a long application spine with its full indentation.
-  private def compact(edn: Edn): Doc = {
+  private[bosatsu] def compact(edn: Edn): Doc = {
     val out = new java.lang.StringBuilder
     var pending: List[Edn | Char] = edn :: Nil
 

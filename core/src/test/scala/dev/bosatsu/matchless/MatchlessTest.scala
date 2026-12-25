@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import ApplyArgs.{applyArgs, inlineApplyArgs}
-import Expr.{Identity, UnitExpr}
+import Expr.Identity
 import PostLoweringCleanup.postLoweringCleanup
 import dev.bosatsu.{
   CompileOptions,
@@ -31,6 +31,8 @@ import dev.bosatsu.{
 import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
+import Syntax.{matchless, matchlessBool, ml, mlBool}
+import MatchlessEdnLaws.assertExpr
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.pattern
@@ -1484,20 +1486,6 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     loop(expr, Nil)
   }
 
-  private def canonicalRecLoop(
-      runMut: Matchless.LocalAnonMut,
-      resultMut: Matchless.LocalAnonMut,
-      effectExpr: Matchless.Expr[Unit]
-  ): Matchless.Expr[Unit] =
-    Matchless.Always(
-      Matchless.SetMut(runMut, Expr.TrueExpr),
-      Matchless.WhileExpr(
-        Expr.isTrueExpr(runMut),
-        effectExpr,
-        resultMut
-      )
-    )
-
   private def firstWhileEffect(
       expr: Matchless.Expr[Unit]
   ): Option[Matchless.Expr[Unit]] = {
@@ -1539,6 +1527,18 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     loop(expr)
   }
 
+  property("Matchless EDN round trips lowered expressions") {
+    forAll(genMatchlessExprLawful) { e =>
+      MatchlessEdnLaws.expr(e, 80)
+    }
+  }
+
+  property("Matchless EDN round trips lowered predicates") {
+    forAll(genMatchlessBoolExprLawful) { b =>
+      MatchlessEdnLaws.bool(b, 80)
+    }
+  }
+
   test("Matchless.Expr order is lawful") {
     forAll(
       genMatchlessExprLawful,
@@ -1565,10 +1565,8 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         java.lang.Integer.compare(right, left)
     }
 
-    val pack = PackageName.parts("OrderTest")
-    val name = Identifier.Name("x")
-    val left: Matchless.Expr[Int] = Matchless.Global(1, pack, name)
-    val right: Matchless.Expr[Int] = Matchless.Global(2, pack, name)
+    val left = matchless(1)("OrderTest/x")
+    val right = matchless(2)("OrderTest/x")
 
     assert(
       Order[Matchless.Expr[Int]].compare(left, right) > 0,
@@ -1582,12 +1580,8 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         java.lang.Integer.compare(right, left)
     }
 
-    val pack = PackageName.parts("OrderTest")
-    val name = Identifier.Name("x")
-    val left: Matchless.BoolExpr[Int] =
-      Matchless.EqualsLit(Matchless.Global(1, pack, name), Lit(0))
-    val right: Matchless.BoolExpr[Int] =
-      Matchless.EqualsLit(Matchless.Global(2, pack, name), Lit(0))
+    val left = matchlessBool(1)("(= OrderTest/x 0)")
+    val right = matchlessBool(2)("(= OrderTest/x 0)")
 
     assert(
       Order[Matchless.BoolExpr[Int]].compare(left, right) > 0,
@@ -2141,188 +2135,65 @@ main = (cmp_guard, enum_guard)
   }
 
   test("ApplyArgs.applyArgs pushes through If and Always") {
-    val left = Identifier.Name("left")
-    val right = Identifier.Name("right")
-    val arg = Matchless.Local(Identifier.Name("arg"))
-
-    val ifFn: Matchless.Expr[Unit] = Matchless.If(
-      Matchless.TrueConst,
-      Matchless.Local(left),
-      Matchless.Always(Matchless.TrueConst, Matchless.Local(right))
+    val ifFn = ml("(if true left (do (assert true) right))")
+    assertExpr(
+      ApplyArgs.applyArgs(ifFn, NonEmptyList.one(ml("arg"))),
+      ml("(if true (left arg) (do (assert true) (right arg)))")
     )
-
-    val res = ApplyArgs.applyArgs(ifFn, NonEmptyList.one(arg))
-
-    val expected: Matchless.Expr[Unit] = Matchless.If(
-      Matchless.TrueConst,
-      Matchless.App(Matchless.Local(left), NonEmptyList.one(arg)),
-      Matchless.Always(
-        Matchless.TrueConst,
-        Matchless.App(Matchless.Local(right), NonEmptyList.one(arg))
-      )
-    )
-
-    assertEquals(res, expected)
   }
 
   test("ApplyArgs.applyArgs and ordering support SwitchVariant") {
-    val on = Identifier.Name("on")
-    val argName = Identifier.Name("x")
-    val famArities = 0 :: 0 :: 0 :: 0 :: Nil
-    val switchFn: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(
-          0 -> Matchless.Local(Identifier.Name("f0")),
-          1 -> Matchless.Local(Identifier.Name("f1"))
-        ),
-        Some(Matchless.Local(Identifier.Name("fdef")))
-      )
+    val switchFn = ml("(case (tag on [0 0 0 0]) 0 f0 1 f1 fdef)")
+    assertExpr(
+      ApplyArgs.applyArgs(switchFn, NonEmptyList.one(ml("x"))),
+      ml("""
+        (case (tag on [0 0 0 0])
+          0 (f0 x)
+          1 (f1 x)
+          (fdef x))
+      """)
+    )
 
-    val pushed =
-      ApplyArgs.applyArgs(switchFn, NonEmptyList.one(Matchless.Local(argName)))
-    pushed match {
-      case Matchless.SwitchVariant(_, _, cases, default) =>
-        cases.toList.foreach { case (_, branch) =>
-          branch match {
-            case Matchless.App(_, args) =>
-              assertEquals(args.length, 1)
-            case other =>
-              fail(s"expected pushed SwitchVariant branch App, found: $other")
-          }
-        }
-        default match {
-          case Some(Matchless.App(_, args)) =>
-            assertEquals(args.length, 1)
-          case other =>
-            fail(s"expected pushed SwitchVariant default App, found: $other")
-        }
-      case other =>
-        fail(s"expected SwitchVariant after applyArgs push-through, found: $other")
-    }
-
-    val capture = Identifier.Name("cap")
-    val lambdaWithSwitch: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Matchless.Local(capture) :: Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(argName),
-        body = Matchless.SwitchVariant(
-          Matchless.ClosureSlot(0),
-          0 :: 0 :: Nil,
-          NonEmptyList.of(
-            0 -> Matchless.ClosureSlot(0),
-            1 -> Matchless.Local(argName)
-          ),
-          Some(Matchless.ClosureSlot(0))
-        )
-      )
+    val lambdaWithSwitch = ml("""
+      (fn [x] {:captures [cap]}
+        (case (tag slot-0 [0 0])
+          0 slot-0
+          1 x
+          slot-0))
+    """)
     val betaReduced =
-      ApplyArgs.applyArgs(
-        lambdaWithSwitch,
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(7)))
-      )
+      ApplyArgs.applyArgs(lambdaWithSwitch, NonEmptyList.one(ml("7")))
     assertEquals(exprSwitchSubexpressions(betaReduced).nonEmpty, true)
 
-    val switchA: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(
-          0 -> Matchless.Literal(Lit.fromInt(0)),
-          1 -> Matchless.Literal(Lit.fromInt(1))
-        ),
-        Some(Matchless.Literal(Lit.fromInt(2)))
-      )
-    val switchB: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(
-          0 -> Matchless.Literal(Lit.fromInt(0)),
-          1 -> Matchless.Literal(Lit.fromInt(1))
-        ),
-        Some(Matchless.Literal(Lit.fromInt(3)))
-      )
+    val switchA = ml("(case (tag on [0 0 0 0]) 0 0 1 1 2)")
+    val switchB = ml("(case (tag on [0 0 0 0]) 0 0 1 1 3)")
 
-    assertNotEquals(Matchless.Expr.exprOrder[Unit].compare(switchA, switchB), 0)
+    val order = Matchless.Expr.exprOrder[Unit]
+    assertNotEquals(order.compare(switchA, switchB), 0)
+    assertNotEquals(order.compare(ml("nat/succ"), ml("(nat/prev nat/zero)")), 0)
     assertNotEquals(
-      Matchless.Expr.exprOrder[Unit].compare(
-        Matchless.SuccNat,
-        Matchless.PrevNat(Matchless.ZeroNat)
-      ),
+      order.compare(ml("(get-enum on 0 0 1 [1 0])"), ml("(get-struct on 0 2)")),
       0
     )
-    assertNotEquals(
-      Matchless.Expr.exprOrder[Unit].compare(
-        Matchless.GetEnumElement(Matchless.Local(on), 0, 0, 1, 1 :: 0 :: Nil),
-        Matchless.GetStructElement(Matchless.Local(on), 0, 2)
-      ),
-      0
-    )
-    assertNotEquals(
-      Matchless.Expr.exprOrder[Unit].compare(Matchless.ZeroNat, Matchless.SuccNat),
-      0
-    )
-    assertNotEquals(
-      Matchless.Expr.exprOrder[Unit].compare(switchA, Matchless.Local(on)),
-      0
-    )
+    assertNotEquals(order.compare(ml("nat/zero"), ml("nat/succ")), 0)
+    assertNotEquals(order.compare(switchA, ml("on")), 0)
   }
 
   test(
     "ApplyArgs.applyArgs does not curry App and only pushes through safe Let"
   ) {
-    val fn = Matchless.Local(Identifier.Name("f"))
-    val x = Matchless.Local(Identifier.Name("x"))
-    val y = Matchless.Local(Identifier.Name("y"))
-    val z = Identifier.Name("z")
-    val k = Identifier.Name("k")
-
-    val applied =
-      ApplyArgs.applyArgs(
-        Matchless.App(fn, NonEmptyList.one(x)),
-        NonEmptyList.one(y)
-      )
-
-    assertEquals(
-      applied,
-      Matchless.App(Matchless.App(fn, NonEmptyList.one(x)), NonEmptyList.one(y))
+    val y = NonEmptyList.one(ml("y"))
+    assertExpr(ApplyArgs.applyArgs(ml("(f x)"), y), ml("((f x) y)"))
+    assertExpr(
+      ApplyArgs.applyArgs(ml("(let [%0 1] k)"), y),
+      ml("(let [%0 1] (k y))")
     )
 
-    val letLeftExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Left(Matchless.LocalAnon(0)),
-        Matchless.Literal(Lit(1)),
-        Matchless.Local(k)
-      )
-
-    assertEquals(
-      ApplyArgs.applyArgs(letLeftExpr, NonEmptyList.one(y)),
-      Matchless.Let(
-        Left(Matchless.LocalAnon(0)),
-        Matchless.Literal(Lit(1)),
-        Matchless.App(Matchless.Local(k), NonEmptyList.one(y))
-      )
-    )
-
-    val letRightSafeExpr: Matchless.Expr[Unit] =
-      Matchless.Let(z, Matchless.Literal(Lit(1)), Matchless.Local(k))
-
-    assertEquals(
-      ApplyArgs.applyArgs(letRightSafeExpr, NonEmptyList.one(y)),
-      Matchless.Let(
-        z,
-        Matchless.Literal(Lit(1)),
-        Matchless.App(Matchless.Local(k), NonEmptyList.one(y))
-      )
-    )
-
-    val zArg = Matchless.Local(z)
-    assertEquals(
-      ApplyArgs.applyArgs(letRightSafeExpr, NonEmptyList.one(zArg)),
-      Matchless.App(letRightSafeExpr, NonEmptyList.one(zArg))
+    val named = ml("(let [z 1] k)")
+    assertExpr(ApplyArgs.applyArgs(named, y), ml("(let [z 1] (k y))"))
+    assertExpr(
+      ApplyArgs.applyArgs(named, NonEmptyList.one(ml("z"))),
+      ml("((let [z 1] k) z)")
     )
   }
 
@@ -2352,28 +2223,13 @@ main = (cmp_guard, enum_guard)
         def run(name: String, arg: Matchless.Expr[Unit]): Value =
           evalExpr(Matchless.App(defs(Identifier.Name(name)), NonEmptyList.one(arg)))
 
-        val one = Matchless.Literal(Lit.fromInt(1))
-        val pair = Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList.of(one, Expr.UnitExpr)
-        )
-        val some = Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(one)
-        )
-        assertEquals(run("unwrap", one), Value.VInt(1))
-        assertEquals(run("first", pair), Value.VInt(1))
-        assertEquals(run("tagged", some), Value.VInt(1))
-        val none = Matchless.MakeEnum(0, 0, 0 :: 1 :: Nil)
-        assertEquals(run("tagged", none), Value.VInt(0))
+        assertEquals(run("unwrap", ml("1")), Value.VInt(1))
+        assertEquals(run("first", ml("[1 nil]")), Value.VInt(1))
+        assertEquals(run("tagged", ml("(enum 1 [0 1] 1)")), Value.VInt(1))
+        assertEquals(run("tagged", ml("(enum 0 [0 1])")), Value.VInt(0))
 
-        def guarded(flag: Int): Value =
-          run("guarded", Matchless.App(
-            Matchless.MakeStruct(2),
-            NonEmptyList.of(Matchless.MakeEnum(flag, 0, 0 :: 0 :: Nil), one)
-          ))
-        assertEquals(guarded(1), Value.VInt(1))
-        assertEquals(guarded(0), Value.VInt(0))
+        assertEquals(run("guarded", ml("[true 1]")), Value.VInt(1))
+        assertEquals(run("guarded", ml("[false 1]")), Value.VInt(0))
       }
     }
   }
@@ -2407,13 +2263,9 @@ main = (cmp_guard, enum_guard)
   }
 
   test("identity applications preserve their argument once and canonicalize parameter names") {
-    import Matchless._
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
-    val arg = App(Global((), TestUtils.testPackage, y), NonEmptyList.one(UnitExpr))
+    val arg = ml("(Test/y nil)")
     val args = NonEmptyList.one(arg)
-    List(x, y).foreach { name =>
-      val fn: Expr[Unit] = Lambda(Nil, None, NonEmptyList.one(name), Local(name))
+    List(ml("(fn [x] x)"), ml("(fn [y] y)")).foreach { fn =>
       assert(postLoweringCleanup(fn, LocalPassOptions.None) eq Identity)
       assert(evalExpr(fn) eq Value.FnValue.identity)
       assertEquals(applyArgs(fn, args), arg)
@@ -2423,16 +2275,14 @@ main = (cmp_guard, enum_guard)
   }
 
   test("global identity elimination exposes a second round of eta reduction") {
-    import Matchless._
     val pack = TestUtils.testPackage
     val wrap = Identifier.Name("wrap")
     val use = Identifier.Name("use")
-    val k = Identifier.Name("k")
-    val x = Identifier.Name("x")
-    val call = App(ClosureSlot(0), NonEmptyList.one(Local(x)))
-    val body = App(Global((), pack, wrap), NonEmptyList.one(call))
-    val inner = Lambda(Local(k) :: Nil, None, NonEmptyList.one(x), body)
-    val outer = Lambda(Nil, None, NonEmptyList.one(k), inner)
+    val outer = ml("""
+      (fn [k]
+        (fn [x] {:captures [k]}
+          (Test/wrap (slot-0 x))))
+    """)
     val raw = SortedMap(() -> Map(pack -> List(wrap -> Identity, use -> outer)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
 
@@ -2444,55 +2294,34 @@ main = (cmp_guard, enum_guard)
   }
 
   test("eta reduction only forwards exact arguments to a stable callee") {
-    import Matchless._
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
-    val k = Identifier.Name("k")
-    val global = Global((), TestUtils.testPackage, k)
-    val params = NonEmptyList.of(x, y)
-    val actuals = params.map(Local(_))
-    val wrapper = Lambda(Nil, None, params, App(global, actuals))
     def clean(e: Expr[Unit]): Expr[Unit] =
       postLoweringCleanup(e, LocalPassOptions.Default)
 
-    assertEquals(clean(wrapper), global)
-    val captured = wrapper.copy(
-      captures = Local(k) :: Nil,
-      body = App(ClosureSlot(0), actuals)
+    assertExpr(clean(ml("(fn [x y] (Test/k x y))")), ml("Test/k"))
+    assertExpr(clean(ml("(fn [x y] {:captures [k]} (slot-0 x y))")), ml("k"))
+    assertExpr(
+      clean(ml("(fn [x y] (let [%0 x] (Test/k %0 y)))")),
+      ml("Test/k")
     )
-    assertEquals(clean(captured), Local(k))
-    val tmp = LocalAnon(0L)
-    val opened = Let(Left(tmp), Local(x), App(global, NonEmptyList.of(tmp, Local(y))))
-    assertEquals(clean(wrapper.copy(body = opened)), global)
-    val computed = App(global, NonEmptyList.one(UnitExpr))
-    val shadowed = Let(Right(y), Local(x), App(global, actuals))
-    assertEquals(
-      clean(wrapper.copy(body = shadowed)),
-      wrapper.copy(body = App(global, NonEmptyList.of(Local(x), Local(x))))
+
+    assertExpr(
+      clean(ml("(fn [x y] (let [y x] (Test/k x y)))")),
+      ml("(fn [x y] (Test/k x x))")
     )
     List(
-      wrapper.copy(recursiveName = Some(k)),
-      wrapper.copy(body = App(global, NonEmptyList.one(Local(x)))),
-      wrapper.copy(body = App(computed, actuals)),
-      wrapper.copy(body = App(Local(x), actuals)),
-      captured.copy(captures = Local(k) :: computed :: Nil)
-    ).foreach(fn => assertEquals(clean(fn), fn))
+      ml("(fn k [x y] (Test/k x y))"),
+      ml("(fn [x y] (Test/k x))"),
+      ml("(fn [x y] ((Test/k nil) x y))"),
+      ml("(fn [x y] (x x y))"),
+      ml("(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))")
+    ).foreach(fn => assertExpr(clean(fn), fn))
   }
 
   test("ApplyArgs.applyArgs beta-reduces Lambda into Lets") {
     val x = Identifier.Name("x")
     val f = Identifier.Name("f")
-    val yExpr: Matchless.Expr[Unit] = Matchless.Local(Identifier.Name("y"))
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(x),
-        body = Matchless.App(
-          Matchless.Local(f),
-          NonEmptyList.one(Matchless.Local(x))
-        )
-      )
+    val yExpr = ml("y")
+    val lam = ml("(fn [x] (f x))")
 
     ApplyArgs.applyArgs(lam, NonEmptyList.one(yExpr)) match {
       case Matchless.Let(
@@ -2512,18 +2341,14 @@ main = (cmp_guard, enum_guard)
   }
 
   test("ApplyArgs.applyArgs pushes through LetMut unless an arg uses it") {
-    val mut = Matchless.LocalAnonMut(7L)
-    val k = Matchless.Local(Identifier.Name("k"))
-    val y = Matchless.Local(Identifier.Name("y"))
-    val letMutExpr: Matchless.Expr[Unit] = Matchless.LetMut(mut, k)
-
-    assertEquals(
-      ApplyArgs.applyArgs(letMutExpr, NonEmptyList.one(y)),
-      Matchless.LetMut(mut, Matchless.App(k, NonEmptyList.one(y)))
+    val letMutExpr = ml("(let-mut [!7] k)")
+    assertExpr(
+      ApplyArgs.applyArgs(letMutExpr, NonEmptyList.one(ml("y"))),
+      ml("(let-mut [!7] (k y))")
     )
-    assertEquals(
-      ApplyArgs.applyArgs(letMutExpr, NonEmptyList.one(mut)),
-      Matchless.App(letMutExpr, NonEmptyList.one(mut))
+    assertExpr(
+      ApplyArgs.applyArgs(letMutExpr, NonEmptyList.one(ml("!7"))),
+      ml("((let-mut [!7] k) !7)")
     )
   }
 
@@ -2531,33 +2356,13 @@ main = (cmp_guard, enum_guard)
   // LetMut(..., If(cond, lambda, lambda)). Applying it used to make
   // simplifyKnownConditions inline x => letMut(x) forever (until the stack
   // overflowed), which took minutes.
-  private def letMutFunction: Matchless.Expr[Unit] = {
-    val a = Identifier.Name("a")
-    val b = Identifier.Name("b")
-    def lam(arg: Bindable, fn: String): Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(arg),
-        Matchless.App(
-          Matchless.Local(Identifier.Name(fn)),
-          NonEmptyList.one(Matchless.Local(arg))
-        )
-      )
-    Matchless.LetMut(
-      Matchless.LocalAnonMut(0L),
-      Matchless.If(
-        Matchless.CheckVariant(
-          Matchless.Local(Identifier.Name("c")),
-          0,
-          0,
-          List(0, 0)
-        ),
-        lam(a, "left"),
-        lam(b, "right")
-      )
-    )
-  }
+  private def letMutFunction: Matchless.Expr[Unit] =
+    ml("""
+      (let-mut [!0]
+        (if (false? c)
+          (fn [a] (left a))
+          (fn [b] (right b))))
+    """)
 
   test("ApplyArgs.recoverTopLevelLambda pushes apply through LetMut") {
     ApplyArgs.recoverTopLevelLambda(letMutFunction) match {
@@ -2574,36 +2379,15 @@ main = (cmp_guard, enum_guard)
   }
 
   test("SimplifyKnownConditions.simplifyKnownConditions folds a projection to a known cheap value") {
-    // let t = (1, 2) in (if t.0 == 1 then 10 else 20): the comparison's
-    // argument must stay cheap, and t.0 is known to be the literal 1
-    val t = Matchless.LocalAnon(0L)
-    val one = Lit.fromInt(1)
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Left(t),
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList.of(Matchless.Literal(one), Matchless.Literal(Lit.fromInt(2)))
-        ),
-        Matchless.If(
-          Matchless.CompareLit(
-            Matchless.GetStructElement(t, 0, 2),
-            Matchless.CompareRel.Eq,
-            one
-          ),
-          Matchless.Literal(Lit.fromInt(10)),
-          Matchless.Literal(Lit.fromInt(20))
-        )
-      )
-    assertEquals(
-      SimplifyKnownConditions.simplifyKnownConditions(expr),
-      Matchless.Literal(Lit.fromInt(10))
-    )
+    val expr = ml("""
+      (let [%0 [1 2]]
+        (if (= (get-struct %0 0 2) 1) 10 20))
+    """)
+    assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), ml("10"))
   }
 
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
-    val y = Matchless.Local(Identifier.Name("y"))
-    val expr = Matchless.App(letMutFunction, NonEmptyList.one(y))
+    val expr = ml"($letMutFunction y)"
     val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
     simplified match {
       case Matchless.LetMut(_, Matchless.If(_, _, _)) => ()
@@ -2619,29 +2403,11 @@ main = (cmp_guard, enum_guard)
     val b = Identifier.Name("b")
     val left = Identifier.Name("left")
     val right = Identifier.Name("right")
-    val branchFn1: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(a),
-        Matchless.App(
-          Matchless.Local(left),
-          NonEmptyList.one(Matchless.Local(a))
-        )
-      )
-    val branchFn2: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(b),
-        Matchless.App(
-          Matchless.Local(right),
-          NonEmptyList.one(Matchless.Local(b))
-        )
-      )
-
-    val expr: Matchless.Expr[Unit] =
-      Matchless.If(Matchless.TrueConst, branchFn1, branchFn2)
+    val expr = ml("""
+      (if true
+        (fn [a] (left a))
+        (fn [b] (right b)))
+    """)
 
     ApplyArgs.recoverTopLevelLambda(expr) match {
       case Matchless.Lambda(Nil, None, args, body) =>
@@ -2684,14 +2450,11 @@ main = (cmp_guard, enum_guard)
 
   test("ApplyArgs.recoverTopLevelLambda avoids existing names") {
     val used = Identifier.synthetic("bsts_top1_0")
-    val a = Identifier.Name("a")
-    val branchFn1: Matchless.Expr[Unit] =
-      Matchless.Lambda(Nil, None, NonEmptyList.one(used), Matchless.Local(used))
-    val branchFn2: Matchless.Expr[Unit] =
-      Matchless.Lambda(Nil, None, NonEmptyList.one(a), Matchless.Local(a))
-
-    val expr: Matchless.Expr[Unit] =
-      Matchless.If(Matchless.TrueConst, branchFn1, branchFn2)
+    val expr = ml("""
+      (if true
+        (fn [_bsts_top1_0] _bsts_top1_0)
+        (fn [a] a))
+    """)
 
     ApplyArgs.recoverTopLevelLambda(expr) match {
       case Matchless.Lambda(Nil, None, args, _) =>
@@ -2709,31 +2472,13 @@ main = (cmp_guard, enum_guard)
     val rec = Identifier.Name("loop")
     val arg = Identifier.Name("arg")
 
-    assertEquals(ExprAnalysis.allNames(Matchless.Local(x)), Set(x: Bindable))
-    assertEquals(
-      ExprAnalysis.allNames(Matchless.Global((), TestUtils.testPackage, g)),
-      Set(g: Bindable)
-    )
+    assertEquals(ExprAnalysis.allNames(ml("x")), Set(x: Bindable))
+    assertEquals(ExprAnalysis.allNames(ml("Test/g")), Set(g: Bindable))
 
-    val lam = Matchless.Lambda(
-      captures = Matchless.Local(y) :: Nil,
-      recursiveName = Some(rec),
-      args = NonEmptyList.one(arg),
-      body = Matchless.Local(x)
-    )
+    val lam = ml("(fn loop [arg] {:captures [y]} x)")
     assertEquals(ExprAnalysis.allNames(lam), Set(x: Bindable, y, rec, arg))
-
-    val letRight: Matchless.Expr[Unit] =
-      Matchless.Let(x, Matchless.Local(y), Matchless.Local(y))
-    assertEquals(ExprAnalysis.allNames(letRight), Set(x: Bindable, y))
-
-    val letLeft: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Left(Matchless.LocalAnon(1)),
-        Matchless.Local(y),
-        Matchless.Local(y)
-      )
-    assertEquals(ExprAnalysis.allNames(letLeft), Set(y: Bindable))
+    assertEquals(ExprAnalysis.allNames(ml("(let [x y] y)")), Set(x: Bindable, y))
+    assertEquals(ExprAnalysis.allNames(ml("(let [%1 y] y)")), Set(y: Bindable))
   }
 
   test("ExprAnalysis.allNames is a superset of names from expression parts") {
@@ -2844,18 +2589,9 @@ main = (cmp_guard, enum_guard)
   test(
     "ReuseConstructors.reuseConstructors shares repeated constructor apps in a linear scope"
   ) {
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
-    val shared: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 2, 0 :: 2 :: Nil),
-        NonEmptyList(Matchless.Local(x), Matchless.Local(y) :: Nil)
-      )
-    val input: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList(shared, shared :: Nil)
-      )
+    val shared = ml("(enum 1 [0 2] x y)")
+    val input =
+      Matchless.App(Matchless.MakeStruct(2), NonEmptyList.of(shared, shared))
 
     ReuseConstructors.reuseConstructors(input) match {
       case Matchless.Let(
@@ -2875,35 +2611,19 @@ main = (cmp_guard, enum_guard)
   ) {
     // eq_Float64 says 0.0 equals -0.0 and that any two NaNs are equal, but
     // the boxes hold different values, so neither can replace the other
-    def boxed(lit: Lit.Float64): Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-        NonEmptyList.one(Matchless.Literal(lit))
-      )
-    val pairs = List(
-      (Lit.Float64.fromDouble(0.0), Lit.Float64.fromDouble(-0.0)),
-      (
-        Lit.Float64.fromDouble(Double.NaN),
-        Lit.Float64.fromRawLongBits(0x7ff0000000000001L)
-      )
-    )
-    pairs.foreach { case (left, right) =>
-      val input: Matchless.Expr[Unit] =
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList(boxed(left), boxed(right) :: Nil)
-        )
-      assertEquals(ReuseConstructors.reuseConstructors(input), input)
-    }
+    val signedZeros = ml("[(enum 1 [0 1] 0.0) (enum 1 [0 1] -0.0)]")
+    val distinctNaNs = ml("""
+      [(enum 1 [0 1] (f64-bits "7ff8000000000000"))
+       (enum 1 [0 1] (f64-bits "7ff0000000000001"))]
+    """)
+    assertExpr(ReuseConstructors.reuseConstructors(signedZeros), signedZeros)
+    assertExpr(ReuseConstructors.reuseConstructors(distinctNaNs), distinctNaNs)
   }
 
   test(
     "ReuseConstructors.reuseConstructors skips the search in large expressions"
   ) {
-    val shared = Matchless.App(
-      Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-      NonEmptyList.one(Matchless.Literal(Lit.fromInt(0)))
-    )
+    val shared = ml("(enum 1 [0 1] 0)")
     val args = NonEmptyList(shared, List.fill(1023)(shared))
     val input: Matchless.Expr[Unit] =
       Matchless.App(Matchless.MakeStruct(args.length), args)
@@ -2914,26 +2634,12 @@ main = (cmp_guard, enum_guard)
   test(
     "ReuseConstructors.reuseConstructors shares constructor apps across if branches"
   ) {
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
-    val shared: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 2, 0 :: 2 :: Nil),
-        NonEmptyList(Matchless.Local(x), Matchless.Local(y) :: Nil)
-      )
-
-    val input: Matchless.Expr[Unit] =
-      Matchless.If(
-        Matchless.TrueConst,
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList(Matchless.Literal(Lit(0)), shared :: Nil)
-        ),
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList(Matchless.Literal(Lit(1)), shared :: Nil)
-        )
-      )
+    val shared = ml("(enum 1 [0 2] x y)")
+    val input = ml("""
+      (if true
+        [0 (enum 1 [0 2] x y)]
+        [1 (enum 1 [0 2] x y)])
+    """)
 
     ReuseConstructors.reuseConstructors(input) match {
       case Matchless.Let(
@@ -2963,48 +2669,23 @@ main = (cmp_guard, enum_guard)
   test(
     "ReuseConstructors.reuseConstructors does not share constructor apps with mutable refs"
   ) {
-    val sharedMut: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.SuccNat,
-        NonEmptyList.one(Matchless.LocalAnonMut(9))
-      )
-    val input: Matchless.Expr[Unit] =
-      Matchless.If(Matchless.TrueConst, sharedMut, sharedMut)
-
-    val optimized = ReuseConstructors.reuseConstructors(input)
-
-    assertEquals(optimized, input)
+    val input = ml("(if true (nat/succ !9) (nat/succ !9))")
+    assertExpr(ReuseConstructors.reuseConstructors(input), input)
   }
 
   test(
     "ReuseConstructors.reuseConstructors replaces constructor reuse inside let values"
   ) {
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
     val z = Identifier.Name("z")
-    val shared: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 2, 0 :: 2 :: Nil),
-        NonEmptyList(Matchless.Local(x), Matchless.Local(y) :: Nil)
-      )
-    val thenExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        z,
-        shared,
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList(Matchless.Local(z), shared :: Nil)
-        )
-      )
-    val elseExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList(Matchless.Literal(Lit(1)), shared :: Nil)
-      )
+    val shared = ml("(enum 1 [0 2] x y)")
+    val input = ml("""
+      (if true
+        (let [z (enum 1 [0 2] x y)]
+          [z (enum 1 [0 2] x y)])
+        [1 (enum 1 [0 2] x y)])
+    """)
 
-    ReuseConstructors.reuseConstructors(
-      Matchless.If(Matchless.TrueConst, thenExpr, elseExpr)
-    ) match {
+    ReuseConstructors.reuseConstructors(input) match {
       case Matchless.Let(Left(tmp), `shared`, Matchless.If(_, then1, else1)) =>
         then1 match {
           case Matchless.Let(
@@ -3042,45 +2723,15 @@ main = (cmp_guard, enum_guard)
   test(
     "ReuseConstructors.reuseConstructors does not share constructors when mutables appear inside cheap args"
   ) {
-    val sharedWithInnerMut: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-        NonEmptyList.one(
-          Matchless.GetEnumElement(
-            Matchless.LocalAnonMut(12),
-            1,
-            0,
-            2,
-            0 :: 2 :: Nil
-          )
-        )
-      )
-    val input: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList(sharedWithInnerMut, sharedWithInnerMut :: Nil)
-      )
-
-    val optimized = ReuseConstructors.reuseConstructors(input)
-
-    assertEquals(optimized, input)
+    val shared = ml("(enum 1 [0 1] (get-enum !12 1 0 2 [0 2]))")
+    val input =
+      Matchless.App(Matchless.MakeStruct(2), NonEmptyList.of(shared, shared))
+    assertExpr(ReuseConstructors.reuseConstructors(input), input)
   }
 
   test("Matchless.Expr helper predicates are directly testable") {
-    val runMut = Matchless.LocalAnonMut(9000L)
-    val nested: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Matchless.WhileExpr(
-          Matchless.TrueConst,
-          Expr.UnitExpr,
-          runMut
-        ) :: Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(Identifier.Name("arg")),
-        body = Expr.UnitExpr
-      )
-    val mutableRead: Matchless.Expr[Unit] =
-      Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 2)
+    val nested = ml("(fn [arg] {:captures [(do (while true nil) !9000)]} nil)")
+    val mutableRead = ml("(get-struct !77 0 2)")
 
     assertEquals(Matchless.Expr.containsWhileExpr(nested), true)
     assertEquals(Matchless.Expr.containsWhileExpr(Expr.UnitExpr), false)
@@ -3090,30 +2741,14 @@ main = (cmp_guard, enum_guard)
 
   test("Matchless.Expr and Matchless.BoolExpr reference helpers respect shadowing") {
     val target = Identifier.Name("target")
-    val other = Identifier.Name("other")
 
-    val directCond: Matchless.BoolExpr[Unit] =
-      Matchless.EqualsLit(Matchless.Local(target), Lit.fromInt(1))
-    val shadowedCond: Matchless.BoolExpr[Unit] =
-      Matchless.LetBool(
-        Right(target),
-        Matchless.Literal(Lit.fromInt(1)),
-        Matchless.EqualsLit(Matchless.Local(target), Lit.fromInt(1))
-      )
+    val directCond = mlBool("(= target 1)")
+    val shadowedCond = mlBool("(let [target 1] (= target 1))")
     assertEquals(Matchless.BoolExpr.referencesBindable(directCond, target), true)
     assertEquals(Matchless.BoolExpr.referencesBindable(shadowedCond, target), false)
 
-    val directExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(other),
-        NonEmptyList.one(Matchless.Local(target))
-      )
-    val shadowedExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(target),
-        Matchless.Literal(Lit.fromInt(0)),
-        directExpr
-      )
+    val directExpr = ml("(other target)")
+    val shadowedExpr = ml("(let [target 0] (other target))")
     assertEquals(Matchless.Expr.referencesBindable(directExpr, target), true)
     assertEquals(Matchless.Expr.referencesBindable(shadowedExpr, target), false)
     assertEquals(Matchless.Expr.usesBinding(directExpr, Right(target)), true)
@@ -3122,17 +2757,8 @@ main = (cmp_guard, enum_guard)
 
   test("Matchless.Expr.referencesLocalAnon respects shadowing") {
     val target = Matchless.LocalAnon(42L)
-    val directExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-        NonEmptyList.one(Matchless.LocalAnon(target.ident))
-      )
-    val shadowedExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Left(target),
-        Matchless.Literal(Lit.fromInt(0)),
-        Matchless.LocalAnon(target.ident)
-      )
+    val directExpr = ml("(enum 1 [0 1] %42)")
+    val shadowedExpr = ml("(let [%42 0] %42)")
 
     assertEquals(Matchless.Expr.referencesLocalAnon(directExpr, target.ident), true)
     assertEquals(
@@ -3144,30 +2770,15 @@ main = (cmp_guard, enum_guard)
   }
 
   test("Matchless.SwitchVariant traverses expression helper utilities") {
-    val on = Identifier.Name("on")
     val target = Identifier.Name("target")
-    val lamArg = Identifier.Name("x")
-    val famArities = 0 :: 0 :: 0 :: 0 :: Nil
-
-    val switchExpr: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(
-          0 -> Matchless.WhileExpr(
-            Matchless.TrueConst,
-            Expr.UnitExpr,
-            Matchless.LocalAnonMut(500L)
-          ),
-          1 -> Matchless.GetStructElement(Matchless.LocalAnonMut(700L), 0, 2),
-          2 -> Matchless.App(
-            Matchless.Local(target),
-            NonEmptyList.one(Matchless.Local(target))
-          ),
-          3 -> Matchless.LocalAnon(42L)
-        ),
-        Some(Matchless.Local(target))
-      )
+    val switchExpr = ml("""
+      (case (tag on [0 0 0 0])
+        0 (do (while true nil) !500)
+        1 (get-struct !700 0 2)
+        2 (target target)
+        3 %42
+        target)
+    """)
 
     assertEquals(Matchless.Expr.containsWhileExpr(switchExpr), true)
     assertEquals(Matchless.Expr.readsMutable(switchExpr), true)
@@ -3177,87 +2788,41 @@ main = (cmp_guard, enum_guard)
     assertEquals(HoistInvariantLoopLets.hoistInvariantLoopLets(switchExpr), switchExpr)
     assertEquals(ExprAnalysis.allNames(switchExpr).contains(target), true)
 
-    val defaultOnlySwitch: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(
-          0 -> Expr.UnitExpr,
-          1 -> Expr.UnitExpr
-        ),
-        Some(Matchless.WhileExpr(
-          Matchless.TrueConst,
-          Matchless.GetStructElement(Matchless.LocalAnonMut(701L), 0, 2),
-          Matchless.LocalAnonMut(702L)
-        ))
-      )
+    val defaultOnlySwitch = ml("""
+      (case (tag on [0 0 0 0])
+        0 nil
+        1 nil
+        (do (while true (get-struct !701 0 2)) !702))
+    """)
     assertEquals(Matchless.Expr.containsWhileExpr(defaultOnlySwitch), true)
     assertEquals(Matchless.Expr.readsMutable(defaultOnlySwitch), true)
     assertEquals(
       Matchless.Expr.referencesBindable(
-        Matchless.SwitchVariant(
-          Matchless.Local(on),
-          famArities,
-          NonEmptyList.of(
-            0 -> Expr.UnitExpr,
-            1 -> Expr.UnitExpr
-          ),
-          Some(Matchless.Local(target))
-        ),
+        ml("(case (tag on [0 0 0 0]) 0 nil 1 nil target)"),
         target
       ),
       true
     )
     assertEquals(
       Matchless.Expr.referencesLocalAnon(
-        Matchless.SwitchVariant(
-          Matchless.Local(on),
-          famArities,
-          NonEmptyList.of(
-            0 -> Expr.UnitExpr,
-            1 -> Expr.UnitExpr
-          ),
-          Some(Matchless.LocalAnon(42L))
-        ),
+        ml("(case (tag on [0 0 0 0]) 0 nil 1 nil %42)"),
         42L
       ),
       true
     )
     assertEquals(
       Expr.hasSideEffect(
-        Matchless.SwitchVariant(
-          Matchless.Local(on),
-          famArities,
-          NonEmptyList.of(
-            0 -> Expr.UnitExpr,
-            1 -> Expr.UnitExpr
-          ),
-          Some(Matchless.WhileExpr(
-            Matchless.TrueConst,
-            Expr.UnitExpr,
-            Matchless.LocalAnonMut(703L)
-          ))
-        )
+        ml("(case (tag on [0 0 0 0]) 0 nil 1 nil (do (while true nil) !703))")
       ),
       true
     )
 
-    val lamA: Matchless.Expr[Unit] =
-      Matchless.Lambda(Nil, None, NonEmptyList.one(lamArg), Matchless.Local(lamArg))
-    val lamB: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.one(lamArg),
-        Matchless.Literal(Lit.fromInt(1))
-      )
-    val switchFns: Matchless.Expr[Unit] =
-      Matchless.SwitchVariant(
-        Matchless.Local(on),
-        famArities,
-        NonEmptyList.of(0 -> lamA, 1 -> lamB),
-        Some(lamA)
-      )
+    val switchFns = ml("""
+      (case (tag on [0 0 0 0])
+        0 (fn [x] x)
+        1 (fn [x] 1)
+        (fn [x] x))
+    """)
 
     ApplyArgs.recoverTopLevelLambda(switchFns) match {
       case Matchless.Lambda(_, None, args, body) =>
@@ -3276,302 +2841,117 @@ main = (cmp_guard, enum_guard)
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets hoists invariant leading lets from canonical recursion loops"
   ) {
-    val runMut = Matchless.LocalAnonMut(1000L)
-    val resultMut = Matchless.LocalAnonMut(1001L)
-    val z = Identifier.Name("z")
-    val heavyName = Identifier.Name("hoist_heavy")
-    val heavyCall: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Global((), TestUtils.testPackage, heavyName),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(100)))
-      )
-    val effectExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(z),
-        heavyCall,
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(z))
-        )
-      )
-    val input = canonicalRecLoop(runMut, resultMut, effectExpr)
-
-    HoistInvariantLoopLets.hoistInvariantLoopLets(input) match {
-      case Matchless.Let(
-            Right(`z`),
-            `heavyCall`,
-            Matchless.Always(
-              Matchless.SetMut(`runMut`, Expr.TrueExpr),
-              Matchless.WhileExpr(loopCond, loopEffect, `resultMut`)
-            )
-          ) =>
-        assertEquals(loopCond, Expr.isTrueExpr(runMut))
-        assertEquals(
-          loopEffect,
-          Matchless.App(
-            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-            NonEmptyList.one(Matchless.Local(z))
-          )
-        )
-      case other =>
-        fail(s"expected hoisted loop-invariant let, found: $other")
-    }
+    val input = ml("""
+      (do (set! !1000 true)
+          (while !1000
+            (let [z (Test/hoist_heavy 100)]
+              (enum 1 [0 1] z)))
+          !1001)
+    """)
+    val expected = ml("""
+      (let [z (Test/hoist_heavy 100)]
+        (do (set! !1000 true)
+            (while !1000 (enum 1 [0 1] z))
+            !1001))
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), expected)
   }
 
   test("HoistInvariantLoopLets.hoistInvariantLoopLets hoists non-trivial constructor allocations") {
-    val runMut = Matchless.LocalAnonMut(1005L)
-    val resultMut = Matchless.LocalAnonMut(1006L)
-    val z = Identifier.Name("z")
-    val allocated: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList.of(Matchless.Literal(Lit.fromInt(1)), Expr.TrueExpr)
-      )
-    val effectExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(z),
-        allocated,
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(z))
-        )
-      )
-    val input = canonicalRecLoop(runMut, resultMut, effectExpr)
-
-    HoistInvariantLoopLets.hoistInvariantLoopLets(input) match {
-      case Matchless.Let(
-            Right(`z`),
-            `allocated`,
-            Matchless.Always(
-              Matchless.SetMut(`runMut`, Expr.TrueExpr),
-              Matchless.WhileExpr(_, loopEffect, `resultMut`)
-            )
-          ) =>
-        assertEquals(
-          loopEffect,
-          Matchless.App(
-            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-            NonEmptyList.one(Matchless.Local(z))
-          )
-        )
-      case other =>
-        fail(s"expected constructor allocation to hoist, found: $other")
-    }
+    val input = ml("""
+      (do (set! !1005 true)
+          (while !1005
+            (let [z [1 true]]
+              (enum 1 [0 1] z)))
+          !1006)
+    """)
+    val expected = ml("""
+      (let [z [1 true]]
+        (do (set! !1005 true)
+            (while !1005 (enum 1 [0 1] z))
+            !1006))
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), expected)
   }
 
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets hoists dependent leading lets together"
   ) {
-    val runMut = Matchless.LocalAnonMut(1010L)
-    val resultMut = Matchless.LocalAnonMut(1011L)
-    val a = Identifier.Name("a")
-    val b = Identifier.Name("b")
-    val fName = Identifier.Name("dep_f")
-    val gName = Identifier.Name("dep_g")
-    val firstCall: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Global((), TestUtils.testPackage, fName),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(5)))
-      )
-    val secondCall: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Global((), TestUtils.testPackage, gName),
-        NonEmptyList.one(Matchless.Local(a))
-      )
-    val effectExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(a),
-        firstCall,
-        Matchless.Let(
-          Right(b),
-          secondCall,
-          Matchless.App(
-            Matchless.MakeStruct(2),
-            NonEmptyList.of(Matchless.Local(a), Matchless.Local(b))
-          )
-        )
-      )
-    val input = canonicalRecLoop(runMut, resultMut, effectExpr)
-
-    HoistInvariantLoopLets.hoistInvariantLoopLets(input) match {
-      case Matchless.Let(
-            Right(`a`),
-            `firstCall`,
-            Matchless.Let(
-              Right(`b`),
-              `secondCall`,
-              Matchless.Always(
-                Matchless.SetMut(`runMut`, Expr.TrueExpr),
-                Matchless.WhileExpr(_, loopEffect, `resultMut`)
-              )
-            )
-          ) =>
-        assertEquals(
-          loopEffect,
-          Matchless.App(
-            Matchless.MakeStruct(2),
-            NonEmptyList.of(Matchless.Local(a), Matchless.Local(b))
-          )
-        )
-      case other =>
-        fail(s"expected dependent lets hoisted in order, found: $other")
-    }
+    val input = ml("""
+      (do (set! !1010 true)
+          (while !1010
+            (let [a (Test/dep_f 5)
+                  b (Test/dep_g a)]
+              [a b]))
+          !1011)
+    """)
+    val expected = ml("""
+      (let [a (Test/dep_f 5)
+            b (Test/dep_g a)]
+        (do (set! !1010 true)
+            (while !1010 [a b])
+            !1011))
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), expected)
   }
 
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets does not hoist cheap aliases, mutable reads, or side-effectful values"
   ) {
-    val runMut = Matchless.LocalAnonMut(1020L)
-    val resultMut = Matchless.LocalAnonMut(1021L)
-    val x = Identifier.Name("x")
-    val z = Identifier.Name("z")
-    val sideName = Identifier.Name("side")
-    val sideResult = Matchless.LocalAnonMut(89L)
-
-    val cheapAliasInput = canonicalRecLoop(
-      runMut,
-      resultMut,
-      Matchless.Let(
-        Right(z),
-        Matchless.Local(x),
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(z))
-        )
+    val effects = List(
+      ml("(let [z x] (enum 1 [0 1] z))"),
+      ml("(let [z (get-struct !77 0 2)] (enum 1 [0 1] z))"),
+      ml("(let [side (do (while true nil) !89)] (enum 1 [0 1] side))")
+    )
+    val run = Matchless.LocalAnonMut(1020L)
+    val result = Matchless.LocalAnonMut(1021L)
+    effects.foreach { effect =>
+      val input = Matchless.Always(
+        Matchless.SetMut(run, Expr.TrueExpr),
+        Matchless.WhileExpr(Expr.isTrueExpr(run), effect, result)
       )
-    )
-    assertEquals(HoistInvariantLoopLets.hoistInvariantLoopLets(cheapAliasInput), cheapAliasInput)
-
-    val mutableReadInput = canonicalRecLoop(
-      runMut,
-      resultMut,
-      Matchless.Let(
-        Right(z),
-        Matchless.GetStructElement(Matchless.LocalAnonMut(77L), 0, 2),
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(z))
-        )
-      )
-    )
-    assertEquals(
-      HoistInvariantLoopLets.hoistInvariantLoopLets(mutableReadInput),
-      mutableReadInput
-    )
-
-    val sideEffectInput = canonicalRecLoop(
-      runMut,
-      resultMut,
-      Matchless.Let(
-        Right(sideName),
-        Matchless.WhileExpr(Matchless.TrueConst, Expr.UnitExpr, sideResult),
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(sideName))
-        )
-      )
-    )
-    assertEquals(
-      HoistInvariantLoopLets.hoistInvariantLoopLets(sideEffectInput),
-      sideEffectInput
-    )
+      assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
+    }
   }
 
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets does not hoist lets that capture mutable refs in lambdas"
   ) {
-    val runMut = Matchless.LocalAnonMut(1030L)
-    val resultMut = Matchless.LocalAnonMut(1031L)
-    val fnName = Identifier.Name("fn")
-    val argName = Identifier.Name("arg")
-    val mutRef = Matchless.LocalAnonMut(500L)
-    val lambdaValue: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = mutRef :: Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(argName),
-        body = mutRef
-      )
-    val input = canonicalRecLoop(
-      runMut,
-      resultMut,
-      Matchless.Let(
-        Right(fnName),
-        lambdaValue,
-        Matchless.App(
-          Matchless.Local(fnName),
-          NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-        )
-      )
-    )
-
-    assertEquals(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
+    val input = ml("""
+      (do (set! !1030 true)
+          (while !1030
+            (let [fn (fn [arg] {:captures [!500]} !500)]
+              (app fn 1)))
+          !1031)
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
   }
 
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets does not hoist lets inside conditional branches"
   ) {
-    val runMut = Matchless.LocalAnonMut(1035L)
-    val resultMut = Matchless.LocalAnonMut(1036L)
-    val z = Identifier.Name("z")
-    val branchCall: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Global((), TestUtils.testPackage, Identifier.Name("branch_call")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(42)))
-      )
-    val branchExpr: Matchless.Expr[Unit] =
-      Matchless.If(
-        Matchless.TrueConst,
-        Matchless.Let(
-          Right(z),
-          branchCall,
-          Matchless.App(
-            Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-            NonEmptyList.one(Matchless.Local(z))
-          )
-        ),
-        Expr.UnitExpr
-      )
-    val input = canonicalRecLoop(runMut, resultMut, branchExpr)
-
-    assertEquals(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
+    val input = ml("""
+      (do (set! !1035 true)
+          (while !1035
+            (when true
+              (let [z (Test/branch_call 42)]
+                (enum 1 [0 1] z))))
+          !1036)
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
   }
 
   test(
     "HoistInvariantLoopLets.hoistInvariantLoopLets only rewrites canonical recursion-loop conditions"
   ) {
-    val runMut = Matchless.LocalAnonMut(1040L)
-    val resultMut = Matchless.LocalAnonMut(1041L)
-    val z = Identifier.Name("z")
-    val heavyName = Identifier.Name("hoist_cond")
-    val heavyCall: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Global((), TestUtils.testPackage, heavyName),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(10)))
-      )
-    val effectExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(z),
-        heavyCall,
-        Matchless.App(
-          Matchless.MakeEnum(1, 1, 0 :: 1 :: Nil),
-          NonEmptyList.one(Matchless.Local(z))
-        )
-      )
-    val nonCanonicalLoop: Matchless.Expr[Unit] =
-      Matchless.Always(
-        Matchless.SetMut(runMut, Expr.TrueExpr),
-        Matchless.WhileExpr(
-          Matchless.And(
-            Expr.isTrueExpr(runMut),
-            Matchless.EqualsLit(Matchless.Local(z), Lit.fromInt(0))
-          ),
-          effectExpr,
-          resultMut
-        )
-      )
-
-    assertEquals(HoistInvariantLoopLets.hoistInvariantLoopLets(nonCanonicalLoop), nonCanonicalLoop)
+    val input = ml("""
+      (do (set! !1040 true)
+          (while (and !1040 (= z 0))
+            (let [z (Test/hoist_cond 10)]
+              (enum 1 [0 1] z)))
+          !1041)
+    """)
+    assertExpr(HoistInvariantLoopLets.hoistInvariantLoopLets(input), input)
   }
 
   test("Lowering.fromLet hoists invariant loop lets out of WhileExpr effects") {
@@ -5307,11 +4687,9 @@ def in_search(xs):
 """)(
       "wild" -> List(mlPair(mlSome(mlInt(1)), mlSome(mlInt(2)))),
       "middle" -> List(mlPair(mlSome(mlInt(1)), mlSome(mlInt(2)))),
-      "total_arm" -> List(mlPair(mlInt(1), mlInt(2))),
+      "total_arm" -> List(ml("[1 2]")),
       "in_search" -> List(
-        Matchless.ListExpr.listOf(
-          List(mlPair(mlInt(1), mlInt(2)), mlPair(mlInt(3), mlInt(1)))
-        )
+        Matchless.ListExpr.listOf(List(ml("[1 2]"), ml("[3 1]")))
       )
     )
     assertEquals(got, Vector(Value.VInt(2), Value.VInt(2), Value.VInt(2), Value.VInt(3)))
@@ -6077,32 +5455,9 @@ def direct(v):
       val evaluated =
         ToValue
           .traverse(
-            Vector(
-              ApplyArgs.applyArgs(
-                direct,
-                NonEmptyList.one(
-                  ApplyArgs.applyArgs(
-                    Matchless.MakeStruct(2),
-                    NonEmptyList.of(
-                      Matchless.Literal(Lit.fromInt(4)),
-                      Expr.TrueExpr
-                    )
-                  )
-                )
-              ),
-              ApplyArgs.applyArgs(
-                direct,
-                NonEmptyList.one(
-                  ApplyArgs.applyArgs(
-                    Matchless.MakeStruct(2),
-                    NonEmptyList.of(
-                      Matchless.Literal(Lit.fromInt(4)),
-                      Expr.FalseExpr
-                    )
-                  )
-                )
-              )
-            )
+            Vector(ml("[4 true]"), ml("[4 false]")).map { pair =>
+              ApplyArgs.applyArgs(direct, NonEmptyList.one(pair))
+            }
           )((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -6145,32 +5500,9 @@ def pick(v):
       val evaluated =
         ToValue
           .traverse(
-            Vector(
-              ApplyArgs.applyArgs(
-                pick,
-                NonEmptyList.one(
-                  ApplyArgs.applyArgs(
-                    Matchless.MakeStruct(2),
-                    NonEmptyList.of(
-                      Matchless.Literal(Lit.fromInt(4)),
-                      Expr.TrueExpr
-                    )
-                  )
-                )
-              ),
-              ApplyArgs.applyArgs(
-                pick,
-                NonEmptyList.one(
-                  ApplyArgs.applyArgs(
-                    Matchless.MakeStruct(2),
-                    NonEmptyList.of(
-                      Matchless.Literal(Lit.fromInt(4)),
-                      Expr.FalseExpr
-                    )
-                  )
-                )
-              )
-            )
+            Vector(ml("[4 true]"), ml("[4 false]")).map { pair =>
+              ApplyArgs.applyArgs(pick, NonEmptyList.one(pair))
+            }
           )((_, _, _) => Eval.now(Value.UnitValue))
           .map(_.value)
 
@@ -6496,23 +5828,9 @@ ${tmpLines}
     val callerPack = PackageName.parts("Caller", "Ref")
     val helperName = Identifier.Name("choose")
     val useName = Identifier.Name("use")
-    val flag = Identifier.Name("flag")
-    val onTrue = Identifier.Name("on_true")
 
-    val helperExpr =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.of(flag, onTrue),
-        body = Matchless.If(
-          Expr.isTrueExpr(Matchless.Local(flag)),
-          Matchless.Local(onTrue),
-          Matchless.Literal(Lit.fromInt(0))
-        )
-      )
-
-    val callerExpr: Matchless.Expr[Unit] =
-      Matchless.Global((), helperPack, helperName)
+    val helperExpr = ml("(fn [flag on_true] (if flag on_true 0))")
+    val callerExpr = ml("Helper.Ref/choose")
 
     val rawCompiled =
       SortedMap(
@@ -6552,27 +5870,11 @@ ${tmpLines}
   }
 
   test("optimized Matchless folds a projection of a known global to a cheap value") {
-    // use = if xs.0 == 1 then 10 else 20, with xs = (1, 2): the comparison's
-    // argument must stay cheap, and xs.0 is known to be the literal 1
     val pack = PackageName.parts("Known", "Tuple")
     val xsName = Identifier.Name("xs")
     val useName = Identifier.Name("use")
-    val one = Lit.fromInt(1)
-    val xsExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList.of(Matchless.Literal(one), Matchless.Literal(Lit.fromInt(2)))
-      )
-    val useExpr: Matchless.Expr[Unit] =
-      Matchless.If(
-        Matchless.CompareLit(
-          Matchless.GetStructElement(Matchless.Global((), pack, xsName), 0, 2),
-          Matchless.CompareRel.Eq,
-          one
-        ),
-        Matchless.Literal(Lit.fromInt(10)),
-        Matchless.Literal(Lit.fromInt(20))
-      )
+    val xsExpr = ml("[1 2]")
+    val useExpr = ml("(if (= (get-struct Known.Tuple/xs 0 2) 1) 10 20)")
     val rawCompiled =
       SortedMap(() -> Map(pack -> List((xsName, xsExpr), (useName, useExpr))))
     val topoSort =
@@ -6587,34 +5889,19 @@ ${tmpLines}
           Matchless.LocalPassOptions.Default
         )
       }
-    assertEquals(
-      optimized(())(pack).toMap.apply(useName),
-      Matchless.Literal(Lit.fromInt(10))
-    )
+    assertExpr(optimized(())(pack).toMap.apply(useName), ml("10"))
   }
 
   test("optimized Matchless rewrites same-package callee alias chains") {
     val pack = PackageName.parts("Alias", "Same")
-    val targetPack = PackageName.parts("Target", "Fn")
-    val targetName = Identifier.Name("target")
-    val aliasName = Identifier.Name("alias")
-    val alias2Name = Identifier.Name("alias2")
     val useName = Identifier.Name("use")
-    val arg = Matchless.Literal(Lit.fromInt(1))
-
     val rawCompiled =
       SortedMap(
         () -> Map(
           pack -> List(
-            (aliasName, Matchless.Global((), targetPack, targetName)),
-            (alias2Name, Matchless.Global((), pack, aliasName)),
-            (
-              useName,
-              Matchless.App(
-                Matchless.Global((), pack, alias2Name),
-                NonEmptyList.one(arg)
-              )
-            )
+            Identifier.Name("alias") -> ml("Target.Fn/target"),
+            Identifier.Name("alias2") -> ml("Alias.Same/alias"),
+            useName -> ml("(Alias.Same/alias2 1)")
           )
         )
       )
@@ -6632,41 +5919,21 @@ ${tmpLines}
       }
     val useExpr = optimized(())(pack).toMap.apply(useName)
 
-    assertEquals(
-      useExpr,
-      Matchless.App(
-        Matchless.Global((), targetPack, targetName),
-        NonEmptyList.one(arg)
-      )
-    )
+    assertExpr(useExpr, ml("(Target.Fn/target 1)"))
   }
 
   test("optimized Matchless rewrites cross-package callee alias chains") {
     val helperPack = PackageName.parts("Alias", "Cross", "Helper")
     val callerPack = PackageName.parts("Alias", "Cross", "Caller")
-    val targetPack = PackageName.parts("Target", "Fn")
-    val targetName = Identifier.Name("target")
-    val aliasName = Identifier.Name("alias")
-    val alias2Name = Identifier.Name("alias2")
     val useName = Identifier.Name("use")
-    val arg = Matchless.Literal(Lit.fromInt(1))
-
     val rawCompiled =
       SortedMap(
         () -> Map(
           helperPack -> List(
-            (aliasName, Matchless.Global((), targetPack, targetName)),
-            (alias2Name, Matchless.Global((), helperPack, aliasName))
+            Identifier.Name("alias") -> ml("Target.Fn/target"),
+            Identifier.Name("alias2") -> ml("Alias.Cross.Helper/alias")
           ),
-          callerPack -> List(
-            (
-              useName,
-              Matchless.App(
-                Matchless.Global((), helperPack, alias2Name),
-                NonEmptyList.one(arg)
-              )
-            )
-          )
+          callerPack -> List(useName -> ml("(Alias.Cross.Helper/alias2 1)"))
         )
       )
     val topoSort =
@@ -6687,13 +5954,7 @@ ${tmpLines}
       }
     val useExpr = optimized(())(callerPack).toMap.apply(useName)
 
-    assertEquals(
-      useExpr,
-      Matchless.App(
-        Matchless.Global((), targetPack, targetName),
-        NonEmptyList.one(arg)
-      )
-    )
+    assertExpr(useExpr, ml("(Target.Fn/target 1)"))
   }
 
   test("optimized Matchless inlines tiny pure struct values through local aliases") {
@@ -6701,23 +5962,12 @@ ${tmpLines}
     val callerPack = PackageName.parts("Caller", "Value")
     val helperName = Identifier.Name("pair")
     val useName = Identifier.Name("use")
-    val alias = Identifier.Name("alias")
 
-    val helperExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList.of(
-          Matchless.Literal(Lit.fromInt(1)),
-          Matchless.Literal(Lit.fromInt(2))
-        )
-      )
-
-    val callerExpr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(alias),
-        Matchless.Global((), helperPack, helperName),
-        Matchless.GetStructElement(Matchless.Local(alias), 1, 2)
-      )
+    val helperExpr = ml("[1 2]")
+    val callerExpr = ml("""
+      (let [alias Helper.Value/pair]
+        (get-struct alias 1 2))
+    """)
 
     val rawCompiled =
       SortedMap(
@@ -6745,7 +5995,7 @@ ${tmpLines}
     val useExpr = optimized(())(callerPack).toMap.apply(useName)
 
     assertEquals(containsGlobal(useExpr, helperPack, helperName), false)
-    assertEquals(useExpr, Matchless.Literal(Lit.fromInt(2)))
+    assertExpr(useExpr, ml("2"))
   }
 
   test("optimized Matchless folds enum payload projections from tiny pure values") {
@@ -6753,22 +6003,9 @@ ${tmpLines}
     val callerPack = PackageName.parts("Caller", "EnumValue")
     val helperName = Identifier.Name("some_value")
     val useName = Identifier.Name("use")
-    val famArities = 0 :: 1 :: Nil
 
-    val helperExpr: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.MakeEnum(1, 1, famArities),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(9)))
-      )
-
-    val callerExpr: Matchless.Expr[Unit] =
-      Matchless.GetEnumElement(
-        Matchless.Global((), helperPack, helperName),
-        1,
-        0,
-        1,
-        famArities
-      )
+    val helperExpr = ml("(enum 1 [0 1] 9)")
+    val callerExpr = ml("(get-enum Helper.EnumValue/some_value 1 0 1 [0 1])")
 
     val rawCompiled =
       SortedMap(
@@ -6796,7 +6033,7 @@ ${tmpLines}
     val useExpr = optimized(())(callerPack).toMap.apply(useName)
 
     assertEquals(containsGlobal(useExpr, helperPack, helperName), false)
-    assertEquals(useExpr, Matchless.Literal(Lit.fromInt(9)))
+    assertExpr(useExpr, ml("9"))
   }
 
   test("optimized Matchless inlines a helper whose body reads an enum field of its argument") {
@@ -7303,42 +6540,14 @@ ${tmpLines}
     val callerPack = PackageName.parts("Caller", "While")
     val helperName = Identifier.Name("drop_arg")
     val useName = Identifier.Name("use")
-    val helperArg = Identifier.Name("x")
-    val callerArg = Identifier.Name("i")
-    val loopResult = Matchless.LocalAnonMut(0L)
 
-    val helperExpr =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(helperArg),
-        body = Matchless.LetMut(
-          loopResult,
-          Matchless.WhileExpr(
-            Matchless.TrueConst,
-            Expr.UnitExpr,
-            loopResult
-          )
-        )
-      )
-
-    val callerExpr =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        // Keep an actual call after eta reduction of forwarding wrappers.
-        args = NonEmptyList.of(callerArg, Identifier.Name("unused")),
-        body = Matchless.App(
-          Matchless.Global((), helperPack, helperName),
-          NonEmptyList.one(
-            Matchless.If(
-              Matchless.TrueConst,
-              Matchless.Local(callerArg),
-              Matchless.Literal(Lit.fromInt(0))
-            )
-          )
-        )
-      )
+    val helperExpr = ml("""
+      (fn [x]
+        (let-mut [!0]
+          (do (while true nil) !0)))
+    """)
+    // Keep an actual call after eta reduction of forwarding wrappers.
+    val callerExpr = ml("(fn [i unused] (Helper.While/drop_arg (if true i 0)))")
 
     val rawCompiled =
       SortedMap(
@@ -7416,270 +6625,103 @@ ${tmpLines}
   }
 
   test("postLoweringCleanup sinks pure lets into If branches") {
-    val flag = Identifier.Name("flag")
-    val delayed = Identifier.Name("delayed")
-    val consume = Identifier.Name("consume")
-    val expensive: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(Identifier.Name("expensive")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(delayed),
-        expensive,
-        Matchless.If(
-          Expr.isTrueExpr(Matchless.Local(flag)),
-          Matchless.App(
-            Matchless.Local(consume),
-            NonEmptyList.one(Matchless.Local(delayed))
-          ),
-          Matchless.Literal(Lit.fromInt(0))
-        )
-      )
+    val input = ml("""
+      (let [delayed (expensive 1)]
+        (if flag (consume delayed) 0))
+    """)
+    val expected = ml("""
+      (if flag
+        (let [delayed (expensive 1)]
+          (consume delayed))
+        0)
+    """)
 
-    PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default) match {
-      case Matchless.If(
-            cond,
-            Matchless.Let(
-              Right(bound),
-              `expensive`,
-              Matchless.App(Matchless.Local(`consume`), appliedArgs)
-            ),
-            Matchless.Literal(lit)
-          ) =>
-        assertEquals(Matchless.BoolExpr.referencesBindable(cond, flag), true)
-        assertEquals(bound, delayed)
-        assertEquals(appliedArgs.toList, Matchless.Local(delayed) :: Nil)
-        assertEquals(lit, Lit.fromInt(0))
-      case other =>
-        fail(s"expected branch-sunk If, found: $other")
-    }
+    assertExpr(
+      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      expected
+    )
   }
 
   test("postLoweringCleanup keeps lets outside If when the condition needs them") {
-    val delayed = Identifier.Name("delayed")
-    val expensive: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(Identifier.Name("expensive")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(delayed),
-        expensive,
-        Matchless.If(
-          Expr.isTrueExpr(Matchless.Local(delayed)),
-          Matchless.Literal(Lit.fromInt(1)),
-          Matchless.Literal(Lit.fromInt(0))
-        )
-      )
+    val input = ml("""
+      (let [delayed (expensive 1)]
+        (if delayed 1 0))
+    """)
 
-    PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default) match {
-      case Matchless.Let(
-            Right(bound),
-            `expensive`,
-            Matchless.If(cond, Matchless.Literal(ifTrue), Matchless.Literal(ifFalse))
-          ) =>
-        assertEquals(bound, delayed)
-        assertEquals(Matchless.BoolExpr.referencesBindable(cond, delayed), true)
-        assertEquals(ifTrue, Lit.fromInt(1))
-        assertEquals(ifFalse, Lit.fromInt(0))
-      case other =>
-        fail(s"expected let to stay outside the condition, found: $other")
-    }
+    assertExpr(
+      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      input
+    )
   }
 
   test("postLoweringCleanup sinks pure lets into used SwitchVariant branches") {
-    val selector = Identifier.Name("selector")
-    val delayed = Identifier.Name("delayed")
-    val consume = Identifier.Name("consume")
-    val expensive: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(Identifier.Name("expensive")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(delayed),
-        expensive,
-        Matchless.SwitchVariant(
-          Matchless.Local(selector),
-          0 :: 0 :: Nil,
-          NonEmptyList.of(
-            (0, Matchless.Literal(Lit.fromInt(0))),
-            (1, Matchless.App(Matchless.Local(consume), NonEmptyList.one(Matchless.Local(delayed))))
-          ),
-          None
-        )
-      )
+    val input = ml("""
+      (let [delayed (expensive 1)]
+        (case (tag selector [0 0])
+          0 0
+          1 (consume delayed)))
+    """)
+    val expected = ml("""
+      (case (tag selector [0 0])
+        0 0
+        1 (let [delayed (expensive 1)]
+            (consume delayed)))
+    """)
 
-    PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default) match {
-      case Matchless.SwitchVariant(on, _, cases, None) =>
-        assertEquals(Matchless.Expr.referencesBindable(on, selector), true)
-        assertEquals(cases.toList.head._2, Matchless.Literal(Lit.fromInt(0)))
-        cases.toList.last._2 match {
-          case Matchless.Let(
-                Right(bound),
-                `expensive`,
-                Matchless.App(Matchless.Local(`consume`), appliedArgs)
-              ) =>
-            assertEquals(bound, delayed)
-            assertEquals(appliedArgs.toList, Matchless.Local(delayed) :: Nil)
-          case other =>
-            fail(s"expected sink into the used switch branch, found: $other")
-        }
-      case other =>
-        fail(s"expected branch-sunk SwitchVariant, found: $other")
-    }
+    assertExpr(
+      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      expected
+    )
   }
 
   test("postLoweringCleanup reaches a small fixpoint after simplification exposes branch-only work") {
-    val flag = Identifier.Name("flag")
-    val delayed = Identifier.Name("delayed")
-    val consume = Identifier.Name("consume")
-    val expensive: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(Identifier.Name("expensive")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(delayed),
-        expensive,
-        Matchless.If(
-          Expr.isTrueExpr(Matchless.Local(flag)),
-          Matchless.If(
-            Matchless.TrueConst,
-            Matchless.App(
-              Matchless.Local(consume),
-              NonEmptyList.one(Matchless.Local(delayed))
-            ),
-            Matchless.Literal(Lit.fromInt(0))
-          ),
-          Matchless.If(
-            Matchless.TrueConst,
-            Matchless.Literal(Lit.fromInt(0)),
-            Matchless.App(
-              Matchless.Local(consume),
-              NonEmptyList.one(Matchless.Local(delayed))
-            )
-          )
-        )
-      )
+    val input = ml("""
+      (let [delayed (expensive 1)]
+        (if flag
+          (if true (consume delayed) 0)
+          (if true 0 (consume delayed))))
+    """)
+    val expected = ml("""
+      (if flag
+        (let [delayed (expensive 1)]
+          (consume delayed))
+        0)
+    """)
 
-    val cleaned =
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
-    val cleanedAgain =
-      PostLoweringCleanup.postLoweringCleanup(cleaned, Matchless.LocalPassOptions.Default)
-
-    assertEquals(cleanedAgain, cleaned)
-
-    cleaned match {
-      case Matchless.If(
-            cond,
-            Matchless.Let(
-              Right(bound),
-              `expensive`,
-              Matchless.App(Matchless.Local(`consume`), appliedArgs)
-            ),
-            Matchless.Literal(lit)
-          ) =>
-        assertEquals(Matchless.BoolExpr.referencesBindable(cond, flag), true)
-        assertEquals(bound, delayed)
-        assertEquals(appliedArgs.toList, Matchless.Local(delayed) :: Nil)
-        assertEquals(lit, Lit.fromInt(0))
-      case other =>
-        fail(s"expected fixpoint cleanup to expose the branch-sunk If, found: $other")
-    }
+    val options = Matchless.LocalPassOptions.Default
+    val cleaned = PostLoweringCleanup.postLoweringCleanup(input, options)
+    assertExpr(cleaned, expected)
+    assertExpr(PostLoweringCleanup.postLoweringCleanup(cleaned, options), cleaned)
   }
 
   test("postLoweringCleanup beta reduces local lambda callees through alias lets") {
-    val fn0 = Identifier.Name("fn0")
-    val fn1 = Identifier.Name("fn1")
-    val arg = Identifier.Name("arg")
-    val x = Identifier.Name("x")
-    val consume = Identifier.Name("consume")
-    val lam =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(x),
-        body = Matchless.App(
-          Matchless.Local(consume),
-          NonEmptyList.one(Matchless.Local(x))
-        )
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(fn0),
-        lam,
-        Matchless.Let(
-          Right(fn1),
-          Matchless.Local(fn0),
-          Matchless.App(
-            Matchless.Local(fn1),
-            NonEmptyList.one(Matchless.Local(arg))
-          )
-        )
-      )
+    val input = ml("""
+      (let [fn0 (fn [x] (consume x))
+            fn1 fn0]
+        (fn1 arg))
+    """)
 
-    assertEquals(
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default),
-      Matchless.App(
-        Matchless.Local(consume),
-        NonEmptyList.one(Matchless.Local(arg))
-      )
+    assertExpr(
+      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      ml("(consume arg)")
     )
   }
 
   test("postLoweringCleanup devirtualizes projected direct callees from known local structs") {
-    val dict = Identifier.Name("dict")
-    val fn = Identifier.Name("fn")
-    val arg = Identifier.Name("arg")
-    val helperPack = PackageName.parts("Matchless", "Cleanup", "Direct")
-    val helper = Identifier.Name("helper")
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Let(
-        Right(dict),
-        Matchless.App(
-          Matchless.MakeStruct(2),
-          NonEmptyList.of(Matchless.Global((), helperPack, helper), Expr.UnitExpr)
-        ),
-        Matchless.Let(
-          Right(fn),
-          Matchless.GetStructElement(Matchless.Local(dict), 0, 2),
-          Matchless.App(
-            Matchless.Local(fn),
-            NonEmptyList.one(Matchless.Local(arg))
-          )
-        )
-      )
+    val input = ml("""
+      (let [dict [Matchless.Cleanup.Direct/helper nil]
+            fn (get-struct dict 0 2)]
+        (app fn arg))
+    """)
 
-    assertEquals(
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default),
-      Matchless.App(
-        Matchless.Global((), helperPack, helper),
-        NonEmptyList.one(Matchless.Local(arg))
-      )
+    assertExpr(
+      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      ml("(Matchless.Cleanup.Direct/helper arg)")
     )
   }
 
   test("postLoweringCleanup can disable reuseConstructors") {
-    val left = Identifier.Name("left")
-    val right = Identifier.Name("right")
-    val pair =
-      Matchless.App(
-        Matchless.MakeStruct(2),
-        NonEmptyList.of(Matchless.Local(left), Matchless.Local(right))
-      )
-    val expr: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        Nil,
-        None,
-        NonEmptyList.of(left, right),
-        Matchless.App(Matchless.MakeStruct(2), NonEmptyList.of(pair, pair))
-      )
+    val expr = ml("(fn [left right] [[left right] [left right]])")
 
     val reused =
       PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
@@ -7693,33 +6735,13 @@ ${tmpLines}
   }
 
   test("postLoweringCleanup can disable hoistInvariantLoopLets") {
-    val condMut = Matchless.LocalAnonMut(0L)
-    val resultMut = Matchless.LocalAnonMut(1L)
-    val hoisted = Matchless.LocalAnon(2L)
-    val costly =
-      Matchless.If(
-        Matchless.TrueConst,
-        Matchless.Literal(Lit.fromInt(1)),
-        Matchless.Literal(Lit.fromInt(0))
-      )
-    val loopEffect =
-      Matchless.Let(
-        Left(hoisted),
-        costly,
-        Matchless.Always(
-          Matchless.SetMut(resultMut, Matchless.LocalAnon(hoisted.ident)),
-          Expr.UnitExpr
-        )
-      )
-    val expr =
-      Matchless.Always(
-        Matchless.SetMut(condMut, Expr.TrueExpr),
-        Matchless.WhileExpr(
-          Expr.isTrueExpr(condMut),
-          loopEffect,
-          resultMut
-        )
-      )
+    val expr = ml("""
+      (do (set! !0 true)
+          (while !0
+            (let [%2 (if true 1 0)]
+              (do (set! !1 %2) nil)))
+          !1)
+    """)
 
     val hoistedExpr =
       PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
@@ -7990,12 +7012,9 @@ ${tmpLines}
           val safe = byName(Identifier.Name("safe"))
           val tooBig = byName(Identifier.Name("too_big"))
 
-          assertEquals(lowBits, Matchless.LitInt64(-1L))
-          assert(safe.toString.contains("LitInt64(-9223372036854775808)"), safe.toString)
-          assert(
-            !tooBig.toString.contains("int__to__Int64"),
-            tooBig.toString
-          )
+          assertExpr(lowBits, ml("(i64 -1)"))
+          assertExpr(safe, ml("(enum 1 [0 1] (i64 -9223372036854775808))"))
+          assertExpr(tooBig, ml("(enum 0 [0 1])"))
         }
       )
     }
@@ -8078,7 +7097,6 @@ ${tmpLines}
   }
 
   test("the cleanup folds Int64 conversions of known Int literals and nothing else") {
-    import Matchless._
     val int64Package = PackageName.parts("Bosatsu", "Num", "Int64")
     val x = Identifier.Name("x")
     def call(pack: PackageName, name: String, arg: Expr[Unit]): Expr[Unit] =

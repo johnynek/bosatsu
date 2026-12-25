@@ -1,6 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{Expr, Pass}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.Eval
 import cats.data.{Chain, NonEmptyList}
@@ -305,7 +305,9 @@ object Output {
       val ir: ShowIr = ShowIr.TypedExpr
     }
 
-    final case class MatchlessPackage(
+    // Packages with different scope types can share a report. Keep the codec
+    // and the corresponding scope equality together across that boundary.
+    final case class MatchlessPackage[A](
         name: PackageName,
         imports: List[Import[
           Package.Interface,
@@ -313,11 +315,13 @@ object Output {
         ]],
         exportedValues: List[Identifier],
         externals: List[Identifier.Bindable],
-        defs: List[(Identifier.Bindable, Expr[?])]
-    )
+        defs: List[(Identifier.Bindable, Expr[A])]
+    )(using origin: MatchlessEdn.Origin[A], val originEq: cats.Eq[A]) {
+      val exprCodec = MatchlessEdn.exprCodec[A]
+    }
 
     final case class Matchless(
-        packages: List[MatchlessPackage],
+        packages: List[MatchlessPackage[?]],
         typedPasses: List[CompileOptions.TypedPass],
         matchlessPasses: List[Pass],
         packageNamesOnly: Boolean
