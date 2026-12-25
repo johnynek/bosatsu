@@ -32,7 +32,7 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0f0d22ae*
+0.0.0+1-c527496a*
 </div>
 </div>
 <div class="nav-toc">
@@ -83,7 +83,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-0f0d22ae*
+0.0.0+1-c527496a*
 </div>
 </div>
 <div class="nav-toc">
@@ -172,6 +172,13 @@ val step = ml&quot;(Demo/step $x)&quot;
 val fn = ml&quot;(fn [x] (if $guard nil $step))&quot;
 </code></pre>
 <p>The condition takes a <code>BoolExpr[Unit]</code> and the branches take <code>Expr[Unit]</code>. Comparison operands require <code>CheapExpr[Unit]</code>, which Scala infers for <code>ml&quot;x&quot;</code>. Closure slots copy directly from <code>show</code>, as in <code>ml&quot;(slot-1 $x)&quot;</code>. For a literal dollar sign elsewhere in the EDN, use <code>$$</code> or paste the body into the ordinary <code>ml(&quot;…&quot;)</code> method.</p>
+<p>An enum&rsquo;s family vector lists field counts in tag order. In <code>[0 2]</code>, tag zero has no fields and tag one has two. The constructor, guard and projection can all read the field count from the same vector.</p>
+<pre class="prettyprint"><code class="language-scala">val cons = ml&quot;(make-enum 1 [0 2])&quot;
+val nonEmpty = mlBool&quot;(variant? xs 1 [0 2])&quot;
+val head = ml&quot;(get-enum xs 1 0 [0 2])&quot;
+val first = ml&quot;(fn [xs] (if $nonEmpty $head nil))&quot;
+</code></pre>
+<p>If <code>show</code> prints an extra size before the family, keep it when copying the tree. It records a size that the family alone would not reproduce.</p>
 <p>For strings read at runtime, <code>tryMl</code> and <code>tryMlBool</code> return a Scala <code>Try</code>. Invalid EDN or Matchless syntax yields a <code>Failure</code> with the reader&rsquo;s message.</p>
 <pre class="prettyprint"><code class="language-scala">def guarded(body: String, condition: String) =
   for {
@@ -325,7 +332,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-0f0d22ae-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-c527496a-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
 
 
 </html>
