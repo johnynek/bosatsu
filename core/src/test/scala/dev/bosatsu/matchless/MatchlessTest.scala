@@ -2601,6 +2601,38 @@ main = (cmp_guard, enum_guard)
     )
   }
 
+  test("SimplifyKnownConditions compares tags across different constructor arities") {
+    val x = LocalAnon(0)
+    val one = Literal(Lit(1))
+    val zero = Literal(Lit(0))
+    def check(value: Expr[Unit], cond: BoolExpr[Unit], expected: Expr[Unit]): Unit = {
+      val expr = Let(x, value, If(cond, one, zero))
+      val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+      assertEquals(simplified, expected)
+      assertEquals(evalExpr(simplified), evalExpr(expr))
+    }
+
+    check(OptionExpr.None, CheckVariant(x, 1, 1, List(0, 1)), zero)
+    val singleton = ListExpr.cons(one, ListExpr.Nil)
+    check(singleton, CheckVariant(x, 0, 0, List(0, 2)), zero)
+    check(singleton, ListExpr.notNil(x), one)
+
+    val family = List(0, 0, 1)
+    val inSet = CheckVariantSet(x, NonEmptyList.of(0, 1), 0, family)
+    check(App(MakeEnum(2, 1, family), NonEmptyList.one(one)), inSet, zero)
+    check(MakeEnum(1, 0, family), inSet, one)
+  }
+
+  test("SimplifyKnownConditions leaves inconsistent enum metadata alone") {
+    val x = LocalAnon(0)
+    val family = List(0, 1)
+    val cond = CheckVariant(x, 0, 0, family)
+    List(ListExpr.Nil, MakeEnum(1, 0, family), MakeEnum(2, 0, family)).foreach { value =>
+      val expr = Let(x, value, If(cond, Literal(Lit(1)), Literal(Lit(0))))
+      assertEquals(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
+    }
+  }
+
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
     val y = Matchless.Local(Identifier.Name("y"))
     val expr = Matchless.App(letMutFunction, NonEmptyList.one(y))
