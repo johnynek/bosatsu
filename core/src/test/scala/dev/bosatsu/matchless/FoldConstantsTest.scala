@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, Lit, PackageName, Par}
+import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 import java.math.BigInteger
@@ -11,6 +11,9 @@ import Syntax.ml
 class FoldConstantsTest extends FunSuite {
   private val pack = PackageName.parts("Test")
   private val result = Identifier.Name("result")
+
+  private def evaluateClosed(expr: Expr[Unit]): Value =
+    ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
 
   private def optimize(e: Expr[Unit]): Expr[Unit] =
     optimize(e, Nil)
@@ -59,6 +62,93 @@ class FoldConstantsTest extends FunSuite {
       ),
       codeExpr
     )
+  }
+
+  test("folding away the last use of a closure preserves its capture write") {
+    // A skipped capture leaves the cell at zero. Repeating it sets the cell to two.
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) 2)]} slot-0)
+                p (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3))
+                       [!0 (fn [x] x)]
+                       [!0 f])]
+            (get-struct p 0 2))))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a closure captures a mutable value before the write at its call site") {
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 1)
+          (let [f (fn [x] {:captures [!0]} slot-0)]
+            (do (set! !0 2) (f nil)))))
+    """
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("calling a closure twice does not repeat its capture write") {
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) 4)]} slot-0)
+                pair [(f nil) (f nil)]]
+            !0)))
+    """
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a known closure keeps its capture across a shadowing let") {
+    val program = ml"""
+      (let [a 1 f (fn [x] {:captures [a]} slot-0)]
+        (let [a 2] (f nil)))
+    """
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a boolean let evaluates a closure capture even when its binding is unused") {
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (if (let [%0 (fn [x] {:captures [(do (set! !0 1) 2)]} slot-0)]
+                (= !0 1))
+              !0 0)))
+    """
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("folding a leaf and projecting a subtree preserves sharing and the value") {
+    def tree(leaf: Expr[Unit], projection: Expr[Unit]): Expr[Unit] = ml"""
+      (let [a (enum 0 [1 2] $leaf)
+            %0 (enum 1 [1 2] a a)
+            b (enum 1 [1 2] %0 %0)
+            %1 (enum 1 [1 2] b b)
+            c (enum 1 [1 2] %1 %1)
+            pair [c a]
+            node (enum 1 [1 2] a c)]
+        $projection)
+    """
+    val expected = evaluateClosed(tree(ml"65", ml"c"))
+    val code = ml"""(Bosatsu.Predef/char_to_Int (char "A"))"""
+    List(ml"(get-struct pair 0 2)", ml"(get-enum node 1 1 [1 2])").foreach { field =>
+      val input = tree(code, field)
+      val folded = SimplifyKnownConditions.simplifyKnownConditions(
+        input,
+        CleanupPhase.AfterGlobalInlining
+      )
+      assertEquals(evaluateClosed(folded), expected)
+      assert(ExprAnalysis.exprWeight(folded) <= ExprAnalysis.exprWeight(input), field)
+      assertEquals(evaluateClosed(optimize(input)), expected)
+    }
+
+    // The analysis still sees through the projection to decide the tag.
+    val check = ml"(if (variant? (get-struct pair 0 2) 1 [1 2]) 1 0)"
+    assertEquals(optimize(tree(code, check)), ml"1")
   }
 
   test("an inlined Int64 operator wraps and selects the signed comparison branch") {

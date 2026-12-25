@@ -19,65 +19,55 @@ object SimplifyKnownConditions {
     case class KnownEnv(
         bindables: Map[Bindable, Expr[A]],
         anons: Map[Long, Expr[A]]
-    )
+    ) {
+      // Even an unknown initializer shadows a previous binding.
+      def bind(arg: Either[LocalAnon, Bindable], known: Option[Expr[A]]): KnownEnv =
+        arg match {
+          case Right(name) =>
+            known match {
+              case Some(value) => copy(bindables = bindables.updated(name, value))
+              case None        => copy(bindables = bindables - name)
+            }
+          case Left(LocalAnon(id)) =>
+            known match {
+              case Some(value) => copy(anons = anons.updated(id, value))
+              case None        => copy(anons = anons - id)
+            }
+        }
+    }
 
     val emptyEnv = KnownEnv(Map.empty, Map.empty)
 
-    def shadowBinding(
-        env: KnownEnv,
-        arg: Either[LocalAnon, Bindable]
-    ): KnownEnv =
-      arg match {
-        case Right(name) =>
-          env.copy(bindables = env.bindables - name)
-        case Left(LocalAnon(id)) =>
-          env.copy(anons = env.anons - id)
-      }
-
-    def knownValue(
-        ex: Expr[A],
-        env: KnownEnv,
-        seenBindables: Set[Bindable],
-        seenAnons: Set[Long]
-    ): Option[Expr[A]] =
+    // Resolve a binding once in the environment of its initializer. An entry
+    // cannot refer back to itself. Rewalking the value on every lookup would
+    // expand both children of Node(previous, previous) at every level.
+    def knownValue(ex: Expr[A], env: KnownEnv): Option[Expr[A]] =
       ex match {
-        case Local(name) if !seenBindables(name) =>
-          env.bindables
-            .get(name)
-            .flatMap(knownValue(_, env, seenBindables + name, seenAnons))
-        case LocalAnon(id) if !seenAnons(id) =>
-          env.anons
-            .get(id)
-            .flatMap(knownValue(_, env, seenBindables, seenAnons + id))
+        case Local(name)   => env.bindables.get(name)
+        case LocalAnon(id) => env.anons.get(id)
         case lam: Lambda[A] if lam.recursiveName.isEmpty =>
-          Some(lam)
+          // Captures run at closure creation. Only forward a closure when
+          // its captures are already values independent of later writes
+          // and shadowing at the call site.
+          if (lam.captures.isEmpty) Some(lam)
+          else
+            lam.captures
+              .traverse(knownAtom(_, env))
+              .map(cs => lam.copy(captures = cs))
         case global @ Global(_, _, _) =>
           Some(global)
         case lit @ (Literal(_) | LitInt64(_)) =>
           Some(lit)
-        case enumExpr @ MakeEnum(_, 0, _) =>
-          Some(enumExpr)
-        case structExpr @ MakeStruct(0) =>
-          Some(structExpr)
-        case ZeroNat =>
-          Some(ZeroNat)
-        case App(cons @ MakeEnum(_, arity, _), args) if args.length == arity =>
-          args.toList
-            .traverse(knownValue(_, env, seenBindables, seenAnons))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(cons @ MakeStruct(arity), args) if args.length == arity =>
-          args.toList
-            .traverse(knownValue(_, env, seenBindables, seenAnons))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(SuccNat, NonEmptyList(arg, Nil)) =>
-          knownValue(arg, env, seenBindables, seenAnons)
-            .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
+        case cons: ConsExpr if cons.arity == 0 =>
+          Some(cons)
+        case App(cons: ConsExpr, args) if args.length == cons.arity =>
+          args.traverse(knownValue(_, env)).map(App(cons, _))
         case PrevNat(of) =>
-          knownValue(of, env, seenBindables, seenAnons).collect {
+          knownValue(of, env).collect {
             case App(SuccNat, NonEmptyList(prev, Nil)) => prev
           }
         case GetEnumElement(arg, variant, index, size, _) =>
-          knownValue(arg, env, seenBindables, seenAnons).flatMap {
+          knownValue(arg, env).flatMap {
             case App(MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
               args.toList.lift(index)
@@ -85,7 +75,7 @@ object SimplifyKnownConditions {
               None
           }
         case GetStructElement(arg, index, size) =>
-          knownValue(arg, env, seenBindables, seenAnons).flatMap {
+          knownValue(arg, env).flatMap {
             case App(MakeStruct(arity), args) if arity == size =>
               args.toList.lift(index)
             case _ =>
@@ -94,6 +84,11 @@ object SimplifyKnownConditions {
         case _ =>
           None
       }
+
+    // Keep shared constructor applications in the analysis. Substituting a
+    // whole subtree for a projection would expand it again in the output.
+    def knownAtom(ex: Expr[A], env: KnownEnv): Option[Expr[A]] =
+      knownValue(ex, env).filter(ExprAnalysis.isTriviallyCheap(_))
 
     def knownEnumTag(
         ex: Expr[A],
@@ -108,7 +103,7 @@ object SimplifyKnownConditions {
             famArities.lift(cons.variant).contains(cons.arity)
         )(cons.variant)
 
-      knownValue(ex, env, Set.empty, Set.empty).flatMap {
+      knownValue(ex, env).flatMap {
         case cons @ MakeEnum(_, 0, _) => tag(cons)
         case App(cons: MakeEnum, args) if args.length == cons.arity => tag(cons)
         case _ => None
@@ -116,7 +111,7 @@ object SimplifyKnownConditions {
     }
 
     def knownNatTag(ex: Expr[A], env: KnownEnv): Option[DataRepr.Nat] =
-      knownValue(ex, env, Set.empty, Set.empty).flatMap {
+      knownValue(ex, env).flatMap {
         case ZeroNat                            => Some(DataRepr.ZeroNat)
         case App(SuccNat, NonEmptyList(_, Nil)) => Some(DataRepr.SuccNat)
         case _                                  => None
@@ -125,10 +120,7 @@ object SimplifyKnownConditions {
     def boolValue(ex: BoolExpr[A], env: KnownEnv): Option[Boolean] =
       ex match {
         case Compare(domain, left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ) match {
+          (knownValue(left, env), knownValue(right, env)) match {
             case (Some(LitInt64(a)), Some(LitInt64(b)))
                 if domain == BuiltinCompareDomain.Int64Domain =>
               Some(rel.holds(java.lang.Long.compare(a, b)))
@@ -154,40 +146,19 @@ object SimplifyKnownConditions {
         case CheckVariantSet(expr, expect, _, famArities) =>
           knownEnumTag(expr, env, famArities).map(v => expect.exists(_ == v))
         case LetBool(arg, value, in) =>
-          boolValue(in, extendEnv(env, arg, value))
+          boolValue(in, env.bind(arg, knownValue(value, env)))
         case TrueConst =>
           Some(true)
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
 
-    def extendEnv(
-        env: KnownEnv,
-        arg: Either[LocalAnon, Bindable],
-        value: Expr[A]
-    ): KnownEnv = {
-      val base = shadowBinding(env, arg)
-      knownValue(value, env, Set.empty, Set.empty) match {
-        case Some(value1) =>
-          arg match {
-            case Right(name) =>
-              base.copy(bindables = base.bindables.updated(name, value1))
-            case Left(LocalAnon(id)) =>
-              base.copy(anons = base.anons.updated(id, value1))
-          }
-        case None =>
-          base
-      }
-    }
-
-    def canDiscardBinding(value: Expr[A], env: KnownEnv): Boolean =
-      knownValue(value, env, Set.empty, Set.empty).isDefined || (value match {
-        case Local(_) | ClosureSlot(_) | LocalAnon(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat | Lambda(_, _, _, _) =>
-          true
-        case _ =>
-          false
+    def canDiscardBinding(value: Expr[A], known: Option[Expr[A]]): Boolean =
+      known.isDefined || (value match {
+        // An unused closure still evaluates its captures, but never its body.
+        case lam: Lambda[A] => !hasSideEffect(lam)
+        case Local(_) | ClosureSlot(_) | LocalAnon(_) | _: ConsExpr => true
+        case _ => false
       })
 
     // A projection in a cheap position can only be replaced by a known value
@@ -217,8 +188,8 @@ object SimplifyKnownConditions {
       }
 
     def foldKnownCheap(rewritten: CheapExpr[A], env: KnownEnv): CheapExpr[A] =
-      knownValue(rewritten, env, Set.empty, Set.empty) match {
-        case Some(cheap: CheapExpr[A]) => recurExprCheap(cheap, env)
+      knownValue(rewritten, env) match {
+        case Some(cheap: CheapExpr[A]) => cheap
         case _                         => rewritten
       }
 
@@ -245,9 +216,9 @@ object SimplifyKnownConditions {
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val env1 = extendEnv(env, arg, value1)
-          val in1 = recurBool(in, env1)
-          if (!BoolExpr.usesBinding(in1, arg) && canDiscardBinding(value1, env))
+          val known = knownValue(value1, env)
+          val in1 = recurBool(in, env.bind(arg, known))
+          if (!BoolExpr.usesBinding(in1, arg) && canDiscardBinding(value1, known))
             in1
           else LetBool(arg, value1, in1)
         case LetMutBool(name, in) =>
@@ -315,7 +286,7 @@ object SimplifyKnownConditions {
         env: KnownEnv
     ): Option[Expr[A]] = {
       def resolve(arg: Expr[A]): Expr[A] =
-        knownValue(arg, env, Set.empty, Set.empty).getOrElse(arg)
+        knownValue(arg, env).getOrElse(arg)
 
       fn match {
         case Global(_, pack, name) =>
@@ -349,7 +320,7 @@ object SimplifyKnownConditions {
           val fn1 = recurExpr(fn, env)
           val args1 = args.map(recurExpr(_, env))
           val resolvedFn =
-            knownValue(fn1, env, Set.empty, Set.empty).getOrElse(fn1)
+            knownValue(fn1, env).getOrElse(fn1)
 
           recoverTopLevelLambda(resolvedFn) match {
             case lam: Lambda[A] if args1.tail.isEmpty && isIdentity(lam) =>
@@ -362,9 +333,9 @@ object SimplifyKnownConditions {
           }
         case Let(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val env1 = extendEnv(env, arg, value1)
-          val in1 = recurExpr(in, env1)
-          if (!Expr.usesBinding(in1, arg) && canDiscardBinding(value1, env)) in1
+          val known = knownValue(value1, env)
+          val in1 = recurExpr(in, env.bind(arg, known))
+          if (!Expr.usesBinding(in1, arg) && canDiscardBinding(value1, known)) in1
           else simplifyLet(arg, value1, in1)
         case LetMut(name, in) =>
           LetMut(name, recurExpr(in, env))
@@ -434,10 +405,10 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          knownAtom(rewritten, env).getOrElse(rewritten)
         case GetStructElement(arg, index, size) =>
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
             Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
