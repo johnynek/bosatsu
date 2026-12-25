@@ -249,6 +249,21 @@ class SyntaxTest extends munit.FunSuite {
     assertEquals(calls, 6)
   }
 
+  test("predicate and library readers preserve captures in nested lambdas") {
+    checkBool("(let [f (fn [x] {:captures [y]} slot-0)] true)")
+    inline val expr = """
+      (with-origins [["math" "1.0.0"] ["math" "2.0.0"]]
+        (fn [x] {:captures [Math.Core/f (at 1 Math.Core/f)]} (slot-1 (slot-0 x))))
+    """
+    inline val pred = """
+      (with-origins [["math" "1.0.0"] ["math" "2.0.0"]]
+        (let [f (fn [x] {:captures [(at 1 Math.Core/f)]} (slot-0 x))]
+          (let [y (f 1)] (= y 0))))
+    """
+    exact(mlLibrary(expr), read(MatchlessEdn.parseExpr[LibraryScope](expr)))
+    exact(mlLibraryBool(pred), read(MatchlessEdn.parseBool[LibraryScope](pred)))
+  }
+
   test("a body copied from library show retains its defining scope") {
     // ./bosatsuj show --name core_alpha --value Bosatsu/Char::char_to_Int --ir matchless
     val tree = mlLibrary("""

@@ -149,7 +149,7 @@ object ApplyArgs {
               captures.map(loopExpr(_, env)),
               recName,
               args,
-              if (bodyEnv.isEmpty) body else loopExpr(body, bodyEnv)
+              loopExpr(body, bodyEnv)
             )
           case WhileExpr(cond, effectExpr, result) =>
             WhileExpr(loopBool(cond, env), loopExpr(effectExpr, env), result)

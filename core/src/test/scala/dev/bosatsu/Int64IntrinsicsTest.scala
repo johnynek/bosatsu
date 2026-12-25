@@ -352,12 +352,14 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       ).collect { case Violation.WrongType(i, _) => i },
       Intrinsic.Add :: Nil
     )
-    assertEquals(
-      violations(
-        header + "export Int64, min_value_Int64\nexternal type Int64\n" +
-          "external other: Int64\nmin_value_Int64 = other\n"
-      ),
-      Violation.NotExternalDef(Intrinsic.MinValue) :: Nil
+    val letMin = checkSource(
+      header + "export Int64, min_value_Int64\nexternal type Int64\n" +
+        "external other: Int64\nmin_value_Int64 = other\n"
+    ).getOrElse(fail("expected a mismatch"))
+    assertEquals(letMin.violations.toList, Violation.NotExternalDef(Intrinsic.MinValue) :: Nil)
+    assert(
+      letMin.message.contains("min_value_Int64 must be declared `external` with type Int64"),
+      letMin.message
     )
     // Names that are not intrinsics are unconstrained.
     assertEquals(

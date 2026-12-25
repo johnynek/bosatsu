@@ -88,12 +88,14 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
-    val pair = ml"[(compute 0) 0]"
     val lam = ml"(fn [arg] (let-mut [!0] (do (while true (if true arg 0)) !0)))"
 
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
-      case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
-      case other => fail(s"expected the field computation inside the branch, found: $other")
+    // A global can require initialization on its first use.
+    List(ml"[(compute 0) 0]", ml"[Test/key 0]").foreach { pair =>
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
+        case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
+        case other => fail(s"expected the field computation inside the branch, found: $other")
+      }
     }
   }
 

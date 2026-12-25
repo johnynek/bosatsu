@@ -481,6 +481,17 @@ def branch_blowup(args: L) -> Nat:
     assert(!Expr.isStable(read))
   }
 
+  test("inlining keeps a recursive name distinct from a capture and argument of the same name") {
+    val fn = ml"""
+      (fn self [n] {:captures [self]}
+        (if (= n 0) slot-0 (self 0)))
+    """
+    val inlined = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"self"))
+    assertNotEquals(inlined, ml"($fn self)")
+    assertEquals(evaluateClosed(ml"(let [self 42] ($fn self))"), Value.VInt(42))
+    assertEquals(evaluateClosed(ml"(let [self 42] $inlined)"), Value.VInt(42))
+  }
+
   test("inlining snapshots a pure projection and preserves an unused write") {
     val read = ml"(get-struct !0 0 2)"
     val write = ml"(do (set! !0 [2 3]) nil)"

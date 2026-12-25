@@ -2283,6 +2283,14 @@ main = (cmp_guard, enum_guard)
     assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), ml"10")
   }
 
+  test("SimplifyKnownConditions recovers the predecessor of a known successor") {
+    val expr = ml"""
+      (let [%0 (nat/succ nat/zero) %1 (nat/prev %0)]
+        (if (nat/zero? %1) 1 2))
+    """
+    assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), ml"1")
+  }
+
   test("SimplifyKnownConditions compares tags across different constructor arities") {
     def check(
         value: Expr[Unit],
