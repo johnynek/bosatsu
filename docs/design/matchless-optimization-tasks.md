@@ -17,29 +17,24 @@ pattern interpreter or adding boolean nodes without a concrete use.
   exercise both `Expr` and `BoolExpr`, including changes to one field, against
   ScalaCheck order laws and independent structural equality. A [C regression](../../core/src/test/scala/dev/bosatsu/codegen/clang/ClangGenTest.scala)
   checks both lifted functions.
-- [ ] **Preserve the first decomposition accepted by a guard.** On `"abc"`,
-  `case "${_}$.{_}${rest}" if rest matches "c": rest` must retry after
-  `rest = "bc"` fails and select `"c"`. At `c527496a6`, `tool eval` falls
-  through to the next branch. Naming the character and returning it with the
-  rest succeeds with `(.'b', "c")`. Dropping the leading wildcard preserves
-  the set of strings matched without a guard but loses the second binding.
-  Audit [StrPart](../../core/src/main/scala/dev/bosatsu/pattern/StrPart.scala),
-  `StringMatcher`, `Pattern.compactStrParts` and `ambiguousBindings` together.
-  Check how normalization and recursion checking use the ambiguity result.
-  Keep a rewrite only where it preserves the observable captures and retry order.
-- [ ] **Preserve separated list splices through validation.** At the same
-  revision, `case [*_, _, *rest] if rest matches [3]: rest` on `[1, 2, 3]`
-  is rejected for multiple splices. The control with `[*_, x, *rest]` and
-  result `(x, rest)` returns `(2, [3])`. [SourceConverter.unlistPattern](../../core/src/main/scala/dev/bosatsu/SourceConverter.scala)
-  swaps `*_, _` to `_, *_`, bringing the splices together. Check
-  `Pattern.ListPat.toPositionalStruct`, `compactAdjacentListGlobs` and
-  `TotalityCheck`. Preserve the distinction between originally adjacent
-  splices and those created by a rewrite. Verify retry behavior after validation.
-- [ ] **Check both matchers against exhaustive search.** Enumerate all splits
-  of short inputs in order, apply the guard and compare the resulting bindings
-  or fallthrough with optimized and unoptimized evaluation. Cover rejection of
-  one, several and all splits, a fixed middle, nested patterns, unions and
-  `PatternCompiler.doesMatchK`. Extend the existing [guard tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala).
+- [x] **Preserve the first decomposition accepted by a guard.** On `"abc"`,
+  `case "${_}$.{_}${rest}" if rest matches "c": rest` now retries after
+  `rest = "bc"` fails and selects `"c"`. Ambiguity analysis uses the original
+  pattern. [StrPart](../../core/src/main/scala/dev/bosatsu/pattern/StrPart.scala)
+  keeps the leading glob when a continuation can reject the captured suffix.
+  Unguarded matches can still take the first split directly.
+- [x] **Preserve separated list splices through validation.** On `[1, 2, 3]`,
+  `case [*_, _, *rest] if rest matches [3]: rest` now selects `[3]`.
+  [Source conversion](../../core/src/main/scala/dev/bosatsu/SourceConverter.scala)
+  and Matchless use the same list conversion. It keeps the last wildcard
+  between splices. Originally adjacent splices remain invalid.
+- [x] **Check suffix guards against exhaustive search.** [Evaluation tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala)
+  compare both matchers with a left-to-right enumeration of splits for all
+  inputs of up to four items over two symbols, including an astral character.
+  They exercise optimized and unoptimized evaluation, nested patterns, multiple
+  wildcard separators, rejection of all candidates and competing valid splits.
+- [ ] Extend the exhaustive comparison to more complex patterns with several
+  captured segments and overlapping union arms in `PatternCompiler.doesMatchK`.
 - [ ] **Keep initializer effects in the interpreter.** Check `ToValue.withScopeI`
   for `Let` and `LetBool` with a static body. Initialize a cell to zero, write
   one in an unused initializer and read the cell afterward. Require the write

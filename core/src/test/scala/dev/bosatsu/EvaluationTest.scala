@@ -5601,6 +5601,96 @@ main = (f(A(Some(3))), f(A(None)), f(B))
     )
   }
 
+  test("wildcard separators preserve guarded string splits") {
+    evalBothPipelines(
+      """
+def suffix(s: String) -> String:
+  match s:
+    case "${_}$.{_}${rest}" if rest matches "c": rest
+    case _: "miss"
+
+def two(s: String) -> String:
+  match Some(s):
+    case Some("${_}$.{_}$.{_}${rest}") if rest matches "": rest
+    case _: "miss"
+
+main = (suffix("abc"), suffix("xx😄c"), suffix("abcd"), two("a😄bc"), two("😄"))
+""",
+      Tuple(Str("c"), Str("c"), Str("miss"), Str(""), Str("miss"))
+    )
+  }
+
+  test("wildcard separators preserve guarded list splits") {
+    evalBothPipelines(
+      """
+def suffix(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*_, _, *rest] if rest matches [3]: rest
+    case _: []
+
+def two(xs: List[Int]) -> Int:
+  match Some(xs):
+    case Some([*_, _, _, *rest]) if rest matches []: 1
+    case _: 0
+
+def first(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*_, _, *rest]: rest
+    case _: []
+
+main = (
+  suffix([1, 2, 3]), suffix([1, 3, 4]),
+  two([1, 2, 3]), two([1]), first([1, 2, 3]),
+)
+""",
+      Tuple(
+        VList(List(VInt(3))),
+        VList.VNil,
+        VInt(1),
+        VInt(0),
+        VList(List(VInt(2), VInt(3)))
+      )
+    )
+  }
+
+  test("wildcard separators select the first suffix accepted by a guard") {
+    // All inputs of length 0 to 4 over two symbols. The string version
+    // includes a code point that takes two UTF-16 code units.
+    val inputs = (0 to 4).toList.flatMap { size =>
+      (0 until (1 << size)).toList.map { bits =>
+        List.tabulate(size)(i => (bits >> i) & 1)
+      }
+    }
+    def stringOf(xs: List[Int]): String =
+      xs.map(n => if (n == 1) "a" else "😄").mkString
+
+    // Each split consumes the leading glob and exactly one more item.
+    val expected = inputs.map { xs =>
+      xs.tails.drop(1).find(_.headOption.contains(1)).getOrElse(Nil)
+    }
+    val strings =
+      inputs.map(xs => Lit.Str(stringOf(xs)).repr).mkString("[", ", ", "]")
+    val lists = inputs.map(_.mkString("[", ", ", "]")).mkString("[", ", ", "]")
+    evalBothPipelines(
+      """
+def string_suffix(s: String) -> String:
+  match s:
+    case "${_}$.{_}${rest}" if rest matches "a${_}": rest
+    case _: ""
+
+def list_suffix(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*_, _, *rest] if rest matches [1, *_]: rest
+    case _: []
+
+""" + s"main = ($strings.map_List(string_suffix), $lists.map_List(list_suffix))",
+      Tuple(
+        VList(expected.map(xs => Str(stringOf(xs)))),
+        VList(expected.map(xs => VList(xs.map(VInt(_)))))
+      )
+    )
+  }
+
   test("a failed guard keeps every glob of a string search going") {
     evalBothPipelines(
       """

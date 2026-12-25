@@ -1158,7 +1158,7 @@ object StringMatcher {
       from: A,
       variantOf: (PackageName, Constructor) => Option[DataRepr]
   ): F[BoolExpr[A]] = {
-    val compactPat = StrPart.compact(parts)
+    val compactPat = StrPart.compact(parts, preserveSplits = onMatch.isDefined)
     val captureCount =
       compactPat.count {
         case StrPart.IndexStr | StrPart.IndexChar => true

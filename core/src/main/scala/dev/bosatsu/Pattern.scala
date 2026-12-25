@@ -590,49 +590,13 @@ object Pattern {
         listSearchInfo(lp)
     }
 
-  private def strSearchInfo(sp: StrPat): SearchInfo = {
-    val compacted = compactStrParts(sp.parts.toList)
-    val localAmbiguousBindings = ambiguousStringBindings(compacted)
-
+  // A guard can reject the first split. Compute ambiguity before any
+  // first-match simplifications, including dropping a glob before wildcards.
+  private def strSearchInfo(sp: StrPat): SearchInfo =
     SearchInfo(
       isSearchPattern = sp.simplify.isEmpty,
-      ambiguousBindings = localAmbiguousBindings
+      ambiguousBindings = ambiguousStringBindings(sp.parts.toList)
     )
-  }
-
-  private def compactStrParts(parts: List[StrPart]): List[StrPart] =
-    parts match {
-      case Nil =>
-        Nil
-      case head :: tail =>
-        val compactedTail = compactStrParts(tail)
-        head match {
-          case StrPart.LitStr("") =>
-            compactedTail
-          case StrPart.LitStr(s0) =>
-            compactedTail match {
-              case StrPart.LitStr(s1) :: rest =>
-                StrPart.LitStr(s0 + s1) :: rest
-              case _ =>
-                StrPart.LitStr(s0) :: compactedTail
-            }
-          case StrPart.WildStr =>
-            compactedTail match {
-              case StrPart.WildChar :: _ =>
-                val (chars, rest) = compactedTail.span(_ == StrPart.WildChar)
-                rest match {
-                  case glob :: restTail if isVariableWidthStrPart(glob) =>
-                    chars ::: (glob :: restTail)
-                  case _ =>
-                    chars ::: (StrPart.WildStr :: rest)
-                }
-              case _ =>
-                StrPart.WildStr :: compactedTail
-            }
-          case _ =>
-            head :: compactedTail
-        }
-    }
 
   private def isVariableWidthStrPart(part: StrPart): Boolean =
     part match {
@@ -717,14 +681,16 @@ object Pattern {
       parts: List[ListPart[Pattern[N, T]]]
   ): Boolean =
     parts match {
-      case Nil                      => false
-      case ListPart.WildList :: Nil => false
-      case ListPart.NamedList(_) :: Nil =>
-        false
+      case Nil                       => false
+      case (_: ListPart.Glob) :: Nil => false
       case ListPart.Item(p) :: tail =>
         p.isSearchPattern || listIsSearchPattern(tail)
-      case ListPart.WildList :: ListPart.Item(WildCard) :: tail =>
-        listIsSearchPattern(ListPart.Item(WildCard) :: ListPart.WildList :: tail)
+      case ListPart.WildList :: tail =>
+        // Only a run of single wildcards can move entirely before this glob.
+        tail.exists {
+          case ListPart.Item(WildCard) => false
+          case _                       => true
+        }
       case (_: ListPart.Glob) :: _ =>
         true
     }
@@ -993,9 +959,15 @@ object Pattern {
             // we can always make some progress here
             val tailPat = loop(tail).toOption.getOrElse(ListPat(tail))
             Right(PositionalStruct(cons, List(p, tailPat)))
-          case (l @ ListPart.WildList) :: (r @ ListPart.Item(WildCard)) :: t =>
-            // we can switch *_, _ with _, *_
-            loop(r :: l :: t)
+          case ListPart.WildList :: (item @ ListPart.Item(WildCard)) :: tail =>
+            tail match {
+              // Keep the last separator in [*_, _, *rest]. Swapping it
+              // would create adjacent splices and lose later splits of rest.
+              case (_: ListPart.Glob) :: _ =>
+                Left((ListPart.WildList, NonEmptyList(item, tail)))
+              case _ =>
+                loop(item :: ListPart.WildList :: tail)
+            }
           case (glob: ListPart.Glob) :: h1 :: t =>
             // a prefixed list cannot be represented as a cons cell
             Left((glob, NonEmptyList(h1, t)))

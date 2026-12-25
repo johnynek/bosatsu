@@ -147,10 +147,17 @@ class StrPartTest extends munit.ScalaCheckSuite {
     assertEquals(StrPart.compact(in), out)
   }
 
-  test("compact normalizes glob-char-glob without creating adjacent globs") {
+  test("compact keeps a glob before a captured suffix when a guard can retry") {
     val in = StrPart.WildStr :: StrPart.WildChar :: StrPart.IndexStr :: Nil
     val out = StrPart.WildChar :: StrPart.IndexStr :: Nil
     assertEquals(StrPart.compact(in), out)
+    assertEquals(StrPart.compact(in, preserveSplits = true), in)
+  }
+
+  test("compact can still merge two anonymous globs around a wildcard") {
+    val in = StrPart.WildStr :: StrPart.WildChar :: StrPart.WildStr :: Nil
+    val out = StrPart.WildChar :: StrPart.WildStr :: Nil
+    assertEquals(StrPart.compact(in, preserveSplits = true), out)
   }
 
   test("compact does not rewrite capturing glob-char order") {
