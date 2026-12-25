@@ -30,7 +30,9 @@ object ApplyArgs {
           // rewrite captures and leave the inner body unchanged.
           Lambda(captures.map(loopCapture), recName, args, body)
         case App(fn, appArgs) =>
-          applyArgs(loopExpr(fn), appArgs.map(loopExpr))
+          // Reducing here could introduce a binder that shadows a caller
+          // argument before betaInline substitutes it.
+          App(loopExpr(fn), appArgs.map(loopExpr))
         case Let(arg, value, in) =>
           Let(arg, loopExpr(value), loopExpr(in))
         case LetMut(name, in) =>

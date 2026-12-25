@@ -328,7 +328,7 @@ object GlobalInlining {
         .filter(shouldInlineReference)
         .flatMap {
           case ValueSummary(value: Capture[K], _, _, _) => Some(value)
-          case _: ValueSummary[K] | _: LambdaSummary[K]            => None
+          case _: ValueSummary[K] | _: LambdaSummary[K] => None
         }
 
     def knownSummaryValue(

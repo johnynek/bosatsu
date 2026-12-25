@@ -1,5 +1,6 @@
 package dev.bosatsu.matchless
 
+import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
@@ -92,6 +93,20 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
   }
 
+  test("nested inlining cannot shadow the caller's capture temporary") {
+    // Let lowering choose the temporary that carries 1 into k. The inner
+    // call must still return x even when its first argument evaluates to 2.
+    val outer = ml"(fn [u] {:captures [1 k]} (slot-1 slot-0))"
+    val call = ApplyArgs.applyArgs(outer, NonEmptyList.one(ml"nil"))
+    checkPreservesOne(ml"""
+      (let [k (fn [x]
+                (let-mut [!0]
+                  (do (set! !0 2)
+                    ((if (= !0 2) (fn [a b] b) (fn [a b] a)) !0 x))))]
+        $call)
+    """)
+  }
+
   test("callee selection precedes an argument write") {
     checkPreservesOne(ml"""
       (let-mut [!0]
@@ -156,47 +171,39 @@ class FoldConstantsTest extends FunSuite {
   }
 
   test("a closure captures a mutable value before the write at its call site") {
-    val program = ml"""
+    checkPreservesOne(ml"""
       (let-mut [!0]
         (do (set! !0 1)
           (let [f (fn [x] {:captures [!0]} slot-0)]
             (do (set! !0 2) (f nil)))))
-    """
-    assertEquals(evaluateClosed(program), Value.VInt(1))
-    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+    """)
   }
 
   test("calling a closure twice does not repeat its capture write") {
-    val program = ml"""
+    checkPreservesOne(ml"""
       (let-mut [!0]
         (do (set! !0 0)
           (let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) 4)]} slot-0)
                 pair [(f nil) (f nil)]]
             !0)))
-    """
-    assertEquals(evaluateClosed(program), Value.VInt(1))
-    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+    """)
   }
 
   test("a known closure keeps its capture across a shadowing let") {
-    val program = ml"""
+    checkPreservesOne(ml"""
       (let [a 1 f (fn [x] {:captures [a]} slot-0)]
         (let [a 2] (f nil)))
-    """
-    assertEquals(evaluateClosed(program), Value.VInt(1))
-    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+    """)
   }
 
   test("a boolean let evaluates a closure capture even when its binding is unused") {
-    val program = ml"""
+    checkPreservesOne(ml"""
       (let-mut [!0]
         (do (set! !0 0)
           (if (let [%0 (fn [x] {:captures [(do (set! !0 1) 2)]} slot-0)]
                 (= !0 1))
               !0 0)))
-    """
-    assertEquals(evaluateClosed(program), Value.VInt(1))
-    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+    """)
   }
 
   test("folding a leaf and projecting a subtree preserves sharing and the value") {
