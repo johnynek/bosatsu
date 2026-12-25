@@ -38,6 +38,7 @@ import dev.bosatsu.{
   TypedExpr
 }
 import dev.bosatsu.edn.Edn
+import dev.bosatsu.matchless.Syntax.ml
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -555,10 +556,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
   }
 
   test("Matchless globals are qualified symbols in both output formats") {
-    import dev.bosatsu.matchless.*
-    val caller = Global((), PackageName.parts("Bosatsu", "Prog"), Identifier.Name("await"))
-    val arg = Global((), PackageName.parts("Zafu", "Tool", "Cat"), Identifier.Name("emit_stderr_line"))
-    val expr = App(caller, NonEmptyList.one(arg))
+    val expr = ml"(Bosatsu.Prog/await Zafu.Tool.Cat/emit_stderr_line)"
     val show = MatchlessShowLaws.report(List(Identifier.Name("main") -> expr))
     val doc = ShowEdn.showDoc(show).render(120)
     assert(doc.contains("(def main (Bosatsu.Prog/await Zafu.Tool.Cat/emit_stderr_line))"), doc)
@@ -566,17 +564,28 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     MatchlessShowLaws.check(show.copy(packageNamesOnly = true), 24, 120)
   }
 
+  test("show omits enum sizes that the reader can recover from the family") {
+    val expr = ml"""
+      (cond
+        (variant? x 1 [0 2 2]) (get-enum x 1 0 [0 2 2])
+        (variant-set? x [1 2] [0 2 2]) (make-enum 2 [0 2 2])
+        :else nil)
+    """
+    val show = MatchlessShowLaws.report(List(Identifier.Name("choose") -> expr))
+    val text = ShowEdn.showDoc(show).render(240)
+    assert(text.contains("(variant? x 1 [0 2 2])"), text)
+    assert(text.contains("(get-enum x 1 0 [0 2 2])"), text)
+    assert(text.contains("(variant-set? x [1 2] [0 2 2])"), text)
+    assert(text.contains("(make-enum 2 [0 2 2])"), text)
+    MatchlessShowLaws.check(show, 12, 80, 240)
+  }
+
   test("show keeps branches of lambdas and recursive names on the original nodes") {
-    import dev.bosatsu.matchless.*
     import dev.bosatsu.matchless.ApplyArgs.recoverTopLevelLambda
-    import dev.bosatsu.matchless.Expr.{UnitExpr, isTrueExpr}
-    val x = Identifier.Name("x")
     val self = Identifier.Name("self")
-    val arg = NonEmptyList.one(x)
-    val fn = Lambda(Nil, None, arg, Local(x))
-    val branch = If(isTrueExpr(Local(x)), fn, Lambda(Nil, None, arg, UnitExpr))
+    val branch = ml"(if x (fn [x] x) (fn [x] nil))"
     assert(MatchlessEdnLaws.difference[Unit](branch, recoverTopLevelLambda(branch)).nonEmpty)
-    val rec = Lambda(List(Literal(Lit(42))), Some(self), arg, ClosureSlot(0))
+    val rec = ml"(fn self [x] {:captures [42]} slot-0)"
     val show = MatchlessShowLaws.report[Unit](List(
       Identifier.Backticked("f") -> branch, self -> rec
     ))
@@ -600,12 +609,11 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
   }
 
   test("long list literals survive the complete Matchless show document") {
-    import dev.bosatsu.matchless.*
-    val cons = MakeEnum(1, 2, List(0, 2))
-    val end: Expr[Unit] = MakeEnum(0, 0, List(0, 2))
+    import dev.bosatsu.matchless.Literal
+    val end = ml"(enum 0 [0 2])"
     val size = if (Platform.isScalaJvm) 20000 else 3000
     val tree = (0 until size).foldLeft(end) { (tail, i) =>
-      App(cons, NonEmptyList.of(Literal(Lit(i)), tail))
+      ml"(enum 1 [0 2] ${Literal(Lit(i))} $tail)"
     }
     val show = MatchlessShowLaws.report(List(Identifier.Name("xs") -> tree))
     val parsed = MatchlessEdnLaws.parse(ShowEdn.showDoc(show).render(80))

@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.Eval
+import cats.data.NonEmptyList
 import cats.syntax.all.*
 import dev.bosatsu.{Identifier, Lit, PackageName}
 import dev.bosatsu.edn.Edn
@@ -68,6 +69,34 @@ private[matchless] object MatchlessEncoder {
   def form(name: String, args: Edn*): Edn = EList(ESymbol(name) :: args.toList)
   def number(i: Long): Edn = ESymbol(i.toString)
   def numbers(is: List[Int]): Edn = EVector(is.map(i => number(i)))
+
+  // A set of tags with different payloads is a tag-only test, as in
+  // SwitchVariant.toIfElse. Index the family once even for large sets.
+  def variantSetSize(
+      tags: NonEmptyList[Int],
+      family: List[Int]
+  ): Option[Int] = {
+    val arities = family.toVector
+    if (!tags.forall(t => t >= 0 && t < arities.length)) None
+    else {
+      val first = arities(tags.head)
+      Some(if (tags.tail.forall(t => arities(t) == first)) first else 0)
+    }
+  }
+
+  // Preserve an explicit size only when the family cannot reproduce the
+  // original node, e.g. a tag-only check of a nonempty variant.
+  def enumForm(
+      name: String,
+      size: Int,
+      family: List[Int],
+      inferred: Option[Int]
+  )(args: Edn*): Edn = {
+    val layout = numbers(family)
+    if (inferred.contains(size)) form(name, (args :+ layout)*)
+    else form(name, (args :+ number(size) :+ layout)*)
+  }
+
   def cell(m: LocalAnonMut): Edn = ESymbol("!" + m.ident)
 
   private def spelling(b: Bindable): (String, String) =
@@ -163,14 +192,20 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
       case MakeEnum(v, 0, fam) if fam.lift(v).contains(0) =>
         Eval.now(form("enum", number(v), numbers(fam)))
       case MakeEnum(v, n, fam) =>
-        Eval.now(form("make-enum", number(v), number(n), numbers(fam)))
+        Eval.now(enumForm("make-enum", n, fam, fam.lift(v))(number(v)))
       case ZeroNat                        => Eval.now(ESymbol("nat/zero"))
       case SuccNat                        => Eval.now(ESymbol("nat/succ"))
       case PrevNat(of)                    => expr(of).map(form("nat/prev", _))
       case GetStructElement(c, idx, size) =>
         expr(c).map(form("get-struct", _, number(idx), number(size)))
       case GetEnumElement(c, tag, idx, size, fam) =>
-        expr(c).map(form("get-enum", _, number(tag), number(idx), number(size), numbers(fam)))
+        expr(c).map(
+          enumForm("get-enum", size, fam, fam.lift(tag))(
+            _,
+            number(tag),
+            number(idx)
+          )
+        )
       case App(MakeStruct(n), args) if n >= 2 && n == args.length =>
         args.toList.traverse(expr).map(EVector(_))
       case App(MakeEnum(v, n, fam), args)
@@ -270,21 +305,18 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
           // Numeric and character literals are also EDN symbols, but only
           // references may stand alone as a predicate.
           (tag, c, value) match {
-            case (1, Literal(_), _)    => form("true?", value)
-            case (1, _, ref: ESymbol)  => ref
+            case (1, Literal(_), _)   => form("true?", value)
+            case (1, _, ref: ESymbol) => ref
             case _ => form(if (tag == 1) "true?" else "false?", value)
           }
         }
       case CheckVariant(c, v, size, fam) =>
-        expr(c).map(form("variant?", _, number(v), number(size), numbers(fam)))
+        expr(c).map(enumForm("variant?", size, fam, fam.lift(v))(_, number(v)))
       case CheckVariantSet(c, tags, size, fam) =>
         expr(c).map(
-          form(
-            "variant-set?",
+          enumForm("variant-set?", size, fam, variantSetSize(tags, fam))(
             _,
-            numbers(tags.toList),
-            number(size),
-            numbers(fam)
+            numbers(tags.toList)
           )
         )
       case And(l, r) =>

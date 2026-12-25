@@ -195,7 +195,7 @@ gaps, free references and shadowing, even in fragments.
 | `true`, `false`, `nil` | `MakeEnum(1, 0, List(0, 0))`, `MakeEnum(0, 0, List(0, 0))`, `MakeStruct(0)` |
 | `[a b]` | `App(MakeStruct(2), ...)`, the two-field product |
 | `(enum 1 [0 2] x xs)`, `(enum 0 [0 2])` | Saturated enum application or the nullary constructor itself |
-| `(make-struct n)`, `(make-enum tag arity fam)` | Constructor values with explicit metadata |
+| `(make-struct n)`, `(make-enum tag fam)` | Constructor values. The enum's arity is the entry at `tag` in `fam`. |
 | `nat/zero`, `nat/succ`, `(nat/prev e)` | `ZeroNat`, `SuccNat`, `PrevNat(e)` |
 
 The Scala reader returns number and character tokens as `ESymbol`. Recognize
@@ -220,6 +220,26 @@ binds one pair. Use `enum` only when the family's arity for that tag equals the
 field count. Prefer boolean literals for the exact boolean shapes. Preserve
 partial and over-applied constructors with explicit constructors and calls.
 
+### Inferring enum sizes
+
+The family vector stores the arity of each tag. For example, `(make-enum 1 [0 2])`
+is a two-argument constructor, `(enum 1 [0 2] x xs)` applies it, and
+`(get-enum v 1 0 [0 2])` reads its first field. The reader looks up the same
+entry for `(variant? v 1 [0 2])`. Struct projections still need an explicit
+size because they carry no family.
+
+For `variant-set?`, use the common arity of the selected tags. When the
+arities differ, use zero for the tag-only test, as in `SwitchVariant.toIfElse`.
+For example, `(variant-set? v [1 2] [0 2 2])` has size two and
+`(variant-set? v [0 1] [0 2 2])` has size zero. Every selected tag must
+index the family when inferring a size.
+
+All four forms also accept an explicit size immediately before the family.
+The printer uses it only when inference would lose information. For example,
+`(variant? v 1 0 [0 2])` preserves a tag-only check on a two-field variant.
+This also lets optimizer tests represent inconsistent metadata such as
+`(make-enum 1 0 [0 1])`. A redundant explicit size disappears on printing.
+
 ### Expressions
 
 | Spelling | Meaning |
@@ -233,7 +253,7 @@ partial and over-applied constructors with explicit constructors and calls.
 | `(if b yes no)`, `(when b yes)`, `(when-not b no)` | `If`. The omitted branch in a `when` form is exactly `nil` |
 | `(cond b1 e1 b2 e2 :else e3)` | `If(b1, e1, If(b2, e2, e3))` |
 | `(case (tag c fam) 0 e1 1 e2 fallback)` | `SwitchVariant` with an optional trailing default |
-| `(get-struct c index size)`, `(get-enum c tag index size fam)` | `GetStructElement` and `GetEnumElement`. Keep the full family vector because the backend uses it to determine the enum layout. |
+| `(get-struct c index size)`, `(get-enum c tag index fam)` | `GetStructElement` and `GetEnumElement`. Keep the full family vector because the backend uses it to determine the enum layout. |
 | `(do (set! !0 e) body)` | `Always(SetMut(!0, e), body)` |
 | `(do (assert b) body)` | `Always(b, body)` for any predicate |
 | `(do (while b effect) !0)` | `WhileExpr(b, effect, !0)` |
@@ -270,8 +290,8 @@ from an explicit `nil`.
 (fn dispatch [x] {:captures [k]}
   (case (tag x [0 0 2 0])
     0 nil
-    2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
-            %1 (get-enum x 2 1 2 [0 0 2 0])]
+    2 (let [%0 (get-enum x 2 0 [0 0 2 0])
+            %1 (get-enum x 2 1 [0 0 2 0])]
         (slot-0 [%1 %0]))
     (dispatch Test/fallback)))
 ```
@@ -290,9 +310,9 @@ of `Always` nodes and any terminal loop in one `do`.
 (let-mut [!0 !1]
   (do (set! !0 xs)
       (set! !1 nil)
-      (while (variant? !0 1 2 [0 2])
-        (do (set! !1 (get-enum !0 1 0 2 [0 2]))
-            (set! !0 (get-enum !0 1 1 2 [0 2]))
+      (while (variant? !0 1 [0 2])
+        (do (set! !1 (get-enum !0 1 0 [0 2]))
+            (set! !0 (get-enum !0 1 1 [0 2]))
             nil))
       !1))
 ```
@@ -316,8 +336,8 @@ The tests of `if`, `when`, `when-not`, `cond` and `while`, the argument of
 | `(nat/zero? c)`, `(nat/succ? c)` | `EqualsNat` with the corresponding `DataRepr.Nat` |
 | `(and b1 b2 b3)` | `And(b1, And(b2, b3))` |
 | `(true? c)`, `(false? c)` | `CheckVariant(c, tag, 0, List(0, 0))` for tag 1 and 0 respectively |
-| `(variant? c tag size fam)` | `CheckVariant` |
-| `(variant-set? c [tag ...] size fam)` | `CheckVariantSet` with a nonempty tag vector, including singletons |
+| `(variant? c tag fam)` | `CheckVariant` |
+| `(variant-set? c [tag ...] fam)` | `CheckVariantSet` with a nonempty tag vector, including singletons |
 | `(set! !0 e)` | `SetMut`, which returns true |
 | `(let [x e1 y e2] b)`, `(let-mut [!0 !1] b)` | Sequential `LetBool` and `LetMutBool` nodes with a predicate body |
 
@@ -392,9 +412,9 @@ the old forms. Keep typed output unchanged.
              (if flag x y)))
          (def sum
            (fn sum [xs acc]
-             (if (variant? xs 1 2 [0 2])
-               (sum (get-enum xs 1 1 2 [0 2])
-                    (Bosatsu.Predef/add acc (get-enum xs 1 0 2 [0 2])))
+             (if (variant? xs 1 [0 2])
+               (sum (get-enum xs 1 1 [0 2])
+                    (Bosatsu.Predef/add acc (get-enum xs 1 0 [0 2])))
                acc)))])
 ```
 

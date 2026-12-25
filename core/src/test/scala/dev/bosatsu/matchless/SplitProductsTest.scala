@@ -1,21 +1,9 @@
 package dev.bosatsu.matchless
 
-import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, PackageName, Value}
+import dev.bosatsu.{Identifier, PackageName, Value}
+import Syntax.{ml, mlBool}
 
 class SplitProductsTest extends munit.FunSuite {
-  private val a = Identifier.Name("a")
-  private val b = Identifier.Name("b")
-  private val p = LocalAnon(0)
-  private val slot = LocalAnonMut(1)
-  private val zero = Literal(Lit(0))
-  private val one = Literal(Lit(1))
-
-  private def pair(x: Expr[Unit], y: Expr[Unit]): Expr[Unit] =
-    App(MakeStruct(2), NonEmptyList.of(x, y))
-
-  private def first(x: CheapExpr[Unit]) = GetStructElement(x, 0, 2)
-  private def second(x: CheapExpr[Unit]) = GetStructElement(x, 1, 2)
 
   private def checkValue(expr: Expr[Unit], expected: Value): Unit = {
     val split = SplitProducts.plan(expr).expr
@@ -25,454 +13,488 @@ class SplitProductsTest extends munit.FunSuite {
     assertEquals(values.map(_.value), List(expected, expected))
     assert(!ExprTraversal.foldNodes(split, false) {
       case (_, App(MakeStruct(_), _) | GetStructElement(_, _, _)) => true
-      case (acc, _) => acc
+      case (acc, _)                                               => acc
     })
   }
 
   test("bind each field once, including repeated reads through an alias") {
-    val call = App(Local(b), NonEmptyList.one(zero))
-    val expr = Let(a, pair(call, one), Let(p, Local(a), pair(first(p), first(p))))
+    val call = ml"(b 0)"
+    val expr = ml"""
+      (let [a [$call 1] %0 a]
+        [(get-struct %0 0 2) (get-struct %0 0 2)])
+    """
     SplitProducts.plan(expr).expr match {
-      case Let(Left(x), rhs, Let(Left(_), y, Let(Left(z), src, Let(Left(_), _, in)))) =>
+      case Let(
+            Left(x),
+            rhs,
+            Let(Left(_), y, Let(Left(z), src, Let(Left(_), _, in)))
+          ) =>
         assertEquals(rhs, call)
-        assertEquals(y, one)
+        assertEquals(y, ml"1")
         assertEquals(src, x)
-        assertEquals(in, pair(z, z))
+        assertEquals(in, ml"[$z $z]")
       case other => fail(s"unexpected split: $other")
     }
   }
 
   test("evaluate fields in order and save both old fields before swapping") {
-    val swap = SetMut(slot, pair(second(slot), first(slot)))
-    val read = If(CompareInt(first(slot), CompareRel.Eq, one), second(slot), one)
+    val swap = ml"""
+      (let-mut [!1]
+        (do (set! !1 [0 1])
+            (set! !1 [(get-struct !1 1 2) (get-struct !1 0 2)])
+            (if (int/= (get-struct !1 0 2) 1) (get-struct !1 1 2) 1)))
+    """
+    checkValue(swap, Value.VInt(0))
+    val init = ml"[(do (set! !1 1) 0) !1]"
     checkValue(
-      LetMut(slot, Always(SetMut(slot, pair(zero, one)), Always(swap, read))),
-      Value.VInt(0)
+      ml"(let-mut [!1] (let [%0 $init] (get-struct %0 1 2)))",
+      Value.VInt(1)
     )
-    val init = pair(Always(SetMut(slot, one), zero), slot)
-    checkValue(LetMut(slot, Let(p, init, second(p))), Value.VInt(1))
   }
 
   test("a branch evaluates the test once and its selected fields in order") {
     // The guard succeeds only once. The last field reads the write in
     // the first, even though the continuation ignores the first field.
-    val guard = And(CompareInt(slot, CompareRel.Eq, zero), SetMut(slot, one))
-    val two = Literal(Lit(2))
-    val yes = pair(Always(SetMut(slot, two), zero), slot)
-    val no = pair(Always(SetMut(slot, zero), one), one)
-    val use = If(CompareInt(slot, CompareRel.Eq, two), second(p), zero)
-    val choose = Let(p, If(guard, yes, no), use)
-    checkValue(LetMut(slot, Always(SetMut(slot, zero), choose)), Value.VInt(2))
+    val guard = mlBool"(and (int/= !1 0) (set! !1 1))"
+    val yes = ml"[(do (set! !1 2) 0) !1]"
+    val no = ml"[(do (set! !1 0) 1) 1]"
+    val expr = ml"""
+      (let-mut [!1]
+        (do (set! !1 0)
+            (let [%0 (if $guard $yes $no)]
+              (if (int/= !1 2) (get-struct %0 1 2) 0))))
+    """
+    checkValue(expr, Value.VInt(2))
   }
 
-  test("a boolean binding reads earlier fields after the whole branch has run") {
-    val triple = App(
-      MakeStruct(3),
-      NonEmptyList.of(zero, one, Always(SetMut(slot, one), zero))
-    )
-    val family = List(0, 0)
-    val rhs = SwitchVariant(
-      Local(a),
-      family,
-      NonEmptyList.of(0 -> triple, 1 -> triple),
-      None
-    )
-    val check = And(
-      CompareInt(GetStructElement(p, 0, 3), CompareRel.Eq, zero),
-      CompareInt(GetStructElement(p, 1, 3), CompareRel.Eq, slot)
-    )
-    val read = If(LetBool(Left(p), rhs, check), one, zero)
-    val expr = Let(a, MakeEnum(1, 0, family), LetMut(slot, Always(SetMut(slot, zero), read)))
+  test(
+    "a boolean binding reads earlier fields after the whole branch has run"
+  ) {
+    val triple = ml"[0 1 (do (set! !1 1) 0)]"
+    val read = mlBool"""
+      (let [%0 (case (tag a [0 0]) 0 $triple 1 $triple)]
+        (and (int/= (get-struct %0 0 3) 0)
+             (int/= (get-struct %0 1 3) !1)))
+    """
+    val expr = ml"(let [a true] (let-mut [!1] (do (set! !1 0) (if $read 1 0))))"
     checkValue(expr, Value.VInt(1))
   }
 
-  test("nested switches share one continuation and keep branch bindings local") {
-    val family = List(0, 0, 0)
-    val cases = NonEmptyList.of(
-      0 -> Let(a, zero, pair(one, Local(a))),
-      1 -> If(TrueConst, pair(zero, one), pair(one, zero))
+  test(
+    "nested switches share one continuation and keep branch bindings local"
+  ) {
+    val switch = ml"""
+      (case (tag b [0 0 0])
+        0 (let [a 0] [1 a])
+        1 (if true [0 1] [1 0])
+        (let-mut [!1] (do (set! !1 1) [!1 2])))
+    """
+    def choose(tag: Expr[Unit]) =
+      ml"""
+        (let [a 1 b $tag %0 $switch %2 %0]
+          (if (int/= (get-struct %2 0 2) a) (get-struct %2 1 2) 1))
+      """
+    val first = choose(ml"(enum 0 [0 0 0])")
+    checkValue(first, Value.VInt(0))
+    checkValue(choose(ml"(enum 1 [0 0 0])"), Value.VInt(1))
+    checkValue(choose(ml"(enum 2 [0 0 0])"), Value.VInt(2))
+    assertEquals(
+      ExprTraversal.foldNodes(SplitProducts.plan(first).expr, 0) {
+        case (n, CompareInt(_, _, _)) => n + 1
+        case (n, _)                   => n
+      },
+      1
     )
-    val other = LetMut(slot, Always(SetMut(slot, one), pair(slot, Literal(Lit(2)))))
-    val alias = LocalAnon(2)
-    val use = If(CompareInt(first(alias), CompareRel.Eq, Local(a)), second(alias), one)
-    def choose(i: Int) = {
-      val switch = SwitchVariant(Local(b), family, cases, Some(other))
-      Let(a, one, Let(b, MakeEnum(i, 0, family), Let(p, switch, Let(alias, p, use))))
-    }
-    checkValue(choose(0), Value.VInt(0))
-    checkValue(choose(1), Value.VInt(1))
-    checkValue(choose(2), Value.VInt(2))
-    assertEquals(ExprTraversal.foldNodes(SplitProducts.plan(choose(0)).expr, 0) {
-      case (n, CompareInt(_, _, _)) => n + 1
-      case (n, _)                   => n
-    }, 1)
   }
 
-  test("an opaque exit, different arities or a whole use keep branch results boxed") {
-    val init = pair(zero, one)
-    val triple = App(MakeStruct(3), NonEmptyList.of(one, one, one))
-    val cases = NonEmptyList.of(0 -> init, 1 -> init)
-    val mixed = SwitchVariant(Local(a), List(0, 0, 0), cases, Some(Local(b)))
+  test(
+    "an opaque exit, different arities or a whole use keep branch results boxed"
+  ) {
+    val init = ml"[0 1]"
+    val mixed = ml"(case (tag a [0 0 0]) 0 $init 1 $init b)"
     List(
-      Let(p, If(TrueConst, init, Local(a)), first(p)),
-      Let(p, If(TrueConst, triple, init), first(p)),
-      Let(p, mixed, second(p)),
-      Let(p, If(TrueConst, init, init), pair(first(p), p))
+      ml"(let [%0 (if true $init a)] (get-struct %0 0 2))",
+      ml"(let [%0 (if true [1 1 1] $init)] (get-struct %0 0 2))",
+      ml"(let [%0 $mixed] (get-struct %0 1 2))",
+      ml"(let [%0 (if true $init $init)] [(get-struct %0 0 2) %0])"
     ).foreach { expr =>
       assertEquals(SplitProducts.plan(expr).expr, expr)
     }
   }
 
-  private val option = List(0, 1)
-  private def payload = GetEnumElement(p, 1, 0, 1, option)
+  private val payload = ml"(get-enum %0 1 0 [0 1])"
   private def select(rhs: Expr[Unit], some: Expr[Unit]): Expr[Unit] =
-    Let(p, rhs, If(CheckVariant(p, 1, 1, option), some, zero))
+    ml"(let [%0 $rhs] (if (variant? %0 1 [0 1]) $some 0))"
 
   private def checkEnum(expr: Expr[Unit], expected: Int): Expr[Unit] = {
     val split = SplitProducts.plan(expr).expr
-    val values = ToValue.traverse(List(expr, split)) { (_, _, _) => fail("global") }
+    val values =
+      ToValue.traverse(List(expr, split))((_, _, _) => fail("global"))
     assertEquals(values.map(_.value), List.fill(2)(Value.VInt(expected)))
     assert(!ExprTraversal.foldNodes(split, false) {
-      case (_, App(MakeEnum(_, _, _), _) | GetEnumElement(_, _, _, _, _)) => true
+      case (_, App(MakeEnum(_, _, _), _) | GetEnumElement(_, _, _, _, _)) =>
+        true
       case (acc, _) => acc
     })
     split
   }
 
   test("a local match splits Some and a projected pair through aliases") {
-    val read = Let(a, payload, Let(b, Local(a), second(Local(b))))
-    val slotName = LocalAnon(3)
-    val yes = Let(slotName, one, OptionExpr.some(pair(zero, slotName)))
-    val no = OptionExpr.None
-    val rhs = If(TrueConst, yes, If(TrueConst, no, yes))
+    val read = ml"(let [a $payload b a] (get-struct b 1 2))"
+    val yes = ml"(let [%3 1] (enum 1 [0 1] [0 %3]))"
+    val no = ml"(enum 0 [0 1])"
+    val rhs = ml"(cond true $yes true $no :else $yes)"
     val split = checkEnum(select(rhs, read), 1)
     assert(!ExprTraversal.foldNodes(split, false) {
       case (_, MakeStruct(2) | GetStructElement(_, _, _)) => true
-      case (acc, _) => acc
+      case (acc, _)                                       => acc
     })
-    checkEnum(select(If(TrueConst, no, yes), read), 0)
+    checkEnum(select(ml"(if true $no $yes)", read), 0)
   }
 
-  test("a switch shares the widest payload and evaluates its fields once in order") {
-    val family = List(0, 1, 2)
-    val narrow = App(MakeEnum(1, 1, family), NonEmptyList.one(one))
-    val wide = App(
-      MakeEnum(2, 2, family),
-      NonEmptyList.of(Always(SetMut(slot, Literal(Lit(2))), zero), slot)
-    )
-    val cases = NonEmptyList.of(
-      0 -> zero,
-      1 -> GetEnumElement(p, 1, 0, 1, family),
-      2 -> GetEnumElement(p, 2, 1, 2, family)
-    )
-    val read = SwitchVariant(p, family, cases, None)
-    def run(i: Int): Expr[Unit] = {
-      val tags = List(0, 0, 0)
-      val choose = SwitchVariant(
-        Local(a),
-        tags,
-        NonEmptyList.of(0 -> MakeEnum(0, 0, family), 1 -> narrow),
-        Some(wide)
-      )
-      Let(
-        a,
-        MakeEnum(i, 0, tags),
-        LetMut(slot, Always(SetMut(slot, zero), Let(p, choose, read)))
-      )
+  test(
+    "a switch shares the widest payload and evaluates its fields once in order"
+  ) {
+    val narrow = ml"(enum 1 [0 1 2] 1)"
+    val wide = ml"(enum 2 [0 1 2] (do (set! !1 2) 0) !1)"
+    val read = ml"""
+      (case (tag %0 [0 1 2])
+        0 0
+        1 (get-enum %0 1 0 [0 1 2])
+        2 (get-enum %0 2 1 [0 1 2]))
+    """
+    def run(tag: Expr[Unit]): Expr[Unit] = {
+      val choose = ml"(case (tag a [0 0 0]) 0 (enum 0 [0 1 2]) 1 $narrow $wide)"
+      ml"(let [a $tag] (let-mut [!1] (do (set! !1 0) (let [%0 $choose] $read))))"
     }
-    val _ = checkEnum(run(0), 0)
-    val _ = checkEnum(run(1), 1)
-    val split = checkEnum(run(2), 2)
-    assertEquals(ExprTraversal.foldNodes(split, 0) {
-      case (n, LetMut(_, _)) => n + 1
-      case (n, _)            => n
-    }, 3)
+    val _ = checkEnum(run(ml"(enum 0 [0 0 0])"), 0)
+    val _ = checkEnum(run(ml"(enum 1 [0 0 0])"), 1)
+    val split = checkEnum(run(ml"(enum 2 [0 0 0])"), 2)
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, LetMut(_, _)) => n + 1
+        case (n, _)            => n
+      },
+      3
+    )
     // The wide arm is unreachable here, but its projection still rewrites.
-    checkEnum(Let(p, narrow, read), 1)
+    checkEnum(ml"(let [%0 $narrow] $read)", 1)
   }
 
   test("a variant set uses the new tag and leaves the consumer shared") {
-    val family = List(1, 0, 0)
-    val value = App(MakeEnum(0, 1, family), NonEmptyList.one(one))
-    val test = CheckVariantSet(p, NonEmptyList.of(1, 2), 0, family)
-    val rhs = If(TrueConst, value, MakeEnum(2, 0, family))
-    val expr = Let(p, rhs, If(test, zero, GetEnumElement(p, 0, 0, 1, family)))
+    val rhs = ml"(if true (enum 0 [1 0 0] 1) (enum 2 [1 0 0]))"
+    val expr = ml"""
+      (let [%0 $rhs]
+        (if (variant-set? %0 [1 2] [1 0 0])
+          0
+          (get-enum %0 0 0 [1 0 0])))
+    """
     val split = checkEnum(expr, 1)
-    assertEquals(ExprTraversal.foldNodes(split, 0) {
-      case (n, CheckVariantSet(_, _, 0, List(0, 0, 0))) => n + 1
-      case (n, _) => n
-    }, 1)
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, CheckVariantSet(_, _, 0, List(0, 0, 0))) => n + 1
+        case (n, _)                                       => n
+      },
+      1
+    )
   }
 
-  test("keep the pair boxed if the payload escapes or comes from an existing pair") {
-    val fresh = OptionExpr.some(pair(zero, one))
-    val escaped = Let(
-      b,
-      Let(p, fresh, If(CheckVariant(p, 1, 1, option), payload, pair(zero, zero))),
-      second(Local(b))
-    )
-    val repeated = select(fresh, Let(a, payload, second(payload)))
-    val mixed = Let(
-      b,
-      pair(zero, one),
-      select(If(TrueConst, OptionExpr.some(Local(b)), fresh), Let(a, payload, second(Local(a))))
-    )
+  test(
+    "keep the pair boxed if the payload escapes or comes from an existing pair"
+  ) {
+    val fresh = ml"(enum 1 [0 1] [0 1])"
+    val escaped = ml"""
+      (let [b (let [%0 $fresh] (if (variant? %0 1 [0 1]) $payload [0 0]))]
+        (get-struct b 1 2))
+    """
+    val repeated =
+      select(fresh, ml"(let [a $payload] (get-struct $payload 1 2))")
+    val choice = ml"(if true (enum 1 [0 1] b) $fresh)"
+    val read = ml"(let [a $payload] (get-struct a 1 2))"
+    val mixed = ml"(let [b [0 1]] ${select(choice, read)})"
     List(escaped, repeated, mixed).foreach { expr =>
       val split = checkEnum(expr, 1)
       assert(ExprTraversal.foldNodes(split, false) {
         case (_, MakeStruct(2)) => true
-        case (acc, _) => acc
+        case (acc, _)           => acc
       })
     }
   }
 
-  test("opaque exits, whole enum uses, shadowing and incompatible families stay boxed") {
-    val fresh = OptionExpr.some(one)
+  test(
+    "opaque exits, whole enum uses, shadowing and incompatible families stay boxed"
+  ) {
+    val fresh = ml"(enum 1 [0 1] 1)"
     List(
-      select(If(TrueConst, fresh, Local(a)), payload),
-      select(If(TrueConst, fresh, MakeEnum(0, 0, List(0, 2))), payload),
-      select(fresh, pair(payload, p)),
-      select(fresh, Let(a, p, Local(a))),
-      select(fresh, Lambda(List(p), None, NonEmptyList.one(a), ClosureSlot(0))),
-      select(fresh, Let(Left(p), zero, p)),
-      select(fresh, GetEnumElement(p, 1, 1, 1, option)),
-      select(fresh, GetEnumElement(p, 1, 0, 1, List(1, 1))),
-      select(OptionExpr.None, payload)
+      select(ml"(if true $fresh a)", payload),
+      select(ml"(if true $fresh (enum 0 [0 2]))", payload),
+      select(fresh, ml"[$payload %0]"),
+      select(fresh, ml"%0"),
+      select(fresh, ml"(fn [a] {:captures [%0]} slot-0)"),
+      select(fresh, ml"(let [%0 0] %0)"),
+      select(fresh, ml"(get-enum %0 1 1 [0 1])"),
+      select(fresh, ml"(get-enum %0 1 0 [1 1])"),
+      select(ml"(enum 0 [0 1])", payload)
     ).foreach { expr =>
       assertEquals(SplitProducts.plan(expr).expr, expr)
     }
   }
 
-  test("a search loop returns an existing entry and keeps the final Some(value)") {
-    val index = LocalAnonMut(2)
-    val done = Literal(Lit(2))
-    def exit(value: Expr[Unit]) =
-      Always.setAll(List(index -> done, slot -> value), Expr.UnitExpr)
+  test(
+    "a search loop returns an existing entry and keeps the final Some(value)"
+  ) {
+    def exit(value: Expr[Unit]) = ml"(do (set! !2 2) (set! !1 $value) nil)"
+    val found = exit(ml"(enum 1 [0 1] a)")
+    val missing = exit(ml"(enum 0 [0 1])")
 
-    def lookup(key: Int, expected: Value): Unit = {
-      val step = If(
-        CompareInt(index, CompareRel.Eq, Literal(Lit(key))),
-        Let(a, pair(index, one), exit(OptionExpr.some(Local(a)))),
-        If(
-          CompareInt(index, CompareRel.Eq, zero),
-          Always(SetMut(index, one), Expr.UnitExpr),
-          exit(OptionExpr.None)
-        )
-      )
-      val loop = WhileExpr(CompareInt(index, CompareRel.Lt, done), step, slot)
-      val search = LetMut.bindAll(List(slot, index), Always(SetMut(index, zero), loop))
-      val read = If(
-        CheckVariant(p, 1, 1, option),
-        OptionExpr.some(second(payload)),
-        OptionExpr.None
-      )
-      val expr = Let(p, search, read)
+    def lookup(target: CheapExpr[Unit], expected: Value): Unit = {
+      val step = ml"""
+        (cond
+          (int/= !2 $target) (let [a [!2 1]] $found)
+          (int/= !2 0) (do (set! !2 1) nil)
+          :else $missing)
+      """
+      val search =
+        ml"(let-mut [!1 !2] (do (set! !2 0) (while (int/< !2 2) $step) !1))"
+      val expr = ml"""
+        (let [%0 $search]
+          (if (variant? %0 1 [0 1])
+            (enum 1 [0 1] (get-struct $payload 1 2))
+            (enum 0 [0 1])))
+      """
       val split = SplitProducts.plan(expr).expr
-      val values = ToValue.traverse(List(expr, split)) { (_, _, _) => fail("global") }
+      val values =
+        ToValue.traverse(List(expr, split))((_, _, _) => fail("global"))
       assertEquals(values.map(_.value), List.fill(2)(expected))
-      assertEquals(ExprTraversal.foldNodes(split, 0) {
-        case (n, App(MakeEnum(_, _, _), _)) => n + 1
-        case (n, _) => n
-      }, 1)
+      assertEquals(
+        ExprTraversal.foldNodes(split, 0) {
+          case (n, App(MakeEnum(_, _, _), _)) => n + 1
+          case (n, _)                         => n
+        },
+        1
+      )
     }
-    lookup(0, Value.VOption.some(Value.VInt(1)))
-    lookup(1, Value.VOption.some(Value.VInt(1)))
-    lookup(2, Value.VOption.none)
+    lookup(ml"0", Value.VOption.some(Value.VInt(1)))
+    lookup(ml"1", Value.VOption.some(Value.VInt(1)))
+    lookup(ml"2", Value.VOption.none)
   }
 
-  test("zero iterations use the initial payload and later exits can change the tag") {
-    val run = LocalAnonMut(2)
-    val init = OptionExpr.some(pair(one, zero))
-    val step = Always.setAll(List(slot -> OptionExpr.None, run -> Expr.FalseExpr), Expr.UnitExpr)
+  test(
+    "zero iterations use the initial payload and later exits can change the tag"
+  ) {
+    val step = ml"(do (set! !1 (enum 0 [0 1])) (set! !2 false) nil)"
     def search(start: Expr[Unit]) = {
-      val loop = WhileExpr(Expr.isTrueExpr(run), step, slot)
-      val rhs = LetMut.bindAll(
-        List(run, slot),
-        Always.setAll(List(slot -> init, run -> start), loop)
-      )
-      select(rhs, Let(a, payload, first(Local(a))))
+      val rhs = ml"""
+        (let-mut [!2 !1]
+          (do (set! !1 (enum 1 [0 1] [1 0]))
+              (set! !2 $start)
+              (while !2 $step)
+              !1))
+      """
+      select(rhs, ml"(let [a $payload] (get-struct a 0 2))")
     }
-    val split = checkEnum(search(Expr.FalseExpr), 1)
+    val split = checkEnum(search(ml"false"), 1)
     assert(!ExprTraversal.foldNodes(split, false) {
       case (_, MakeStruct(2)) => true
       case (acc, _)           => acc
     })
-    checkEnum(search(Expr.TrueExpr), 0)
+    checkEnum(search(ml"true"), 0)
   }
 
-  test("a nested assignment in a later field cannot overwrite the first field") {
-    val fam = List(0, 2)
-    def wide(x: Expr[Unit], y: Expr[Unit]) =
-      App(MakeEnum(1, 2, fam), NonEmptyList.of(x, y))
-    val secondField = Always(SetMut(slot, wide(zero, zero)), zero)
-    val skip = WhileExpr(CompareInt(zero, CompareRel.Eq, one), Expr.UnitExpr, slot)
-    val rhs = LetMut(slot, Always(SetMut(slot, wide(one, secondField)), skip))
-    val read = If(CheckVariant(p, 1, 2, fam), GetEnumElement(p, 1, 0, 2, fam), zero)
-    checkEnum(Let(p, rhs, read), 1)
+  test(
+    "a nested assignment in a later field cannot overwrite the first field"
+  ) {
+    val secondField = ml"(do (set! !1 (enum 1 [0 2] 0 0)) 0)"
+    val rhs = ml"""
+      (let-mut [!1]
+        (do (set! !1 (enum 1 [0 2] 1 $secondField))
+            (while (int/= 0 1) nil)
+            !1))
+    """
+    val read = ml"(if (variant? %0 1 [0 2]) (get-enum %0 1 0 [0 2]) 0)"
+    checkEnum(ml"(let [%0 $rhs] $read)", 1)
   }
 
   test("shared slots, other reads and opaque loop writes stay boxed") {
-    val init = SetMut(slot, OptionExpr.some(one))
-    val loop = WhileExpr(CompareInt(zero, CompareRel.Eq, one), Expr.UnitExpr, slot)
+    val init = mlBool"(set! !1 (enum 1 [0 1] 1))"
+    def loop(step: Expr[Unit]) = ml"(do (while (int/= 0 1) $step) !1)"
     def search(step: Expr[Unit]) =
-      select(LetMut(slot, Always(init, loop.copy(effectExpr = step))), payload)
-    val overwrite = Always(SetMut(slot, OptionExpr.some(zero)), payload)
+      select(ml"(let-mut [!1] (do (assert $init) ${loop(step)}))", payload)
+    val overwrite = ml"(do (set! !1 (enum 1 [0 1] 0)) $payload)"
+    val read = select(loop(ml"nil"), overwrite)
     List(
-      LetMut(slot, Always(init, select(loop, overwrite))),
-      search(slot),
-      search(Let(a, slot, Local(a))),
-      search(Always(SetMut(slot, Local(b)), Expr.UnitExpr)),
-      search(Always(SetMut(slot, MakeEnum(0, 0, List(0, 2))), Expr.UnitExpr)),
-      search(LetMut(slot, Always(init, Expr.UnitExpr)))
+      ml"(let-mut [!1] (do (assert $init) $read))",
+      search(ml"!1"),
+      // The Let helper would erase this alias and repeat the direct read.
+      search(ml"(let [a !1] a)"),
+      search(ml"(do (set! !1 b) nil)"),
+      search(ml"(do (set! !1 (enum 0 [0 2])) nil)"),
+      search(ml"(let-mut [!1] (do (assert $init) nil))")
     ).foreach { expr =>
       assertEquals(SplitProducts.plan(expr).expr, expr)
     }
   }
 
   test("a snapshot through an immutable alias survives a subsequent write") {
-    val write = Always(SetMut(slot, pair(one, zero)), first(p))
-    val save = Let(p, slot, write)
-    checkValue(
-      LetMut(slot, Always(SetMut(slot, pair(zero, one)), save)),
-      Value.VInt(0)
-    )
+    val save = ml"(let [%0 !1] (do (set! !1 [1 0]) (get-struct %0 0 2)))"
+    checkValue(ml"(let-mut [!1] (do (set! !1 [0 1]) $save))", Value.VInt(0))
   }
 
   test("destructure a loop result when only the last field is read") {
-    val run = LocalAnonMut(2)
-    val result = LocalAnonMut(3)
-    val init = List(slot -> pair(zero, one), run -> Expr.TrueExpr)
-    val step = Let(
-      a,
-      Let(b, first(slot), pair(second(slot), Local(b))),
-      Always.setAll(List(result -> Local(a), run -> Expr.FalseExpr), Expr.UnitExpr)
-    )
-    val loop = LetMut.bindAll(
-      List(run, slot, result),
-      Always.setAll(init, WhileExpr(Expr.isTrueExpr(run), step, result))
-    )
-    checkValue(Let(p, loop, second(p)), Value.VInt(0))
+    val step = ml"""
+      (let [a (let [b (get-struct !1 0 2)] [(get-struct !1 1 2) b])]
+        (do (set! !3 a) (set! !2 false) nil))
+    """
+    val loop = ml"""
+      (let-mut [!2 !1 !3]
+        (do (set! !1 [0 1]) (set! !2 true) (while !2 $step) !3))
+    """
+    checkValue(ml"(let [%0 $loop] (get-struct %0 1 2))", Value.VInt(0))
     // The returned pair must stay boxed. Its independent inputs can split.
     val boxed = SplitProducts.plan(loop).expr
-    assertEquals(ExprTraversal.foldNodes(boxed, 0) {
-      case (n, MakeStruct(2)) => n + 1
-      case (n, _)             => n
-    }, 1)
+    assertEquals(
+      ExprTraversal.foldNodes(boxed, 0) {
+        case (n, MakeStruct(2)) => n + 1
+        case (n, _)             => n
+      },
+      1
+    )
   }
 
   test("the second field of a loop result uses the Let inside the loop body") {
-    val run = LocalAnonMut(2)
-    val step = Let(
-      a,
-      one,
-      Always.setAll(
-        List(slot -> pair(zero, Local(a)), run -> Expr.FalseExpr),
-        Expr.UnitExpr
-      )
-    )
-    val loop = WhileExpr(Expr.isTrueExpr(run), step, slot)
-    val read = Always(SetMut(run, Expr.TrueExpr), Let(p, loop, second(p)))
+    val step = ml"(let [a 1] (do (set! !1 [0 a]) (set! !2 false) nil))"
+    val loop = ml"(do (while !2 $step) !1)"
+    val read = ml"(do (set! !2 true) (let [%0 $loop] (get-struct %0 1 2)))"
     // Evaluating Local(a) after the loop would pick up the outer zero.
-    checkValue(Let(a, zero, LetMut.bindAll(List(run, slot), read)), Value.VInt(1))
+    checkValue(ml"(let [a 0] (let-mut [!2 !1] $read))", Value.VInt(1))
   }
 
-  test("bind a loop directly and snapshot a field computed from a body-local slot") {
-    val tmp = LocalAnonMut(2)
-    val step = LetMut(
-      tmp,
-      Always.setAll(List(tmp -> first(slot), slot -> pair(one, tmp)), Expr.UnitExpr)
-    )
-    val loop = WhileExpr(CompareInt(first(slot), CompareRel.Eq, zero), step, slot)
+  test(
+    "bind a loop directly and snapshot a field computed from a body-local slot"
+  ) {
+    val step = ml"""
+      (let-mut [!2]
+        (do (set! !2 (get-struct !1 0 2)) (set! !1 [1 !2]) nil))
+    """
+    val loop = ml"(do (while (int/= (get-struct !1 0 2) 0) $step) !1)"
     // Overwrite the result after the loop, before reading the saved field.
-    val read = Let(p, loop, Always(SetMut(slot, pair(zero, one)), second(p)))
-    def run(initial: Expr[Unit]) = LetMut(slot, Always(SetMut(slot, initial), read))
+    val read = ml"(let [%0 $loop] (do (set! !1 [0 1]) (get-struct %0 1 2)))"
+    def run(initial: Expr[Unit]) =
+      ml"(let-mut [!1] (do (set! !1 $initial) $read))"
 
-    checkValue(run(pair(zero, one)), Value.VInt(0))
-    checkValue(run(pair(one, Literal(Lit(2)))), Value.VInt(2)) // zero iterations
+    checkValue(run(ml"[0 1]"), Value.VInt(0))
+    checkValue(run(ml"[1 2]"), Value.VInt(2)) // zero iterations
   }
 
   test("a producer's inner let must not capture a name in the continuation") {
-    val init = Let(a, one, pair(Local(a), zero))
-    val expr = Let(a, zero, Let(p, init, pair(first(p), Local(a))))
+    val init = ml"(let [a 1] [a 0])"
+    val expr = ml"(let [a 0 %0 $init] [(get-struct %0 0 2) a])"
     assertEquals(SplitProducts.plan(expr).expr, expr)
-    val use = If(CompareInt(Local(a), CompareRel.Eq, one), one, zero)
-    checkValue(Let(p, init, Let(a, first(p), use)), Value.VInt(1))
+    val use = ml"(if (int/= a 1) 1 0)"
+    checkValue(ml"(let [%0 $init a (get-struct %0 0 2)] $use)", Value.VInt(1))
   }
 
   test("split boolean bindings and preserve nested boxed fields") {
-    val test = LetMutBool(slot, LetBool(Left(p), pair(one, zero),
-      And(SetMut(slot, p), CompareLit(second(slot), CompareRel.Eq, Lit(0)))))
-    checkValue(If(test, one, zero), Value.VInt(1))
-    val nested = Let(p, pair(pair(one, zero), zero), first(first(p)))
+    val test = mlBool"""
+      (let-mut [!1]
+        (let [%0 [1 0]]
+          (and (set! !1 %0) (= (get-struct !1 1 2) 0))))
+    """
+    checkValue(ml"(if $test 1 0)", Value.VInt(1))
+    val nested = ml"(let [%0 [[1 0] 0]] (get-struct (get-struct %0 0 2) 0 2))"
     val split = SplitProducts.plan(nested).expr
-    assertEquals(ToValue.traverse(List(split))((_, _, _) => fail("global")).head.value, Value.VInt(1))
-    assertEquals(ExprTraversal.foldNodes(split, 0) {
-      case (n, MakeStruct(2)) => n + 1
-      case (n, _)             => n
-    }, 1)
+    assertEquals(
+      ToValue.traverse(List(split))((_, _, _) => fail("global")).head.value,
+      Value.VInt(1)
+    )
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, MakeStruct(2)) => n + 1
+        case (n, _)             => n
+      },
+      1
+    )
   }
 
-  test("whole uses, ambiguous writes, bad projections and shadowing keep the group boxed") {
-    val init = pair(zero, one)
-    val triple = App(MakeStruct(3), NonEmptyList.of(one, one, one))
-    val use = first(p)
+  test(
+    "whole uses, ambiguous writes, bad projections and shadowing keep the group boxed"
+  ) {
+    val init = ml"[0 1]"
+    val use = ml"(get-struct %0 0 2)"
     def write(v: Expr[Unit]) =
-      LetMut(slot, Always(SetMut(slot, p), Always(SetMut(slot, v), first(slot))))
-    List[Expr[Unit]](
-      pair(use, p),
-      App(Local(b), NonEmptyList.of(use, p)),
-      Lambda(List(p), None, NonEmptyList.one(a), ClosureSlot(0)),
-      Let(p, init, use),
-      Let(a, p, pair(use, Local(a))),
-      GetStructElement(p, 2, 2),
-      GetStructElement(p, 0, 3),
-      write(triple),
-      write(Local(a)),
-      LetMut(slot, Always(SetMut(slot, p), WhileExpr(TrueConst, first(slot), slot)))
+      ml"(let-mut [!1] (do (set! !1 %0) (set! !1 $v) (get-struct !1 0 2)))"
+    List(
+      ml"[$use %0]",
+      ml"(b $use %0)",
+      ml"(fn [a] {:captures [%0]} slot-0)",
+      ml"(let [%0 $init] $use)",
+      ml"(let [a %0] [$use a])",
+      ml"(get-struct %0 2 2)",
+      ml"(get-struct %0 0 3)",
+      write(ml"[1 1 1]"),
+      write(ml"a"),
+      ml"(let-mut [!1] (do (set! !1 %0) (while true (get-struct !1 0 2)) !1))"
     ).foreach { body =>
-      val expr = Let(p, init, body)
+      val expr = ml"(let [%0 $init] $body)"
       assertEquals(SplitProducts.plan(expr).expr, expr)
     }
   }
 
-  test("only saturated calls to known fresh producers with projected results qualify") {
-    val fn = Global((), PackageName.PredefName, a)
-    val producer = Lambda(Nil, None, NonEmptyList.one(b), pair(Local(b), zero))
+  test(
+    "only saturated calls to known fresh producers with projected results qualify"
+  ) {
+    val a = Identifier.Name("a")
+    val fields = ml"[b 0]"
+    val producer = ml"(fn [b] $fields)"
     val summary = SplitProducts.plan(producer).result
     def selected(call: Expr[Unit], in: Expr[Unit]) =
-      SplitProducts.plan(Let(p, call, in)).directCalls { (_, pack, name) =>
-        if (pack == fn.pack && name == a) summary.map(r => (name, r))
-        else None
+      SplitProducts.plan(ml"(let [%0 $call] $in)").directCalls {
+        (_, pack, name) =>
+          if (pack == PackageName.PredefName && name == a)
+            summary.map(r => (name, r))
+          else None
       }
-    val direct = App(fn, NonEmptyList.one(one))
-    assertEquals(selected(direct, second(p)).get(Left(p)), Some(a))
-    assert(selected(direct, pair(first(p), p)).isEmpty)
-    assert(selected(App(fn, NonEmptyList.of(one, one)), first(p)).isEmpty)
-    assert(selected(App(fn.copy(name = b), NonEmptyList.one(one)), first(p)).isEmpty)
-    assert(selected(App(Local(a), NonEmptyList.one(one)), first(p)).isEmpty)
-    assert(SplitProducts.result(producer.copy(recursiveName = Some(a))).isEmpty)
-    assert(SplitProducts.result(producer.copy(captures = List(one))).isEmpty)
-    assert(SplitProducts.result(producer.copy(body = If(TrueConst, producer.body, Local(b)))).isEmpty)
+    val direct = ml"(Bosatsu.Predef/a 1)"
+    val first = ml"(get-struct %0 0 2)"
+    assertEquals(
+      selected(direct, ml"(get-struct %0 1 2)").get(Left(LocalAnon(0))),
+      Some(a)
+    )
+    assert(selected(direct, ml"[$first %0]").isEmpty)
+    assert(selected(ml"(Bosatsu.Predef/a 1 1)", first).isEmpty)
+    assert(selected(ml"(Bosatsu.Predef/b 1)", first).isEmpty)
+    assert(selected(ml"(a 1)", first).isEmpty)
+    assert(SplitProducts.result(ml"(fn a [b] $fields)").isEmpty)
+    assert(SplitProducts.result(ml"(fn [b] {:captures [1]} $fields)").isEmpty)
+    assert(SplitProducts.result(ml"(fn [b] (if true $fields b))").isEmpty)
   }
 
   test("a deep expression can be rewritten without using the call stack") {
-    val body = (1 to 20000).foldLeft[Expr[Unit]](first(p)) { (acc, _) =>
-      App(Local(a), NonEmptyList.of(one, acc))
-    }
-    val split = SplitProducts.plan(Let(p, pair(zero, one), body)).expr
-    assertEquals(ExprTraversal.foldNodes(split, 0) {
-      case (n, Let(_, _, _)) => n + 1
-      case (n, _)            => n
-    }, 2)
+    val body =
+      (1 to 20000).foldLeft[Expr[Unit]](ml"(get-struct %0 0 2)") { (acc, _) =>
+        ml"(a 1 $acc)"
+      }
+    val split = SplitProducts.plan(ml"(let [%0 [0 1]] $body)").expr
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, Let(_, _, _)) => n + 1
+        case (n, _)            => n
+      },
+      2
+    )
   }
 
   test("deeply nested product exits are stack safe") {
-    val init = pair(one, zero)
-    val rhs = (1 to 20000).foldLeft(init)((rest, _) => If(TrueConst, init, rest))
-    val split = SplitProducts.plan(Let(p, rhs, first(p))).expr
-    assertEquals(ExprTraversal.foldNodes(split, 0) {
-      case (n, SetMut(_, _)) => n + 1
-      case (n, _)            => n
-    }, 20001)
+    val init = ml"[1 0]"
+    val rhs =
+      (1 to 20000).foldLeft(init)((rest, _) => ml"(if true $init $rest)")
+    val split = SplitProducts.plan(ml"(let [%0 $rhs] (get-struct %0 0 2))").expr
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, SetMut(_, _)) => n + 1
+        case (n, _)            => n
+      },
+      20001
+    )
   }
 }

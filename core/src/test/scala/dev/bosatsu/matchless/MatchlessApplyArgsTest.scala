@@ -41,34 +41,23 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("inlineApplyArgs binds a product once even for one branch-only use in a loop") {
-    val arg = Identifier.Name("arg")
-    val consume = Identifier.Name("consume")
-    val result = LocalAnonMut(0)
-    val pair = App(
-      MakeStruct(2),
-      NonEmptyList.of(Local(Identifier.Name("key")), Local(Identifier.Name("value")))
-    )
-    val read = App(Local(consume), NonEmptyList.one(Local(arg)))
-    val branch = If(TrueConst, read, Literal(Lit.fromInt(0)))
-    val loop = LetMut(result, WhileExpr(TrueConst, branch, result))
-    val lam = Lambda(Nil, None, NonEmptyList.one(arg), loop)
+    val pair = ml"[key value]"
+    val lam = ml"""
+      (fn [arg]
+        (let-mut [!0]
+          (do (while true (if true (consume arg) 0)) !0)))
+    """
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
       case Let(Right(tmp), `pair`, LetMut(_, WhileExpr(_, If(_, call, _), _))) =>
-        assertEquals(call, App(Local(consume), NonEmptyList.one(Local(tmp))))
+        assertEquals(call, ml"(consume ${Local(tmp)})")
       case other => fail(s"expected one pair binding outside the loop, found: $other")
     }
   }
 
   test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
-    val arg = Identifier.Name("arg")
-    val result = LocalAnonMut(0)
-    val zero = Literal(Lit.fromInt(0))
-    val compute = App(Local(Identifier.Name("compute")), NonEmptyList.one(zero))
-    val pair = App(MakeStruct(2), NonEmptyList.of(compute, zero))
-    val branch = If(TrueConst, Local(arg), zero)
-    val loop = LetMut(result, WhileExpr(TrueConst, branch, result))
-    val lam = Lambda(Nil, None, NonEmptyList.one(arg), loop)
+    val pair = ml"[(compute 0) 0]"
+    val lam = ml"(fn [arg] (let-mut [!0] (do (while true (if true arg 0)) !0)))"
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
       case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
@@ -77,13 +66,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("inlineApplyArgs substitutes a product used only after a loop") {
-    val arg = Identifier.Name("arg")
-    val result = LocalAnonMut(0)
-    val zero = Literal(Lit.fromInt(0))
-    val pair = App(MakeStruct(2), NonEmptyList.of(zero, zero))
-    val loop = LetMut(result, WhileExpr(TrueConst, zero, result))
-    val body = Let(LocalAnon(1), loop, Local(arg))
-    val lam = Lambda(Nil, None, NonEmptyList.one(arg), body)
+    val pair = ml"[0 0]"
+    val loop = ml"(let-mut [!0] (do (while true 0) !0))"
+    val lam = ml"(fn [arg] (let [%1 $loop] arg))"
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
       case Let(Left(_), LetMut(_, WhileExpr(_, _, _)), `pair`) => ()
       case other => fail(s"expected direct substitution after the loop, found: $other")
@@ -92,7 +77,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
 
   test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
     val consume = Identifier.Name("consume")
-    val lam = ml("(fn [arg] (consume arg arg))")
+    val lam = ml"(fn [arg] (consume arg arg))"
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)) match {
       case Matchless.Let(
@@ -110,7 +95,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   private def assertMemoizedNatTest(arg: Matchless.Expr[Unit]): Unit = {
-    val lam = ml("(fn [arg] (if (nat/zero? arg) 1 2))")
+    val lam = ml"(fn [arg] (if (nat/zero? arg) 1 2))"
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg)) match {
       case Matchless.Let(
             Right(tmp),
@@ -147,13 +132,13 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     val arg1 = Identifier.Name("arg1")
     val arg2 = Identifier.Name("arg2")
 
-    val lam1 = ml("(fn [arg1] 0)")
-    val lam2 = ml("(fn [arg2] 0)")
-    val expr = ml("""
+    val lam1 = ml"(fn [arg1] 0)"
+    val lam2 = ml"(fn [arg2] 0)"
+    val expr = ml"""
       (if true
-        (let [fn1 (fn [arg1] 0)] fn1)
-        (let [fn2 (fn [arg2] 0)] fn2))
-    """)
+        (let [fn1 $lam1] fn1)
+        (let [fn2 $lam2] fn2))
+    """
 
     ApplyArgs.recoverTopLevelLambda(expr) match {
       case Matchless.Lambda(Nil, None, args, body) =>
@@ -185,10 +170,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
                   `lamExpr`,
                   trailing
                 )
-                if trailing == Matchless.App(
-                  Matchless.Local(fnName),
-                  NonEmptyList.one(topArg)
-                ) =>
+                if trailing == ml"(${Matchless.Local(fnName)} $topArg)" =>
               fail(
                 s"expected beta-reduced let-bound lambda alias, found trailing apply: $branch"
               )
