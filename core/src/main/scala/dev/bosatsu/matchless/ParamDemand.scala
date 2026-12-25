@@ -147,21 +147,7 @@ object ParamDemand {
               loop(
                 LoopState(gs.arg, branchOnly, false, insideLambda, true, shadowed) :: tail
               )
-            case CompareLit(arg, _, _) =>
-              loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
-            case CompareInt(left, _, right) =>
-              loop(
-                LoopState(left, branchOnly, false, insideLambda, true, shadowed) ::
-                  LoopState(right, branchOnly, false, insideLambda, true, shadowed) ::
-                  tail
-              )
-            case CompareInt64(left, _, right) =>
-              loop(
-                LoopState(left, branchOnly, false, insideLambda, true, shadowed) ::
-                  LoopState(right, branchOnly, false, insideLambda, true, shadowed) ::
-                  tail
-              )
-            case CompareFloat64(left, _, right) =>
+            case Compare(_, left, _, right) =>
               loop(
                 LoopState(left, branchOnly, false, insideLambda, true, shadowed) ::
                   LoopState(right, branchOnly, false, insideLambda, true, shadowed) ::
@@ -175,8 +161,6 @@ object ParamDemand {
                   LoopState(right, branchOnly, false, insideLambda, cheapContext, shadowed) ::
                   tail
               )
-            case CheckVariant(arg, _, _, _) =>
-              loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
             case CheckVariantSet(arg, _, _, _) =>
               loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
             case SetMut(_, value) =>

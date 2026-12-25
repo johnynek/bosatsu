@@ -2,7 +2,7 @@ package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import dev.bosatsu.{Lit, PackageName, PredefNames}
+import dev.bosatsu.{Lit, PredefNames}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.smt.{IntDecide, SmtExpr as S}
 import Expr.{FalseExpr, TrueExpr, UnitExpr}
@@ -113,7 +113,7 @@ object IntLoop {
   // subtraction of a negative unit and a unit on the left of addition.
   def unitStep[A](fn: Expr[A], left: Expr[A], right: Expr[A]): Option[(Expr[A], -1 | 1)] =
     fn match {
-      case Global(_, PackageName.PredefName, PredefNames.add) =>
+      case PredefGlobal(PredefNames.add) =>
         (left, right) match {
           case (`one`, x)      => Some((x, 1))
           case (`minusOne`, x) => Some((x, -1))
@@ -121,7 +121,7 @@ object IntLoop {
           case (x, `minusOne`) => Some((x, -1))
           case _               => None
         }
-      case Global(_, PackageName.PredefName, PredefNames.sub) =>
+      case PredefGlobal(PredefNames.sub) =>
         right match {
           case `one`      => Some((left, -1))
           case `minusOne` => Some((left, 1))
@@ -141,10 +141,8 @@ object IntLoop {
 
   private def comparison[A](c: BoolExpr[A], env: Aliases): Option[Test] =
     c match {
-      case CompareInt(a, rel, b) =>
+      case Compare(BuiltinCompareDomain.IntDomain, a, rel, b) =>
         (atom(a, env), atom(b, env)).mapN(Test(_, rel, _))
-      case CompareLit(a, rel, n @ Lit.Integer(_)) =>
-        (atom(a, env), literal(Literal(n))).mapN((x, y) => Test(x, rel, Const(y)))
       case _ => None
     }
 
@@ -262,7 +260,7 @@ object IntLoop {
     // only once. Neither restriction applies to a single, unguarded loop.
     var canClone = size <= maxClonedNodes
     val repeatedCall: Expr[A] => Unit = {
-      case Global(_, PackageName.PredefName, PredefNames.add | PredefNames.sub) => ()
+      case PredefGlobal(PredefNames.add | PredefNames.sub) => ()
       case _ => canClone = false
     }
     val exitCall: Expr[A] => Unit = {

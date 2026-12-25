@@ -110,7 +110,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val condition =
       """(let [x (parse raw)
         |      y (normalize x)]
-        |  (and (int/< y 20) (int/> y 0)))""".stripMargin
+        |  (and (< y 20) (> y 0)))""".stripMargin
     val b = testOf(condition)
     assertEquals(boolDoc(b).render(34), condition)
     assertEquals(predicate.render(b, 34), condition)
@@ -215,11 +215,14 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       testOf("(and true true true)"),
       And(TrueConst, And(TrueConst, TrueConst))
     )
-    exact(testOf("(= x 0)"), CompareLit(variable, CompareRel.Eq, Lit(0)))
-    exact(testOf("(int/= x 0)"), CompareInt(variable, CompareRel.Eq, zero))
+    exact(testOf("(= x 0)"), Compare.literal(variable, CompareRel.Eq, Lit(0)))
+    exact(
+      testOf("(int/= x 0)"),
+      Compare(BuiltinCompareDomain.IntDomain, variable, CompareRel.Eq, zero)
+    )
     exact(
       testOf("(variant-set? x [1] [0 0])"),
-      CheckVariantSet(variable, NonEmptyList.one(1), 0, List(0, 0))
+      CheckVariantSet.one(variable, 1, List(0, 0))
     )
   }
 
@@ -240,15 +243,15 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       GetEnumElement(variable, 2, 1, 2, family),
       "(get-enum x 2 1 [0 2 2])"
     )
-    checkBool(CheckVariant(variable, 1, 2, family), "(variant? x 1 [0 2 2])")
+    checkBool(CheckVariantSet.one(variable, 1, family), "(variant? x 1 [0 2 2])")
     val same = NonEmptyList.of(1, 2)
     val mixed = NonEmptyList.of(0, 2)
     checkBool(
-      CheckVariantSet(variable, same, 2, family),
+      CheckVariantSet(variable, same, None, family),
       "(variant-set? x [1 2] [0 2 2])"
     )
     checkBool(
-      CheckVariantSet(variable, mixed, 0, family),
+      CheckVariantSet(variable, mixed, None, family),
       "(variant-set? x [0 2] [0 2 2])"
     )
 
@@ -259,14 +262,21 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       GetEnumElement(variable, 2, 0, 1, family),
       "(get-enum x 2 0 1 [0 2 2])"
     )
-    checkBool(CheckVariant(variable, 1, 0, family), "(variant? x 1 0 [0 2 2])")
     checkBool(
-      CheckVariantSet(variable, same, 0, family),
+      CheckVariantSet.withSize(variable, NonEmptyList.one(1), 0, family),
+      "(variant? x 1 0 [0 2 2])"
+    )
+    checkBool(
+      CheckVariantSet(variable, same, Some(0), family),
       "(variant-set? x [1 2] 0 [0 2 2])"
     )
     checkBool(
-      CheckVariantSet(variable, mixed, 2, family),
+      CheckVariantSet(variable, mixed, Some(2), family),
       "(variant-set? x [0 2] 2 [0 2 2])"
+    )
+    checkBool(
+      CheckVariantSet(variable, mixed, Some(0), family),
+      "(variant-set? x [0 2] 0 [0 2 2])"
     )
   }
 
@@ -316,7 +326,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     )
     val g = Global(first, pack, x)
     val h = Global(second, pack, x)
-    val b = CompareInt(g, CompareRel.Ne, h)
+    val b = Compare(BuiltinCompareDomain.IntDomain, g, CompareRel.Ne, h)
     val tree = Lambda(List(g, h), None, NonEmptyList.one(x), If(b, h, g))
     MatchlessEdnLaws.expr(tree, 20)
     MatchlessEdnLaws.bool(b, 80)
@@ -328,7 +338,12 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val opaque = new Object
     val other = new Object
     val test =
-      CompareInt(Global(opaque, pack, x), CompareRel.Eq, Global(other, pack, x))
+      Compare(
+        BuiltinCompareDomain.IntDomain,
+        Global(opaque, pack, x),
+        CompareRel.Eq,
+        Global(other, pack, x)
+      )
     val (body, table) = encodeIndexed(test)
     assert(table.corresponds(Vector(opaque, other))(_ eq _))
     exact(
@@ -350,7 +365,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val a = Global(first, pack, x)
     val b = Global(second, pack, x)
     val tree = App(a, NonEmptyList.one(b))
-    val predicate = CompareInt(a, CompareRel.Eq, b)
+    val predicate = Compare(BuiltinCompareDomain.IntDomain, a, CompareRel.Eq, b)
     val (body, refs) = encodeIndexed(tree)
     val (test, scopes) = encodeIndexed(predicate)
     exact(read(decodeIndexedExpr(body, refs)), tree)
@@ -393,7 +408,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     val first = Global("first", pack, x)
     val second = Global("second", pack, x)
-    val test = CompareInt(first, CompareRel.Eq, second)
+    val test = Compare(BuiltinCompareDomain.IntDomain, first, CompareRel.Eq, second)
     val tree = Let(Right(y), second, If(test, first, second))
     MatchlessEdnLaws.expr(tree, 24)
     MatchlessEdnLaws.bool(test, 24)
@@ -430,7 +445,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     exact(read(c.parse(c.render(tree, 80))), tree)
     val p = boolCodec[Expr[Unit]]
-    val check = CompareInt(a, CompareRel.Eq, again)
+    val check = Compare(BuiltinCompareDomain.IntDomain, a, CompareRel.Eq, again)
     exact(read(p.parse(p.render(check, 80))), check)
   }
 
@@ -438,8 +453,8 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     forAll(Arbitrary.arbitrary[Int]) { n =>
       val a = Global(n, pack, x)
       val b = Global(~n, pack, x)
-      val first = CompareInt(a, CompareRel.Eq, a)
-      val second = CompareInt(a, CompareRel.Eq, b)
+      val first = Compare(BuiltinCompareDomain.IntDomain, a, CompareRel.Eq, a)
+      val second = Compare(BuiltinCompareDomain.IntDomain, a, CompareRel.Eq, b)
       assert(difference(first, second).nonEmpty)
       assertNotEquals(boolDoc(first).render(80), boolDoc(second).render(80))
       MatchlessEdnLaws.bool(second, 80)
@@ -489,8 +504,17 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       testOf("(and (and x y) true)"),
       testOf("(and x y true)")
     )
-    distinct(predicate, testOf("(variant-set? x [1] [0 0])"), testOf("x"))
-    distinct(predicate, testOf("(= x 0)"), testOf("(int/= x 0)"))
+    distinct(predicate, testOf("(char/< x y)"), testOf("(str/< x y)"))
+    distinct(predicate, testOf("(= x 0)"), testOf("(f64/= x 0)"))
+  }
+
+  test("compact and qualified spellings share one tree") {
+    exact(testOf("(variant-set? x [1] [0 0])"), testOf("x"))
+    exact(testOf("(= x 0)"), testOf("(int/= x 0)"))
+    exact(testOf("""(< x "a")"""), testOf("""(str/< x "a")"""))
+    exact(testOf("""(< x (char "a"))"""), testOf("""(char/< x (char "a"))"""))
+    assertEquals(predicate.render(testOf("(int/= x 0)")), "(= x 0)")
+    assertEquals(predicate.render(testOf("(f64/= x 0)")), "(f64/= x 0)")
   }
 
   test(
@@ -517,7 +541,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     literals.foreach { l =>
       MatchlessEdnLaws.expr[Unit](Literal(l), 12)
       CompareRel.values.foreach { rel =>
-        MatchlessEdnLaws.bool[Unit](CompareLit(variable, rel, l), 12)
+        MatchlessEdnLaws.bool[Unit](Compare.literal(variable, rel, l), 12)
       }
     }
     List(Long.MinValue, Long.MaxValue).foreach { n =>

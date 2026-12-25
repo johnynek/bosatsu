@@ -160,29 +160,30 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     val two = for { l <- c; op <- rel; r <- c } yield (l, op, r)
     val tests: List[(String, Gen[BoolExpr[A]])] = List(
       "TrueConst" -> Gen.const(TrueConst),
-      "CompareLit" -> (for { x <- c; op <- rel; l <- lit } yield CompareLit(
+      "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare.literal(
         x,
         op,
         l
       )),
-      "CompareInt" -> two.map((l, op, r) => CompareInt(l, op, r)),
-      "CompareInt64" -> two.map((l, op, r) => CompareInt64(l, op, r)),
-      "CompareFloat64" -> two.map((l, op, r) => CompareFloat64(l, op, r)),
+      "Compare" -> (for {
+        domain <- Gen.oneOf(BuiltinCompareDomain.values.toList)
+        (l, op, r) <- two
+      } yield Compare(domain, l, op, r)),
       "EqualsNat" -> (for {
         x <- c
         n <- Gen.oneOf(DataRepr.ZeroNat, DataRepr.SuccNat)
       } yield EqualsNat(x, n)),
-      "CheckVariant" -> (for {
+      "singleton tag" -> (for {
         x <- c
         fam <- Gen.oneOf(List(0, 0), List(0, 2), List(1, 0, 3))
         v <- Gen.choose(0, fam.length - 1)
         size <- Gen.oneOf(0, fam(v))
-      } yield CheckVariant(x, v, size, fam)),
+      } yield CheckVariantSet.withSize(x, NonEmptyList.one(v), size, fam)),
       "CheckVariantSet" -> (for {
         x <- c
         tags <- Gen.oneOf(NonEmptyList.one(1), NonEmptyList.of(0, 1))
         family <- Gen.oneOf(List(0, 0, 0), List(2, 2, 0), List(0, 2, 1))
-        size <- Gen.oneOf(0, family(tags.head))
+        size <- Gen.option(Gen.oneOf(0, family(tags.head)))
       } yield CheckVariantSet(x, tags, size, family))
     )
     if (depth <= 0) tests

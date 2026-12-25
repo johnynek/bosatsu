@@ -446,6 +446,23 @@ main = classify
     }
   }
 
+  test("direct comparisons use the zero, string, and code point operations") {
+    val fn = ml"""
+      (fn [n s t a b]
+        [(if (= n 0) 1 0)
+         (if (int/< 0 n) 1 0)
+         (if (str/< s t) 1 0)
+         (if (str/= s t) 1 0)
+         (if (char/> a b) 1 0)
+         (if (char/= a b) 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assertEquals("bsts_integer_cmp_zero".r.findAllIn(code).length, 2, code)
+    assertEquals("bsts_string_cmp".r.findAllIn(code).length, 1, code)
+    assertEquals("bsts_string_equals".r.findAllIn(code).length, 1, code)
+    assertEquals("bsts_char_code_point_from_value".r.findAllIn(code).length, 2, code)
+  }
+
   test("embedded NUL string comparisons negate equality and share one literal") {
     val fn = ml"""
       (fn [s]
@@ -2552,7 +2569,7 @@ main = same
     }
   }
 
-  test("numeric comparison observations avoid Comparison tag inspection in C") {
+  test("builtin comparison observations avoid Comparison tag inspection in C") {
     val pm = typeCheckPackages(
       List(
         float64Pack,
@@ -2560,6 +2577,12 @@ main = same
         """package Test
           |
           |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64
+          |
+          |def before_string(x, y):
+          |  cmp_String(x, y) matches LT
+          |
+          |def before_char(x, y):
+          |  cmp_Char(x, y) matches LT
           |
           |def lte_zero(x):
           |  cmp_Int(x, 0) matches LT | EQ
@@ -2606,6 +2629,8 @@ main = same
           |    case GT: y
           |
           |main = (
+          |  before_string,
+          |  before_char,
           |  lte_zero,
           |  gte,
           |  neq,
@@ -2636,6 +2661,14 @@ main = same
         fail(err.toString)
       case Right(doc) =>
         val rendered = doc.render(120)
+
+        val beforeString = extractCFunction(rendered, "_l_before__string(BValue")
+        assert(beforeString.contains("bsts_string_cmp("), beforeString)
+        assert(!beforeString.contains("get_variant("), beforeString)
+
+        val beforeChar = extractCFunction(rendered, "_l_before__char(BValue")
+        assert(beforeChar.contains("bsts_char_code_point_from_value("), beforeChar)
+        assert(!beforeChar.contains("get_variant("), beforeChar)
 
         val lteZero = extractCFunction(rendered, "_l_lte__zero(BValue")
         assert(lteZero.contains("bsts_integer_cmp_zero"), lteZero)

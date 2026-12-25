@@ -166,20 +166,12 @@ class MatchlessRegressionTest extends munit.FunSuite {
 
   private def countBoolWhileExprs(b: Matchless.BoolExpr[Unit]): Int =
     b match {
-      case Matchless.CompareLit(expr, _, _) =>
-        countWhileExprs(expr)
-      case Matchless.CompareInt(left, _, right) =>
-        countWhileExprs(left) + countWhileExprs(right)
-      case Matchless.CompareInt64(left, _, right) =>
-        countWhileExprs(left) + countWhileExprs(right)
-      case Matchless.CompareFloat64(left, _, right) =>
+      case Matchless.Compare(_, left, _, right) =>
         countWhileExprs(left) + countWhileExprs(right)
       case Matchless.EqualsNat(expr, _) =>
         countWhileExprs(expr)
       case Matchless.And(left, right) =>
         countBoolWhileExprs(left) + countBoolWhileExprs(right)
-      case Matchless.CheckVariant(expr, _, _, _) =>
-        countWhileExprs(expr)
       case Matchless.CheckVariantSet(expr, _, _, _) =>
         countWhileExprs(expr)
       case Matchless.SetMut(_, expr) =>
@@ -198,20 +190,12 @@ class MatchlessRegressionTest extends munit.FunSuite {
         activeRecNames: Set[Identifier.Bindable]
     ): Int =
       b match {
-        case Matchless.CompareLit(expr, _, _) =>
-          loopExpr(expr, activeRecNames)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left, activeRecNames) + loopExpr(right, activeRecNames)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left, activeRecNames) + loopExpr(right, activeRecNames)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left, activeRecNames) + loopExpr(right, activeRecNames)
         case Matchless.EqualsNat(expr, _) =>
           loopExpr(expr, activeRecNames)
         case Matchless.And(left, right) =>
           loopBool(left, activeRecNames) + loopBool(right, activeRecNames)
-        case Matchless.CheckVariant(expr, _, _, _) =>
-          loopExpr(expr, activeRecNames)
         case Matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, activeRecNames)
         case Matchless.SetMut(_, expr) =>
@@ -303,20 +287,12 @@ class MatchlessRegressionTest extends munit.FunSuite {
     def loopBool(boolExpr: Matchless.BoolExpr[Unit]): List[Matchless.BoolExpr[Unit]] = {
       val nested =
         boolExpr match {
-          case Matchless.CompareLit(expr, _, _) =>
-            loopCheap(expr)
-          case Matchless.CompareInt(left, _, right) =>
-            loopCheap(left) ++ loopCheap(right)
-          case Matchless.CompareInt64(left, _, right) =>
-            loopCheap(left) ++ loopCheap(right)
-          case Matchless.CompareFloat64(left, _, right) =>
+          case Matchless.Compare(_, left, _, right) =>
             loopCheap(left) ++ loopCheap(right)
           case Matchless.EqualsNat(expr, _) =>
             loopCheap(expr)
           case Matchless.And(left, right) =>
             loopBool(left) ++ loopBool(right)
-          case Matchless.CheckVariant(expr, _, _, _) =>
-            loopCheap(expr)
           case Matchless.CheckVariantSet(expr, _, _, _) =>
             loopCheap(expr)
           case Matchless.SetMut(_, expr) =>
@@ -488,6 +464,72 @@ def branch_blowup(args: L) -> Nat:
   private def evaluateClosed(expr: Expr[Unit]): Value =
     ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
 
+  test("stability is stack safe and distinguishes cell binders, targets and reads") {
+    val cell = LocalAnonMut(0L)
+    val pure = nestedLetMut(20000)
+    assert(Expr.isStable(pure))
+    val write = ml"(do (set! !0 1) nil)"
+    val deep = (0 until 20000).foldLeft(write) { (body, _) =>
+      LetMut(cell, body)
+    }
+    assert(!Expr.readsMutable(deep))
+    assert(Expr.hasSideEffect(deep))
+    assert(!Expr.isStable(deep))
+    val read = ml"(if (int/< 1 !0) nil nil)"
+    assert(Expr.readsMutable(read))
+    assert(!Expr.hasSideEffect(read))
+    assert(!Expr.isStable(read))
+  }
+
+  test("inlining snapshots a pure projection and preserves an unused write") {
+    val read = ml"(get-struct !0 0 2)"
+    val write = ml"(do (set! !0 [2 3]) nil)"
+    val fn = ml"(fn [a b] a)"
+    val inlined = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.of(read, write))
+    assert(!Expr.hasSideEffect(read))
+    assert(!Expr.isStable(read))
+    assert(Expr.isStable(ml"(get-struct x 0 2)"))
+    def check(call: Expr[Unit]): Unit = {
+      val program = ml"""
+        (let-mut [!0]
+          (do (set! !0 [1 3])
+              (let [x $call] (if (= (get-struct !0 0 2) 2) x 0))))
+      """
+      assertEquals(evaluateClosed(program), Value.VInt(1))
+    }
+    check(ml"($fn $read $write)")
+    check(inlined)
+  }
+
+  test("a computed nat predecessor operand runs exactly once when inlined") {
+    val prev = ml"(nat/prev (do (set! !0 (if (= !0 0) 1 2)) (nat/succ nat/zero)))"
+    val fn = ml"(fn [n] (if (nat/zero? n) n nat/zero))"
+    val inlined = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(prev))
+    val program = ml"(let-mut [!0] (do (set! !0 0) (let [x $inlined] !0)))"
+    assert(!Expr.isStable(prev))
+    assert(ExprAnalysis.isTriviallyCheap(ml"(nat/prev n)"))
+    assert(!ExprAnalysis.isTriviallyCheap(prev))
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+  }
+
+  test("comparison lowering reads the left operand before a right operand write") {
+    given Order[Unit] = Order.fromOrdering
+    var id = 0L
+    val fresh = Eval.always {
+      id += 1L
+      id
+    }
+    val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh)
+    val result = compiler.lowerBooleanCompare(
+      BuiltinCompareDomain.IntDomain,
+      ml"!0",
+      CompareRel.Lt,
+      ml"(do (set! !0 2) 2)"
+    ).value
+    val program = ml"(let-mut [!0] (do (set! !0 1) (let [b $result] (if b !0 0))))"
+    assertEquals(evaluateClosed(program), Value.VInt(2))
+  }
+
   test("static let bodies still evaluate each initializer exactly once") {
     // The cell ends at zero if skipped and two if repeated.
     val tick = ml"(do (set! !0 (if (= !0 0) 1 2)) nil)"
@@ -602,7 +644,7 @@ def branch_blowup(args: L) -> Nat:
     )
   }
 
-  test("let-bound cmp_Int boolean observations lower to CompareInt") {
+  test("let-bound cmp_Int boolean observations lower to an Int comparison") {
     TestUtils.checkMatchless("""
 def observe(i, j):
   cmp = cmp_Int(i, j)
@@ -619,15 +661,13 @@ main = observe
 
       assert(
         bools.exists {
-          case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+          case _                                                             => false
         },
         expr.toString
       )
       assert(
         !bools.exists {
-          case Matchless.CheckVariant(_, _, _, famArities) =>
-            famArities == comparisonFamArities
           case Matchless.CheckVariantSet(_, _, _, famArities) =>
             famArities == comparisonFamArities
           case _ =>
@@ -653,7 +693,7 @@ main = observe
       val expr = byName(Identifier.Name("observe"))
       val compare =
         collectBoolExprs(expr).collectFirst {
-          case c @ Matchless.CompareInt(_, Matchless.CompareRel.Ne, _) => c
+          case c @ Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Ne, _) => c
         }
 
       def isMemoizedOperand(
@@ -665,7 +705,7 @@ main = observe
         }
 
       compare match {
-        case Some(Matchless.CompareInt(left, _, right)) =>
+        case Some(Matchless.Compare(BuiltinCompareDomain.IntDomain, left, _, right)) =>
           assert(isMemoizedOperand(left), expr.toString)
           assert(isMemoizedOperand(right), expr.toString)
         case _ =>
@@ -678,8 +718,6 @@ main = observe
 
   private def readsComparisonVariant(expr: Matchless.Expr[Unit]): Boolean =
     collectBoolExprs(expr).exists {
-      case Matchless.CheckVariant(_, _, _, famArities) =>
-        famArities == comparisonVariantArities
       case Matchless.CheckVariantSet(_, _, _, famArities) =>
         famArities == comparisonVariantArities
       case _ =>
@@ -722,16 +760,15 @@ main = (go, pick, same_twice, all_same)
       val goBools = collectBoolExprs(go)
       assert(
         goBools.exists {
-          case Matchless.CompareFloat64(_, Matchless.CompareRel.Gt, _) => true
-          case _                                                       => false
+          case Compare(BuiltinCompareDomain.Float64Domain, _, CompareRel.Gt, _) => true
+          case _                                                                => false
         },
         go.toString
       )
       assert(
         goBools.exists {
-          case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-          case Matchless.CompareLit(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+          case _                                                             => false
         },
         go.toString
       )
@@ -740,8 +777,8 @@ main = (go, pick, same_twice, all_same)
       val pick = byName(Identifier.Name("pick"))
       assert(
         collectBoolExprs(pick).exists {
-          case Matchless.CompareFloat64(_, Matchless.CompareRel.Gt, _) => true
-          case _                                                       => false
+          case Compare(BuiltinCompareDomain.Float64Domain, _, CompareRel.Gt, _) => true
+          case _                                                                => false
         },
         pick.toString
       )
@@ -750,8 +787,8 @@ main = (go, pick, same_twice, all_same)
       val sameTwice = byName(Identifier.Name("same_twice"))
       assert(
         collectBoolExprs(sameTwice).exists {
-          case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+          case _                                                             => false
         },
         sameTwice.toString
       )
@@ -778,7 +815,7 @@ main = three
       assert(readsComparisonVariant(three), three.toString)
       assert(
         !collectBoolExprs(three).exists {
-          case Matchless.CompareInt(_, _, _) => true
+          case Matchless.Compare(BuiltinCompareDomain.IntDomain, _, _, _) => true
           case _                             => false
         },
         three.toString
@@ -900,6 +937,67 @@ main = three
     )
   }
 
+  test("Float64 runtime ties preserve distinct literal keys in predicates") {
+    val pairs = List(
+      (0L, Long.MinValue),
+      (0x7ff8000000000001L, 0x7ff8000000000002L)
+    )
+    pairs.foreach { case (a, b) =>
+      val left = Literal(Lit.Float64.fromRawLongBits(a))
+      val right = Literal(Lit.Float64.fromRawLongBits(b))
+      def predicate(rhs: Literal): BoolExpr[Unit] =
+        Compare(BuiltinCompareDomain.Float64Domain, left, CompareRel.Eq, rhs)
+      val test = predicate(right)
+      assert(!Order[BoolExpr[Unit]].eqv(predicate(left), test))
+      val program = ml"(if $test 1 0)"
+      assertEquals(evaluateClosed(program), Value.VInt(1))
+      assertEquals(SimplifyKnownConditions.simplifyKnownConditions(program), ml"1")
+    }
+  }
+
+  test("swapping zero to the right preserves every relation") {
+    CompareRel.values.foreach { rel =>
+      List(-1, 0, 1).foreach { sign =>
+        assertEquals(rel.swapped.holds(-sign), rel.holds(sign), (rel, sign))
+      }
+    }
+  }
+
+  test("String and Char observations use direct code point relations") {
+    val isLt = mlBool"(variant? c 0 [0 0 0])"
+    assertTestsDirectly(
+      ml"(let [c (Bosatsu.Predef/cmp_String a b)] (if $isLt 1 2))",
+      ml"(if (str/< a b) 1 2)",
+      closed = false
+    )
+    assertTestsDirectly(
+      ml"(let [c (Bosatsu.Predef/cmp_Char a b)] (if $isLt 1 2))",
+      ml"(if (char/< a b) 1 2)",
+      closed = false
+    )
+
+    // UTF-16 code unit order reverses this pair.
+    val inputs = List(
+      (BuiltinCompareDomain.StringDomain, ml""""x\ue000"""", ml""""x𐀀""""),
+      (BuiltinCompareDomain.CharDomain, ml"""(char "\ue000")""", ml"""(char "𐀀")""")
+    )
+    inputs.foreach { case (domain, low, high) =>
+      CompareRel.values.foreach { rel =>
+        val cond = Compare(domain, Local(Identifier.Name("a")), rel, Local(Identifier.Name("b")))
+        val fn = ml"(fn [a b] (if $cond 1 0))"
+        def check(left: Expr[Unit], right: Expr[Unit], cmp: Int): Unit =
+          assertEquals(
+            evaluateClosed(ml"($fn $left $right)"),
+            Value.VInt(if (rel.holds(cmp)) 1 else 0),
+            (domain, rel, cmp)
+          )
+        check(low, high, -1)
+        check(high, low, 1)
+        check(high, high, 0)
+      }
+    }
+  }
+
   test("a comparison that is used as a value is left as it is") {
     val isLt = mlBool"(variant? c 0 [0 0 0])"
     val threeWay = ml"(cond $isLt 1 (variant? c 1 [0 0 0]) 2 :else 3)"
@@ -917,8 +1015,8 @@ main = three
       ml"(let [c $compareAB] (if $isLt (let [c 1] (if $isLt 1 2)) 2))",
       // A different enum family.
       ml"(let [c $compareAB] (if (variant? c 3 [0 0 0 0]) 1 2))",
-      // An ordinary comparison function.
-      ml"(let [c (Bosatsu.Predef/cmp_String a b)] (if $isLt 1 2))",
+      // A user function with the same name as a builtin.
+      ml"(let [c (Example/cmp_String a b)] (if $isLt 1 2))",
       // A single test is already one relation.
       ml"(if (int/> a b) 1 2)",
       // Nested tests of another comparison say nothing about this one.

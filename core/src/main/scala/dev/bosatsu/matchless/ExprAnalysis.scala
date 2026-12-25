@@ -53,20 +53,12 @@ object ExprAnalysis {
 
     def loopBool(b: BoolExpr[A]): Int =
       b match {
-        case CompareLit(expr, _, _) =>
-          1 + loopExpr(expr)
-        case CompareInt(left, _, right) =>
-          1 + loopExpr(left) + loopExpr(right)
-        case CompareInt64(left, _, right) =>
-          1 + loopExpr(left) + loopExpr(right)
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           1 + loopExpr(left) + loopExpr(right)
         case EqualsNat(expr, _) =>
           1 + loopExpr(expr)
         case And(left, right) =>
           1 + loopBool(left) + loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          1 + loopExpr(expr)
         case CheckVariantSet(expr, _, _, _) =>
           1 + loopExpr(expr)
         case SetMut(_, value) =>
@@ -86,6 +78,9 @@ object ExprAnalysis {
     value match {
       case _: CheapExpr[?] =>
         true
+      // Raw PrevNat operands may be computations. Only a cheap operand
+      // makes the decrement cheap, and callers still check stability.
+      case PrevNat(_: CheapExpr[A]) => true
       case cons: ConsExpr =>
         cons.arity == 0
       case _ =>
@@ -153,20 +148,12 @@ object ExprAnalysis {
 
     def loopBool(ex: BoolExpr[A], acc: Set[Bindable]): Set[Bindable] =
       ex match {
-        case CompareLit(expr, _, _) =>
-          loopCheap(expr, acc)
-        case CompareInt(left, _, right) =>
-          loopCheap(right, loopCheap(left, acc))
-        case CompareInt64(left, _, right) =>
-          loopCheap(right, loopCheap(left, acc))
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           loopCheap(right, loopCheap(left, acc))
         case EqualsNat(expr, _) =>
           loopCheap(expr, acc)
         case And(left, right) =>
           loopBool(right, loopBool(left, acc))
-        case CheckVariant(expr, _, _, _) =>
-          loopCheap(expr, acc)
         case CheckVariantSet(expr, _, _, _) =>
           loopCheap(expr, acc)
         case SetMut(_, value) =>

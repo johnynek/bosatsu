@@ -1029,20 +1029,12 @@ class ToolAndLibCommandTest extends FunSuite {
 
     def loopBool(ex: matchless.BoolExpr[?]): Boolean =
       ex match {
-        case matchless.CompareLit(arg, _, _) =>
-          loopExpr(arg)
-        case matchless.CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case matchless.CompareFloat64(left, _, right) =>
+        case matchless.Compare(_, left, _, right) =>
           loopExpr(left) || loopExpr(right)
         case matchless.EqualsNat(arg, _) =>
           loopExpr(arg)
         case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case matchless.CheckVariant(arg, _, _, _) =>
-          loopExpr(arg)
         case matchless.CheckVariantSet(arg, _, _, _) =>
           loopExpr(arg)
         case matchless.SetMut(_, value) =>

@@ -18,7 +18,7 @@ object TestComparisonsDirectly {
   /** Tests a built-in comparison directly where its three-way result is only
     * ever tested.
     *
-    * `cmp_Int`, `cmp_Int64` and `cmp_Float64` return a `Comparison`, and most
+    * The five built-in orders return a `Comparison`, and most
     * code asks it one question: a guard such as `cmp_Float64(x, limit) matches
     * GT` reads one variant. Each such test is a relation of the two operands,
     * so the `Comparison` is never built. Match lowering already does this for
@@ -50,7 +50,7 @@ object TestComparisonsDirectly {
       // all three.
       def test(variants: Set[Int]): BoolExpr[A] =
         comparisonObservation(variants) match {
-          case Right(rel) => domain.comparePredicate(left, rel, right)
+          case Right(rel) => Compare(domain, left, rel, right)
           case Left(_)    => TrueConst
         }
 
@@ -135,8 +135,6 @@ object TestComparisonsDirectly {
 
     def variantTest(cond: BoolExpr[A]): Option[(Binder, Set[Int])] =
       cond match {
-        case CheckVariant(subject, expect, _, _) =>
-          binderOf(subject).map((_, Set(expect)))
         case CheckVariantSet(subject, expect, _, _) =>
           binderOf(subject).map((_, expect.toList.toSet))
         case _ =>
@@ -145,12 +143,8 @@ object TestComparisonsDirectly {
 
     def testOf(cond: BoolExpr[A]): Option[(Compared, CompareRel)] =
       cond match {
-        case CompareInt(left, rel, right) =>
-          Some((Compared(BuiltinCompareDomain.IntDomain, left, right), rel))
-        case CompareInt64(left, rel, right) =>
-          Some((Compared(BuiltinCompareDomain.Int64Domain, left, right), rel))
-        case CompareFloat64(left, rel, right) =>
-          Some((Compared(BuiltinCompareDomain.Float64Domain, left, right), rel))
+        case Compare(domain, left, rel, right) =>
+          Some((Compared(domain, left, right), rel))
         case _ =>
           None
       }
@@ -304,8 +298,6 @@ object TestComparisonsDirectly {
         comparisons: Set[Binder]
     ): Env => BoolExpr[A] =
       boolExpr match {
-        case CheckVariant(subject, expect, _, _) =>
-          planTest(boolExpr, subject, isVariant(expect), Set(expect))
         case CheckVariantSet(subject, expect, _, _) =>
           planTest(boolExpr, subject, expect.forall(isVariant), expect.toList.toSet)
         case And(left, right) =>
@@ -323,8 +315,7 @@ object TestComparisonsDirectly {
         case LetMutBool(name, in) =>
           val plannedIn = planBool(in, comparisons)
           env => LetMutBool(name, plannedIn(env))
-        case CompareLit(_, _, _) | CompareInt(_, _, _) | CompareInt64(_, _, _) |
-            CompareFloat64(_, _, _) | EqualsNat(_, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) | TrueConst =>
           // these hold only cheap expressions, which hold no tests
           readsIn(boolExpr)
           _ => boolExpr

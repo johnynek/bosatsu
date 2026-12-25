@@ -609,7 +609,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           initialized: Set[LocalAnonMut]
       )(body: T[Code.Statement]): T[Code.Statement]
       def preparedCall(fn: Expr[K], value: Code.ValueLike): T[Option[Code.Ident]]
-      def intPlan[A <: K](block: LetMut[A]): T[Option[IntLoop.Plan[A]]]
+      def intPlan(block: LetMut[K]): T[Option[IntLoop.Plan[K]]]
       def withNative[A](bindings: Map[Code.Ident, T[Code.ValueLike]])(in: T[A]): T[A]
       def boxed(id: Code.Ident): T[Code.ValueLike]
       def inFnStatement[A](in: T[A]): T[A]
@@ -847,82 +847,47 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def boolToValue(boolExpr: BoolExpr[K]): T[Code.ValueLike] =
         boolExpr match {
-          case CompareLit(expr, rel, lit) =>
-            innerToValue(expr).flatMap { vl =>
-              lit match {
-                case c: Lit.Chr =>
-                  vl.onExpr { e =>
-                    rel match {
-                      case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
-                        // each code point has exactly one Char value, and
-                        // this one is a constant to the C compiler
-                        pv(e.bin(compareRelBinOp(rel), charLiteral(c)))
-                      case _ =>
-                        pv(charCodePoint(e).bin(compareRelBinOp(rel), Code.IntLiteral(c.toCodePoint)))
-                    }
-                  }(newLocalName)
-                case Lit.Str(_) =>
-                  vl.onExpr { e =>
-                    literal(lit).flatMap { litStr =>
+          case Compare(BuiltinCompareDomain.IntDomain, left, rel, Compare.intZero) =>
+            innerToValue(left).flatMap(_.onExpr(compareIntZeroExpr(_, rel))(newLocalName))
+          case Compare(BuiltinCompareDomain.IntDomain, Compare.intZero, rel, right) =>
+            innerToValue(right).flatMap(_.onExpr(compareIntZeroExpr(_, rel.swapped))(newLocalName))
+          case Compare(domain, left, rel, right) =>
+            (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
+              lv.onExpr { lhs =>
+                domain match {
+                  case BuiltinCompareDomain.IntDomain =>
+                    compareIntExpr(lhs, rel, rv)
+                  case BuiltinCompareDomain.Int64Domain =>
+                    rv.onExpr(compareInt64Expr(lhs, rel, _))(newLocalName)
+                  case BuiltinCompareDomain.Float64Domain =>
+                    compareFloat64Expr(lhs, rel, rv)
+                  case BuiltinCompareDomain.CharDomain =>
+                    rv.onExpr { rhs =>
+                      val op = compareRelBinOp(rel)
                       rel match {
                         case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
-                          binaryPredicate(
-                            RuntimeIdent("bsts_string_equals"),
-                            e,
-                            litStr,
-                            rel == matchless.CompareRel.Ne
-                          )
+                          // Each code point has exactly one Char representation.
+                          pv(lhs.bin(op, rhs))
                         case _ =>
-                          Code.ValueLike
-                            .applyArgs(
-                              RuntimeIdent("bsts_string_cmp"),
-                              NonEmptyList(e, litStr :: Nil)
-                            )(newLocalName)
-                            .flatMap(
-                              _.onExpr(cmp => pv(compareCmpResult(cmp, rel)))(newLocalName)
-                            )
+                          pv(charCodePoint(lhs).bin(op, charCodePoint(rhs)))
                       }
+                    }(newLocalName)
+                  case BuiltinCompareDomain.StringDomain =>
+                    rel match {
+                      case matchless.CompareRel.Eq | matchless.CompareRel.Ne =>
+                        binaryPredicate(
+                          RuntimeIdent("bsts_string_equals"),
+                          lhs,
+                          rv,
+                          rel == matchless.CompareRel.Ne
+                        )
+                      case _ =>
+                        rv.onExpr { rhs =>
+                          pv(compareCmpResult(RuntimeIdent("bsts_string_cmp")(lhs, rhs), rel))
+                        }(newLocalName)
                     }
-                  }(newLocalName)
-                case Lit.Integer(_) =>
-                  vl.onExpr { e =>
-                    literal(lit).flatMap { litStr =>
-                      compareIntExpr(e, rel, litStr)
-                    }
-                  }(newLocalName)
-                case _: Lit.Float64 =>
-                  vl.onExpr { e =>
-                    literal(lit).flatMap { litFloat =>
-                      compareFloat64Expr(e, rel, litFloat)
-                    }
-                  }(newLocalName)
-              }
-            }
-          case CompareInt(left, rel, right) =>
-            (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr { leftExpr =>
-                rv.onExpr {
-                  case Code.Apply(
-                        Code.Ident(ClangGen.integerFromInt.name),
-                        Code.IntLiteral(0) :: Nil
-                      ) =>
-                    compareIntZeroExpr(leftExpr, rel)
-                  case rightExpr =>
-                    compareIntExpr(leftExpr, rel, rightExpr)
-                }(newLocalName)
+                }
               }(newLocalName)
-            }
-          case CompareInt64(left, rel, right) =>
-            (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareInt64Expr(leftExpr, rel, _))(newLocalName))(
-                newLocalName
-              )
-            }
-          case CompareFloat64(left, rel, right) =>
-            (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
-              lv.onExpr(leftExpr => rv.onExpr(compareFloat64Expr(leftExpr, rel, _))(newLocalName))(
-                newLocalName
-              )
             }
           case EqualsNat(expr, nat) =>
             val fn = nat match {
@@ -936,7 +901,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             (boolToValue(e1), boolToValue(e2))
               .flatMapN((a, b) => andCode(a, b))
 
-          case CheckVariant(expr, expect, _, famArities) =>
+          case CheckVariantSet(expr, NonEmptyList(expect, Nil), _, famArities) =>
             innerToValue(expr).flatMap { vl =>
               val layout = EnumLayout.of(famArities)
               vl.onExpr { expr =>
@@ -1035,10 +1000,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           result: Code.ValueLike
       ): T[Code.ValueLike] =
         boolExpr match {
-          case TrueConst | CheckVariant(_, _, _, _) |
-              CheckVariantSet(_, _, _, _) | CompareLit(_, _, _) |
-              CompareInt(_, _, _) | CompareInt64(_, _, _) |
-              CompareFloat64(_, _, _) | EqualsNat(_, _) =>
+          case TrueConst | CheckVariantSet(_, _, _, _) | Compare(_, _, _, _) | EqualsNat(_, _) =>
             // these only read: see hasSideEffect
             pv(result)
           case And(e1, e2) =>
@@ -1403,7 +1365,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         }._2
       }
 
-      def innerApp[K1 <: K](app: App[K1]): T[Code.ValueLike] =
+      def innerApp(app: App[K]): T[Code.ValueLike] =
         app match {
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
             lowerAppChain(binary)
@@ -1411,7 +1373,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             applyExpr(fn, args.traverse(lowerArgument), ordered = false)
         }
 
-      def intLoop[A <: K](plan: IntLoop.Plan[A]): T[Code.ValueLike] = {
+      def intLoop(plan: IntLoop.Plan[K]): T[Code.ValueLike] = {
         import IntLoop.{Body, Term}
         val int64 = TypeIdent.Named("int64_t")
         val loop = plan.loop
@@ -1437,7 +1399,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             case r: Term.Read  => pv(RuntimeIdent("bsts_integer_from_int64")(native(r)))
           }
 
-          def emit(body: Body[A]): T[Code.ValueLike] = body match {
+          def emit(body: Body[K]): T[Code.ValueLike] = body match {
             case Body.Finish(exit) => innerToValue(exit)
             case Body.Branch(cond, test, yes, no) =>
               val check = test match {
@@ -1830,8 +1792,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           case loop @ WhileExpr(_, _, _) => whileValue(loop, Set.empty)
         }
 
-      def whileValue[K1 <: K](
-          loop: WhileExpr[K1],
+      def whileValue(
+          loop: WhileExpr[K],
           initialized: Set[LocalAnonMut]
       ): T[Code.ValueLike] =
         for {
@@ -1839,8 +1801,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           res <- innerToValue(loop.result)
         } yield stmt +: res
 
-      def whileStatement[K1 <: K](
-          loop: WhileExpr[K1],
+      def whileStatement(
+          loop: WhileExpr[K],
           initialized: Set[LocalAnonMut],
           body: T[Code.ValueLike]
       ): T[Code.Statement] =
@@ -1860,9 +1822,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
         }
 
-      def fnStatement[K1 <: K](
+      def fnStatement(
           fnName: Code.Ident,
-          fn: Lambda[K1],
+          fn: Lambda[K],
           worker: Option[Worker[K]]
       ): T[Code.Statement] =
         inFnStatement(fn match {
@@ -2449,7 +2411,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               }
             }
 
-          def intPlan[A <: K](block: LetMut[A]): T[Option[IntLoop.Plan[A]]] =
+          def intPlan(block: LetMut[K]): T[Option[IntLoop.Plan[K]]] =
             update { s =>
               val (plan, left) = IntLoop.plan(block, s.proofsLeft)
               if (left == s.proofsLeft) (s, plan)

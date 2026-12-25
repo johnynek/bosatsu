@@ -123,8 +123,6 @@ object Lowering {
 
     val patterns = new PatternCompiler(from, variantOf, makeAnon)
 
-    val eqIntName = PredefNames.eq_Int
-    val eqFloat64Name = PredefName.value("eq_Float64")
     val someConstructor = PredefNames.Some
     val noneConstructor = PredefName.constructor("None")
 
@@ -168,21 +166,6 @@ object Lowering {
     // as the native implementations of those externals are the standard
     // runtime's. The compiler does not check native code (see
     // Int64Intrinsics).
-    def eqBuiltinDomain(
-        pack: PackageName,
-        fnName: Bindable
-    ): Option[BuiltinCompareDomain] =
-      if ((pack == PackageName.PredefName) && (fnName == eqIntName))
-        Some(BuiltinCompareDomain.IntDomain)
-      else if ((pack == PackageName.PredefName) && (fnName == eqFloat64Name))
-        Some(BuiltinCompareDomain.Float64Domain)
-      else
-        Int64Intrinsics.get(pack, fnName) match {
-          case Some(Int64Intrinsics.Intrinsic.EqInt64) =>
-            Some(BuiltinCompareDomain.Int64Domain)
-          case _ => None
-        }
-
     def maybeLiteralIntValue(expr: TypedExpr[A]): Option[java.math.BigInteger] =
       expr match {
         case TypedExpr.Literal(Lit.Integer(value), _, _) =>
@@ -191,7 +174,6 @@ object Lowering {
           None
       }
 
-    // Sound for the same reason as the builtin compares above.
     def maybeLiteralInt64App(
         fn: TypedExpr[A],
         args: List[TypedExpr[A]]
@@ -272,22 +254,9 @@ object Lowering {
         case SetMut(mut, e) => SetMut(mut, substituteLocals(m, e))
         case And(b1, b2)    =>
           And(substituteLocalsBool(m, b1), substituteLocalsBool(m, b2))
-        case CompareLit(x, rel, l) =>
-          CompareLit(substituteLocalsCheap(m, x), rel, l)
-        case CompareInt(left, rel, right) =>
-          CompareInt(
-            substituteLocalsCheap(m, left),
-            rel,
-            substituteLocalsCheap(m, right)
-          )
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(
-            substituteLocalsCheap(m, left),
-            rel,
-            substituteLocalsCheap(m, right)
-          )
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(
+        case Compare(domain, left, rel, right) =>
+          Compare(
+            domain,
             substituteLocalsCheap(m, left),
             rel,
             substituteLocalsCheap(m, right)
@@ -295,8 +264,6 @@ object Lowering {
         case EqualsNat(x, n) =>
           EqualsNat(substituteLocalsCheap(m, x), n)
         case TrueConst                           => TrueConst
-        case CheckVariant(expr, expect, sz, fam) =>
-          CheckVariant(substituteLocalsCheap(m, expr), expect, sz, fam)
         case CheckVariantSet(expr, expect, sz, fam) =>
           CheckVariantSet(substituteLocalsCheap(m, expr), expect, sz, fam)
         case LetBool(b, a, in) =>
@@ -800,7 +767,7 @@ object Lowering {
                       TypedExpr.Global(pack, fnName: Bindable, _, _),
                       NonEmptyList(left, right :: Nil)
                     ) =>
-                  eqBuiltinDomain(pack, fnName) match {
+                  BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
                     case Some(domain) =>
                       (
                         loop(left, unnameSlots),

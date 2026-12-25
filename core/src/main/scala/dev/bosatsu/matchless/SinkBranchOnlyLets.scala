@@ -1,15 +1,9 @@
 package dev.bosatsu.matchless
 
-import Expr.hasSideEffect
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
 object SinkBranchOnlyLets {
-  private def canSinkBranchOnlyLet[A](value: Expr[A]): Boolean =
-    !hasSideEffect(value) &&
-      !Expr.readsMutable(value) &&
-      !Expr.containsWhileExpr(value)
-
   // Defer pure work until the branches that actually need it after inlining
   // has exposed control flow. This is the Matchless analogue of the existing
   // TypedExpr let-to-match sinking rewrite.
@@ -28,7 +22,7 @@ object SinkBranchOnlyLets {
         value: Expr[A],
         in: Expr[A]
     ): Option[Expr[A]] =
-      if (!canSinkBranchOnlyLet(value)) None
+      if (!Expr.isStable(value)) None
       else
         in match {
           case If(cond, thenExpr, elseExpr)
@@ -87,9 +81,7 @@ object SinkBranchOnlyLets {
           LetBool(arg, loopExpr(value), loopBool(in))
         case LetMutBool(name, in) =>
           LetMutBool(name, loopBool(in))
-        case CompareLit(_, _, _) | CompareInt(_, _, _) | CompareInt64(_, _, _) |
-            CompareFloat64(_, _, _) | EqualsNat(_, _) | CheckVariant(_, _, _, _) |
-            CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which hold no lets
           boolExpr
       }

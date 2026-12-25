@@ -5,6 +5,16 @@ import dev.bosatsu.{Lit, PredefImpl, StringUtil}
 enum CompareRel derives CanEqual {
   case Eq, Ne, Lt, Lte, Gt, Gte
 
+  def swapped: CompareRel =
+    this match {
+      case CompareRel.Eq  => CompareRel.Eq
+      case CompareRel.Ne  => CompareRel.Ne
+      case CompareRel.Lt  => CompareRel.Gt
+      case CompareRel.Lte => CompareRel.Gte
+      case CompareRel.Gt  => CompareRel.Lt
+      case CompareRel.Gte => CompareRel.Lte
+    }
+
   def holds(cmp: Int): Boolean =
     this match {
       case CompareRel.Eq  => cmp == 0

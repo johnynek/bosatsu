@@ -120,73 +120,22 @@ object SimplifyKnownConditions {
         case _                                  => None
       }
 
-    def compareLitBoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Lit
-    ): Option[Boolean] =
-      left match {
-        case Literal(found) =>
-          rel.compareLiterals(found, right)
-        case _ =>
-          None
-      }
-
-    def compareIntBoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (Literal(Lit.Integer(lhs)), Literal(Lit.Integer(rhs))) =>
-          Some(rel.holds(lhs.compareTo(rhs)))
-        case _ =>
-          None
-      }
-
-    def compareInt64BoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (LitInt64(lhs), LitInt64(rhs)) =>
-          Some(rel.holds(java.lang.Long.compare(lhs, rhs)))
-        case _ =>
-          None
-      }
-
-    def compareFloat64BoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (Literal(lhs: Lit.Float64), Literal(rhs: Lit.Float64)) =>
-          Some(rel.compareFloat64(lhs.toDouble, rhs.toDouble))
-        case _ =>
-          None
-      }
-
     def boolValue(ex: BoolExpr[A], env: KnownEnv): Option[Boolean] =
       ex match {
-        case CompareLit(expr, rel, lit) =>
-          knownValue(expr, env, Set.empty, Set.empty).flatMap(compareLitBoolValue(_, rel, lit))
-        case CompareInt(left, rel, right) =>
+        case Compare(domain, left, rel, right) =>
           (
             knownValue(left, env, Set.empty, Set.empty),
             knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareIntBoolValue(_, rel, _))
-        case CompareInt64(left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareInt64BoolValue(_, rel, _))
-        case CompareFloat64(left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareFloat64BoolValue(_, rel, _))
+          ) match {
+            case (Some(LitInt64(a)), Some(LitInt64(b)))
+                if domain == BuiltinCompareDomain.Int64Domain =>
+              Some(rel.holds(java.lang.Long.compare(a, b)))
+            case (Some(Literal(a)), Some(Literal(b)))
+                if domain == BuiltinCompareDomain.ofLiteral(a) &&
+                  domain == BuiltinCompareDomain.ofLiteral(b) =>
+              rel.compareLiterals(a, b)
+            case _ => None
+          }
         case EqualsNat(expr, nat) =>
           knownNatTag(expr, env).map(_ == nat)
         case And(left, right) =>
@@ -200,8 +149,6 @@ object SimplifyKnownConditions {
             case _ =>
               None
           }
-        case CheckVariant(expr, expect, _, famArities) =>
-          knownEnumTag(expr, env, famArities).map(_ == expect)
         case CheckVariantSet(expr, expect, _, famArities) =>
           knownEnumTag(expr, env, famArities).map(v => expect.exists(_ == v))
         case LetBool(arg, value, in) =>
@@ -275,14 +222,8 @@ object SimplifyKnownConditions {
 
     def recurBool(ex: BoolExpr[A], env: KnownEnv): BoolExpr[A] =
       ex match {
-        case CompareLit(expr, rel, lit) =>
-          CompareLit(recurExprCheap(expr, env), rel, lit)
-        case CompareInt(left, rel, right) =>
-          CompareInt(recurExprCheap(left, env), rel, recurExprCheap(right, env))
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(recurExprCheap(left, env), rel, recurExprCheap(right, env))
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(recurExprCheap(left, env), rel, recurExprCheap(right, env))
+        case Compare(domain, left, rel, right) =>
+          Compare(domain, recurExprCheap(left, env), rel, recurExprCheap(right, env))
         case EqualsNat(expr, nat) =>
           EqualsNat(recurExprCheap(expr, env), nat)
         case And(left, right) =>
@@ -291,8 +232,6 @@ object SimplifyKnownConditions {
             case (left1, TrueConst)  => left1
             case (left1, right1)     => And(left1, right1)
           }
-        case CheckVariant(expr, expect, size, famArities) =>
-          CheckVariant(recurExprCheap(expr, env), expect, size, famArities)
         case CheckVariantSet(expr, expect, size, famArities) =>
           CheckVariantSet(
             recurExprCheap(expr, env),

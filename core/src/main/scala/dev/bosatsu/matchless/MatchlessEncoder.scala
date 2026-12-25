@@ -70,20 +70,6 @@ private[matchless] object MatchlessEncoder {
   def number(i: Long): Edn = ESymbol(i.toString)
   def numbers(is: List[Int]): Edn = EVector(is.map(i => number(i)))
 
-  // A set of tags with different payloads is a tag-only test, as in
-  // SwitchVariant.toIfElse. Index the family once even for large sets.
-  def variantSetSize(
-      tags: NonEmptyList[Int],
-      family: List[Int]
-  ): Option[Int] = {
-    val arities = family.toVector
-    if (!tags.forall(t => t >= 0 && t < arities.length)) None
-    else {
-      val first = arities(tags.head)
-      Some(if (tags.tail.forall(t => arities(t) == first)) first else 0)
-    }
-  }
-
   // Preserve an explicit size only when the family cannot reproduce the
   // original node, e.g. a tag-only check of a nonempty variant.
   def enumForm(
@@ -293,14 +279,12 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
   def bool(b: BoolExpr[A]): Eval[Edn] = Eval.defer {
     b match {
       case TrueConst             => Eval.now(EBool(true))
-      case CompareLit(c, rel, l) =>
+      case Compare(domain, c, rel, Literal(l)) if BuiltinCompareDomain.ofLiteral(l) == domain =>
         expr(c).map(form(relations(rel), _, literal(l)))
-      case CompareInt(l, rel, r)     => compare("int", l, rel, r)
-      case CompareInt64(l, rel, r)   => compare("i64", l, rel, r)
-      case CompareFloat64(l, rel, r) => compare("f64", l, rel, r)
+      case Compare(domain, l, rel, r) => compare(domain.namespace, l, rel, r)
       case EqualsNat(c, nat)         =>
         expr(c).map(form(if (nat.isZero) "nat/zero?" else "nat/succ?", _))
-      case CheckVariant(c, tag @ (0 | 1), 0, 0 :: 0 :: Nil) =>
+      case CheckVariantSet(c, NonEmptyList(tag @ (0 | 1), Nil), None, 0 :: 0 :: Nil) =>
         expr(c).map { value =>
           // Numeric and character literals are also EDN symbols, but only
           // references may stand alone as a predicate.
@@ -310,15 +294,14 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
             case _ => form(if (tag == 1) "true?" else "false?", value)
           }
         }
-      case CheckVariant(c, v, size, fam) =>
-        expr(c).map(enumForm("variant?", size, fam, fam.lift(v))(_, number(v)))
       case CheckVariantSet(c, tags, size, fam) =>
-        expr(c).map(
-          enumForm("variant-set?", size, fam, variantSetSize(tags, fam))(
-            _,
-            numbers(tags.toList)
-          )
-        )
+        expr(c).map { value =>
+          val layout = size.toList.map(s => number(s)) :+ numbers(fam)
+          tags.tail match {
+            case Nil => form("variant?", (value :: number(tags.head) :: layout)*)
+            case _   => form("variant-set?", (value :: numbers(tags.toList) :: layout)*)
+          }
+        }
       case And(l, r) =>
         (bool(l), bool(r)).mapN { (x, y) =>
           y match {

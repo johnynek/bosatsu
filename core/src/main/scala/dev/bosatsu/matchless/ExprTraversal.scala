@@ -18,6 +18,27 @@ object ExprTraversal {
       more: B => Boolean
   )(
       step: (B, ExprOrBool[A]) => B
+  ): B =
+    walk(expr, initial, Walk.Structure)(more)(step)
+
+  // A structural fold counts every mention of a cell. A value walk only
+  // visits reads, including the result of a while. When checking effects of
+  // evaluation, closure creation evaluates captures and defers the body.
+  private enum Walk derives CanEqual {
+    case Structure, Values, Evaluation
+  }
+
+  private[matchless] def existsValue[A](expr: ExprOrBool[A], enterBodies: Boolean)(
+      test: ExprOrBool[A] => Boolean
+  ): Boolean = {
+    val mode = if (enterBodies) Walk.Values else Walk.Evaluation
+    walk(expr, false, mode)(found => !found)((_, node) => test(node))
+  }
+
+  private def walk[A, B](expr: ExprOrBool[A], initial: B, mode: Walk)(
+      more: B => Boolean
+  )(
+      step: (B, ExprOrBool[A]) => B
   ): B = {
     @annotation.tailrec
     def loop(todo: List[ExprOrBool[A]], previous: B): B =
@@ -26,7 +47,8 @@ object ExprTraversal {
           val acc = step(previous, head)
           head match {
             case Lambda(captures, _, _, body) =>
-              loop(body :: captures ::: tail, acc)
+              val rest = captures ::: tail
+              loop(if (mode == Walk.Evaluation) rest else body :: rest, acc)
             case WhileExpr(cond, effectExpr, result) =>
               loop(cond :: effectExpr :: result :: tail, acc)
             case App(fn, args) =>
@@ -34,7 +56,7 @@ object ExprTraversal {
             case Let(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMut(name, in) =>
-              loop(name :: in :: tail, acc)
+              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
@@ -47,28 +69,20 @@ object ExprTraversal {
               loop(arg :: tail, acc)
             case GetStructElement(arg, _, _) =>
               loop(arg :: tail, acc)
-            case CompareLit(arg, _, _) =>
-              loop(arg :: tail, acc)
-            case CompareInt(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareInt64(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareFloat64(left, _, right) =>
+            case Compare(_, left, _, right) =>
               loop(left :: right :: tail, acc)
             case EqualsNat(arg, _) =>
               loop(arg :: tail, acc)
             case And(left, right) =>
               loop(left :: right :: tail, acc)
-            case CheckVariant(arg, _, _, _) =>
-              loop(arg :: tail, acc)
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(target, value) =>
-              loop(target :: value :: tail, acc)
+              loop(if (mode == Walk.Structure) target :: value :: tail else value :: tail, acc)
             case LetBool(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMutBool(name, in) =>
-              loop(name :: in :: tail, acc)
+              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
                 LocalAnonMut(_) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
                 MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |

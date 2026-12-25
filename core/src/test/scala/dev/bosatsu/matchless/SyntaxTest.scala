@@ -53,8 +53,8 @@ class SyntaxTest extends munit.FunSuite {
     val test = mlBool"(variant-set? $x [1 2] [0 2 2])"
     val projection = ml"(get-enum $x 2 1 [0 2 2])"
     val ctor = ml"(make-enum 1 [0 2 2])"
-    exact(test, CheckVariantSet(x, NonEmptyList.of(1, 2), 2, List(0, 2, 2)))
-    exact(mlBool"(variant? $x 1 [0 2])", CheckVariant(x, 1, 2, List(0, 2)))
+    exact(test, CheckVariantSet(x, NonEmptyList.of(1, 2), None, List(0, 2, 2)))
+    exact(mlBool"(variant? $x 1 [0 2])", CheckVariantSet.one(x, 1, List(0, 2)))
     exact(projection, GetEnumElement(x, 2, 1, 2, List(0, 2, 2)))
     exact(ctor, MakeEnum(1, 2, List(0, 2, 2)))
     exact(tryMl("(make-enum 1 [0 2 2])").get, ctor)
@@ -244,7 +244,7 @@ class SyntaxTest extends munit.FunSuite {
     assertEquals(calls, 5)
     exact(
       matchlessBool(next())("(int/= A.B/x A.B/x)"),
-      CompareInt(global, CompareRel.Eq, global)
+      Compare(BuiltinCompareDomain.IntDomain, global, CompareRel.Eq, global)
     )
     assertEquals(calls, 6)
   }
