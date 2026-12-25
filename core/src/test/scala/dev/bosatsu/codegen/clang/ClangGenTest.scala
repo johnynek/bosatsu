@@ -446,6 +446,31 @@ main = classify
     }
   }
 
+  test("embedded NUL string comparisons negate equality and share one literal") {
+    val fn = ml"""
+      (fn [s]
+        [(if (= s "ab\u0000cde") 1 0)
+         (if (not= s "ab\u0000cde") 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assertEquals("bsts_string_equals".r.findAllIn(code).length, 2, code)
+    assertEquals("!bsts_string_equals".r.findAllIn(code).length, 1, code)
+    assertEquals("BSTS_STATIC_STRING_INIT".r.findAllIn(code).length, 1, code)
+    assert(code.contains("""BSTS_STATIC_STRING_INIT(6, "ab" "\x0" "cde")"""), code)
+    assert(!code.contains("bsts_string_from_utf8_bytes_copy"), code)
+  }
+
+  test("numeric literal inequalities negate the runtime equality predicates") {
+    val fn = ml"""
+      (fn [n f]
+        [(if (not= n 18446744073709551617N) 1 0)
+         (if (not= f -0.0) 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assert(code.contains("!bsts_integer_equals"), code)
+    assert(code.contains("!bsts_float64_equals"), code)
+  }
+
   test("segmented string search lowers cleanly in C") {
     val hasFooPm = typeCheckPackage("""package Test
 

@@ -208,9 +208,8 @@ object ToValue {
         }
       }
       def toFn: Scope => A
-      def withScope(ws: Scope => Scope): Scoped[A]
 
-      // map and withScope build each closure at the call site, so every
+      // mapI builds each closure at the call site, so every
       // interpreter node gets its own monomorphic closure instead of sharing
       // one megamorphic andThen.
       inline def mapI[B](inline fn: A => B): Scoped[B] =
@@ -218,23 +217,14 @@ object ToValue {
           case Static(a)  => Static(fn(a))
           case Dynamic(f) => Dynamic(s => fn(f(s)))
         }
-
-      inline def withScopeI(inline ws: Scope => Scope): Scoped[A] =
-        this match {
-          case st @ Static(_) => st
-          case Dynamic(f)     => Dynamic(s => f(ws(s)))
-        }
     }
     case class Dynamic[A](toFn: Scope => A) extends Scoped[A] {
       def apply(s: Scope) = toFn(s)
       def map[B](fn: A => B): Scoped[B] = Dynamic(toFn.andThen(fn))
-      def withScope(ws: Scope => Scope): Scoped[A] =
-        Dynamic(ws.andThen(toFn))
     }
     case class Static[A](value: A) extends Scoped[A] {
       def apply(s: Scope) = value
       def map[B](fn: A => B): Scoped[B] = Static(fn(value))
-      def withScope(ws: Scope => Scope): Scoped[A] = this
       def toFn = Function.const(value)
     }
 
@@ -319,6 +309,27 @@ object ToValue {
             }
         }
 
+      private def bind[A](
+          name: Either[LocalAnon, Bindable],
+          value: Scoped[Value],
+          in: Scoped[A]
+      ): Scoped[A] =
+        in match {
+          case Static(result) =>
+            // A constant body needs no binding, but the initializer can write cells.
+            value.mapI(_ => result)
+          case Dynamic(body) =>
+            name match {
+              case Right(b) =>
+                Dynamic(scope => body(scope.let(b, value(scope))))
+              case Left(LocalAnon(id)) =>
+                Dynamic { scope =>
+                  val v = value(scope)
+                  body(scope.copy(anon = scope.anon.updated(id, v)))
+                }
+            }
+        }
+
       // evaluating boolExpr can mutate an existing value in muts
       private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
         ix match {
@@ -378,20 +389,7 @@ object ToValue {
               true
             }
           case LetBool(localOrBind, value, in) =>
-            val valueF = loop(value)
-            val inF = boolExpr(in)
-
-            localOrBind match {
-              case Right(b) =>
-                inF.withScopeI { (scope: Scope) =>
-                  scope.let(b, valueF(scope))
-                }
-              case Left(LocalAnon(l)) =>
-                inF.withScopeI { (scope: Scope) =>
-                  val vv = valueF(scope)
-                  scope.copy(anon = scope.anon.updated(l, vv))
-                }
-            }
+            bind(localOrBind, loop(value), boolExpr(in))
           case lm @ LetMutBool(_, _) =>
             val (anonMuts, in) = lm.flatten
             val inF = boolExpr(in)
@@ -530,20 +528,7 @@ object ToValue {
               fn.applyAll(args)
             }
           case Let(localOrBind, value, in) =>
-            val valueF = loop(value)
-            val inF = loop(in)
-
-            localOrBind match {
-              case Right(b) =>
-                inF.withScopeI { (scope: Scope) =>
-                  scope.let(b, valueF(scope))
-                }
-              case Left(LocalAnon(l)) =>
-                inF.withScopeI { (scope: Scope) =>
-                  val vv = valueF(scope)
-                  scope.copy(anon = scope.anon.updated(l, vv))
-                }
-            }
+            bind(localOrBind, loop(value), loop(in))
           case lm @ LetMut(_, _) =>
             val (anonMuts, in) = lm.flatten
             val inF = loop(in)

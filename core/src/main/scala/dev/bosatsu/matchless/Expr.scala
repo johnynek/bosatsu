@@ -314,8 +314,9 @@ object Expr {
           true
         case Lambda(captures, _, _, body) =>
           captures.exists(loopExpr) || loopExpr(body)
-        case WhileExpr(cond, effectExpr, _) =>
-          loopBool(cond) || loopExpr(effectExpr)
+        case WhileExpr(_, _, _) =>
+          // Even zero iterations end with a read of the result cell.
+          true
         case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
           existsApp2(app)(loopExpr)
         case App(fn, args) =>
@@ -630,9 +631,10 @@ object Expr {
         hasSideEffect(b) || hasSideEffect(x)
       case LetMut(_, in) => hasSideEffect(in)
       case PrevNat(n)    => hasSideEffect(n)
-      case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat |
-          Lambda(_, _, _, _) =>
-        // making a lambda or const is a pure function
+      case Lambda(captures, _, _, _) =>
+        // Closure creation evaluates the captures and defers the body.
+        captures.exists(hasSideEffect(_))
+      case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
         false
       case WhileExpr(_, _, _) =>
         // not all while loops have side effects technically, but we assume yes
@@ -1067,11 +1069,7 @@ case class EqualsNat[A](expr: CheapExpr[A], nat: DataRepr.Nat)
     extends BoolExpr[A]
 // 1 if both are > 0
 case class And[A](e1: BoolExpr[A], e2: BoolExpr[A]) extends BoolExpr[A]
-// checks if variant matches, and if so, writes to
-// a given mut
-// Note: this remains distinct from CheckVariantSet(NonEmptyList.one(...)).
-// Several lowering/optimization paths produce singleton checks directly and
-// keeping this node avoids broader cross-pass churn in this PR.
+// Tests a single variant without modifying any bindings.
 case class CheckVariant[A](
     expr: CheapExpr[A],
     expect: Int,
