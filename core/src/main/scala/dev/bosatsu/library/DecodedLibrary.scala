@@ -1,7 +1,7 @@
 package dev.bosatsu.library
 
 import _root_.bosatsu.{TypedAst => proto}
-import cats.MonadError
+import cats.{Applicative, MonadError}
 import cats.data.{NonEmptyChain, StateT, Validated, ValidatedNec}
 import cats.syntax.all._
 import dev.bosatsu.hashing.{Algo, Hashed, HashValue}
@@ -18,6 +18,39 @@ import dev.bosatsu.{
 import scala.collection.immutable.{SortedMap, SortedSet}
 import org.typelevel.paiges.Doc
 
+/** A major release needs the previous artifact's hash and history, but
+  * never uses its packages. They may require a different runtime. Only
+  * fully decoded libraries can be used as dependencies or compared by API.
+  */
+sealed trait PreviousLibrary[A] {
+  def version: Version
+  def hashValue: HashValue[A]
+  def protoLib: proto.Library
+  def publicDepsForDiff: List[proto.LibDependency]
+}
+
+object PreviousLibrary {
+  private[library] final case class History[A](
+      version: Version,
+      hashValue: HashValue[A],
+      protoLib: proto.Library
+  ) extends PreviousLibrary[A] {
+    def publicDepsForDiff: List[proto.LibDependency] = Nil
+  }
+
+  private[bosatsu] def load[F[_]: Applicative, A](
+      lib: Hashed[A, proto.Library],
+      next: Version
+  )(
+      decode: Hashed[A, proto.Library] => F[DecodedLibrary[A]]
+  ): F[PreviousLibrary[A]] =
+    Library.getVersion(lib.arg) match {
+      case Some(v) if v.justBefore(next) && v.diffKindTo(next).isMajor =>
+        Applicative[F].pure(History(v, lib.hash, lib.arg))
+      case _ => decode(lib).widen[PreviousLibrary[A]]
+    }
+}
+
 case class DecodedLibrary[A](
     name: Name,
     version: Version,
@@ -25,7 +58,10 @@ case class DecodedLibrary[A](
     protoLib: proto.Library,
     interfaces: List[Package.Interface],
     implementations: PackageMap.Typed[Any]
-) {
+) extends PreviousLibrary[A] {
+  def publicDepsForDiff: List[proto.LibDependency] =
+    protoLib.publicDependencies.toList
+
   def docBaseUrl: Option[String] =
     DecodedLibrary.normalizeDocBaseUrl(protoLib.docBaseUrl)
 

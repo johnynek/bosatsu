@@ -14,7 +14,7 @@ object SimplifyKnownConditions {
   // can collapse branches such as `let x = False in if x then ... else ...`.
   def simplifyKnownConditions[A](
       expr: Expr[A],
-      foldConstants: Boolean = false
+      phase: CleanupPhase
   ): Expr[A] = {
     case class KnownEnv(
         bindables: Map[Bindable, Expr[A]],
@@ -321,8 +321,8 @@ object SimplifyKnownConditions {
         case Global(_, pack, name) =>
           args.tail match {
             case Nil =>
-              FoldConstants.unary(pack, name, resolve(args.head), foldConstants)
-            case right :: Nil if foldConstants =>
+              FoldConstants.unary(pack, name, resolve(args.head), phase)
+            case right :: Nil if phase == CleanupPhase.AfterGlobalInlining =>
               FoldConstants.binary(pack, name, resolve(args.head), resolve(right))
             case _ => None
           }

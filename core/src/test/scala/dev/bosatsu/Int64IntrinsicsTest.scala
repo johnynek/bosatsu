@@ -415,7 +415,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
 
   private def assertDecodeRejects[A](result: Try[A], expected: String): Unit =
     result match {
-      case Success(value) => fail(s"expected decode failure, got: $value")
+      case Success(_) => fail(s"expected decode failure containing $expected")
       case Failure(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
         assert(msg.contains("Bosatsu/Num/Int64 must match the core library"), msg)
@@ -432,13 +432,26 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     assertDecodeRejects(ProtoConverter.interfaceFromProto(iface), expected)
   }
 
-  test("core_alpha 9 Int64 shift signatures still decode") {
-    val (iface, impl) = renamedToInt64(
-      "package Bosatsu/Num/Int64\nexport Int64, shift_left_Int64\nexternal type Int64\n" +
-        "external def shift_left_Int64(a: Int64, n: Int) -> Int64\n"
-    )
-    assert(ProtoConverter.packagesFromProto(Nil, impl :: Nil).isSuccess)
-    assert(ProtoConverter.interfaceFromProto(iface).isSuccess)
+  test("Int64 shifts require Int64 counts in source, packages and interfaces") {
+    List(Intrinsic.ShiftLeft, Intrinsic.ShiftRight, Intrinsic.ShiftRightUnsigned)
+      .foreach { shift =>
+        val name = shift.name.sourceCodeRepr
+        val src =
+          s"""package Bosatsu/Num/Int64
+             |export Int64, $name
+             |external type Int64
+             |external def $name(a: Int64, n: Int) -> Int64
+             |""".stripMargin
+        val expected =
+          s"$name must have type (Int64, Int64) -> Int64, found (Int64, Int) -> Int64"
+        assert(checkSource(src).exists(_.message.contains(expected)), name)
+        val (iface, impl) = renamedToInt64(src)
+        assertDecodeRejects(
+          ProtoConverter.packagesFromProto(Nil, impl :: Nil, Nil),
+          expected
+        )
+        assertDecodeRejects(ProtoConverter.interfaceFromProto(iface), expected)
+      }
   }
 
   test("decoding an interface whose Int64 is not an external type fails") {

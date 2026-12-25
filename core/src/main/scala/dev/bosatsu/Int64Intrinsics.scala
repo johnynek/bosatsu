@@ -106,19 +106,12 @@ object Int64Intrinsics {
           ReservedPackage.Int64.value("shift_right_unsigned_Int64"),
           binary(int64Type)
         )
-
-    // core_alpha 9 used Int shift counts. Its artifacts must still decode
-    // for version comparisons. Folding requires two LitInt64 operands, so
-    // calls with that signature never match.
-    def accepts(found: Type): Boolean =
-      found.sameAs(expectedType) || (this match {
-        case ShiftLeft | ShiftRight | ShiftRightUnsigned =>
-          found.sameAs(Type.Fun(NonEmptyList.of(int64Type, Type.IntType), int64Type))
-        case _ => false
-      })
   }
 
-  private val intrinsicByName: Map[Identifier, Intrinsic] =
+  // A Matchless pass can refer to an Intrinsic before this object loads.
+  // Its cases use our type constructors, so do not read Intrinsic.values
+  // during that initialization.
+  private lazy val intrinsicByName: Map[Identifier, Intrinsic] =
     Intrinsic.values.iterator.map(i => (i.name: Identifier, i)).toMap
 
   /** The intrinsic that a reference to `pack::name` denotes, if any. */
@@ -236,7 +229,7 @@ object Int64Intrinsics {
         // TypeEnv values hold exactly the externals.
         types.getExternalValue(packageName, i.name) match {
           case Some(found) =>
-            if (i.accepts(found)) Nil
+            if (found.sameAs(i.expectedType)) Nil
             else Violation.WrongType(i, found) :: Nil
           case None =>
             if (letNames(i.name)) Violation.NotExternalDef(i) :: Nil
@@ -277,7 +270,7 @@ object Int64Intrinsics {
       val defs = iface.exports.flatMap {
         case ExportedName.Binding(name, Referant.Value(found)) =>
           intrinsicByName.get(name).toList.flatMap { i =>
-            if (i.accepts(found)) Nil
+            if (found.sameAs(i.expectedType)) Nil
             else Violation.WrongType(i, found) :: Nil
           }
         case _ => Nil

@@ -2286,20 +2286,27 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
-  test("literal Int64 conversions from the core Int64 source fold to constants") {
+  test("literal Int64 conversions select a branch without runtime bindings") {
     withRunner { (root, runner) =>
-      val use = "package Client\nfrom Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int\n" +
-        "checks = Assertion(int64_to_Int(int_low_bits_to_Int64(4)) matches 4, \"folded literal\")\n"
+      val use = """package Client
+                  |from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
+                  |checks = if int64_to_Int(int_low_bits_to_Int64(4)) matches 4:
+                  |  Assertion(True, "folded literal")
+                  |else:
+                  |  Assertion(False, "wrong round trip")
+                  |""".stripMargin
       for {
         int64 <- IO.blocking(Files.readString(Paths.get("test_workspace", "Int64.bosatsu")))
         _ <- compile(runner, root, "int64", List("Int64.bosatsu" -> int64), Nil)
         _ <- compile(runner, root, "root", List("Client.bosatsu" -> use), List("int64"))
-        _ <- manifest(root, List("root.pkg", "int64.pkg"), List("Bosatsu/Num/Int64" -> List("int64_to_Int")))
+        _ <- manifest(root, List("root.pkg", "int64.pkg"), Nil)
         result <- emit(runner, root, "root.pkg", "out.c")
         _ = success(result)
         c <- read(root, "out.c")
-        _ = assert(c.contains("bsts_int64_from_int64(4)"), c)
-        _ = assert(!c.contains("bsts_glob_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64"), c)
+        _ = assert(c.contains("folded literal"), c)
+        _ = assert(!c.contains("wrong round trip"), c)
+        _ = assert(!c.contains("bsts_int64_from_int64"), c)
+        _ = assert(!c.contains("bsts_glob_Bosatsu_l_Num_l_Int64_l_"), c)
       } yield ()
     }
   }

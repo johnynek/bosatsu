@@ -60,7 +60,7 @@ object GlobalInlining {
       packs.transform { (_, lets) =>
         Par.start {
           lets.map { case (name, expr) =>
-            (name, postLoweringCleanup(expr, localPassOptions))
+            (name, postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local))
           }
         }
       }
@@ -154,7 +154,7 @@ object GlobalInlining {
               postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
                 localPassOptions,
-                foldConstants = true
+                CleanupPhase.AfterGlobalInlining
               )
             )
           val available1 =

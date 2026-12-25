@@ -5,7 +5,7 @@ import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{PackageName, PlatformIO}
 import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, Version}
+import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, PreviousLibrary, Version}
 import dev.bosatsu.library.LibConfig.PackageFilter
 import dev.bosatsu.tool.{CliException, Output}
 import org.typelevel.paiges.Doc
@@ -224,10 +224,9 @@ object AssembleCommand {
               privDepsWithPath
             )
             prevLib <- prevLibPath.traverse { path =>
-              for {
-                lib <- readLibrary(path)
-                decLib <- DecodedLibrary.decode(lib)
-              } yield decLib
+              readLibrary(path).flatMap { lib =>
+                PreviousLibrary.load(lib, version)(DecodedLibrary.decode(_, Nil))
+              }
             }
             out <- outputPath match {
               case Some(path) => moduleIOMonad.pure(path)
@@ -280,7 +279,7 @@ object AssembleCommand {
             prevPublicDepLibs <- prevLib match {
               case None       => moduleIOMonad.pure(Nil)
               case Some(prev) =>
-                prev.protoLib.publicDependencies.toList.traverse { dep =>
+                prev.publicDepsForDiff.traverse { dep =>
                   depVersionOrError(platformIO, dep, "previous public deps")
                     .flatMap { v =>
                       depMap.get((Name(dep.name), v)) match {

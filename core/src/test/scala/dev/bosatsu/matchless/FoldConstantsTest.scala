@@ -1,18 +1,23 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, Lit, PackageName, Par, TestUtils}
+import dev.bosatsu.{Identifier, Lit, PackageName, Par}
+import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 import java.math.BigInteger
+import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import Syntax.ml
 
-class FoldConstantsTest extends munit.FunSuite {
-  private val pack = TestUtils.testPackage
+class FoldConstantsTest extends FunSuite {
+  private val pack = PackageName.parts("Test")
   private val result = Identifier.Name("result")
+
+  private def optimize(e: Expr[Unit]): Expr[Unit] =
+    optimize(e, Nil)
 
   private def optimize(
       e: Expr[Unit],
-      defs: List[(Identifier.Bindable, Expr[Unit])] = Nil
+      defs: List[(Bindable, Expr[Unit])]
   ): Expr[Unit] = {
     val raw = SortedMap(() -> Map(pack -> ((result -> e) :: defs)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
@@ -47,7 +52,11 @@ class FoldConstantsTest extends munit.FunSuite {
     assertEquals(compiled(pack).toMap.apply(offset), ml"12")
     assertEquals(compiled(other).toMap.apply(result), ml"1")
     assertEquals(
-      PostLoweringCleanup.postLoweringCleanup(codeExpr, LocalPassOptions.Default),
+      PostLoweringCleanup.postLoweringCleanup(
+        codeExpr,
+        LocalPassOptions.Default,
+        CleanupPhase.Local
+      ),
       codeExpr
     )
   }

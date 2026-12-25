@@ -98,8 +98,9 @@ expected pin from the file while running the test: the harness compares the
 checked-in pin with the file bytes before using it.
 
 The candidate-jar worker acceptance suite also checks the real released
-`core_alpha` 9.0.1 artifact. Prepare a local offline input directory before
-running those checks:
+`core_alpha` 7.0.1 artifact. This release exercises the old library format
+and predates the incompatible `Int64` shift declarations. Prepare a local
+offline input directory before running those checks.
 
 ```sh
 python3 scripts/prepare_inspect_library_fixtures.py --out-dir build/inspection-fixtures
@@ -125,9 +126,9 @@ Last it validates a source wrapper whose public exposure of `named_api` 1.0.0
 conflicts with the consumer's direct `named_api` 2.0.0.
 
 Preparation downloads
-`https://github.com/johnynek/bosatsu/releases/download/v0.0.69/core_alpha-v9.0.1.bosatsu_lib`
-and verifies its size (937080 bytes) and SHA-256
-`b6e7d87fcb786084dd90da490fe9514678fee7f6920fc17e0abdf28210a11dff` before
+`https://github.com/johnynek/bosatsu/releases/download/v0.0.64/core_alpha-v7.0.1.bosatsu_lib`
+and verifies its size (799196 bytes) and SHA-256
+`57b9336aede5f6f53ae2e4dc8199b311c98575bd365d93b4250b19c74e42cfb2` before
 staging it. The worker command tests use only the prepared local files. The
 legacy BLAKE3 pin is
-`098f5eff00611599b54b5e6bce8b7696c8fdf89f4e99f8bfbbec521764ed8927`.
+`a6b1ec711d8411013f6859556acf28e8f41072f7a1f162c74b9f0f4c3d6cccfe`.

@@ -13,8 +13,9 @@ import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Int64Intrinsics.{Intrinsic, LiteralConversion}
 import java.math.BigInteger
 
-/** Literal operations exposed by global inlining. Arguments are by name so
-  * that we only resolve local bindings for a recognized primitive.
+/** Inline the operand lookups at their point of use. This dispatches on
+  * the primitive before resolving any bindings, without capturing a thunk
+  * for each argument of every global call.
   */
 private[matchless] object FoldConstants {
   private val charToInt = PredefName.value("char_to_Int")
@@ -37,20 +38,23 @@ private[matchless] object FoldConstants {
       case _ => g
     }
 
-  def unary(
+  inline def unary[A](
       pack: PackageName,
       name: Bindable,
-      arg: => Expr[?],
-      foldConstants: Boolean
+      inline arg: Expr[A],
+      phase: CleanupPhase
   ): Option[Expr[Nothing]] =
-    if (foldConstants && pack == PackageName.PredefName && name == charToInt)
+    if (
+      phase == CleanupPhase.AfterGlobalInlining &&
+      pack == PackageName.PredefName && name == charToInt
+    )
       arg match {
         case Literal(c: Lit.Chr) => Some(Literal(Lit.fromInt(c.toCodePoint)))
         case _                   => None
       }
     else if (
-      foldConstants && pack == Int64Intrinsics.packageName &&
-      name == Intrinsic.Int64ToInt.name
+      phase == CleanupPhase.AfterGlobalInlining &&
+      pack == Int64Intrinsics.packageName && name == Intrinsic.Int64ToInt.name
     )
       arg match {
         case LitInt64(value) => Some(Literal(Lit(value)))
@@ -58,26 +62,46 @@ private[matchless] object FoldConstants {
       }
     else
       // These two conversions also fold during ordinary local cleanup.
-      Int64Intrinsics.literalConversion(pack, name).flatMap { convert =>
-        arg match {
-          case Literal(Lit.Integer(value)) =>
-            Some(convert(value) match {
-              case LiteralConversion.Value(bits)     => LitInt64(bits)
-              case LiteralConversion.SomeValue(bits) => OptionExpr.some(LitInt64(bits))
-              case LiteralConversion.NoValue         => OptionExpr.None
-            })
-          case _ => None
-        }
+      Int64Intrinsics.literalConversion(pack, name) match {
+        case Some(convert) =>
+          arg match {
+            case Literal(Lit.Integer(value)) =>
+              Some(convert(value) match {
+                case LiteralConversion.Value(bits) => LitInt64(bits)
+                case LiteralConversion.SomeValue(bits) =>
+                  OptionExpr.some(LitInt64(bits))
+                case LiteralConversion.NoValue => OptionExpr.None
+              })
+            case _ => None
+          }
+        case None => None
       }
 
-  private val intOps = Map[Bindable, (BigInteger, BigInteger) => BigInteger](
-    PredefNames.add -> (_.add(_)),
-    PredefNames.sub -> (_.subtract(_)),
-    PredefNames.mul -> (_.multiply(_)),
-    PredefNames.div -> PredefImpl.divBigInteger,
-    mod -> PredefImpl.modBigInteger,
-    shiftLeft -> PredefImpl.shiftLeft,
-    PredefNames.shift_right_Int -> PredefImpl.shiftRight
+  private def bounded(value: BigInteger): Option[Expr[Nothing]] =
+    Option.when(value.bitLength <= MaxIntBits)(Literal(Lit(value)))
+
+  private type IntOp = (BigInteger, BigInteger) => Option[Expr[Nothing]]
+
+  private val intOps = Map[Bindable, IntOp](
+    PredefNames.add -> ((a, b) => bounded(a.add(b))),
+    PredefNames.sub -> ((a, b) => bounded(a.subtract(b))),
+    PredefNames.mul -> ((a, b) => bounded(a.multiply(b))),
+    PredefNames.div -> ((a, b) => bounded(PredefImpl.divBigInteger(a, b))),
+    mod -> ((a, b) => bounded(PredefImpl.modBigInteger(a, b))),
+    divMod -> { (a, b) =>
+      val (q, r) = PredefImpl.divModBigInteger(a, b)
+      Option.when(q.bitLength <= MaxIntBits && r.bitLength <= MaxIntBits) {
+        App(MakeStruct(2), NonEmptyList.of(Literal(Lit(q)), Literal(Lit(r))))
+      }
+    },
+    shiftLeft -> { (a, b) =>
+      if (b.abs.bitLength > MaxShiftBits) None
+      else bounded(PredefImpl.shiftLeft(a, b))
+    },
+    PredefNames.shift_right_Int -> { (a, b) =>
+      if (b.abs.bitLength > MaxShiftBits) None
+      else bounded(PredefImpl.shiftRight(a, b))
+    }
   )
 
   // Long arithmetic wraps. The shared helpers implement floor division,
@@ -93,37 +117,31 @@ private[matchless] object FoldConstants {
     Intrinsic.ShiftRightUnsigned.name -> PredefImpl.shiftRightUnsignedInt64
   )
 
-  def binary(
+  inline def binary[A](
       pack: PackageName,
       name: Bindable,
-      left: => Expr[?],
-      right: => Expr[?]
+      inline left: Expr[A],
+      inline right: Expr[A]
   ): Option[Expr[Nothing]] =
-    if (pack == PackageName.PredefName && (intOps.contains(name) || name == divMod))
-      (left, right) match {
-        case (Literal(Lit.Integer(a)), Literal(Lit.Integer(b)))
-            if a.bitLength <= MaxIntBits && b.bitLength <= MaxIntBits =>
-          if (name == divMod) {
-            val (q, r) = PredefImpl.divModBigInteger(a, b)
-            Option.when(q.bitLength <= MaxIntBits && r.bitLength <= MaxIntBits) {
-              App(MakeStruct(2), NonEmptyList.of(Literal(Lit(q)), Literal(Lit(r))))
-            }
-          } else {
-            val shift = name == shiftLeft || name == PredefNames.shift_right_Int
-            if (shift && b.abs.bitLength > MaxShiftBits) None
-            else {
-              val result = intOps(name)(a, b)
-              Option.when(result.bitLength <= MaxIntBits)(Literal(Lit(result)))
-            }
+    if (pack == PackageName.PredefName)
+      intOps.get(name) match {
+        case Some(op) =>
+          (left, right) match {
+            case (Literal(Lit.Integer(a)), Literal(Lit.Integer(b)))
+                if a.bitLength <= MaxIntBits && b.bitLength <= MaxIntBits =>
+              op(a, b)
+            case _ => None
           }
-        case _ => None
+        case None => None
       }
     else if (pack == Int64Intrinsics.packageName)
-      int64Ops.get(name).flatMap { op =>
-        (left, right) match {
-          case (LitInt64(a), LitInt64(b)) => Some(LitInt64(op(a, b)))
-          case _                          => None
-        }
+      int64Ops.get(name) match {
+        case Some(op) =>
+          (left, right) match {
+            case (LitInt64(a), LitInt64(b)) => Some(LitInt64(op(a, b)))
+            case _                          => None
+          }
+        case None => None
       }
     else None
 }

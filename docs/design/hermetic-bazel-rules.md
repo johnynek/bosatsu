@@ -854,12 +854,12 @@ sorted graph):
 
 For candidate-jar checks, stage all offline inputs before invoking the worker.
 The preparation script copies the serialized graph fixtures and downloads the
-real `core_alpha` 9.0.1 release from
-`https://github.com/johnynek/bosatsu/releases/download/v0.0.69/core_alpha-v9.0.1.bosatsu_lib`.
-It verifies the 937080-byte file against SHA-256
-`b6e7d87fcb786084dd90da490fe9514678fee7f6920fc17e0abdf28210a11dff`; inspection
+real `core_alpha` 7.0.1 release from
+`https://github.com/johnynek/bosatsu/releases/download/v0.0.64/core_alpha-v7.0.1.bosatsu_lib`.
+It verifies the 799196-byte file against SHA-256
+`57b9336aede5f6f53ae2e4dc8199b311c98575bd365d93b4250b19c74e42cfb2`; inspection
 also checks its legacy BLAKE3
-`098f5eff00611599b54b5e6bce8b7696c8fdf89f4e99f8bfbbec521764ed8927`.
+`a6b1ec711d8411013f6859556acf28e8f41072f7a1f162c74b9f0f4c3d6cccfe`.
 Preparation is the only networked step. The worker suite runs against local
 prepared files:
 

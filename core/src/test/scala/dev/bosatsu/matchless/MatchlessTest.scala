@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import ApplyArgs.{applyArgs, inlineApplyArgs}
 import Expr.Identity
 import PostLoweringCleanup.postLoweringCleanup
+import SimplifyKnownConditions.simplifyKnownConditions
 import dev.bosatsu.{
   CompileOptions,
   Generators,
@@ -2151,11 +2152,14 @@ main = (cmp_guard, enum_guard)
     val arg = ml"(Test/y nil)"
     val args = NonEmptyList.one(arg)
     List(ml"(fn [x] x)", ml"(fn [y] y)").foreach { fn =>
-      assert(postLoweringCleanup(fn, LocalPassOptions.None) eq Identity)
+      assert(postLoweringCleanup(fn, LocalPassOptions.None, CleanupPhase.Local) eq Identity)
       assert(evalExpr(fn) eq Value.FnValue.identity)
       assertEquals(applyArgs(fn, args), arg)
       assertEquals(inlineApplyArgs(fn, args), arg)
-      assertEquals(postLoweringCleanup(ml"($fn $arg)", LocalPassOptions.None), arg)
+      assertEquals(
+        postLoweringCleanup(ml"($fn $arg)", LocalPassOptions.None, CleanupPhase.Local),
+        arg
+      )
     }
   }
 
@@ -2171,7 +2175,10 @@ main = (cmp_guard, enum_guard)
     val raw = SortedMap(() -> Map(pack -> List(wrap -> Identity, use -> outer)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
 
-    assertEquals(postLoweringCleanup(outer, LocalPassOptions.None), outer)
+    assertEquals(
+      postLoweringCleanup(outer, LocalPassOptions.None, CleanupPhase.Local),
+      outer
+    )
     val optimized = Par.withEC {
       GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
     }
@@ -2180,7 +2187,7 @@ main = (cmp_guard, enum_guard)
 
   test("eta reduction only forwards exact arguments to a stable callee") {
     def clean(e: Expr[Unit]): Expr[Unit] =
-      postLoweringCleanup(e, LocalPassOptions.Default)
+      postLoweringCleanup(e, LocalPassOptions.Default, CleanupPhase.Local)
 
     assertExpr(clean(ml"(fn [x y] (Test/k x y))"), ml"Test/k")
     assertExpr(clean(ml"(fn [x y] {:captures [k]} (slot-0 x y))"), ml"k")
@@ -2268,7 +2275,7 @@ main = (cmp_guard, enum_guard)
       (let [%0 [1 2]]
         (if (= (get-struct %0 0 2) 1) 10 20))
     """
-    assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), ml"10")
+    assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), ml"10")
   }
 
   test("SimplifyKnownConditions compares tags across different constructor arities") {
@@ -2278,7 +2285,7 @@ main = (cmp_guard, enum_guard)
         expected: Expr[Unit]
     ): Unit = {
       val expr = ml"(let [%0 $value] (if $cond 1 0))"
-      val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+      val simplified = simplifyKnownConditions(expr, CleanupPhase.Local)
       assertExpr(simplified, expected)
       assertEquals(evalExpr(simplified), evalExpr(expr))
     }
@@ -2300,7 +2307,7 @@ main = (cmp_guard, enum_guard)
       ml"(make-enum 2 0 [0 1])"  // tag outside the family
     ).foreach { value =>
       val expr = ml"(let [%0 $value] (if (variant? %0 0 [0 1]) 1 0))"
-      assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
+      assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), expr)
     }
   }
 
@@ -2317,7 +2324,7 @@ main = (cmp_guard, enum_guard)
 
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
     val expr = ml"($letMutFunction y)"
-    val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+    val simplified = simplifyKnownConditions(expr, CleanupPhase.Local)
     simplified match {
       case Matchless.LetMut(_, Matchless.If(_, _, _)) => ()
       case other                                      =>
@@ -6442,7 +6449,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       expected
     )
   }
@@ -6454,7 +6461,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       input
     )
   }
@@ -6474,7 +6481,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       expected
     )
   }
@@ -6494,9 +6501,9 @@ ${tmpLines}
     """
 
     val options = Matchless.LocalPassOptions.Default
-    val cleaned = PostLoweringCleanup.postLoweringCleanup(input, options)
+    val cleaned = postLoweringCleanup(input, options, CleanupPhase.Local)
     assertExpr(cleaned, expected)
-    assertExpr(PostLoweringCleanup.postLoweringCleanup(cleaned, options), cleaned)
+    assertExpr(postLoweringCleanup(cleaned, options, CleanupPhase.Local), cleaned)
   }
 
   test("postLoweringCleanup beta reduces local lambda callees through alias lets") {
@@ -6507,7 +6514,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       ml"(consume arg)"
     )
   }
@@ -6520,7 +6527,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       ml"(Matchless.Cleanup.Direct/helper arg)"
     )
   }
@@ -6529,11 +6536,12 @@ ${tmpLines}
     val expr = ml"(fn [left right] [[left right] [left right]])"
 
     val reused =
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val noReuse =
-      PostLoweringCleanup.postLoweringCleanup(
+      postLoweringCleanup(
         expr,
-        Matchless.LocalPassOptions(Set(Matchless.LocalPass.HoistInvariantLoopLets))
+        LocalPassOptions(Set(LocalPass.HoistInvariantLoopLets)),
+        CleanupPhase.Local
       )
 
     assertNotEquals(reused, noReuse)
@@ -6549,11 +6557,12 @@ ${tmpLines}
     """
 
     val hoistedExpr =
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val noHoist =
-      PostLoweringCleanup.postLoweringCleanup(
+      postLoweringCleanup(
         expr,
-        Matchless.LocalPassOptions(Set(Matchless.LocalPass.ReuseConstructors))
+        LocalPassOptions(Set(LocalPass.ReuseConstructors)),
+        CleanupPhase.Local
       )
 
     assert(hoistedExpr.isInstanceOf[Matchless.Let[Unit]], s"$hoistedExpr")
@@ -6908,7 +6917,7 @@ ${tmpLines}
     def lowBits(arg: Expr[Unit]) = ml"(Bosatsu.Num.Int64/int_low_bits_to_Int64 $arg)"
     def checked(arg: Expr[Unit]) = ml"(Bosatsu.Num.Int64/int_to_Int64 $arg)"
     def clean(expr: Expr[Unit]): Expr[Unit] =
-      postLoweringCleanup(expr, LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val above = ml"9223372036854775808N"
     val below = ml"-9223372036854775809N"
     val min = ml"-9223372036854775808"

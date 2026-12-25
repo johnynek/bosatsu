@@ -951,7 +951,10 @@ main = three
       assert(!Order[BoolExpr[Unit]].eqv(predicate(left), test))
       val program = ml"(if $test 1 0)"
       assertEquals(evaluateClosed(program), Value.VInt(1))
-      assertEquals(SimplifyKnownConditions.simplifyKnownConditions(program), ml"1")
+      assertEquals(
+        SimplifyKnownConditions.simplifyKnownConditions(program, CleanupPhase.Local),
+        ml"1"
+      )
     }
   }
 

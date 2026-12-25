@@ -64,7 +64,7 @@ object Lowering {
     postLoweringCleanup((for {
       c <- RefSpace.allocCounter
       expr <- fromLetRaw(from, name, rec, te, variantOf, c)
-    } yield expr).run.value, localPassOptions)
+    } yield expr).run.value, localPassOptions, CleanupPhase.Local)
 
   def fromLetRaw[A, B: Order](
       from: B,
@@ -109,7 +109,7 @@ object Lowering {
       localPassOptions: LocalPassOptions
   ): F[Expr[B]] =
     fromLetRaw(from, name, rec, te, variantOf, makeAnon)
-      .map(postLoweringCleanup(_, localPassOptions))
+      .map(postLoweringCleanup(_, localPassOptions, CleanupPhase.Local))
 
   // we need a TypeEnv to inline the creation of structs and variants
   def fromLetRaw[F[_]: Monad: Defer, A, B: Order](
