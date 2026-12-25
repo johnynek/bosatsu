@@ -98,6 +98,20 @@ Comparison operands require `CheapExpr[Unit]`, which Scala infers for
 For a literal dollar sign elsewhere in the EDN, use `$$` or paste the body
 into the ordinary `ml("…")` method.
 
+An enum's family vector lists field counts in tag order. In `[0 2]`, tag
+zero has no fields and tag one has two. The constructor, guard and projection
+can all read the field count from the same vector.
+
+```scala
+val cons = ml"(make-enum 1 [0 2])"
+val nonEmpty = mlBool"(variant? xs 1 [0 2])"
+val head = ml"(get-enum xs 1 0 [0 2])"
+val first = ml"(fn [xs] (if $nonEmpty $head nil))"
+```
+
+If `show` prints an extra size before the family, keep it when copying the
+tree. It records a size that the family alone would not reproduce.
+
 For strings read at runtime, `tryMl` and `tryMlBool` return a Scala `Try`.
 Invalid EDN or Matchless syntax yields a `Failure` with the reader's message.
 

@@ -83,6 +83,19 @@ final private[matchless] class MatchlessDecoder[A] private (
     case _              => fail("a vector of integers", e)
   }
 
+  private def enumLayout(rest: List[Edn], form: Edn)(
+      infer: List[Int] => Option[Int]
+  ): (Int, List[Int]) = rest match {
+    case f :: Nil =>
+      val family = ints(f)
+      val size =
+        infer(family).getOrElse(fail("variant tags within the family", form))
+      (size, family)
+    // Also accept the original explicit size for raw trees where it differs.
+    case n :: f :: Nil => (int(n), ints(f))
+    case _ => fail("an enum family, optionally preceded by a size", form)
+  }
+
   private def bindable(e: Edn): Bindable = e match {
     case ESymbol(s) => MatchlessEncoder.bare(s).getOrElse(fail("a bindable", e))
     case EList(ESymbol("name") :: EString(s) :: Nil)     => Identifier.Name(s)
@@ -324,8 +337,10 @@ final private[matchless] class MatchlessDecoder[A] private (
         Eval.now(MakeStruct(arity))
       case EVector(xs @ (_ :: _ :: _)) =>
         args(xs).map(vs => App(MakeStruct(vs.length), nonEmpty(vs, e)))
-      case EList(ESymbol("make-enum") :: t :: n :: f :: Nil) =>
-        Eval.now(MakeEnum(int(t), int(n), ints(f)))
+      case EList(ESymbol("make-enum") :: t :: rest) =>
+        val tag = int(t)
+        val (arity, fam) = enumLayout(rest, e)(_.lift(tag))
+        Eval.now(MakeEnum(tag, arity, fam))
       case EList(ESymbol("enum") :: t :: f :: xs) =>
         val fam = ints(f)
         val tag = int(t)
@@ -338,10 +353,10 @@ final private[matchless] class MatchlessDecoder[A] private (
         val size = int(n)
         if (size == 1) fail("a non-unary struct", e)
         at("get-struct").cheap(c).map(GetStructElement(_, int(i), size))
-      case EList(ESymbol("get-enum") :: c :: t :: i :: n :: f :: Nil) =>
-        at("get-enum")
-          .cheap(c)
-          .map(GetEnumElement(_, int(t), int(i), int(n), ints(f)))
+      case EList(ESymbol("get-enum") :: c :: t :: i :: rest) =>
+        val tag = int(t)
+        val (size, fam) = enumLayout(rest, e)(_.lift(tag))
+        at("get-enum").cheap(c).map(GetEnumElement(_, tag, int(i), size, fam))
       case EList(ESymbol("fn") :: items)              => lambda(items, e)
       case EList(ESymbol("let") :: bs :: body :: Nil) =>
         lets(bs, at("let.body").expr(body))((b, v, x) => Let(b, v, x))
@@ -394,12 +409,15 @@ final private[matchless] class MatchlessDecoder[A] private (
         at("true?").cheap(c).map(isTrueExpr(_))
       case EList(ESymbol("false?") :: c :: Nil) =>
         at("false?").cheap(c).map(CheckVariant(_, 0, 0, List(0, 0)))
-      case EList(ESymbol("variant?") :: c :: t :: n :: f :: Nil) =>
-        at("variant?").cheap(c).map(CheckVariant(_, int(t), int(n), ints(f)))
-      case EList(ESymbol("variant-set?") :: c :: ts :: n :: f :: Nil) =>
-        at("variant-set?")
-          .cheap(c)
-          .map(CheckVariantSet(_, nonEmpty(ints(ts), ts), int(n), ints(f)))
+      case EList(ESymbol("variant?") :: c :: t :: rest) =>
+        val tag = int(t)
+        val (size, fam) = enumLayout(rest, e)(_.lift(tag))
+        at("variant?").cheap(c).map(CheckVariant(_, tag, size, fam))
+      case EList(ESymbol("variant-set?") :: c :: ts :: rest) =>
+        val tags = nonEmpty(ints(ts), ts)
+        val (size, fam) =
+          enumLayout(rest, e)(MatchlessEncoder.variantSetSize(tags, _))
+        at("variant-set?").cheap(c).map(CheckVariantSet(_, tags, size, fam))
       case EList(ESymbol("nat/zero?") :: c :: Nil) =>
         at("nat/zero?").cheap(c).map(EqualsNat(_, DataRepr.ZeroNat))
       case EList(ESymbol("nat/succ?") :: c :: Nil) =>

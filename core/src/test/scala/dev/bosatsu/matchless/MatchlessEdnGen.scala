@@ -181,8 +181,9 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
       "CheckVariantSet" -> (for {
         x <- c
         tags <- Gen.oneOf(NonEmptyList.one(1), NonEmptyList.of(0, 1))
-        size <- Gen.oneOf(0, 2)
-      } yield CheckVariantSet(x, tags, size, List(size, size, 0)))
+        family <- Gen.oneOf(List(0, 0, 0), List(2, 2, 0), List(0, 2, 1))
+        size <- Gen.oneOf(0, family(tags.head))
+      } yield CheckVariantSet(x, tags, size, family))
     )
     if (depth <= 0) tests
     else {

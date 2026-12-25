@@ -48,6 +48,19 @@ class SyntaxTest extends munit.FunSuite {
     exact(mlBool"(and $cond $cond)", And(cond, cond))
   }
 
+  test("enum sizes inferred at compile time agree with the runtime readers") {
+    val x = ml"x"
+    val test = mlBool"(variant-set? $x [1 2] [0 2 2])"
+    val projection = ml"(get-enum $x 2 1 [0 2 2])"
+    val ctor = ml"(make-enum 1 [0 2 2])"
+    exact(test, CheckVariantSet(x, NonEmptyList.of(1, 2), 2, List(0, 2, 2)))
+    exact(mlBool"(variant? $x 1 [0 2])", CheckVariant(x, 1, 2, List(0, 2)))
+    exact(projection, GetEnumElement(x, 2, 1, 2, List(0, 2, 2)))
+    exact(ctor, MakeEnum(1, 2, List(0, 2, 2)))
+    exact(tryMl("(make-enum 1 [0 2 2])").get, ctor)
+    exact(tryMlBool("(variant-set? x [1 2] [0 2 2])").get, test)
+  }
+
   test("cheap operands and predicate splices stay distinct") {
     val x = ml"x"
     exact(mlBool"(true? $x)", isTrueExpr(x))
@@ -128,8 +141,8 @@ class SyntaxTest extends munit.FunSuite {
       (fn dispatch [x (backtick "x")] {:captures [k A.B/f]}
         (case (tag x [0 0 2 0])
           0 nil
-          2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
-                  %1 (get-enum x 2 1 2 [0 0 2 0])]
+          2 (let [%0 (get-enum x 2 0 [0 0 2 0])
+                  %1 (get-enum x 2 1 [0 0 2 0])]
               (slot-0 [%1 %0]))
           (dispatch Test/fallback)))
     """)
@@ -148,7 +161,7 @@ class SyntaxTest extends munit.FunSuite {
       (fn [x]
         [((app if x) x)
          (make-struct 3)
-         (make-enum 1 2 [0 2])
+         (make-enum 1 [0 2])
          (enum 1 [0 2] nat/zero (nat/succ x))
          (global "A/B" (operator "/"))
          (synthetic "_with/slash")
@@ -171,8 +184,8 @@ class SyntaxTest extends munit.FunSuite {
            (int/< x y) (i64/<= x (i64 2))
            (f64/> x -0.0) (>= x 0)
            (nat/zero? %0) (nat/succ? !1)
-           (variant? x 1 2 [0 2])
-           (variant-set? y [0] 0 [0 0]))
+           (variant? x 1 [0 2])
+           (variant-set? y [0] [0 0]))
     """)
   }
 

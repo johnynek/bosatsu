@@ -96,8 +96,8 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       """(fn dispatch [x] {:captures [k]}
         |  (case (tag x [0 0 2 0])
         |    0 nil
-        |    2 (let [%0 (get-enum x 2 0 2 [0 0 2 0])
-        |            %1 (get-enum x 2 1 2 [0 0 2 0])]
+        |    2 (let [%0 (get-enum x 2 0 [0 0 2 0])
+        |            %1 (get-enum x 2 1 [0 0 2 0])]
         |        (slot-0 [%1 %0]))
         |    (dispatch Test/fallback)))""".stripMargin
     val tree = value(text)
@@ -218,8 +218,65 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     exact(testOf("(= x 0)"), CompareLit(variable, CompareRel.Eq, Lit(0)))
     exact(testOf("(int/= x 0)"), CompareInt(variable, CompareRel.Eq, zero))
     exact(
-      testOf("(variant-set? x [1] 0 [0 0])"),
+      testOf("(variant-set? x [1] [0 0])"),
       CheckVariantSet(variable, NonEmptyList.one(1), 0, List(0, 0))
+    )
+  }
+
+  test("enum forms infer the selected arity and omit only redundant sizes") {
+    val family = List(0, 2, 2)
+    def checkExpr(tree: Expr[Unit], printed: String): Unit = {
+      assertEquals(codec.render(tree, 100), printed)
+      exact(value(printed), tree)
+      MatchlessEdnLaws.expr(tree, 12)
+    }
+    def checkBool(tree: BoolExpr[Unit], printed: String): Unit = {
+      assertEquals(predicate.render(tree, 100), printed)
+      exact(testOf(printed), tree)
+      MatchlessEdnLaws.bool(tree, 12)
+    }
+    checkExpr(MakeEnum(1, 2, family), "(make-enum 1 [0 2 2])")
+    checkExpr(
+      GetEnumElement(variable, 2, 1, 2, family),
+      "(get-enum x 2 1 [0 2 2])"
+    )
+    checkBool(CheckVariant(variable, 1, 2, family), "(variant? x 1 [0 2 2])")
+    val same = NonEmptyList.of(1, 2)
+    val mixed = NonEmptyList.of(0, 2)
+    checkBool(
+      CheckVariantSet(variable, same, 2, family),
+      "(variant-set? x [1 2] [0 2 2])"
+    )
+    checkBool(
+      CheckVariantSet(variable, mixed, 0, family),
+      "(variant-set? x [0 2] [0 2 2])"
+    )
+
+    // Raw constructors and tag-only tests can carry an independent size.
+    checkExpr(MakeEnum(1, 0, family), "(make-enum 1 0 [0 2 2])")
+    checkExpr(MakeEnum(3, 1, family), "(make-enum 3 1 [0 2 2])")
+    checkExpr(
+      GetEnumElement(variable, 2, 0, 1, family),
+      "(get-enum x 2 0 1 [0 2 2])"
+    )
+    checkBool(CheckVariant(variable, 1, 0, family), "(variant? x 1 0 [0 2 2])")
+    checkBool(
+      CheckVariantSet(variable, same, 0, family),
+      "(variant-set? x [1 2] 0 [0 2 2])"
+    )
+    checkBool(
+      CheckVariantSet(variable, mixed, 2, family),
+      "(variant-set? x [0 2] 2 [0 2 2])"
+    )
+  }
+
+  test("explicit sizes in older forms normalize only when the family agrees") {
+    exact(value("(make-enum 1 2 [0 2])"), value("(make-enum 1 [0 2])"))
+    exact(value("(get-enum x 1 0 2 [0 2])"), value("(get-enum x 1 0 [0 2])"))
+    exact(testOf("(variant? x 1 2 [0 2])"), testOf("(variant? x 1 [0 2])"))
+    exact(
+      testOf("(variant-set? x [1] 2 [0 2])"),
+      testOf("(variant-set? x [1] [0 2])")
     )
   }
 
@@ -228,7 +285,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       "(let [x 1 x x %0 x] %0)",
       "(let-mut [!0 !1] (do (set! !0 x) (set! !1 nil) (while !0 (do (set! !0 false) nil)) !1))",
       "(do (assert (and (set! !0 x) (set! !1 y))) !1)",
-      "(case (tag x [0 1 0]) 2 0 1 (get-enum x 1 0 1 [0 1 0]) nil)",
+      "(case (tag x [0 1 0]) 2 0 1 (get-enum x 1 0 [0 1 0]) nil)",
       "(when x y)",
       "(when-not x y)",
       "((x y) 1)",
@@ -432,7 +489,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       testOf("(and (and x y) true)"),
       testOf("(and x y true)")
     )
-    distinct(predicate, testOf("(variant-set? x [1] 0 [0 0])"), testOf("x"))
+    distinct(predicate, testOf("(variant-set? x [1] [0 0])"), testOf("x"))
     distinct(predicate, testOf("(= x 0)"), testOf("(int/= x 0)"))
   }
 
@@ -490,6 +547,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       "(case (tag x [0 0]) 0 1 2 0)",
       "(get-struct x 0 1)",
       "(get-enum x 1 0 1)",
+      "(get-enum x -1 0 [0 1])",
+      "(make-enum 2 [0 1])",
+      "(make-enum 0 [])",
       "(make-struct 1)",
       "(enum 1 [0 1])",
       "(get-struct (f x) 0 2)",
@@ -505,7 +565,10 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       "(and true)",
       "(= x y)",
       "(set! x 1)",
-      "(variant-set? x [] 0 [0 0])",
+      "(variant? x 1 [0])",
+      "(variant-set? x [1 2] [0 2])",
+      "(variant-set? x [-1 1] [0 2])",
+      "(variant-set? x [] [0 0])",
       "(compare x y)",
       "(i64/< (f x) x)"
     ).foreach(s => assert(parseBool[Unit](s).isLeft, s))
