@@ -2386,6 +2386,39 @@ main = (cmp_guard, enum_guard)
     assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), ml("10"))
   }
 
+  test("SimplifyKnownConditions compares tags across different constructor arities") {
+    def check(
+        value: Expr[Unit],
+        cond: BoolExpr[Unit],
+        expected: Expr[Unit]
+    ): Unit = {
+      val expr = ml"(let [%0 $value] (if $cond 1 0))"
+      val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+      assertExpr(simplified, expected)
+      assertEquals(evalExpr(simplified), evalExpr(expr))
+    }
+
+    check(OptionExpr.None, mlBool("(variant? %0 1 1 [0 1])"), ml("0"))
+    val singleton = ListExpr.cons(ml("1"), ListExpr.Nil)
+    check(singleton, mlBool("(variant? %0 0 0 [0 2])"), ml("0"))
+    check(singleton, mlBool("(variant? %0 1 2 [0 2])"), ml("1"))
+
+    val inSet = mlBool("(variant-set? %0 [0 1] 0 [0 0 1])")
+    check(ml("(enum 2 [0 0 1] 1)"), inSet, ml("0"))
+    check(ml("(enum 1 [0 0 1])"), inSet, ml("1"))
+  }
+
+  test("SimplifyKnownConditions leaves inconsistent enum metadata alone") {
+    List(
+      ListExpr.Nil,                // different family
+      ml("(make-enum 1 0 [0 1])"), // wrong arity for tag 1
+      ml("(make-enum 2 0 [0 1])")  // tag outside the family
+    ).foreach { value =>
+      val expr = ml"(let [%0 $value] (if (variant? %0 0 0 [0 1]) 1 0))"
+      assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
+    }
+  }
+
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
     val expr = ml"($letMutFunction y)"
     val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)

@@ -93,16 +93,25 @@ object SimplifyKnownConditions {
           None
       }
 
-    def knownEnumTag(ex: Expr[A], env: KnownEnv): Option[(Int, Int, List[Int])] =
+    def knownEnumTag(
+        ex: Expr[A],
+        env: KnownEnv,
+        famArities: List[Int]
+    ): Option[Int] = {
+      // Check the known constructor against its own entry in the family.
+      // The tested variant can have a different arity, as in None vs Some(_).
+      def tag(cons: MakeEnum): Option[Int] =
+        Option.when(
+          cons.famArities == famArities &&
+            famArities.lift(cons.variant).contains(cons.arity)
+        )(cons.variant)
+
       knownValue(ex, env, Set.empty, Set.empty).flatMap {
-        case MakeEnum(variant, 0, famArities) =>
-          Some((variant, 0, famArities))
-        case App(MakeEnum(variant, arity, famArities), args)
-            if args.length == arity =>
-          Some((variant, arity, famArities))
-        case _ =>
-          None
+        case cons @ MakeEnum(_, 0, _) => tag(cons)
+        case App(cons: MakeEnum, args) if args.length == cons.arity => tag(cons)
+        case _ => None
       }
+    }
 
     def knownNatTag(ex: Expr[A], env: KnownEnv): Option[DataRepr.Nat] =
       knownValue(ex, env, Set.empty, Set.empty).flatMap {
@@ -191,16 +200,10 @@ object SimplifyKnownConditions {
             case _ =>
               None
           }
-        case CheckVariant(expr, expect, size, famArities) =>
-          knownEnumTag(expr, env).collect {
-            case (variant, `size`, famArities1) if famArities1 == famArities =>
-              variant == expect
-          }
-        case CheckVariantSet(expr, expect, size, famArities) =>
-          knownEnumTag(expr, env).collect {
-            case (variant, `size`, famArities1) if famArities1 == famArities =>
-              expect.exists(_ == variant)
-          }
+        case CheckVariant(expr, expect, _, famArities) =>
+          knownEnumTag(expr, env, famArities).map(_ == expect)
+        case CheckVariantSet(expr, expect, _, famArities) =>
+          knownEnumTag(expr, env, famArities).map(v => expect.exists(_ == v))
         case LetBool(arg, value, in) =>
           boolValue(in, extendEnv(env, arg, value))
         case TrueConst =>
@@ -456,8 +459,8 @@ object SimplifyKnownConditions {
             )
         case SwitchVariant(on, famArities, cases, default) =>
           val on1 = recurExprCheap(on, env)
-          knownEnumTag(on1, env) match {
-            case Some((variant, _, famArities1)) if famArities1 == famArities =>
+          knownEnumTag(on1, env, famArities) match {
+            case Some(variant) =>
               val branch =
                 cases.collectFirst { case (`variant`, value) => value }
                   .orElse(default)
