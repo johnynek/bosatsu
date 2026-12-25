@@ -1,110 +1,43 @@
 package dev.bosatsu.matchless
 
 import dev.bosatsu.{Identifier, Lit, matchless as Matchless, rankn}
+
 import cats.data.NonEmptyList
 
 import Identifier.Bindable
+import Syntax.ml
+import MatchlessEdnLaws.assertExpr
 
 class MatchlessApplyArgsTest extends munit.FunSuite {
-  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
-    val deferred = Identifier.Name("deferred")
-    val expensive = Identifier.Name("expensive")
-    val actual: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(expensive),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(deferred),
-        body = Matchless.If(
-          Matchless.TrueConst,
-          Matchless.Local(deferred),
-          Matchless.Literal(Lit.fromInt(0))
-        )
-      )
+  private val expensive = ml"(expensive 1)"
 
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
-      case Matchless.If(Matchless.TrueConst, thenExpr, Matchless.Literal(lit)) =>
-        assertEquals(thenExpr, actual)
-        assertEquals(lit, Lit.fromInt(0))
-      case Matchless.Let(_, `actual`, _) =>
-        fail("expected deferred argument to stay in the branch body")
-      case other =>
-        fail(s"expected inlined If branch, found: $other")
-    }
+  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
+    val lam = ml"(fn [deferred] (if true deferred 0))"
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
+      ml"(if true $expensive 0)"
+    )
   }
 
   test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches") {
-    val selector = Identifier.Name("selector")
-    val deferred = Identifier.Name("deferred")
-    val actual: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(Identifier.Name("expensive")),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.of(selector, deferred),
-        body = Matchless.SwitchVariant(
-          Matchless.Local(selector),
-          0 :: 0 :: Nil,
-          NonEmptyList.of(
-            (0, Matchless.Literal(Lit.fromInt(0))),
-            (1, Matchless.Local(deferred))
-          ),
-          None
-        )
-      )
-
-    ApplyArgs.inlineApplyArgs(
-      lam,
-      NonEmptyList.of(Matchless.Local(Identifier.Name("sel")), actual)
-    ) match {
-      case Matchless.SwitchVariant(_, _, cases, None) =>
-        assertEquals(cases.toList.last._2, actual)
-        assertEquals(cases.toList.head._2, Matchless.Literal(Lit.fromInt(0)))
-      case Matchless.Let(_, `actual`, _) =>
-        fail("expected deferred argument to stay inside the switch branch")
-      case Matchless.SwitchVariant(_, _, _, Some(_)) =>
-        fail("expected switch branches without a default case")
-      case other =>
-        fail(s"expected inlined SwitchVariant branch, found: $other")
-    }
+    val lam = ml"""
+      (fn [selector deferred]
+        (case (tag selector [0 0])
+          0 0
+          1 deferred))
+    """
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.of(ml"sel", expensive)),
+      ml"(case (tag sel [0 0]) 0 0 1 $expensive)"
+    )
   }
 
   test("ApplyArgs.inlineApplyArgs directly substitutes single eager non-cheap arguments") {
-    val arg = Identifier.Name("arg")
-    val consume = Identifier.Name("consume")
-    val expensive = Identifier.Name("expensive")
-    val actual: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(expensive),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg),
-        body = Matchless.App(
-          Matchless.Local(consume),
-          NonEmptyList.one(Matchless.Local(arg))
-        )
-      )
-
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
-      case Matchless.App(Matchless.Local(`consume`), appliedArgs) =>
-        assertEquals(appliedArgs.toList, actual :: Nil)
-      case Matchless.Let(_, `actual`, _) =>
-        fail("expected single eager use to substitute directly")
-      case other =>
-        fail(s"expected direct substitution for the eager argument, found: $other")
-    }
+    val lam = ml"(fn [arg] (consume arg))"
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
+      ml"(consume $expensive)"
+    )
   }
 
   test("inlineApplyArgs binds a product once even for one branch-only use in a loop") {
@@ -158,29 +91,13 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
-    val arg = Identifier.Name("arg")
     val consume = Identifier.Name("consume")
-    val expensive = Identifier.Name("expensive")
-    val actual: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(expensive),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg),
-        body = Matchless.App(
-          Matchless.Local(consume),
-          NonEmptyList.of(Matchless.Local(arg), Matchless.Local(arg))
-        )
-      )
+    val lam = ml("(fn [arg] (consume arg arg))")
 
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)) match {
       case Matchless.Let(
             Right(tmp),
-            `actual`,
+            `expensive`,
             Matchless.App(Matchless.Local(`consume`), appliedArgs)
           ) =>
         assertEquals(
@@ -192,30 +109,12 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("ApplyArgs.inlineApplyArgs memoizes eager non-cheap args for cheap positions") {
-    val arg = Identifier.Name("arg")
-    val expensive = Identifier.Name("expensive")
-    val actual: Matchless.Expr[Unit] =
-      Matchless.App(
-        Matchless.Local(expensive),
-        NonEmptyList.one(Matchless.Literal(Lit.fromInt(1)))
-      )
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg),
-        body = Matchless.If(
-          Matchless.EqualsNat(Matchless.Local(arg), rankn.DataRepr.ZeroNat),
-          Matchless.Literal(Lit.fromInt(1)),
-          Matchless.Literal(Lit.fromInt(2))
-        )
-      )
-
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(actual)) match {
+  private def assertMemoizedNatTest(arg: Matchless.Expr[Unit]): Unit = {
+    val lam = ml("(fn [arg] (if (nat/zero? arg) 1 2))")
+    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg)) match {
       case Matchless.Let(
             Right(tmp),
-            `actual`,
+            `arg`,
             Matchless.If(
               Matchless.EqualsNat(Matchless.Local(tmpRef), rankn.DataRepr.ZeroNat),
               Matchless.Literal(ifTrue),
@@ -226,42 +125,18 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         assertEquals(ifTrue, Lit.fromInt(1))
         assertEquals(ifFalse, Lit.fromInt(2))
       case other =>
-        fail(s"expected eager cheap-position use to memoize once, found: $other")
+        fail(s"expected $arg to be memoized once, found: $other")
     }
+  }
+
+  test("ApplyArgs.inlineApplyArgs memoizes eager non-cheap args for cheap positions") {
+    assertMemoizedNatTest(expensive)
   }
 
   test(
     "ApplyArgs.inlineApplyArgs memoizes non-CheapExpr nullary constructors in cheap positions"
   ) {
-    val arg = Identifier.Name("arg")
-    val lam: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg),
-        body = Matchless.If(
-          Matchless.EqualsNat(Matchless.Local(arg), rankn.DataRepr.ZeroNat),
-          Matchless.Literal(Lit.fromInt(1)),
-          Matchless.Literal(Lit.fromInt(2))
-        )
-      )
-
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(Matchless.ZeroNat)) match {
-      case Matchless.Let(
-            Right(tmp),
-            Matchless.ZeroNat,
-            Matchless.If(
-              Matchless.EqualsNat(Matchless.Local(tmpRef), rankn.DataRepr.ZeroNat),
-              Matchless.Literal(ifTrue),
-              Matchless.Literal(ifFalse)
-            )
-          ) =>
-        assertEquals(tmpRef, tmp)
-        assertEquals(ifTrue, Lit.fromInt(1))
-        assertEquals(ifFalse, Lit.fromInt(2))
-      case other =>
-        fail(s"expected ZeroNat to be memoized for the cheap position, found: $other")
-    }
+    assertMemoizedNatTest(Matchless.ZeroNat)
   }
 
   test(
@@ -272,27 +147,13 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     val arg1 = Identifier.Name("arg1")
     val arg2 = Identifier.Name("arg2")
 
-    val lam1: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg1),
-        body = Matchless.Literal(Lit(0))
-      )
-    val lam2: Matchless.Expr[Unit] =
-      Matchless.Lambda(
-        captures = Nil,
-        recursiveName = None,
-        args = NonEmptyList.one(arg2),
-        body = Matchless.Literal(Lit(0))
-      )
-
-    val branch1: Matchless.Expr[Unit] =
-      Matchless.Let(Right(fnName1), lam1, Matchless.Local(fnName1))
-    val branch2: Matchless.Expr[Unit] =
-      Matchless.Let(Right(fnName2), lam2, Matchless.Local(fnName2))
-    val expr: Matchless.Expr[Unit] =
-      Matchless.If(Matchless.TrueConst, branch1, branch2)
+    val lam1 = ml("(fn [arg1] 0)")
+    val lam2 = ml("(fn [arg2] 0)")
+    val expr = ml("""
+      (if true
+        (let [fn1 (fn [arg1] 0)] fn1)
+        (let [fn2 (fn [arg2] 0)] fn2))
+    """)
 
     ApplyArgs.recoverTopLevelLambda(expr) match {
       case Matchless.Lambda(Nil, None, args, body) =>

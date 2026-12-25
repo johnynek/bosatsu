@@ -1,7 +1,7 @@
 # Inspecting Compiled Output with `show`
 
-`show` prints fully typechecked package data as EDN. It is useful when you
-want to inspect what Bosatsu inferred and what the compiler is lowering.
+`show` prints typed expressions or lowered Matchless code as EDN. Use it to
+inspect what Bosatsu inferred and how the compiler lowered a definition.
 Use `--json` when you want machine-readable output for tooling.
 
 ## Quick examples
@@ -34,10 +34,94 @@ top-level value is an object with `"$form": "show"` and fields such as
 ./bosatsuj show --name core_alpha --package Bosatsu/Char --ir matchless --color none
 ```
 
-This lowers the selected package to Matchless before rendering. The top-level
-`show` form reports `:ir matchless` and `:matchless-passes`. Matchless output
-is intentionally value-only: it omits typed sections such as `:interfaces` and
-package `:types`.
+The top-level `show` form reports `:ir matchless` and `:matchless-passes`.
+Matchless output omits typed sections such as `:interfaces` and package
+`:types`. Each entry in `:defs` has the form `(def name body)`. The body is
+the exact expression after the selected passes. A recursive function keeps
+its name in `fn`. A branch that returns functions stays a branch.
+
+### Copy a Matchless body into a Scala test
+
+Run the following command to inspect a single definition.
+
+```bash
+./bosatsuj show --name core_alpha --value Bosatsu/Char::char_to_Int --ir matchless
+```
+
+For example, with version 9.1.0 the definition is
+
+```clojure
+(def char_to_Int
+  (with-origins [["core_alpha" "9.1.0"]]
+    Bosatsu.Predef/char_to_Int))
+```
+
+Copy the third element of `def`, including any `with-origins` wrapper. It
+records the library and version of each global. The first entry is the
+default, and `(at 1 Some.Package/f)` refers to the second entry.
+
+The public Scala 3 macros ship in the main `compiler-core` artifact. If you
+maintain a separate backend, put that artifact on your test classpath and
+paste the body into `mlLibrary` to check it at compile time.
+
+```scala
+import dev.bosatsu.matchless.Syntax.*
+
+val expr = mlLibrary("""
+  (with-origins [["core_alpha" "9.1.0"]]
+    Bosatsu.Predef/char_to_Int)
+""")
+```
+
+Use `ml` for `tool show` or a body lowered with global inlining disabled.
+Use `mlBool` or `mlLibraryBool` for a standalone condition. The reader
+determines whether `let` produces a value or a condition.
+
+```scala
+val value = ml"(let [x 1 y x] true)"     // Let → Let → TrueExpr
+val pred  = mlBool"(let [x 1 y x] true)" // LetBool → LetBool → TrueConst
+```
+
+You can splice whole trees into the interpolators. Scala checks the literal
+parts and the type of each splice at compile time.
+
+```scala
+val x = ml"x"
+val guard = mlBool"(= $x 0)"
+val step = ml"(Demo/step $x)"
+val fn = ml"(fn [x] (if $guard nil $step))"
+```
+
+The condition takes a `BoolExpr[Unit]` and the branches take `Expr[Unit]`.
+Comparison operands require `CheapExpr[Unit]`, which Scala infers for
+`ml"x"`. Closure slots copy directly from `show`, as in `ml"(slot-1 $x)"`.
+For a literal dollar sign elsewhere in the EDN, use `$$` or paste the body
+into the ordinary `ml("…")` method.
+
+For strings read at runtime, `tryMl` and `tryMlBool` return a Scala `Try`.
+Invalid EDN or Matchless syntax yields a `Failure` with the reader's message.
+
+```scala
+def guarded(body: String, condition: String) =
+  for {
+    value <- tryMl(body)
+    test <- tryMlBool(condition)
+  } yield ml"(if $test $value nil)"
+```
+
+If your backend uses its own origin type, use `matchless` and `matchlessBool`
+to supply one origin for every global in a body without an origin table.
+
+```scala
+val call = matchless("fixture")("(Demo/run Demo/input)")
+val ready = matchlessBool("fixture")("Demo/ready")
+```
+
+For a runtime string with library origins, import
+`dev.bosatsu.matchless.MatchlessEdn` and call `MatchlessEdn.parseExpr` or
+`MatchlessEdn.parseBool` with the origin type `(library.Name, library.Version)`.
+Use `MatchlessEdn.exprDoc(tree).render(80)` or `MatchlessEdn.boolDoc(test).render(80)`
+to print a tree with the same layout as `show`.
 
 ### Show a single type
 

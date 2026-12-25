@@ -1,6 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{Expr, Pass, PassOptions}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass, PassOptions}
 import cats.data.{Validated, ValidatedNel}
 import cats.syntax.all._
 import com.monovore.decline.Argument
@@ -140,10 +140,10 @@ object ShowSupport {
       packageNamesOnly = request.packageNamesOnly
     )
 
-  def matchlessShowValue(
+  def matchlessShowValue[A: MatchlessEdn.Origin: cats.Eq](
       packs: List[Package.Typed[Any]],
       request: Request,
-      defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Expr[?])]
+      defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Expr[A])]
   ): Output.ShowValue.Matchless =
     Output.ShowValue.Matchless(
       packages = packs.map { pack =>
