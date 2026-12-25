@@ -2387,34 +2387,35 @@ main = (cmp_guard, enum_guard)
   }
 
   test("SimplifyKnownConditions compares tags across different constructor arities") {
-    val x = LocalAnon(0)
-    val one = Literal(Lit(1))
-    val zero = Literal(Lit(0))
-    def check(value: Expr[Unit], cond: BoolExpr[Unit], expected: Expr[Unit]): Unit = {
-      val expr = Let(x, value, If(cond, one, zero))
+    def check(
+        value: Expr[Unit],
+        cond: BoolExpr[Unit],
+        expected: Expr[Unit]
+    ): Unit = {
+      val expr = ml"(let [%0 $value] (if $cond 1 0))"
       val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
-      assertEquals(simplified, expected)
+      assertExpr(simplified, expected)
       assertEquals(evalExpr(simplified), evalExpr(expr))
     }
 
-    check(OptionExpr.None, CheckVariant(x, 1, 1, List(0, 1)), zero)
-    val singleton = ListExpr.cons(one, ListExpr.Nil)
-    check(singleton, CheckVariant(x, 0, 0, List(0, 2)), zero)
-    check(singleton, ListExpr.notNil(x), one)
+    check(OptionExpr.None, mlBool("(variant? %0 1 1 [0 1])"), ml("0"))
+    val singleton = ListExpr.cons(ml("1"), ListExpr.Nil)
+    check(singleton, mlBool("(variant? %0 0 0 [0 2])"), ml("0"))
+    check(singleton, mlBool("(variant? %0 1 2 [0 2])"), ml("1"))
 
-    val family = List(0, 0, 1)
-    val inSet = CheckVariantSet(x, NonEmptyList.of(0, 1), 0, family)
-    check(App(MakeEnum(2, 1, family), NonEmptyList.one(one)), inSet, zero)
-    check(MakeEnum(1, 0, family), inSet, one)
+    val inSet = mlBool("(variant-set? %0 [0 1] 0 [0 0 1])")
+    check(ml("(enum 2 [0 0 1] 1)"), inSet, ml("0"))
+    check(ml("(enum 1 [0 0 1])"), inSet, ml("1"))
   }
 
   test("SimplifyKnownConditions leaves inconsistent enum metadata alone") {
-    val x = LocalAnon(0)
-    val family = List(0, 1)
-    val cond = CheckVariant(x, 0, 0, family)
-    List(ListExpr.Nil, MakeEnum(1, 0, family), MakeEnum(2, 0, family)).foreach { value =>
-      val expr = Let(x, value, If(cond, Literal(Lit(1)), Literal(Lit(0))))
-      assertEquals(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
+    List(
+      ListExpr.Nil,                // different family
+      ml("(make-enum 1 0 [0 1])"), // wrong arity for tag 1
+      ml("(make-enum 2 0 [0 1])")  // tag outside the family
+    ).foreach { value =>
+      val expr = ml"(let [%0 $value] (if (variant? %0 0 0 [0 1]) 1 0))"
+      assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
     }
   }
 
