@@ -154,9 +154,11 @@ and allocation changes separately.
 - [x] **Clarify what can be duplicated.** `Expr.isStable` excludes writes and
   mutable reads, including projections of mutable cells. Inlining, sinking
   and hoisting share that check. Comparison lowering snapshots a mutable left
-  operand before an effectful right operand. Keep `PrevNat` general because
-  raw trees may supply a computation. A cheap input makes the decrement cheap.
-  A computed input that writes a cell must run exactly once, even after inlining.
+  operand before an effectful right operand. [CheapExpr](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala)
+  limits operands to references, literals and field reads. The goal is to
+  avoid fresh allocation per use. The cost model also counts `PrevNat` of
+  a cheap operand as inexpensive. It remains an `Expr` because its input
+  can be a computation whose effects must run exactly once.
 - [x] **Consolidate builtin recognition.** [PredefNames](../../core/src/main/scala/dev/bosatsu/PredefName.scala)
   supplies checked identifiers. `PredefGlobal` verifies the package, and
   [BuiltinCompareDomain](../../core/src/main/scala/dev/bosatsu/matchless/BuiltinCompareDomain.scala)

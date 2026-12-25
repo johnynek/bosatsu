@@ -247,9 +247,10 @@ object Expr {
       case _                  => false
     }
 
-  // Stability is about re-evaluation in the same lexical scope. Even a pure
-  // projection can read a different value after a write to its base. A while
-  // always reads its result cell, so readsMutable also excludes nested loops.
+  /** Can we re-evaluate this expression across writes to Matchless cells?
+    * The bindings and the facts that make field reads valid must still hold.
+    * This conservative check also excludes loops, which read a result cell.
+    */
   def isStable[A](expr: Expr[A]): Boolean =
     !hasSideEffect(expr) && !readsMutable(expr)
 
@@ -516,8 +517,21 @@ object Expr {
   def isTrueExpr[A](e: CheapExpr[A]): BoolExpr[A] =
     CheckVariantSet.one(e, 1, boolFamArities)
 }
-// these hold bindings either in the code, or temporary
-// local ones, note CheapExpr never trigger a side effect
+
+/** A side-effect-free Matchless operand. Start with a reference or literal
+  * and optionally follow a chain of field reads. Predicates and projections
+  * can use it directly because it contains no calls, bindings, control flow
+  * or writes.
+  *
+  * Within the same scope and state, a valid read can be dropped or repeated.
+  * A LocalAnonMut or a projection of it can change across a write. Check
+  * Expr.isStable before moving a read across writes, or snapshot the value
+  * with Let or LetBool. Keep field reads under the guards that justify them.
+  *
+  * Aim for loads or immediates with no fresh allocation per use. The type
+  * makes no allocation guarantee. For example, C can initialize a global
+  * or allocate a cached large Int literal on its first read.
+  */
 sealed trait CheapExpr[+A] extends Expr[A]
 
 // name is set for recursive (but not tail recursive) methods
@@ -555,9 +569,9 @@ case class Global[+A](from: A, pack: PackageName, name: Bindable)
 // these are immutable (but can be shadowed)
 case class Local(arg: Bindable) extends CheapExpr[Nothing]
 case class ClosureSlot(idx: Int) extends CheapExpr[Nothing]
-// these are is a separate namespace from Expr
+// Anonymous locals have a separate namespace from named locals.
 case class LocalAnon(ident: Long) extends CheapExpr[Nothing]
-// these are mutable variables that can be updated while evaluating an BoolExpr
+// As an operand this reads the current value of a cell. SetMut writes it.
 case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 
 // we aggregate all the applications to potentially make dispatch more efficient
@@ -1059,9 +1073,7 @@ object Always {
     }
 }
 
-/** These aren't really super cheap, but when we treat them cheap we check
-  * that we will only call them one time
-  */
+// The caller must know that arg has this variant before reading its fields.
 case class GetEnumElement[+A](
     arg: CheapExpr[A],
     variant: Int,
@@ -1114,6 +1126,9 @@ case object SuccNat extends ConsExpr {
   def arity = 1
 }
 
+// The predecessor of a known successor. BSTS_NAT_PREV subtracts 2 from
+// the tagged word in C. The operand can be an arbitrary computation, so
+// bind the result once when a CheapExpr is required.
 case class PrevNat[+A](of: Expr[A]) extends Expr[A]
 
 type ExprOrBool[A] = Expr[A] | BoolExpr[A]

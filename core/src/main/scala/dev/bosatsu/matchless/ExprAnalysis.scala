@@ -74,12 +74,16 @@ object ExprAnalysis {
     loopExpr(expr)
   }
 
+  /** Cost estimate for inlining and loop hoisting. This includes some
+    * computations outside CheapExpr, such as a single predecessor step.
+    * Check Expr.isStable separately before moving work across writes.
+    */
   def isTriviallyCheap[A](value: Expr[A]): Boolean =
     value match {
       case _: CheapExpr[?] =>
         true
-      // Raw PrevNat operands may be computations. Only a cheap operand
-      // makes the decrement cheap, and callers still check stability.
+      // A decrement of an existing operand is usually cheap even on
+      // backends that may allocate the result.
       case PrevNat(_: CheapExpr[A]) => true
       case cons: ConsExpr =>
         cons.arity == 0
