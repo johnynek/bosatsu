@@ -1121,16 +1121,17 @@ object LetMutBool {
 case class If[A](cond: BoolExpr[A], thenExpr: Expr[A], elseExpr: Expr[A])
     extends Expr[A] {
   def flatten: (NonEmptyList[(BoolExpr[A], Expr[A])], Expr[A]) = {
-    def combine(expr: Expr[A]): (List[(BoolExpr[A], Expr[A])], Expr[A]) =
+    @annotation.tailrec
+    def combine(
+        expr: Expr[A],
+        rev: NonEmptyList[(BoolExpr[A], Expr[A])]
+    ): (NonEmptyList[(BoolExpr[A], Expr[A])], Expr[A]) =
       expr match {
-        case If(c1, t1, e1) =>
-          val (ifs, e2) = combine(e1)
-          (((c1, t1)) :: ifs, e2)
-        case last => (Nil, last)
+        case If(c, t, e) => combine(e, (c, t) :: rev)
+        case last        => (rev.reverse, last)
       }
 
-    val (rest, last) = combine(elseExpr)
-    (NonEmptyList((cond, thenExpr), rest), last)
+    combine(elseExpr, NonEmptyList.one((cond, thenExpr)))
   }
 }
 case class SwitchVariant[A](
