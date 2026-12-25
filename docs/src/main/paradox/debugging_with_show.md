@@ -58,8 +58,11 @@ For example, with version 9.1.0 the definition is
 
 Copy the third element of `def`, including any `with-origins` wrapper. It
 records the library and version of each global. The first entry is the
-default, and `(at 1 Some.Package/f)` refers to the second entry. In a core or
-CLI Scala test, paste that body into `mlLibrary` to check it at compile time.
+default, and `(at 1 Some.Package/f)` refers to the second entry.
+
+The public Scala 3 macros ship in the main `compiler-core` artifact. If you
+maintain a separate backend, put that artifact on your test classpath and
+paste the body into `mlLibrary` to check it at compile time.
 
 ```scala
 import dev.bosatsu.MatchlessSyntax.*
@@ -77,6 +80,14 @@ determines whether `let` produces a value or a condition.
 ```scala
 val value = ml("(let [x 1 y x] true)")     // Let → Let → TrueExpr
 val pred  = mlBool("(let [x 1 y x] true)") // LetBool → LetBool → TrueConst
+```
+
+If your backend uses its own origin type, use `matchless` and `matchlessBool`
+to supply one origin for every global in a body without an origin table.
+
+```scala
+val call = matchless("fixture")("(Demo/run Demo/input)")
+val ready = matchlessBool("fixture")("Demo/ready")
 ```
 
 For a runtime string, use `dev.bosatsu.edn.MatchlessEdn.parseExpr` or

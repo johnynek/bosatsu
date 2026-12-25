@@ -428,10 +428,11 @@ the old forms. Keep typed output unchanged.
 
 ## Scala 3 macro
 
-[MatchlessSyntax](../../core/src/test/scala/dev/bosatsu/MatchlessSyntax.scala)
-provides six inline readers in core and CLI tests. The implementation lives
-in a separate source file from its call sites, following
-[Identifier.literal](../../core/src/main/scala/dev/bosatsu/Identifier.scala).
+[MatchlessSyntax](../../core/src/main/scala/dev/bosatsu/MatchlessSyntax.scala)
+provides six public inline readers in the main `compiler-core` artifact.
+Scala 3 backends can import `dev.bosatsu.MatchlessSyntax.*` in their own
+tests with just the regular core dependency. The structural comparison
+helpers used in this repo's tests stay in test sources.
 
 ```scala
 inline def matchless[A](from: A)(inline str: String): matchless.Expr[A]
@@ -585,11 +586,11 @@ Target the boundaries where different trees could accidentally print alike.
 
 [MatchlessSyntaxTest](../../core/src/test/scala/dev/bosatsu/MatchlessSyntaxTest.scala)
 checks constructor fidelity, origin evaluation and a library body copied
-from `show` on both targets. The compile-time rejection tests live in
-[MatchlessSyntaxErrorsTest](../../cli/src/test/scala/dev/bosatsu/MatchlessSyntaxErrorsTest.scala).
-The CLI test project depends on core's compiled test classes, so
-`typeCheckErrors` can run without suspending compilation of the snippets
-while Scala builds the macro itself.
+from `show` on both targets.
+[MatchlessSyntaxPublicApiTest](../../core/src/test/scala/example/backend/MatchlessSyntaxPublicApiTest.scala)
+calls all six macros from outside `dev.bosatsu` and checks rejection of
+malformed or nonconstant input. Core compiles the macros before the test
+sources that use `typeCheckErrors`.
 
 Run the affected core suites on JVM and Scala.js, plus the CLI interoperability
 suite on JVM. Check a clean test compilation on both targets to catch macro

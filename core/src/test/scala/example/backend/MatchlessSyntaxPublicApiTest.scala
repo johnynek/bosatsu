@@ -1,12 +1,29 @@
-package dev.bosatsu
+package example.backend
 
+import dev.bosatsu.{Identifier, PackageName}
+import dev.bosatsu.MatchlessSyntax.*
 import dev.bosatsu.edn.MatchlessEdn
+import dev.bosatsu.library.{Name, Version}
+import dev.bosatsu.matchless.{BoolExpr, Expr, Global}
 import scala.compiletime.testing.typeCheckErrors
 
-// Run typeCheckErrors downstream so the macros are already compiled. Suspending
-// these snippets in the same compilation as the macros breaks Zinc analysis.
-class MatchlessSyntaxErrorsTest extends munit.FunSuite {
-  import MatchlessSyntax.*
+// Keep these call sites outside dev.bosatsu to check public visibility of
+// both the macros and the constructors in their expansions.
+class MatchlessSyntaxPublicApiTest extends munit.FunSuite {
+  test("a backend can build expressions and predicates with each origin type") {
+    def check[A](expr: Expr[A], pred: BoolExpr[A], origin: A): Unit = {
+      val flag =
+        Global(origin, PackageName.parts("Demo"), Identifier.Name("flag"))
+      assertEquals(expr, flag)
+      assertEquals(pred, Expr.isTrueExpr(flag))
+    }
+
+    check[Unit](ml("Demo/flag"), mlBool("Demo/flag"), ())
+    check[Int](matchless(42)("Demo/flag"), matchlessBool(42)("Demo/flag"), 42)
+    inline val body = """(with-origins [["demo" "1.2.3"]] Demo/flag)"""
+    val scope = (Name("demo"), Version(1, 2, 3))
+    check[LibraryScope](mlLibrary(body), mlLibraryBool(body), scope)
+  }
 
   test(
     "malformed forms fail at compile time with the runtime decoder's reason"

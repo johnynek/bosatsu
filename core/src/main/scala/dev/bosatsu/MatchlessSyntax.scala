@@ -7,28 +7,41 @@ import dev.bosatsu.matchless.{Expr as Tree, *}
 import dev.bosatsu.rankn.DataRepr
 import scala.quoted.{Expr as Q, Quotes, Type}
 
-/** Matchless literals for tests. The reader runs during compilation. The
-  * expansion contains only constructors and references to the supplied scope.
+/** Build Matchless trees from constant EDN strings in Scala 3.
+  *
+  * Import `dev.bosatsu.MatchlessSyntax.*` to use `ml("(f x)")` for expressions
+  * and `mlBool("(= x 0)")` for predicates. Parsing happens at compile time.
+  * For runtime strings use [[dev.bosatsu.edn.MatchlessEdn]].
   */
 object MatchlessSyntax {
+  /** The origin of a global in library `show --ir matchless` output. */
   type LibraryScope = (library.Name, library.Version)
 
-  // Keep from by value. Scala binds it once, including when no global uses it.
+  /** Build an expression with `from` as the origin of every global. Scala
+    * evaluates `from` once, even when the expression contains no globals.
+    */
   inline def matchless[A](from: A)(inline str: String): Tree[A] =
     ${ exprImpl[A]('from, 'str) }
 
+  /** Build a predicate with the same origin semantics as [[matchless]]. */
   inline def matchlessBool[A](from: A)(inline str: String): BoolExpr[A] =
     ${ boolImpl[A]('from, 'str) }
 
+  /** Build an expression with `()` as the origin of every global. */
   inline def ml(inline str: String): Tree[Unit] =
     ${ exprImpl[Unit]('{ () }, 'str) }
 
+  /** Build a predicate with `()` as the origin of every global. */
   inline def mlBool(inline str: String): BoolExpr[Unit] =
     ${ boolImpl[Unit]('{ () }, 'str) }
 
+  /** Build an expression preserving each global's library and version from
+    * the `with-origins` table.
+    */
   inline def mlLibrary(inline str: String): Tree[LibraryScope] =
     ${ libraryExprImpl('str) }
 
+  /** Build a predicate preserving the library origins as in [[mlLibrary]]. */
   inline def mlLibraryBool(inline str: String): BoolExpr[LibraryScope] =
     ${ libraryBoolImpl('str) }
 
