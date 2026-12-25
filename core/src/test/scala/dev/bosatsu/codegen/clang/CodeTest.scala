@@ -25,7 +25,8 @@ class CodeTest extends munit.ScalaCheckSuite {
 
     while (err.isEmpty && idx < len) {
       if (rendered.charAt(idx) == ' ') idx += 1
-      else if (rendered.charAt(idx) != '"') err = Some(s"expected a quote at $idx")
+      else if (rendered.charAt(idx) != '"')
+        err = Some(s"expected a quote at $idx")
       else {
         idx += 1
         var open = true

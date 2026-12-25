@@ -47,7 +47,7 @@ class PythonGenTest extends munit.ScalaCheckSuite {
             next = next + 1
             nm
           }
-      )
+        )
     )
   }
 
@@ -206,7 +206,9 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("identity definitions and first-class constructors share one Python function") {
+  test(
+    "identity definitions and first-class constructors share one Python function"
+  ) {
     TestUtils.checkPackageMap("""
       |struct Box(value: Int)
       |def keep(x: Int): x
@@ -219,15 +221,23 @@ class PythonGenTest extends munit.ScalaCheckSuite {
         val code = rendered(())(TestUtils.testPackage)._2.render(120)
         val targets = List("keep", "same", "wrap").map { name =>
           val prefix = s"$name = "
-          code.linesIterator.find(_.startsWith(prefix))
-            .getOrElse(fail(code)).stripPrefix(prefix)
+          code.linesIterator
+            .find(_.startsWith(prefix))
+            .getOrElse(fail(code))
+            .stripPrefix(prefix)
         }
         assertEquals(targets.distinct.size, 1, code)
         val shared = targets.head
         val predef = rendered(())(PackageName.PredefName)._2.render(120)
         assert(shared.endsWith(".___identity"), code)
-        assertEquals(predef.linesIterator.count(_.startsWith("def ___identity(")), 1)
-        assert(code.contains(s"main = ($shared, $shared, $shared, $shared)"), code)
+        assertEquals(
+          predef.linesIterator.count(_.startsWith("def ___identity(")),
+          1
+        )
+        assert(
+          code.contains(s"main = ($shared, $shared, $shared, $shared)"),
+          code
+        )
       }
     }
   }
@@ -243,10 +253,16 @@ class PythonGenTest extends munit.ScalaCheckSuite {
       Par.withEC {
         val rendered = PythonGen.renderSource(standalone, Map.empty, Map.empty)
         val code = rendered(())(pack)._2.render(120)
-        val helper = code.linesIterator.find(_.startsWith("keep = "))
-          .getOrElse(fail(code)).stripPrefix("keep = ")
+        val helper = code.linesIterator
+          .find(_.startsWith("keep = "))
+          .getOrElse(fail(code))
+          .stripPrefix("keep = ")
         assert(code.contains(s"wrap = $helper"), code)
-        assertEquals(code.linesIterator.count(_.startsWith(s"def $helper(")), 1, code)
+        assertEquals(
+          code.linesIterator.count(_.startsWith(s"def $helper(")),
+          1,
+          code
+        )
         assert(!code.contains("import "), code)
       }
     }
@@ -356,7 +372,10 @@ main = has_two
       val sameFloat =
         normalizeGeneratedTemps(extractPythonDef(code, "same_float"))
       assert(sameFloat.contains("isnan"), sameFloat)
-      assert(sameFloat.contains("== 1") || sameFloat.contains(" else "), sameFloat)
+      assert(
+        sameFloat.contains("== 1") || sameFloat.contains(" else "),
+        sameFloat
+      )
       assert(!sameFloat.contains("eq_Float64"), sameFloat)
       assert(!sameFloat.contains("cmp_Float64"), sameFloat)
 
@@ -461,7 +480,9 @@ main = mk
         |""".stripMargin
     )
     val int64Iface =
-      Package.interfaceOf(int64Pm.toMap(PackageName.parts("Bosatsu", "Num", "Int64")))
+      Package.interfaceOf(
+        int64Pm.toMap(PackageName.parts("Bosatsu", "Num", "Int64"))
+      )
 
     val arrayPm = typeCheckPackage(
       """package Bosatsu/Array
@@ -543,7 +564,8 @@ main = mk
       val normalizedCode = normalizeGeneratedTemps(code)
       val indexed = normalizeGeneratedTemps(extractPythonDef(code, "indexed"))
       val mapped = normalizeGeneratedTemps(extractPythonDef(code, "mapped"))
-      val floatOps = normalizeGeneratedTemps(extractPythonDef(code, "float_ops"))
+      val floatOps =
+        normalizeGeneratedTemps(extractPythonDef(code, "float_ops"))
 
       // A Python tuple has no 32-bit length limit, so the size is not capped.
       assert(!build.contains("2147483647"), build)
@@ -567,7 +589,9 @@ main = mk
     }
   }
 
-  test("segmented end-anchored list search lowers to one suffix-positioning loop in Python") {
+  test(
+    "segmented end-anchored list search lowers to one suffix-positioning loop in Python"
+  ) {
     val pm = typeCheckPackage("""package Test
 
 def find_before_one(xs):
@@ -581,13 +605,17 @@ main = find_before_one
       val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
       val doc = rendered(())(TestUtils.testPackage)._2
       val code = doc.render(120)
-      val findBeforeOne = normalizeGeneratedTemps(extractPythonDef(code, "find_before_one"))
+      val findBeforeOne =
+        normalizeGeneratedTemps(extractPythonDef(code, "find_before_one"))
       val whileCount = "while ___v".r.findAllMatchIn(findBeforeOne).length
 
       assertEquals(whileCount, 2, findBeforeOne)
       assert(findBeforeOne.contains("___v6 = ___v6[2]"), findBeforeOne)
       assert(findBeforeOne.contains("___v5 = ___v5[2]"), findBeforeOne)
-      assert(findBeforeOne.contains("(___v5[1] == 1) and (___v5[2][0] == 0)"), findBeforeOne)
+      assert(
+        findBeforeOne.contains("(___v5[1] == 1) and (___v5[2][0] == 0)"),
+        findBeforeOne
+      )
       assertEquals(deadPythonTemps(findBeforeOne), Set.empty, findBeforeOne)
     }
   }
@@ -608,26 +636,32 @@ def foo_before_bar(s):
 main = foo_before_bar
     """)
     Par.withEC {
-      val hasFooRendered = PythonGen.renderSource(hasFooPm, Map.empty, Map.empty)
+      val hasFooRendered =
+        PythonGen.renderSource(hasFooPm, Map.empty, Map.empty)
       val fooBeforeBarRendered =
         PythonGen.renderSource(fooBeforeBarPm, Map.empty, Map.empty)
       val hasFooCode =
-        hasFooRendered(())(TestUtils.testPackage)
-          ._2
+        hasFooRendered(())(TestUtils.testPackage)._2
           .render(120)
       val fooBeforeBarCode =
-        fooBeforeBarRendered(())(TestUtils.testPackage)
-          ._2
+        fooBeforeBarRendered(())(TestUtils.testPackage)._2
           .render(120)
-      val hasFoo = normalizeGeneratedTemps(extractPythonDef(hasFooCode, "has_foo"))
+      val hasFoo =
+        normalizeGeneratedTemps(extractPythonDef(hasFooCode, "has_foo"))
       val fooBeforeBar =
-        normalizeGeneratedTemps(extractPythonDef(fooBeforeBarCode, "foo_before_bar"))
+        normalizeGeneratedTemps(
+          extractPythonDef(fooBeforeBarCode, "foo_before_bar")
+        )
 
       assertEquals("while ___v".r.findAllMatchIn(hasFoo).length, 0, hasFoo)
       assert(hasFoo.contains("""partition(u"foo")"""), hasFoo)
       assertEquals(deadPythonTemps(hasFoo), Set.empty, hasFoo)
 
-      assertEquals("while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2, true, fooBeforeBar)
+      assertEquals(
+        "while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2,
+        true,
+        fooBeforeBar
+      )
       assert(fooBeforeBar.contains("""partition(u"foo")"""), fooBeforeBar)
       assert(fooBeforeBar.contains("""partition(u"bar")"""), fooBeforeBar)
       assertEquals(deadPythonTemps(fooBeforeBar), Set.empty, fooBeforeBar)
@@ -646,8 +680,7 @@ main = compare_three
 
     Par.withEC {
       val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
-      val code = rendered(())(TestUtils.testPackage)
-        ._2
+      val code = rendered(())(TestUtils.testPackage)._2
         .render(120)
       val compareThree =
         normalizeGeneratedTemps(extractPythonDef(code, "compare_three"))
@@ -679,8 +712,7 @@ main = before_astral
 
     Par.withEC {
       val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
-      val code = rendered(())(TestUtils.testPackage)
-        ._2
+      val code = rendered(())(TestUtils.testPackage)._2
         .render(120)
       val beforeAstral =
         normalizeGeneratedTemps(extractPythonDef(code, "before_astral"))
@@ -699,7 +731,9 @@ main = before_astral
     }
   }
 
-  test("CheckVariantSet guards compile to direct Python membership comparisons") {
+  test(
+    "CheckVariantSet guards compile to direct Python membership comparisons"
+  ) {
     val mainExpr = ml"""
       (fn [v]
         (cond

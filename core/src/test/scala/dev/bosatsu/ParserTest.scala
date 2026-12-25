@@ -240,19 +240,34 @@ class ParserTest extends ParserTestBase {
   test("string escapes must name Unicode scalar values") {
     val grin = new String(Character.toChars(0x1f600))
     parseTestAll(Parser.escapedString('"'), "\"\\U0001F600\"", grin)
-    parseTestAll(Parser.escapedString('"'), "\"\\U0010FFFF\"", new String(Character.toChars(0x10ffff)))
+    parseTestAll(
+      Parser.escapedString('"'),
+      "\"\\U0010FFFF\"",
+      new String(Character.toChars(0x10ffff))
+    )
     parseTestAll(
       Parser.escapedString('"'),
       "\"\\\n\\u0000\\U0010FFFF\\\n\"",
       "\u0000" + new String(Character.toChars(0x10ffff))
     )
-    parseTestAll(Parser.escapedString('"'), "\"\\uD7FF\\uE000\"", "\uD7FF\uE000")
+    parseTestAll(
+      Parser.escapedString('"'),
+      "\"\\uD7FF\\uE000\"",
+      "\uD7FF\uE000"
+    )
     parseTestAll(Parser.escapedString('"'), "\"" + grin + "\"", grin)
 
     // a surrogate escape is half of a UTF-16 pair, not a character: on the
     // JVM "\ud83d" ++ "\ude00" would merge into one code point
     val surrogates =
-      List("\\ud83d", "\\ude00", "\\uD800", "\\uDFFF", "\\ud83d\\ude00", "\\U0000D83D")
+      List(
+        "\\ud83d",
+        "\\ude00",
+        "\\uD800",
+        "\\uDFFF",
+        "\\ud83d\\ude00",
+        "\\U0000D83D"
+      )
     surrogates.foreach { esc =>
       val str = "\"" + esc + "\""
       assert(Parser.escapedString('"').parseAll(str).isLeft, str)
@@ -266,9 +281,10 @@ class ParserTest extends ParserTestBase {
       assert(Parser.unescape(esc).isLeft, esc)
     }
     // raw lone surrogates are not characters either
-    List("\"\ud83d\"", "\"\ude00\"", "\"\ude00\ude00\"", "\"a\ud83db\"").foreach { str =>
-      assert(Parser.escapedString('"').parseAll(str).isLeft, str)
-    }
+    List("\"\ud83d\"", "\"\ude00\"", "\"\ude00\ude00\"", "\"a\ud83db\"")
+      .foreach { str =>
+        assert(Parser.escapedString('"').parseAll(str).isLeft, str)
+      }
     List("\\ud83d", "\\ude00", "\\U0000DFFF").foreach { esc =>
       assert(Parser.unescape(esc).isLeft, esc)
     }
@@ -1804,7 +1820,9 @@ x"""
         )
         assert(parsed.allNames(Identifier.Name("a")))
       case other =>
-        fail(s"expected parenthesized conditional matches ternary, found: $other")
+        fail(
+          s"expected parenthesized conditional matches ternary, found: $other"
+        )
     }
 
     roundTrip(
@@ -1940,7 +1958,9 @@ loop(12)"""
     )
   }
 
-  test("indented conditional branches retain their spelling in each match form") {
+  test(
+    "indented conditional branches retain their spelling in each match form"
+  ) {
     val p = Declaration.parser("").map(_.replaceRegions(emptyRegion))
     List("match", "recur", "loop").foreach { kind =>
       roundTripExact(
@@ -1953,12 +1973,17 @@ loop(12)"""
            |  case _ if other(x): 3
            |  else: 4""".stripMargin
       )
-      roundTripExact(p, s"""$kind x:
-                           |  else: 0""".stripMargin)
+      roundTripExact(
+        p,
+        s"""$kind x:
+                           |  else: 0""".stripMargin
+      )
     }
   }
 
-  test("conditional branches accept the same intervening comments as case branches") {
+  test(
+    "conditional branches accept the same intervening comments as case branches"
+  ) {
     val p = Declaration.parser("")
     roundTrip(
       p,
@@ -2061,7 +2086,9 @@ loop(12)"""
     }
   }
 
-  test("match branch guard conditional matches classify only at the whole guard") {
+  test(
+    "match branch guard conditional matches classify only at the whole guard"
+  ) {
     val conditionalForms =
       List(
         """match foo:
@@ -2086,7 +2113,7 @@ loop(12)"""
       val decl = unsafeParse(Declaration.parser(""), src)
       val branch = decl match {
         case Declaration.Match(_, _, cases) => cases.get.head
-        case other                          => fail(s"expected match declaration, got: $other")
+        case other => fail(s"expected match declaration, got: $other")
       }
       assert(
         branch.guard.flatMap(Declaration.ConditionalMatch.unapply(_)).nonEmpty,
@@ -2105,7 +2132,7 @@ loop(12)"""
       )
     val nestedBranch = nested match {
       case Declaration.Match(_, _, cases) => cases.get.head
-      case other                          => fail(s"expected match declaration, got: $other")
+      case other => fail(s"expected match declaration, got: $other")
     }
     assertEquals(
       nestedBranch.guard.flatMap(Declaration.ConditionalMatch.unapply(_)),
@@ -2510,8 +2537,14 @@ def foo(
 
       assertEquals(preferred, stmt.replaceRegions(emptyRegion))
       assertEquals(compatible, preferred)
-      assertEquals(Document[Statement].document(preferred).render(80), canonical)
-      assertEquals(Document[Statement].document(compatible).render(80), canonical)
+      assertEquals(
+        Document[Statement].document(preferred).render(80),
+        canonical
+      )
+      assertEquals(
+        Document[Statement].document(compatible).render(80),
+        canonical
+      )
     }
   }
 
@@ -2545,7 +2578,9 @@ def foo(
     )
   }
 
-  test("external type leaves values named type and transparent aliases distinct") {
+  test(
+    "external type leaves values named type and transparent aliases distinct"
+  ) {
     val parser = Statement.parser1.map(_.replaceRegions(emptyRegion))
     val value = Statement.ExternalDef(
       Identifier.Name("type"),

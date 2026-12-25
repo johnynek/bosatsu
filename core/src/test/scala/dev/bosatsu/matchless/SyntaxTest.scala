@@ -77,7 +77,9 @@ class SyntaxTest extends munit.FunSuite {
     val arg = ml"slot-0"
     exact(
       ml"""["#ml0# $$" $arg "a\nλ" \space (global "Bosatsu/Predef" splice)]""",
-      ml("""["#ml0# $" slot-0 "a\nλ" \space (global "Bosatsu/Predef" splice)]""")
+      ml(
+        """["#ml0# $" slot-0 "a\nλ" \space (global "Bosatsu/Predef" splice)]"""
+      )
     )
   }
 

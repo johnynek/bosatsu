@@ -184,7 +184,7 @@ object StringMatcher {
     StringUtil.prefixUpperBound(prefix) match {
       case Some(upper) =>
         atLeast && Compare.literal(arg, CompareRel.Lt, Lit.Str(upper))
-      case None        =>
+      case None =>
         atLeast
     }
   }
@@ -208,7 +208,12 @@ object StringMatcher {
     } yield startsWithLit(arg, prefix) &&
       LetBool(
         Left(part),
-        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(prefix))),
+        call2(
+          ctx.from,
+          PredefNames.partition_String,
+          arg,
+          Literal(Lit.Str(prefix))
+        ),
         LetBool(Left(tuple), ctx.optionGetSome(part), restCheck)
       )
 
@@ -230,7 +235,12 @@ object StringMatcher {
       startsWithLit(arg, prefix),
       Let(
         Left(part),
-        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(prefix))),
+        call2(
+          ctx.from,
+          PredefNames.partition_String,
+          arg,
+          Literal(Lit.Str(prefix))
+        ),
         Let(Left(tuple), ctx.optionGetSome(part), restExpr)
       ),
       missExpr
@@ -270,7 +280,7 @@ object StringMatcher {
   private def buildStringSearchPlan(
       parts: List[StrPart]
   ): Option[StringSearchPlan] =
-      parts match {
+    parts match {
       case (glob: StrPart.Glob) :: tail =>
         var currentGlob: StrPart.Glob = glob
         var currentItemsRev: List[ExactStrPart] = Nil
@@ -284,7 +294,8 @@ object StringMatcher {
                   s"expected exact string items before trailing glob in string search pattern: $parts"
                 )
               }
-            segmentsRev = StringSearchSegment(currentGlob, currentItems) :: segmentsRev
+            segmentsRev =
+              StringSearchSegment(currentGlob, currentItems) :: segmentsRev
             currentGlob = nextGlob
             currentItemsRev = Nil
           case part: StrPart.CharPart =>
@@ -296,9 +307,10 @@ object StringMatcher {
         val trailingGlob =
           NonEmptyList.fromList(currentItemsRev.reverse) match {
             case Some(lastItems) =>
-              segmentsRev = StringSearchSegment(currentGlob, lastItems) :: segmentsRev
+              segmentsRev =
+                StringSearchSegment(currentGlob, lastItems) :: segmentsRev
               None
-            case None            =>
+            case None =>
               Some(currentGlob)
           }
 
@@ -329,18 +341,20 @@ object StringMatcher {
           )
         }
       case (charPart: StrPart.CharPart) :: tail =>
-        withSomeTuple2Expr(call1(ctx.from, PredefNames.uncons_String, arg), ctx)(onMiss)(
-          (head, rest) => {
-            val nextBind1 =
-              if (charPart.capture) nextBind + 1 else nextBind
-            ifExactStringParts(rest, tail, bindTargets, nextBind1, ctx)(onMiss)(
-              onMatch
-            ).map { matchedExpr =>
-              if (charPart.capture) Always(SetMut(bindAt(bindTargets, nextBind), head), matchedExpr)
-              else matchedExpr
-            }
+        withSomeTuple2Expr(
+          call1(ctx.from, PredefNames.uncons_String, arg),
+          ctx
+        )(onMiss) { (head, rest) =>
+          val nextBind1 =
+            if (charPart.capture) nextBind + 1 else nextBind
+          ifExactStringParts(rest, tail, bindTargets, nextBind1, ctx)(onMiss)(
+            onMatch
+          ).map { matchedExpr =>
+            if (charPart.capture)
+              Always(SetMut(bindAt(bindTargets, nextBind), head), matchedExpr)
+            else matchedExpr
           }
-        )
+        }
     })
 
   // `s` without its prefix `prefix`, such as the part of a search position
@@ -441,7 +455,9 @@ object StringMatcher {
     if (expect.offsetByCodePoints(0, 1) == expect.length) Monad[F].pure(right)
     else
       withCandidate(current, skipped, ctx) { candidate =>
-        Monad[F].pure(call1(ctx.from, PredefNames.tail_or_empty_String, candidate))
+        Monad[F].pure(
+          call1(ctx.from, PredefNames.tail_or_empty_String, candidate)
+        )
       }
 
   private def advanceCurrentByOneChar[A](
@@ -531,20 +547,19 @@ object StringMatcher {
         bindTargets,
         segmentBindStart,
         ctx
-      )(Monad[F].pure(advanceCurrentByOneChar(ctx.from, currentMut)))(
-        right =>
-          compilePureStringSearchPlan(
-            right,
-            restPlan,
-            bindTargets,
-            afterSegmentBinds,
-            ctx
-          ).map { pureCheck =>
-            val matched = matchedStringSearchExpr(state, prefixUpdates)
-            // every later segment starts with a glob, so a remainder the
-            // rest misses has no suffix the rest matches
-            If(pureCheck, matched, stopStringSearchExpr(state))
-          }
+      )(Monad[F].pure(advanceCurrentByOneChar(ctx.from, currentMut)))(right =>
+        compilePureStringSearchPlan(
+          right,
+          restPlan,
+          bindTargets,
+          afterSegmentBinds,
+          ctx
+        ).map { pureCheck =>
+          val matched = matchedStringSearchExpr(state, prefixUpdates)
+          // every later segment starts with a glob, so a remainder the
+          // rest misses has no suffix the rest matches
+          If(pureCheck, matched, stopStringSearchExpr(state))
+        }
       )
     } yield {
       val loopEffect =
@@ -596,37 +611,46 @@ object StringMatcher {
       loopRes <- ctx.newConst
       state = StringSearchLoopState(runMut, resMut)
       effect <- withSomeTuple2Expr(
-        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect))),
+        call2(
+          ctx.from,
+          PredefNames.partition_String,
+          currentMut,
+          Literal(Lit.Str(expect))
+        ),
         ctx
-      )(Monad[F].pure(stopStringSearchExpr(state)))(
-        (left, right) =>
-          for {
-            advance <- advancePastCandidate(currentMut, expect, left, right, ctx)
-            onCandidateMiss = setAll((currentMut, advance) :: Nil, UnitExpr)
-            prefixUpdates <- captureBefore(
-              segment.glob.capture,
+      )(Monad[F].pure(stopStringSearchExpr(state)))((left, right) =>
+        for {
+          advance <- advancePastCandidate(currentMut, expect, left, right, ctx)
+          onCandidateMiss = setAll((currentMut, advance) :: Nil, UnitExpr)
+          prefixUpdates <- captureBefore(
+            segment.glob.capture,
+            bindTargets,
+            nextBind,
+            arg,
+            currentMut,
+            Some(left),
+            ctx
+          )
+          matchedExpr <- ifExactStringParts(
+            right,
+            exactTail,
+            bindTargets,
+            segmentBindStart,
+            ctx
+          )(Monad[F].pure(onCandidateMiss))(remainder =>
+            compilePureStringSearchPlan(
+              remainder,
+              restPlan,
               bindTargets,
-              nextBind,
-              arg,
-              currentMut,
-              Some(left),
+              afterSegmentBinds,
               ctx
-            )
-            matchedExpr <- ifExactStringParts(right, exactTail, bindTargets, segmentBindStart, ctx)(Monad[F].pure(onCandidateMiss))(
-              remainder =>
-                compilePureStringSearchPlan(
-                  remainder,
-                  restPlan,
-                  bindTargets,
-                  afterSegmentBinds,
-                  ctx
-                ).map { pureCheck =>
-                  val matched =
-                    matchedStringSearchExpr(state, prefixUpdates)
-                  If(pureCheck, matched, stopStringSearchExpr(state))
-                }
-            )
-          } yield matchedExpr
+            ).map { pureCheck =>
+              val matched =
+                matchedStringSearchExpr(state, prefixUpdates)
+              If(pureCheck, matched, stopStringSearchExpr(state))
+            }
+          )
+        } yield matchedExpr
       )
     } yield {
       val initSets =
@@ -659,7 +683,7 @@ object StringMatcher {
           nextBind,
           ctx
         )
-      case StrPart.LitStr(_)   =>
+      case StrPart.LitStr(_) =>
         compileLeadingStringSearchSegmentWithLiteral(
           arg,
           segment,
@@ -707,25 +731,24 @@ object StringMatcher {
         bindTargets,
         segmentBindStart,
         ctx
-      )(Monad[F].pure(advance))(
-        remainder =>
-          Monad[F].pure {
-            val matchUpdates =
-              prefixUpdates ::: trailingGlob.toList.flatMap { glob =>
-                bindGlob(glob, bindTargets, afterSegmentBinds, remainder)
-              }
-            val matched = matchedStringSearchExpr(state, matchUpdates)
-            trailingGlob match {
-              case Some(_) =>
-                matched
-              case None    =>
-                If(
-                  Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
-                  matched,
-                  advance
-                )
+      )(Monad[F].pure(advance))(remainder =>
+        Monad[F].pure {
+          val matchUpdates =
+            prefixUpdates ::: trailingGlob.toList.flatMap { glob =>
+              bindGlob(glob, bindTargets, afterSegmentBinds, remainder)
             }
+          val matched = matchedStringSearchExpr(state, matchUpdates)
+          trailingGlob match {
+            case Some(_) =>
+              matched
+            case None =>
+              If(
+                Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
+                matched,
+                advance
+              )
           }
+        }
       )
     } yield {
       val loopEffect =
@@ -777,45 +800,57 @@ object StringMatcher {
       loopRes <- ctx.newConst
       state = StringSearchLoopState(runMut, resMut)
       effect <- withSomeTuple2Expr(
-        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect))),
+        call2(
+          ctx.from,
+          PredefNames.partition_String,
+          currentMut,
+          Literal(Lit.Str(expect))
+        ),
         ctx
-      )(Monad[F].pure(stopStringSearchExpr(state)))(
-        (left, right) =>
-          for {
-            advance <- advancePastCandidate(currentMut, expect, left, right, ctx)
-            onCandidateMiss = setAll((currentMut, advance) :: Nil, UnitExpr)
-            prefixUpdates <- captureBefore(
-              segment.glob.capture,
-              bindTargets,
-              nextBind,
-              arg,
-              currentMut,
-              Some(left),
-              ctx
-            )
-            matchedExpr <- ifExactStringParts(right, exactTail, bindTargets, segmentBindStart, ctx)(Monad[F].pure(onCandidateMiss))(
-              remainder =>
-                Monad[F].pure {
-                  val trailingUpdates =
-                    trailingGlob.toList.flatMap { glob =>
-                      bindGlob(glob, bindTargets, afterSegmentBinds, remainder)
-                    }
-                  val matched =
-                    matchedStringSearchExpr(state, prefixUpdates ::: trailingUpdates)
-
-                  trailingGlob match {
-                    case Some(_) =>
-                      matched
-                    case None    =>
-                      If(
-                        Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
-                        matched,
-                        onCandidateMiss
-                      )
-                  }
+      )(Monad[F].pure(stopStringSearchExpr(state)))((left, right) =>
+        for {
+          advance <- advancePastCandidate(currentMut, expect, left, right, ctx)
+          onCandidateMiss = setAll((currentMut, advance) :: Nil, UnitExpr)
+          prefixUpdates <- captureBefore(
+            segment.glob.capture,
+            bindTargets,
+            nextBind,
+            arg,
+            currentMut,
+            Some(left),
+            ctx
+          )
+          matchedExpr <- ifExactStringParts(
+            right,
+            exactTail,
+            bindTargets,
+            segmentBindStart,
+            ctx
+          )(Monad[F].pure(onCandidateMiss))(remainder =>
+            Monad[F].pure {
+              val trailingUpdates =
+                trailingGlob.toList.flatMap { glob =>
+                  bindGlob(glob, bindTargets, afterSegmentBinds, remainder)
                 }
-            )
-          } yield matchedExpr
+              val matched =
+                matchedStringSearchExpr(
+                  state,
+                  prefixUpdates ::: trailingUpdates
+                )
+
+              trailingGlob match {
+                case Some(_) =>
+                  matched
+                case None =>
+                  If(
+                    Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
+                    matched,
+                    onCandidateMiss
+                  )
+              }
+            }
+          )
+        } yield matchedExpr
       )
     } yield {
       val initSets =
@@ -848,7 +883,7 @@ object StringMatcher {
           nextBind,
           ctx
         )
-      case StrPart.LitStr(_)   =>
+      case StrPart.LitStr(_) =>
         compileFinalStringSearchSegmentWithLiteral(
           arg,
           segment,
@@ -966,96 +1001,114 @@ object StringMatcher {
       capture: Boolean,
       onMatch: Option[F[BoolExpr[A]]],
       ctx: Ctx[F, A]
-  ): F[BoolExpr[A]] = {
+  ): F[BoolExpr[A]] =
     if (!capture && (tail2 == (StrPart.WildStr :: Nil))) {
       // no part here binds, so where `expect` is found can't change
       // what the continuation sees
       withCheap(
-        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(expect))),
+        call2(
+          ctx.from,
+          PredefNames.partition_String,
+          arg,
+          Literal(Lit.Str(expect))
+        ),
         ctx.newConst
       ) { part =>
-        onMatch.getOrElse(Monad[F].pure(TrueConst)).map(ctx.optionIsSome(part) && _)
+        onMatch
+          .getOrElse(Monad[F].pure(TrueConst))
+          .map(ctx.optionIsSome(part) && _)
       }
     } else {
-    val restBind = if (capture) nextBind + 1 else nextBind
+      val restBind = if (capture) nextBind + 1 else nextBind
 
-    for {
-      runMut <- ctx.newMut
-      resMut <- ctx.newMut
-      currentMut <- ctx.newMut
-      loopRes <- ctx.newConst
-      partTmp <- ctx.newConst
-      tupleTmp <- ctx.newConst
-      left = ctx.getFromTuple2(tupleTmp, 0)
-      right = ctx.getFromTuple2(tupleTmp, 1)
-      restCheck <- matchStringParts(
-        right,
-        tail2,
-        bindTargets,
-        restBind,
-        ctx,
-        onMatch
-      )
-      prefixUpdates <- captureBefore(
-        capture,
-        bindTargets,
-        nextBind,
-        arg,
-        currentMut,
-        Some(left),
-        ctx
-      )
-      currentAdvance <- advancePastCandidate(currentMut, expect, left, right, ctx)
-    } yield {
-      // as in searchStringWithCharRest: a continuation can read this
-      // glob's capture
-      val (check, hitUpdates) =
-        if (onMatch.isEmpty) (restCheck, prefixUpdates)
-        else
-          (
-            prefixUpdates.foldRight(restCheck) { case ((m, e), c) =>
-              SetMut(m, e) && c
-            },
-            Nil
+      for {
+        runMut <- ctx.newMut
+        resMut <- ctx.newMut
+        currentMut <- ctx.newMut
+        loopRes <- ctx.newConst
+        partTmp <- ctx.newConst
+        tupleTmp <- ctx.newConst
+        left = ctx.getFromTuple2(tupleTmp, 0)
+        right = ctx.getFromTuple2(tupleTmp, 1)
+        restCheck <- matchStringParts(
+          right,
+          tail2,
+          bindTargets,
+          restBind,
+          ctx,
+          onMatch
+        )
+        prefixUpdates <- captureBefore(
+          capture,
+          bindTargets,
+          nextBind,
+          arg,
+          currentMut,
+          Some(left),
+          ctx
+        )
+        currentAdvance <- advancePastCandidate(
+          currentMut,
+          expect,
+          left,
+          right,
+          ctx
+        )
+      } yield {
+        // as in searchStringWithCharRest: a continuation can read this
+        // glob's capture
+        val (check, hitUpdates) =
+          if (onMatch.isEmpty) (restCheck, prefixUpdates)
+          else
+            (
+              prefixUpdates.foldRight(restCheck) { case ((m, e), c) =>
+                SetMut(m, e) && c
+              },
+              Nil
+            )
+        val onNoCandidate = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
+        val onCandidateMiss =
+          setAll((currentMut, currentAdvance) :: Nil, UnitExpr)
+        val onCandidateHit =
+          setAll(
+            (runMut, FalseExpr) :: (resMut, TrueExpr) :: hitUpdates,
+            UnitExpr
           )
-      val onNoCandidate = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
-      val onCandidateMiss = setAll((currentMut, currentAdvance) :: Nil, UnitExpr)
-      val onCandidateHit =
-        setAll(
-          (runMut, FalseExpr) :: (resMut, TrueExpr) :: hitUpdates,
-          UnitExpr
-        )
-      val onSome = {
-        val body = If(check, onCandidateHit, onCandidateMiss)
-        Let(Left(tupleTmp), ctx.optionGetSome(partTmp), body)
-      }
-      val partCall =
-        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect)))
-      val stepExpr =
-        Let(
-          Left(partTmp),
-          partCall,
-          If(ctx.optionIsSome(partTmp), onSome, onNoCandidate)
-        )
-      val onEmpty = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
-      val effect =
-        If(
-          Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
-          onEmpty,
-          stepExpr
-        )
-      val initSets =
-        (runMut, TrueExpr) :: (resMut, FalseExpr) :: (currentMut, arg) :: Nil
-      val searchLoop =
-        setAll(initSets, WhileExpr(isTrueExpr(runMut), effect, resMut))
+        val onSome = {
+          val body = If(check, onCandidateHit, onCandidateMiss)
+          Let(Left(tupleTmp), ctx.optionGetSome(partTmp), body)
+        }
+        val partCall =
+          call2(
+            ctx.from,
+            PredefNames.partition_String,
+            currentMut,
+            Literal(Lit.Str(expect))
+          )
+        val stepExpr =
+          Let(
+            Left(partTmp),
+            partCall,
+            If(ctx.optionIsSome(partTmp), onSome, onNoCandidate)
+          )
+        val onEmpty = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
+        val effect =
+          If(
+            Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
+            onEmpty,
+            stepExpr
+          )
+        val initSets =
+          (runMut, TrueExpr) :: (resMut, FalseExpr) :: (currentMut, arg) :: Nil
+        val searchLoop =
+          setAll(initSets, WhileExpr(isTrueExpr(runMut), effect, resMut))
 
-      LetMutBool(
-        runMut :: resMut :: currentMut :: Nil,
-        LetBool(Left(loopRes), searchLoop, isTrueExpr(resMut))
-      )
+        LetMutBool(
+          runMut :: resMut :: currentMut :: Nil,
+          LetBool(Left(loopRes), searchLoop, isTrueExpr(resMut))
+        )
+      }
     }
-    }
-  }
 
   // Whether `arg` matches `parts`. Every search loop here moves on to its
   // next candidate when the rest of the pattern misses, so with `onMatch`
@@ -1094,11 +1147,17 @@ object StringMatcher {
         } else {
           withSomeTuple2(call1(ctx.from, PredefNames.uncons_String, arg), ctx) {
             (head, rest) =>
-              matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx, onMatch).map {
-                next =>
-                  if (charPart.capture)
-                    SetMut(bindAt(bindTargets, nextBind), head) && next
-                  else next
+              matchStringParts(
+                rest,
+                tail,
+                bindTargets,
+                nextBindIdx,
+                ctx,
+                onMatch
+              ).map { next =>
+                if (charPart.capture)
+                  SetMut(bindAt(bindTargets, nextBind), head) && next
+                else next
               }
           }
         }
@@ -1181,7 +1240,7 @@ object StringMatcher {
         buildStringSearchPlan(compactPat) match {
           case Some(plan) =>
             compileStringSearchPlan(arg, plan, bindTargets, nextBind, ctx)
-          case None       =>
+          case None =>
             matchStringParts(arg, compactPat, bindTargets, nextBind, ctx, None)
         }
       case Some(_) =>

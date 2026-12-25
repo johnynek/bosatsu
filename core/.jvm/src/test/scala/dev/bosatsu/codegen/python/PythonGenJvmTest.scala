@@ -60,8 +60,10 @@ class PythonGenJvmTest extends munit.FunSuite {
     } finally walk.close()
   }
 
-  private def readProgExternals
-      : Map[(PackageName, Identifier.Bindable), (PythonGen.Module, Code.Ident)] = {
+  private def readProgExternals: Map[
+    (PackageName, Identifier.Bindable),
+    (PythonGen.Module, Code.Ident)
+  ] = {
     val externalsFile = Path.of("test_workspace/Prog.bosatsu_externals")
     Parser
       .unsafeParse(
@@ -153,7 +155,9 @@ class PythonGenJvmTest extends munit.FunSuite {
       pack: PackageName,
       testName: String
   ): Unit =
-    runPythonTests(pack, testName)(TestUtils.compileFile(files.head, files.tail*))
+    runPythonTests(pack, testName)(
+      TestUtils.compileFile(files.head, files.tail*)
+    )
 
   private def runPythonTests(pack: PackageName, testName: String)(
       compile: Par.EC ?=> PackageMap.Typed[Any]
@@ -167,7 +171,10 @@ class PythonGenJvmTest extends munit.FunSuite {
         val moduleFile = modulePath(root, packages(pack)._1)
 
         writeModules(packages, root)
-        Files.copy(Path.of("test_workspace/ProgExt.py"), root.resolve("ProgExt.py"))
+        Files.copy(
+          Path.of("test_workspace/ProgExt.py"),
+          root.resolve("ProgExt.py")
+        )
 
         val runner = root.resolve("run_tests.py")
         Files.writeString(
@@ -185,10 +192,12 @@ class PythonGenJvmTest extends munit.FunSuite {
         val stderr = new StringBuilder
         val exit =
           Process(Seq("python3", runner.toString), root.toFile)
-            .!(ProcessLogger(
-              line => stdout.append(line).append('\n'): Unit,
-              line => stderr.append(line).append('\n'): Unit
-            ))
+            .!(
+              ProcessLogger(
+                line => stdout.append(line).append('\n'): Unit,
+                line => stderr.append(line).append('\n'): Unit
+              )
+            )
 
         assertEquals(
           exit,
@@ -231,12 +240,16 @@ class PythonGenJvmTest extends munit.FunSuite {
   }
 
   // Exercise repeated tuple spills, including setup on both sides of a splice.
-  test("a 10,000-item list literal with computed elements and a splice runs in python") {
+  test(
+    "a 10,000-item list literal with computed elements and a splice runs in python"
+  ) {
     val size = 10000
-    val items = Vector.tabulate(size) { index =>
-      if (index == size / 2) "*middle"
-      else s"offset.add($index)"
-    }.mkString(", ")
+    val items = Vector
+      .tabulate(size) { index =>
+        if (index == size / 2) "*middle"
+        else s"offset.add($index)"
+      }
+      .mkString(", ")
     val source =
       s"""package LongListLiteral
          |
@@ -257,7 +270,8 @@ class PythonGenJvmTest extends munit.FunSuite {
          |""".stripMargin
     runPythonTests(PackageName.parts("LongListLiteral"), "tests") {
       val pack = Parser.unsafeParse(Package.parser, source)
-      val inputs = NonEmptyList.one((("LongListLiteral", LocationMap(source)), pack))
+      val inputs =
+        NonEmptyList.one((("LongListLiteral", LocationMap(source)), pack))
       PackageMap
         .typeCheckParsed(inputs, Nil, "<predef>", CompileOptions.Default)
         .strictToValidated

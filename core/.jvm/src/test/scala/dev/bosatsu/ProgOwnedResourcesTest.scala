@@ -15,8 +15,8 @@ import java.io.IOException
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 
-/** What a run of the JVM interpreter does with the files, directories,
-  * pipes and child processes its program leaves open.
+/** What a run of the JVM interpreter does with the files, directories, pipes
+  * and child processes its program leaves open.
   */
 class ProgOwnedResourcesTest extends munit.FunSuite {
   private val badFileDescriptor = 14
@@ -127,7 +127,9 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
     try body
     finally
       pid.foreach { p =>
-        ProcessHandle.of(p).ifPresent { h => val _ = h.destroyForcibly() }
+        ProcessHandle.of(p).ifPresent { h =>
+          val _ = h.destroyForcibly()
+        }
       }
 
   private def run(prog: Value): Value =
@@ -179,7 +181,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
 
       val handle = run(prog)
       assertFileClosed("the leaked file", handle)
-      assertClosed("the leaked file", PredefImpl.prog_core_read_bytes(handle, VInt(1)))
+      assertClosed(
+        "the leaked file",
+        PredefImpl.prog_core_read_bytes(handle, VInt(1))
+      )
     }
   }
 
@@ -201,44 +206,55 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
     }
   }
 
-  processTest("a child the program never waits for is killed when the run ends") {
+  processTest(
+    "a child the program never waits for is killed when the run ends"
+  ) {
     var pid = Option.empty[Long]
-    val prog = bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) { result =>
-      val child = spawned(result)
-      bind(readPid(pipeEnd(child.stdout))) { p =>
-        pid = Some(pidOf(p))
-        bind(PredefImpl.prog_core_poll(child.process)) { status =>
-          assertEquals(status, VOption.none)
-          // A child that is still running stays owned after a poll.
-          bind(check(assertEquals(ProgFibers.ownedChildren, 1)))(_ => pure(p))
+    val prog = bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) {
+      result =>
+        val child = spawned(result)
+        bind(readPid(pipeEnd(child.stdout))) { p =>
+          pid = Some(pidOf(p))
+          bind(PredefImpl.prog_core_poll(child.process)) { status =>
+            assertEquals(status, VOption.none)
+            // A child that is still running stays owned after a poll.
+            bind(check(assertEquals(ProgFibers.ownedChildren, 1)))(_ => pure(p))
+          }
         }
-      }
     }
 
     reaping(pid) {
       val start = System.nanoTime()
       val result = pidOf(run(prog))
       val seconds = (System.nanoTime() - start) / 1000000000L
-      assert(seconds < 60L, s"the run waited $seconds s for a child that sleeps 600")
+      assert(
+        seconds < 60L,
+        s"the run waited $seconds s for a child that sleeps 600"
+      )
       assertEquals(pid, Some(result))
       assert(!alive(result), s"child $result outlived the run")
     }
   }
 
-  processTest("a child whose exit status the program collected is no longer owned") {
+  processTest(
+    "a child whose exit status the program collected is no longer owned"
+  ) {
     def unowned: Value = check(assertEquals(ProgFibers.ownedChildren, 0))
     def spawnExit(code: Int): Value =
-      bind(spawnShell(s"exit $code", Value.Tuple(devNull, devNull, devNull))) { result =>
-        bind(check(assertEquals(ProgFibers.ownedChildren, 1)))(_ =>
-          pure(spawned(result).process)
-        )
+      bind(spawnShell(s"exit $code", Value.Tuple(devNull, devNull, devNull))) {
+        result =>
+          bind(check(assertEquals(ProgFibers.ownedChildren, 1)))(_ =>
+            pure(spawned(result).process)
+          )
       }
     // Poll until the child has exited.
     def pollUntilExit(process: Value): Value =
       bind(PredefImpl.prog_core_poll(process)) {
         case VOption(Some(code)) => pure(code)
         case _                   =>
-          bind(PredefImpl.prog_core_sleep(VInt(1000000)))(_ => pollUntilExit(process))
+          bind(PredefImpl.prog_core_sleep(VInt(1000000)))(_ =>
+            pollUntilExit(process)
+          )
       }
 
     val prog =
@@ -247,7 +263,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
           bind(unowned) { _ =>
             bind(spawnExit(4)) { timed =>
               // One minute, in nanoseconds.
-              bind(PredefImpl.prog_core_wait_timeout(timed, VInt(BigInt(60000000000L)))) { code4 =>
+              bind(
+                PredefImpl
+                  .prog_core_wait_timeout(timed, VInt(BigInt(60000000000L)))
+              ) { code4 =>
                 bind(unowned) { _ =>
                   bind(spawnExit(5)) { polled =>
                     bind(pollUntilExit(polled)) { code5 =>
@@ -261,7 +280,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
         }
       }
 
-    assertEquals(run(prog), Value.Tuple(VInt(3), VOption.some(VInt(4)), VInt(5)))
+    assertEquals(
+      run(prog),
+      Value.Tuple(VInt(3), VOption.some(VInt(4)), VInt(5))
+    )
   }
 
   test("leaked directory handles are closed when the run ends") {
@@ -269,21 +291,31 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
       val _ = Files.createDirectory(dir.resolve("child"))
       val prog =
         bind(PredefImpl.prog_core_open_dir(pathValue(dir))) { parent =>
-          bind(PredefImpl.prog_core_open_dir_at(parent, bytes("child"))) { child =>
-            bind(check(assertEquals(ProgFibers.ownedHandles, 2)))(_ =>
-              pure(Value.Tuple(parent, child))
-            )
+          bind(PredefImpl.prog_core_open_dir_at(parent, bytes("child"))) {
+            child =>
+              bind(check(assertEquals(ProgFibers.ownedHandles, 2)))(_ =>
+                pure(Value.Tuple(parent, child))
+              )
           }
         }
 
       PredefImpl.runProg(prog).result match {
         case Right(Value.Tuple(List(parent, child))) =>
-          assertClosed("the directory", PredefImpl.prog_core_list_dir_at(parent))
-          assertClosed("the child directory", PredefImpl.prog_core_list_dir_at(child))
+          assertClosed(
+            "the directory",
+            PredefImpl.prog_core_list_dir_at(parent)
+          )
+          assertClosed(
+            "the child directory",
+            PredefImpl.prog_core_list_dir_at(child)
+          )
         case Left(err: SumValue) =>
           // Not every JDK has secure directory streams. Without them no
           // directory handle exists to leak.
-          assume(err.variant != unsupported, "this JVM cannot open directory handles")
+          assume(
+            err.variant != unsupported,
+            "this JVM cannot open directory handles"
+          )
           fail(s"the program failed: $err")
         case other => fail(s"unexpected result: $other")
       }
@@ -307,25 +339,28 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
             // The child borrows `lent` as its stderr for as long as it
             // lives. It has written to it by the time its pid arrives.
             val script = "echo borrowed >&2; " + sleeper
-            bind(spawnShell(script, Value.Tuple(pipe, pipe, useHandle(lent)))) { result =>
-              val child = spawned(result)
-              val stdin = pipeEnd(child.stdin)
-              val stdout = pipeEnd(child.stdout)
-              // The flush leaves nothing in the pipe's buffer for a close
-              // to deliver.
-              bind(PredefImpl.prog_core_write_bytes(stdin, bytes("delivered"))) { _ =>
-                bind(PredefImpl.prog_core_flush(stdin)) { _ =>
-                  bind(readPid(stdout)) { p =>
-                    pid = Some(pidOf(p))
-                    bind(
-                      check {
-                        assertEquals(ProgFibers.ownedHandles, 4)
-                        assertEquals(ProgFibers.ownedChildren, 1)
-                      }
-                    )(_ => pure(Value.Tuple(tempHandle, lent, stdin, stdout)))
+            bind(spawnShell(script, Value.Tuple(pipe, pipe, useHandle(lent)))) {
+              result =>
+                val child = spawned(result)
+                val stdin = pipeEnd(child.stdin)
+                val stdout = pipeEnd(child.stdout)
+                // The flush leaves nothing in the pipe's buffer for a close
+                // to deliver.
+                bind(
+                  PredefImpl.prog_core_write_bytes(stdin, bytes("delivered"))
+                ) { _ =>
+                  bind(PredefImpl.prog_core_flush(stdin)) { _ =>
+                    bind(readPid(stdout)) { p =>
+                      pid = Some(pidOf(p))
+                      bind(
+                        check {
+                          assertEquals(ProgFibers.ownedHandles, 4)
+                          assertEquals(ProgFibers.ownedChildren, 1)
+                        }
+                      )(_ => pure(Value.Tuple(tempHandle, lent, stdin, stdout)))
+                    }
                   }
                 }
-              }
             }
           }
         }
@@ -340,7 +375,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
             // output into it had finished.
             assertEquals(Files.readString(lentPath), "borrowed\n")
             assertFileClosed("the stdin pipe", stdin)
-            assertClosed("the stdout pipe", PredefImpl.prog_core_read_bytes(stdout, VInt(1)))
+            assertClosed(
+              "the stdout pipe",
+              PredefImpl.prog_core_read_bytes(stdout, VInt(1))
+            )
           case other => fail(s"unexpected result: $other")
         }
       }
@@ -355,25 +393,27 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
       val script = "echo $$; read go; echo late >&2; echo ok; exec sleep 600"
       val prog =
         bind(openFile(newFile(dir, "lent"))) { lent =>
-          bind(spawnShell(script, Value.Tuple(pipe, pipe, useHandle(lent)))) { result =>
-            val child = spawned(result)
-            val stdin = pipeEnd(child.stdin)
-            val stdout = pipeEnd(child.stdout)
-            bind(readPid(stdout)) { p =>
-              pid = Some(pidOf(p))
-              // The program closes the file while the child still borrows
-              // it, so the copy of what the child writes next must fail.
-              bind(PredefImpl.prog_core_close(lent)) { _ =>
-                bind(PredefImpl.prog_core_write_bytes(stdin, bytes("go\n"))) { _ =>
-                  bind(PredefImpl.prog_core_flush(stdin)) { _ =>
-                    bind(readLine(stdout)) { ok =>
-                      assertEquals(ok, Str("ok"))
-                      pure(p)
-                    }
+          bind(spawnShell(script, Value.Tuple(pipe, pipe, useHandle(lent)))) {
+            result =>
+              val child = spawned(result)
+              val stdin = pipeEnd(child.stdin)
+              val stdout = pipeEnd(child.stdout)
+              bind(readPid(stdout)) { p =>
+                pid = Some(pidOf(p))
+                // The program closes the file while the child still borrows
+                // it, so the copy of what the child writes next must fail.
+                bind(PredefImpl.prog_core_close(lent)) { _ =>
+                  bind(PredefImpl.prog_core_write_bytes(stdin, bytes("go\n"))) {
+                    _ =>
+                      bind(PredefImpl.prog_core_flush(stdin)) { _ =>
+                        bind(readLine(stdout)) { ok =>
+                          assertEquals(ok, Str("ok"))
+                          pure(p)
+                        }
+                      }
                   }
                 }
               }
-            }
           }
         }
 
@@ -386,35 +426,46 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
     }
   }
 
-  processTest("a leaked stdin pipe that cannot flush fails the run and the rest is still released") {
+  processTest(
+    "a leaked stdin pipe that cannot flush fails the run and the rest is still released"
+  ) {
     withTempDir { dir =>
       var pid = Option.empty[Long]
       var opened = List.empty[Value]
       val prog =
         bind(openFile(newFile(dir, "older"))) { older =>
-          bind(spawnShell(sleeper, Value.Tuple(pipe, pipe, devNull))) { result =>
-            val child = spawned(result)
-            val stdin = pipeEnd(child.stdin)
-            val stdout = pipeEnd(child.stdout)
-            // These bytes stay in the pipe's buffer: nothing flushes them.
-            // The teardown kills the child first, so its close of the pipe
-            // has no reader left to deliver them to.
-            bind(PredefImpl.prog_core_write_bytes(stdin, bytes("pending"))) { _ =>
-              bind(readPid(stdout)) { p =>
-                pid = Some(pidOf(p))
-                bind(openFile(newFile(dir, "newer"))) { newer =>
-                  opened = List(older, stdout, newer)
-                  pure(stdin)
-                }
+          bind(spawnShell(sleeper, Value.Tuple(pipe, pipe, devNull))) {
+            result =>
+              val child = spawned(result)
+              val stdin = pipeEnd(child.stdin)
+              val stdout = pipeEnd(child.stdout)
+              // These bytes stay in the pipe's buffer: nothing flushes them.
+              // The teardown kills the child first, so its close of the pipe
+              // has no reader left to deliver them to.
+              bind(PredefImpl.prog_core_write_bytes(stdin, bytes("pending"))) {
+                _ =>
+                  bind(readPid(stdout)) { p =>
+                    pid = Some(pidOf(p))
+                    bind(openFile(newFile(dir, "newer"))) { newer =>
+                      opened = List(older, stdout, newer)
+                      pure(stdin)
+                    }
+                  }
               }
-            }
           }
         }
 
       reaping(pid) {
-        val failed = intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
-        assertEquals(failed.getMessage, "Prog teardown failed: closing an owned handle")
-        assertEquals(Option(failed.getCause).map(_.getMessage), Some("child exited"))
+        val failed =
+          intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
+        assertEquals(
+          failed.getMessage,
+          "Prog teardown failed: closing an owned handle"
+        )
+        assertEquals(
+          Option(failed.getCause).map(_.getMessage),
+          Some("child exited")
+        )
         assertEquals(failed.getSuppressed.toList, Nil)
         assert(pid.nonEmpty, "the program never spawned its child")
         assert(!pid.exists(alive), s"child $pid outlived the run")
@@ -422,7 +473,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
         opened match {
           case List(older, stdout, newer) =>
             assertFileClosed("the older file", older)
-            assertClosed("the stdout pipe", PredefImpl.prog_core_read_bytes(stdout, VInt(1)))
+            assertClosed(
+              "the stdout pipe",
+              PredefImpl.prog_core_read_bytes(stdout, VInt(1))
+            )
             assertFileClosed("the newer file", newer)
           case other => fail(s"the program opened: $other")
         }
@@ -430,51 +484,65 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
     }
   }
 
-  processTest("a close that fails in teardown fails the run and the rest is still released") {
+  processTest(
+    "a close that fails in teardown fails the run and the rest is still released"
+  ) {
     withTempDir { dir =>
       var pid = Option.empty[Long]
       var file = Option.empty[Value]
       val prog =
         bind(openFile(newFile(dir, "leaked"))) { h =>
           file = Some(h)
-          bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) { result =>
-            bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
-              pid = Some(pidOf(p))
-              // The newest handle is closed first, so its failure comes
-              // before every other close of this teardown.
-              bind(
-                check {
-                  val _ = ProgFibers.ownHandle(() => throw new IOException("stuck"))
-                }
-              )(_ => pure(p))
-            }
+          bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) {
+            result =>
+              bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
+                pid = Some(pidOf(p))
+                // The newest handle is closed first, so its failure comes
+                // before every other close of this teardown.
+                bind(
+                  check {
+                    val _ =
+                      ProgFibers.ownHandle(() => throw new IOException("stuck"))
+                  }
+                )(_ => pure(p))
+              }
           }
         }
 
       reaping(pid) {
-        val failed = intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
-        assertEquals(failed.getMessage, "Prog teardown failed: closing an owned handle")
+        val failed =
+          intercept[ProgFibers.TeardownFailed](PredefImpl.runProg(prog))
+        assertEquals(
+          failed.getMessage,
+          "Prog teardown failed: closing an owned handle"
+        )
         assertEquals(Option(failed.getCause).map(_.getMessage), Some("stuck"))
         assertEquals(failed.getSuppressed.toList, Nil)
         assert(pid.nonEmpty, "the program never spawned its child")
         assert(!pid.exists(alive), s"child $pid outlived the run")
-        assertFileClosed("the leaked file", file.getOrElse(fail("no file was opened")))
+        assertFileClosed(
+          "the leaked file",
+          file.getOrElse(fail("no file was opened"))
+        )
       }
     }
   }
 
-  processTest("a run that an effect leaves by throwing still releases what it owns") {
+  processTest(
+    "a run that an effect leaves by throwing still releases what it owns"
+  ) {
     withTempDir { dir =>
       var pid = Option.empty[Long]
       var file = Option.empty[Value]
       val prog =
         bind(openFile(newFile(dir, "leaked"))) { h =>
           file = Some(h)
-          bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) { result =>
-            bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
-              pid = Some(pidOf(p))
-              effect(throw new IllegalStateException("boom"))
-            }
+          bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) {
+            result =>
+              bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
+                pid = Some(pidOf(p))
+                effect(throw new IllegalStateException("boom"))
+              }
           }
         }
 
@@ -484,7 +552,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
         assertEquals(thrown.getSuppressed.toList, Nil)
         assert(pid.nonEmpty, "the program never spawned its child")
         assert(!pid.exists(alive), s"child $pid outlived the run")
-        assertFileClosed("the leaked file", file.getOrElse(fail("no file was opened")))
+        assertFileClosed(
+          "the leaked file",
+          file.getOrElse(fail("no file was opened"))
+        )
       }
     }
   }
@@ -503,7 +574,9 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
           }
         ) { _ =>
           // The inner teardown left this run's file open.
-          bind(PredefImpl.prog_core_write_bytes(outer, bytes("open")))(_ => pure(outer))
+          bind(PredefImpl.prog_core_write_bytes(outer, bytes("open")))(_ =>
+            pure(outer)
+          )
         }
       }
 
@@ -521,12 +594,13 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
 
   processTest("an interrupt cannot keep the teardown from collecting a child") {
     var pid = Option.empty[Long]
-    val prog = bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) { result =>
-      bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
-        pid = Some(pidOf(p))
-        bind(check(Thread.currentThread().interrupt()))(_ => pure(p))
+    val prog =
+      bind(spawnShell(sleeper, Value.Tuple(devNull, pipe, devNull))) { result =>
+        bind(readPid(pipeEnd(spawned(result).stdout))) { p =>
+          pid = Some(pidOf(p))
+          bind(check(Thread.currentThread().interrupt()))(_ => pure(p))
+        }
       }
-    }
 
     reaping(pid) {
       var pending = false

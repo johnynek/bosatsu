@@ -61,7 +61,14 @@ object ParamDemand {
     @annotation.tailrec
     def loop(todo: List[LoopState]): Unit =
       todo match {
-        case LoopState(node, branchOnly, directCallee, insideLambda, cheapContext, shadowed) :: tail =>
+        case LoopState(
+              node,
+              branchOnly,
+              directCallee,
+              insideLambda,
+              cheapContext,
+              shadowed
+            ) :: tail =>
           node match {
             case Local(name) if !shadowed(name) =>
               record(name, branchOnly, directCallee, insideLambda, cheapContext)
@@ -71,7 +78,14 @@ object ParamDemand {
             case Lambda(captures, recName, lamArgs, body) =>
               val captureStates =
                 captures.foldRight(tail) { (capture, acc) =>
-                  LoopState(capture, branchOnly, false, insideLambda, cheapContext, shadowed) :: acc
+                  LoopState(
+                    capture,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    cheapContext,
+                    shadowed
+                  ) :: acc
                 }
               loop(
                 LoopState(
@@ -85,17 +99,45 @@ object ParamDemand {
               )
             case WhileExpr(cond, effectExpr, _) =>
               loop(
-                LoopState(cond, branchOnly, false, insideLambda, false, shadowed) ::
-                  LoopState(effectExpr, branchOnly, false, insideLambda, false, shadowed) ::
+                LoopState(
+                  cond,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) ::
+                  LoopState(
+                    effectExpr,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) ::
                   tail
               )
             case App(appFn, appArgs) =>
               val argStates =
                 appArgs.toList.foldRight(tail) { (arg, acc) =>
-                  LoopState(arg, branchOnly, false, insideLambda, false, shadowed) :: acc
+                  LoopState(
+                    arg,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) :: acc
                 }
               loop(
-                LoopState(appFn, branchOnly, true, insideLambda, false, shadowed) :: argStates
+                LoopState(
+                  appFn,
+                  branchOnly,
+                  true,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) :: argStates
               )
             case Let(arg, value, in) =>
               val shadowed1 =
@@ -104,68 +146,219 @@ object ParamDemand {
                   case Left(_)     => shadowed
                 }
               loop(
-                LoopState(value, branchOnly, false, insideLambda, false, shadowed) ::
-                  LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed1) ::
+                LoopState(
+                  value,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) ::
+                  LoopState(
+                    in,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    cheapContext,
+                    shadowed1
+                  ) ::
                   tail
               )
             case LetMut(_, in) =>
               loop(
-                LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed) :: tail
+                LoopState(
+                  in,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  cheapContext,
+                  shadowed
+                ) :: tail
               )
             case If(cond, thenExpr, elseExpr) =>
               loop(
-                LoopState(cond, branchOnly, false, insideLambda, true, shadowed) ::
-                  LoopState(thenExpr, true, false, insideLambda, false, shadowed) ::
-                  LoopState(elseExpr, true, false, insideLambda, false, shadowed) ::
+                LoopState(
+                  cond,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) ::
+                  LoopState(
+                    thenExpr,
+                    true,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) ::
+                  LoopState(
+                    elseExpr,
+                    true,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) ::
                   tail
               )
             case SwitchVariant(on, _, cases, default) =>
               val branchStates =
                 cases.toList.foldRight(default.fold(tail) { branch =>
-                  LoopState(branch, true, false, insideLambda, false, shadowed) :: tail
+                  LoopState(
+                    branch,
+                    true,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) :: tail
                 }) { case ((_, branch), acc) =>
-                  LoopState(branch, true, false, insideLambda, false, shadowed) :: acc
+                  LoopState(
+                    branch,
+                    true,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) :: acc
                 }
               loop(
-                LoopState(on, branchOnly, false, insideLambda, true, shadowed) :: branchStates
+                LoopState(
+                  on,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) :: branchStates
               )
             case Always(cond, thenExpr) =>
               loop(
-                LoopState(cond, branchOnly, false, insideLambda, false, shadowed) ::
-                  LoopState(thenExpr, branchOnly, false, insideLambda, false, shadowed) ::
+                LoopState(
+                  cond,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) ::
+                  LoopState(
+                    thenExpr,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    false,
+                    shadowed
+                  ) ::
                   tail
               )
             case PrevNat(of) =>
               loop(
-                LoopState(of, branchOnly, false, insideLambda, false, shadowed) :: tail
+                LoopState(
+                  of,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) :: tail
               )
             case ge: GetEnumElement[?] =>
               loop(
-                LoopState(ge.arg, branchOnly, false, insideLambda, true, shadowed) :: tail
+                LoopState(
+                  ge.arg,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) :: tail
               )
             case gs: GetStructElement[?] =>
               loop(
-                LoopState(gs.arg, branchOnly, false, insideLambda, true, shadowed) :: tail
+                LoopState(
+                  gs.arg,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) :: tail
               )
             case Compare(_, left, _, right) =>
               loop(
-                LoopState(left, branchOnly, false, insideLambda, true, shadowed) ::
-                  LoopState(right, branchOnly, false, insideLambda, true, shadowed) ::
+                LoopState(
+                  left,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) ::
+                  LoopState(
+                    right,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    true,
+                    shadowed
+                  ) ::
                   tail
               )
             case EqualsNat(arg, _) =>
-              loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
+              loop(
+                LoopState(
+                  arg,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) :: tail
+              )
             case And(left, right) =>
               loop(
-                LoopState(left, branchOnly, false, insideLambda, cheapContext, shadowed) ::
-                  LoopState(right, branchOnly, false, insideLambda, cheapContext, shadowed) ::
+                LoopState(
+                  left,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  cheapContext,
+                  shadowed
+                ) ::
+                  LoopState(
+                    right,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    cheapContext,
+                    shadowed
+                  ) ::
                   tail
               )
             case CheckVariantSet(arg, _, _, _) =>
-              loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
+              loop(
+                LoopState(
+                  arg,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  true,
+                  shadowed
+                ) :: tail
+              )
             case SetMut(_, value) =>
               loop(
-                LoopState(value, branchOnly, false, insideLambda, false, shadowed) :: tail
+                LoopState(
+                  value,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  false,
+                  shadowed
+                ) :: tail
               )
             case LetBool(arg, value, in) =>
               val shadowed1 =
@@ -174,17 +367,40 @@ object ParamDemand {
                   case Left(_)     => shadowed
                 }
               loop(
-                LoopState(value, branchOnly, false, insideLambda, cheapContext, shadowed) ::
-                  LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed1) ::
+                LoopState(
+                  value,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  cheapContext,
+                  shadowed
+                ) ::
+                  LoopState(
+                    in,
+                    branchOnly,
+                    false,
+                    insideLambda,
+                    cheapContext,
+                    shadowed1
+                  ) ::
                   tail
               )
             case LetMutBool(_, in) =>
               loop(
-                LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed) :: tail
+                LoopState(
+                  in,
+                  branchOnly,
+                  false,
+                  insideLambda,
+                  cheapContext,
+                  shadowed
+                ) :: tail
               )
-            case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
-                _: ZeroNat.type | _: TrueConst.type =>
+            case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(
+                  _
+                ) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(
+                  _
+                ) | _: SuccNat.type | _: ZeroNat.type | _: TrueConst.type =>
               loop(tail)
           }
         case _ =>

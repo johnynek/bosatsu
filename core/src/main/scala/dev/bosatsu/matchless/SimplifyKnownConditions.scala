@@ -107,9 +107,9 @@ object SimplifyKnownConditions {
         )(cons.variant)
 
       knownValue(ex, env, Set.empty, Set.empty).flatMap {
-        case cons @ MakeEnum(_, 0, _) => tag(cons)
+        case cons @ MakeEnum(_, 0, _)                               => tag(cons)
         case App(cons: MakeEnum, args) if args.length == cons.arity => tag(cons)
-        case _ => None
+        case _                                                      => None
       }
     }
 
@@ -181,8 +181,8 @@ object SimplifyKnownConditions {
     def canDiscardBinding(value: Expr[A], env: KnownEnv): Boolean =
       knownValue(value, env, Set.empty, Set.empty).isDefined || (value match {
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat | Lambda(_, _, _, _) =>
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            SuccNat | ZeroNat | Lambda(_, _, _, _) =>
           true
         case _ =>
           false
@@ -223,7 +223,12 @@ object SimplifyKnownConditions {
     def recurBool(ex: BoolExpr[A], env: KnownEnv): BoolExpr[A] =
       ex match {
         case Compare(domain, left, rel, right) =>
-          Compare(domain, recurExprCheap(left, env), rel, recurExprCheap(right, env))
+          Compare(
+            domain,
+            recurExprCheap(left, env),
+            rel,
+            recurExprCheap(right, env)
+          )
         case EqualsNat(expr, nat) =>
           EqualsNat(recurExprCheap(expr, env), nat)
         case And(left, right) =>
@@ -263,18 +268,23 @@ object SimplifyKnownConditions {
         in: Expr[A]
     ): Expr[A] =
       (value, in) match {
-        case (Local(_) | LocalAnon(_), App(fn @ (Global(_, _, _) | ClosureSlot(_)), args))
-            if args.forall {
+        case (
+              Local(_) | LocalAnon(_),
+              App(fn @ (Global(_, _, _) | ClosureSlot(_)), args)
+            ) if args.forall {
               case Local(_) | LocalAnon(_) => true
               case _                       => false
             } =>
-          App(fn, args.map { actual =>
-            (arg, actual) match {
-              case (Right(x), Local(y)) if x == y    => value
-              case (Left(x), y: LocalAnon) if x == y => value
-              case _                                  => actual
+          App(
+            fn,
+            args.map { actual =>
+              (arg, actual) match {
+                case (Right(x), Local(y)) if x == y    => value
+                case (Left(x), y: LocalAnon) if x == y => value
+                case _                                 => actual
+              }
             }
-          })
+          )
         case _ =>
           arg match {
             case Left(x)  => Let(x, value, in)
@@ -341,7 +351,9 @@ object SimplifyKnownConditions {
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
           val bodyEnv =
-            env.copy(bindables = env.bindables -- recursiveName.toSet -- args.toList)
+            env.copy(bindables =
+              env.bindables -- recursiveName.toSet -- args.toList
+            )
           simplifyLambda(
             Lambda(
               captures.map(recurExpr(_, env)),
@@ -401,7 +413,8 @@ object SimplifyKnownConditions {
           knownEnumTag(on1, env, famArities) match {
             case Some(variant) =>
               val branch =
-                cases.collectFirst { case (`variant`, value) => value }
+                cases
+                  .collectFirst { case (`variant`, value) => value }
                   .orElse(default)
               branch match {
                 case Some(expr1) => recurExpr(expr1, env)
@@ -441,13 +454,18 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          knownValue(rewritten, env, Set.empty, Set.empty).fold(
+            rewritten: Expr[A]
+          )(recurExpr(_, env))
         case GetStructElement(arg, index, size) =>
-          val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          val rewritten =
+            GetStructElement(recurExprCheap(arg, env), index, size)
+          knownValue(rewritten, env, Set.empty, Set.empty).fold(
+            rewritten: Expr[A]
+          )(recurExpr(_, env))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
+            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat =>
           ex
       }
 

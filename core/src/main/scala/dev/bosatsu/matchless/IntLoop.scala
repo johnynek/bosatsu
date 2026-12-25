@@ -8,8 +8,8 @@ import dev.bosatsu.smt.{IntDecide, SmtExpr as S}
 import Expr.{FalseExpr, TrueExpr, UnitExpr}
 import ExprTraversal.foldNodesWhile
 
-/** Find loop counters a backend can represent as signed 64-bit integers
-  * after Matchless cleanup and inlining. Only the control flow from
+/** Find loop counters a backend can represent as signed 64-bit integers after
+  * Matchless cleanup and inlining. Only the control flow from
   * Lowering.buildLoopExpr is interpreted here.
   */
 object IntLoop {
@@ -30,7 +30,7 @@ object IntLoop {
 
     private[IntLoop] def integer: S.IntExpr =
       this match {
-        case Const(n) => S.IntConst(n)
+        case Const(n)         => S.IntConst(n)
         case Read(slot, step) =>
           val x = variable(slot)
           if (step == 0) x else S.Add(Vector(x, S.IntConst(step)))
@@ -48,23 +48,28 @@ object IntLoop {
       val a = left.integer
       val b = right.integer
       rel match {
-        case CompareRel.Eq => S.EqInt(a, b)
-        case CompareRel.Ne => S.Not(S.EqInt(a, b))
-        case CompareRel.Lt => S.Lt(a, b)
+        case CompareRel.Eq  => S.EqInt(a, b)
+        case CompareRel.Ne  => S.Not(S.EqInt(a, b))
+        case CompareRel.Lt  => S.Lt(a, b)
         case CompareRel.Lte => S.Lte(a, b)
-        case CompareRel.Gt => S.Gt(a, b)
+        case CompareRel.Gt  => S.Gt(a, b)
         case CompareRel.Gte => S.Gte(a, b)
       }
     }
   }
 
-  /** Retain the original expressions for uses that need an ordinary Int.
-    * In an Update, evaluate boxed assignments before overwriting native
-    * slots. Each native assignment reads only its own old slot or a constant.
+  /** Retain the original expressions for uses that need an ordinary Int. In an
+    * Update, evaluate boxed assignments before overwriting native slots. Each
+    * native assignment reads only its own old slot or a constant.
     */
   enum Body[A] {
     case Bind(name: Name, rhs: Expr[A], term: Option[Term], in: Body[A])
-    case Branch(cond: BoolExpr[A], test: Option[Test], yes: Body[A], no: Body[A])
+    case Branch(
+        cond: BoolExpr[A],
+        test: Option[Test],
+        yes: Body[A],
+        no: Body[A]
+    )
     case Finish(exit: Expr[A])
     case Update(
         boxed: List[(LocalAnonMut, Expr[A])],
@@ -73,9 +78,9 @@ object IntLoop {
   }
 
   /** Evaluate initializers once in order. With no guard, emit only `body`.
-    * Otherwise use `body` when the guard slot's initial Int is in
-    * [0, 2^63 - 1]. A backend may use a narrower check. On failure run
-    * `loop` with the original values. Only `slots` have a signed range proof.
+    * Otherwise use `body` when the guard slot's initial Int is in [0, 2^63 -
+    * 1]. A backend may use a narrower check. On failure run `loop` with the
+    * original values. Only `slots` have a signed range proof.
     */
   final case class Plan[A](
       init: NonEmptyList[(LocalAnonMut, Expr[A])],
@@ -95,7 +100,7 @@ object IntLoop {
   // adjacent values outside the signed 64-bit range each need 64.
   private def literal[A](e: Expr[A]): Option[Long] = e match {
     case Literal(Lit.Integer(n)) if n.bitLength < 64 => Some(n.longValue)
-    case _ => None
+    case _                                           => None
   }
 
   private type Aliases = Map[Name, Term]
@@ -111,7 +116,11 @@ object IntLoop {
 
   // Keep the proof and the ordinary C lowering in agreement, including
   // subtraction of a negative unit and a unit on the left of addition.
-  def unitStep[A](fn: Expr[A], left: Expr[A], right: Expr[A]): Option[(Expr[A], -1 | 1)] =
+  def unitStep[A](
+      fn: Expr[A],
+      left: Expr[A],
+      right: Expr[A]
+  ): Option[(Expr[A], -1 | 1)] =
     fn match {
       case PredefGlobal(PredefNames.add) =>
         (left, right) match {
@@ -147,8 +156,12 @@ object IntLoop {
     }
 
   private type Facts = List[S.BoolExpr]
-  private case class Edge(facts: Facts, writes: Map[LocalAnonMut, Option[Term]]) {
-    def next(m: LocalAnonMut): Option[Term] = writes.getOrElse(m, Some(Read(m, 0)))
+  private case class Edge(
+      facts: Facts,
+      writes: Map[LocalAnonMut, Option[Term]]
+  ) {
+    def next(m: LocalAnonMut): Option[Term] =
+      writes.getOrElse(m, Some(Read(m, 0)))
   }
 
   // The node limit also bounds recursion depth, alias chains and path length.
@@ -164,9 +177,13 @@ object IntLoop {
       visitCall: Expr[A] => Unit
   ): Boolean =
     foldNodesWhile(e, true)(identity) {
-      case (_, SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)) => false
+      case (
+            _,
+            SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)
+          ) =>
+        false
       case (_, m: LocalAnonMut) => !hidden(m)
-      case (ok, App(fn, _)) =>
+      case (ok, App(fn, _))     =>
         // This pre-order fold stops at the first false. Record the call
         // here, then let the fold check the function and every argument
         // for nested mutable bindings, writes and hidden reads.
@@ -183,8 +200,8 @@ object IntLoop {
   private val workLimit = 2000L
 
   /** Analyze a loop together with its initializers. Start with
-    * `compilationBudget` and pass the remaining budget to the next call,
-    * even when the result is None.
+    * `compilationBudget` and pass the remaining budget to the next call, even
+    * when the result is None.
     */
   def plan[A](block: LetMut[A], budget: Int): (Option[Plan[A]], Int) = {
     var remaining = budget
@@ -204,7 +221,7 @@ object IntLoop {
         rev: List[LocalAnonMut]
     ): Option[Plan[A]] = e match {
       case LetMut(m, in) if rev.length < maxSlots + 2 => start(in, m :: rev)
-      case _ =>
+      case _                                          =>
         rev.reverse match {
           case run :: result :: args if args.nonEmpty =>
             val slots = args.toSet
@@ -218,9 +235,21 @@ object IntLoop {
               case (m :: tail, Always(SetMut(dest, rhs), in))
                   if m == dest && readOnly(rhs, all, _ => ()) =>
                 inputs(tail, in, (m, rhs) :: acc)
-              case (Nil, Always(SetMut(`run`, TrueExpr), WhileExpr(`running`, body, `result`))) =>
+              case (
+                    Nil,
+                    Always(
+                      SetMut(`run`, TrueExpr),
+                      WhileExpr(`running`, body, `result`)
+                    )
+                  ) =>
                 val init = NonEmptyList(run -> TrueExpr, acc).reverse
-                analyze(init, WhileExpr(running, body, result), run, slots, prove)
+                analyze(
+                  init,
+                  WhileExpr(running, body, result),
+                  run,
+                  slots,
+                  prove
+                )
               case _ => None
             }
             if (all.size == args.size + 2) inputs(args, e, Nil) else None
@@ -244,14 +273,14 @@ object IntLoop {
     var ids = (slots + run + loop.result).map(_.ident)
     val size = foldNodesWhile(loop.effectExpr, 0)(_ <= maxNodes) {
       case (_, WhileExpr(_, _, _) | Lambda(_, _, _, _)) => maxNodes + 1
-      case (n, Let(Left(a), _, _)) =>
+      case (n, Let(Left(a), _, _))                      =>
         if (ids(a.ident)) maxNodes + 1
         else {
           ids += a.ident
           n + 1
         }
       case (_, LetBool(Left(_), _, _)) => maxNodes + 1
-      case (n, _) => n + 1
+      case (n, _)                      => n + 1
     }
     if (size > maxNodes) return None
 
@@ -261,11 +290,11 @@ object IntLoop {
     var canClone = size <= maxClonedNodes
     val repeatedCall: Expr[A] => Unit = {
       case PredefGlobal(PredefNames.add | PredefNames.sub) => ()
-      case _ => canClone = false
+      case _                                               => canClone = false
     }
     val exitCall: Expr[A] => Unit = {
       case MakeStruct(_) | MakeEnum(_, _, _) => ()
-      case fn => repeatedCall(fn)
+      case fn                                => repeatedCall(fn)
     }
 
     val hidden = Set(run, loop.result)
@@ -275,7 +304,7 @@ object IntLoop {
 
     def record(t: Option[Term], facts: Facts): Unit = t match {
       case Some(r @ Read(_, d)) if d != 0 => steps += ((r, facts))
-      case _ => ()
+      case _                              => ()
     }
 
     // Delay the representation choice until every back edge has been
@@ -298,18 +327,26 @@ object IntLoop {
             y <- parse(yes, env, fact.fold(facts)(_ :: facts))
             n <- parse(no, env, fact.fold(facts)(f => S.Not(f) :: facts))
           } yield chosen => {
-            val native = test.filter(t => t.left.available(chosen) && t.right.available(chosen))
+            val native = test.filter(t =>
+              t.left.available(chosen) && t.right.available(chosen)
+            )
             Body.Branch(c, native, y(chosen), n(chosen))
           }
-        case Always(SetMut(`run`, FalseExpr), Always(SetMut(dest, ret), UnitExpr))
-            if dest == loop.result && readOnly(ret, hidden, exitCall) =>
+        case Always(
+              SetMut(`run`, FalseExpr),
+              Always(SetMut(dest, ret), UnitExpr)
+            ) if dest == loop.result && readOnly(ret, hidden, exitCall) =>
           Some(_ => Body.Finish(e))
         case Always.SetChain(sets, UnitExpr) =>
           // Only a terminal chain can write. Reject sequential dependencies
           // on an earlier write, but allow the old values saved by lowering.
           var written = Set.empty[LocalAnonMut]
           val ok = sets.forall { case (m, rhs) =>
-            val valid = slots(m) && !written(m) && readOnly(rhs, hidden ++ written, repeatedCall)
+            val valid = slots(m) && !written(m) && readOnly(
+              rhs,
+              hidden ++ written,
+              repeatedCall
+            )
             written += m
             valid
           }
@@ -320,11 +357,14 @@ object IntLoop {
               (m, rhs, t)
             }
             edges += Edge(facts, writes.iterator.map((m, _, t) => (m, t)).toMap)
-            chosen => {
-              val boxed = writes.toList.collect { case (m, rhs, _) if !chosen(m) => m -> rhs }
-              val native = writes.toList.collect { case (m, _, Some(t)) if chosen(m) => m -> t }
+            chosen =>
+              val boxed = writes.toList.collect {
+                case (m, rhs, _) if !chosen(m) => m -> rhs
+              }
+              val native = writes.toList.collect {
+                case (m, _, Some(t)) if chosen(m) => m -> t
+              }
               Body.Update(boxed, native)
-            }
           }
         case _ => None
       }
@@ -341,10 +381,13 @@ object IntLoop {
       }
       if (back.isEmpty || used.isEmpty) None
       else {
-        val (fixed, guarded) = select(seeds, back, used, comparisons, canClone, prove)
+        val (fixed, guarded) =
+          select(seeds, back, used, comparisons, canClone, prove)
         val chosen = fixed ++ guarded.toList.flatMap(_._2)
         Option.when(chosen.nonEmpty) {
-          val constants = seeds.collect { case (m, Some(n)) if chosen(m) => m -> n }.toMap
+          val constants = seeds.collect {
+            case (m, Some(n)) if chosen(m) => m -> n
+          }.toMap
           Plan(init, loop, constants, guarded.map(_._1), body(chosen))
         }
       }
@@ -377,7 +420,10 @@ object IntLoop {
       } &&
       prove(inv(group.map(_._2)), entry) &&
       used.forall { case (r, path) =>
-        !names.exists(_ == r.slot) || prove(signed(r.integer), assumption :: path)
+        !names.exists(_ == r.slot) || prove(
+          signed(r.integer),
+          assumption :: path
+        )
       } &&
       back.forall { e =>
         names.traverse(m => e.next(m).map(_.integer)).exists { next =>
@@ -394,51 +440,71 @@ object IntLoop {
     def single(m: LocalAnonMut, seed: S.IntExpr, entry: Facts): Boolean = {
       val lower = seed match {
         case S.IntConst(n) if n < 0 => S.IntConst(Long.MinValue)
-        case _ => zero
+        case _                      => zero
       }
-      val upper = tests.collectFirst {
-        case Test(Read(`m`, 1), _, Const(n)) if n > 0 => S.IntConst(n - 1)
-      }.getOrElse(max)
+      val upper = tests
+        .collectFirst {
+          case Test(Read(`m`, 1), _, Const(n)) if n > 0 => S.IntConst(n - 1)
+        }
+        .getOrElse(max)
       (moves(m, -1) || moves(m, 1)) &&
       safe(NonEmptyList.one(m -> seed), entry) { xs =>
         S.And(S.Lte(lower, xs.head), S.Lte(xs.head, upper))
       }
     }
 
-    def counters(m: LocalAnonMut, seed: S.IntExpr, entry: Facts): Set[LocalAnonMut] = {
-      val paired = if (!moves(m, -1)) None
-      else seeds.collectFirst {
-        case (other, Some(0L)) if other != m && moves(other, 1) &&
-            safe(NonEmptyList.of(m -> seed, other -> zero), entry) { ns =>
-              val a = ns.head
-              val b = ns.last
-              S.And(S.Lte(zero, a), S.Lte(zero, b), S.Lte(S.Add(Vector(a, b)), max))
-            } => other
-      }
+    def counters(
+        m: LocalAnonMut,
+        seed: S.IntExpr,
+        entry: Facts
+    ): Set[LocalAnonMut] = {
+      val paired =
+        if (!moves(m, -1)) None
+        else
+          seeds.collectFirst {
+            case (other, Some(0L))
+                if other != m && moves(other, 1) &&
+                  safe(NonEmptyList.of(m -> seed, other -> zero), entry) { ns =>
+                    val a = ns.head
+                    val b = ns.last
+                    S.And(
+                      S.Lte(zero, a),
+                      S.Lte(zero, b),
+                      S.Lte(S.Add(Vector(a, b)), max)
+                    )
+                  } =>
+              other
+          }
       paired match {
-        case Some(other) => Set(m, other)
+        case Some(other)                    => Set(m, other)
         case None if single(m, seed, entry) => Set(m)
-        case None => Set.empty
+        case None                           => Set.empty
       }
     }
 
-    val fixed = seeds.iterator.collect {
-      case (m, Some(n)) => counters(m, S.IntConst(n), Nil)
-    }.flatten.toSet
-    val guarded = if (!cloneSmall) None
-    else {
-      val seed: S.IntExpr = S.Var("seed")
-      val entry = List(S.Lte(zero, seed), S.Lte(seed, max))
-      seeds.iterator.collect {
-        // Require an Int comparison as well as a resolved Predef decrement.
-        // Never infer an Int just from a BValue tag or a loop position.
-        case (m, None) if moves(m, -1) && tests.exists {
-              case Test(Read(`m`, 0), _, Const(_)) => true
-              case _ => false
-            } =>
-          m -> counters(m, seed, entry)
-      }.find(_._2.nonEmpty)
-    }
+    val fixed = seeds.iterator
+      .collect { case (m, Some(n)) =>
+        counters(m, S.IntConst(n), Nil)
+      }
+      .flatten
+      .toSet
+    val guarded =
+      if (!cloneSmall) None
+      else {
+        val seed: S.IntExpr = S.Var("seed")
+        val entry = List(S.Lte(zero, seed), S.Lte(seed, max))
+        seeds.iterator
+          .collect {
+            // Require an Int comparison as well as a resolved Predef decrement.
+            // Never infer an Int just from a BValue tag or a loop position.
+            case (m, None) if moves(m, -1) && tests.exists {
+                  case Test(Read(`m`, 0), _, Const(_)) => true
+                  case _                               => false
+                } =>
+              m -> counters(m, seed, entry)
+          }
+          .find(_._2.nonEmpty)
+      }
     (fixed, guarded)
   }
 }

@@ -729,7 +729,9 @@ test = TestSuite("int64-eval", [
     )
   }
 
-  test("comparison observations preserve semantics across Int, Float64, and Int64") {
+  test(
+    "comparison observations preserve semantics across Int, Float64, and Int64"
+  ) {
     val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
     val int64Pack = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
 
@@ -3593,7 +3595,9 @@ test = Assertion(fn(False), "")
     )
   }
 
-  test("conditional matches in if/elif and ternary evaluate like explicit matches") {
+  test(
+    "conditional matches in if/elif and ternary evaluate like explicit matches"
+  ) {
     runBosatsuTest(
       List("""
 package Foo
@@ -3729,7 +3733,9 @@ test = TestSuite("MatchGuard shadowing", [
     )
   }
 
-  test("MatchGuard shadowing keeps explicit loop/recur slots through normalization") {
+  test(
+    "MatchGuard shadowing keeps explicit loop/recur slots through normalization"
+  ) {
     runBosatsuTest(
       List("""
 package Foo
@@ -3781,7 +3787,9 @@ test = TestSuite("MatchGuard loop/recur shadowing", [
     )
   }
 
-  test("explicit boolean recursive guards keep guard binders local to the guard") {
+  test(
+    "explicit boolean recursive guards keep guard binders local to the guard"
+  ) {
     runBosatsuTest(
       List("""
 package Foo
@@ -3902,14 +3910,16 @@ test = TestSuite("recursive bool guards", [
       |  split_at_List([], 0) matches ([], []),
       |)
       |""".stripMargin
-    val inputs = NonEmptyList.of(
-      Predef.loadFileInCompile("test_workspace/List.bosatsu"),
-      Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
-      client
-    ).map { source =>
-      val pack = Parser.unsafeParse(Package.parser, source)
-      ((pack.name.asString, LocationMap(source)), pack)
-    }
+    val inputs = NonEmptyList
+      .of(
+        Predef.loadFileInCompile("test_workspace/List.bosatsu"),
+        Predef.loadFileInCompile("test_workspace/Option.bosatsu"),
+        client
+      )
+      .map { source =>
+        val pack = Parser.unsafeParse(Package.parser, source)
+        ((pack.name.asString, LocationMap(source)), pack)
+      }
     val name = PackageName.parts("ShortCircuit")
     val externals = Predef.jvmExternals.add(
       name,
@@ -3917,14 +3927,26 @@ test = TestSuite("recursive bool guards", [
       FfiCall.Fn1(n => fail(s"evaluated skipped callback with $n"))
     )
     val expected = Tuple(
-      True, False, VOption.some(VInt(0)), VInt(1), VOption.some(VInt(2)),
-      VOption.none, VOption.none, True, True, True
+      True,
+      False,
+      VOption.some(VInt(0)),
+      VInt(1),
+      VOption.some(VInt(2)),
+      VOption.none,
+      VOption.none,
+      True,
+      True,
+      True
     )
     List(CompileOptions.NoOptimize, CompileOptions.Default).foreach { options =>
-      val pm = PackageMap.typeCheckParsed(inputs, Nil, "<predef>", options)
-        .strictToValidated.fold(errs => fail(errs.toList.mkString("\n")), identity)
-      val (result, _) = LibraryEvaluation.fromPackageMap(pm, externals)
-        .evaluateMainValue(name).fold(err => fail(err.toString), identity)
+      val pm = PackageMap
+        .typeCheckParsed(inputs, Nil, "<predef>", options)
+        .strictToValidated
+        .fold(errs => fail(errs.toList.mkString("\n")), identity)
+      val (result, _) = LibraryEvaluation
+        .fromPackageMap(pm, externals)
+        .evaluateMainValue(name)
+        .fold(err => fail(err.toString), identity)
       assertEquals(result.value, expected: Value)
     }
   }
@@ -4264,7 +4286,8 @@ tests = TestSuite("lazy eval", [
 
     // Every runner pushes one frame per bind, so each must see the same
     // tree to spend its turn budget at the same points.
-    val innerFlat = PredefImpl.prog_flat_map(PredefImpl.prog_pure(VInt(1)), pureFn)
+    val innerFlat =
+      PredefImpl.prog_flat_map(PredefImpl.prog_pure(VInt(1)), pureFn)
     val outerFlat = PredefImpl.prog_flat_map(innerFlat, pureFn).asSum
     assertEquals(outerFlat.variant, 2)
     assertEquals(outerFlat.value.get(0), innerFlat)
@@ -4281,8 +4304,9 @@ tests = TestSuite("lazy eval", [
   test("binds nested on the left run without growing the JVM stack") {
     val depth = 100000
     val inc = FnValue {
-      case NonEmptyList(VInt(n), _) => PredefImpl.prog_pure(VInt(n.intValue + 1))
-      case other                    => fail(s"expected an integer: $other")
+      case NonEmptyList(VInt(n), _) =>
+        PredefImpl.prog_pure(VInt(n.intValue + 1))
+      case other => fail(s"expected an integer: $other")
     }
     val maps = (0 until depth).foldLeft(PredefImpl.prog_pure(VInt(0))) {
       (acc, _) => PredefImpl.prog_flat_map(acc, inc)
@@ -4323,7 +4347,10 @@ tests = TestSuite("lazy eval", [
     }
 
     assertNotEquals(firstCell.asExternal.toAny, secondCell.asExternal.toAny)
-    assertEquals(PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result, Right(VInt(1)))
+    assertEquals(
+      PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result,
+      Right(VInt(1))
+    )
     assertEquals(
       PredefImpl.runProg(PredefImpl.prog_var_set(firstCell, VInt(2))).result,
       Right(UnitValue)
@@ -4337,10 +4364,15 @@ tests = TestSuite("lazy eval", [
       Tuple(PredefImpl.add(current, VInt(1)), PredefImpl.mul(current, VInt(10)))
     }
     assertEquals(
-      PredefImpl.runProg(PredefImpl.prog_var_update(firstCell, updateFn)).result,
+      PredefImpl
+        .runProg(PredefImpl.prog_var_update(firstCell, updateFn))
+        .result,
       Right(VInt(50))
     )
-    assertEquals(PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result, Right(VInt(6)))
+    assertEquals(
+      PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result,
+      Right(VInt(6))
+    )
   }
 
   test("prog var helper functions compose in Bosatsu code") {
@@ -4387,7 +4419,9 @@ tests = ProgTest(_ -> (
     runBosatsuTest(
       List(
         Predef.loadFileInCompile("test_workspace/Prog.bosatsu"),
-        Predef.loadFileInCompile("test_workspace/Bosatsu/Prog/Concurrent.bosatsu"),
+        Predef.loadFileInCompile(
+          "test_workspace/Bosatsu/Prog/Concurrent.bosatsu"
+        ),
         Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu"),
         Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu"),
         Predef.loadFileInCompile("test_workspace/Bosatsu/IO/Error.bosatsu"),
@@ -4463,7 +4497,9 @@ not_found: IOError = NotFound("fixture working_dir")
     // observe changes to these Bosatsu sources.
     val sources =
       List(ReservedPackage.IoPath.source, ReservedPackage.IoSystem.source)
-        .map(source => Files.readString(Paths.get(source), StandardCharsets.UTF_8))
+        .map(source =>
+          Files.readString(Paths.get(source), StandardCharsets.UTF_8)
+        )
     var compiled: Option[PackageMap.Compiled] = None
     testInferred(
       ioPackageDependencies ::: sources ::: List(absolutePathEvalPack),
@@ -4473,15 +4509,23 @@ not_found: IOError = NotFound("fixture working_dir")
     compiled.getOrElse(fail("absolute_path evaluator fixture did not compile"))
   }
 
-  private final case class AbsolutePathFixture(
+  final private case class AbsolutePathFixture(
       absoluteBytes: Value,
       notFound: Value,
       cwdReads: AtomicInteger
   ) {
-    def check(input: Array[Byte], expected: Either[Value, Value], reads: Int): Unit = {
+    def check(
+        input: Array[Byte],
+        expected: Either[Value, Value],
+        reads: Int
+    ): Unit = {
       val before = cwdReads.get()
       val program = absoluteBytes.applyAll(NonEmptyList.one(bytesValue(input)))
-      assertEquals(cwdReads.get(), before, "constructing the Prog must defer cwd")
+      assertEquals(
+        cwdReads.get(),
+        before,
+        "constructing the Prog must defer cwd"
+      )
       assertEquals(PredefImpl.runProg(program, stdin = "").result, expected)
       assertEquals(cwdReads.get() - before, reads)
     }
@@ -4521,8 +4565,9 @@ not_found: IOError = NotFound("fixture working_dir")
     val pathFromBytes = evaluatedFixtureValue(pathEvaluator, "path_from_bytes")
     val notFound = evaluatedFixtureValue(pathEvaluator, "not_found")
     val cwdValue = cwdBytes match {
-      case None => Left(notFound)
-      case Some(bytes) => Right(
+      case None        => Left(notFound)
+      case Some(bytes) =>
+        Right(
           pathFromBytes.applyAll(NonEmptyList.one(bytesValue(bytes))) match {
             case VOption(Some(path)) => path
             case other => fail(s"expected a valid cwd Path, found: $other")
@@ -4531,13 +4576,16 @@ not_found: IOError = NotFound("fixture working_dir")
     }
 
     val cwdReads = new AtomicInteger(0)
-    val cwdEffect = PredefImpl.prog_effect(UnitValue, _ => {
-      cwdReads.incrementAndGet()
-      cwdValue match {
-        case Left(err) => PredefImpl.prog_raise_error(err)
-        case Right(path) => PredefImpl.prog_pure(path)
+    val cwdEffect = PredefImpl.prog_effect(
+      UnitValue,
+      _ => {
+        cwdReads.incrementAndGet()
+        cwdValue match {
+          case Left(err)   => PredefImpl.prog_raise_error(err)
+          case Right(path) => PredefImpl.prog_pure(path)
+        }
       }
-    })
+    )
     val systemExternals = pathExternals.add(
       ReservedPackage.IoSystem.external("working_dir"),
       FfiCall.Const(cwdEffect)
@@ -4575,10 +4623,16 @@ not_found: IOError = NotFound("fixture working_dir")
       val fixture = absolutePathFixture("/", Some(utf8("/base")))
       val path = utf8("/link/../child")
       fixture.succeeds(path, path, reads = 0)
-      fixture.succeeds(utf8("link/../child"), utf8("/base/link/../child"), reads = 1)
+      fixture.succeeds(
+        utf8("link/../child"),
+        utf8("/base/link/../child"),
+        reads = 1
+      )
     }
 
-    property("absolute_path preserves generated POSIX bytes under a failing cwd") {
+    property(
+      "absolute_path preserves generated POSIX bytes under a failing cwd"
+    ) {
       val fixture = absolutePathFixture("/", None)
       forAllNoShrink(genPathTail) { tail =>
         val path = Array('/'.toByte) ++ tail
@@ -4586,7 +4640,9 @@ not_found: IOError = NotFound("fixture working_dir")
       }
     }
 
-    property("absolute_path propagates cwd errors and joins relative bytes lexically") {
+    property(
+      "absolute_path propagates cwd errors and joins relative bytes lexically"
+    ) {
       val failedCwd = absolutePathFixture("/", None)
       val joinedPrefix = utf8("/base/")
       val healthyCwd = absolutePathFixture("/", Some(utf8("/base")))
@@ -5026,7 +5082,9 @@ main = target(1)
     )
   }
 
-  test("matching a constructor call binds its items without capturing a later item") {
+  test(
+    "matching a constructor call binds its items without capturing a later item"
+  ) {
     // the items were bound in order, so the second item's `n` (or `y`) read
     // the name the first item's pattern had just bound
     evalBothPipelines(
@@ -5091,7 +5149,9 @@ main = target(5)
     )
   }
 
-  test("a known value is not read under a pattern or lambda that rebinds a name it reads") {
+  test(
+    "a known value is not read under a pattern or lambda that rebinds a name it reads"
+  ) {
     // `n` is known to be P2(Some(0), Some(y)) for the argument y; reading it
     // as that under a binder that rebinds y read the wrong y
     evalBothPipelines(
@@ -5200,7 +5260,9 @@ main = g([5], [7])
     )
   }
 
-  test("a recur in the value of a local `p as n = value` binding is one recursion") {
+  test(
+    "a recur in the value of a local `p as n = value` binding is one recursion"
+  ) {
     // the second copy of the value made a second recur
     evalBothPipelines(
       """
@@ -5216,7 +5278,9 @@ main = f([1, 2])
     )
   }
 
-  test("a pattern that rebinds the scrutinee's name reads the scrutinee before binding") {
+  test(
+    "a pattern that rebinds the scrutinee's name reads the scrutinee before binding"
+  ) {
     evalBothPipelines(
       """
 enum T: Leaf, Node(left: T, right: T)
@@ -5239,7 +5303,9 @@ main = target(Node(Node(Leaf, Node(Leaf, Leaf)), Leaf), Some(1))
     )
   }
 
-  test("a let, def, pattern or guard pattern in a lambda that rebinds a captured name hides the capture") {
+  test(
+    "a let, def, pattern or guard pattern in a lambda that rebinds a captured name hides the capture"
+  ) {
     evalBothPipelines(
       """
 def target(x: Int) -> Int:
@@ -5304,7 +5370,9 @@ main = target(size_hint)
     )
   }
 
-  test("renaming a branch's pattern names leaves the names its guard pattern rebinds") {
+  test(
+    "renaming a branch's pattern names leaves the names its guard pattern rebinds"
+  ) {
     // renaming the branch's p, which clashes with the argument p, also
     // renamed the guard pattern's p in the inner guard and the body
     evalBothPipelines(
@@ -5390,7 +5458,9 @@ main = target(0, 3, -2, 5)
     )
   }
 
-  test("a list search window over a known list does not fold to a constructor") {
+  test(
+    "a list search window over a known list does not fold to a constructor"
+  ) {
     // the second slot of the window reads the tail of a known list, which is
     // a constructor application, not a cheap expression
     evalBothPipelines(
@@ -5524,11 +5594,14 @@ main = match Box(q(0)):
   test("a match on an exported type alias still needs all its branches") {
     // Inhabitedness saw the alias's TyConst unexpanded and called the
     // missing None branch uninhabited
-    evalFail(List("""
+    evalFail(
+      List(
+        """
 package Hunt/Lib
 export MaybeInt
 type MaybeInt = Option[Int]
-""", """
+""",
+        """
 package Hunt/Use
 from Hunt/Lib import MaybeInt
 
@@ -5537,10 +5610,14 @@ def f(x: MaybeInt) -> Int:
     case Some(y): y
 
 main = f(None)
-""")) { case PackageError.TotalityCheckError(_, _) => () }
+"""
+      )
+    ) { case PackageError.TotalityCheckError(_, _) => () }
   }
 
-  test("a match on an alias from a package this one doesn't import needs all its branches") {
+  test(
+    "a match on an alias from a package this one doesn't import needs all its branches"
+  ) {
     // the totality check had only the aliases this package imports, so it
     // couldn't expand B, from Rev/L1, and dropped the missing branch
     val lib = """
@@ -5548,13 +5625,17 @@ package Rev/L1
 export B
 type B = Option[Int]
 """
-    evalFail(List(lib, """
+    evalFail(
+      List(
+        lib,
+        """
 package Rev/L2
 from Rev/L1 import B
 export A
 exposes Rev/L1
 type A = B
-""", """
+""",
+        """
 package Rev/Use
 from Rev/L2 import A
 
@@ -5563,14 +5644,20 @@ def f(x: A) -> Int:
     case Some(y): y
 
 main = f(None)
-""")) { case PackageError.TotalityCheckError(_, _) => () }
-    evalFail(List(lib, """
+"""
+      )
+    ) { case PackageError.TotalityCheckError(_, _) => () }
+    evalFail(
+      List(
+        lib,
+        """
 package Rev/M2
 from Rev/L1 import B
 export E()
 exposes Rev/L1
 enum E: A(b: B), C
-""", """
+""",
+        """
 package Rev/UseM
 from Rev/M2 import E, A, C
 
@@ -5580,10 +5667,14 @@ def f(x: E) -> Int:
     case C: 0
 
 main = f(A(None))
-""")) { case PackageError.TotalityCheckError(_, _) => () }
+"""
+      )
+    ) { case PackageError.TotalityCheckError(_, _) => () }
   }
 
-  test("a parametric alias in an enum field matches its expansion's constructors") {
+  test(
+    "a parametric alias in an enum field matches its expansion's constructors"
+  ) {
     evalBothPipelines(
       """
 type Box[a] = Option[a]
@@ -5653,7 +5744,9 @@ main = (
     )
   }
 
-  test("guarded string and list searches agree with exhaustive split enumeration") {
+  test(
+    "guarded string and list searches agree with exhaustive split enumeration"
+  ) {
     // All inputs of length 0 to 5 over two symbols. The string version
     // includes a code point that takes two UTF-16 code units.
     val inputs = (0 to 5).toList.flatMap { size =>
@@ -5860,7 +5953,9 @@ main = (wild(v), middle(v), named_fallback(v), total_arm((1, 2)), nested((v, 0))
     )
   }
 
-  test("a guard over two unions sees their arms in one order whatever branches follow") {
+  test(
+    "a guard over two unions sees their arms in one order whatever branches follow"
+  ) {
     // the earlier union's arms vary slowest, so (1, 3) is rejected and y
     // moves on to 4. The matrix compiler split each union when it chose its
     // column, so later branches could change which match was tried first.

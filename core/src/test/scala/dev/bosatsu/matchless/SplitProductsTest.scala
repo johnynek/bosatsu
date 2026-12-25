@@ -101,7 +101,7 @@ class SplitProductsTest extends munit.FunSuite {
     assertEquals(
       ExprTraversal.foldNodes(SplitProducts.plan(first).expr, 0) {
         case (n, Compare(BuiltinCompareDomain.IntDomain, _, _, _)) => n + 1
-        case (n, _)                   => n
+        case (n, _)                                                => n
       },
       1
     )
@@ -193,7 +193,7 @@ class SplitProductsTest extends munit.FunSuite {
     assertEquals(
       ExprTraversal.foldNodes(split, 0) {
         case (n, CheckVariantSet(_, _, None, List(0, 0, 0))) => n + 1
-        case (n, _)                                       => n
+        case (n, _)                                          => n
       },
       1
     )

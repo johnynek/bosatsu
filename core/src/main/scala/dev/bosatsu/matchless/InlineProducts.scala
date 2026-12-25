@@ -3,9 +3,9 @@ package dev.bosatsu.matchless
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.PackageName
 
-/** Inline a direct call when its result is destructured and at least one
-  * nested product can also be eliminated. SplitProducts already handles
-  * the outer product alone without copying the callee.
+/** Inline a direct call when its result is destructured and at least one nested
+  * product can also be eliminated. SplitProducts already handles the outer
+  * product alone without copying the callee.
   */
 private[matchless] object InlineProducts {
   // Limit the work across all expansions in a caller, including expressions
@@ -22,16 +22,19 @@ private[matchless] object InlineProducts {
   def candidate[A](expr: Expr[A]): Option[Lambda[A]] = {
     @annotation.tailrec
     def fresh(e: Expr[A]): Boolean = e match {
-      case Let(_, _, in) => fresh(in)
+      case Let(_, _, in)            => fresh(in)
       case App(MakeStruct(n), args) => n >= 2 && args.length == n
-      case _ => false
+      case _                        => false
     }
 
     def nested(res: SplitProducts.Result[A]): Boolean =
-      res.fields.exists(fresh) || res.lets.exists { case (_, rhs) => fresh(rhs) }
+      res.fields.exists(fresh) || res.lets.exists { case (_, rhs) =>
+        fresh(rhs)
+      }
 
     expr match {
-      case lam: Lambda[A] if SplitProducts.result(lam).exists(nested) => Some(lam)
+      case lam: Lambda[A] if SplitProducts.result(lam).exists(nested) =>
+        Some(lam)
       case _ => None
     }
   }
@@ -44,7 +47,7 @@ private[matchless] object InlineProducts {
       case Let(_, App(Global(k, p, b), _), _) if resolve(k, p, b).isDefined =>
         true
       case Let(_, _, in) => hasCall(in)
-      case _ => false
+      case _             => false
     }
 
     expr match {
@@ -108,46 +111,49 @@ private[matchless] object InlineProducts {
 
       remaining -= 1
       if (remaining < 0 || depth > MaxDepth || next >= MaxBindings) None
-      else e match {
-        case Local(n) => env.get(Right(n))
-        case id: LocalAnon => env.get(Left(id))
-        case Let(n, rhs, in) =>
-          nested(rhs) match {
-            case Some(v) => loop(in, env.updated(n, v), depth, inlineCalls)
-            case None    => None
-          }
-        case GetStructElement(arg, index, size) if index >= 0 && index < size =>
-          nested(arg).flatMap { v =>
-            if (v.fields.isEmpty) Some(bind(GetStructElement(v.ref, index, size)))
-            else if (v.fields.size != size) None
-            else {
-              v.projected = true
-              Some(v.fields(index))
+      else
+        e match {
+          case Local(n)        => env.get(Right(n))
+          case id: LocalAnon   => env.get(Left(id))
+          case Let(n, rhs, in) =>
+            nested(rhs) match {
+              case Some(v) => loop(in, env.updated(n, v), depth, inlineCalls)
+              case None    => None
             }
-          }
-        case App(make @ MakeStruct(n), args) if n >= 2 && n == args.length =>
-          args.traverse(nested).map { fields =>
-            bind(App(make, fields.map(_.ref)), fields.toList.toVector)
-          }
-        case App(g @ Global(k, p, b), args) =>
-          args.traverse(nested).flatMap { actuals =>
-            (if (inlineCalls) resolve(k, p, b) else None) match {
-              case Some(fn) if fn.arity == args.length =>
-                // Start with just the actuals. No copied binder can
-                // capture a reference in the caller or in a sibling call.
-                val callee = parameters(fn.args.toList, actuals.toList)
-                loop(fn.body, callee, depth + 1, false).map { result =>
-                  expanded = result :: expanded
-                  result
-                }
-              case _ => Some(bind(App(g, actuals.map(_.boxed))))
+          case GetStructElement(arg, index, size)
+              if index >= 0 && index < size =>
+            nested(arg).flatMap { v =>
+              if (v.fields.isEmpty)
+                Some(bind(GetStructElement(v.ref, index, size)))
+              else if (v.fields.size != size) None
+              else {
+                v.projected = true
+                Some(v.fields(index))
+              }
             }
-          }
-        case Literal(_) | LitInt64(_) | Global(_, _, _) => Some(bind(e))
-        // Restrict speculation to immutable, straight-line code. In
-        // particular, don't move reads across writes or branch guards.
-        case _ => None
-      }
+          case App(make @ MakeStruct(n), args) if n >= 2 && n == args.length =>
+            args.traverse(nested).map { fields =>
+              bind(App(make, fields.map(_.ref)), fields.toList.toVector)
+            }
+          case App(g @ Global(k, p, b), args) =>
+            args.traverse(nested).flatMap { actuals =>
+              (if (inlineCalls) resolve(k, p, b) else None) match {
+                case Some(fn) if fn.arity == args.length =>
+                  // Start with just the actuals. No copied binder can
+                  // capture a reference in the caller or in a sibling call.
+                  val callee = parameters(fn.args.toList, actuals.toList)
+                  loop(fn.body, callee, depth + 1, false).map { result =>
+                    expanded = result :: expanded
+                    result
+                  }
+                case _ => Some(bind(App(g, actuals.map(_.boxed))))
+              }
+            }
+          case Literal(_) | LitInt64(_) | Global(_, _, _) => Some(bind(e))
+          // Restrict speculation to immutable, straight-line code. In
+          // particular, don't move reads across writes or branch guards.
+          case _ => None
+        }
     }
 
     val inputs = lam.args.toList
@@ -169,7 +175,7 @@ private[matchless] object InlineProducts {
       // when each copy also saves an allocation inside the return value.
       if (
         expanded.nonEmpty && next <= MaxBindings &&
-          expanded.forall(v => v.split && v.fields.exists(_.split))
+        expanded.forall(v => v.split && v.fields.exists(_.split))
       )
         Some(lam.copy(body = body))
       else None

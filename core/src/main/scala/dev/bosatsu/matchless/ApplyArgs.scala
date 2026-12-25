@@ -121,7 +121,7 @@ object ApplyArgs {
   ): Expr[A] =
     if (subst.isEmpty) expr
     else {
-      def loopExpr(ex: Expr[A], env: Map[Bindable, Expr[A]]): Expr[A] = {
+      def loopExpr(ex: Expr[A], env: Map[Bindable, Expr[A]]): Expr[A] =
         ex match {
           case Local(name) =>
             env.getOrElse(name, ex)
@@ -175,14 +175,17 @@ object ApplyArgs {
             ge.copy(arg = loopCheap(ge.arg, env))
           case gs: GetStructElement[?] =>
             gs.copy(arg = loopCheap(gs.arg, env))
-          case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-              ZeroNat =>
+          case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(
+                _
+              ) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+              SuccNat | ZeroNat =>
             ex
         }
-      }
 
-      def loopCheap(ex: CheapExpr[A], env: Map[Bindable, Expr[A]]): CheapExpr[A] =
+      def loopCheap(
+          ex: CheapExpr[A],
+          env: Map[Bindable, Expr[A]]
+      ): CheapExpr[A] =
         loopExpr(ex, env) match {
           case ch: CheapExpr[A] => ch
           case notCheap         =>
@@ -193,7 +196,7 @@ object ApplyArgs {
           // $COVERAGE-ON$
         }
 
-      def loopBool(ex: BoolExpr[A], env: Map[Bindable, Expr[A]]): BoolExpr[A] = {
+      def loopBool(ex: BoolExpr[A], env: Map[Bindable, Expr[A]]): BoolExpr[A] =
         ex match {
           case Compare(domain, left, rel, right) =>
             Compare(domain, loopCheap(left, env), rel, loopCheap(right, env))
@@ -221,7 +224,6 @@ object ApplyArgs {
           case TrueConst =>
             TrueConst
         }
-      }
 
       loopExpr(expr, subst)
     }
@@ -412,20 +414,29 @@ object ApplyArgs {
             arg match {
               case Right(name) =>
                 val (name1, st2) = st1.freshName("bsts_inline_let")
-                val env1 = env.copy(bindables = env.bindables.updated(name, name1))
+                val env1 =
+                  env.copy(bindables = env.bindables.updated(name, name1))
                 val (in1, st3) = loopExpr(in, env1, st2)
                 (Let(name1, value1, in1), st3)
               case Left(anon) =>
                 val (anon1, st2) = st1.freshAnon
                 val env1 =
-                  env.copy(ids = env.ids.copy(anons = env.ids.anons.updated(anon.ident, anon1.ident)))
+                  env.copy(ids =
+                    env.ids.copy(anons =
+                      env.ids.anons.updated(anon.ident, anon1.ident)
+                    )
+                  )
                 val (in1, st3) = loopExpr(in, env1, st2)
                 (Let(anon1, value1, in1), st3)
             }
           case LetMut(name, in) =>
             val (name1, st1) = st.freshMut
             val env1 =
-              env.copy(ids = env.ids.copy(muts = env.ids.muts.updated(name.ident, name1.ident)))
+              env.copy(ids =
+                env.ids.copy(muts =
+                  env.ids.muts.updated(name.ident, name1.ident)
+                )
+              )
             val (in1, st2) = loopExpr(in, env1, st1)
             (LetMut(name1, in1), st2)
           case If(cond, thenExpr, elseExpr) =>
@@ -476,15 +487,20 @@ object ApplyArgs {
       ): (Lambda[A], RenameState) = {
         val Lambda(captures, recName, lamArgs, body) = lam
         val (captures1Rev, st1) =
-          captures.foldLeft((List.empty[Expr[A]], st)) { case ((acc, stN), cap) =>
-            val (cap1, stN1) = loopExpr(cap, env, stN)
-            (cap1 :: acc, stN1)
+          captures.foldLeft((List.empty[Expr[A]], st)) {
+            case ((acc, stN), cap) =>
+              val (cap1, stN1) = loopExpr(cap, env, stN)
+              (cap1 :: acc, stN1)
           }
         val (recName1, st2, env1) =
           recName match {
             case Some(name) =>
               val (name1, stN) = st1.freshName("bsts_inline_rec")
-              (Some(name1), stN, env.copy(bindables = env.bindables.updated(name, name1)))
+              (
+                Some(name1),
+                stN,
+                env.copy(bindables = env.bindables.updated(name, name1))
+              )
             case None =>
               (None, st1, env)
           }
@@ -562,20 +578,29 @@ object ApplyArgs {
             arg match {
               case Right(name) =>
                 val (name1, st2) = st1.freshName("bsts_inline_bool")
-                val env1 = env.copy(bindables = env.bindables.updated(name, name1))
+                val env1 =
+                  env.copy(bindables = env.bindables.updated(name, name1))
                 val (in1, st3) = loopBool(in, env1, st2)
                 (LetBool(Right(name1), value1, in1), st3)
               case Left(anon) =>
                 val (anon1, st2) = st1.freshAnon
                 val env1 =
-                  env.copy(ids = env.ids.copy(anons = env.ids.anons.updated(anon.ident, anon1.ident)))
+                  env.copy(ids =
+                    env.ids.copy(anons =
+                      env.ids.anons.updated(anon.ident, anon1.ident)
+                    )
+                  )
                 val (in1, st3) = loopBool(in, env1, st2)
                 (LetBool(Left(anon1), value1, in1), st3)
             }
           case LetMutBool(name, in) =>
             val (name1, st1) = st.freshMut
             val env1 =
-              env.copy(ids = env.ids.copy(muts = env.ids.muts.updated(name.ident, name1.ident)))
+              env.copy(ids =
+                env.ids.copy(muts =
+                  env.ids.muts.updated(name.ident, name1.ident)
+                )
+              )
             val (in1, st2) = loopBool(in, env1, st1)
             (LetMutBool(name1, in1), st2)
           case TrueConst =>
@@ -625,45 +650,54 @@ object ApplyArgs {
       // a reference to this parameter inside a loop is unambiguous.
       def usedInLoop(name: Bindable): Boolean =
         ExprTraversal.foldNodesWhile(body, false)(seen => !seen) {
-          case (_, loop @ WhileExpr(_, _, _)) => Expr.referencesBindable(loop, name)
-          case (seen, _)                      => seen
+          case (_, loop @ WhileExpr(_, _, _)) =>
+            Expr.referencesBindable(loop, name)
+          case (seen, _) => seen
         }
 
       // The loop may run zero times or skip the branch that uses the
       // argument. Only move construction when the fields are already values.
       def available(field: Expr[A]): Boolean = field match {
-        case Local(_) | LocalAnon(_) | ClosureSlot(_) | Literal(_) | LitInt64(_) =>
+        case Local(_) | LocalAnon(_) | ClosureSlot(_) | Literal(_) |
+            LitInt64(_) =>
           true
         case _ => false
       }
 
-      def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
+      def needsMemo(
+          name: Bindable,
+          arg: Expr[A],
+          demand: ParamDemand
+      ): Boolean =
         // Arguments run left to right before the body. Preserve even unused
         // writes, and snapshot reads before another argument can mutate them.
         if (demand.unused) Expr.hasSideEffect(arg)
         else if (!Expr.isStable(arg)) true
-        else arg match {
-          case _: CheapExpr[A] => false
-          case App(MakeStruct(_), fields) if fields.forall(available) && usedInLoop(name) =>
-            true
-          case _ =>
-            // Any eager use means the original call would have evaluated the
-            // argument before entering the helper, so binding it once at the
-            // call site preserves that behavior while avoiding duplication.
-            ((demand.eagerUses > 0) &&
-              ((demand.totalUses > 1) || (demand.cheapPositionUses > 0))) ||
+        else
+          arg match {
+            case _: CheapExpr[A] => false
+            case App(MakeStruct(_), fields)
+                if fields.forall(available) && usedInLoop(name) =>
+              true
+            case _ =>
+              // Any eager use means the original call would have evaluated the
+              // argument before entering the helper, so binding it once at the
+              // call site preserves that behavior while avoiding duplication.
+              ((demand.eagerUses > 0) &&
+                ((demand.totalUses > 1) || (demand.cheapPositionUses > 0))) ||
               // CheapExpr positions such as EqualsNat/GetStructElement cannot
               // directly hold arbitrary constructor applications. Memoizing
               // any non-cheap selector input preserves eager call semantics
               // while giving substitution a cheap local to reference.
               (demand.cheapPositionUses > 0)
-        }
+          }
 
       val argMemos = lamArgs.toList
         .zip(args.toList)
         .zip(paramDemand)
         .collect {
-          case ((argName, argExpr), demand) if needsMemo(argName, argExpr, demand) =>
+          case ((argName, argExpr), demand)
+              if needsMemo(argName, argExpr, demand) =>
             (argName, argExpr)
         }
       val argMemoNames =
@@ -736,7 +770,7 @@ object ApplyArgs {
             arg match {
               case Right(name) =>
                 !argNames(name)
-              case Left(anon)  =>
+              case Left(anon) =>
                 !argAnonIds(anon.ident)
             }
           if (canPushPastLet) {
@@ -809,10 +843,10 @@ object ApplyArgs {
             loop(els, bindableArities, anonArities)
           )
         case SwitchVariant(_, _, cases, default) =>
-          val defaultArity = default.flatMap(loop(_, bindableArities, anonArities))
-          cases.foldLeft(defaultArity) {
-            case (acc, (_, branch)) =>
-              sameArity(acc, loop(branch, bindableArities, anonArities))
+          val defaultArity =
+            default.flatMap(loop(_, bindableArities, anonArities))
+          cases.foldLeft(defaultArity) { case (acc, (_, branch)) =>
+            sameArity(acc, loop(branch, bindableArities, anonArities))
           }
         case _ =>
           None

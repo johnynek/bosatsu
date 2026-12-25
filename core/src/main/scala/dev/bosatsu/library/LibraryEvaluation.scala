@@ -89,7 +89,9 @@ case class LibraryEvaluation[K] private (
   private def depFor(src: K, pn: PackageName): K =
     scopes.get(src).flatMap(_.depForPackage(pn)).getOrElse {
       if (scopedExternals.nonEmpty)
-        throw CliException.Basic(s"no checked implementation for ${pn.asString} from ${renderScope(src)}")
+        throw CliException.Basic(
+          s"no checked implementation for ${pn.asString} from ${renderScope(src)}"
+        )
       rootScope
     }
 
@@ -106,13 +108,20 @@ case class LibraryEvaluation[K] private (
           sys.error(s"from ${pack.name} import unknown external def: $n")
         // $COVERAGE-ON$
       }
-      val external = scopedExternals.fold(externals.toMap.get((pack.name, n)))(_(scope, pack.name, n))
+      val external = scopedExternals.fold(externals.toMap.get((pack.name, n)))(
+        _(scope, pack.name, n)
+      )
       external match {
-        case Some(ext) => (n, Eval.later(ext.call(tpe)))
+        case Some(ext)                        => (n, Eval.later(ext.call(tpe)))
         case None if scopedExternals.nonEmpty =>
-          (n, Eval.later(throw CliException.Basic(
-            s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
-          )))
+          (
+            n,
+            Eval.later(
+              throw CliException.Basic(
+                s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
+              )
+            )
+          )
         case None =>
           // $COVERAGE-OFF$
           sys.error(s"from ${pack.name} no External for external def: $n")
@@ -163,7 +172,8 @@ case class LibraryEvaluation[K] private (
           .get(scope)
           .flatMap(_.get(packName))
           .getOrElse(Nil)
-      val environment = externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
+      val environment =
+        externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
       envCache.update(key, environment)
       environment
     }(identity)
@@ -260,7 +270,8 @@ case class LibraryEvaluation[K] private (
             name,
             // The file renderer reports the lookup error directly. The
             // interactive suggestions use its legacy, unqualified codec.
-            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack) else Nil
+            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack)
+            else Nil
           )
         )
       value <- evaluate(scope, pn)
@@ -286,18 +297,25 @@ case class LibraryEvaluation[K] private (
 
   private def testEntryValue(
       pn: PackageName
-  ): Either[Package.TestDiscoveryError, Option[(Package.TestEntry[Any], Eval[
-    Value
-  ])]] =
+  ): Either[Package.TestDiscoveryError, Option[
+    (
+        Package.TestEntry[Any],
+        Eval[
+          Value
+        ]
+    )
+  ]] =
     selectScopeFor(pn).toOption match {
-      case None => Right(None)
+      case None        => Right(None)
       case Some(scope) =>
         packageInScope(scope, pn) match {
-          case None => Right(None)
+          case None       => Right(None)
           case Some(pack) =>
-            Package.testEntry(pack).map(_.flatMap { entry =>
-              evaluate(scope, pn).get(entry.bindable).map((entry, _))
-            })
+            Package
+              .testEntry(pack)
+              .map(_.flatMap { entry =>
+                evaluate(scope, pn).get(entry.bindable).map((entry, _))
+              })
         }
     }
 
@@ -314,7 +332,7 @@ case class LibraryEvaluation[K] private (
               PredefImpl.runProgTest(value, Nil) match {
                 case Right(testValue) =>
                   Test.fromValue(testValue)
-                case Left(errValue)   =>
+                case Left(errValue) =>
                   Test.Assertion(
                     false,
                     s"ProgTest ${pn.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: $errValue"
@@ -348,8 +366,9 @@ case class LibraryEvaluation[K] private (
   ): List[Bindable] = {
     val v2j = valueToJsonFor(scope)
     pack.lets.iterator
-      .collect { case (bindable, _, te) if v2j.supported(te.getType).isRight =>
-        bindable
+      .collect {
+        case (bindable, _, te) if v2j.supported(te.getType).isRight =>
+          bindable
       }
       .toSet
       .toList
@@ -378,7 +397,7 @@ case class LibraryEvaluation[K] private (
         acc: List[Package.Typed[Any]]
     ): List[Package.Typed[Any]] =
       todo match {
-        case Nil => acc
+        case Nil                 => acc
         case (scope, pn) :: rest =>
           val node = (scope, pn)
           if (seen(node)) loop(rest, seen, acc)
@@ -418,7 +437,9 @@ case class LibraryEvaluation[K] private (
       .flatMap { rootData =>
         if (requested.isEmpty)
           Right(
-            rootData.packages.toMap.values.toList.sortBy(_.name).map(rootScope -> _)
+            rootData.packages.toMap.values.toList
+              .sortBy(_.name)
+              .map(rootScope -> _)
           )
         else
           requested.traverse { pn =>
@@ -501,7 +522,13 @@ object LibraryEvaluation {
       renderScope: K => String,
       externalFor: (K, PackageName, Bindable) => Option[FfiCall]
   )(implicit ec: Par.EC): LibraryEvaluation[K] =
-    new LibraryEvaluation(root, scopes, renderScope, Externals.empty, Some(externalFor))
+    new LibraryEvaluation(
+      root,
+      scopes,
+      renderScope,
+      Externals.empty,
+      Some(externalFor)
+    )
 
   def fromPackageMap[T](
       pm: PackageMap.Typed[T],

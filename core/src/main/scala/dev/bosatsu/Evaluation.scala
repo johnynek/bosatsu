@@ -13,7 +13,8 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
 
   /** Holds the final value of the environment for each Package
     */
-  private val envCache = HashMap.empty[PackageName, Map[Identifier, Eval[Value]]]
+  private val envCache =
+    HashMap.empty[PackageName, Map[Identifier, Eval[Value]]]
 
   private def externalEnv(p: Package.Typed[T]): Map[Identifier, Eval[Value]] = {
     val externalNames = p.externalDefs
@@ -48,7 +49,8 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
         .flatMap { c =>
           lets
             .traverse { case (name, rec, te) =>
-              Lowering.fromLet((), name, rec, te, gdr, c)
+              Lowering
+                .fromLet((), name, rec, te, gdr, c)
                 .map((name, _))
             }
         }
@@ -94,15 +96,22 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
 
   private def testEntryValue(
       p: PackageName
-  ): Either[Package.TestDiscoveryError, Option[(Package.TestEntry[T], Eval[
-    Value
-  ])]] =
+  ): Either[Package.TestDiscoveryError, Option[
+    (
+        Package.TestEntry[T],
+        Eval[
+          Value
+        ]
+    )
+  ]] =
     pm.toMap.get(p) match {
-      case None => Right(None)
+      case None       => Right(None)
       case Some(pack) =>
-        Package.testEntry(pack).map(_.flatMap { entry =>
-          evaluate(p).get(entry.bindable).map((entry, _))
-        })
+        Package
+          .testEntry(pack)
+          .map(_.flatMap { entry =>
+            evaluate(p).get(entry.bindable).map((entry, _))
+          })
     }
 
   def evaluateMain(p: PackageName): Option[(Eval[Value], Type)] =
@@ -143,7 +152,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
               PredefImpl.runProgTest(value, Nil) match {
                 case Right(testValue) =>
                   Test.fromValue(testValue)
-                case Left(errValue)   =>
+                case Left(errValue) =>
                   Test.Assertion(
                     false,
                     s"ProgTest ${ps.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: $errValue"

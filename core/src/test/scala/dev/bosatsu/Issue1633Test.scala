@@ -100,9 +100,8 @@ main = parse_value(" null")
         case matchless.Local(_) | matchless.Global(_, _, _) |
             matchless.ClosureSlot(_) | matchless.LocalAnon(_) |
             matchless.LocalAnonMut(_) | matchless.Literal(_) |
-            matchless.LitInt64(_) |
-            matchless.MakeEnum(_, _, _) | matchless.MakeStruct(_) |
-            matchless.ZeroNat | matchless.SuccNat =>
+            matchless.LitInt64(_) | matchless.MakeEnum(_, _, _) |
+            matchless.MakeStruct(_) | matchless.ZeroNat | matchless.SuccNat =>
           false
       }
 

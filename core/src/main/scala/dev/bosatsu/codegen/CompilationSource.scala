@@ -1,10 +1,6 @@
 package dev.bosatsu.codegen
 
-import dev.bosatsu.matchless.{
-  LocalPassOptions,
-  FromTypedExpr,
-  GlobalInlining
-}
+import dev.bosatsu.matchless.{LocalPassOptions, FromTypedExpr, GlobalInlining}
 import cats.{Order, Show}
 import cats.data.NonEmptyList
 import dev.bosatsu.{

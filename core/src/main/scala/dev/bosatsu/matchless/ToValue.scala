@@ -96,7 +96,10 @@ object ToValue {
       def updated(b: Bindable, v: Value): LocalEnv =
         LocalEnv.Node(b, v, this)
 
-      def prependAll(bs: NonEmptyList[Bindable], vs: NonEmptyList[Value]): LocalEnv = {
+      def prependAll(
+          bs: NonEmptyList[Bindable],
+          vs: NonEmptyList[Value]
+      ): LocalEnv = {
         val b = bs.iterator
         val v = vs.iterator
         var env: LocalEnv = this
@@ -157,9 +160,8 @@ object ToValue {
       def letMut(idx: Long): Scope =
         copy(muts = muts.updated(idx, new Cell))
 
-      def letAll(bs: NonEmptyList[Bindable], vs: NonEmptyList[Value]): Scope = {
+      def letAll(bs: NonEmptyList[Bindable], vs: NonEmptyList[Value]): Scope =
         copy(locals = locals.prependAll(bs, vs))
-      }
 
       def debugString: String =
         s"local keys: ${locals.keySet}, anon keys: ${anon.keySet}, anonMut keys: ${muts.keySet}\nextra=$extra"
@@ -268,7 +270,10 @@ object ToValue {
             }
           case BuiltinCompareDomain.Int64Domain =>
             (left, right) match {
-              case (ExternalValue(l: java.lang.Long), ExternalValue(r: java.lang.Long)) =>
+              case (
+                    ExternalValue(l: java.lang.Long),
+                    ExternalValue(r: java.lang.Long)
+                  ) =>
                 rel.holds(java.lang.Long.compare(l.longValue, r.longValue))
               case _ => false
             }
@@ -279,15 +284,17 @@ object ToValue {
             }
           case BuiltinCompareDomain.CharDomain =>
             (left, right) match {
-              case (Str(l), Str(r)) if l.codePointCount(0, l.length) == 1 &&
+              case (Str(l), Str(r))
+                  if l.codePointCount(0, l.length) == 1 &&
                     r.codePointCount(0, r.length) == 1 =>
                 rel.holds(Integer.compare(l.codePointAt(0), r.codePointAt(0)))
               case _ => false
             }
           case BuiltinCompareDomain.StringDomain =>
             (left, right) match {
-              case (Str(l), Str(r)) => rel.holds(StringUtil.codePointCompare(l, r))
-              case _                => false
+              case (Str(l), Str(r)) =>
+                rel.holds(StringUtil.codePointCompare(l, r))
+              case _ => false
             }
         }
 
@@ -389,8 +396,9 @@ object ToValue {
           }
 
         val (stepsRev, tail) =
-          foldApp2(app, List.empty[(Scoped[Value], Scoped[Value])]) { (acc, fn, arg) =>
-            (loop(fn), loop(arg)) :: acc
+          foldApp2(app, List.empty[(Scoped[Value], Scoped[Value])]) {
+            (acc, fn, arg) =>
+              (loop(fn), loop(arg)) :: acc
           }
         evaluateStaticTail(stepsRev, loop(tail))
       }
@@ -474,9 +482,12 @@ object ToValue {
               }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
-          case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
+          case app @ App(
+                _,
+                NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)
+              ) =>
             compileAppSpine(app)
-          case App(expr, args)  =>
+          case App(expr, args) =>
             // TODO: App(lambda(while
             // can be optimized into a while
             // loop, but there isn't any prior optimization

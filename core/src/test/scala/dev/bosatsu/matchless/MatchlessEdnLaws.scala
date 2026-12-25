@@ -16,8 +16,11 @@ private[bosatsu] object MatchlessEdnLaws extends munit.Assertions {
     assert(Eq[Edn].eqv(actual, expected), "EDN values differ")
 
   /** Compare the actual trees first. Only render EDN to explain a failure. */
-  def assertExpr[A: MatchlessEdn.Origin: Eq](actual: Expr[A], expected: Expr[A])(
-      using munit.Location
+  def assertExpr[A: MatchlessEdn.Origin: Eq](
+      actual: Expr[A],
+      expected: Expr[A]
+  )(using
+      munit.Location
   ): Unit =
     difference(actual, expected).foreach { msg =>
       val obtained = MatchlessEdn.exprDoc(actual).render(80)
@@ -67,8 +70,18 @@ private[bosatsu] object MatchlessEdnLaws extends munit.Assertions {
   }
 
   def expr[A: MatchlessEdn.Origin: Eq](tree: Expr[A], width: Int): Unit =
-    check[A, Expr[A]](tree, width, MatchlessEdn.exprCodec[A], MatchlessEdn.parseExpr[A])
+    check[A, Expr[A]](
+      tree,
+      width,
+      MatchlessEdn.exprCodec[A],
+      MatchlessEdn.parseExpr[A]
+    )
 
   def bool[A: MatchlessEdn.Origin: Eq](tree: BoolExpr[A], width: Int): Unit =
-    check[A, BoolExpr[A]](tree, width, MatchlessEdn.boolCodec[A], MatchlessEdn.parseBool[A])
+    check[A, BoolExpr[A]](
+      tree,
+      width,
+      MatchlessEdn.boolCodec[A],
+      MatchlessEdn.parseBool[A]
+    )
 }

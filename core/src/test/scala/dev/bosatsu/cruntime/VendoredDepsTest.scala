@@ -53,8 +53,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     )
 
   private def cFlagsArg(args: List[String]): Option[String] =
-    args.collectFirst { case arg if arg.startsWith("-DCMAKE_C_FLAGS=") =>
-      arg.stripPrefix("-DCMAKE_C_FLAGS=")
+    args.collectFirst {
+      case arg if arg.startsWith("-DCMAKE_C_FLAGS=") =>
+        arg.stripPrefix("-DCMAKE_C_FLAGS=")
     }
 
   test("staticLibFileName follows vendored recipe naming") {
@@ -78,7 +79,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("bdwgc runtime requirements carry GC_THREADS for runtime and generated code") {
+  test(
+    "bdwgc runtime requirements carry GC_THREADS for runtime and generated code"
+  ) {
     val dep =
       dependency(
         "bdwgc",
@@ -168,7 +171,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     )
   }
 
-  property("BuildInputs link flags reverse topological dependency order within each flag class") {
+  property(
+    "BuildInputs link flags reverse topological dependency order within each flag class"
+  ) {
     val nameGen =
       Gen
         .choose(2, 6)
@@ -202,7 +207,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("bdwgc configure args add the Darwin-only define, turn off padding and keep common switches") {
+  test(
+    "bdwgc configure args add the Darwin-only define, turn off padding and keep common switches"
+  ) {
     val macosArgs =
       VendoredDeps.bdwgcConfigureArgs(
         recipeVersion = 2,
@@ -246,7 +253,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     assertEquals(cFlagsArg(linuxArgs), Some(s"-O2 -g $dontAddByteAtEnd"))
   }
 
-  test("bdwgc configure args keep the padding for a runtime at recipe version 1") {
+  test(
+    "bdwgc configure args keep the padding for a runtime at recipe version 1"
+  ) {
     def args(os: String, inherited: Option[String]) =
       VendoredDeps.bdwgcConfigureArgs(
         recipeVersion = 1,
@@ -267,7 +276,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     assertEquals(cFlagsArg(args("linux", None)), None)
   }
 
-  test("bdwgc configure args use the expected CMake build type for debug and release") {
+  test(
+    "bdwgc configure args use the expected CMake build type for debug and release"
+  ) {
     val debugArgs =
       VendoredDeps.bdwgcConfigureArgs(
         recipeVersion = 2,
@@ -293,7 +304,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     assert(releaseArgs.contains("-DCMAKE_BUILD_TYPE=Release"))
   }
 
-  test("bdwgc configure args emit a valid Darwin CFLAGS entry when inherited flags are empty") {
+  test(
+    "bdwgc configure args emit a valid Darwin CFLAGS entry when inherited flags are empty"
+  ) {
     val args =
       VendoredDeps.bdwgcConfigureArgs(
         recipeVersion = 2,
@@ -311,7 +324,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("bdwgc configure args do not duplicate the Darwin define when it is already inherited") {
+  test(
+    "bdwgc configure args do not duplicate the Darwin define when it is already inherited"
+  ) {
     val args =
       VendoredDeps.bdwgcConfigureArgs(
         recipeVersion = 2,
@@ -357,7 +372,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("libuv configure args use the expected CMake build type for debug and release") {
+  test(
+    "libuv configure args use the expected CMake build type for debug and release"
+  ) {
     val debugArgs =
       VendoredDeps.libuvConfigureArgs(
         profile = "debug",
@@ -419,7 +436,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
       "-luserenv"
     )
 
-  property("Darwin bdwgc configure args retain inherited CFLAGS tokens and inject the define once") {
+  property(
+    "Darwin bdwgc configure args retain inherited CFLAGS tokens and inject the define once"
+  ) {
     forAll(Gen.listOf(safeCFlagTokenGen)) { tokens =>
       val inherited =
         Option.when(tokens.nonEmpty)(tokens.mkString(" "))
@@ -443,7 +462,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  property("libuv configure args preserve inherited CFLAGS once without GC flags") {
+  property(
+    "libuv configure args preserve inherited CFLAGS once without GC flags"
+  ) {
     forAll(Gen.nonEmptyListOf(safeCFlagTokenGen)) { tokens =>
       val inherited = tokens.mkString(" ")
       val args =
@@ -466,7 +487,9 @@ class VendoredDepsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  property("pkg-config parsing preserves distinct system flags and filters self libraries") {
+  property(
+    "pkg-config parsing preserves distinct system flags and filters self libraries"
+  ) {
     val flagGen =
       for {
         staticLib <- Gen.oneOf("libgc.a", "libuv.a")

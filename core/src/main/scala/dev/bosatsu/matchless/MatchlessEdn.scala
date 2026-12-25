@@ -20,7 +20,8 @@ object MatchlessEdn {
   sealed trait Origin[A]
   object Origin {
     private[matchless] case object Unscoped extends Origin[Unit]
-    final private[matchless] case class Table[A](codec: EdnCodec[A]) extends Origin[A]
+    final private[matchless] case class Table[A](codec: EdnCodec[A])
+        extends Origin[A]
 
     given unit: Origin[Unit] = Unscoped
     given fromCodec[A](using c: EdnCodec[A]): Origin[A] = Table(c)
@@ -65,12 +66,14 @@ object MatchlessEdn {
           val entries = List.newBuilder[Edn]
           val enc = new MatchlessEncoder[A](a => {
             val key = c.encode(a)
-            indices.getOrElse(key, {
-              val index = indices.size
-              indices = indices.updated(key, index)
-              entries += key
-              index
-            })
+            indices.getOrElse(
+              key, {
+                val index = indices.size
+                indices = indices.updated(key, index)
+                entries += key
+                index
+              }
+            )
           })
           val body = write(enc, value).value
           if (indices.isEmpty) body

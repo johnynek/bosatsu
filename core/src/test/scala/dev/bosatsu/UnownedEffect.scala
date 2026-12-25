@@ -4,10 +4,10 @@ import cats.data.NonEmptyList
 
 /** Evaluates a program made only of effects outside any run.
   *
-  * A run owns the handles its program opens and closes the ones still open
-  * when it ends, so a test that keeps a handle across several steps cannot
-  * give each step its own run. Outside a run nothing owns what an effect
-  * returns: the test closes it, or probes it after the run that owned it.
+  * A run owns the handles its program opens and closes the ones still open when
+  * it ends, so a test that keeps a handle across several steps cannot give each
+  * step its own run. Outside a run nothing owns what an effect returns: the
+  * test closes it, or probes it after the run that owned it.
   */
 object UnownedEffect {
   def apply(prog: Value): Either[Value, Value] = {

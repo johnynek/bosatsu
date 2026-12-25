@@ -6,7 +6,9 @@ import dev.bosatsu.hashing.{Algo, Hashable}
 import scala.collection.immutable.SortedSet
 
 class IdentifierTest extends munit.FunSuite {
-  test("synthetic identifiers are disjoint from same-text non-synthetic names") {
+  test(
+    "synthetic identifiers are disjoint from same-text non-synthetic names"
+  ) {
     val synthetic = Identifier.synthetic("x")
     val backticked = Identifier.Backticked("_x")
 
@@ -41,7 +43,9 @@ class IdentifierTest extends munit.FunSuite {
     assertEquals(Set[Identifier](name, backticked).size, 1)
   }
 
-  test("identifier ordering puts synthetics first and compares raw text within each group") {
+  test(
+    "identifier ordering puts synthetics first and compares raw text within each group"
+  ) {
     val ordered = List[Identifier](
       Identifier.synthetic("a"),
       Identifier.synthetic("z"),

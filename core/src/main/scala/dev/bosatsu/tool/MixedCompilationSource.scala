@@ -1,16 +1,16 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{
-  LocalPassOptions,
-  FromTypedExpr,
-  GlobalInlining
-}
+import dev.bosatsu.matchless.{LocalPassOptions, FromTypedExpr, GlobalInlining}
 import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.{Dag, Toposort}
-import dev.bosatsu.library.{LibraryEvaluation, LibraryIdentity, libraryIdentityOrdering}
+import dev.bosatsu.library.{
+  LibraryEvaluation,
+  LibraryIdentity,
+  libraryIdentityOrdering
+}
 import dev.bosatsu.{
   ExportedName,
   Identifier,
@@ -30,8 +30,8 @@ import scala.annotation.tailrec
 import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.collection.mutable.TreeMap
 
-/** Runtime lowering scopes. Loose packages keep their ordinary generated
-  * names, while library implementations retain their exact release identity.
+/** Runtime lowering scopes. Loose packages keep their ordinary generated names,
+  * while library implementations retain their exact release identity.
   */
 private[bosatsu] enum MixedScopeKey derives CanEqual {
   case LooseRoot
@@ -44,32 +44,39 @@ private[bosatsu] object MixedScopeKey {
   val ordering: Ordering[MixedScopeKey] = new Ordering[MixedScopeKey] {
     def compare(left: MixedScopeKey, right: MixedScopeKey): Int =
       (left, right) match {
-        case (MixedScopeKey.LooseRoot, MixedScopeKey.LooseRoot) => 0
-        case (MixedScopeKey.LooseRoot, _) => -1
-        case (_, MixedScopeKey.LooseRoot) => 1
+        case (MixedScopeKey.LooseRoot, MixedScopeKey.LooseRoot)           => 0
+        case (MixedScopeKey.LooseRoot, _)                                 => -1
+        case (_, MixedScopeKey.LooseRoot)                                 => 1
         case (MixedScopeKey.LooseMember(a), MixedScopeKey.LooseMember(b)) =>
           summon[Ordering[PackageName]].compare(a, b)
-        case (MixedScopeKey.LooseMember(_), _) => -1
-        case (_, MixedScopeKey.LooseMember(_)) => 1
+        case (MixedScopeKey.LooseMember(_), _)                    => -1
+        case (_, MixedScopeKey.LooseMember(_))                    => 1
         case (MixedScopeKey.Library(a), MixedScopeKey.Library(b)) =>
           libraryIdentityOrdering.compare(a, b)
         case (MixedScopeKey.Library(_), MixedScopeKey.Predef) => -1
         case (MixedScopeKey.Predef, MixedScopeKey.Library(_)) => 1
-        case (MixedScopeKey.Predef, MixedScopeKey.Predef) => 0
+        case (MixedScopeKey.Predef, MixedScopeKey.Predef)     => 0
       }
   }
 
   given Order[MixedScopeKey] = Order.fromOrdering(using ordering)
   val show: Show[MixedScopeKey] = Show.show {
-    case MixedScopeKey.LooseRoot => "loose root dispatcher"
-    case MixedScopeKey.LooseMember(packageName) => show"loose member $packageName"
-    case MixedScopeKey.Library((name, version)) => show"${name.name}@${version.render}"
+    case MixedScopeKey.LooseRoot                => "loose root dispatcher"
+    case MixedScopeKey.LooseMember(packageName) =>
+      show"loose member $packageName"
+    case MixedScopeKey.Library((name, version)) =>
+      show"${name.name}@${version.render}"
     case MixedScopeKey.Predef => "compiler Predef"
   }
 }
 
 private[bosatsu] object MixedCompilationSource {
-  import MixedScopeKey.{Library => LibraryKey, LooseMember, LooseRoot, Predef => PredefKey}
+  import MixedScopeKey.{
+    Library => LibraryKey,
+    LooseMember,
+    LooseRoot,
+    Predef => PredefKey
+  }
   import PackageBindings.Scope
 
   type ScopeKey = MixedScopeKey
@@ -90,23 +97,32 @@ private[bosatsu] object MixedCompilationSource {
     new CompilationSource[LocalRuntime.CheckedMixed[P]] {
       type ScopeKey = MixedScopeKey
 
-      def namespace(mixed: LocalRuntime.CheckedMixed[P]): CompilationNamespace[MixedScopeKey] = {
+      def namespace(
+          mixed: LocalRuntime.CheckedMixed[P]
+      ): CompilationNamespace[MixedScopeKey] = {
         val packages = packageScopes(mixed)
         val resolution = checkedResolution(mixed, packages)
         new MixedCompilationNamespace(mixed, packages, resolution, None)
       }
     }
 
-  private def packageScopes[P](mixed: LocalRuntime.CheckedMixed[P]): Packages = {
-    val loose = mixed.localImplementations.iterator.map { case (packageName, pack) =>
-      val packageMap: PackageMap.Typed[Any] = PackageMap.fromIterable(List(pack))
-      LooseMember(packageName) -> packageMap
+  private def packageScopes[P](
+      mixed: LocalRuntime.CheckedMixed[P]
+  ): Packages = {
+    val loose = mixed.localImplementations.iterator.map {
+      case (packageName, pack) =>
+        val packageMap: PackageMap.Typed[Any] =
+          PackageMap.fromIterable(List(pack))
+        LooseMember(packageName) -> packageMap
     }
-    val libraries = mixed.decodedLibraries.iterator.map { case (identity, library) =>
-      val implementations: PackageMap.Typed[Any] = PackageMap.fromIterable(
-        library.implementations.toMap.valuesIterator.filterNot(_.name.isPredef).toList
-      )
-      LibraryKey(identity) -> implementations
+    val libraries = mixed.decodedLibraries.iterator.map {
+      case (identity, library) =>
+        val implementations: PackageMap.Typed[Any] = PackageMap.fromIterable(
+          library.implementations.toMap.valuesIterator
+            .filterNot(_.name.isPredef)
+            .toList
+        )
+        LibraryKey(identity) -> implementations
     }
     val predef: PackageMap.Typed[Any] =
       PackageMap.fromIterable(List(PackageMap.predefCompiled))
@@ -117,7 +133,7 @@ private[bosatsu] object MixedCompilationSource {
       mixed: LocalRuntime.CheckedMixed[P],
       source: LibraryIdentity,
       packageName: PackageName
-  ): ScopeKey = {
+  ): ScopeKey =
     if (packageName.isPredef) PredefKey
     else {
       val library = mixed.decodedLibraries.getOrElse(
@@ -126,23 +142,33 @@ private[bosatsu] object MixedCompilationSource {
           show"missing authenticated library ${source._1.name} ${source._2.render}"
         )
       )
-      if (library.implementations.toMap.contains(packageName)) LibraryKey(source)
+      if (library.implementations.toMap.contains(packageName))
+        LibraryKey(source)
       else {
-        val graph = mixed.graph.getOrElse(throw CliException.Basic(
-          show"missing authenticated library graph for ${source._1.name} ${source._2.render}"
-        ))
-        val directDependencies = graph.dependencyEdges(source).iterator
+        val graph = mixed.graph.getOrElse(
+          throw CliException.Basic(
+            show"missing authenticated library graph for ${source._1.name} ${source._2.render}"
+          )
+        )
+        val directDependencies = graph
+          .dependencyEdges(source)
+          .iterator
           .map(_.targetIdentity)
-          .toList.distinct.sorted(using libraryIdentityOrdering)
-        val candidates = directDependencies.iterator.filter { identity =>
-          mixed.decodedLibraries.get(identity).exists { dependency =>
-            dependency.publicPackageNames.contains(packageName) &&
+          .toList
+          .distinct
+          .sorted(using libraryIdentityOrdering)
+        val candidates = directDependencies.iterator
+          .filter { identity =>
+            mixed.decodedLibraries.get(identity).exists { dependency =>
+              dependency.publicPackageNames.contains(packageName) &&
               dependency.implementations.toMap.contains(packageName)
+            }
           }
-        }.toList.sorted(using libraryIdentityOrdering)
+          .toList
+          .sorted(using libraryIdentityOrdering)
         candidates match {
           case identity :: Nil => LibraryKey(identity)
-          case Nil =>
+          case Nil             =>
             throw CliException.Basic(
               show"library ${source._1.name} ${source._2.render} has no implementation " +
                 s"provider for $packageName"
@@ -151,30 +177,38 @@ private[bosatsu] object MixedCompilationSource {
             throw CliException.Basic(
               show"library ${source._1.name} ${source._2.render} has ambiguous " +
                 s"providers for $packageName: " +
-                many.map { case (name, version) =>
-                  s"${name.name} ${version.render}"
-                }.mkString(", ")
+                many
+                  .map { case (name, version) =>
+                    s"${name.name} ${version.render}"
+                  }
+                  .mkString(", ")
             )
         }
       }
     }
-  }
 
   private def checkedMemberResolution[P](
       mixed: LocalRuntime.CheckedMixed[P],
       member: PackageName
   ): SortedMap[PackageName, ScopeKey] = {
-    val bindings = mixed.memberContexts.getOrElse(member,
-      throw CliException.Basic(show"missing checked context for loose member $member"))
+    val bindings = mixed.memberContexts.getOrElse(
+      member,
+      throw CliException.Basic(
+        show"missing checked context for loose member $member"
+      )
+    )
     val owners = TreeMap.empty[
       PackageName,
       PackageBindings.PackageOwner
     ](using summon[Ordering[PackageName]])
-    val resolution = TreeMap.empty[PackageName, ScopeKey](
-      using summon[Ordering[PackageName]]
+    val resolution = TreeMap.empty[PackageName, ScopeKey](using
+      summon[Ordering[PackageName]]
     )
 
-    def add(owner: PackageBindings.PackageOwner, packageName: PackageName): Unit = {
+    def add(
+        owner: PackageBindings.PackageOwner,
+        packageName: PackageName
+    ): Unit = {
       if (owner.packageName != packageName)
         throw CliException.Basic(
           show"checked binding for $member -> $packageName has no matching implementation owner"
@@ -182,20 +216,22 @@ private[bosatsu] object MixedCompilationSource {
 
       val normalizedScope = owner.scope match {
         case Scope.Member(name) => Scope.Member(name)
-        case Scope.Local(name) => Scope.Member(name)
-        case scope => scope
+        case Scope.Local(name)  => Scope.Member(name)
+        case scope              => scope
       }
-      val normalizedOwner = PackageBindings.PackageOwner(normalizedScope, owner.packageName)
+      val normalizedOwner =
+        PackageBindings.PackageOwner(normalizedScope, owner.packageName)
       val key = owner.scope match {
-        case Scope.Member(name) => LooseMember(name)
-        case Scope.Local(name) => LooseMember(name)
+        case Scope.Member(name)      => LooseMember(name)
+        case Scope.Local(name)       => LooseMember(name)
         case Scope.Library(identity) => LibraryKey(identity)
-        case Scope.Predef => PredefKey
+        case Scope.Predef            => PredefKey
       }
       val exists = key match {
-        case LooseMember(name) => mixed.localImplementations.contains(name)
+        case LooseMember(name)    => mixed.localImplementations.contains(name)
         case LibraryKey(identity) =>
-          mixed.decodedLibraries.get(identity)
+          mixed.decodedLibraries
+            .get(identity)
             .exists(_.implementations.toMap.contains(owner.packageName))
         case PredefKey => packageName.isPredef
         case LooseRoot => false
@@ -206,7 +242,8 @@ private[bosatsu] object MixedCompilationSource {
         )
 
       owners.get(packageName) match {
-        case Some(previous) if !PackageBindings.samePackageOwner(previous, normalizedOwner) =>
+        case Some(previous)
+            if !PackageBindings.samePackageOwner(previous, normalizedOwner) =>
           throw CliException.Basic(
             show"ambiguous checked dependency $packageName for loose member $member"
           )
@@ -230,29 +267,37 @@ private[bosatsu] object MixedCompilationSource {
   }
 
   /** The owner of a package that a loose member compiled without a scope map
-    * imports: Predef, another loose bundle, or else the selected toolchain
-    * core or a library root. The loader has already rejected a loose bundle
-    * that duplicates one of their packages, and a package two of them export,
-    * so at most one of these applies.
+    * imports: Predef, another loose bundle, or else the selected toolchain core
+    * or a library root. The loader has already rejected a loose bundle that
+    * duplicates one of their packages, and a package two of them export, so at
+    * most one of these applies.
     */
   private def unscopedOwner[P](
       mixed: LocalRuntime.CheckedMixed[P],
       packageName: PackageName
   ): Option[ScopeKey] =
     if (packageName.isPredef) Some(PredefKey)
-    else if (mixed.localImplementations.contains(packageName)) Some(LooseMember(packageName))
-    else mixed.unscopedLibraries.find { identity =>
-      mixed.decodedLibraries.get(identity).exists(_.publicPackageNames.contains(packageName))
-    }.map(LibraryKey(_))
+    else if (mixed.localImplementations.contains(packageName))
+      Some(LooseMember(packageName))
+    else
+      mixed.unscopedLibraries
+        .find { identity =>
+          mixed.decodedLibraries
+            .get(identity)
+            .exists(_.publicPackageNames.contains(packageName))
+        }
+        .map(LibraryKey(_))
 
   private def checkedOwner(
       owners: SortedMap[PackageName, ScopeKey],
       member: PackageName,
       packageName: PackageName
-  ): ScopeKey = owners.getOrElse(packageName,
+  ): ScopeKey = owners.getOrElse(
+    packageName,
     throw CliException.Basic(
       show"missing checked dependency $packageName for loose member $member"
-    ))
+    )
+  )
 
   /** Find a member's exact checked implementation for a package reference.
     * Runner layout checks use this before lowering, so same-named private
@@ -263,18 +308,27 @@ private[bosatsu] object MixedCompilationSource {
       member: PackageName,
       packageName: PackageName
   ): Option[TypeEnv[Kind.Arg]] = {
-    val key = if (mixed.memberContexts.contains(member))
-      checkedOwner(checkedMemberResolution(mixed, member), member, packageName)
-    else unscopedOwner(mixed, packageName) match {
-      case Some(owner) => owner
-      case None => return None
-    }
+    val key =
+      if (mixed.memberContexts.contains(member))
+        checkedOwner(
+          checkedMemberResolution(mixed, member),
+          member,
+          packageName
+        )
+      else
+        unscopedOwner(mixed, packageName) match {
+          case Some(owner) => owner
+          case None        => return None
+        }
 
     key match {
-      case LooseMember(name) => mixed.localImplementations.get(name).map(_.types)
+      case LooseMember(name) =>
+        mixed.localImplementations.get(name).map(_.types)
       case LibraryKey(identity) =>
-        mixed.decodedLibraries.get(identity)
-          .flatMap(_.implementations.toMap.get(packageName)).map(_.types)
+        mixed.decodedLibraries
+          .get(identity)
+          .flatMap(_.implementations.toMap.get(packageName))
+          .map(_.types)
       case PredefKey => Some(PackageMap.predefCompiled.types)
       case LooseRoot => None
     }
@@ -291,10 +345,15 @@ private[bosatsu] object MixedCompilationSource {
       )
     )
 
-    def add(source: ScopeKey, packageName: PackageName, provider: ScopeKey): Unit = {
+    def add(
+        source: ScopeKey,
+        packageName: PackageName,
+        provider: ScopeKey
+    ): Unit = {
       val key = source -> packageName
       entries.get(key) match {
-        case Some(previous) if MixedScopeKey.ordering.compare(previous, provider) != 0 =>
+        case Some(previous)
+            if MixedScopeKey.ordering.compare(previous, provider) != 0 =>
           throw CliException.Basic(
             show"ambiguous package dependency ${MixedScopeKey.show.show(source)} -> $packageName"
           )
@@ -323,20 +382,28 @@ private[bosatsu] object MixedCompilationSource {
         pack.allImportPacks.foreach { dependency =>
           val provider = source match {
             case LooseRoot =>
-              throw CliException.Basic("the loose root dispatcher cannot own implementations")
+              throw CliException.Basic(
+                "the loose root dispatcher cannot own implementations"
+              )
             case LooseMember(member) =>
-              if (dependency == member && mixed.localImplementations.contains(member))
+              if (
+                dependency == member && mixed.localImplementations.contains(
+                  member
+                )
+              )
                 LooseMember(member)
               else if (memberResolutions.get(member).isDefined)
                 checkedOwner(memberResolutions(member), member, dependency)
               else
-                unscopedOwner(mixed, dependency).getOrElse(throw CliException.Basic(
-                  show"missing loose implementation for dependency $dependency used by $member"
-                ))
+                unscopedOwner(mixed, dependency).getOrElse(
+                  throw CliException.Basic(
+                    show"missing loose implementation for dependency $dependency used by $member"
+                  )
+                )
             case LibraryKey(identity) =>
               libraryProvider(mixed, identity, dependency)
             case PredefKey if dependency.isPredef => PredefKey
-            case PredefKey =>
+            case PredefKey                        =>
               throw CliException.Basic(
                 show"compiler Predef has an unresolved dependency $dependency"
               )
@@ -355,12 +422,16 @@ private[bosatsu] object MixedCompilationSource {
       pack: PackageName,
       binding: Identifier.Bindable,
       renderScope: ScopeKey => String
-  )(using Par.EC): Either[LibraryEvaluation.LookupError, (Eval[Value], Type, ValueToJson)] = {
+  )(using
+      Par.EC
+  ): Either[LibraryEvaluation.LookupError, (Eval[Value], Type, ValueToJson)] = {
     val packages = packageScopes(mixed)
     val resolution = checkedResolution(mixed, packages)
     val scopes = packages.transform { (source, contents) =>
-      LibraryEvaluation.ScopeData(contents, name =>
-        if (name.isPredef) Some(PredefKey) else resolution.get((source, name))
+      LibraryEvaluation.ScopeData(
+        contents,
+        name =>
+          if (name.isPredef) Some(PredefKey) else resolution.get((source, name))
       )
     }
     val evaluator = LibraryEvaluation.fromScopes(
@@ -369,36 +440,46 @@ private[bosatsu] object MixedCompilationSource {
       renderScope,
       (owner, pn, name) => {
         val trusted = owner == PredefKey ||
-          mixed.core.exists(core => MixedScopeKey.ordering.equiv(owner, LibraryKey(core.identity)))
+          mixed.core.exists(core =>
+            MixedScopeKey.ordering.equiv(owner, LibraryKey(core.identity))
+          )
         if (trusted) Predef.pureExternals.toMap.get((pn, name))
         else None
       }
     )
 
-    evaluator.evaluateNameInScope(scope, pack, binding).map { case (_, value, tpe) =>
-      val codec = new ScopedJsonTypes(mixed, packages, resolution)
-      (value, codec.qualify(scope, tpe), ValueToJson(codec.definedType))
+    evaluator.evaluateNameInScope(scope, pack, binding).map {
+      case (_, value, tpe) =>
+        val codec = new ScopedJsonTypes(mixed, packages, resolution)
+        (value, codec.qualify(scope, tpe), ValueToJson(codec.definedType))
     }
   }
 
   /** The codec's type substitutions and caches use nominal constants as keys.
-    * Preserve the owning scope in those keys when a private library package
-    * has more than one implementation in the graph.
+    * Preserve the owning scope in those keys when a private library package has
+    * more than one implementation in the graph.
     */
-  private final class ScopedJsonTypes[P](
+  final private class ScopedJsonTypes[P](
       mixed: LocalRuntime.CheckedMixed[P],
       packages: Packages,
       resolution: Resolution
   ) {
     private val repeatedPackages = packages.valuesIterator
-      .flatMap(_.toMap.keysIterator).toList.groupMapReduce(identity)(_ => 1)(_ + _)
+      .flatMap(_.toMap.keysIterator)
+      .toList
+      .groupMapReduce(identity)(_ => 1)(_ + _)
     private val references = TreeMap.empty[PackageName, PackageRef]
     private val qualifiedNames = TreeMap.empty[PackageRef, PackageName]
-    private lazy val scopeIds = SortedMap.from(packages.keysIterator.zipWithIndex)
+    private lazy val scopeIds =
+      SortedMap.from(packages.keysIterator.zipWithIndex)
     private lazy val scopeDependencies = resolution.iterator
       .foldLeft(SortedMap.empty[ScopeKey, SortedSet[ScopeKey]]) {
-        case (edges, ((source, _), target)) if !MixedScopeKey.ordering.equiv(source, target) =>
-          edges.updated(source, edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target)
+        case (edges, ((source, _), target))
+            if !MixedScopeKey.ordering.equiv(source, target) =>
+          edges.updated(
+            source,
+            edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target
+          )
         case (edges, _) => edges
       }
 
@@ -408,7 +489,8 @@ private[bosatsu] object MixedCompilationSource {
       def direct(source: ScopeKey): Option[ScopeKey] =
         resolution.get((source, pack)).orElse {
           source match {
-            case LooseMember(member) if !mixed.memberContexts.contains(member) =>
+            case LooseMember(member)
+                if !mixed.memberContexts.contains(member) =>
               unscopedOwner(mixed, pack)
             case _ => None
           }
@@ -425,17 +507,29 @@ private[bosatsu] object MixedCompilationSource {
       ): Option[ScopeKey] =
         frontier match {
           case source :: rest if seen(source) => search(rest, seen, found)
-          case source :: rest =>
-            val next = scopeDependencies.getOrElse(source, SortedSet.empty[ScopeKey]).toList
-            search(next ::: rest, seen + source, found ++ resolution.get((source, pack)))
+          case source :: rest                 =>
+            val next = scopeDependencies
+              .getOrElse(source, SortedSet.empty[ScopeKey])
+              .toList
+            search(
+              next ::: rest,
+              seen + source,
+              found ++ resolution.get((source, pack))
+            )
           case Nil if found.size <= 1 => found.headOption
-          case Nil =>
-            val owners = found.iterator.map(MixedScopeKey.show.show).mkString(", ")
-            throw CliException.Basic(show"ambiguous JSON type from $pack: $owners")
+          case Nil                    =>
+            val owners =
+              found.iterator.map(MixedScopeKey.show.show).mkString(", ")
+            throw CliException.Basic(
+              show"ambiguous JSON type from $pack: $owners"
+            )
         }
 
       if (pack.isPredef) Some(PredefKey)
-      else direct(from).orElse(search(List(from), SortedSet.empty, SortedSet.empty))
+      else
+        direct(from).orElse(
+          search(List(from), SortedSet.empty, SortedSet.empty)
+        )
     }
 
     def qualify(from: ScopeKey, tpe: Type): Type = {
@@ -443,22 +537,30 @@ private[bosatsu] object MixedCompilationSource {
         case Type.TyConst(const) =>
           val defined = const.toDefined
           val original = defined.packageName
-          val qualified = qualifiedNames.getOrElseUpdate((from, original), {
-            val provider = owner(from, original).getOrElse(
-              throw CliException.Basic(show"no implementation owner for JSON type $original")
-            )
-            // Brackets are outside the source package grammar. The ordinal
-            // comes from the sorted scope index, independent of diagnostics.
-            val qualified =
-              if (repeatedPackages.getOrElse(original, 0) > 1)
-                PackageName.parts(s"${original.asString}[${scopeIds(provider)}]")
-              else original
-            references.update(qualified, (provider, original))
-            qualified
-          })
+          val qualified = qualifiedNames.getOrElseUpdate(
+            (from, original), {
+              val provider = owner(from, original).getOrElse(
+                throw CliException.Basic(
+                  show"no implementation owner for JSON type $original"
+                )
+              )
+              // Brackets are outside the source package grammar. The ordinal
+              // comes from the sorted scope index, independent of diagnostics.
+              val qualified =
+                if (repeatedPackages.getOrElse(original, 0) > 1)
+                  PackageName.parts(
+                    s"${original.asString}[${scopeIds(provider)}]"
+                  )
+                else original
+              references.update(qualified, (provider, original))
+              qualified
+            }
+          )
           Eval.now(Type.TyConst(defined.copy(packageName = qualified)))
         case Type.TyApply(on, arg) =>
-          Eval.defer(loop(on)).flatMap(fn => Eval.defer(loop(arg)).map(Type.apply1(fn, _)))
+          Eval
+            .defer(loop(on))
+            .flatMap(fn => Eval.defer(loop(arg)).map(Type.apply1(fn, _)))
         case Type.ForAll(vars, in) =>
           Eval.defer(loop(in)).map(Type.forAll(vars.toList, _))
         case Type.Exists(vars, in) =>
@@ -478,26 +580,27 @@ private[bosatsu] object MixedCompilationSource {
       } yield dt.copy(
         packageName = qualified,
         constructors = dt.constructors.map { ctor =>
-          ctor.copy(args = ctor.args.map(param =>
-            param.copy(tpe = qualify(scope, param.tpe))
-          ))
+          ctor.copy(args =
+            ctor.args.map(param => param.copy(tpe = qualify(scope, param.tpe)))
+          )
         }
       )
     }
   }
 
-  private final class MixedCompilationNamespace[P](
+  final private class MixedCompilationNamespace[P](
       mixed: LocalRuntime.CheckedMixed[P],
       basePackages: Packages,
       resolution: Resolution,
       predefKeep: Option[Set[(PackageName, Identifier)]]
   )(implicit ec: Par.EC)
       extends CompilationNamespace[MixedScopeKey] {
-    override implicit val keyOrder: Ordering[MixedScopeKey] = MixedScopeKey.ordering
+    implicit override val keyOrder: Ordering[MixedScopeKey] =
+      MixedScopeKey.ordering
     override val keyShow: Show[MixedScopeKey] = MixedScopeKey.show
 
     private val scopedPackages: Packages = predefKeep match {
-      case None => basePackages
+      case None       => basePackages
       case Some(keep) =>
         val predef = basePackages(PredefKey)
         val filtered = PackageMap.filterLets(
@@ -509,10 +612,13 @@ private[bosatsu] object MixedCompilationSource {
 
     def rootKey: MixedScopeKey = LooseRoot
 
-    def identOf(key: MixedScopeKey, packageName: PackageName): NonEmptyList[String] =
+    def identOf(
+        key: MixedScopeKey,
+        packageName: PackageName
+    ): NonEmptyList[String] =
       key match {
         case LooseRoot | LooseMember(_) | PredefKey => packageName.parts
-        case LibraryKey((name, version)) =>
+        case LibraryKey((name, version))            =>
           packageName.parts.prependList(List(s"_${name.name}", version.render))
       }
 
@@ -526,8 +632,9 @@ private[bosatsu] object MixedCompilationSource {
       )
 
     lazy val topoSort: Toposort.Result[(MixedScopeKey, PackageName)] = {
-      val nodes = SortedSet.from(scopedPackages.iterator.flatMap { case (key, packageMap) =>
-        packageMap.toMap.keysIterator.map(key -> _)
+      val nodes = SortedSet.from(scopedPackages.iterator.flatMap {
+        case (key, packageMap) =>
+          packageMap.toMap.keysIterator.map(key -> _)
       })
       Toposort.sort(nodes) { case (key, packageName) =>
         scopedPackages(key).toMap(packageName).allImportPacks.map { dependency =>
@@ -540,20 +647,26 @@ private[bosatsu] object MixedCompilationSource {
       MixedScopeKey,
       FromTypedExpr.Compiled[MixedScopeKey]
     ] = {
-      val tasks = SortedMap.from(scopedPackages.iterator.map { case (key, packageMap) =>
-        // The shared predef scope owns emitted Predef values, but Matchless
-        // also needs its constructor layouts while lowering each loose or
-        // library scope, including members whose imports omit Predef.
-        val compilePackages = if (key == PredefKey) packageMap
-        else PackageMap.fromIterable(
-          packageMap.toMap.valuesIterator.filterNot(_.name.isPredef).toList :+
-            PackageMap.predefCompiled
-        )
-        key -> FromTypedExpr.startCompileRaw(key, compilePackages)
-      })
+      val tasks =
+        SortedMap.from(scopedPackages.iterator.map { case (key, packageMap) =>
+          // The shared predef scope owns emitted Predef values, but Matchless
+          // also needs its constructor layouts while lowering each loose or
+          // library scope, including members whose imports omit Predef.
+          val compilePackages =
+            if (key == PredefKey) packageMap
+            else
+              PackageMap.fromIterable(
+                packageMap.toMap.valuesIterator
+                  .filterNot(_.name.isPredef)
+                  .toList :+
+                  PackageMap.predefCompiled
+              )
+          key -> FromTypedExpr.startCompileRaw(key, compilePackages)
+        })
       tasks.transform { (key, task) =>
         val compiled = Par.await(task)
-        if (key == PredefKey) compiled else compiled - PackageMap.predefCompiled.name
+        if (key == PredefKey) compiled
+        else compiled - PackageMap.predefCompiled.name
       }
     }
 
@@ -565,7 +678,9 @@ private[bosatsu] object MixedCompilationSource {
       if (enableGlobalInlining)
         GlobalInlining.optimize(raw, topoSort, depFor, localPassOptions)
       else
-        raw.transform((_, packages) => FromTypedExpr.cleanup(packages, localPassOptions))
+        raw.transform((_, packages) =>
+          FromTypedExpr.cleanup(packages, localPassOptions)
+        )
     }
 
     lazy val compiled = compileWithOptions(
@@ -601,12 +716,21 @@ private[bosatsu] object MixedCompilationSource {
       PackageName,
       Either[Package.TestDiscoveryError, Package.TestEntry[Any]]
     ] =
-      PackageMap.fromIterable(mixed.localImplementations.valuesIterator.toList).testEntries
+      PackageMap
+        .fromIterable(mixed.localImplementations.valuesIterator.toList)
+        .testEntries
 
-    def mainValues(mainTypeFn: Type => Boolean): Map[PackageName, (Identifier.Bindable, Type)] =
+    def mainValues(
+        mainTypeFn: Type => Boolean
+    ): Map[PackageName, (Identifier.Bindable, Type)] =
       mixed.localImplementations.iterator.flatMap { case (packageName, pack) =>
-        pack.lets.findLast { case (_, _, expression) => mainTypeFn(expression.getType) }
-          .map { case (name, _, expression) => packageName -> (name -> expression.getType) }
+        pack.lets
+          .findLast { case (_, _, expression) =>
+            mainTypeFn(expression.getType)
+          }
+          .map { case (name, _, expression) =>
+            packageName -> (name -> expression.getType)
+          }
       }.toMap
 
     lazy val externals: SortedMap[
@@ -617,25 +741,35 @@ private[bosatsu] object MixedCompilationSource {
         key -> packageMap.allExternals
       })
 
-    def treeShake(roots: Set[(PackageName, Identifier)]): CompilationNamespace[MixedScopeKey] = {
+    def treeShake(
+        roots: Set[(PackageName, Identifier)]
+    ): CompilationNamespace[MixedScopeKey] = {
       val rootRefs = roots.iterator.map { case (packageName, identifier) =>
         (depFor(rootKey, packageName), packageName, identifier)
       }.toList
-      val reached = Dag.transitiveSet(rootRefs) { case (key, packageName, identifier) =>
-        identifier match {
-          case bindable: Identifier.Bindable =>
-            scopedPackages.get(key).flatMap(_.toMap.get(packageName))
-              .flatMap(_.program._1.getLet(bindable)).toList
-              .flatMap { case (_, expr) => TypedExpr.globalsForCodegen(expr) }
-              .map { case (dependency, name) =>
-                (depFor(key, dependency), dependency, name)
-              }
-          case _ => Nil
-        }
+      val reached = Dag.transitiveSet(rootRefs) {
+        case (key, packageName, identifier) =>
+          identifier match {
+            case bindable: Identifier.Bindable =>
+              scopedPackages
+                .get(key)
+                .flatMap(_.toMap.get(packageName))
+                .flatMap(_.program._1.getLet(bindable))
+                .toList
+                .flatMap { case (_, expr) => TypedExpr.globalsForCodegen(expr) }
+                .map { case (dependency, name) =>
+                  (depFor(key, dependency), dependency, name)
+                }
+            case _ => Nil
+          }
       }
-      val keepByScope = reached.groupMap(_._1) {
-        case (_, packageName, identifier) => packageName -> identifier
-      }.view.mapValues(_.toSet).toMap
+      val keepByScope = reached
+        .groupMap(_._1) { case (_, packageName, identifier) =>
+          packageName -> identifier
+        }
+        .view
+        .mapValues(_.toSet)
+        .toMap
 
       val local = SortedMap.from(
         mixed.localImplementations.iterator.map { case (packageName, pack) =>
@@ -646,15 +780,23 @@ private[bosatsu] object MixedCompilationSource {
       val libraries = SortedMap.from(
         mixed.decodedLibraries.iterator.map { case (identity, library) =>
           val keep = keepByScope.getOrElse(LibraryKey(identity), Set.empty)
-          identity -> library.copy(implementations = PackageMap.filterLets(
-            library.implementations,
-            (packageName, name) => keep((packageName, name))
-          ))
+          identity -> library.copy(implementations =
+            PackageMap.filterLets(
+              library.implementations,
+              (packageName, name) => keep((packageName, name))
+            )
+          )
         }
       )(using libraryIdentityOrdering)
-      val filtered = mixed.copy(localImplementations = local, decodedLibraries = libraries)
+      val filtered =
+        mixed.copy(localImplementations = local, decodedLibraries = libraries)
       val predef = keepByScope.getOrElse(PredefKey, Set.empty)
-      new MixedCompilationNamespace(filtered, packageScopes(filtered), resolution, Some(predef))
+      new MixedCompilationNamespace(
+        filtered,
+        packageScopes(filtered),
+        resolution,
+        Some(predef)
+      )
     }
 
     def rootPackages: SortedSet[PackageName] = mixed.localImplementations.keySet

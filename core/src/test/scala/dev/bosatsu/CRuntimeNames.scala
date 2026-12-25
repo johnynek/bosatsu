@@ -11,8 +11,8 @@ object CRuntimeNames {
     isIdentStart(c) || ((c >= '0') && (c <= '9'))
 
   /** The identifiers in `text`, outside comments and string and character
-    * literals. A token that starts with a digit is a number, so its letters
-    * (as in `0x1fULL`) are not identifiers.
+    * literals. A token that starts with a digit is a number, so its letters (as
+    * in `0x1fULL`) are not identifiers.
     */
   def identifiers(text: String): Set[String] = {
     val result = Set.newBuilder[String]

@@ -35,7 +35,7 @@ object ProtoToBosatsu {
       content: String
   )
 
-  private final case class EnumCodecInfo(
+  final private case class EnumCodecInfo(
       packageName: PackageName,
       typeName: String
   ) {
@@ -43,7 +43,7 @@ object ProtoToBosatsu {
     val decodeFnName: String = s"decode_enum_$typeName"
   }
 
-  private final case class MessageCodecInfo(
+  final private case class MessageCodecInfo(
       packageName: PackageName,
       typeName: String
   ) {
@@ -51,12 +51,12 @@ object ProtoToBosatsu {
     val decodeFnName: String = s"decode_$typeName"
   }
 
-  private final case class RenderContext(
+  final private case class RenderContext(
       enumCodecs: Map[(PackageName, String), EnumCodecInfo],
       messageCodecs: Map[(PackageName, String), MessageCodecInfo]
   )
 
-  private final case class TypeDecl(
+  final private case class TypeDecl(
       name: String,
       statement: Statement,
       deps: Set[String]
@@ -73,7 +73,8 @@ object ProtoToBosatsu {
         raw.messages.flatMap(messageModel =>
           messageModel.bosatsuName +: messageModel.oneofs.map(_.bosatsuTypeName)
         )
-    val (fileModel, ctx, crossPackageImports) = resolveImports(raw, typeExports.toSet)
+    val (fileModel, ctx, crossPackageImports) =
+      resolveImports(raw, typeExports.toSet)
 
     val enumCodecExports = fileModel.enums.flatMap { enumModel =>
       val info = ctx.enumCodecs((enumModel.packageName, enumModel.bosatsuName))
@@ -103,12 +104,16 @@ object ProtoToBosatsu {
               TypeDecl(
                 name = oneofModel.bosatsuTypeName,
                 statement = renderOneofStatement(oneofModel),
-                deps = oneofModel.fields.iterator.flatMap(field => fieldTypeDeps(field.fieldType)).toSet
+                deps = oneofModel.fields.iterator
+                  .flatMap(field => fieldTypeDeps(field.fieldType))
+                  .toSet
               )
             }
 
             val messageDeps =
-              messageModel.fields.iterator.flatMap(field => fieldTypeDeps(field.fieldType)).toSet ++
+              messageModel.fields.iterator
+                .flatMap(field => fieldTypeDeps(field.fieldType))
+                .toSet ++
                 messageModel.oneofs.iterator.map(_.bosatsuTypeName)
 
             oneofDecls :+ TypeDecl(
@@ -123,16 +128,21 @@ object ProtoToBosatsu {
 
     val enumCodecStatements: Vector[Statement] =
       fileModel.enums.flatMap { enumModel =>
-        val codecInfo = ctx.enumCodecs((enumModel.packageName, enumModel.bosatsuName))
+        val codecInfo =
+          ctx.enumCodecs((enumModel.packageName, enumModel.bosatsuName))
         renderEnumCodecStatements(enumModel, codecInfo)
       }
 
-    val orderedMessagesForCodecs = orderMessageModelsForCodecs(fileModel.messages)
+    val orderedMessagesForCodecs = orderMessageModelsForCodecs(
+      fileModel.messages
+    )
 
     val messageCodecStatements: Vector[Statement] =
       orderedMessagesForCodecs.flatMap { messageModel =>
         val codecInfo =
-          ctx.messageCodecs((messageModel.packageName, messageModel.bosatsuName))
+          ctx.messageCodecs(
+            (messageModel.packageName, messageModel.bosatsuName)
+          )
         renderMessageCodecStatements(messageModel, codecInfo, ctx)
       }
 
@@ -140,7 +150,9 @@ object ProtoToBosatsu {
       (typeStatements ++ enumCodecStatements ++ messageCodecStatements).toList
 
     val source =
-      statements.iterator.map(Document[Statement].document(_).render(120)).mkString("\n")
+      statements.iterator
+        .map(Document[Statement].document(_).render(120))
+        .mkString("\n")
 
     // A field label can have the same spelling as a codec helper. Only
     // import functions that occur as free variables in generated code.
@@ -153,7 +165,9 @@ object ProtoToBosatsu {
       }
 
     val bytesImports = usedNames(bytesImportCandidates)
-    val int64Imports = usedNames(Set("Int64", "int_low_bits_to_Int64", "eq_Int64"))
+    val int64Imports = usedNames(
+      Set("Int64", "int_low_bits_to_Int64", "eq_Int64")
+    )
     val usedWireImports = usedNames(wireImports)
     val imports =
       Vector(
@@ -167,7 +181,10 @@ object ProtoToBosatsu {
           importOf(PackageName.parts("Bosatsu", "Option"), Vector("if_Some"))
         },
         Option.when(usedWireImports.nonEmpty) {
-          importOf(PackageName.parts("Bosatsu", "Proto", "Wire"), usedWireImports)
+          importOf(
+            PackageName.parts("Bosatsu", "Proto", "Wire"),
+            usedWireImports
+          )
         }
       ).flatten ++
         crossPackageImports
@@ -185,7 +202,8 @@ object ProtoToBosatsu {
         statements,
         exposes
       )
-    val rendered = Document[Package.Parsed].document(parsedPack).render(80).trim + "\n"
+    val rendered =
+      Document[Package.Parsed].document(parsedPack).render(80).trim + "\n"
 
     GeneratedFile(
       fileModel.bosatsuPackage,
@@ -201,7 +219,9 @@ object ProtoToBosatsu {
     Import(
       packageName,
       NonEmptyList.fromListUnsafe(
-        names.toList.map(name => ImportedName.OriginalName(Identifier.unsafe(name), ()))
+        names.toList.map(name =>
+          ImportedName.OriginalName(Identifier.unsafe(name), ())
+        )
       )
     )
 
@@ -289,7 +309,7 @@ object ProtoToBosatsu {
   private def constructor(name: String): Identifier.Constructor =
     Identifier.unsafe(name) match {
       case c: Identifier.Constructor => c
-      case other =>
+      case other                     =>
         sys.error(s"expected constructor identifier: $other")
     }
 
@@ -327,7 +347,8 @@ object ProtoToBosatsu {
   private def fieldTypeRef(fieldModel: FieldModel): TypeRef =
     fieldModel.cardinality match {
       case Cardinality.Singular => fieldTypeToTypeRef(fieldModel.fieldType)
-      case Cardinality.Optional => optionType(fieldTypeToTypeRef(fieldModel.fieldType))
+      case Cardinality.Optional =>
+        optionType(fieldTypeToTypeRef(fieldModel.fieldType))
       case Cardinality.Repeated =>
         fieldModel.fieldType match {
           case _: FieldType.MapEntry =>
@@ -339,7 +360,7 @@ object ProtoToBosatsu {
 
   private def fieldTypeDeps(fieldType: FieldType): Set[String] =
     fieldType match {
-      case FieldType.Scalar(_) => Set.empty
+      case FieldType.Scalar(_)            => Set.empty
       case FieldType.EnumRef(_, typeName) =>
         Set(typeName)
       case FieldType.MessageRef(_, typeName) =>
@@ -399,7 +420,11 @@ object ProtoToBosatsu {
           .flatMap(field => fieldTypeMessageDeps(field.fieldType))
           .toSet ++
           messageModel.oneofs.iterator
-            .flatMap(oneof => oneof.fields.iterator.flatMap(field => fieldTypeMessageDeps(field.fieldType)))
+            .flatMap(oneof =>
+              oneof.fields.iterator.flatMap(field =>
+                fieldTypeMessageDeps(field.fieldType)
+              )
+            )
       messageModel.bosatsuName -> deps.intersect(knownNames)
     }.toMap
 
@@ -412,7 +437,8 @@ object ProtoToBosatsu {
       if (remaining.isEmpty) acc
       else {
         val (ready, waiting) = remaining.partition(messageModel =>
-          (depsByName.getOrElse(messageModel.bosatsuName, Set.empty) -- resolved).isEmpty
+          (depsByName
+            .getOrElse(messageModel.bosatsuName, Set.empty) -- resolved).isEmpty
         )
 
         if (ready.isEmpty) acc ++ remaining
@@ -474,7 +500,10 @@ object ProtoToBosatsu {
               Statement.EnumBranch(
                 constructor(oneofField.bosatsuCaseName),
                 None,
-                constructorArg("value", fieldTypeToTypeRef(oneofField.fieldType)) :: Nil,
+                constructorArg(
+                  "value",
+                  fieldTypeToTypeRef(oneofField.fieldType)
+                ) :: Nil,
                 generatedRegion
               )
             )).toList
@@ -488,7 +517,10 @@ object ProtoToBosatsu {
         constructorArg(fieldModel.bosatsuName, fieldTypeRef(fieldModel))
       ) ++
         messageModel.oneofs.map(oneofModel =>
-          constructorArg(oneofModel.bosatsuFieldName, typeNameRef(oneofModel.bosatsuTypeName))
+          constructorArg(
+            oneofModel.bosatsuFieldName,
+            typeNameRef(oneofModel.bosatsuTypeName)
+          )
         )
 
     Statement.Struct(
@@ -533,7 +565,8 @@ object ProtoToBosatsu {
       args: List[Pattern.Parsed]
   ): Pattern.Parsed =
     Pattern.PositionalStruct(
-      Pattern.StructKind.Named(constructor(name), Pattern.StructKind.Style.TupleLike),
+      Pattern.StructKind
+        .Named(constructor(name), Pattern.StructKind.Style.TupleLike),
       args
     )
 
@@ -580,7 +613,10 @@ object ProtoToBosatsu {
         )(using generatedRegion)
       ) :+
         Declaration.MatchBranch(
-          constructorPattern(enumModel.unknownCaseName, Pattern.Var(bindable("unknown")) :: Nil),
+          constructorPattern(
+            enumModel.unknownCaseName,
+            Pattern.Var(bindable("unknown")) :: Nil
+          ),
           None,
           OptIndent.same(varRef("unknown"))
         )(using generatedRegion)).toList
@@ -596,14 +632,21 @@ object ProtoToBosatsu {
       enumModel.values.map(valueModel =>
         (
           call("eq_Int64", varRef("value"), int64Lit(valueModel.number)),
-          notSameLine(constructorValue(valueModel.bosatsuName, Nil): Declaration)
+          notSameLine(
+            constructorValue(valueModel.bosatsuName, Nil): Declaration
+          )
         )
       )
 
     val decodeBody =
       Declaration.IfElse(
         NonEmptyList.fromListUnsafe(decodeCases.toList),
-        notSameLine(constructorValue(enumModel.unknownCaseName, varRef("value") :: Nil): Declaration)
+        notSameLine(
+          constructorValue(
+            enumModel.unknownCaseName,
+            varRef("value") :: Nil
+          ): Declaration
+        )
       )(using generatedRegion)
 
     Vector(
@@ -628,7 +671,14 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Vector[Statement] = {
     val mapHelpers = messageModel.fields.flatMap {
-      case fieldModel @ FieldModel(_, _, _, _, mapType: FieldType.MapEntry, _) =>
+      case fieldModel @ FieldModel(
+            _,
+            _,
+            _,
+            _,
+            mapType: FieldType.MapEntry,
+            _
+          ) =>
         Vector(
           renderMapEncodeHelperStatement(fieldModel, mapType, ctx),
           renderMapDecodeHelperStatement(fieldModel, mapType, ctx)
@@ -662,10 +712,18 @@ object ProtoToBosatsu {
         val chunkListsExpr =
           listLiteral(
             messageModel.fields.map(fieldModel =>
-              renderEncodeFieldExpr(fieldModel, fieldVar(fieldModel.bosatsuName), ctx)
+              renderEncodeFieldExpr(
+                fieldModel,
+                fieldVar(fieldModel.bosatsuName),
+                ctx
+              )
             ) ++
               messageModel.oneofs.map(oneofModel =>
-                renderEncodeOneofExpr(oneofModel, fieldVar(oneofModel.bosatsuFieldName), ctx)
+                renderEncodeOneofExpr(
+                  oneofModel,
+                  fieldVar(oneofModel.bosatsuFieldName),
+                  ctx
+                )
               )
           )
 
@@ -678,7 +736,11 @@ object ProtoToBosatsu {
                 emptyListExpr,
                 lambda(
                   List("acc", "next_chunk_list"),
-                  dotCall(varRef("next_chunk_list"), "reverse_concat", List(varRef("acc")))
+                  dotCall(
+                    varRef("next_chunk_list"),
+                    "reverse_concat",
+                    List(varRef("acc"))
+                  )
                 )
               )
             ),
@@ -723,8 +785,11 @@ object ProtoToBosatsu {
       renderDecodeLoopBody(
         loopTarget = "fields",
         tailVar = "tail",
-        bindFieldValueNames = messageModel.fields.nonEmpty || messageModel.oneofs.nonEmpty,
-        emptyBody = someExpr(messageStructExpr(messageModel, decodeFinalValues(messageModel))),
+        bindFieldValueNames =
+          messageModel.fields.nonEmpty || messageModel.oneofs.nonEmpty,
+        emptyBody = someExpr(
+          messageStructExpr(messageModel, decodeFinalValues(messageModel))
+        ),
         nonEmptyBody = renderDecodeLoopNonEmptyBody(messageModel, loopVars, ctx)
       )
 
@@ -737,7 +802,10 @@ object ProtoToBosatsu {
           args = "fields" :: loopVars.toList,
           returnType = optionType(typeNameRef(messageModel.bosatsuName)),
           body = loopBody,
-          in = call("loop", (varRef("parsed") :: decodeInitialValues(messageModel, ctx).toList)*)
+          in = call(
+            "loop",
+            (varRef("parsed") :: decodeInitialValues(messageModel, ctx).toList)*
+          )
         )
       )
 
@@ -795,7 +863,8 @@ object ProtoToBosatsu {
 
     fieldModel.fieldType match {
       case _: FieldType.MapEntry =>
-        val decodeExpr = call(mapDecodeHelperName(fieldModel), varRef("payload"))
+        val decodeExpr =
+          call(mapDecodeHelperName(fieldModel), varRef("payload"))
         val updated =
           listLiteralWithSplices(
             List(
@@ -807,7 +876,14 @@ object ProtoToBosatsu {
           fieldModel.fieldType,
           decodeExpr,
           "decoded_value",
-          call("loop", (varRef("tail") :: replaceLoopVar(loopVars, targetVar, updated).toList)*)
+          call(
+            "loop",
+            (varRef("tail") :: replaceLoopVar(
+              loopVars,
+              targetVar,
+              updated
+            ).toList)*
+          )
         )
 
       case _ =>
@@ -827,7 +903,11 @@ object ProtoToBosatsu {
             def continueWith(updated: Declaration.NonBinding) =
               call(
                 "loop",
-                (varRef("tail") :: replaceLoopVar(loopVars, targetVar, updated).toList)*
+                (varRef("tail") :: replaceLoopVar(
+                  loopVars,
+                  targetVar,
+                  updated
+                ).toList)*
               )
 
             val fieldType = fieldModel.fieldType
@@ -837,18 +917,24 @@ object ProtoToBosatsu {
                 "decoded_value",
                 continueWith(append(varRef("decoded_value"), targetVar))
               )
-            val packed = packedCodec(fieldType.wireKind).map { case (_, decode) =>
-              val item = decodePackedItemExpr(fieldType, varRef("packed_item"), ctx)
-              val updated = dotCall(
-                varRef("packed"),
-                "foldl_List",
-                List(
-                  varRef(targetVar),
-                  lambda(List("acc", "packed_item"), append(item, "acc"))
+            val packed = packedCodec(fieldType.wireKind).map {
+              case (_, decode) =>
+                val item =
+                  decodePackedItemExpr(fieldType, varRef("packed_item"), ctx)
+                val updated = dotCall(
+                  varRef("packed"),
+                  "foldl_List",
+                  List(
+                    varRef(targetVar),
+                    lambda(List("acc", "packed_item"), append(item, "acc"))
+                  )
                 )
-              )
-              wireCasePattern(WireKind.LengthDelimited) ->
-                optionMatch(call(decode, varRef("payload")), "packed", continueWith(updated))
+                wireCasePattern(WireKind.LengthDelimited) ->
+                  optionMatch(
+                    call(decode, varRef("payload")),
+                    "packed",
+                    continueWith(updated)
+                  )
             }
             matchExpr(
               Declaration.MatchKind.Match,
@@ -865,7 +951,11 @@ object ProtoToBosatsu {
               call(
                 "loop",
                 (varRef("tail") ::
-                  replaceLoopVar(loopVars, targetVar, someExpr(varRef("decoded_value"))).toList)*
+                  replaceLoopVar(
+                    loopVars,
+                    targetVar,
+                    someExpr(varRef("decoded_value"))
+                  ).toList)*
               )
             )
 
@@ -877,7 +967,11 @@ object ProtoToBosatsu {
               "decoded_value",
               call(
                 "loop",
-                (varRef("tail") :: replaceLoopVar(loopVars, targetVar, varRef("decoded_value")).toList)*
+                (varRef("tail") :: replaceLoopVar(
+                  loopVars,
+                  targetVar,
+                  varRef("decoded_value")
+                ).toList)*
               )
             )
         }
@@ -892,7 +986,10 @@ object ProtoToBosatsu {
   ): Declaration = {
     val oneofVar = fieldVar(oneofModel.bosatsuFieldName)
     val decodedExpr = decodeValue(oneofField.fieldType, ctx)
-    val updated = constructorValue(oneofField.bosatsuCaseName, varRef("decoded_variant") :: Nil)
+    val updated = constructorValue(
+      oneofField.bosatsuCaseName,
+      varRef("decoded_variant") :: Nil
+    )
 
     decodeFieldValueMatch(
       oneofField.fieldType,
@@ -911,8 +1008,14 @@ object ProtoToBosatsu {
       ctx: RenderContext
   ): Statement = {
     val keyEncode =
-      encodeFieldExpr(1, FieldType.Scalar(mapType.keyType), varRef("item_key"), ctx)
-    val valueEncode = encodeFieldExpr(2, mapType.valueType, varRef("item_value"), ctx)
+      encodeFieldExpr(
+        1,
+        FieldType.Scalar(mapType.keyType),
+        varRef("item_key"),
+        ctx
+      )
+    val valueEncode =
+      encodeFieldExpr(2, mapType.valueType, varRef("item_value"), ctx)
     val tupleType =
       TypeRef.TypeTuple(
         List(
@@ -926,7 +1029,12 @@ object ProtoToBosatsu {
       List("item" -> Some(tupleType)),
       typeNameRef("Bytes"),
       bindIn(
-        tuplePattern(List(Pattern.Var(bindable("item_key")), Pattern.Var(bindable("item_value")))),
+        tuplePattern(
+          List(
+            Pattern.Var(bindable("item_key")),
+            Pattern.Var(bindable("item_value"))
+          )
+        ),
         varRef("item"),
         call(
           "field_length_delimited",
@@ -957,21 +1065,33 @@ object ProtoToBosatsu {
         loopTarget = "in_fields",
         tailVar = "tail",
         bindFieldValueNames = true,
-        emptyBody = someExpr(tupleExpr(List(varRef("current_key"), varRef("current_value")))),
+        emptyBody = someExpr(
+          tupleExpr(List(varRef("current_key"), varRef("current_value")))
+        ),
         nonEmptyBody = {
           val keyBody =
             decodeFieldValueMatch(
               FieldType.Scalar(mapType.keyType),
               decodeValue(FieldType.Scalar(mapType.keyType), ctx),
               "next_key",
-              call("loop", varRef("tail"), varRef("next_key"), varRef("current_value"))
+              call(
+                "loop",
+                varRef("tail"),
+                varRef("next_key"),
+                varRef("current_value")
+              )
             )
           val valueBody =
             decodeFieldValueMatch(
               mapType.valueType,
               decodeValue(mapType.valueType, ctx),
               "next_value",
-              call("loop", varRef("tail"), varRef("current_key"), varRef("next_value"))
+              call(
+                "loop",
+                varRef("tail"),
+                varRef("current_key"),
+                varRef("next_value")
+              )
             )
 
           ifElseExpr(
@@ -979,7 +1099,12 @@ object ProtoToBosatsu {
               fieldNumberEq(1) -> keyBody,
               fieldNumberEq(2) -> valueBody
             ),
-            call("loop", varRef("tail"), varRef("current_key"), varRef("current_value"))
+            call(
+              "loop",
+              varRef("tail"),
+              varRef("current_key"),
+              varRef("current_value")
+            )
           )
         }
       )
@@ -1019,7 +1144,12 @@ object ProtoToBosatsu {
   ): Declaration.NonBinding = {
     val pairPattern =
       if (bindFieldValueNames)
-        tuplePattern(List(Pattern.Var(bindable("field_number")), Pattern.Var(bindable("field_value"))))
+        tuplePattern(
+          List(
+            Pattern.Var(bindable("field_number")),
+            Pattern.Var(bindable("field_value"))
+          )
+        )
       else tuplePattern(List(Pattern.WildCard, Pattern.WildCard))
 
     val nonEmptyPattern =
@@ -1042,7 +1172,8 @@ object ProtoToBosatsu {
 
   private def packedCodec(kind: WireKind): Option[(String, String)] =
     kind match {
-      case WireKind.Varint  => Some(("encode_varint_u64", "decode_packed_varints"))
+      case WireKind.Varint =>
+        Some(("encode_varint_u64", "decode_packed_varints"))
       case WireKind.Fixed32 => Some(("encode_fixed32", "decode_packed_fixed32"))
       case WireKind.Fixed64 => Some(("encode_fixed64", "decode_packed_fixed64"))
       case WireKind.LengthDelimited => None
@@ -1056,7 +1187,10 @@ object ProtoToBosatsu {
     fieldModel.cardinality match {
       case Cardinality.Repeated =>
         val fieldType = fieldModel.fieldType
-        (fieldType, packedCodec(fieldType.wireKind).filter(_ => fieldModel.packed)) match {
+        (
+          fieldType,
+          packedCodec(fieldType.wireKind).filter(_ => fieldModel.packed)
+        ) match {
           case (_: FieldType.MapEntry, _) =>
             listComprehension(
               call(mapEncodeHelperName(fieldModel), varRef("item")),
@@ -1086,14 +1220,23 @@ object ProtoToBosatsu {
               ),
               listLiteral(
                 List(
-                  call("field_length_delimited", intLit(fieldModel.number), payload)
+                  call(
+                    "field_length_delimited",
+                    intLit(fieldModel.number),
+                    payload
+                  )
                 )
               )
             )
 
           case _ =>
             listComprehension(
-              encodeFieldExpr(fieldModel.number, fieldModel.fieldType, varRef("item"), ctx),
+              encodeFieldExpr(
+                fieldModel.number,
+                fieldModel.fieldType,
+                varRef("item"),
+                ctx
+              ),
               "item",
               varRef(valueName)
             )
@@ -1104,7 +1247,10 @@ object ProtoToBosatsu {
           Declaration.MatchKind.Match,
           varRef(valueName),
           List(
-            constructorPattern("Some", Pattern.Var(bindable("present_value")) :: Nil) ->
+            constructorPattern(
+              "Some",
+              Pattern.Var(bindable("present_value")) :: Nil
+            ) ->
               listLiteral(
                 List(
                   encodeFieldExpr(
@@ -1123,10 +1269,15 @@ object ProtoToBosatsu {
         val fieldType = fieldModel.fieldType
         val value = varRef(valueName)
         val encoded = encodeValue(fieldType, value, ctx)
-        def omitWhen(test: Declaration.NonBinding, payload: Declaration.NonBinding) =
+        def omitWhen(
+            test: Declaration.NonBinding,
+            payload: Declaration.NonBinding
+        ) =
           ifElseExpr(
             List(test -> emptyListExpr),
-            listLiteral(List(wrapField(fieldModel.number, fieldType.wireKind, payload)))
+            listLiteral(
+              List(wrapField(fieldModel.number, fieldType.wireKind, payload))
+            )
           )
 
         fieldType.wireKind match {
@@ -1193,7 +1344,11 @@ object ProtoToBosatsu {
       Declaration.MatchKind.Match,
       varRef("field_value"),
       List(
-        wireCasePattern(fieldType.wireKind) -> optionMatch(decodedExpr, outVar, successBody),
+        wireCasePattern(fieldType.wireKind) -> optionMatch(
+          decodedExpr,
+          outVar,
+          successBody
+        ),
         Pattern.WildCard -> noneExpr
       )
     )
@@ -1207,7 +1362,10 @@ object ProtoToBosatsu {
       case WireKind.Fixed32 =>
         constructorPattern("Fixed32", Pattern.Var(bindable("bits")) :: Nil)
       case WireKind.LengthDelimited =>
-        constructorPattern("LengthDelimited", Pattern.Var(bindable("payload")) :: Nil)
+        constructorPattern(
+          "LengthDelimited",
+          Pattern.Var(bindable("payload")) :: Nil
+        )
     }
 
   private def decodePackedItemExpr(
@@ -1252,7 +1410,11 @@ object ProtoToBosatsu {
       valueExpr: Declaration.NonBinding,
       ctx: RenderContext
   ): Declaration.NonBinding =
-    wrapField(fieldNumber, fieldType.wireKind, encodeValue(fieldType, valueExpr, ctx))
+    wrapField(
+      fieldNumber,
+      fieldType.wireKind,
+      encodeValue(fieldType, valueExpr, ctx)
+    )
 
   private def wrapField(
       fieldNumber: Int,
@@ -1260,9 +1422,11 @@ object ProtoToBosatsu {
       encoded: Declaration.NonBinding
   ): Declaration.NonBinding =
     kind match {
-      case WireKind.Varint  => call("field_varint", intLit(fieldNumber), encoded)
-      case WireKind.Fixed64 => call("field_fixed64", intLit(fieldNumber), encoded)
-      case WireKind.Fixed32 => call("field_fixed32", intLit(fieldNumber), encoded)
+      case WireKind.Varint => call("field_varint", intLit(fieldNumber), encoded)
+      case WireKind.Fixed64 =>
+        call("field_fixed64", intLit(fieldNumber), encoded)
+      case WireKind.Fixed32 =>
+        call("field_fixed32", intLit(fieldNumber), encoded)
       case WireKind.LengthDelimited =>
         call("field_length_delimited", intLit(fieldNumber), encoded)
     }
@@ -1300,7 +1464,9 @@ object ProtoToBosatsu {
         decodeScalarValue(scalarType, source)
       case enumRef: FieldType.EnumRef =>
         val enumCodec = ctx.enumCodecs((enumRef.packageName, enumRef.typeName))
-        someExpr(call(enumCodec.decodeFnName, call("decode_enum", varRef("bits"))))
+        someExpr(
+          call(enumCodec.decodeFnName, call("decode_enum", varRef("bits")))
+        )
       case messageRef: FieldType.MessageRef =>
         val messageCodec =
           ctx.messageCodecs((messageRef.packageName, messageRef.typeName))
@@ -1337,7 +1503,7 @@ object ProtoToBosatsu {
   ): Declaration.NonBinding =
     scalarType match {
       case ScalarType.StringType => call("utf8_Bytes_to_String", sourceExpr)
-      case _                     => someExpr(decodeScalarBits(scalarType, sourceExpr))
+      case _ => someExpr(decodeScalarBits(scalarType, sourceExpr))
     }
 
   private def defaultExprForType(
@@ -1348,7 +1514,9 @@ object ProtoToBosatsu {
       case FieldType.Scalar(scalarType) =>
         scalarType match {
           case ScalarType.DoubleType | ScalarType.FloatType =>
-            Declaration.Literal(Lit.Float64.fromDouble(0.0))(using generatedRegion)
+            Declaration.Literal(Lit.Float64.fromDouble(0.0))(using
+              generatedRegion
+            )
           case ScalarType.BoolType =>
             varRef("False")
           case ScalarType.StringType =>
@@ -1395,7 +1563,9 @@ object ProtoToBosatsu {
       messageModel: MessageModel
   ): Vector[Declaration.NonBinding] =
     messageModel.fields.map(finalDecodeValue) ++
-      messageModel.oneofs.map(oneofModel => varRef(fieldVar(oneofModel.bosatsuFieldName)))
+      messageModel.oneofs.map(oneofModel =>
+        varRef(fieldVar(oneofModel.bosatsuFieldName))
+      )
 
   private def initialDecodeValue(
       fieldModel: FieldModel,
@@ -1407,7 +1577,9 @@ object ProtoToBosatsu {
       case Cardinality.Singular => defaultExprForType(fieldModel.fieldType, ctx)
     }
 
-  private def finalDecodeValue(fieldModel: FieldModel): Declaration.NonBinding = {
+  private def finalDecodeValue(
+      fieldModel: FieldModel
+  ): Declaration.NonBinding = {
     val slot = varRef(fieldVar(fieldModel.bosatsuName))
     if (fieldModel.isRepeated) dotCall(slot, "reverse", Nil)
     else slot
@@ -1420,10 +1592,15 @@ object ProtoToBosatsu {
     val names = messageModel.fields.map(_.bosatsuName) ++
       messageModel.oneofs.map(_.bosatsuFieldName)
     val args =
-      names.zip(values).map { case (name, value) =>
-        Declaration.RecordArg.Pair(bindable(name), value)
-      }.toList
-    Declaration.RecordConstructor(constructor(messageModel.bosatsuName), args)(using generatedRegion)
+      names
+        .zip(values)
+        .map { case (name, value) =>
+          Declaration.RecordArg.Pair(bindable(name), value)
+        }
+        .toList
+    Declaration.RecordConstructor(constructor(messageModel.bosatsuName), args)(
+      using generatedRegion
+    )
   }
 
   private def replaceLoopVar(
@@ -1519,7 +1696,9 @@ object ProtoToBosatsu {
       notSameLine(
         NonEmptyList.fromListUnsafe(
           branches.map { case (pattern, body) =>
-            Declaration.MatchBranch(pattern, None, notSameLine(body))(using generatedRegion)
+            Declaration.MatchBranch(pattern, None, notSameLine(body))(using
+              generatedRegion
+            )
           }
         )
       )
@@ -1534,7 +1713,10 @@ object ProtoToBosatsu {
       Declaration.MatchKind.Match,
       optionExpr,
       List(
-        constructorPattern("Some", Pattern.Var(bindable(someName)) :: Nil) -> someBody,
+        constructorPattern(
+          "Some",
+          Pattern.Var(bindable(someName)) :: Nil
+        ) -> someBody,
         Pattern.WildCard -> noneExpr
       )
     )
@@ -1600,50 +1782,71 @@ object ProtoToBosatsu {
     var messages = file.messages.iterator.map { m =>
       (pack, m.bosatsuName) -> MessageCodecInfo(pack, m.bosatsuName)
     }.toMap
-    val enumCases = file.enums.flatMap(e => e.unknownCaseName +: e.values.map(_.bosatsuName))
+    val enumCases =
+      file.enums.flatMap(e => e.unknownCaseName +: e.values.map(_.bosatsuName))
     val oneofCases = file.messages.flatMap(_.oneofs).flatMap { o =>
       o.notSetCaseName +: o.fields.map(_.bosatsuCaseName)
     }
-    val used = new ProtoNaming.NameScope(localTypes ++ enumCases ++ oneofCases, "")
+    val used =
+      new ProtoNaming.NameScope(localTypes ++ enumCases ++ oneofCases, "")
     var names = Map.empty[(PackageName, String), String]
     val imports = Vector.newBuilder[(PackageName, String, String)]
 
-    def imported(from: PackageName, name: String, codecs: String => (String, String)): String =
-      names.getOrElse((from, name), {
-        val local = used.fresh(name)
-        names = names.updated((from, name), local)
-        val (encode, decode) = codecs(name)
-        val (localEncode, localDecode) = codecs(local)
-        imports += ((from, name, local))
-        imports += ((from, encode, localEncode))
-        imports += ((from, decode, localDecode))
-        local
-      })
+    def imported(
+        from: PackageName,
+        name: String,
+        codecs: String => (String, String)
+    ): String =
+      names.getOrElse(
+        (from, name), {
+          val local = used.fresh(name)
+          names = names.updated((from, name), local)
+          val (encode, decode) = codecs(name)
+          val (localEncode, localDecode) = codecs(local)
+          imports += ((from, name, local))
+          imports += ((from, encode, localEncode))
+          imports += ((from, decode, localDecode))
+          local
+        }
+      )
 
     def resolve(tpe: FieldType): FieldType = tpe match {
       case FieldType.EnumRef(from, name) if from != pack =>
-        val local = imported(from, name, n => {
-          val codec = EnumCodecInfo(from, n)
-          (codec.encodeFnName, codec.decodeFnName)
-        })
+        val local = imported(
+          from,
+          name,
+          n => {
+            val codec = EnumCodecInfo(from, n)
+            (codec.encodeFnName, codec.decodeFnName)
+          }
+        )
         enums = enums.updated((from, local), EnumCodecInfo(from, local))
         FieldType.EnumRef(from, local)
       case FieldType.MessageRef(from, name) if from != pack =>
-        val local = imported(from, name, n => {
-          val codec = MessageCodecInfo(from, n)
-          (codec.encodeFnName, codec.decodeFnName)
-        })
-        messages = messages.updated((from, local), MessageCodecInfo(from, local))
+        val local = imported(
+          from,
+          name,
+          n => {
+            val codec = MessageCodecInfo(from, n)
+            (codec.encodeFnName, codec.decodeFnName)
+          }
+        )
+        messages =
+          messages.updated((from, local), MessageCodecInfo(from, local))
         FieldType.MessageRef(from, local)
-      case FieldType.MapEntry(key, value) => FieldType.MapEntry(key, resolve(value))
-      case other                         => other
+      case FieldType.MapEntry(key, value) =>
+        FieldType.MapEntry(key, resolve(value))
+      case other => other
     }
 
     val resolved = file.messages.map { message =>
       message.copy(
-        fields = message.fields.map(f => f.copy(fieldType = resolve(f.fieldType))),
+        fields =
+          message.fields.map(f => f.copy(fieldType = resolve(f.fieldType))),
         oneofs = message.oneofs.map { oneof =>
-          oneof.copy(fields = oneof.fields.map(f => f.copy(fieldType = resolve(f.fieldType))))
+          oneof.copy(fields =
+            oneof.fields.map(f => f.copy(fieldType = resolve(f.fieldType)))
+          )
         }
       )
     }

@@ -41,7 +41,9 @@ class ValueToJsonTest extends munit.FunSuite {
     toJson(Value.UnitValue) match {
       case Left(_)     => ()
       case Right(json) =>
-        fail(s"expected ill-typed Array conversion failure, got: ${json.render}")
+        fail(
+          s"expected ill-typed Array conversion failure, got: ${json.render}"
+        )
     }
   }
 
@@ -64,7 +66,11 @@ class ValueToJsonTest extends munit.FunSuite {
       case Left(err) => fail(s"expected Bytes json conversion support: $err")
     }
     val bytes = Value.ExternalValue(
-      PredefImpl.BytesValue(Bytes.copyFromArray(Array[Byte](0.toByte, 1.toByte, 255.toByte)), 0, 3)
+      PredefImpl.BytesValue(
+        Bytes.copyFromArray(Array[Byte](0.toByte, 1.toByte, 255.toByte)),
+        0,
+        3
+      )
     )
     toJson(bytes) match {
       case Right(Json.JArray(values)) =>
@@ -104,7 +110,9 @@ class ValueToJsonTest extends munit.FunSuite {
     TestUtils.checkPackageMap(src) { pm =>
       ValueToJson { c =>
         val d = c.toDefined
-        pm.toMap.get(d.packageName).flatMap(_.types.getType(d.packageName, d.name))
+        pm.toMap
+          .get(d.packageName)
+          .flatMap(_.types.getType(d.packageName, d.name))
       }
     }
 
@@ -121,7 +129,8 @@ enum MyNat: Z, S(prev: MyNat)
     List("0" -> "0", "-0" -> "0", large -> large).foreach {
       case (number, expected) =>
         toValue(Json.JNumberStr(number)) match {
-          case Right(Value.VInt(value)) => assertEquals(value.toString, expected)
+          case Right(Value.VInt(value)) =>
+            assertEquals(value.toString, expected)
           case other =>
             fail(s"expected MyNat value $expected, got: $other")
         }
@@ -215,7 +224,8 @@ struct Swap[a, b](next: Option[Swap[b, a]], fst: a)
     // Box[Tree] reaches the larger Box[List[Tree]], and then nothing new
     val boxTree = Type.apply1(box, tree)
     // the same constructor nested 100 deep: each step is a smaller type
-    val deepBox = (1 to 100).foldLeft(Type.IntType: Type)((t, _) => Type.apply1(box, t))
+    val deepBox =
+      (1 to 100).foldLeft(Type.IntType: Type)((t, _) => Type.apply1(box, t))
     val swap = Type.applyAll(local("Swap"), List(Type.IntType, Type.StrType))
 
     List(
@@ -242,7 +252,8 @@ struct Swap[a, b](next: Option[Swap[b, a]], fst: a)
       within(30.seconds)(conv.unsupportedIssues(outer)),
       List(
         (
-          NonEmptyList.of(outer, Type.apply1(Type.ListType, fnStruct), fnStruct, fn),
+          NonEmptyList
+            .of(outer, Type.apply1(Type.ListType, fnStruct), fnStruct, fn),
           fnReason
         )
       )

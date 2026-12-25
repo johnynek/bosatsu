@@ -1,7 +1,15 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
+import dev.bosatsu.ReservedPackage.{
+  IoPath,
+  IoHandle,
+  IoTime,
+  IoProcess,
+  IoSystem,
+  IoFile,
+  IoTerminal
+}
 import java.math.BigInteger
 import scala.annotation.unused
 import scala.scalajs.js
@@ -41,11 +49,11 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private var nodeRuntimeOverride: Option[Boolean] = None
 
-  private sealed trait NodeHandle derives CanEqual
+  sealed private trait NodeHandle derives CanEqual
   private case object HandleStdin extends NodeHandle
   private case object HandleStdout extends NodeHandle
   private case object HandleStderr extends NodeHandle
-  private final case class NodeFileHandle(
+  final private case class NodeFileHandle(
       fd: Int,
       readable: Boolean,
       writable: Boolean,
@@ -101,15 +109,30 @@ private[bosatsu] object PredefIoCorePlatform {
     def openSync(path: Uint8Array, flags: String, bits: Int): Int = js.native
     def openSync(path: Uint8Array, flags: Int): Int = js.native
     def closeSync(fd: Int): Unit = js.native
-    def readSync(fd: Int, buffer: Uint8Array, start: Int, length: Int, pos: js.UndefOr[Double]): Int = js.native
-    def writeSync(fd: Int, buffer: Uint8Array, start: Int, length: Int, pos: js.UndefOr[Double]): Int = js.native
-    def readdirSync(dir: Uint8Array, options: js.Object): js.Array[Uint8Array] = js.native
-    def mkdtempSync(prefix: Uint8Array, options: js.Object): Uint8Array = js.native
+    def readSync(
+        fd: Int,
+        buffer: Uint8Array,
+        start: Int,
+        length: Int,
+        pos: js.UndefOr[Double]
+    ): Int = js.native
+    def writeSync(
+        fd: Int,
+        buffer: Uint8Array,
+        start: Int,
+        length: Int,
+        pos: js.UndefOr[Double]
+    ): Int = js.native
+    def readdirSync(dir: Uint8Array, options: js.Object): js.Array[Uint8Array] =
+      js.native
+    def mkdtempSync(prefix: Uint8Array, options: js.Object): Uint8Array =
+      js.native
     def lstatSync(path: Uint8Array, options: js.Object): FileStats = js.native
     def statSync(path: Uint8Array, options: js.Object): FileStats = js.native
     def symlinkSync(target: Uint8Array, link: Uint8Array): Unit = js.native
     def linkSync(existing: Uint8Array, link: Uint8Array): Unit = js.native
-    def readlinkSync(link: Uint8Array, options: js.Object): Uint8Array = js.native
+    def readlinkSync(link: Uint8Array, options: js.Object): Uint8Array =
+      js.native
     def fstatSync(fd: Int, options: js.Object): FileStats = js.native
     def fchmodSync(fd: Int, mode: Int): Unit = js.native
     def futimesSync(fd: Int, atime: String, mtime: String): Unit = js.native
@@ -125,7 +148,8 @@ private[bosatsu] object PredefIoCorePlatform {
   @JSGlobal("Buffer")
   private object NodeBuffer extends js.Object {
     def from(text: String): Uint8Array = js.native
-    def from(buffer: ArrayBuffer, offset: Int, length: Int): Uint8Array = js.native
+    def from(buffer: ArrayBuffer, offset: Int, length: Int): Uint8Array =
+      js.native
     def concat(chunks: js.Array[Uint8Array]): Uint8Array = js.native
     def alloc(length: Int): Uint8Array = js.native
   }
@@ -254,60 +278,66 @@ private[bosatsu] object PredefIoCorePlatform {
   ): Value =
     SumValue(
       IOErrorTagOther,
-      ProductValue.fromList(Str(PredefImpl.hostText(context)) :: VInt(code) :: Str(PredefImpl.hostText(message)) :: Nil)
+      ProductValue.fromList(
+        Str(PredefImpl.hostText(context)) :: VInt(code) :: Str(
+          PredefImpl.hostText(message)
+        ) :: Nil
+      )
     )
 
-  private def jsField(value: Any, field: String): Option[Any] = {
+  private def jsField(value: Any, field: String): Option[Any] =
     if (js.typeOf(value) != "object" || Option(value).isEmpty) None
     else {
       val raw = fieldOf(value, field)
       if (js.isUndefined(raw)) None else Option(raw)
     }
-  }
 
   private def intFromAny(value: Any): Option[Int] =
     value match {
-      case i: Int                                  => Some(i)
+      case i: Int                                 => Some(i)
       case d: Double if !d.isNaN && !d.isInfinity =>
         if (d.isValidInt) Some(d.toInt)
         else None
-      case s: String                               => Try(s.toInt).toOption
-      case _                                       => None
+      case s: String => Try(s.toInt).toOption
+      case _         => None
     }
 
   private def ioerror_from_js(context: String, err: Any): Value = {
     val code = jsField(err, "code").map(_.toString)
     val errno = jsField(err, "errno").flatMap(intFromAny).getOrElse(0)
-    val message = jsField(err, "message").map(_.toString).getOrElse(String.valueOf(err))
+    val message =
+      jsField(err, "message").map(_.toString).getOrElse(String.valueOf(err))
 
     code match {
-      case Some("ENOENT")                         => ioerror_known(IOErrorTagNotFound, context)
-      case Some("EACCES") | Some("EPERM")       => ioerror_known(IOErrorTagAccessDenied, context)
-      case Some("EEXIST")                         => ioerror_known(IOErrorTagAlreadyExists, context)
-      case Some("ENOTDIR")                        => ioerror_known(IOErrorTagNotDirectory, context)
-      case Some("EISDIR")                         => ioerror_known(IOErrorTagIsDirectory, context)
-      case Some("ENOTEMPTY")                      => ioerror_known(IOErrorTagNotEmpty, context)
-      case Some("EMFILE") | Some("ENFILE")       => ioerror_known(IOErrorTagTooManyOpenFiles, context)
-      case Some("EROFS")                          => ioerror_known(IOErrorTagReadOnlyFileSystem, context)
-      case Some("EXDEV")                          => ioerror_known(IOErrorTagCrossDeviceLink, context)
-      case Some("ENOSPC")                         => ioerror_known(IOErrorTagNoSpace, context)
-      case Some("EDQUOT")                         => ioerror_known(IOErrorTagQuotaExceeded, context)
-      case Some("ENAMETOOLONG")                   => ioerror_known(IOErrorTagNameTooLong, context)
-      case Some("EINVAL")                         => ioerror_invalid_argument(context)
-      case Some("EBADF")                          => ioerror_known(IOErrorTagBadFileDescriptor, context)
-      case Some("EINTR")                          => ioerror_known(IOErrorTagInterrupted, context)
+      case Some("ENOENT") => ioerror_known(IOErrorTagNotFound, context)
+      case Some("EACCES") | Some("EPERM") =>
+        ioerror_known(IOErrorTagAccessDenied, context)
+      case Some("EEXIST")    => ioerror_known(IOErrorTagAlreadyExists, context)
+      case Some("ENOTDIR")   => ioerror_known(IOErrorTagNotDirectory, context)
+      case Some("EISDIR")    => ioerror_known(IOErrorTagIsDirectory, context)
+      case Some("ENOTEMPTY") => ioerror_known(IOErrorTagNotEmpty, context)
+      case Some("EMFILE") | Some("ENFILE") =>
+        ioerror_known(IOErrorTagTooManyOpenFiles, context)
+      case Some("EROFS") => ioerror_known(IOErrorTagReadOnlyFileSystem, context)
+      case Some("EXDEV") => ioerror_known(IOErrorTagCrossDeviceLink, context)
+      case Some("ENOSPC") => ioerror_known(IOErrorTagNoSpace, context)
+      case Some("EDQUOT") => ioerror_known(IOErrorTagQuotaExceeded, context)
+      case Some("ENAMETOOLONG") => ioerror_known(IOErrorTagNameTooLong, context)
+      case Some("EINVAL")       => ioerror_invalid_argument(context)
+      case Some("EBADF") => ioerror_known(IOErrorTagBadFileDescriptor, context)
+      case Some("EINTR") => ioerror_known(IOErrorTagInterrupted, context)
       case Some("EAGAIN") | Some("EWOULDBLOCK") =>
         ioerror_known(IOErrorTagWouldBlock, context)
-      case Some("ETIMEDOUT")                      => ioerror_known(IOErrorTagTimedOut, context)
-      case Some("EPIPE")                          => ioerror_known(IOErrorTagBrokenPipe, context)
+      case Some("ETIMEDOUT") => ioerror_known(IOErrorTagTimedOut, context)
+      case Some("EPIPE")     => ioerror_known(IOErrorTagBrokenPipe, context)
       case Some("ENOSYS") | Some("ENOTSUP") | Some("EOPNOTSUPP") =>
         ioerror_known(IOErrorTagUnsupported, context)
       case Some("ERR_INVALID_ARG_TYPE") | Some("ERR_INVALID_ARG_VALUE") |
           Some("ERR_OUT_OF_RANGE") =>
         ioerror_invalid_argument(context)
-      case Some(codeStr)                           =>
+      case Some(codeStr) =>
         ioerror_other(context, errno, s"$codeStr: $message")
-      case None                                    =>
+      case None =>
         ioerror_other(context, errno, message)
     }
   }
@@ -379,9 +409,7 @@ private[bosatsu] object PredefIoCorePlatform {
     // Trailing slashes otherwise cause a final symlink to be followed.
     def entry: Uint8Array = {
       var end = length
-      while (
-        end > 0 && raw(end - 1).toInt == 47
-      )
+      while (end > 0 && raw(end - 1).toInt == 47)
         end -= 1
       if (end == 0 || end == length) raw else raw.subarray(0, end)
     }
@@ -590,7 +618,13 @@ private[bosatsu] object PredefIoCorePlatform {
               val buffer = new Array[Byte](maxBytes)
               val count = stream.read(buffer, 0, maxBytes)
               if (count <= 0) Right(None)
-              else Right(Some(PredefImpl.BytesValue(Bytes.unsafeFromArray(buffer), 0, count)))
+              else
+                Right(
+                  Some(
+                    PredefImpl
+                      .BytesValue(Bytes.unsafeFromArray(buffer), 0, count)
+                  )
+                )
             case None =>
               val buffer = NodeBuffer.alloc(maxBytes)
               val count = nodeFs.readSync(0, buffer, 0, maxBytes, js.undefined)
@@ -740,7 +774,7 @@ private[bosatsu] object PredefIoCorePlatform {
       handle <- asHandleValue(handleValue)
       bytes <- bytesValue0 match {
         case ExternalValue(data: PredefImpl.BytesValue) => Right(data)
-        case _ =>
+        case _                                          =>
           Left(ioerror_invalid_argument("expected Bytes for write_bytes"))
       }
       _ <- writeNodeBuffer(
@@ -1064,7 +1098,12 @@ private[bosatsu] object PredefIoCorePlatform {
             val noFollow = if (follow) 0 else c.O_NOFOLLOW.get
             val fd = nodeFs.openSync(p.raw, flags | noFollow, bits)
             Right(
-              fileHandle(fd, tag == 0 || tag == 2, tag != 0, append = tag == 3 || tag == 4)
+              fileHandle(
+                fd,
+                tag == 0 || tag == 2,
+                tag != 0,
+                append = tag == 3 || tag == 4
+              )
             )
           } catch {
             case t: Throwable =>
@@ -1250,7 +1289,9 @@ private[bosatsu] object PredefIoCorePlatform {
       else 3
     // Preserve nanoseconds and large sizes. Number would round both.
     val posixMode = Option.unless(isNodeWindows)(
-      VInt(BigInteger.valueOf(attrs.mode.toString.toLong & PosixModeMask.toLong))
+      VInt(
+        BigInteger.valueOf(attrs.mode.toString.toLong & PosixModeMask.toLong)
+      )
     )
     ProductValue.fromList(
       fileKindValue(kindTag) ::
@@ -1316,7 +1357,10 @@ private[bosatsu] object PredefIoCorePlatform {
   private class WaitCell(@unused buffer: WaitBuffer) extends js.Object
   @js.native @JSGlobal("Atomics.wait")
   private def waitForTimer(
-      cell: WaitCell, index: Int, expected: Int, millis: Double
+      cell: WaitCell,
+      index: Int,
+      expected: Int,
+      millis: Double
   ): String = js.native
 
   // Nobody writes to this word. Node can block until the timeout without
@@ -1600,7 +1644,8 @@ private[bosatsu] object PredefIoCorePlatform {
     fileEffect("create_hard_link") {
       // linkSync calls link(2), which follows a source symlink on macOS.
       // There is no linkat flag in Node and a preliminary lstat would race.
-      if (nodeProcess.platform.toString != "linux") unsupported("create_hard_link")
+      if (nodeProcess.platform.toString != "linux")
+        unsupported("create_hard_link")
       else
         for {
           src <- asPathBuffer(existing)
@@ -1638,7 +1683,10 @@ private[bosatsu] object PredefIoCorePlatform {
         // libuv can return a full Linux PATH_MAX buffer after truncation.
         if (target.length >= 4096)
           Left(ioerror_known(IOErrorTagNameTooLong, "read_link"))
-        else Right(PredefImpl.pathValue(bytesFromBuffer(target, target.length).data))
+        else
+          Right(
+            PredefImpl.pathValue(bytesFromBuffer(target, target.length).data)
+          )
       }
   }
 
@@ -1871,7 +1919,8 @@ private[bosatsu] object PredefIoCorePlatform {
         }
         val resolved = realPath(p.raw)
         if (isNodeWindows)
-          resolved.decodeUtf8.left.map(_ => ioerror_invalid_utf8("canonicalize"))
+          resolved.decodeUtf8.left
+            .map(_ => ioerror_invalid_utf8("canonicalize"))
             .map(hostPathValue)
         else Right(PredefImpl.pathValue(resolved))
       }
@@ -1972,7 +2021,10 @@ private[bosatsu] object PredefIoCorePlatform {
       case HandleStderr                      => Right(Some(2))
     }
 
-  private def isTerminal(handle: NodeHandle, op: String): Either[Value, Boolean] =
+  private def isTerminal(
+      handle: NodeHandle,
+      op: String
+  ): Either[Value, Boolean] =
     terminalDescriptor(handle, op).map(_.exists(nodeTty.isatty(_)))
 
   def prog_core_is_terminal(h: Value): Value =
@@ -2210,7 +2262,9 @@ private[bosatsu] object PredefIoCorePlatform {
           PredefImpl.prog_raise_error(
             SumValue(
               0,
-              ProductValue.single(ioerror_known(IOErrorTagUnsupported, "run_capture"))
+              ProductValue.single(
+                ioerror_known(IOErrorTagUnsupported, "run_capture")
+              )
             )
           )
         )

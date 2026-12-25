@@ -1,18 +1,19 @@
 package dev.bosatsu.matchless
 
 object ExprTraversal {
-  /** Stack-safe pre-order fold over expressions and boolean expressions.
-    * This structural walk visits mutable binders and assignment targets as
-    * well as reads, including shadowed names. Immutable binders are available
-    * on the enclosing nodes. The traversal order need not match evaluation.
+
+  /** Stack-safe pre-order fold over expressions and boolean expressions. This
+    * structural walk visits mutable binders and assignment targets as well as
+    * reads, including shadowed names. Immutable binders are available on the
+    * enclosing nodes. The traversal order need not match evaluation.
     */
   def foldNodes[A, B](expr: ExprOrBool[A], initial: B)(
       step: (B, ExprOrBool[A]) => B
   ): B =
     foldNodesWhile(expr, initial)(_ => true)(step)
 
-  /** As `foldNodes`, but it visits no further node once `more` does not hold
-    * of the value so far.
+  /** As `foldNodes`, but it visits no further node once `more` does not hold of
+    * the value so far.
     */
   def foldNodesWhile[A, B](expr: ExprOrBool[A], initial: B)(
       more: B => Boolean
@@ -28,7 +29,10 @@ object ExprTraversal {
     case Structure, Values, Evaluation
   }
 
-  private[matchless] def existsValue[A](expr: ExprOrBool[A], enterBodies: Boolean)(
+  private[matchless] def existsValue[A](
+      expr: ExprOrBool[A],
+      enterBodies: Boolean
+  )(
       test: ExprOrBool[A] => Boolean
   ): Boolean = {
     val mode = if (enterBodies) Walk.Values else Walk.Evaluation
@@ -56,11 +60,17 @@ object ExprTraversal {
             case Let(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMut(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) name :: in :: tail else in :: tail,
+                acc
+              )
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
-              loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
+              loop(
+                on :: default.toList ::: cases.toList.map(_._2) ::: tail,
+                acc
+              )
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
             case PrevNat(of) =>
@@ -78,11 +88,18 @@ object ExprTraversal {
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(target, value) =>
-              loop(if (mode == Walk.Structure) target :: value :: tail else value :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) target :: value :: tail
+                else value :: tail,
+                acc
+              )
             case LetBool(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMutBool(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) name :: in :: tail else in :: tail,
+                acc
+              )
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
                 LocalAnonMut(_) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
                 MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
@@ -98,10 +115,10 @@ object ExprTraversal {
   /** All immutable anonymous IDs bound or referenced in `expr`. */
   def allLocalAnonIds[A](expr: Expr[A]): Set[Long] =
     foldNodes(expr, Set.empty[Long]) {
-      case (acc, LocalAnon(id))               => acc + id
-      case (acc, Let(Left(name), _, _))       => acc + name.ident
-      case (acc, LetBool(Left(name), _, _))   => acc + name.ident
-      case (acc, _)                           => acc
+      case (acc, LocalAnon(id))             => acc + id
+      case (acc, Let(Left(name), _, _))     => acc + name.ident
+      case (acc, LetBool(Left(name), _, _)) => acc + name.ident
+      case (acc, _)                         => acc
     }
 
   /** All mutable anonymous IDs bound or referenced in `expr`. */

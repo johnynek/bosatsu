@@ -16,7 +16,7 @@ import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.SortedMap
 
 object GlobalInlining {
-  private final case class SummaryKey[K](
+  final private case class SummaryKey[K](
       scope: K,
       pack: PackageName,
       name: Bindable
@@ -84,46 +84,49 @@ object GlobalInlining {
         .sorted(using Order[(K, PackageName)].toOrdering)
         .map(NonEmptyList.one)
 
-    layers.foldLeft((cleanedBase, Map.empty[SummaryKey[K], InlineSummary[K]])) {
-      case ((compiledAcc, summaryAcc), layer) =>
-        val tasks = layer.toList.map { case (scope, pack) =>
-          Par.start {
-            val lets =
-              cleanedBase
-                .get(scope)
-                .flatMap(_.get(pack))
-                .getOrElse(
-                  sys.error(
-                    s"missing cleaned Matchless package $pack in scope $scope during global inlining"
+    layers
+      .foldLeft((cleanedBase, Map.empty[SummaryKey[K], InlineSummary[K]])) {
+        case ((compiledAcc, summaryAcc), layer) =>
+          val tasks = layer.toList.map { case (scope, pack) =>
+            Par.start {
+              val lets =
+                cleanedBase
+                  .get(scope)
+                  .flatMap(_.get(pack))
+                  .getOrElse(
+                    sys.error(
+                      s"missing cleaned Matchless package $pack in scope $scope during global inlining"
+                    )
                   )
-                )
-            rewritePackage(
-              scope,
-              pack,
-              lets,
-              summaryAcc,
-              depFor,
-              localPassOptions
-            )
-          }
-        }
-
-        val layerResults = tasks.map(Par.await)
-
-        val nextCompiled =
-          layerResults.foldLeft(compiledAcc) {
-            case (acc, (scope, pack, lets, _)) =>
-              val scopeMap = acc.getOrElse(scope, Map.empty)
-              acc.updated(scope, scopeMap.updated(pack, lets))
+              rewritePackage(
+                scope,
+                pack,
+                lets,
+                summaryAcc,
+                depFor,
+                localPassOptions
+              )
+            }
           }
 
-        val nextSummaries =
-          layerResults.foldLeft(summaryAcc) { case (acc, (_, _, _, published)) =>
-            acc ++ published
-          }
+          val layerResults = tasks.map(Par.await)
 
-        (nextCompiled, nextSummaries)
-    }._1
+          val nextCompiled =
+            layerResults.foldLeft(compiledAcc) {
+              case (acc, (scope, pack, lets, _)) =>
+                val scopeMap = acc.getOrElse(scope, Map.empty)
+                acc.updated(scope, scopeMap.updated(pack, lets))
+            }
+
+          val nextSummaries =
+            layerResults.foldLeft(summaryAcc) {
+              case (acc, (_, _, _, published)) =>
+                acc ++ published
+            }
+
+          (nextCompiled, nextSummaries)
+      }
+      ._1
   }
 
   private def rewritePackage[K: Order](
@@ -133,7 +136,12 @@ object GlobalInlining {
       priorSummaries: Map[SummaryKey[K], InlineSummary[K]],
       depFor: (K, PackageName) => K,
       localPassOptions: LocalPassOptions
-  ): (K, PackageName, List[(Bindable, Expr[K])], Map[SummaryKey[K], InlineSummary[K]]) = {
+  ): (
+      K,
+      PackageName,
+      List[(Bindable, Expr[K])],
+      Map[SummaryKey[K], InlineSummary[K]]
+  ) = {
     val byName = cleanedLets.toMap
     val localOrder = localDependencyOrder(scope, pack, cleanedLets, depFor)
 
@@ -171,11 +179,17 @@ object GlobalInlining {
       val body = rewrittenByName.getOrElse(name, expr)
       val result =
         if (producers.isEmpty) body
-        else InlineProducts(body) { (from, pn, target) =>
-          if (pn == pack && target != name && Order[K].eqv(depFor(from, pn), scope))
-            producers.get(target)
-          else None
-        }
+        else
+          InlineProducts(body) { (from, pn, target) =>
+            if (
+              pn == pack && target != name && Order[K].eqv(
+                depFor(from, pn),
+                scope
+              )
+            )
+              producers.get(target)
+            else None
+          }
       (name, result)
     }
 
@@ -189,9 +203,8 @@ object GlobalInlining {
       depFor: (K, PackageName) => K
   ): List[Bindable] = {
     case class LocalNode(index: Int, name: Bindable)
-    given Ordering[LocalNode] = Ordering.by((node: LocalNode) =>
-      (node.index, node.name)
-    )
+    given Ordering[LocalNode] =
+      Ordering.by((node: LocalNode) => (node.index, node.name))
 
     val nodeByName = lets.zipWithIndex.iterator.map { case ((name, _), idx) =>
       name -> LocalNode(idx, name)
@@ -207,11 +220,13 @@ object GlobalInlining {
       )
 
     val topo = Toposort.sort(nodeByName.values) { node =>
-      collectGlobals(exprFor(node.name))
-        .iterator
+      collectGlobals(exprFor(node.name)).iterator
         .collect {
           case (from, `pack`, name)
-              if (name != node.name) && Order[K].eqv(depFor(from, pack), scope) =>
+              if (name != node.name) && Order[K].eqv(
+                depFor(from, pack),
+                scope
+              ) =>
             nodeByName.get(name)
         }
         .flatten
@@ -251,7 +266,10 @@ object GlobalInlining {
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
-              loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
+              loop(
+                on :: default.toList ::: cases.toList.map(_._2) ::: tail,
+                acc
+              )
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
             case PrevNat(of) =>
@@ -276,11 +294,9 @@ object GlobalInlining {
               loop(value :: in :: tail, acc)
             case LetMutBool(_, in) =>
               loop(in :: tail, acc)
-            case Local(_) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | LitInt64(_) |
-                MakeEnum(_, _, _) | MakeStruct(_) |
-                _: SuccNat.type | _: ZeroNat.type |
-                _: TrueConst.type =>
+            case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
+                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+                _: SuccNat.type | _: ZeroNat.type | _: TrueConst.type =>
               loop(tail, acc)
           }
         case _ =>
@@ -325,7 +341,7 @@ object GlobalInlining {
         .filter(shouldInlineReference)
         .flatMap {
           case ValueSummary(cheap: CheapExpr[K], _, _, _) => Some(cheap)
-          case _: ValueSummary[K] | _: LambdaSummary[K]            => None
+          case _: ValueSummary[K] | _: LambdaSummary[K]   => None
         }
 
     def knownSummaryValue(
@@ -339,7 +355,9 @@ object GlobalInlining {
           else
             summaries.get(key).flatMap {
               case summary: ValueSummary[K] =>
-                knownSummaryValue(summary.value, seen + key).orElse(Some(summary.value))
+                knownSummaryValue(summary.value, seen + key).orElse(
+                  Some(summary.value)
+                )
               case _ =>
                 None
             }
@@ -351,13 +369,11 @@ object GlobalInlining {
           Some(structExpr)
         case ZeroNat =>
           Some(ZeroNat)
-        case App(cons @ MakeEnum(_, arity, _), args)
-            if args.length == arity =>
+        case App(cons @ MakeEnum(_, arity, _), args) if args.length == arity =>
           args.toList
             .traverse(knownSummaryValue(_, seen))
             .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(cons @ MakeStruct(arity), args)
-            if args.length == arity =>
+        case App(cons @ MakeStruct(arity), args) if args.length == arity =>
           args.toList
             .traverse(knownSummaryValue(_, seen))
             .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
@@ -397,7 +413,9 @@ object GlobalInlining {
       if (seen(key)) None
       else
         summaries.get(key) match {
-          case Some(ValueSummary(Global(nextFrom, nextPack, nextName), _, _, _)) =>
+          case Some(
+                ValueSummary(Global(nextFrom, nextPack, nextName), _, _, _)
+              ) =>
             resolvedCalleeGlobal(nextFrom, nextPack, nextName, seen + key)
               .orElse(Some(Global(nextFrom, nextPack, nextName)))
           case _ =>
@@ -408,7 +426,7 @@ object GlobalInlining {
     def rewriteCallee(fn: Expr[K]): Expr[K] =
       fn match {
         case global @ Global(_, _, _) => global
-        case other                             => loop(other)
+        case other                    => loop(other)
       }
 
     def rewriteApp(fn: Expr[K], args: NonEmptyList[Expr[K]]): Expr[K] =
@@ -418,7 +436,7 @@ object GlobalInlining {
         case None =>
           inlineApplyArgs(fn, args) match {
             case app @ App(_, _) => app
-            case reduced                   => loop(reduced)
+            case reduced         => loop(reduced)
           }
       }
 
@@ -470,10 +488,9 @@ object GlobalInlining {
           val rewritten =
             GetStructElement(loopCheap(arg), index, size)
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
-        case Local(_) | ClosureSlot(_) |
-            LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
-            MakeStruct(_) | SuccNat | ZeroNat =>
+        case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            SuccNat | ZeroNat =>
           ex
       }
 
@@ -488,8 +505,7 @@ object GlobalInlining {
           )
         case GetStructElement(arg, index, size) =>
           foldKnownCheap(GetStructElement(loopCheap(arg), index, size))
-        case Local(_) | ClosureSlot(_) |
-            LocalAnon(_) | LocalAnonMut(_) |
+        case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
             Literal(_) | LitInt64(_) =>
           ex
       }
@@ -502,7 +518,7 @@ object GlobalInlining {
     ): CheapExpr[K] =
       knownSummaryValue(rewritten, Set.empty) match {
         case Some(cheap: CheapExpr[K]) => loopCheap(cheap)
-        case _                                   => rewritten
+        case _                         => rewritten
       }
 
     def loopBool(ex: BoolExpr[K]): BoolExpr[K] =
@@ -545,9 +561,11 @@ object GlobalInlining {
                     if (args.tail.isEmpty && isIdentity(summary.lambda))
                       Some(args.head)
                     else
-                      shouldInline(summary, args, remainingInlineBudget).map { cost =>
-                        remainingInlineBudget = (remainingInlineBudget - cost).max(0)
-                        loop(inlineApplyArgs(summary.lambda, args))
+                      shouldInline(summary, args, remainingInlineBudget).map {
+                        cost =>
+                          remainingInlineBudget =
+                            (remainingInlineBudget - cost).max(0)
+                          loop(inlineApplyArgs(summary.lambda, args))
                       }
                   }
             }
@@ -563,7 +581,7 @@ object GlobalInlining {
       summary: LambdaSummary[K],
       args: NonEmptyList[Expr[K]],
       remainingBudget: Int
-  ): Option[Int] = {
+  ): Option[Int] =
     if (summary.exposesFreeMutableAnon) None
     else if (summary.arity != args.length) None
     else {
@@ -636,22 +654,21 @@ object GlobalInlining {
         else None
       }
     }
-  }
 
   private def shouldInlineReference[K](summary: InlineSummary[K]): Boolean =
     summary match {
       case summary: LambdaSummary[K] =>
         summary.lambda.captures.isEmpty &&
-          InlineBenefitModel.shouldInlineTinyReference(
-            summary.bodyWeight,
-            summary.containsWhileExpr
-          )
-      case summary: ValueSummary[K]  =>
+        InlineBenefitModel.shouldInlineTinyReference(
+          summary.bodyWeight,
+          summary.containsWhileExpr
+        )
+      case summary: ValueSummary[K] =>
         !summary.exposesFreeMutableAnon &&
-          InlineBenefitModel.shouldInlineTinyReference(
-            summary.bodyWeight,
-            summary.containsWhileExpr
-          )
+        InlineBenefitModel.shouldInlineTinyReference(
+          summary.bodyWeight,
+          summary.containsWhileExpr
+        )
     }
 
   private def resolvesToLambda[A](expr: Expr[A]): Option[Lambda[A]] =
@@ -672,9 +689,9 @@ object GlobalInlining {
     expr match {
       // A call with even one argument weighs at least four.
       case App(_, _) => false
-      case _ =>
+      case _         =>
         (isTriviallyCheap(expr) || exprWeight(expr) <= CheapArgWeightBudget) &&
-          Expr.isStable(expr)
+        Expr.isStable(expr)
     }
 
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
@@ -685,15 +702,10 @@ object GlobalInlining {
           true
         case head :: tail =>
           head match {
-            case Literal(_) |
-                LitInt64(_) |
-                MakeEnum(_, 0, _) |
-                MakeStruct(0) |
-                ZeroNat |
-                (_: TrueConst.type) =>
+            case Literal(_) | LitInt64(_) | MakeEnum(_, 0, _) | MakeStruct(0) |
+                ZeroNat | (_: TrueConst.type) =>
               loop(tail)
-            case App(cons: ConsExpr, args)
-                if args.length == cons.arity =>
+            case App(cons: ConsExpr, args) if args.length == cons.arity =>
               loop(args.toList ::: tail)
             case _ =>
               false
@@ -706,7 +718,7 @@ object GlobalInlining {
   private def isDirectForwardedValue[A](expr: Expr[A]): Boolean =
     expr match {
       case Local(_) | ClosureSlot(_) => true
-      case _                                             => false
+      case _                         => false
     }
 
   @annotation.tailrec
@@ -715,8 +727,7 @@ object GlobalInlining {
       case App(fn, args)
           if args.forall(isDirectForwardedValue) &&
             (fn match {
-              case Global(_, _, _) | Local(_) |
-                  ClosureSlot(_) | MakeStruct(_) |
+              case Global(_, _, _) | Local(_) | ClosureSlot(_) | MakeStruct(_) |
                   MakeEnum(_, _, _) | SuccNat =>
                 true
               case _ =>
@@ -752,7 +763,8 @@ object GlobalInlining {
     recoverTopLevelLambda(expr) match {
       case lam: Lambda[K] =>
         val bodyWeight = exprWeight(expr)
-        if ((bodyWeight > InlineBodyWeightBudget) || lam.recursiveName.nonEmpty) None
+        if ((bodyWeight > InlineBodyWeightBudget) || lam.recursiveName.nonEmpty)
+          None
         else {
           Some(
             LambdaSummary(
@@ -785,13 +797,11 @@ object GlobalInlining {
           Some(structExpr)
         case ZeroNat =>
           Some(ZeroNat)
-        case App(cons @ MakeEnum(_, arity, _), args)
-            if args.length == arity =>
+        case App(cons @ MakeEnum(_, arity, _), args) if args.length == arity =>
           args.toList
             .traverse(knownValue)
             .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(cons @ MakeStruct(arity), args)
-            if args.length == arity =>
+        case App(cons @ MakeStruct(arity), args) if args.length == arity =>
           args.toList
             .traverse(knownValue)
             .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
@@ -799,8 +809,8 @@ object GlobalInlining {
           knownValue(arg)
             .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
         case PrevNat(of) =>
-          knownValue(of).collect {
-            case App(SuccNat, NonEmptyList(prev, Nil)) => prev
+          knownValue(of).collect { case App(SuccNat, NonEmptyList(prev, Nil)) =>
+            prev
           }
         // There is no case for the read of a field. A field is read out of
         // a CheapExpr, and the only ones with a known value here are a
@@ -835,13 +845,17 @@ object GlobalInlining {
     def loopExpr(ex: Expr[A], boundMuts: Set[Long]): Set[Long] =
       ex match {
         case Lambda(captures, _, _, body) =>
-          captures.iterator.foldLeft(loopExpr(body, boundMuts)) { case (acc, cap) =>
-            acc ++ loopExpr(cap, boundMuts)
+          captures.iterator.foldLeft(loopExpr(body, boundMuts)) {
+            case (acc, cap) =>
+              acc ++ loopExpr(cap, boundMuts)
           }
         case WhileExpr(cond, effectExpr, result) =>
           val resultIds =
             if (boundMuts(result.ident)) Set.empty else Set(result.ident)
-          resultIds ++ loopBool(cond, boundMuts) ++ loopExpr(effectExpr, boundMuts)
+          resultIds ++ loopBool(cond, boundMuts) ++ loopExpr(
+            effectExpr,
+            boundMuts
+          )
         case App(fn, args) =>
           args.iterator.foldLeft(loopExpr(fn, boundMuts)) { case (acc, arg) =>
             acc ++ loopExpr(arg, boundMuts)
@@ -851,14 +865,18 @@ object GlobalInlining {
         case LetMut(name, in) =>
           loopExpr(in, boundMuts + name.ident)
         case If(cond, thenExpr, elseExpr) =>
-          loopBool(cond, boundMuts) ++ loopExpr(thenExpr, boundMuts) ++ loopExpr(
+          loopBool(cond, boundMuts) ++ loopExpr(
+            thenExpr,
+            boundMuts
+          ) ++ loopExpr(
             elseExpr,
             boundMuts
           )
         case SwitchVariant(on, _, cases, default) =>
           loopExpr(on, boundMuts) ++
-            cases.iterator.foldLeft(Set.empty[Long]) { case (acc, (_, branch)) =>
-              acc ++ loopExpr(branch, boundMuts)
+            cases.iterator.foldLeft(Set.empty[Long]) {
+              case (acc, (_, branch)) =>
+                acc ++ loopExpr(branch, boundMuts)
             } ++
             default.fold(Set.empty[Long])(loopExpr(_, boundMuts))
         case Always(cond, thenExpr) =>
@@ -871,9 +889,8 @@ object GlobalInlining {
           loopExpr(ge.arg, boundMuts)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) |
-            LocalAnon(_) | Literal(_) | LitInt64(_) |
-            MakeEnum(_, _, _) | MakeStruct(_) |
+        case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
           Set.empty
       }
