@@ -65,7 +65,7 @@ maintain a separate backend, put that artifact on your test classpath and
 paste the body into `mlLibrary` to check it at compile time.
 
 ```scala
-import dev.bosatsu.MatchlessSyntax.*
+import dev.bosatsu.matchless.Syntax.*
 
 val expr = mlLibrary("""
   (with-origins [["core_alpha" "9.1.0"]]

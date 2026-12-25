@@ -31,7 +31,7 @@ import dev.bosatsu.{
 import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.MatchlessSyntax.{matchless, matchlessBool, ml, mlBool}
+import Syntax.{matchless, matchlessBool, ml, mlBool}
 import dev.bosatsu.edn.MatchlessEdnLaws
 import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
 import dev.bosatsu.codegen.CompilationSource

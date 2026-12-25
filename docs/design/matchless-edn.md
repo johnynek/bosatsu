@@ -20,7 +20,7 @@ The expensive call only belongs on the true branch. The input and expected
 output show exactly where the binding moves.
 
 ```scala
-import dev.bosatsu.MatchlessSyntax.*
+import dev.bosatsu.matchless.Syntax.*
 import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
 import dev.bosatsu.matchless.{LocalPassOptions, PostLoweringCleanup}
 
@@ -428,9 +428,9 @@ the old forms. Keep typed output unchanged.
 
 ## Scala 3 macro
 
-[MatchlessSyntax](../../core/src/main/scala/dev/bosatsu/MatchlessSyntax.scala)
+[matchless.Syntax](../../core/src/main/scala/dev/bosatsu/matchless/Syntax.scala)
 provides six public inline readers in the main `compiler-core` artifact.
-Scala 3 backends can import `dev.bosatsu.MatchlessSyntax.*` in their own
+Scala 3 backends can import `dev.bosatsu.matchless.Syntax.*` in their own
 tests with just the regular core dependency. The structural comparison
 helpers used in this repo's tests stay in test sources.
 
@@ -584,7 +584,7 @@ Target the boundaries where different trees could accidentally print alike.
 
 ## Macro checks
 
-[MatchlessSyntaxTest](../../core/src/test/scala/dev/bosatsu/MatchlessSyntaxTest.scala)
+[SyntaxTest](../../core/src/test/scala/dev/bosatsu/matchless/SyntaxTest.scala)
 checks constructor fidelity, origin evaluation and a library body copied
 from `show` on both targets.
 [MatchlessSyntaxPublicApiTest](../../core/src/test/scala/example/backend/MatchlessSyntaxPublicApiTest.scala)

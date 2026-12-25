@@ -17,7 +17,7 @@ import dev.bosatsu.{
 }
 import cats.Eval
 import cats.Order
-import dev.bosatsu.MatchlessSyntax.ml
+import Syntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.DataRepr

@@ -1,9 +1,9 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.FromTypedExpr
+import dev.bosatsu.matchless.Syntax.ml
 import dev.bosatsu.matchless
 import cats.Show
-import dev.bosatsu.MatchlessSyntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.genValidUtf
 import dev.bosatsu.IorMethods.IorExtension

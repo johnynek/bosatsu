@@ -1,13 +1,13 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 import dev.bosatsu.edn.{MatchlessEdn, MatchlessEdnLaws}
 import dev.bosatsu.library.{Name, Version}
+import dev.bosatsu.{Identifier, Lit, PackageName}
 
-class MatchlessSyntaxTest extends munit.FunSuite {
-  import dev.bosatsu.matchless.*
-  import dev.bosatsu.matchless.Expr.{TrueExpr, UnitExpr, isTrueExpr}
-  import MatchlessSyntax.*
+class SyntaxTest extends munit.FunSuite {
+  import Expr.{TrueExpr, UnitExpr, isTrueExpr}
+  import Syntax.*
   import MatchlessEdnLaws.{exact, read}
 
   private inline def checkExpr(inline text: String): Unit =

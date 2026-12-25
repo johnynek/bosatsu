@@ -5,7 +5,7 @@ import dev.bosatsu.{Identifier, Lit, matchless as Matchless, rankn}
 import cats.data.NonEmptyList
 
 import Identifier.Bindable
-import dev.bosatsu.MatchlessSyntax.ml
+import Syntax.ml
 import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
 
 class MatchlessApplyArgsTest extends munit.FunSuite {

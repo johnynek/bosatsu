@@ -1,9 +1,9 @@
 package example.backend
 
 import dev.bosatsu.{Identifier, PackageName}
-import dev.bosatsu.MatchlessSyntax.*
 import dev.bosatsu.edn.MatchlessEdn
 import dev.bosatsu.library.{Name, Version}
+import dev.bosatsu.matchless.Syntax.*
 import dev.bosatsu.matchless.{BoolExpr, Expr, Global}
 import scala.compiletime.testing.typeCheckErrors
 

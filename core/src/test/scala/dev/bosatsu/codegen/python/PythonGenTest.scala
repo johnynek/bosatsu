@@ -1,8 +1,8 @@
 package dev.bosatsu.codegen.python
 
 import dev.bosatsu.matchless.FromTypedExpr
+import dev.bosatsu.matchless.Syntax.ml
 import dev.bosatsu.matchless
-import dev.bosatsu.MatchlessSyntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.bindIdentGen
 import dev.bosatsu.IorMethods.IorExtension

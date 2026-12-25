@@ -1,26 +1,26 @@
-package dev.bosatsu
+package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 import dev.bosatsu.edn.{Edn, EdnCodec, MatchlessEdn}
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.matchless.{Expr as Tree, *}
 import dev.bosatsu.rankn.DataRepr
+import dev.bosatsu.{Identifier, Lit, PackageName, library}
 import scala.quoted.{Expr as Q, Quotes, Type}
 
 /** Build Matchless trees from constant EDN strings in Scala 3.
   *
-  * Import `dev.bosatsu.MatchlessSyntax.*` to use `ml("(f x)")` for expressions
+  * Import `dev.bosatsu.matchless.Syntax.*` to use `ml("(f x)")` for expressions
   * and `mlBool("(= x 0)")` for predicates. Parsing happens at compile time.
   * For runtime strings use [[dev.bosatsu.edn.MatchlessEdn]].
   */
-object MatchlessSyntax {
+object Syntax {
   /** The origin of a global in library `show --ir matchless` output. */
   type LibraryScope = (library.Name, library.Version)
 
   /** Build an expression with `from` as the origin of every global. Scala
     * evaluates `from` once, even when the expression contains no globals.
     */
-  inline def matchless[A](from: A)(inline str: String): Tree[A] =
+  inline def matchless[A](from: A)(inline str: String): Expr[A] =
     ${ exprImpl[A]('from, 'str) }
 
   /** Build a predicate with the same origin semantics as [[matchless]]. */
@@ -28,7 +28,7 @@ object MatchlessSyntax {
     ${ boolImpl[A]('from, 'str) }
 
   /** Build an expression with `()` as the origin of every global. */
-  inline def ml(inline str: String): Tree[Unit] =
+  inline def ml(inline str: String): Expr[Unit] =
     ${ exprImpl[Unit]('{ () }, 'str) }
 
   /** Build a predicate with `()` as the origin of every global. */
@@ -38,7 +38,7 @@ object MatchlessSyntax {
   /** Build an expression preserving each global's library and version from
     * the `with-origins` table.
     */
-  inline def mlLibrary(inline str: String): Tree[LibraryScope] =
+  inline def mlLibrary(inline str: String): Expr[LibraryScope] =
     ${ libraryExprImpl('str) }
 
   /** Build a predicate preserving the library origins as in [[mlLibrary]]. */
@@ -78,7 +78,7 @@ object MatchlessSyntax {
 
   private def exprImpl[A: Type](from: Q[A], str: Q[String])(using
       Quotes
-  ): Q[Tree[A]] = {
+  ): Q[Expr[A]] = {
     val tree =
       checked(str, MatchlessEdn.exprCodec[Unit], "parseExpr", Some("mlLibrary"))
     new Lift[Unit, A](_ => from).expression(tree)
@@ -98,7 +98,7 @@ object MatchlessSyntax {
 
   private def libraryExprImpl(
       str: Q[String]
-  )(using Quotes): Q[Tree[LibraryScope]] =
+  )(using Quotes): Q[Expr[LibraryScope]] =
     new Lift[LibraryScope, LibraryScope](scope).expression(
       checked(str, MatchlessEdn.exprCodec[LibraryScope], "parseExpr")
     )
@@ -215,7 +215,7 @@ object MatchlessSyntax {
         Block(bindings, root.asTerm).asExprOf[T]
       }
 
-    def expression(e: Tree[In]): Q[Tree[A]] = complete(expr(e))
+    def expression(e: Expr[In]): Q[Expr[A]] = complete(expr(e))
     def predicate(b: BoolExpr[In]): Q[BoolExpr[A]] = complete(bool(b))
 
     private def cell(m: LocalAnonMut): Q[LocalAnonMut] =
@@ -239,9 +239,9 @@ object MatchlessSyntax {
         '{ GetEnumElement(${ cheap(x) }, ${ Q(tag) }, ${ Q(i) }, ${ Q(size) }, ${ Q(fam) }) }
     }
 
-    private def expr(e: Tree[In]): Q[Tree[A]] = bounded(exprNode(e))
+    private def expr(e: Expr[In]): Q[Expr[A]] = bounded(exprNode(e))
 
-    private def exprNode(e: Tree[In]): Q[Tree[A]] = e match {
+    private def exprNode(e: Expr[In]): Q[Expr[A]] = e match {
       case c: CheapExpr[In]      => cheap(c)
       case MakeStruct(n)         => '{ MakeStruct(${ Q(n) }) }
       case MakeEnum(tag, n, fam) =>
