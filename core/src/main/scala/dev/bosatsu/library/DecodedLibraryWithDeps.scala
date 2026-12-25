@@ -16,7 +16,8 @@ import dev.bosatsu.{
   PackageName,
   PackageMap,
   Par,
-  Referant
+  Referant,
+  TypedExpr
 }
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.hashing.{Algo, Hashed}
@@ -488,7 +489,7 @@ object DecodedLibraryWithDeps {
                         pack.program._1
                           .getLet(b)
                           .toList
-                          .flatMap(_._2.globals)
+                          .flatMap { case (_, expr) => TypedExpr.globalsForCodegen(expr) }
                           .flatMap { case globalIdent @ (pn, _) =>
                             dl.depFor(pn).map { depDl =>
                               (depDl.nameVersion, globalIdent)

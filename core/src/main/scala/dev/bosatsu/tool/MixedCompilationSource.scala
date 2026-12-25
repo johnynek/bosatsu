@@ -626,7 +626,7 @@ private[bosatsu] object MixedCompilationSource {
           case bindable: Identifier.Bindable =>
             scopedPackages.get(key).flatMap(_.toMap.get(packageName))
               .flatMap(_.program._1.getLet(bindable)).toList
-              .flatMap(_._2.globals)
+              .flatMap { case (_, expr) => TypedExpr.globalsForCodegen(expr) }
               .map { case (dependency, name) =>
                 (depFor(key, dependency), dependency, name)
               }

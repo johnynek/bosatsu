@@ -2674,9 +2674,8 @@ object TypedExpr {
 
     /** Here are all the global names inside this expression
       */
-    def globals: Set[(PackageName, Identifier)] = {
-      TypedExpr.collectGlobalRefs(self)
-    }
+    def globals: Set[(PackageName, Identifier)] =
+      TypedExpr.collectGlobalRefs(self, forCodegen = false)
   }
 
   def zonkMeta[F[_]: Applicative, A](te: TypedExpr[A])(
@@ -4145,21 +4144,35 @@ object TypedExpr {
   }
 
   private def collectPatternGlobalRefs(
-      pattern: Pattern[(PackageName, Identifier.Constructor), Type]
+      pattern: Pattern[(PackageName, Constructor), Type],
+      forCodegen: Boolean
   ): Set[(PackageName, Identifier)] = {
     type GlobalsWriter[X] = Writer[Set[(PackageName, Identifier)], X]
     pattern
-      .traverseStruct[GlobalsWriter, (PackageName, Identifier.Constructor)] {
+      .traversePattern[GlobalsWriter, (PackageName, Constructor), Type](
         (name, parts) =>
-          Writer.tell(Set((name._1, name._2: Identifier))) *> parts.map(inner =>
-            Pattern.PositionalStruct(name, inner)
-          )
-      }
+          Writer(parts.written + name, Pattern.PositionalStruct(name, parts.value)),
+        Monad[GlobalsWriter].pure(_),
+        parts => {
+          // PatternCompiler accumulates a named splice in reverse order
+          // when more items follow it. A trailing splice is already a tail.
+          val needsReverse = forCodegen && parts.value.tails.exists {
+            case Pattern.ListPart.NamedList(_) :: _ :: _ => true
+            case _                                       => false
+          }
+          val refs =
+            if (needsReverse)
+              parts.written + ((PackageName.PredefName, PredefNames.reverse))
+            else parts.written
+          Writer(refs, Pattern.ListPat(parts.value))
+        }
+      )
       .written
   }
 
   private def collectGlobalRefs[A](
-      te: TypedExpr[A]
+      te: TypedExpr[A],
+      forCodegen: Boolean
   ): Set[(PackageName, Identifier)] = {
     type GlobalsWriter[X] = Writer[Set[(PackageName, Identifier)], X]
     te.traverseUp[GlobalsWriter] {
@@ -4169,8 +4182,8 @@ object TypedExpr {
         Writer
           .tell(
             branches.foldMap { branch =>
-              collectPatternGlobalRefs(branch.pattern) |
-                branch.guardPattern.foldMap(collectPatternGlobalRefs)
+              collectPatternGlobalRefs(branch.pattern, forCodegen) |
+                branch.guardPattern.foldMap(collectPatternGlobalRefs(_, forCodegen))
             }
           )
           .as(m)
@@ -4179,9 +4192,15 @@ object TypedExpr {
     }.written
   }
 
+  // Tree shaking runs before Matchless adds calls for pattern captures.
+  private[bosatsu] def globalsForCodegen[A](
+      te: TypedExpr[A]
+  ): Set[(PackageName, Identifier)] =
+    collectGlobalRefs(te, forCodegen = true)
+
   def usedGlobals[A](
       te: TypedExpr[A]
   ): State[Set[(PackageName, Identifier)], TypedExpr[A]] =
-    State.modify[Set[(PackageName, Identifier)]](_ ++ collectGlobalRefs(te))
+    State.modify[Set[(PackageName, Identifier)]](_ ++ te.globals)
       .as(te)
 }

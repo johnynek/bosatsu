@@ -595,6 +595,46 @@ main = foo_before_bar
     }
   }
 
+  test("tree shaking keeps reverse for named list splices before other items") {
+    TestUtils.checkPackageMap("""
+def before(xs: List[Int]) -> List[Int]:
+  match xs:
+    case ([*pre, 1, *rest] | [*pre, 0, *rest]) if rest matches [1, *_]: pre
+    case _: []
+
+def after(xs: List[Int]) -> List[Int]:
+  match xs:
+    case [*_, 1, *rest]: rest
+    case _: []
+
+def guard(xs: List[Int]) -> List[Int]:
+  match xs:
+    case _ if xs matches [*pre, 1, *_]: pre
+    case _: []
+""") { pm =>
+      val pack = TestUtils.testPackage
+      val predef = PackageName.PredefName
+      def check(name: String, needsReverse: Boolean): Unit = {
+        val main = Identifier.Name(name)
+        val (_, expr) = pm.toMap(pack).program._1.getLet(main)
+          .getOrElse(fail(s"missing $name"))
+        assert(!expr.globals((predef, PredefNames.reverse)))
+        val shaken = PackageMap.treeShake(pm, Set((pack, main)))
+        assertEquals(
+          shaken.toMap(predef).program._1.getLet(PredefNames.reverse).isDefined,
+          needsReverse
+        )
+        Par.withEC {
+          ClangGen(shaken).renderMain(pack, main, Code.Ident("run_main"))
+            .fold(err => fail(err.display.render(80)), _ => ())
+        }
+      }
+      check("before", needsReverse = true)
+      check("after", needsReverse = false)
+      check("guard", needsReverse = true)
+    }
+  }
+
   test("lifting an outer function keeps the identity first lifted in its body") {
     TestUtils.checkPackageMap("""
       |struct Box(value: Int)
