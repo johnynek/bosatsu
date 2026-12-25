@@ -1,8 +1,10 @@
 package dev.bosatsu
 
 import cats.data.{Chain, Ior}
+import dev.bosatsu.edn.MatchlessEdnLaws
 import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
-import dev.bosatsu.tool.{Output, ShowEdn}
+import dev.bosatsu.matchless.{App, ExprTraversal}
+import dev.bosatsu.tool.{MatchlessShowLaws, Output, ShowEdn}
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
@@ -118,17 +120,28 @@ class LongListLiteralTest extends FunSuite {
       )
 
       modes.foreach { flags =>
-        val (rendered, appMarker) = module.runWith(files)(command ::: flags) match {
-          case Right(Output.ShowOutput(show, _)) =>
-            (ShowEdn.showDoc(show).render(100), raw"\(app\b".r)
+        val applications = module.runWith(files)(command ::: flags) match {
+          case Right(Output.ShowOutput(show: Output.ShowValue.Matchless, _)) =>
+            // Matchless prints constructor applications as enum forms. Check
+            // the rendered trees exactly before counting their applications.
+            val rendered = ShowEdn.showDoc(show).render(100)
+            MatchlessShowLaws.checkDefinitions(show, MatchlessEdnLaws.parse(rendered))
+            show.packages.iterator.flatMap(_.defs).map { case (_, expr) =>
+              ExprTraversal.foldNodes(expr, 0) {
+                case (n, App(_, _)) => n + 1
+                case (n, _)         => n
+              }
+            }.sum
+          case Right(Output.ShowOutput(show: Output.ShowValue.Typed, _)) =>
+            raw"\(app\b".r.findAllIn(ShowEdn.showDoc(show).render(100)).size
           case Right(Output.JsonOutput(json, _)) =>
-            (json.render, "\"app\"".r)
+            "\"app\"".r.findAllIn(json.render).size
           case Right(other) =>
             fail(s"expected show result, got $other")
           case Left(error) =>
             throw error
         }
-        assertEquals(appMarker.findAllIn(rendered).size, size, s"flags $flags")
+        assertEquals(applications, size, s"flags $flags")
       }
     }
   }
