@@ -42,7 +42,7 @@ object BuiltinCompareDomain {
     else
       Int64Intrinsics.get(pack, fnName) match {
         case Some(Int64Intrinsics.Intrinsic.EqInt64) => Some(Int64Domain)
-        case _ => None
+        case _                                       => None
       }
 
   private def cmpBuiltinDomain[A](fn: Expr[A]): Option[BuiltinCompareDomain] =
@@ -58,7 +58,7 @@ object BuiltinCompareDomain {
       case Global(_, pack, name) =>
         Int64Intrinsics.get(pack, name) match {
           case Some(Int64Intrinsics.Intrinsic.CmpInt64) => Some(Int64Domain)
-          case _ => None
+          case _                                        => None
         }
       case _ => None
     }

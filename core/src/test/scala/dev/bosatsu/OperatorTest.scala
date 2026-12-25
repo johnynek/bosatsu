@@ -172,7 +172,9 @@ test = TestSuite("precedence",
     )
   }
 
-  test("String and Float64 equality predicates can be imported as operator ==") {
+  test(
+    "String and Float64 equality predicates can be imported as operator =="
+  ) {
     runBosatsuTest(
       List("""
 package Test

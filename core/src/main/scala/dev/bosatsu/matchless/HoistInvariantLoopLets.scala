@@ -77,7 +77,8 @@ object HoistInvariantLoopLets {
           LetBool(arg, recurExpr(value), recurBool(in))
         case LetMutBool(name, in) =>
           LetMutBool(name, recurBool(in))
-        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) |
+            CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which hold no loops
           b
       }
@@ -110,8 +111,8 @@ object HoistInvariantLoopLets {
         case PrevNat(of) =>
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex
       }

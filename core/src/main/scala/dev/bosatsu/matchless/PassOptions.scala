@@ -12,7 +12,7 @@ final case class PassOptions(enabled: Set[Pass]) {
       enabled.collect {
         case Pass.HoistInvariantLoopLets =>
           LocalPass.HoistInvariantLoopLets
-        case Pass.ReuseConstructors      =>
+        case Pass.ReuseConstructors =>
           LocalPass.ReuseConstructors
       }
     )

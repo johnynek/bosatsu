@@ -118,7 +118,10 @@ object Expr {
         case (LocalAnonMut(left), LocalAnonMut(right)) =>
           java.lang.Long.compare(left, right)
 
-        case (App(_, NonEmptyList(_, _ :: Nil)), App(_, NonEmptyList(_, _ :: Nil))) =>
+        case (
+              App(_, NonEmptyList(_, _ :: Nil)),
+              App(_, NonEmptyList(_, _ :: Nil))
+            ) =>
           compareApp2(left, right)
         case (App(fnL, argsL), App(fnR, argsR)) =>
           val c1 = compareExpr(fnL, fnR)
@@ -247,9 +250,9 @@ object Expr {
       case _                  => false
     }
 
-  /** Can we re-evaluate this expression across writes to Matchless cells?
-    * The bindings and the facts that make field reads valid must still hold.
-    * This conservative check also excludes loops, which read a result cell.
+  /** Can we re-evaluate this expression across writes to Matchless cells? The
+    * bindings and the facts that make field reads valid must still hold. This
+    * conservative check also excludes loops, which read a result cell.
     */
   def isStable[A](expr: Expr[A]): Boolean =
     !hasSideEffect(expr) && !readsMutable(expr)
@@ -263,7 +266,7 @@ object Expr {
       case GetStructElement(base, _, _)     => readsMutable(base)
       case LocalAnonMut(_)                  => true
       case _: CheapExpr[A] | _: ConsExpr    => false
-      case _ =>
+      case _                                =>
         ExprTraversal.existsValue(expr, enterBodies = true) {
           case LocalAnonMut(_) | WhileExpr(_, _, _) => true
           case _                                    => false
@@ -280,7 +283,7 @@ object Expr {
         case head :: tail =>
           if (checkExpr(head)) true
           else loopExprList(tail)
-        case Nil          =>
+        case Nil =>
           false
       }
 
@@ -290,7 +293,7 @@ object Expr {
         case (_, branch) :: tail =>
           if (checkExpr(branch)) true
           else loopBranches(tail)
-        case Nil                 =>
+        case Nil =>
           false
       }
 
@@ -341,9 +344,9 @@ object Expr {
           loopExpr(ge.arg)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
-        case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
-            MakeStruct(_) | SuccNat | ZeroNat =>
+        case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Global(_, _, _) |
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            SuccNat | ZeroNat =>
           false
       }
 
@@ -360,7 +363,7 @@ object Expr {
         case head :: tail =>
           if (checkExpr(head)) true
           else loopExprList(tail)
-        case Nil          =>
+        case Nil =>
           false
       }
 
@@ -370,7 +373,7 @@ object Expr {
         case (_, branch) :: tail =>
           if (checkExpr(branch)) true
           else loopBranches(tail)
-        case Nil                 =>
+        case Nil =>
           false
       }
 
@@ -421,8 +424,8 @@ object Expr {
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
         case Local(_) | ClosureSlot(_) | LocalAnonMut(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat =>
+            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            SuccNat | ZeroNat =>
           false
       }
 
@@ -446,7 +449,7 @@ object Expr {
   def isIdentity[A](expr: Expr[A]): Boolean =
     expr match {
       case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
-      case _                                                => false
+      case _                                                 => false
     }
 
   def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
@@ -500,7 +503,7 @@ object Expr {
       case _ =>
         ExprTraversal.existsValue(expr, enterBodies = false) {
           case SetMut(_, _) | WhileExpr(_, _, _) => true
-          case _                                  => false
+          case _                                 => false
         }
     }
 
@@ -518,19 +521,18 @@ object Expr {
     CheckVariantSet.one(e, 1, boolFamArities)
 }
 
-/** A side-effect-free Matchless operand. Start with a reference or literal
-  * and optionally follow a chain of field reads. Predicates and projections
-  * can use it directly because it contains no calls, bindings, control flow
-  * or writes.
+/** A side-effect-free Matchless operand. Start with a reference or literal and
+  * optionally follow a chain of field reads. Predicates and projections can use
+  * it directly because it contains no calls, bindings, control flow or writes.
   *
-  * Within the same scope and state, a valid read can be dropped or repeated.
-  * A LocalAnonMut or a projection of it can change across a write. Check
-  * Expr.isStable before moving a read across writes, or snapshot the value
-  * with Let or LetBool. Keep field reads under the guards that justify them.
+  * Within the same scope and state, a valid read can be dropped or repeated. A
+  * LocalAnonMut or a projection of it can change across a write. Check
+  * Expr.isStable before moving a read across writes, or snapshot the value with
+  * Let or LetBool. Keep field reads under the guards that justify them.
   *
-  * Aim for loads or immediates with no fresh allocation per use. The type
-  * makes no allocation guarantee. For example, C can initialize a global
-  * or allocate a cached large Int literal on its first read.
+  * Aim for loads or immediates with no fresh allocation per use. The type makes
+  * no allocation guarantee. For example, C can initialize a global or allocate
+  * a cached large Int literal on its first read.
   */
 sealed trait CheapExpr[+A] extends Expr[A]
 
@@ -559,7 +561,7 @@ private[matchless] object PredefGlobal {
   def unapply[A](expr: Expr[A]): Option[Bindable] =
     expr match {
       case Global(_, PackageName.PredefName, name) => Some(name)
-      case _                                      => None
+      case _                                       => None
     }
 }
 
@@ -779,7 +781,10 @@ object BoolExpr {
       }
   }
 
-  def referencesBindable[A](boolExpr: BoolExpr[A], target: Bindable): Boolean = {
+  def referencesBindable[A](
+      boolExpr: BoolExpr[A],
+      target: Bindable
+  ): Boolean = {
     def checkBool(boolExpr: BoolExpr[A]): Boolean =
       loopBool(boolExpr)
 
@@ -788,7 +793,7 @@ object BoolExpr {
       boolExpr match {
         case Compare(_, left, _, right) =>
           Expr.referencesBindable(left, target) ||
-            Expr.referencesBindable(right, target)
+          Expr.referencesBindable(right, target)
         case EqualsNat(expr, _) =>
           Expr.referencesBindable(expr, target)
         case And(left, right) =>
@@ -823,7 +828,7 @@ object BoolExpr {
       boolExpr match {
         case Compare(_, left, _, right) =>
           Expr.referencesLocalAnon(left, target) ||
-            Expr.referencesLocalAnon(right, target)
+          Expr.referencesLocalAnon(right, target)
         case EqualsNat(expr, _) =>
           Expr.referencesLocalAnon(expr, target)
         case And(left, right) =>
@@ -909,7 +914,11 @@ object CheckVariantSet {
       case Some(n) => withSize(expr, expect, n, famArities)
     }
 
-  def one[A](expr: CheapExpr[A], tag: Int, family: List[Int]): CheckVariantSet[A] =
+  def one[A](
+      expr: CheapExpr[A],
+      tag: Int,
+      family: List[Int]
+  ): CheckVariantSet[A] =
     CheckVariantSet(expr, NonEmptyList.one(tag), None, family)
 
   def withSize[A](
@@ -921,7 +930,7 @@ object CheckVariantSet {
     // Only raw input can override an arity. Index a large family just once.
     val same = tags.tail match {
       case Nil => family.lift(tags.head).contains(size)
-      case _ =>
+      case _   =>
         val arities = family.toVector
         tags.forall(tag => arities.lift(tag).contains(size))
     }
@@ -1027,7 +1036,7 @@ case class SwitchVariant[+A](
       sameExpr(from, until) match {
         case Some(single) =>
           single
-        case None         =>
+        case None =>
           val split = from + ((until - from) / 2)
           val left = build(from, split)
           val right = build(split, until)

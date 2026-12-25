@@ -37,11 +37,9 @@ object ExprAnalysis {
         case If(cond, thenExpr, elseExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr) + loopExpr(elseExpr)
         case SwitchVariant(on, _, cases, default) =>
-          1 + loopExpr(on) + cases.iterator
-            .map { case (_, branch) =>
-              loopExpr(branch)
-            }
-            .sum + default.fold(0)(loopExpr)
+          1 + loopExpr(on) + cases.iterator.map { case (_, branch) =>
+            loopExpr(branch)
+          }.sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
         case PrevNat(of) =>
@@ -75,8 +73,8 @@ object ExprAnalysis {
   }
 
   /** Cost estimate for inlining and loop hoisting. This includes some
-    * computations outside CheapExpr, such as a single predecessor step.
-    * Check Expr.isStable separately before moving work across writes.
+    * computations outside CheapExpr, such as a single predecessor step. Check
+    * Expr.isStable separately before moving work across writes.
     */
   def isTriviallyCheap[A](value: Expr[A]): Boolean =
     value match {
@@ -85,7 +83,7 @@ object ExprAnalysis {
       // A decrement of an existing operand is usually cheap even on
       // backends that may allocate the result.
       case PrevNat(_: CheapExpr[A]) => true
-      case cons: ConsExpr =>
+      case cons: ConsExpr           =>
         cons.arity == 0
       case _ =>
         false
@@ -125,9 +123,8 @@ object ExprAnalysis {
         case SwitchVariant(on, _, cases, default) =>
           val acc0 = loopCheap(on, acc)
           val acc1 = default.fold(acc0)(loopExpr(_, acc0))
-          cases.foldLeft(acc1) {
-            case (accN, (_, branch)) =>
-              loopExpr(branch, accN)
+          cases.foldLeft(acc1) { case (accN, (_, branch)) =>
+            loopExpr(branch, accN)
           }
         case Always(cond, thenExpr) =>
           loopExpr(thenExpr, loopBool(cond, acc))
@@ -142,8 +139,8 @@ object ExprAnalysis {
         case gs: GetStructElement[?] =>
           loopCheap(gs.arg, acc)
         case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Literal(_) |
-            LitInt64(_) |
-            MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
+            LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
+            ZeroNat =>
           acc
       }
 

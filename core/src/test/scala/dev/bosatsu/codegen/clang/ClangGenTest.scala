@@ -69,7 +69,10 @@ class ClangGenTest extends munit.ScalaCheckSuite {
     }
   }
 
-  private def extractCFunction(code: String, mangledNameFragment: String): String = {
+  private def extractCFunction(
+      code: String,
+      mangledNameFragment: String
+  ): String = {
     val start = code.indexOf(mangledNameFragment)
     assert(start >= 0, code)
     val headerStart = code.lastIndexOf("BValue ", start)
@@ -92,7 +95,11 @@ class ClangGenTest extends munit.ScalaCheckSuite {
     val pm = typeCheckPackages(srcs)
     val pack = Parser.unsafeParse(Package.parser, srcs.last).name
     Par.withEC {
-      ClangGen(pm).renderMain(pack, Identifier.Name(main), Code.Ident("run_main"))
+      ClangGen(pm).renderMain(
+        pack,
+        Identifier.Name(main),
+        Code.Ident("run_main")
+      )
     } match {
       case Left(err)  => fail(err.toString)
       case Right(doc) => doc.render(120)
@@ -105,7 +112,10 @@ class ClangGenTest extends munit.ScalaCheckSuite {
 
     def lineReads(name: String, line: String): Boolean = {
       val trimmed = line.trim
-      if (trimmed.startsWith(s"BValue $name") || trimmed.startsWith(s"_Bool $name")) {
+      if (
+        trimmed
+          .startsWith(s"BValue $name") || trimmed.startsWith(s"_Bool $name")
+      ) {
         val eqIdx = line.indexOf('=')
         (eqIdx >= 0) && line.substring(eqIdx + 1).contains(name)
       } else if (trimmed.startsWith(s"$name =")) {
@@ -131,8 +141,7 @@ class ClangGenTest extends munit.ScalaCheckSuite {
         mat => {
           val matched = mat.matched.nn
           mapping.getOrElseUpdate(
-            matched,
-            {
+            matched, {
               val renamed = s"$prefix$next"
               next += 1
               renamed
@@ -305,7 +314,8 @@ main = foldr_local
           assert(!rendered.contains("return call_fn3(bsts_c_b_loop"))
           assert(
             """BSTS_STATIC_FN_INIT\(3,\s*bsts_c_t_lambda__loop""".r
-              .findFirstIn(rendered).isEmpty
+              .findFirstIn(rendered)
+              .isEmpty
           )
       }
     }
@@ -342,7 +352,9 @@ main = has_two
     }
   }
 
-  test("segmented end-anchored list search lowers to one suffix-positioning loop in C") {
+  test(
+    "segmented end-anchored list search lowers to one suffix-positioning loop in C"
+  ) {
     val pm = typeCheckPackage("""package Test
 
 def find_before_one(xs):
@@ -365,7 +377,8 @@ main = find_before_one
         fail(err.toString)
       case Right(doc) =>
         val rendered = doc.render(120)
-        val findBeforeOne = extractCFunction(rendered, "_l_find__before__one(BValue")
+        val findBeforeOne =
+          extractCFunction(rendered, "_l_find__before__one(BValue")
         val whileCount = "while \\(".r.findAllMatchIn(findBeforeOne).length
         val selfAdvancingTemps =
           """(bsts_c_a_\d+) = get_tagless_index\(\1, 1\);""".r
@@ -420,7 +433,9 @@ main = classify
           rendered
         )
         assert(
-          rendered.contains("BSTS_TINY_STRING_LITERAL(5, 97, 98, 99, 100, 101)"),
+          rendered.contains(
+            "BSTS_TINY_STRING_LITERAL(5, 97, 98, 99, 100, 101)"
+          ),
           rendered
         )
         // one code point, two bytes of UTF-8
@@ -437,7 +452,11 @@ main = classify
         val classify =
           extractCFunction(doc.render(120), "_l_classify(BValue")
             .takeWhile(_ != '}')
-        assertEquals("bsts_c_t_strlit".r.findAllIn(classify).length, 1, classify)
+        assertEquals(
+          "bsts_c_t_strlit".r.findAllIn(classify).length,
+          1,
+          classify
+        )
         assertEquals(
           "BSTS_TINY_STRING_LITERAL".r.findAllIn(classify).length,
           3,
@@ -460,10 +479,16 @@ main = classify
     assertEquals("bsts_integer_cmp_zero".r.findAllIn(code).length, 2, code)
     assertEquals("bsts_string_cmp".r.findAllIn(code).length, 1, code)
     assertEquals("bsts_string_equals".r.findAllIn(code).length, 1, code)
-    assertEquals("bsts_char_code_point_from_value".r.findAllIn(code).length, 2, code)
+    assertEquals(
+      "bsts_char_code_point_from_value".r.findAllIn(code).length,
+      2,
+      code
+    )
   }
 
-  test("embedded NUL string comparisons negate equality and share one literal") {
+  test(
+    "embedded NUL string comparisons negate equality and share one literal"
+  ) {
     val fn = ml"""
       (fn [s]
         [(if (= s "ab\u0000cde") 1 0)
@@ -473,7 +498,10 @@ main = classify
     assertEquals("bsts_string_equals".r.findAllIn(code).length, 2, code)
     assertEquals("!bsts_string_equals".r.findAllIn(code).length, 1, code)
     assertEquals("BSTS_STATIC_STRING_INIT".r.findAllIn(code).length, 1, code)
-    assert(code.contains("""BSTS_STATIC_STRING_INIT(6, "ab" "\x0" "cde")"""), code)
+    assert(
+      code.contains("""BSTS_STATIC_STRING_INIT(6, "ab" "\x0" "cde")"""),
+      code
+    )
     assert(!code.contains("bsts_string_from_utf8_bytes_copy"), code)
   }
 
@@ -520,15 +548,23 @@ main = foo_before_bar
 
     (hasFooRenderedE, fooBeforeBarRenderedE) match {
       case (Right(hasFooDoc), Right(fooBeforeBarDoc)) =>
-        val hasFoo = extractCFunction(hasFooDoc.render(120), "_l_has__foo(BValue")
+        val hasFoo =
+          extractCFunction(hasFooDoc.render(120), "_l_has__foo(BValue")
         val fooBeforeBar =
-          extractCFunction(fooBeforeBarDoc.render(120), "_l_foo__before__bar(BValue")
+          extractCFunction(
+            fooBeforeBarDoc.render(120),
+            "_l_foo__before__bar(BValue"
+          )
 
         assertEquals("while \\(".r.findAllMatchIn(hasFoo).length, 0, hasFoo)
         assert(hasFoo.contains("foo"), hasFoo)
         assertEquals(deadCTemps(hasFoo), Set.empty, hasFoo)
 
-        assertEquals("while \\(".r.findAllMatchIn(fooBeforeBar).length, 2, fooBeforeBar)
+        assertEquals(
+          "while \\(".r.findAllMatchIn(fooBeforeBar).length,
+          2,
+          fooBeforeBar
+        )
         assert(fooBeforeBar.contains("foo"), fooBeforeBar)
         assert(fooBeforeBar.contains("bar"), fooBeforeBar)
         assertEquals(deadCTemps(fooBeforeBar), Set.empty, fooBeforeBar)
@@ -551,7 +587,9 @@ main = foo_before_bar
       .map(_.group(1).nn)
       .toList
 
-  test("a recursive function passed as a value has a declaration before its static closure") {
+  test(
+    "a recursive function passed as a value has a declaration before its static closure"
+  ) {
     val code = renderedC(
       List("""package Test
         |
@@ -581,7 +619,9 @@ main = foo_before_bar
     assert(code.contains(s"BValue main_value = BSTS_VALUE_FROM_PTR(&$name);"))
   }
 
-  test("identity definitions and first-class constructors share one C function pointer") {
+  test(
+    "identity definitions and first-class constructors share one C function pointer"
+  ) {
     TestUtils.checkPackageMap("""
       |struct Box(value: Int)
       |def keep(x: Int): x
@@ -592,17 +632,23 @@ main = foo_before_bar
       Par.withEC {
         val gen = ClangGen(pm)
         val pack = TestUtils.testPackage
-        val code = gen.renderMain(pack, Identifier.Name("main"), Code.Ident("run_main"))
+        val code = gen
+          .renderMain(pack, Identifier.Name("main"), Code.Ident("run_main"))
           .fold(err => fail(err.display.render(80)), _.render(120))
         val targets = List("keep", "same", "wrap").map { name =>
           val symbol = gen.generatedName((), pack, Identifier.Name(name)).name
           val prefix = s"#define $symbol "
-          code.linesIterator.find(_.startsWith(prefix))
-            .getOrElse(fail(s"missing alias for $name")).stripPrefix(prefix)
+          code.linesIterator
+            .find(_.startsWith(prefix))
+            .getOrElse(fail(s"missing alias for $name"))
+            .stripPrefix(prefix)
         }
         assertEquals(targets.distinct.size, 1)
         val shared = targets.head
-        assertEquals(code.linesIterator.count(_.startsWith(s"static BValue $shared(")), 1)
+        assertEquals(
+          code.linesIterator.count(_.startsWith(s"static BValue $shared(")),
+          1
+        )
         val values = staticUnaryFunctions(code).filter(_._2 == shared)
         assertEquals(values.size, 1)
         val main = extractCFunction(code, "bsts_init_Test_l_main(void)")
@@ -633,7 +679,11 @@ def guard(xs: List[Int]) -> List[Int]:
       val predef = PackageName.PredefName
       def check(name: String, needsReverse: Boolean): Unit = {
         val main = Identifier.Name(name)
-        val (_, expr) = pm.toMap(pack).program._1.getLet(main)
+        val (_, expr) = pm
+          .toMap(pack)
+          .program
+          ._1
+          .getLet(main)
           .getOrElse(fail(s"missing $name"))
         assert(!expr.globals((predef, PredefNames.reverse)))
         val shaken = PackageMap.treeShake(pm, Set((pack, main)))
@@ -642,7 +692,8 @@ def guard(xs: List[Int]) -> List[Int]:
           needsReverse
         )
         Par.withEC {
-          ClangGen(shaken).renderMain(pack, main, Code.Ident("run_main"))
+          ClangGen(shaken)
+            .renderMain(pack, main, Code.Ident("run_main"))
             .fold(err => fail(err.display.render(80)), _ => ())
         }
       }
@@ -662,10 +713,13 @@ def guard(xs: List[Int]) -> List[Int]:
       // Keep Predef from introducing an earlier identity.
       val onlyMain = PackageMap.treeShake(pm, Set((pack, main)))
       Par.withEC {
-        val code = ClangGen(onlyMain).renderMain(pack, main, Code.Ident("run_main"))
+        val code = ClangGen(onlyMain)
+          .renderMain(pack, main, Code.Ident("run_main"))
           .fold(err => fail(err.display.render(80)), _.render(120))
         // Both outer lambdas refer to the same constructor.
-        val lifted = code.linesIterator.filter(_.startsWith("static BValue bsts_c_t_lambda"))
+        val lifted = code.linesIterator.filter(
+          _.startsWith("static BValue bsts_c_t_lambda")
+        )
         assertEquals(lifted.size, 3, code)
       }
     }
@@ -848,8 +902,8 @@ main = use
         )
         assert(!add1Fn.contains("call_fn2("), add1Fn)
         assert(!add1Fn.contains("bsts_glob_Test_l_add__alias2"), add1Fn)
-      }
     }
+  }
 
   test(
     "top-level unit-arg function remains direct when nested matches share False branches"
@@ -978,7 +1032,9 @@ main = pick
     }
   }
 
-  test("CheckVariantSet guards compile to direct variant membership comparisons") {
+  test(
+    "CheckVariantSet guards compile to direct variant membership comparisons"
+  ) {
     val mainExpr = ml"""
       (fn [v]
         (cond
@@ -1012,7 +1068,10 @@ main = pick
       mainExpr: matchless.Expr[Unit],
       externalFns: Map[PackageName, List[(Identifier.Bindable, Type)]]
   ): String =
-    renderMatchlessProgram(List(Identifier.Name("main") -> mainExpr), externalFns)
+    renderMatchlessProgram(
+      List(Identifier.Name("main") -> mainExpr),
+      externalFns
+    )
 
   private def renderMatchlessProgram(
       definitions: List[(Identifier.Bindable, matchless.Expr[Unit])],
@@ -1060,7 +1119,9 @@ main = pick
       .fold(err => fail(err.toString), _.render(120))
   }
 
-  test("C prepares a stable loop parameter once and retains its original value") {
+  test(
+    "C prepares a stable loop parameter once and retains its original value"
+  ) {
     def render(update: matchless.Expr[Unit]): String = {
       val main = ml"""
         (fn [f g]
@@ -1084,7 +1145,10 @@ main = pick
     // Passing the callback on still needs the BValue, even in the same call.
     val forwarded = render(ml"(g !0)")
     assert(forwarded.contains("bsts_prepare_call(bsts_c_b_g0)"), forwarded)
-    assert(forwarded.contains("call_prepared1(bsts_c_l_call0, bsts_c_a_0)"), forwarded)
+    assert(
+      forwarded.contains("call_prepared1(bsts_c_l_call0, bsts_c_a_0)"),
+      forwarded
+    )
 
     // A write on just one path invalidates dispatch for the entire loop.
     val changes = render(ml"(if !1 $twice (do (set! !0 g) false))")
@@ -1114,7 +1178,8 @@ main = pick
   }
 
   test("C unboxes a fixed countdown and a resetting counter without cloning") {
-    val code = renderedC(List("""
+    val code = renderedC(
+      List("""
 package Fixed
 
 export run
@@ -1131,7 +1196,9 @@ def run(stop: Int) -> Int:
         else:
           go(rem.sub(1), next)
   go(50, 0)
-"""), "run")
+"""),
+      "run"
+    )
     val fn = extractCFunction(code, "Fixed_l_run(")
     assertEquals("while ".r.findAllIn(fn).length, 1, fn)
     assertEquals("int64_t ".r.findAllIn(fn).length, 2, fn)
@@ -1169,7 +1236,8 @@ def run(stop: Int) -> Int:
   }
 
   test("C tests a computed seed once and keeps the original loop on failure") {
-    val code = renderedC(List("""
+    val code = renderedC(
+      List("""
 package Guarded
 
 export run
@@ -1181,7 +1249,9 @@ def run(n: Int, initial: Int) -> (Int, Int, Int):
       if done.eq_Int(2): (rem, done, acc)
       else: go(rem.sub(1), done.add(1), acc.add(1))
   go(n.mul(n).add(1), 0, initial)
-"""), "run")
+"""),
+      "run"
+    )
     val fn = extractCFunction(code, "Guarded_l_run(")
     val check = fn.indexOf("bsts_integer_is_small(")
     assertEquals("Predef_l_mul".r.findAllIn(fn).length, 1, fn)
@@ -1200,7 +1270,8 @@ def run(n: Int, initial: Int) -> (Int, Int, Int):
   }
 
   test("C keeps a pair in a loop and saves both old fields before a swap") {
-    val code = renderedC(List("""
+    val code = renderedC(
+      List("""
 package Products
 export rotate
 
@@ -1214,7 +1285,9 @@ def rotate(n: Int, a: Int, b: Int) -> Int:
       if x.eq_Int(17): y
       else: go(rem.sub(1), Pair(y, x))
   go(n, Pair(a, b))
-"""), "rotate")
+"""),
+      "rotate"
+    )
     val fn = extractCFunction(code, "Products_l_rotate(")
     assert(!fn.contains("alloc_struct"), fn)
     assert(!fn.contains("get_struct_index"), fn)
@@ -1224,8 +1297,11 @@ def rotate(n: Int, a: Int, b: Int) -> Int:
     assert(loop.contains(" = bsts_c_b_x0;"), fn)
   }
 
-  test("C selects a flat worker for projections but boxes the same function as a value") {
-    val code = renderedC(List("""
+  test(
+    "C selects a flat worker for projections but boxes the same function as a value"
+  ) {
+    val code = renderedC(
+      List("""
 package Products
 export move, use
 
@@ -1237,15 +1313,27 @@ def move(a: Int, b: Int) -> (Int, Int):
 def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> Int:
   (x, y) = move(a, b)
   x.add(y).add(call(move, b, a))
-"""), "use")
+"""),
+      "use"
+    )
     val fn = extractCFunction(code, "Products_l_use(")
     assert(fn.contains("bsts_c_fields_bsts_glob_Products_l_move("), fn)
     assert(fn.contains(".f0;") && fn.contains(".f1;"), fn)
-    assert(code.contains("BSTS_STATIC_FN_INIT(2, bsts_glob_Products_l_move)"), code)
-    assert(code.contains("return alloc_struct2(bsts_c_result.f0, bsts_c_result.f1);"), code)
+    assert(
+      code.contains("BSTS_STATIC_FN_INIT(2, bsts_glob_Products_l_move)"),
+      code
+    )
+    assert(
+      code.contains(
+        "return alloc_struct2(bsts_c_result.f0, bsts_c_result.f1);"
+      ),
+      code
+    )
   }
 
-  test("a product worker preserves parameter order and lets that shadow parameters") {
+  test(
+    "a product worker preserves parameter order and lets that shadow parameters"
+  ) {
     // Construct the final Matchless body so inlining cannot remove the
     // call or rename the shadowing let before the worker is selected.
     val swap = Identifier.Name("swap")
@@ -1257,15 +1345,25 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     ).linesIterator.map(_.trim).mkString(" ")
 
     val worker = "bsts_c_fields_bsts_glob_Test_l_swap"
-    assert(code.contains(s"$worker(BValue bsts_c_b_z0, BValue bsts_c_b_a0)"), code)
+    assert(
+      code.contains(s"$worker(BValue bsts_c_b_z0, BValue bsts_c_b_a0)"),
+      code
+    )
     assert(code.contains("BValue bsts_c_b_saved0 = bsts_c_b_z0;"), code)
     assert(code.contains("BValue bsts_c_b_z1 = bsts_c_b_a0;"), code)
-    assert(code.contains("return (struct bsts_c_product2){bsts_c_b_z1, bsts_c_b_saved0};"), code)
+    assert(
+      code.contains(
+        "return (struct bsts_c_product2){bsts_c_b_z1, bsts_c_b_saved0};"
+      ),
+      code
+    )
     assert(code.contains(s"$worker(bsts_c_b_z0, bsts_c_b_a0)"), code)
     assert(code.contains(s"$worker(bsts_c_b_a0, bsts_c_b_z0)"), code)
   }
 
-  test("C specializes direct Predef Int unit adjustments and bounds chain depth") {
+  test(
+    "C specializes direct Predef Int unit adjustments and bounds chain depth"
+  ) {
     import matchless.{Expr, Literal}
 
     val predef = PackageName.PredefName
@@ -1275,7 +1373,10 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
     val intBinType =
       Type.Fun(NonEmptyList.of(Type.IntType, Type.IntType), Type.IntType)
     val externals = Map[PackageName, List[(Identifier.Bindable, Type)]](
-      predef -> List(PredefNames.add -> intBinType, PredefNames.sub -> intBinType),
+      predef -> List(
+        PredefNames.add -> intBinType,
+        PredefNames.sub -> intBinType
+      ),
       other -> List(PredefNames.add -> intBinType)
     )
 
@@ -1327,7 +1428,8 @@ def use(a: Int, b: Int, call: ((Int, Int) -> (Int, Int), Int, Int) -> Int) -> In
 
     val rounds = 75
     val chain = (0 until rounds).foldLeft(operand: Expr[Unit]) { (tail, _) =>
-      val afterIncrements = ml"(Bosatsu.Predef/add (Bosatsu.Predef/add 1 $tail) 1)"
+      val afterIncrements =
+        ml"(Bosatsu.Predef/add (Bosatsu.Predef/add 1 $tail) 1)"
       ml"(Bosatsu.Predef/add (Bosatsu.Predef/add -1 $afterIncrements) -1)"
     }
     val code = render(chain)
@@ -1400,7 +1502,9 @@ main = pick
     }
   }
 
-  test("SwitchVariant on an enum with one variant with fields reads no tag word") {
+  test(
+    "SwitchVariant on an enum with one variant with fields reads no tag word"
+  ) {
     TestUtils.checkPackageMap("""
 enum Many:
   A(x)
@@ -1480,12 +1584,16 @@ main = (scale, run)
       "main"
     )
     // a long call can be laid out over several lines
-    val scale = extractCFunction(rendered, "_l_scale(BValue").replaceAll("\\s+", " ")
+    val scale =
+      extractCFunction(rendered, "_l_scale(BValue").replaceAll("\\s+", " ")
     // the variant is read from the tag word
     assert(scale.contains("if (get_variant(bsts_c_b_s0) == 0)"), scale)
     assert(scale.contains("else if (get_variant(bsts_c_b_s0) == 1)"), scale)
     // and the fields come after it
-    assert("= get_enum_index\\(bsts_c_b_s0, 1\\);".r.findFirstIn(scale).nonEmpty, scale)
+    assert(
+      "= get_enum_index\\(bsts_c_b_s0, 1\\);".r.findFirstIn(scale).nonEmpty,
+      scale
+    )
     // every variant is built with its tag: with fields it is allocated,
     // without it is an immediate
     assert(scale.contains("return alloc_enum1(0, "), scale)
@@ -1501,12 +1609,22 @@ main = (scale, run)
       run
     )
     // Jump is the last variant, so it is the default of a total match
-    assertEquals("case \\d+:".r.findAllIn(run).toList, List("case 0:", "case 1:", "case 2:", "case 3:"), run)
+    assertEquals(
+      "case \\d+:".r.findAllIn(run).toList,
+      List("case 0:", "case 1:", "case 2:", "case 3:"),
+      run
+    )
     assertEquals("default:".r.findAllIn(run).length, 1, run)
-    assertEquals("get_enum_index\\(bsts_c_b_op0, 0\\)".r.findAllIn(run).length, 2, run)
+    assertEquals(
+      "get_enum_index\\(bsts_c_b_op0, 0\\)".r.findAllIn(run).length,
+      2,
+      run
+    )
   }
 
-  test("a choice between two constants of an enum is a choice between their tags") {
+  test(
+    "a choice between two constants of an enum is a choice between their tags"
+  ) {
     val rendered = renderedC(
       List("""package Test
 
@@ -1539,7 +1657,9 @@ main = (pick, flip)
     assert(flip.contains("return (BValue)(bsts_c_b_b0 == 1);"), flip)
   }
 
-  test("SwitchVariant with a wildcard branch lowers to a C switch with that default") {
+  test(
+    "SwitchVariant with a wildcard branch lowers to a C switch with that default"
+  ) {
     val rendered = renderedC(
       List("""package Test
 
@@ -1564,7 +1684,8 @@ main = classify
 """),
       "classify"
     )
-    val classify = extractCFunction(rendered, "_l_classify(BValue").replaceAll("\\s+", " ")
+    val classify =
+      extractCFunction(rendered, "_l_classify(BValue").replaceAll("\\s+", " ")
     assertEquals(
       "case \\d+:".r.findAllIn(classify).toList,
       List("case 0:", "case 1:", "case 2:", "case 3:"),
@@ -1708,8 +1829,16 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(offset.contains("uint8_t "), offset)
     assert(offset.contains(" < 128"), offset)
     assert(!offset.contains("_l_add("), offset)
-    assert(offset.indexOf("bsts_integer_from_uint64(") > offset.lastIndexOf("while ("), offset)
-    assert(offset.indexOf("bsts_integer_add(") > offset.lastIndexOf("while ("), offset)
+    assert(
+      offset.indexOf("bsts_integer_from_uint64(") > offset.lastIndexOf(
+        "while ("
+      ),
+      offset
+    )
+    assert(
+      offset.indexOf("bsts_integer_add(") > offset.lastIndexOf("while ("),
+      offset
+    )
 
     val dots = cursor("dots")
     assert(dots.contains("bsts_string_char_at("), dots)
@@ -1771,21 +1900,29 @@ main = (plus, times, minus)
       2,
       rendered
     )
-    assertEquals("uint32_t bsts_c_l_int".r.findAllIn(rendered).length, 2, rendered)
+    assertEquals(
+      "uint32_t bsts_c_l_int".r.findAllIn(rendered).length,
+      2,
+      rendered
+    )
     // built on first use and kept, as a top level value is
     val reads =
       "return bsts_read_or_build\\(&bsts_c_t_lit\\d+, bsts_c_t_lit__cons\\d+\\);".r
     assertEquals(reads.findAllIn(rendered).length, 2, rendered)
     val readFn = "bsts_c_t_lit__read\\d+\\(\\)".r
     val plus = readFn.findFirstIn(extractCFunction(rendered, "_l_plus(BValue"))
-    val times = readFn.findFirstIn(extractCFunction(rendered, "_l_times(BValue"))
-    val minus = readFn.findFirstIn(extractCFunction(rendered, "_l_minus(BValue"))
+    val times =
+      readFn.findFirstIn(extractCFunction(rendered, "_l_times(BValue"))
+    val minus =
+      readFn.findFirstIn(extractCFunction(rendered, "_l_minus(BValue"))
     assert(plus.nonEmpty, rendered)
     assertEquals(times, plus, rendered)
     assert(minus.nonEmpty && (minus != plus), rendered)
   }
 
-  test("an integer literal is cached exactly when the runtime would allocate it") {
+  test(
+    "an integer literal is cached exactly when the runtime would allocate it"
+  ) {
     // The runtime holds a signed 63 bit Int in the BValue itself. Any other
     // is allocated, also one that an int64_t holds.
     val rendered = renderedC(
@@ -1811,7 +1948,10 @@ main = (
     def body(name: String): String =
       extractCFunction(rendered, s"_l_$name(BValue")
 
-    assert(body("int32__max").contains("bsts_integer_from_int(2147483647)"), rendered)
+    assert(
+      body("int32__max").contains("bsts_integer_from_int(2147483647)"),
+      rendered
+    )
     List(
       "past__int32" -> "2147483648",
       "below__int32" -> "-2147483649",
@@ -1829,7 +1969,9 @@ main = (
         .map { name =>
           val fn = body(name)
           assert(!fn.contains("bsts_integer_from_int"), fn)
-          readFn.findFirstIn(fn).getOrElse(fail(s"$name builds its literal on each call: $fn"))
+          readFn
+            .findFirstIn(fn)
+            .getOrElse(fail(s"$name builds its literal on each call: $fn"))
         }
     assertEquals(cached.distinct.length, 4, rendered)
 
@@ -1854,7 +1996,9 @@ main = (
     assert(!rendered.contains("INT64_MIN"), rendered)
   }
 
-  test("an Int64 conversion of a literal exposed by inlining a helper is folded") {
+  test(
+    "an Int64 conversion of a literal exposed by inlining a helper is folded"
+  ) {
     val rendered = renderedC(
       List(
         float64Pack,
@@ -1904,7 +2048,10 @@ main = (small, large, seven, add_seven)
     val seven = extractCFunction(rendered, "bsts_init_Test_l_seven(void)")
     assert(seven.contains("return bsts_int64_from_int64(7);"), seven)
     val addSeven =
-      extractCFunction(rendered, "bsts_glob_Test_l_add__seven(BValue bsts_c_b_x0)")
+      extractCFunction(
+        rendered,
+        "bsts_glob_Test_l_add__seven(BValue bsts_c_b_x0)"
+      )
     assert(addSeven.contains("bsts_int64_from_int64(7)"), addSeven)
     assert(!addSeven.contains("bsts_integer_from_int"), addSeven)
     assert(!rendered.contains("int__low__bits__to__Int64("), rendered)
@@ -1954,7 +2101,9 @@ main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before
     // some_bool, some_i64, some_none and holds
     bodies.take(4).foreach { body =>
       assert(
-        "return alloc_tagless1\\(bsts_c_b_\\w+\\);".r.findFirstIn(body).nonEmpty,
+        "return alloc_tagless1\\(bsts_c_b_\\w+\\);".r
+          .findFirstIn(body)
+          .nonEmpty,
         body
       )
     }
@@ -1962,7 +2111,9 @@ main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before
     val wrap = bodies(4)
     assert(!wrap.contains("alloc_"), wrap)
     assert(
-      "\\(BValue (bsts_c_b_\\w+)\\) \\{\\s+return \\1;".r.findFirstIn(wrap).nonEmpty,
+      "\\(BValue (bsts_c_b_\\w+)\\) \\{\\s+return \\1;".r
+        .findFirstIn(wrap)
+        .nonEmpty,
       wrap
     )
 
@@ -1983,7 +2134,9 @@ main = (some_bool, some_i64, some_none, holds, wrap, middle_number, None, Before
     )
   }
 
-  test("Int64 operators compile to direct calls of the runtime's inline functions") {
+  test(
+    "Int64 operators compile to direct calls of the runtime's inline functions"
+  ) {
     val rendered = renderedC(
       List(
         float64Pack,
@@ -2051,7 +2204,9 @@ main = (arith, 0)
     assert(!arith.contains("bsts_integer_from_int"), arith)
   }
 
-  test("the C header defines every Int64 external inline but the checked conversions") {
+  test(
+    "the C header defines every Int64 external inline but the checked conversions"
+  ) {
     // An Int64 operation is promised to compile to fixed machine code.
     // Generated C calls each external by name, so that holds when the
     // header it includes defines the function inline.
@@ -2060,8 +2215,8 @@ main = (arith, 0)
     // `external def name(` and `external name:`, but not `external type`.
     // Matched a line at a time: Scala.js has no multiline flag.
     val externalDecl = "external (?:def )?([a-z][A-Za-z0-9_]*)[(:].*".r
-    val externals = int64Pack.linesIterator.collect {
-      case externalDecl(name) => name.nn
+    val externals = int64Pack.linesIterator.collect { case externalDecl(name) =>
+      name.nn
     }.toList
     // These two branch on the size of an Int or the range of a Float64
     // and call into the runtime.
@@ -2139,7 +2294,8 @@ main = (arith, 0)
             "bsts_glob_Euler_l_P6_l_int__loop(bsts_c_b_n0,"
           )
         )
-        val staticLambda = """BSTS_STATIC_FN_INIT\(2,\s*bsts_c_t_lambda\d+\)""".r
+        val staticLambda =
+          """BSTS_STATIC_FN_INIT\(2,\s*bsts_c_t_lambda\d+\)""".r
         assert(staticLambda.findFirstIn(rendered).nonEmpty)
         assert(
           !rendered.contains("call_fn2(bsts_glob_Euler_l_P6_l_int__loop")
@@ -2147,18 +2303,22 @@ main = (arith, 0)
     }
   }
 
-  test("C list spills bound expression depth and preserve operand evaluation order") {
+  test(
+    "C list spills bound expression depth and preserve operand evaluation order"
+  ) {
     val size = 300
     val firstTrace = 12345
     val lastTrace = 67890
     val first = s"""trace("list", $firstTrace)"""
     val last = s"""trace("list", $lastTrace)"""
-    val items = List.tabulate(size) {
-      case 0                          => first
-      case index if index == size - 1 => last
-      case index if index == size / 2 => "*middle"
-      case index                      => s"offset.add($index)"
-    }.mkString(", ")
+    val items = List
+      .tabulate(size) {
+        case 0                          => first
+        case index if index == size - 1 => last
+        case index if index == size / 2 => "*middle"
+        case index                      => s"offset.add($index)"
+      }
+      .mkString(", ")
     def renderBuild(body: String): String = {
       val pm = typeCheckPackage(
         s"""package Test
@@ -2169,31 +2329,42 @@ main = (arith, 0)
            |main = build
            |""".stripMargin
       )
-      val rendered = Par.withEC {
-        ClangGen(pm).renderMain(
-          PackageName.parts("Test"),
-          Identifier.Name("main"),
-          Code.Ident("run_main")
-        )
-      }.fold(err => fail(err.toString), _.render(120))
+      val rendered = Par
+        .withEC {
+          ClangGen(pm).renderMain(
+            PackageName.parts("Test"),
+            Identifier.Name("main"),
+            Code.Ident("run_main")
+          )
+        }
+        .fold(err => fail(err.toString), _.render(120))
       extractCFunction(rendered, "_l_build(BValue")
     }
 
     def assertTraceOrder(build: String): Unit = {
       val firstCall = build.indexOf(s"bsts_integer_from_int($firstTrace)")
       val lastCall = build.indexOf(s"bsts_integer_from_int($lastTrace)")
-      assert(firstCall >= 0 && lastCall > firstCall, "expected traces in list order")
+      assert(
+        firstCall >= 0 && lastCall > firstCall,
+        "expected traces in list order"
+      )
     }
 
     val build = renderBuild(s"[$items]")
     val spills = build.linesIterator.count { line =>
       line.trim.startsWith("BValue bsts_c_l_app__tail")
     }
-    assert(spills > 1, s"expected multiple application tail temporaries, got $spills")
+    assert(
+      spills > 1,
+      s"expected multiple application tail temporaries, got $spills"
+    )
     assertTraceOrder(build)
 
     val maxDepth = maxParenDepth(build)
-    assert(maxDepth <= 40, s"generated C nested parentheses $maxDepth levels deep")
+    assert(
+      maxDepth <= 40,
+      s"generated C nested parentheses $maxDepth levels deep"
+    )
 
     val nestedItems =
       (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
@@ -2201,11 +2372,14 @@ main = (arith, 0)
   }
 
   private def maxParenDepth(code: String): Int =
-    code.foldLeft((0, 0)) {
-      case ((depth, maxDepth), '(') => (depth + 1, math.max(maxDepth, depth + 1))
-      case ((depth, maxDepth), ')') => (depth - 1, maxDepth)
-      case (acc, _)                 => acc
-    }._2
+    code
+      .foldLeft((0, 0)) {
+        case ((depth, maxDepth), '(') =>
+          (depth + 1, math.max(maxDepth, depth + 1))
+        case ((depth, maxDepth), ')') => (depth - 1, maxDepth)
+        case (acc, _)                 => acc
+      }
+      ._2
 
   test("check foldl_List and reverse_concat") {
     assertPredefFns("foldl_List", "reverse_concat")(
@@ -2437,7 +2611,7 @@ main = a
               }
             }
           )
-        }
+      }
     }
   }
 
@@ -2662,12 +2836,16 @@ main = same
       case Right(doc) =>
         val rendered = doc.render(120)
 
-        val beforeString = extractCFunction(rendered, "_l_before__string(BValue")
+        val beforeString =
+          extractCFunction(rendered, "_l_before__string(BValue")
         assert(beforeString.contains("bsts_string_cmp("), beforeString)
         assert(!beforeString.contains("get_variant("), beforeString)
 
         val beforeChar = extractCFunction(rendered, "_l_before__char(BValue")
-        assert(beforeChar.contains("bsts_char_code_point_from_value("), beforeChar)
+        assert(
+          beforeChar.contains("bsts_char_code_point_from_value("),
+          beforeChar
+        )
         assert(!beforeChar.contains("get_variant("), beforeChar)
 
         val lteZero = extractCFunction(rendered, "_l_lte__zero(BValue")
@@ -2681,7 +2859,9 @@ main = same
 
         val neq = extractCFunction(rendered, "_l_neq(BValue")
         assert(
-          neq.contains("bsts_integer_equals") || neq.contains("bsts_integer_cmp"),
+          neq.contains("bsts_integer_equals") || neq.contains(
+            "bsts_integer_cmp"
+          ),
           neq
         )
         assert(!neq.contains("get_variant("), neq)
@@ -3048,7 +3228,10 @@ main = same
         |""".stripMargin
 
     val parsed = NonEmptyList.of(
-      (("float", LocationMap(floatPkg)), Parser.unsafeParse(Package.parser, floatPkg)),
+      (
+        ("float", LocationMap(floatPkg)),
+        Parser.unsafeParse(Package.parser, floatPkg)
+      ),
       (("test", LocationMap(src)), Parser.unsafeParse(Package.parser, src))
     )
     val pm = Par.noParallelism {
@@ -3173,9 +3356,10 @@ main = same
       val std = gen.ExternalResolver.stdExternals
       val resolver =
         if (allowExternal) std
-        else std.filter((_, packageName, name) =>
-          packageName != extPackage || name != externalName
-        )
+        else
+          std.filter((_, packageName, name) =>
+            packageName != extPackage || name != externalName
+          )
       gen.renderMain(
         PackageName.parts("Test"),
         Identifier.Name("main"),
@@ -3202,7 +3386,8 @@ main = same
       )
     }
     assertEquals(directExplicitStandard, directLegacy)
-    val directCode = directAllowed.fold(err => fail(err.toString), _.render(120))
+    val directCode =
+      directAllowed.fold(err => fail(err.toString), _.render(120))
     assert(
       directCode.contains("bosatsu_ext_Bosatsu_l_Num_l_Float64.h"),
       directCode
@@ -3216,12 +3401,14 @@ main = same
 
     val deniedDirect = render(directSource, allowExternal = false)
     assert(
-      deniedDirect.swap.toOption.exists(_.isInstanceOf[ClangGen.Error.UnknownValue]),
+      deniedDirect.swap.toOption
+        .exists(_.isInstanceOf[ClangGen.Error.UnknownValue]),
       deniedDirect.toString
     )
 
     val firstClass = render(firstClassSource, allowExternal = true)
-    val firstClassCode = firstClass.fold(err => fail(err.toString), _.render(120))
+    val firstClassCode =
+      firstClass.fold(err => fail(err.toString), _.render(120))
     assert(
       firstClassCode.contains(
         "bsts_glob_Bosatsu_l_Num_l_Float64_l_float32__bits__to__Float64"
@@ -3230,7 +3417,8 @@ main = same
     )
     val deniedFirstClass = render(firstClassSource, allowExternal = false)
     assert(
-      deniedFirstClass.swap.toOption.exists(_.isInstanceOf[ClangGen.Error.UnknownValue]),
+      deniedFirstClass.swap.toOption
+        .exists(_.isInstanceOf[ClangGen.Error.UnknownValue]),
       deniedFirstClass.toString
     )
   }
@@ -3253,31 +3441,38 @@ main = same
       explicitResolver <- List(false, true)
     } {
       val mainPackage =
-        if (usesProgExternal) "package Test\nfrom Bosatsu/Prog import pure\nmain = pure(1)"
+        if (usesProgExternal)
+          "package Test\nfrom Bosatsu/Prog import pure\nmain = pure(1)"
         else "package Test\nmain = 1"
       val sources =
         if (usesProgExternal) List(progPackage, mainPackage)
         else List(mainPackage)
-      val rendered = Par.withEC {
-        val gen = ClangGen(typeCheckPackages(sources))
-        if (explicitResolver)
-          gen.renderMain(
-            rootPackage,
-            mainName,
-            runner,
-            gen.ExternalResolver.stdExternals
-          )
-        else gen.renderMain(rootPackage, mainName, runner)
-      }.fold(err => fail(err.toString), _.render(120))
+      val rendered = Par
+        .withEC {
+          val gen = ClangGen(typeCheckPackages(sources))
+          if (explicitResolver)
+            gen.renderMain(
+              rootPackage,
+              mainName,
+              runner,
+              gen.ExternalResolver.stdExternals
+            )
+          else gen.renderMain(rootPackage, mainName, runner)
+        }
+        .fold(err => fail(err.toString), _.render(120))
 
-      val declaration = "int run_main(BValue main_value, int argc, char** argv);"
+      val declaration =
+        "int run_main(BValue main_value, int argc, char** argv);"
       val declarationIndex = rendered.indexOf(declaration)
       val mainIndex = rendered.indexOf("int main(")
       val callIndex = rendered.indexOf("run_main(main_value, argc, argv)")
       assert(declarationIndex >= 0, rendered)
       assert(declarationIndex < mainIndex, rendered)
       assert(mainIndex < callIndex, rendered)
-      assertEquals(rendered.contains("bosatsu_ext_Bosatsu_l_Prog.h"), usesProgExternal)
+      assertEquals(
+        rendered.contains("bosatsu_ext_Bosatsu_l_Prog.h"),
+        usesProgExternal
+      )
     }
   }
 }

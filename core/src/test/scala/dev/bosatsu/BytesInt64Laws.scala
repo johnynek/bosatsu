@@ -5,8 +5,8 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
 /** `Bosatsu/Bytes` takes and gives `Int64` indexes, lengths and byte values.
-  * These laws compare the evaluator with a `Vector[Byte]` model, with
-  * indexes drawn from the whole `Int64` range.
+  * These laws compare the evaluator with a `Vector[Byte]` model, with indexes
+  * drawn from the whole `Int64` range.
   */
 class BytesInt64Laws extends munit.ScalaCheckSuite {
   override def scalaCheckTestParameters =
@@ -19,7 +19,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
   private def int64Value(value: Value): Long =
     value match {
       case ExternalValue(v: java.lang.Long) => v.longValue
-      case other                            => fail(s"expected Int64 value, found: $other")
+      case other => fail(s"expected Int64 value, found: $other")
     }
 
   private def int64Option(value: Value): Option[Long] =
@@ -32,7 +32,8 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     if (values.isEmpty) PredefImpl.emptyBytes
     else
       ExternalValue(
-        PredefImpl.BytesValue(Bytes.copyFromArray(values.toArray), 0, values.length)
+        PredefImpl
+          .BytesValue(Bytes.copyFromArray(values.toArray), 0, values.length)
       )
 
   private def readBytes(value: Value): Vector[Byte] =
@@ -87,7 +88,10 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val visible = sliceModel(values, start, end)
 
       assertEquals(readBytes(sliced), visible)
-      assertEquals(int64Value(PredefImpl.length_Bytes(sliced)), visible.length.toLong)
+      assertEquals(
+        int64Value(PredefImpl.length_Bytes(sliced)),
+        visible.length.toLong
+      )
 
       // A miss hands the index it was asked for to the default function.
       val expected =
@@ -108,7 +112,8 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val fallback = Long.MinValue + 7L
       assertEquals(
         int64Value(
-          PredefImpl.get_or_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
+          PredefImpl
+            .get_or_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
         ),
         expected.getOrElse(fallback)
       )
@@ -124,7 +129,10 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       start <- genPosition(size)
       end <- genPosition(size)
       idx <- genPosition(size)
-      default <- Gen.oneOf(Gen.const(-1L), Gen.choose(Long.MinValue, Long.MaxValue))
+      default <- Gen.oneOf(
+        Gen.const(-1L),
+        Gen.choose(Long.MinValue, Long.MaxValue)
+      )
     } yield (values.toVector, start, end, idx, default)
 
   test("the 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
@@ -232,7 +240,9 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     }
   }
 
-  test("tabulate_Bytes keeps the low eight bits of each result, in index order") {
+  test(
+    "tabulate_Bytes keeps the low eight bits of each result, in index order"
+  ) {
     forAll(Gen.choose(-3L, 300L), Gen.long, Gen.oneOf(Long.MinValue, -1L, 0L)) {
       (size, offset, nonPositive) =>
         val made =
@@ -241,7 +251,9 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
             FnValue(args => int64(int64Value(args.head) + offset))
           )
         val expected =
-          Vector.tabulate(math.max(size, 0L).toInt)(idx => (idx.toLong + offset).toByte)
+          Vector.tabulate(math.max(size, 0L).toInt)(idx =>
+            (idx.toLong + offset).toByte
+          )
         assertEquals(readBytes(made), expected)
 
         // A count of zero or less never calls the function.
@@ -284,13 +296,14 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     val encoded = Bytes.fromUTF8String(text)
     val value = ExternalValue(PredefImpl.BytesValue(encoded, 0, encoded.length))
     // The byte offset at which each code point starts.
-    val starts = Map(0L -> "a", 1L -> "\u00e9", 3L -> "\u20ac", 6L -> "\ud83d\udc4b")
+    val starts =
+      Map(0L -> "a", 1L -> "\u00e9", 3L -> "\u20ac", 6L -> "\ud83d\udc4b")
 
     forAll(genPosition(encoded.length)) { idx =>
       val got = PredefImpl.utf8_Char_at(value, int64(idx)) match {
         case VOption(None)            => None
         case VOption(Some(Str(char))) => Some(char)
-        case other                    => fail(s"expected Option[Char], found: $other")
+        case other => fail(s"expected Option[Char], found: $other")
       }
       assertEquals(got, starts.get(idx))
     }
@@ -315,7 +328,9 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     )
   }
 
-  test("a Bytes result too long to represent fails instead of coming back empty") {
+  test(
+    "a Bytes result too long to represent fails instead of coming back empty"
+  ) {
     // MUnit's intercept rethrows fatal errors, including this one.
     def assertOutOfMemory(operation: String)(result: => Value): Unit =
       try {
@@ -323,7 +338,10 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
         fail(s"$operation returned $value for a length no Bytes can have")
       } catch {
         case err: OutOfMemoryError =>
-          assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)
+          assert(
+            err.getMessage.startsWith(s"$operation: length "),
+            err.getMessage
+          )
       }
 
     assertOutOfMemory("tabulate_Bytes") {

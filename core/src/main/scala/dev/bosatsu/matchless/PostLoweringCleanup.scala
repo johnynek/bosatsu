@@ -61,7 +61,9 @@ object PostLoweringCleanup {
     ): Expr[A] =
       if (roundsLeft <= 0) current
       else {
-        val next = canonical(postLoweringCleanupRound(current, localPassOptions))
+        val next = canonical(
+          postLoweringCleanupRound(current, localPassOptions)
+        )
         if (structurallyEqual(next, current)) current
         else {
           if (seen.exists(prev => structurallyEqual(prev, next)))

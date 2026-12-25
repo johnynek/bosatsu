@@ -278,13 +278,19 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
 
   def bool(b: BoolExpr[A]): Eval[Edn] = Eval.defer {
     b match {
-      case TrueConst             => Eval.now(EBool(true))
-      case Compare(domain, c, rel, Literal(l)) if BuiltinCompareDomain.ofLiteral(l) == domain =>
+      case TrueConst => Eval.now(EBool(true))
+      case Compare(domain, c, rel, Literal(l))
+          if BuiltinCompareDomain.ofLiteral(l) == domain =>
         expr(c).map(form(relations(rel), _, literal(l)))
       case Compare(domain, l, rel, r) => compare(domain.namespace, l, rel, r)
-      case EqualsNat(c, nat)         =>
+      case EqualsNat(c, nat)          =>
         expr(c).map(form(if (nat.isZero) "nat/zero?" else "nat/succ?", _))
-      case CheckVariantSet(c, NonEmptyList(tag @ (0 | 1), Nil), None, 0 :: 0 :: Nil) =>
+      case CheckVariantSet(
+            c,
+            NonEmptyList(tag @ (0 | 1), Nil),
+            None,
+            0 :: 0 :: Nil
+          ) =>
         expr(c).map { value =>
           // Numeric and character literals are also EDN symbols, but only
           // references may stand alone as a predicate.
@@ -298,8 +304,10 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         expr(c).map { value =>
           val layout = size.toList.map(s => number(s)) :+ numbers(fam)
           tags.tail match {
-            case Nil => form("variant?", (value :: number(tags.head) :: layout)*)
-            case _   => form("variant-set?", (value :: numbers(tags.toList) :: layout)*)
+            case Nil =>
+              form("variant?", (value :: number(tags.head) :: layout)*)
+            case _ =>
+              form("variant-set?", (value :: numbers(tags.toList) :: layout)*)
           }
         }
       case And(l, r) =>

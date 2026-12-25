@@ -42,8 +42,9 @@ object ProtoNaming {
 
   private def capitalizeToken(token: String): String =
     token.headOption match {
-      case Some(ch) => ch.toUpper.toString + token.drop(1).toLowerCase(Locale.ROOT)
-      case None     => ""
+      case Some(ch) =>
+        ch.toUpper.toString + token.drop(1).toLowerCase(Locale.ROOT)
+      case None => ""
     }
 
   def constructorBaseName(raw: String): String = {
@@ -73,7 +74,10 @@ object ProtoNaming {
 
   // A field scope uses snake_case suffixes. Types and constructors share
   // a package-wide scope and use PascalCase, including numeric suffixes.
-  private[protobuf] final class NameScope(reserved: Set[String], separator: String) {
+  final private[protobuf] class NameScope(
+      reserved: Set[String],
+      separator: String
+  ) {
     private val used = mutable.Set.from(reserved)
     private val next = mutable.Map.empty[String, Int]
 
@@ -89,7 +93,11 @@ object ProtoNaming {
 
   // Protobuf enums commonly repeat their name in each value (MODE_ACTIVE).
   // Only remove a complete sequence of words, e.g. keep MODE in MODEL.
-  private[protobuf] def enumCaseName(owner: String, typeName: String, value: String): String = {
+  private[protobuf] def enumCaseName(
+      owner: String,
+      typeName: String,
+      value: String
+  ): String = {
     val prefix = tokens(owner).map(capitalizeToken)
     val words = tokens(value).map(capitalizeToken)
     if (words.size > prefix.size && words.startsWith(prefix))
@@ -99,7 +107,8 @@ object ProtoNaming {
 
   // Shared with Gazelle's index. Only the logical proto path is needed.
   def filePackage(fileName: String): PackageName = {
-    val parts = fileName.stripSuffix(".proto").split("/").toList.map(constructorBaseName)
+    val parts =
+      fileName.stripSuffix(".proto").split("/").toList.map(constructorBaseName)
     PackageName.parts("Proto", parts*)
   }
 

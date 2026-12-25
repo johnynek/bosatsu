@@ -102,7 +102,15 @@ tests = TestSuite("all", [
             NonEmptyList.one(Type.Var.Bound("a")),
             SubtypeProof.Derivation.Same
           )
-          (testsName, rec, TypedExpr.Annotation(te, quantifiedTestType, TypedExpr.SubtypeEvidence(proof)))
+          (
+            testsName,
+            rec,
+            TypedExpr.Annotation(
+              te,
+              quantifiedTestType,
+              TypedExpr.SubtypeEvidence(proof)
+            )
+          )
         case other => other
       }
       val rewritten =
@@ -218,7 +226,9 @@ late = Assertion(True, "plain test after prog test")
               ) =>
             assertEquals(packageName, progPackage)
           case other =>
-            fail(s"expected discovery error while evaluating tests, got: $other")
+            fail(
+              s"expected discovery error while evaluating tests, got: $other"
+            )
         }
       }
     )

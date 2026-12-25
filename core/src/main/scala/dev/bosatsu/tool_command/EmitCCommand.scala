@@ -4,11 +4,30 @@ import cats.Show
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import com.monovore.decline.Opts
-import dev.bosatsu.{Identifier, Kind, Package, PackageName, Par, PlatformIO, Region, ReservedPackage, TypeName}
+import dev.bosatsu.{
+  Identifier,
+  Kind,
+  Package,
+  PackageName,
+  Par,
+  PlatformIO,
+  Region,
+  ReservedPackage,
+  TypeName
+}
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.codegen.clang.{ClangGen, ClangTranspiler, Code}
 import dev.bosatsu.rankn.{Type, TypeEnv}
-import dev.bosatsu.tool.{CliException, InterfaceLabels, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
+import dev.bosatsu.tool.{
+  CliException,
+  InterfaceLabels,
+  LocalRuntime,
+  LocalRuntimeManifest,
+  MixedCompilationSource,
+  MixedScopeKey,
+  Output,
+  PackageBindings
+}
 import org.typelevel.paiges.Doc
 import scala.annotation.tailrec
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -28,35 +47,43 @@ object EmitCCommand {
     val progType = Type.const(owner, progName)
     val argsType = Type.TyApply(Type.ListType, Type.StrType)
 
-    def validCallback(tpe: Type): Boolean = Type.splitQuantifiers(tpe)._3 match {
-      case Type.Fun(NonEmptyList(arg, Nil), result) if arg.sameAs(argsType) =>
-        Type.splitQuantifiers(result)._3 match {
-          case Type.TyApply(Type.TyApply(`progType`, _), actual) => actual.sameAs(resultType)
-          case _ => false
-        }
-      case _ => false
-    }
+    def validCallback(tpe: Type): Boolean =
+      Type.splitQuantifiers(tpe)._3 match {
+        case Type.Fun(NonEmptyList(arg, Nil), result) if arg.sameAs(argsType) =>
+          Type.splitQuantifiers(result)._3 match {
+            case Type.TyApply(Type.TyApply(`progType`, _), actual) =>
+              actual.sameAs(resultType)
+            case _ => false
+          }
+        case _ => false
+      }
 
     progTypes.exists { types =>
       types.getType(owner, progName).exists { prog =>
-        prog.isOpaque && prog.annotatedTypeParams.map(_._2) === List(Kind.Type.co, Kind.Type.co)
+        prog.isOpaque && prog.annotatedTypeParams
+          .map(_._2) === List(Kind.Type.co, Kind.Type.co)
       } && types.getType(owner, wrapperName).exists { wrapper =>
         wrapper.constructors match {
-          case ctor :: Nil if ctor.isSingleArg => validCallback(ctor.args.head.tpe)
+          case ctor :: Nil if ctor.isSingleArg =>
+            validCallback(ctor.args.head.tpe)
           case _ => false
         }
       }
     }
   }
 
-  private def supportsNativeProgTest(progTypes: Option[TypeEnv[Kind.Arg]]): Boolean =
+  private def supportsNativeProgTest(
+      progTypes: Option[TypeEnv[Kind.Arg]]
+  ): Boolean =
     supportsNativeProgWrapper(
       progTypes,
       ReservedPackage.Prog.typeName("ProgTest"),
       Type.TestType
     )
 
-  private def supportsNativeProgMain(progTypes: Option[TypeEnv[Kind.Arg]]): Boolean =
+  private def supportsNativeProgMain(
+      progTypes: Option[TypeEnv[Kind.Arg]]
+  ): Boolean =
     supportsNativeProgWrapper(
       progTypes,
       ReservedPackage.Prog.typeName("Main"),
@@ -69,15 +96,22 @@ object EmitCCommand {
   ): Option[TypeEnv[Kind.Arg]] =
     scope.mixed match {
       case Some(mixed) =>
-        MixedCompilationSource.typeEnvForMember(mixed, member, ReservedPackage.Prog.name)
-      case None => scope.packages.toMap.get(ReservedPackage.Prog.name).map(_.types)
+        MixedCompilationSource.typeEnvForMember(
+          mixed,
+          member,
+          ReservedPackage.Prog.name
+        )
+      case None =>
+        scope.packages.toMap.get(ReservedPackage.Prog.name).map(_.types)
     }
 
   private def declaredExternals[P](
       gen: ClangGen[Unit],
       scope: LocalRuntime[P]
   ) =
-    gen.ExternalResolver.stdExternals.filter((_, pack, name) => scope.hasBinding(pack, name))
+    gen.ExternalResolver.stdExternals.filter((_, pack, name) =>
+      scope.hasBinding(pack, name)
+    )
 
   private def checkedNativeExternals[P](
       gen: ClangGen[MixedScopeKey],
@@ -85,20 +119,24 @@ object EmitCCommand {
       mixed: LocalRuntime.CheckedMixed[P]
   ): Either[ClangGen.Error, gen.ExternalResolver] = {
     import PackageBindings.Scope
-    val bindings = mixed.nativeProviders.toList.flatMap { case (owner, provider) =>
-      val key = owner.scope match {
-        case Scope.Member(name) => MixedScopeKey.LooseMember(name)
-        case Scope.Local(name) => MixedScopeKey.LooseMember(name)
-        case Scope.Library(identity) => MixedScopeKey.Library(identity)
-        case Scope.Predef => MixedScopeKey.Predef
-      }
-      provider.symbols.iterator.map { case (name, cSymbol) =>
-        ((key, owner.packageName, name), gen.ExternalResolver.NativeBinding(
-          provider.identity,
-          provider.header,
-          cSymbol
-        ))
-      }
+    val bindings = mixed.nativeProviders.toList.flatMap {
+      case (owner, provider) =>
+        val key = owner.scope match {
+          case Scope.Member(name)      => MixedScopeKey.LooseMember(name)
+          case Scope.Local(name)       => MixedScopeKey.LooseMember(name)
+          case Scope.Library(identity) => MixedScopeKey.Library(identity)
+          case Scope.Predef            => MixedScopeKey.Predef
+        }
+        provider.symbols.iterator.map { case (name, cSymbol) =>
+          (
+            (key, owner.packageName, name),
+            gen.ExternalResolver.NativeBinding(
+              provider.identity,
+              provider.header,
+              cSymbol
+            )
+          )
+        }
     }
     // The toolchain manifest pairs its core with one C runtime, which
     // implements every core external under the standard header and C name,
@@ -110,36 +148,45 @@ object EmitCCommand {
       gen.ExternalResolver.stdExternals.names.iterator
         .filter { case (scope, _, _) => selected(scope) }
         .flatMap { case (scope, packageName, names) =>
-          names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
-            external -> gen.ExternalResolver.NativeBinding(
-              mixed.runtimeSha256.getOrElse(
-                throw CliException.Basic("native emission needs a toolchain manifest")
-              ),
-              gen.ExternalResolver.stdExtFileName(packageName),
-              None
-            )
-          }
+          names.iterator
+            .map(name => (scope, packageName, name))
+            .filterNot(explicit)
+            .map { external =>
+              external -> gen.ExternalResolver.NativeBinding(
+                mixed.runtimeSha256.getOrElse(
+                  throw CliException
+                    .Basic("native emission needs a toolchain manifest")
+                ),
+                gen.ExternalResolver.stdExtFileName(packageName),
+                None
+              )
+            }
         }
         .toList
     val coreBindings = mixed.core.toList.flatMap { core =>
       runtimeBindings(_ == MixedScopeKey.Library(core.identity))
     }
     val replacementBindings = runtimeBindings {
-      case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
+      case MixedScopeKey.LooseMember(packageName) =>
+        mixed.sourceOrigins.contains(packageName)
       case _ => false
     }
-    val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
+    val bound = SortedSet.from(replacementBindings.iterator.map {
+      case ((_, packageName, _), _) => packageName
+    })
     checkReplacementImports(namespace, mixed, bound) *>
-      gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
+      gen.ExternalResolver.nativeBindings(
+        bindings ::: coreBindings ::: replacementBindings
+      )
   }
 
   /** The runtime's C for a replacement's externals was compiled with the
-    * release's own packages, so it matches their layouts only if every
-    * package the replacement reaches through its imports is the release's
-    * too: Predef or another verified replacement. Otherwise a listed source
-    * importing an unlisted or modified package would link runtime C against
-    * layouts it was not compiled for. core_sources lists only Bosatsu/Prog
-    * today, which imports nothing but Predef.
+    * release's own packages, so it matches their layouts only if every package
+    * the replacement reaches through its imports is the release's too: Predef
+    * or another verified replacement. Otherwise a listed source importing an
+    * unlisted or modified package would link runtime C against layouts it was
+    * not compiled for. core_sources lists only Bosatsu/Prog today, which
+    * imports nothing but Predef.
     */
   private def checkReplacementImports[P](
       namespace: CompilationNamespace[MixedScopeKey],
@@ -148,29 +195,43 @@ object EmitCCommand {
   ): Either[ClangGen.Error, Unit] = {
     def released(key: MixedScopeKey): Boolean =
       key match {
-        case MixedScopeKey.Predef => true
-        case MixedScopeKey.LooseMember(member) => mixed.sourceOrigins.contains(member)
+        case MixedScopeKey.Predef              => true
+        case MixedScopeKey.LooseMember(member) =>
+          mixed.sourceOrigins.contains(member)
         case MixedScopeKey.LooseRoot | MixedScopeKey.Library(_) => false
       }
 
     // Each replacement is visited once; `seen` holds every one queued.
     @tailrec
-    def loop(pending: List[PackageName], seen: SortedSet[PackageName]): Either[ClangGen.Error, Unit] =
+    def loop(
+        pending: List[PackageName],
+        seen: SortedSet[PackageName]
+    ): Either[ClangGen.Error, Unit] =
       pending match {
-        case Nil => Right(())
+        case Nil                 => Right(())
         case replacement :: rest =>
           val source = MixedScopeKey.LooseMember(replacement)
-          val imports = mixed.localImplementations.get(replacement).toList
+          val imports = mixed.localImplementations
+            .get(replacement)
+            .toList
             .flatMap(_.allImportPacks)
             .filterNot(_ == replacement)
-            .map(dependency => dependency -> namespace.depFor(source, dependency))
-          imports.collectFirst { case (dependency, key) if !released(key) => (dependency, key) } match {
+            .map(dependency =>
+              dependency -> namespace.depFor(source, dependency)
+            )
+          imports.collectFirst {
+            case (dependency, key) if !released(key) => (dependency, key)
+          } match {
             case Some((dependency, key)) =>
-              Left(ClangGen.Error.NativeBindingConflict(
-                show"the runtime implements the externals of $replacement, a core source replacement, " +
-                  show"only beside the release's own sources, but it imports $dependency from " +
-                  MixedScopeKey.show.show(key) + ", which is not a verified core source"
-              ))
+              Left(
+                ClangGen.Error.NativeBindingConflict(
+                  show"the runtime implements the externals of $replacement, a core source replacement, " +
+                    show"only beside the release's own sources, but it imports $dependency from " +
+                    MixedScopeKey.show.show(
+                      key
+                    ) + ", which is not a verified core source"
+                )
+              )
             case None =>
               val next = SortedSet.from(imports.iterator.collect {
                 case (_, MixedScopeKey.LooseMember(member)) => member
@@ -187,14 +248,16 @@ object EmitCCommand {
       packageName: PackageName,
       name: Identifier.Bindable
   ): Boolean =
-    scope.packages.toMap.get(packageName).exists(_.externalDefs.contains(name)) ||
+    scope.packages.toMap
+      .get(packageName)
+      .exists(_.externalDefs.contains(name)) ||
       scope.mixed.exists { mixed =>
         mixed.externals.exists { case (owner, names) =>
           owner.packageName == packageName && names.contains(name)
         }
       }
 
-  private final case class Target[P](
+  final private case class Target[P](
       out: P,
       headers: List[(String, P)],
       specializeIntLoops: Boolean
@@ -206,7 +269,10 @@ object EmitCCommand {
       roots: Set[(PackageName, Identifier)],
       target: Target[P]
   )(
-      render: ClangGen[K] => Either[ClangGen.Error, (Doc, SortedMap[String, Doc])]
+      render: ClangGen[K] => Either[
+        ClangGen.Error,
+        (Doc, SortedMap[String, Doc])
+      ]
   )(using Par.EC): Either[Throwable, Output[P]] = {
     val ns = namespace.treeShake(roots)
     val gen = new ClangGen(ns, target.specializeIntLoops)
@@ -214,13 +280,21 @@ object EmitCCommand {
       rendered <- render(gen).leftMap {
         case err @ ClangGen.Error.UnknownValue(_, pack, name, _)
             if hasDeclaredExternal(scope, pack, name) =>
-          CliException.Basic(show"missing native binding for $pack::${name.sourceCodeRepr}\n${err.display.render(80)}")
+          CliException.Basic(
+            show"missing native binding for $pack::${name.sourceCodeRepr}\n${err.display.render(80)}"
+          )
         case err => CliException.Basic(err.display.render(80))
       }
       (program, stubs) = rendered
       headerDocs <- target.headers.traverse { case (name, path) =>
-        stubs.get(name).map(path -> _).toRight(
-          CliException.Basic(show"no declared external bindings generate header $path"))
+        stubs
+          .get(name)
+          .map(path -> _)
+          .toRight(
+            CliException.Basic(
+              show"no declared external bindings generate header $path"
+            )
+          )
       }
     } yield Output.TranspileOut((target.out -> program) :: headerDocs)
   }
@@ -240,33 +314,50 @@ object EmitCCommand {
     }
     for {
       tests <- ClangTranspiler.discoveredTests(discovered)
-      _ <- Either.cond(tests.nonEmpty, (), CliException.Basic(
-        show"no tests found in $selected (searched ${members.toList.map(_.asString).mkString(", ")})"))
+      _ <- Either.cond(
+        tests.nonEmpty,
+        (),
+        CliException.Basic(
+          show"no tests found in $selected (searched ${members.toList.map(_.asString).mkString(", ")})"
+        )
+      )
       progTestMembers = tests.collect {
         case (member, Package.TestEntry.ProgTest(_, _, _)) => member
       }.distinct
       _ <- Either.cond(
-        progTestMembers.forall(member => supportsNativeProgTest(progTypesForMember(scope, member))),
-        (), CliException.Basic(
-        "incompatible Bosatsu/Prog::ProgTest for the native test runner: expected a single " +
-          "List[String] -> Prog[err, Test] field and the external Bosatsu/Prog::Prog type"))
-      roots = tests.iterator.map { case (pack, entry) => (pack, entry.bindable: Identifier) }.toSet
+        progTestMembers.forall(member =>
+          supportsNativeProgTest(progTypesForMember(scope, member))
+        ),
+        (),
+        CliException.Basic(
+          "incompatible Bosatsu/Prog::ProgTest for the native test runner: expected a single " +
+            "List[String] -> Prog[err, Test] field and the external Bosatsu/Prog::Prog type"
+        )
+      )
+      roots = tests.iterator.map { case (pack, entry) =>
+        (pack, entry.bindable: Identifier)
+      }.toSet
       output <- scope.mixed match {
         case None =>
-          val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
+          val namespace =
+            CompilationSource.packageMapSrc[Region].namespace(scope.packages)
           renderOutput(scope, namespace, roots, target) { gen =>
             // Resolve standard native names only when the runtime manifest declares
             // the implementation, after tree shaking and inlining have removed dead
             // references.
             val bindings = declaredExternals(gen, scope)
-            gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+            gen
+              .renderTests(tests, bindings)
+              .map(doc => doc -> bindings.generateExternalsStub)
           }
         case Some(mixed) =>
           import MixedCompilationSource.compilationSource
           val namespace = CompilationSource.namespace(mixed)
           renderOutput(scope, namespace, roots, target) { gen =>
             checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
-              gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+              gen
+                .renderTests(tests, bindings)
+                .map(doc => doc -> bindings.generateExternalsStub)
             }
           }
       }
@@ -280,26 +371,45 @@ object EmitCCommand {
       mainPackage: PackageName,
       target: Target[P]
   )(
-      render: (ClangGen[K], Identifier.Bindable, Code.Ident) =>
-        Either[ClangGen.Error, (Doc, SortedMap[String, Doc])]
-  )(using Par.EC): Either[Throwable, Output[P]] = {
+      render: (ClangGen[K], Identifier.Bindable, Code.Ident) => Either[
+        ClangGen.Error,
+        (Doc, SortedMap[String, Doc])
+      ]
+  )(using Par.EC): Either[Throwable, Output[P]] =
     if (!members.toList.contains(mainPackage))
-      Left(CliException.Basic(
-        show"main package $mainPackage is not a member of the selected program bundle"
-      ))
+      Left(
+        CliException.Basic(
+          show"main package $mainPackage is not a member of the selected program bundle"
+        )
+      )
     else {
-      namespace.mainValues(ClangTranspiler.validMain(_).isRight).get(mainPackage) match {
+      namespace
+        .mainValues(ClangTranspiler.validMain(_).isRight)
+        .get(mainPackage) match {
         case None =>
-          Left(CliException.Basic(show"no valid Bosatsu/Prog::Main value found in $mainPackage"))
+          Left(
+            CliException.Basic(
+              show"no valid Bosatsu/Prog::Main value found in $mainPackage"
+            )
+          )
         case Some((bindable, tpe)) =>
           ClangTranspiler.validMain(tpe) match {
             case Left(invalid) =>
-              Left(CliException.Basic(show"invalid main value in $mainPackage: $invalid"))
-            case Right(_) if !supportsNativeProgMain(progTypesForMember(scope, mainPackage)) =>
-              Left(CliException.Basic(
-                "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
-                  "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
-              ))
+              Left(
+                CliException.Basic(
+                  show"invalid main value in $mainPackage: $invalid"
+                )
+              )
+            case Right(_)
+                if !supportsNativeProgMain(
+                  progTypesForMember(scope, mainPackage)
+                ) =>
+              Left(
+                CliException.Basic(
+                  "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
+                    "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
+                )
+              )
             case Right(runner) =>
               val roots = Set((mainPackage, bindable: Identifier))
               renderOutput(scope, namespace, roots, target) { gen =>
@@ -308,21 +418,22 @@ object EmitCCommand {
           }
       }
     }
-  }
 
   private def renderMain[P: Show](
       scope: LocalRuntime[P],
       members: NonEmptyList[PackageName],
       mainPackage: PackageName,
       target: Target[P]
-  )(using Par.EC): Either[Throwable, Output[P]] = {
+  )(using Par.EC): Either[Throwable, Output[P]] =
     scope.mixed match {
       case None =>
-        val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
+        val namespace =
+          CompilationSource.packageMapSrc[Region].namespace(scope.packages)
         renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
             val bindings = declaredExternals(gen, scope)
-            gen.renderMain(mainPackage, bindable, runner, bindings)
+            gen
+              .renderMain(mainPackage, bindable, runner, bindings)
               .map(doc => doc -> bindings.generateExternalsStub)
         }
       case Some(mixed) =>
@@ -331,21 +442,33 @@ object EmitCCommand {
         renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
             checkedNativeExternals(gen, namespace, mixed).flatMap { bindings =>
-              gen.renderMain(mainPackage, bindable, runner, bindings)
+              gen
+                .renderMain(mainPackage, bindable, runner, bindings)
                 .map(doc => doc -> bindings.generateExternalsStub)
             }
         }
     }
-  }
 
   def opts[F[_], P](platform: PlatformIO[F, P]): Opts[F[Output[P]]] = {
     import platform.{moduleIOMonad, pathArg, pathOrdering, showPath}
     val modeOpts = Opts
-      .option[P]("test-packages", "implementation bundle whose package tests to run")
+      .option[P](
+        "test-packages",
+        "implementation bundle whose package tests to run"
+      )
       .map(_.asLeft[(P, PackageName)])
       .orElse(
-        Opts.option[P]("main-packages", "implementation bundle containing the program main package")
-          .product(Opts.option[PackageName]("main-package", "package containing a Bosatsu/Prog::Main value"))
+        Opts
+          .option[P](
+            "main-packages",
+            "implementation bundle containing the program main package"
+          )
+          .product(
+            Opts.option[PackageName](
+              "main-package",
+              "package containing a Bosatsu/Prog::Main value"
+            )
+          )
           .map(_.asRight[P])
       )
     Opts.subcommand("emit-c", "emit C from declared compiled packages") {
@@ -354,47 +477,92 @@ object EmitCCommand {
         modeOpts,
         Opts.option[P]("out", "generated C translation unit"),
         ClangTranspiler.specializeIntLoops,
-        Opts.options[P]("extern-header-out", "generated external declaration header (repeatable)").orEmpty,
-        Opts.option[P](
-          "implementation-labels",
-          "JSON map from each runtime manifest bundle to the build label diagnostics print"
-        ).orNone
+        Opts
+          .options[P](
+            "extern-header-out",
+            "generated external declaration header (repeatable)"
+          )
+          .orEmpty,
+        Opts
+          .option[P](
+            "implementation-labels",
+            "JSON map from each runtime manifest bundle to the build label diagnostics print"
+          )
+          .orNone
       ).mapN { (file, mode, out, intLoops, headerPaths, labelsFile) =>
         platform.withEC {
           val selected = mode.fold(identity, _._1)
           for {
             manifest <- LocalRuntimeManifest.read(platform, file)
             labels <- labelsFile.traverse(
-              InterfaceLabels.readImplementations(platform, _, manifest.packages)
+              InterfaceLabels.readImplementations(
+                platform,
+                _,
+                manifest.packages
+              )
             )
             bundleLabels = labels.getOrElse(SortedMap.empty[P, String])
             labeled = LocalRuntime.labeledShow(showPath, bundleLabels)
-            _ <- moduleIOMonad.raiseUnless(manifest.packages.exists(pathOrdering.equiv(_, selected)))(
+            _ <- moduleIOMonad.raiseUnless(
+              manifest.packages.exists(pathOrdering.equiv(_, selected))
+            )(
               mode match {
                 case Left(_) =>
-                  CliException.Basic(show"test bundle $selected is absent from runtime manifest $file")
+                  CliException.Basic(
+                    show"test bundle $selected is absent from runtime manifest $file"
+                  )
                 case Right(_) =>
-                  CliException.Basic(show"program bundle $selected is absent from runtime manifest $file")
+                  CliException.Basic(
+                    show"program bundle $selected is absent from runtime manifest $file"
+                  )
               }
             )
             outputs = out :: headerPaths
-            _ <- moduleIOMonad.raiseWhen(SortedSet.from(outputs).size != outputs.size)(
-              CliException.Basic("emit-c requires distinct C and header output paths"))
-            headers = headerPaths.map(path => OutputPathChecks.fileName(platform, path) -> path)
+            _ <- moduleIOMonad.raiseWhen(
+              SortedSet.from(outputs).size != outputs.size
+            )(
+              CliException.Basic(
+                "emit-c requires distinct C and header output paths"
+              )
+            )
+            headers = headerPaths.map(path =>
+              OutputPathChecks.fileName(platform, path) -> path
+            )
             scope <- LocalRuntime.load(platform, manifest, bundleLabels)
-            inputs = SortedSet.from(manifest.packages ::: (file :: labelsFile.toList)) ++
-              scope.mixed.fold(SortedSet.empty[P](using pathOrdering))(_.declaredInputs)
-            _ <- outputs.find(inputs).traverse_(p =>
-              moduleIOMonad.raiseError[Unit](CliException.Basic(show"output $p is also a runtime input")))
-            _ <- OutputPathChecks.checkOutputFiles(platform, inputs.toList, outputs)
+            inputs = SortedSet.from(
+              manifest.packages ::: (file :: labelsFile.toList)
+            ) ++
+              scope.mixed.fold(SortedSet.empty[P](using pathOrdering))(
+                _.declaredInputs
+              )
+            _ <- outputs
+              .find(inputs)
+              .traverse_(p =>
+                moduleIOMonad.raiseError[Unit](
+                  CliException.Basic(show"output $p is also a runtime input")
+                )
+              )
+            _ <- OutputPathChecks.checkOutputFiles(
+              platform,
+              inputs.toList,
+              outputs
+            )
             target = Target(out, headers, intLoops)
             rendered = mode match {
               case Left(selectedBundle) =>
-                renderTests(scope, selectedBundle, scope.members(selectedBundle), target, labeled)
+                renderTests(
+                  scope,
+                  selectedBundle,
+                  scope.members(selectedBundle),
+                  target,
+                  labeled
+                )
               case Right((selectedBundle, main)) =>
                 renderMain(scope, scope.members(selectedBundle), main, target)
             }
-            result <- platform.canPromiseF.compute(rendered).flatMap(moduleIOMonad.fromEither)
+            result <- platform.canPromiseF
+              .compute(rendered)
+              .flatMap(moduleIOMonad.fromEither)
           } yield result
         }
       }

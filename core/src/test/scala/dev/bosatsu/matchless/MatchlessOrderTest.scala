@@ -52,12 +52,19 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
   test("order distinguishes domains and explicit sizes for mixed tags") {
     val order = Order[BoolExpr[Unit]]
     assert(!order.eqv(mlBool"(str/< x y)", mlBool"(char/< x y)"))
-    assert(!order.eqv(
-      mlBool"(variant-set? x [0 1] [0 2])",
-      mlBool"(variant-set? x [0 1] 0 [0 2])"
-    ))
+    assert(
+      !order.eqv(
+        mlBool"(variant-set? x [0 1] [0 2])",
+        mlBool"(variant-set? x [0 1] 0 [0 2])"
+      )
+    )
     assert(order.eqv(mlBool"(= x 0)", mlBool"(int/= x 0)"))
-    assert(order.eqv(mlBool"(variant-set? x [0] [0 2])", mlBool"(variant? x 0 [0 2])"))
+    assert(
+      order.eqv(
+        mlBool"(variant-set? x [0] [0 2])",
+        mlBool"(variant? x 0 [0 2])"
+      )
+    )
   }
 
   test("GetEnumElement distinguishes tagless and tagged field reads") {

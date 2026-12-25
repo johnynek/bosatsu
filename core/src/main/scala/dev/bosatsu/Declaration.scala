@@ -156,7 +156,9 @@ sealed abstract class Declaration derives CanEqual {
               case MatchBranchHeader.Else =>
                 Doc.text("else")
             }
-            header + Doc.char(':') + branch.body.sepDoc + pid.document(branch.body)
+            header + Doc.char(':') + branch.body.sepDoc + pid.document(
+              branch.body
+            )
           }
         implicit def linesDoc[T: Document]: Document[NonEmptyList[T]] =
           Document.instance { ts =>
@@ -171,8 +173,8 @@ sealed abstract class Declaration derives CanEqual {
       case m @ Matches(arg, p, guard) =>
         val da = arg match {
           // matches binds tighter than all these
-          case Lambda(_, _) | IfElse(_, _) | ApplyOp(_, _, _) |
-              Match(_, _, _) | Matches(_, _, Some(_)) | Ternary(_, _, _) =>
+          case Lambda(_, _) | IfElse(_, _) | ApplyOp(_, _, _) | Match(_, _, _) |
+              Matches(_, _, Some(_)) | Ternary(_, _, _) =>
             Parens(arg)(using m.region).toDoc
           case _ =>
             arg.toDoc
@@ -181,7 +183,8 @@ sealed abstract class Declaration derives CanEqual {
         def syntacticGuardParens(g: NonBinding): Boolean =
           g match {
             case Annotation(of, _) => syntacticGuardParens(of)
-            case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) | Ternary(_, _, _) =>
+            case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) |
+                Ternary(_, _, _) =>
               true
             case _ =>
               false
@@ -190,7 +193,7 @@ sealed abstract class Declaration derives CanEqual {
         @annotation.tailrec
         def guardNeedsParens(g: NonBinding): Boolean =
           g match {
-            case Annotation(of, _) => guardNeedsParens(of)
+            case Annotation(of, _)      => guardNeedsParens(of)
             case Matches(_, _, Some(_)) =>
               true
             case g if syntacticGuardParens(g) =>
@@ -213,7 +216,9 @@ sealed abstract class Declaration derives CanEqual {
               }
             Doc.text(" if ") + gd
           }
-        da + Doc.text(" matches ") + Document[Pattern.Parsed].document(p) + guardDoc
+        da + Doc.text(" matches ") + Document[Pattern.Parsed].document(
+          p
+        ) + guardDoc
       case Parens(p) =>
         Doc.char('(') + p.toDoc + Doc.char(')')
       case TupleCons(h :: Nil) =>
@@ -564,8 +569,8 @@ object Declaration {
   object ConditionalMatch {
     def unapply(cond: NonBinding): Option[(Matches, List[TypeRef])] =
       cond match {
-        case m @ Matches(_, _, _)   => Some((m, Nil))
-        case Annotation(of, tpe)    =>
+        case m @ Matches(_, _, _) => Some((m, Nil))
+        case Annotation(of, tpe)  =>
           unapply(of).map { case (m, annots) => (m, tpe :: annots) }
         case Parens(of: NonBinding) => unapply(of)
         case _                      => None
@@ -677,7 +682,7 @@ object Declaration {
             val br1 = ConditionalMatch.unapply(cond) match {
               case Some((m, _)) =>
                 br.traverse(loopScopedDecl(_, m.pattern.names))
-              case None    => br.traverse(loopDec)
+              case None => br.traverse(loopDec)
             }
             (loop(cond), br1).tupled
           }
@@ -687,7 +692,7 @@ object Declaration {
         case Ternary(t, c, f) =>
           val t1 = ConditionalMatch.unapply(c) match {
             case Some((m, _)) => loopScopedNB(t, m.pattern.names)
-            case None    => loop(t)
+            case None         => loop(t)
           }
           (t1, loop(c), loop(f)).mapN(Ternary(_, _, _))
         case Lambda(args, body) =>
@@ -1101,7 +1106,7 @@ object Declaration {
       header match {
         case MatchBranchHeader.Case(_, guard) => guard
         case MatchBranchHeader.If(guard)      => Some(guard)
-        case MatchBranchHeader.Else          => None
+        case MatchBranchHeader.Else           => None
       }
   }
 
@@ -1426,7 +1431,8 @@ object Declaration {
       }
 
     val caseHeader: Indy[(Region, MatchBranchHeader)] = Indy { indent =>
-      val pattern = (P.string("case") *> spaces).with1 *> Pattern.matchParser.region
+      val pattern =
+        (P.string("case") *> spaces).with1 *> Pattern.matchParser.region
       val guard = ((spaces *> keySpace("if")).backtrack *> arg(indent)).?
       (pattern ~ guard).map { case ((region, pat), cond) =>
         (region, MatchBranchHeader.Case(pat, cond))
@@ -1475,7 +1481,9 @@ object Declaration {
       // Keep `loop` contextual in declaration position:
       // - `loop = ...` should remain a normal binding
       // - malformed recursion headers should commit once the header is chosen
-      ((((matchKindParser <* spaces).soft <* P.not(P.char('='))) ~ arg(indent)) <* maybeSpace)
+      ((((matchKindParser <* spaces).soft <* P.not(P.char('='))) ~ arg(
+        indent
+      )) <* maybeSpace)
     }
     Indy { indent =>
       // An inline match shares the enclosing indentation, where a following
@@ -1850,7 +1858,8 @@ object Declaration {
           def stripsSyntacticGuardParens(g: NonBinding): Boolean =
             g match {
               case Annotation(of, _) => stripsSyntacticGuardParens(of)
-              case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) | Ternary(_, _, _) =>
+              case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) |
+                  Ternary(_, _, _) =>
                 true
               case _ =>
                 false
@@ -1858,7 +1867,8 @@ object Declaration {
 
           def stripSyntacticGuardParens(g: NonBinding): NonBinding =
             g match {
-              case Parens(inner: NonBinding) if stripsSyntacticGuardParens(inner) =>
+              case Parens(inner: NonBinding)
+                  if stripsSyntacticGuardParens(inner) =>
                 inner
               case _ =>
                 g
@@ -1937,7 +1947,7 @@ object Declaration {
               Right { (trueCase: NonBinding) =>
                 Ternary(trueCase, cond, falseCase)
               }
-            }
+          }
           val repair: P[Unit => (NonBinding => NonBinding)] =
             P.failWith("composed ternary expressions require parentheses")
 

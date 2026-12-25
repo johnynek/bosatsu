@@ -11,7 +11,9 @@ import MatchlessEdnLaws.assertExpr
 class MatchlessApplyArgsTest extends munit.FunSuite {
   private val expensive = ml"(expensive 1)"
 
-  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
+  test(
+    "ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches"
+  ) {
     val lam = ml"(fn [deferred] (if true deferred 0))"
     assertExpr(
       ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
@@ -19,7 +21,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     )
   }
 
-  test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches") {
+  test(
+    "ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches"
+  ) {
     val lam = ml"""
       (fn [selector deferred]
         (case (tag selector [0 0])
@@ -32,7 +36,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     )
   }
 
-  test("ApplyArgs.inlineApplyArgs directly substitutes single eager non-cheap arguments") {
+  test(
+    "ApplyArgs.inlineApplyArgs directly substitutes single eager non-cheap arguments"
+  ) {
     val lam = ml"(fn [arg] (consume arg))"
     assertExpr(
       ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
@@ -40,7 +46,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     )
   }
 
-  test("inlineApplyArgs binds a product once even for one branch-only use in a loop") {
+  test(
+    "inlineApplyArgs binds a product once even for one branch-only use in a loop"
+  ) {
     val pair = ml"[key value]"
     val lam = ml"""
       (fn [arg]
@@ -49,19 +57,27 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     """
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
-      case Let(Right(tmp), `pair`, LetMut(_, WhileExpr(_, If(_, call, _), _))) =>
+      case Let(
+            Right(tmp),
+            `pair`,
+            LetMut(_, WhileExpr(_, If(_, call, _), _))
+          ) =>
         assertEquals(call, ml"(consume ${Local(tmp)})")
-      case other => fail(s"expected one pair binding outside the loop, found: $other")
+      case other =>
+        fail(s"expected one pair binding outside the loop, found: $other")
     }
   }
 
-  test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
+  test(
+    "inlineApplyArgs leaves a deferred product in place when its fields need work"
+  ) {
     val pair = ml"[(compute 0) 0]"
     val lam = ml"(fn [arg] (let-mut [!0] (do (while true (if true arg 0)) !0)))"
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
       case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
-      case other => fail(s"expected the field computation inside the branch, found: $other")
+      case other                                        =>
+        fail(s"expected the field computation inside the branch, found: $other")
     }
   }
 
@@ -71,11 +87,14 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     val lam = ml"(fn [arg] (let [%1 $loop] arg))"
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
       case Let(Left(_), LetMut(_, WhileExpr(_, _, _)), `pair`) => ()
-      case other => fail(s"expected direct substitution after the loop, found: $other")
+      case other                                               =>
+        fail(s"expected direct substitution after the loop, found: $other")
     }
   }
 
-  test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
+  test(
+    "ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once"
+  ) {
     val consume = Identifier.Name("consume")
     val lam = ml"(fn [arg] (consume arg arg))"
 
@@ -101,7 +120,10 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
             Right(tmp),
             `arg`,
             Matchless.If(
-              Matchless.EqualsNat(Matchless.Local(tmpRef), rankn.DataRepr.ZeroNat),
+              Matchless.EqualsNat(
+                Matchless.Local(tmpRef),
+                rankn.DataRepr.ZeroNat
+              ),
               Matchless.Literal(ifTrue),
               Matchless.Literal(ifFalse)
             )
@@ -114,7 +136,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("ApplyArgs.inlineApplyArgs memoizes eager non-cheap args for cheap positions") {
+  test(
+    "ApplyArgs.inlineApplyArgs memoizes eager non-cheap args for cheap positions"
+  ) {
     assertMemoizedNatTest(expensive)
   }
 
@@ -169,8 +193,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
                   Right(`fnName`),
                   `lamExpr`,
                   trailing
-                )
-                if trailing == ml"(${Matchless.Local(fnName)} $topArg)" =>
+                ) if trailing == ml"(${Matchless.Local(fnName)} $topArg)" =>
               fail(
                 s"expected beta-reduced let-bound lambda alias, found trailing apply: $branch"
               )

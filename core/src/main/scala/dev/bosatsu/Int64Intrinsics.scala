@@ -10,18 +10,18 @@ import java.math.BigInteger
   * Matchless lowers `eq_Int64` and `cmp_Int64` to the builtin signed 64-bit
   * compare. Lowering and the Matchless cleanup fold `int_to_Int64` and
   * `int_low_bits_to_Int64` applied to an `Int` literal into a constant (see
-  * `literalConversion`), so the interpreter and every code generator
-  * receive an `Int64` constant.
+  * `literalConversion`), so the interpreter and every code generator receive an
+  * `Int64` constant.
   *
-  * These rewrites only look at the package and binding name. They agree
-  * with the runtimes only when `Int64` is an external type, which each
-  * backend stores directly as a 64-bit integer (the C runtime packs it into
-  * the `BValue`), and each rewritten name is an `external def` with exactly
-  * the core type.
+  * These rewrites only look at the package and binding name. They agree with
+  * the runtimes only when `Int64` is an external type, which each backend
+  * stores directly as a 64-bit integer (the C runtime packs it into the
+  * `BValue`), and each rewritten name is an `external def` with exactly the
+  * core type.
   *
-  * The compiler establishes that precondition as follows. Library builds
-  * reject `Bosatsu/` packages outside the core library, both in their own
-  * sources and in their dependencies. Loose compilation (`tool` commands,
+  * The compiler establishes that precondition as follows. Library builds reject
+  * `Bosatsu/` packages outside the core library, both in their own sources and
+  * in their dependencies. Loose compilation (`tool` commands,
   * `compile-packages` and `emit-c`) has no library identity. There, every
   * package named `Bosatsu/Num/Int64` must pass `checkPackage` when it is
   * type-checked from source (`PackageCustoms.assemble`) or decoded from an
@@ -29,14 +29,14 @@ import java.math.BigInteger
   * pass `checkInterface` when it is decoded (`ProtoConverter`). Interfaces
   * derived from a checked package need no further check.
   *
-  * These checks cover the Bosatsu declarations, not native code. Calls that
-  * are not rewritten, such as `int_low_bits_to_Int64(x)` with a non-literal
-  * `x` or `cmp_Int64` passed as a value, still run the external's native
-  * implementation. The rewrites therefore also assume that implementation
-  * keeps the standard runtime's representation and results. Each backend's
-  * built-in Int64 externals do. A provider that binds these symbols itself,
-  * as `emit-c` allows, must as well. Verifying that belongs to core-source
-  * identity checks, not to this object.
+  * These checks cover the Bosatsu declarations, not native code. Calls that are
+  * not rewritten, such as `int_low_bits_to_Int64(x)` with a non-literal `x` or
+  * `cmp_Int64` passed as a value, still run the external's native
+  * implementation. The rewrites therefore also assume that implementation keeps
+  * the standard runtime's representation and results. Each backend's built-in
+  * Int64 externals do. A provider that binds these symbols itself, as `emit-c`
+  * allows, must as well. Verifying that belongs to core-source identity checks,
+  * not to this object.
   *
   * Adding a case to `Intrinsic` adds it to both checks.
   */
@@ -110,11 +110,11 @@ object Int64Intrinsics {
       else LiteralConversion.NoValue
 
   /** What `pack::name` applied to an `Int` literal evaluates to, when
-    * `pack::name` is a conversion intrinsic. Lowering folds a call it can
-    * see and the Matchless cleanup folds one that inlining exposes. Both
-    * fold through this function, so they cannot disagree. Looking up the
-    * name first lets a caller skip finding the argument's value for the
-    * many calls that are not conversions.
+    * `pack::name` is a conversion intrinsic. Lowering folds a call it can see
+    * and the Matchless cleanup folds one that inlining exposes. Both fold
+    * through this function, so they cannot disagree. Looking up the name first
+    * lets a caller skip finding the argument's value for the many calls that
+    * are not conversions.
     */
   def literalConversion(
       pack: PackageName,
@@ -209,9 +209,8 @@ object Int64Intrinsics {
   /** Check a decoded interface. An interface cannot distinguish an external
     * type from a struct exported without constructors, or an `external def`
     * from a `def`, so this checks only the visible shape and types. Consumers
-    * cannot build or inspect an `Int64` without calling the implementation,
-    * and `checkPackage` covers the implementation wherever it enters a
-    * compilation.
+    * cannot build or inspect an `Int64` without calling the implementation, and
+    * `checkPackage` covers the implementation wherever it enters a compilation.
     */
   def checkInterface(iface: Package.Interface): Option[Mismatch] =
     if (iface.name != packageName) None

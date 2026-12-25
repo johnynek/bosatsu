@@ -12,8 +12,11 @@ class MemoryPlatformIOTest extends munit.ScalaCheckSuite {
 
   test("interface bundles round trip through binary file contents") {
     val path = Chain.one("bundle.sig")
-    val bundle = proto.Interfaces(List(proto.Interface(strings = List("A", "Ünicode"), packageName = 1)))
-    val read = platform.writeInterfaceBundle(bundle, path)
+    val bundle = proto.Interfaces(
+      List(proto.Interface(strings = List("A", "Ünicode"), packageName = 1))
+    )
+    val read = platform
+      .writeInterfaceBundle(bundle, path)
       .flatMap(_ => platform.readInterfaceBundle(path))
       .runA(MemoryMain.State.empty)
     assertEquals(read, Right(bundle))
@@ -21,9 +24,11 @@ class MemoryPlatformIOTest extends munit.ScalaCheckSuite {
 
   property("binary file contents compare by content, not by reference") {
     forAll { (left: List[Byte], right: List[Byte]) =>
-      val content = MemoryMain.FileContent.Bytes(Bytes.copyFromArray(left.toArray))
+      val content =
+        MemoryMain.FileContent.Bytes(Bytes.copyFromArray(left.toArray))
       val copy = MemoryMain.FileContent.Bytes(Bytes.copyFromArray(left.toArray))
-      val other = MemoryMain.FileContent.Bytes(Bytes.copyFromArray(right.toArray))
+      val other =
+        MemoryMain.FileContent.Bytes(Bytes.copyFromArray(right.toArray))
       assert(content.equals(copy))
       assertEquals(content.hashCode, copy.hashCode)
       assertEquals(content.equals(other), left == right)
@@ -36,15 +41,22 @@ class MemoryPlatformIOTest extends munit.ScalaCheckSuite {
       val values = head :: tail
       val paths = List("direct", "write", "atomic").map(Chain.one)
       val source = values.toArray
-      val initial = MemoryMain.State.empty.withFile(
-        paths.head,
-        MemoryMain.FileContent.Bytes(Bytes.copyFromArray(source))
-      ).get
-      val state = platform.writeBytes(paths(1), Bytes.copyFromArray(source))
-        .flatMap(_ => platform.writeFileSetAtomic(
-          List(paths(2) -> Bytes.copyFromArray(source))
-        ))
-        .runS(initial).toOption.get
+      val initial = MemoryMain.State.empty
+        .withFile(
+          paths.head,
+          MemoryMain.FileContent.Bytes(Bytes.copyFromArray(source))
+        )
+        .get
+      val state = platform
+        .writeBytes(paths(1), Bytes.copyFromArray(source))
+        .flatMap(_ =>
+          platform.writeFileSetAtomic(
+            List(paths(2) -> Bytes.copyFromArray(source))
+          )
+        )
+        .runS(initial)
+        .toOption
+        .get
       source(0) = (source(0) ^ 0xff).toByte
 
       paths.foreach { path =>
@@ -78,38 +90,44 @@ class MemoryPlatformIOTest extends munit.ScalaCheckSuite {
     assertEquals(computed.runA(MemoryMain.State.empty), Right(42))
     assertEquals(computedRuns, 1)
 
-    val promiseResult = canPromise.delay(canPromise.unsafeNewPromise[Int]).flatMap {
-      promise =>
+    val promiseResult =
+      canPromise.delay(canPromise.unsafeNewPromise[Int]).flatMap { promise =>
         val wait = canPromise.wait(promise)
         val complete = canPromise.completeWith(promise, canPromise.delay(43))
         complete *> wait
-    }
+      }
     assertEquals(promiseResult.runA(MemoryMain.State.empty), Right(43))
 
     val writtenPath = Chain.one("promise-output")
-    val stateThreaded = canPromise.delay(canPromise.unsafeNewPromise[Unit]).flatMap {
-      promise =>
+    val stateThreaded =
+      canPromise.delay(canPromise.unsafeNewPromise[Unit]).flatMap { promise =>
         val write = canPromise.completeWith(
           promise,
           platform.writeBytes(writtenPath, Bytes.copyFromArray(Array[Byte](44)))
         )
         write *> canPromise.wait(promise) *>
           platform.readBytes(writtenPath).map(_.copyToArray.toList)
-    }
-    assertEquals(stateThreaded.runA(MemoryMain.State.empty), Right(List[Byte](44)))
+      }
+    assertEquals(
+      stateThreaded.runA(MemoryMain.State.empty),
+      Right(List[Byte](44))
+    )
 
     val failure = new Exception("memoized failure")
     var failedRuns = 0
-    val failedWaits = canPromise.delay(canPromise.unsafeNewPromise[Int]).flatMap {
-      promise =>
-        val complete = canPromise.completeWith(promise, canPromise.compute {
-          failedRuns += 1
-          throw failure
-        })
+    val failedWaits =
+      canPromise.delay(canPromise.unsafeNewPromise[Int]).flatMap { promise =>
+        val complete = canPromise.completeWith(
+          promise,
+          canPromise.compute {
+            failedRuns += 1
+            throw failure
+          }
+        )
         complete *> canPromise.wait(promise).attempt.flatMap { first =>
           canPromise.wait(promise).attempt.map(second => (first, second))
         }
-    }
+      }
     val failedResult = failedWaits.runA(MemoryMain.State.empty)
     assert(failedResult.exists { case (first, second) =>
       first.left.toOption.exists(_ eq failure) &&
@@ -138,44 +156,51 @@ class MemoryPlatformIOTest extends munit.ScalaCheckSuite {
       val runs = Array.fill(5)(0)
       val memoized = Memoize.memoizeDag[F, Int, Int] { (node, recur) =>
         node match {
-          case 0 => canPromise.compute {
-            runs(0) += 1
-            10
-          }
-          case 1 => canPromise.compute {
-            runs(1) += 1
-            20
-          }
-          case 2 => recur(0).flatMap { left =>
-            recur(1).flatMap { right =>
-              canPromise.compute {
-                runs(2) += 1
-                left + right
+          case 0 =>
+            canPromise.compute {
+              runs(0) += 1
+              10
+            }
+          case 1 =>
+            canPromise.compute {
+              runs(1) += 1
+              20
+            }
+          case 2 =>
+            recur(0).flatMap { left =>
+              recur(1).flatMap { right =>
+                canPromise.compute {
+                  runs(2) += 1
+                  left + right
+                }
               }
             }
-          }
-          case 3 => recur(0).flatMap { left =>
-            recur(1).flatMap { right =>
-              canPromise.compute {
-                runs(3) += 1
-                left + right
+          case 3 =>
+            recur(0).flatMap { left =>
+              recur(1).flatMap { right =>
+                canPromise.compute {
+                  runs(3) += 1
+                  left + right
+                }
               }
             }
-          }
-          case 4 => recur(2).flatMap { left =>
-            recur(3).flatMap { right =>
-              canPromise.compute {
-                runs(4) += 1
-                left + right
+          case 4 =>
+            recur(2).flatMap { left =>
+              recur(3).flatMap { right =>
+                canPromise.compute {
+                  runs(4) += 1
+                  left + right
+                }
               }
             }
-          }
           case other =>
             moduleIOMonad.raiseError[Int](new Exception(s"unknown node $other"))
         }
       }
       val roots = (0 to 4).iterator.map(node => node -> memoized(node)).toMap
-      order.traverse(roots(_)).map(values => (values, runs.toList))
+      order
+        .traverse(roots(_))
+        .map(values => (values, runs.toList))
         .runA(MemoryMain.State.empty)
     }
 

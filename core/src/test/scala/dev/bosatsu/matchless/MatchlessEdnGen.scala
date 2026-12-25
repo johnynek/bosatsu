@@ -160,11 +160,12 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     val two = for { l <- c; op <- rel; r <- c } yield (l, op, r)
     val tests: List[(String, Gen[BoolExpr[A]])] = List(
       "TrueConst" -> Gen.const(TrueConst),
-      "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare.literal(
-        x,
-        op,
-        l
-      )),
+      "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare
+        .literal(
+          x,
+          op,
+          l
+        )),
       "Compare" -> (for {
         domain <- Gen.oneOf(BuiltinCompareDomain.values.toList)
         (l, op, r) <- two

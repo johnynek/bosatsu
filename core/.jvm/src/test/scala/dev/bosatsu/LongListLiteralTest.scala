@@ -20,12 +20,14 @@ class LongListLiteralTest extends FunSuite {
   private val sum = size * (size - 1) / 2
 
   test("check and evaluate 10,000-entry list literals on a 1 MiB stack") {
-    val computed = Vector.tabulate(size) {
-      case 0                          => "*start"
-      case index if index == size / 2 => "*middle"
-      case index if index == size - 1 => "*end"
-      case index                      => s"offset.add($index)"
-    }.mkString(", ")
+    val computed = Vector
+      .tabulate(size) {
+        case 0                          => "*start"
+        case index if index == size / 2 => "*middle"
+        case index if index == size - 1 => "*end"
+        case index                      => s"offset.add($index)"
+      }
+      .mkString(", ")
     val source = s"""package BigList
 |
 |literal = [$literals]
@@ -53,7 +55,9 @@ class LongListLiteralTest extends FunSuite {
     checkOnSmallStack(source)
   }
 
-  test("lower grouped recursion with a 10,000-element list around the self-call") {
+  test(
+    "lower grouped recursion with a 10,000-element list around the self-call"
+  ) {
     val source = s"""package BigList
 |
 |def build(offset: Int)(i: Int) -> List[Int]:
@@ -81,7 +85,9 @@ class LongListLiteralTest extends FunSuite {
     checkOnSmallStack(source)
   }
 
-  test("library check replays lints for top-level and function-local long lists") {
+  test(
+    "library check replays lints for top-level and function-local long lists"
+  ) {
     onSmallStack {
       val name = Name("lists")
       val libs = Libraries(SortedMap(name -> "src"))
@@ -97,20 +103,30 @@ class LongListLiteralTest extends FunSuite {
 |""".stripMargin
       val files = List(
         Chain("repo", "bosatsu_libs.json") -> Json.Writer.write(libs).render,
-        Chain("repo", "src", "lists_conf.json") -> Json.Writer.write(conf).render,
+        Chain("repo", "src", "lists_conf.json") -> Json.Writer
+          .write(conf)
+          .render,
         Chain("repo", "src", "BigList.bosatsu") -> source
       )
-      module.runWith(files)(List("check", "--repo_root", "repo", "--no_cache")) match {
+      module.runWith(files)(
+        List("check", "--repo_root", "repo", "--no_cache")
+      ) match {
         case Right(Output.Basic(_, _)) => ()
-        case Right(other)               => fail(s"expected check result, got $other")
-        case Left(error)                => throw error
+        case Right(other) => fail(s"expected check result, got $other")
+        case Left(error)  => throw error
       }
     }
   }
 
-  test("show long lists in typed and Matchless IR, with optional type validation") {
+  test(
+    "show long lists in typed and Matchless IR, with optional type validation"
+  ) {
     onSmallStack {
-      val files = List(Chain.one("BigList.bosatsu") -> s"package BigList\n\nmain = [$literals]\n")
+      val files = List(
+        Chain.one(
+          "BigList.bosatsu"
+        ) -> s"package BigList\n\nmain = [$literals]\n"
+      )
       val command = List("tool", "show", "--input", "BigList.bosatsu")
       val modes = List(
         Nil,
@@ -124,13 +140,19 @@ class LongListLiteralTest extends FunSuite {
             // Matchless prints constructor applications as enum forms. Check
             // the rendered trees exactly before counting their applications.
             val rendered = ShowEdn.showDoc(show).render(100)
-            MatchlessShowLaws.checkDefinitions(show, MatchlessEdnLaws.parse(rendered))
-            show.packages.iterator.flatMap(_.defs).map { case (_, expr) =>
-              ExprTraversal.foldNodes(expr, 0) {
-                case (n, App(_, _)) => n + 1
-                case (n, _)         => n
+            MatchlessShowLaws.checkDefinitions(
+              show,
+              MatchlessEdnLaws.parse(rendered)
+            )
+            show.packages.iterator
+              .flatMap(_.defs)
+              .map { case (_, expr) =>
+                ExprTraversal.foldNodes(expr, 0) {
+                  case (n, App(_, _)) => n + 1
+                  case (n, _)         => n
+                }
               }
-            }.sum
+              .sum
           case Right(Output.ShowOutput(show: Output.ShowValue.Typed, _)) =>
             raw"\(app\b".r.findAllIn(ShowEdn.showDoc(show).render(100)).size
           case Right(Output.JsonOutput(json, _)) =>
@@ -210,7 +232,11 @@ struct Inv[a](get: a, put: a -> Int)
       onSmallStack {
         val stmts = Parser.unsafeParse(Statement.parser, prelude + main + "\n")
         val errors =
-          Package.inferBody(testPackage, predefResolvedImport :: Nil, stmts) match {
+          Package.inferBody(
+            testPackage,
+            predefResolvedImport :: Nil,
+            stmts
+          ) match {
             case Ior.Left(errs)    => errs.toList
             case Ior.Both(errs, _) => errs.toList
             case Ior.Right(_)      => Nil

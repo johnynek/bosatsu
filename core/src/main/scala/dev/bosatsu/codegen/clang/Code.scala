@@ -75,8 +75,8 @@ object Code {
         case IfElseValue(_, t, f) => t.returnsBool && f.returnsBool
       }
 
-    /** this value's statements and then `next`: what is left of a value
-      * that is computed and not read
+    /** this value's statements and then `next`: what is left of a value that is
+      * computed and not read
       */
     def discardThen(next: ValueLike): ValueLike =
       discardValue match {
@@ -231,10 +231,10 @@ object Code {
 
   private val allocEnum0: Ident = RuntimeIdent("alloc_enum0")
 
-  /** The two ways a variant without fields is written: alloc_enum0(tag), or
-    * the tag itself as a BValue when no variant of the enum has fields. Both
-    * are a function of the tag, so a choice between two of the same kind is
-    * that function of a choice between the tags.
+  /** The two ways a variant without fields is written: alloc_enum0(tag), or the
+    * tag itself as a BValue when no variant of the enum has fields. Both are a
+    * function of the tag, so a choice between two of the same kind is that
+    * function of a choice between the tags.
     */
   private enum EnumConstant derives CanEqual {
     case Alloc0, Tag
@@ -246,13 +246,15 @@ object Code {
       }
   }
 
-  private def enumConstant(expr: Expression): Option[(EnumConstant, Expression)] =
+  private def enumConstant(
+      expr: Expression
+  ): Option[(EnumConstant, Expression)] =
     expr match {
       case Apply(Ident(allocEnum0.name), tag :: Nil) =>
         Some((EnumConstant.Alloc0, tag))
-      case Cast(TypeIdent.Named("BValue"), tag)       =>
+      case Cast(TypeIdent.Named("BValue"), tag) =>
         Some((EnumConstant.Tag, tag))
-      case _                                          => None
+      case _ => None
     }
 
   private def isBoolLike(expr: Expression): Boolean =
@@ -263,9 +265,9 @@ object Code {
         isBoolLike(target)
       case BinExpr(_, op, _) =>
         (op eq BinOp.And) || (op eq BinOp.Or) ||
-          (op eq BinOp.Eq) || (op eq BinOp.NotEq) ||
-          (op eq BinOp.Lt) || (op eq BinOp.LtEq) ||
-          (op eq BinOp.Gt) || (op eq BinOp.GtEq)
+        (op eq BinOp.Eq) || (op eq BinOp.NotEq) ||
+        (op eq BinOp.Lt) || (op eq BinOp.LtEq) ||
+        (op eq BinOp.Gt) || (op eq BinOp.GtEq)
       case Ternary(_, t, f) =>
         isBoolLike(t) && isBoolLike(f)
       case _ =>
@@ -360,8 +362,7 @@ object Code {
                         candNotEq
                       else candEq
                     )
-                  }
-                  else if (notElseIsThen)
+                  } else if (notElseIsThen)
                     Some(cond1.bin(BinOp.NotEq, else1))
                   else if (notThenIsElse)
                     Some(cond1 =:= then1)
@@ -417,7 +418,11 @@ object Code {
         case WithValue(stmt, v) =>
           WithValue(stmt, inlineTrivialBinding(v))
         case IfElseValue(cond, thenC, elseC) =>
-          IfElseValue(cond, inlineTrivialBinding(thenC), inlineTrivialBinding(elseC))
+          IfElseValue(
+            cond,
+            inlineTrivialBinding(thenC),
+            inlineTrivialBinding(elseC)
+          )
         case other =>
           other
       }
@@ -605,7 +610,8 @@ object Code {
   def FalseLit: Expression = IntLiteral.Zero
 
   case class Cast(tpe: TypeIdent, expr: Expression) extends Expression
-  case class CompoundLiteral(tpe: TypeIdent, fields: List[Expression]) extends Expression
+  case class CompoundLiteral(tpe: TypeIdent, fields: List[Expression])
+      extends Expression
   case class Apply(fn: Expression, args: List[Expression]) extends Expression
   case class Select(target: Expression, name: Ident) extends Expression
   case class BinExpr(left: Expression, op: BinOp, right: Expression)
@@ -861,7 +867,10 @@ object Code {
         par(TypeIdent.toDoc(tpe)) + edoc
       case CompoundLiteral(tpe, fields) =>
         par(TypeIdent.toDoc(tpe)) + leftCurly +
-          Doc.intercalate(commaLine, fields.map(toDoc)).grouped.nested(4) + rightCurly
+          Doc
+            .intercalate(commaLine, fields.map(toDoc))
+            .grouped
+            .nested(4) + rightCurly
       case Apply(fn, args) =>
         val fnDoc = fn match {
           case Ident(n) => Doc.text(n)

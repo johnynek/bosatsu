@@ -83,7 +83,9 @@ class GithubWorkflowJsonParityTest extends munit.FunSuite {
     }
   }
 
-  test("ci validates generated protobuf bindings against the current workspace") {
+  test(
+    "ci validates generated protobuf bindings against the current workspace"
+  ) {
     val out = run(
       "json",
       "write",
@@ -98,11 +100,16 @@ class GithubWorkflowJsonParityTest extends munit.FunSuite {
       case other => fail(s"expected JSON output, got: $other")
     }
 
-    val check = workflow.path("jobs").path("testCli").path("steps")
-      .elements().asScala
+    val check = workflow
+      .path("jobs")
+      .path("testCli")
+      .path("steps")
+      .elements()
+      .asScala
       .find(_.path("name").asText() == "check generated protobuf bindings")
       .getOrElse(fail("missing protobuf validation step"))
-      .path("run").asText()
+      .path("run")
+      .asText()
     assert(check.contains("./bosatsuj tool check"))
     assert(check.contains("--input_all_subdir test_workspace"))
     assert(check.contains("--input_all_subdir \"$generated_dir\""))
@@ -137,7 +144,10 @@ class GithubWorkflowJsonParityTest extends munit.FunSuite {
         .getOrElse(fail("missing build native image step"))
 
     assertEquals(
-      buildNativeImageStep.path("env").path("BOSATSU_NATIVE_IMAGE_THREADS").asText(),
+      buildNativeImageStep
+        .path("env")
+        .path("BOSATSU_NATIVE_IMAGE_THREADS")
+        .asText(),
       "2"
     )
   }

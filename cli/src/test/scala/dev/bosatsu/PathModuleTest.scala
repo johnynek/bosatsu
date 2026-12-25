@@ -13,8 +13,21 @@ class PathModuleTest extends munit.FunSuite {
   override def munitTimeout: Duration = 6.minutes
 
   private val workspaceInputs = List(
-    "IO/Error", "Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
-    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/Terminal", "IO/File", "Bytes", "IO/Std"
+    "IO/Error",
+    "Array",
+    "Eval",
+    "Lazy",
+    "IO/Path",
+    "Prog/Concurrent",
+    "IO/Handle",
+    "IO/Time",
+    "IO/System",
+    "IO/Process",
+    "IO/Random",
+    "IO/Terminal",
+    "IO/File",
+    "Bytes",
+    "IO/Std"
   ).map(name => s"--input test_workspace/Bosatsu/$name.bosatsu").mkString(" ")
 
   private def writeFile(path: Path, content: String): Unit = {
@@ -42,10 +55,10 @@ class PathModuleTest extends munit.FunSuite {
           "init",
           "--repo_root",
           repo.toString,
-        "--name",
-        "core_alpha",
-        "--repo_uri",
-        "https://example.com/mylib",
+          "--name",
+          "core_alpha",
+          "--repo_uri",
+          "https://example.com/mylib",
           "--src_root",
           "src",
           "--version",
@@ -100,7 +113,7 @@ class PathModuleTest extends munit.FunSuite {
         io.attempt.unsafeRunSync() match {
           case Right(out) =>
             out
-          case Left(err)  =>
+          case Left(err) =>
             fail(s"${err.getMessage}\ncommand: ${args.toList.mkString(" ")}")
         }
     }
@@ -112,7 +125,7 @@ class PathModuleTest extends munit.FunSuite {
         io.attempt.unsafeRunSync() match {
           case Right(code) =>
             code
-          case Left(err)   =>
+          case Left(err) =>
             fail(s"${err.getMessage}\ncommand: ${args.toList.mkString(" ")}")
         }
     }
@@ -128,8 +141,9 @@ class PathModuleTest extends munit.FunSuite {
     helpText.linesIterator
       .dropWhile(_ != "Subcommands:")
       .drop(1)
-      .collect { case line if line.startsWith("    ") && !line.startsWith("        ") =>
-        line.trim
+      .collect {
+        case line if line.startsWith("    ") && !line.startsWith("        ") =>
+          line.trim
       }
       .toList
 
@@ -250,17 +264,20 @@ class PathModuleTest extends munit.FunSuite {
         case Left(help) =>
           val msg = help.toString
           assert(
-            msg.contains("Unexpected option") || msg.contains("Unexpected argument"),
+            msg.contains("Unexpected option") || msg.contains(
+              "Unexpected argument"
+            ),
             msg
           )
-        case Right(_)   =>
+        case Right(_) =>
           fail(s"expected parse failure for command: $command")
       }
     }
   }
 
   test("tool test direct run of a file") {
-    val deps = List("Nat", "List", "Bool", "Int64", "Rand", "Properties", "BinNat")
+    val deps =
+      List("Nat", "List", "Bool", "Int64", "Rand", "Properties", "BinNat")
     val inputs =
       deps.map(n => s"--input test_workspace/${n}.bosatsu").mkString(" ")
     val out = run(
@@ -362,12 +379,17 @@ class PathModuleTest extends munit.FunSuite {
       case Output.TranspileOut((path, doc) :: Nil) =>
         assertEquals(path.getFileName.toString, "output.c")
         val code = doc.render(100)
-        assert(code.contains("bsts_test_run(\"Bosatsu/Dict\""), code.takeRight(2000))
+        assert(
+          code.contains("bsts_test_run(\"Bosatsu/Dict\""),
+          code.takeRight(2000)
+        )
       case other => fail(s"expected one transpiled C file: $other")
     }
   }
 
-  test("tool transpile c --gen_ext_headers writes headers only for externals the runtime lacks") {
+  test(
+    "tool transpile c --gen_ext_headers writes headers only for externals the runtime lacks"
+  ) {
     val dir = Files.createTempDirectory("bosatsu-gen-ext-headers-")
     try {
       val src = dir.resolve("Native.bosatsu")

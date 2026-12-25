@@ -8,12 +8,19 @@ import java.nio.file.{Files, NoSuchFileException, Path, Paths}
 
 /** The JVM's answers for Bosatsu/IO/System.
   *
-  * Each choice among host sources is a function of what the host reported,
-  * so tests cover every branch without changing the environment of the
-  * running JVM.
+  * Each choice among host sources is a function of what the host reported, so
+  * tests cover every branch without changing the environment of the running
+  * JVM.
   */
 private[bosatsu] object JvmSystem {
-  import PredefImpl.{fileEffect, hostText, isUnicode, pathValue, prog_effect, prog_pure}
+  import PredefImpl.{
+    fileEffect,
+    hostText,
+    isUnicode,
+    pathValue,
+    prog_effect,
+    prog_pure
+  }
   import Value.{Str, Tuple, UnitValue, VInt, VOption}
 
   private val windows = Platform.detectOs() eq OsPlatformId.Windows
@@ -25,23 +32,26 @@ private[bosatsu] object JvmSystem {
 
   /** The working directory, or NoSuchFileException when it is gone.
     *
-    * The JVM answers from the directory it started in and does not notice
-    * that the directory was removed. The other backends ask the host, which
-    * fails, so look before answering.
+    * The JVM answers from the directory it started in and does not notice that
+    * the directory was removed. The other backends ask the host, which fails,
+    * so look before answering.
     */
   def existingDirectory(dir: Path): Path =
     if (Files.isDirectory(dir)) dir
     else throw new NoSuchFileException(dir.toString)
 
-  /** The home directory: the variable when it is set and not empty, then
-    * the JVM's user.home.
+  /** The home directory: the variable when it is set and not empty, then the
+    * JVM's user.home.
     *
-    * The JVM takes user.home from the account database and never reads
-    * $HOME, so the variable has to come first for this backend to follow
-    * the rule the other three do. A path that is not absolute is not a home
-    * directory: the JVM reports "?" when the account has no entry.
+    * The JVM takes user.home from the account database and never reads $HOME,
+    * so the variable has to come first for this backend to follow the rule the
+    * other three do. A path that is not absolute is not a home directory: the
+    * JVM reports "?" when the account has no entry.
     */
-  def homePath(fromEnv: Option[String], userHome: Option[String]): Option[Path] =
+  def homePath(
+      fromEnv: Option[String],
+      userHome: Option[String]
+  ): Option[Path] =
     fromEnv
       .filter(_.nonEmpty)
       .orElse(userHome.filter(_.nonEmpty))
@@ -52,10 +62,9 @@ private[bosatsu] object JvmSystem {
     * kernel's record of it, then the lookup.
     *
     * InetAddress.getLocalHost resolves the name it returns. That can take
-    * seconds, and it fails for a name that does not resolve, which a host
-    * name need not do. So it is the last resort. Shells set HOSTNAME but
-    * few export it, so the variable alone would leave most calls to the
-    * lookup.
+    * seconds, and it fails for a name that does not resolve, which a host name
+    * need not do. So it is the last resort. Shells set HOSTNAME but few export
+    * it, so the variable alone would leave most calls to the lookup.
     */
   def hostName(
       fromEnv: Option[String],
@@ -67,8 +76,8 @@ private[bosatsu] object JvmSystem {
       .orElse(kernel().filter(_.nonEmpty))
       .getOrElse(lookup())
 
-  /** What gethostname returns, which Linux publishes in this file. None on
-    * a host that has no such file or will not let it be read.
+  /** What gethostname returns, which Linux publishes in this file. None on a
+    * host that has no such file or will not let it be read.
     */
   def kernelHostName(file: Path): Option[String] =
     try Some(Files.readString(file).trim)
@@ -80,8 +89,8 @@ private[bosatsu] object JvmSystem {
 
   private val kernelHostNameFile = Paths.get("/proc/sys/kernel/hostname")
 
-  /** A host name as a Bosatsu String, or CharacterCodingException when it
-    * is not text
+  /** A host name as a Bosatsu String, or CharacterCodingException when it is
+    * not text
     */
   def textValue(name: String): Value =
     if (isUnicode(name)) Str(name)
@@ -96,7 +105,10 @@ private[bosatsu] object JvmSystem {
   val homeDir: Value =
     fileEffect("home_dir") {
       val home =
-        homePath(env(if (windows) "USERPROFILE" else "HOME"), property("user.home"))
+        homePath(
+          env(if (windows) "USERPROFILE" else "HOME"),
+          property("user.home")
+        )
       Right(home match {
         case Some(path) => VOption.some(pathValue(JvmPathBytes.fromPath(path)))
         case None       => VOption.none

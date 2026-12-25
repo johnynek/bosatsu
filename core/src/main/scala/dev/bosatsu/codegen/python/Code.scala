@@ -209,7 +209,7 @@ object Code {
 
   def exprToDoc(expr: Expression): Doc =
     expr match {
-      case PyInt(bi)  =>
+      case PyInt(bi) =>
         // Python 3.11+ refuses decimal int literals over 4300 digits
         // (sys.set_int_max_str_digits); hex literals have no limit.
         if (bi.bitLength > 13000) {
@@ -959,11 +959,11 @@ object Code {
         }
       expr match {
         case PyInt(_) | PyFloat(_) | PyString(_) | PyBool(_) | Ident(_) => 0
-        case MakeTuple(items) => 1 + deepest(items, cap - 1)
-        case MakeList(items)  => 1 + deepest(items, cap - 1)
-        case Apply(fn, args)  => 1 + deepest(fn :: args, cap - 1)
-        case Parens(e)        => 1 + nestingDepth(e, cap - 1)
-        case SelectItem(x, i) => 1 + deepest(x :: i :: Nil, cap - 1)
+        case MakeTuple(items)        => 1 + deepest(items, cap - 1)
+        case MakeList(items)         => 1 + deepest(items, cap - 1)
+        case Apply(fn, args)         => 1 + deepest(fn :: args, cap - 1)
+        case Parens(e)               => 1 + nestingDepth(e, cap - 1)
+        case SelectItem(x, i)        => 1 + deepest(x :: i :: Nil, cap - 1)
         case SelectRange(x, st, end) =>
           1 + deepest(x :: st.toList ::: end.toList, cap - 1)
         case Op(l, _, r)      => 1 + deepest(l :: r :: Nil, cap - 1)
@@ -980,7 +980,11 @@ object Code {
       case Block(stmts) =>
         // inline x = ex0 into expr when ex0 is a name, or when x is used once
         // and the result stays under MaxNesting
-        def inlinable(ident: Ident, ex0: Expression, expr: Expression): Boolean =
+        def inlinable(
+            ident: Ident,
+            ex0: Expression,
+            expr: Expression
+        ): Boolean =
           ex0 match {
             case Ident(_) => true
             case _        =>
@@ -1244,7 +1248,8 @@ object Code {
           val bodyStmt = opt.getOrElse(Pass)
           (Some(While(cond, bodyStmt)), loopLiveOut, ch)
         case Block(items) =>
-          val (opt, liveIn, ch) = optimizeBlockOnce(items.toChain.toList, liveOut)
+          val (opt, liveIn, ch) =
+            optimizeBlockOnce(items.toChain.toList, liveOut)
           (Some(blockFromList(opt)), liveIn, ch)
         case Def(name, args, body) =>
           val (bodyOpt, _, ch) = optStmt(body, Set.empty)
@@ -1593,17 +1598,78 @@ object Code {
   // value with one of these names would shadow the builtin for the whole
   // module. PythonGen.escape renames those values instead.
   val pyBuiltinNames: Set[String] = Set(
-    "abs", "all", "any", "ascii", "bin", "bool", "breakpoint", "bytearray",
-    "bytes", "callable", "chr", "classmethod", "compile", "complex",
-    "delattr", "dict", "dir", "divmod", "enumerate", "eval", "exec",
-    "filter", "float", "format", "frozenset", "getattr", "globals",
-    "hasattr", "hash", "help", "hex", "id", "input", "int", "isinstance",
-    "issubclass", "iter", "len", "list", "locals", "map", "max",
-    "memoryview", "min", "next", "object", "oct", "open", "ord", "pow",
-    "property", "range", "repr", "reversed", "round", "set", "setattr",
-    "slice", "sorted", "staticmethod", "str", "sum", "super", "tuple",
-    "type", "vars", "zip",
+    "abs",
+    "all",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "breakpoint",
+    "bytearray",
+    "bytes",
+    "callable",
+    "chr",
+    "classmethod",
+    "compile",
+    "complex",
+    "delattr",
+    "dict",
+    "dir",
+    "divmod",
+    "enumerate",
+    "eval",
+    "exec",
+    "filter",
+    "float",
+    "format",
+    "frozenset",
+    "getattr",
+    "globals",
+    "hasattr",
+    "hash",
+    "help",
+    "hex",
+    "id",
+    "input",
+    "int",
+    "isinstance",
+    "issubclass",
+    "iter",
+    "len",
+    "list",
+    "locals",
+    "map",
+    "max",
+    "memoryview",
+    "min",
+    "next",
+    "object",
+    "oct",
+    "open",
+    "ord",
+    "pow",
+    "property",
+    "range",
+    "repr",
+    "reversed",
+    "round",
+    "set",
+    "setattr",
+    "slice",
+    "sorted",
+    "staticmethod",
+    "str",
+    "sum",
+    "super",
+    "tuple",
+    "type",
+    "vars",
+    "zip",
     // Python 2 builtins, for Jython
-    "basestring", "long", "unichr", "unicode", "xrange"
+    "basestring",
+    "long",
+    "unichr",
+    "unicode",
+    "xrange"
   )
 }

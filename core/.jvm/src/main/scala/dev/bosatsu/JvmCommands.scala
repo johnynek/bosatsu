@@ -23,18 +23,24 @@ private[bosatsu] object JvmCommands {
       _ =>
         try {
           val names = System.getenv().keySet().asScala.toList
-          if (!names.forall(isUnicode)) throw new java.nio.charset.CharacterCodingException
+          if (!names.forall(isUnicode))
+            throw new java.nio.charset.CharacterCodingException
           prog_pure(VList(names.sorted.map(Str(_))))
         } catch {
-          case NonFatal(t) => prog_raise_error(ioerror_from_throwable("env_names", t))
+          case NonFatal(t) =>
+            prog_raise_error(ioerror_from_throwable("env_names", t))
         }
     )
 
-  private def command(program: Value, args: Value): Either[Value, ProcessBuilder] =
+  private def command(
+      program: Value,
+      args: Value
+  ): Either[Value, ProcessBuilder] =
     (program, asStringList(args)) match {
       case (Str(name), Right(rest)) if name.nonEmpty =>
         val argv = name :: rest
-        if (argv.exists(_.contains('\u0000'))) Left(ioerror_invalid_argument("NUL in argv"))
+        if (argv.exists(_.contains('\u0000')))
+          Left(ioerror_invalid_argument("NUL in argv"))
         else Right(new ProcessBuilder(argv.asJava))
       case _ => Left(ioerror_invalid_argument("invalid program or arguments"))
     }
@@ -63,7 +69,8 @@ private[bosatsu] object JvmCommands {
                 val _ = env.put(key, value)
               case Value.Tuple(List(Str(key), VOption(None))) =>
                 val _ = env.remove(key)
-              case _ => throw new IllegalArgumentException("invalid environment edit")
+              case _ =>
+                throw new IllegalArgumentException("invalid environment edit")
             }
           }
           builder
@@ -99,7 +106,10 @@ private[bosatsu] object JvmCommands {
         throw new NoSuchFileException(builder.command().get(0)).initCause(e)
     }
 
-  private def start(builder: ProcessBuilder, borrow: Boolean): (JProcess, OutputStream) =
+  private def start(
+      builder: ProcessBuilder,
+      borrow: Boolean
+  ): (JProcess, OutputStream) =
     if (borrow) CommandPipes.withBorrowedInput(builder)
     else {
       val child = startChild(builder)
@@ -107,8 +117,10 @@ private[bosatsu] object JvmCommands {
     }
 
   def spawnPrepared(cmd: Value, stdio: Value): Value =
-    prog_effect2(cmd, stdio, (c, s) =>
-      result(launch(prepared(c).flatMap(startProcess(_, s, start))))
+    prog_effect2(
+      cmd,
+      stdio,
+      (c, s) => result(launch(prepared(c).flatMap(startProcess(_, s, start))))
     )
 
   private def nanos(v: BigInteger): Long =
@@ -121,42 +133,63 @@ private[bosatsu] object JvmCommands {
   }
 
   def capturePrepared(cmd: Value, input: Value, limits: Value): Value =
-    prog_effect3(cmd, input, limits, (c, in, config) => {
-      val started = System.nanoTime()
-      launch {
-        (in, config) match {
-          case (VOption(data), Value.Tuple(List(total, idle, VInt(grace), VInt(cap)))) =>
-            prepared(c).map { builder =>
-              val capture = new Capture(started, timeout(total), timeout(idle), nanos(grace), cap.intValue)
-              val bytes = data.map {
-                case ExternalValue(b: BytesValue) => b
-                case _ => throw new IllegalArgumentException("invalid input")
+    prog_effect3(
+      cmd,
+      input,
+      limits,
+      (c, in, config) => {
+        val started = System.nanoTime()
+        launch {
+          (in, config) match {
+            case (
+                  VOption(data),
+                  Value.Tuple(List(total, idle, VInt(grace), VInt(cap)))
+                ) =>
+              prepared(c).map { builder =>
+                val capture = new Capture(
+                  started,
+                  timeout(total),
+                  timeout(idle),
+                  nanos(grace),
+                  cap.intValue
+                )
+                val bytes = data.map {
+                  case ExternalValue(b: BytesValue) => b
+                  case _ => throw new IllegalArgumentException("invalid input")
+                }
+                val (child, pipes) = CommandPipes.capture(builder)
+                (capture, bytes, child, pipes)
               }
-              val (child, pipes) = CommandPipes.capture(builder)
-              (capture, bytes, child, pipes)
-            }
-          case _ => Left(ioerror_invalid_argument("invalid capture"))
+            case _ => Left(ioerror_invalid_argument("invalid capture"))
+          }
+        } match {
+          case Left(err) =>
+            prog_raise_error(SumValue(0, ProductValue.single(err)))
+          case Right((capture, bytes, child, pipes)) =>
+            capture.run(child, bytes, pipes)
         }
-      } match {
-        case Left(err) => prog_raise_error(SumValue(0, ProductValue.single(err)))
-        case Right((capture, bytes, child, pipes)) => capture.run(child, bytes, pipes)
       }
-    })
+    )
 
   private enum Failure derives CanEqual {
     case Deadline, Idle, Overflow
     case Communication(cause: Throwable)
 
     def value: Value = this match {
-      case Deadline => SumValue(0, UnitValue)
-      case Idle     => SumValue(1, UnitValue)
-      case Overflow => SumValue(2, UnitValue)
+      case Deadline         => SumValue(0, UnitValue)
+      case Idle             => SumValue(1, UnitValue)
+      case Overflow         => SumValue(2, UnitValue)
       case Communication(t) =>
-        SumValue(3, ProductValue.single(ioerror_from_throwable("communicating with child", t)))
+        SumValue(
+          3,
+          ProductValue.single(
+            ioerror_from_throwable("communicating with child", t)
+          )
+        )
     }
   }
 
-  private final class Capture(
+  final private class Capture(
       started: Long,
       total: Option[Long],
       idle: Option[Long],
@@ -191,16 +224,19 @@ private[bosatsu] object JvmCommands {
       }
 
     private def pump(body: => Unit): Unit = {
-      val worker = new Thread(() => {
-        try body
-        catch { case NonFatal(t) => fail(Failure.Communication(t)) }
-        finally {
-          synchronized {
-            finished += 1
-            notifyAll()
+      val worker = new Thread(
+        () => {
+          try body
+          catch { case NonFatal(t) => fail(Failure.Communication(t)) }
+          finally {
+            synchronized {
+              finished += 1
+              notifyAll()
+            }
           }
-        }
-      }, "bosatsu-capture")
+        },
+        "bosatsu-capture"
+      )
       worker.setDaemon(true)
       workers = worker :: workers
       worker.start()
@@ -218,7 +254,7 @@ private[bosatsu] object JvmCommands {
       }
 
     private def supervise(child: JProcess): Boolean = synchronized {
-      val _ = child.onExit().thenRun(() => synchronized { notifyAll() })
+      val _ = child.onExit().thenRun(() => synchronized(notifyAll()))
       var done = false
       while (failure.isEmpty && !done) {
         val now = System.nanoTime()
@@ -233,7 +269,9 @@ private[bosatsu] object JvmCommands {
     }
 
     private def bytes(dest: ByteArrayOutputStream): Value =
-      ExternalValue(BytesValue(Bytes.unsafeFromArray(dest.toByteArray), 0, dest.size()))
+      ExternalValue(
+        BytesValue(Bytes.unsafeFromArray(dest.toByteArray), 0, dest.size())
+      )
 
     def run(
         child: JProcess,
@@ -245,15 +283,19 @@ private[bosatsu] object JvmCommands {
         drain(pipes.output, out)
         drain(pipes.error, err)
         pump {
-          try input.foreach { b =>
-            val buf = ByteBuffer.wrap(b.data.unsafeReadOnlyView, b.offset, b.len)
-            // Bound NIO's temporary direct buffer even for large inputs.
-            val end = buf.limit()
-            while (buf.position() < end) {
-              val _ = buf.limit(buf.position() + (end - buf.position()).min(16384))
-              val _ = pipes.input.write(buf)
+          try
+            input.foreach { b =>
+              val buf =
+                ByteBuffer.wrap(b.data.unsafeReadOnlyView, b.offset, b.len)
+              // Bound NIO's temporary direct buffer even for large inputs.
+              val end = buf.limit()
+              while (buf.position() < end) {
+                val _ =
+                  buf.limit(buf.position() + (end - buf.position()).min(16384))
+                val _ = pipes.input.write(buf)
+              }
             }
-          } finally pipes.input.close()
+          finally pipes.input.close()
         }
         if (!supervise(child)) {
           pipes.close()
@@ -289,9 +331,14 @@ private[bosatsu] object JvmCommands {
       }
       synchronized {
         failure match {
-          case None => prog_pure(Value.Tuple(VInt(child.exitValue()), bytes(out), bytes(err)))
+          case None =>
+            prog_pure(
+              Value.Tuple(VInt(child.exitValue()), bytes(out), bytes(err))
+            )
           case Some(reason) =>
-            val code = if (child.isAlive) VOption.none else VOption.some(VInt(child.exitValue()))
+            val code =
+              if (child.isAlive) VOption.none
+              else VOption.some(VInt(child.exitValue()))
             val partial = Value.Tuple(code, bytes(out), bytes(err))
             prog_raise_error(SumValue(1, Value.Tuple(reason.value, partial)))
         }

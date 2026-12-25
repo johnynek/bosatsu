@@ -15,24 +15,25 @@ import dev.bosatsu.StackSafe
 import cats.implicits._
 
 object TestComparisonsDirectly {
+
   /** Tests a built-in comparison directly where its three-way result is only
     * ever tested.
     *
-    * The five built-in orders return a `Comparison`, and most
-    * code asks it one question: a guard such as `cmp_Float64(x, limit) matches
-    * GT` reads one variant. Each such test is a relation of the two operands,
-    * so the `Comparison` is never built. Match lowering already does this for
-    * a comparison it can see. This pass also runs after global inlining,
-    * which is when a comparison imported through a library alias, as
+    * The five built-in orders return a `Comparison`, and most code asks it one
+    * question: a guard such as `cmp_Float64(x, limit) matches GT` reads one
+    * variant. Each such test is a relation of the two operands, so the
+    * `Comparison` is never built. Match lowering already does this for a
+    * comparison it can see. This pass also runs after global inlining, which is
+    * when a comparison imported through a library alias, as
     * `Bosatsu/Num/Float64::cmp_Float64` is, first appears as the built-in.
     *
-    * Tests of one comparison that are the branches of each other pick
-    * between at most three results. When they reach only two, one relation
-    * picks between them: `LT -> a, EQ -> a, GT -> b` is `a` when the left is
-    * at most the right.
+    * Tests of one comparison that are the branches of each other pick between
+    * at most three results. When they reach only two, one relation picks
+    * between them: `LT -> a, EQ -> a, GT -> b` is `a` when the left is at most
+    * the right.
     *
-    * The pass walks the expression twice, however many comparisons it
-    * holds: once to count what it meets, and once to rewrite.
+    * The pass walks the expression twice, however many comparisons it holds:
+    * once to count what it meets, and once to rewrite.
     */
   def testComparisonsDirectly[A: Order](expr: Expr[A]): Expr[A] = {
     val exprOrder = summon[Order[Expr[A]]]
@@ -176,7 +177,9 @@ object TestComparisonsDirectly {
               (variants, ex) :: Nil
           }
 
-      from(comparisonTrueVariants, root).sortBy { case (variants, _) => variants.min }
+      from(comparisonTrueVariants, root).sortBy { case (variants, _) =>
+        variants.min
+      }
     }
 
     // True when both hold as many nodes, as two expressions that differ
@@ -218,7 +221,9 @@ object TestComparisonsDirectly {
     def merged(results: List[(Set[Int], Expr[A])]): List[(Set[Int], Expr[A])] =
       results.foldLeft(List.empty[(Set[Int], Expr[A])]) {
         case (seen, (variants, result)) =>
-          val at = seen.indexWhere { case (_, earlier) => sameResult(earlier, result) }
+          val at = seen.indexWhere { case (_, earlier) =>
+            sameResult(earlier, result)
+          }
           if (at < 0) seen :+ ((variants, result))
           else {
             val (earlierVariants, earlier) = seen(at)
@@ -286,7 +291,8 @@ object TestComparisonsDirectly {
       readsIn(subject)
       binderOf(subject) match {
         case Some(binder) =>
-          if (asksVariants) meet(binder)(seen => seen.copy(tests = seen.tests + 1))
+          if (asksVariants)
+            meet(binder)(seen => seen.copy(tests = seen.tests + 1))
           env => env.get(binder).fold(test)(_.test(variants))
         case None =>
           _ => test
@@ -299,7 +305,12 @@ object TestComparisonsDirectly {
     ): Env => BoolExpr[A] =
       boolExpr match {
         case CheckVariantSet(subject, expect, _, _) =>
-          planTest(boolExpr, subject, expect.forall(isVariant), expect.toList.toSet)
+          planTest(
+            boolExpr,
+            subject,
+            expect.forall(isVariant),
+            expect.toList.toSet
+          )
         case And(left, right) =>
           val plannedLeft = planBool(left, comparisons)
           val plannedRight = planBool(right, comparisons)
@@ -334,7 +345,10 @@ object TestComparisonsDirectly {
       bind(arg)
       val before = met
       val plannedIn =
-        planExpr(in, if (cmpBuiltinArgs(value).isEmpty) comparisons else comparisons + arg)
+        planExpr(
+          in,
+          if (cmpBuiltinArgs(value).isEmpty) comparisons else comparisons + arg
+        )
       val after = met
 
       // what the scope of the binding holds of a name
@@ -376,13 +390,19 @@ object TestComparisonsDirectly {
         cmpBuiltinArgs(rewrittenValue) match {
           case Some((domain, left, right))
               if testedDirectly && !readsOuter(left) && !readsOuter(right) =>
-            def rewritten(leftRead: CheapExpr[A], rightRead: CheapExpr[A]): Expr[A] =
+            def rewritten(
+                leftRead: CheapExpr[A],
+                rightRead: CheapExpr[A]
+            ): Expr[A] =
               plannedIn(env.updated(arg, Compared(domain, leftRead, rightRead)))
 
             val bound = readOf(arg)
             // An operand that is not stable is computed once, where the
             // comparison was. The binding it had is free to hold one of them.
-            (stable(left, boundAgain(left)), stable(right, boundAgain(right))) match {
+            (
+              stable(left, boundAgain(left)),
+              stable(right, boundAgain(right))
+            ) match {
               case (Some(leftRead), Some(rightRead)) =>
                 rewritten(leftRead, rightRead)
               case (None, Some(rightRead)) =>
@@ -391,7 +411,11 @@ object TestComparisonsDirectly {
                 Let(arg, right, rewritten(leftRead, bound))
               case (None, None) =>
                 val rightBound = freshAnon()
-                Let(arg, left, Let(rightBound, right, rewritten(bound, rightBound)))
+                Let(
+                  arg,
+                  left,
+                  Let(rightBound, right, rewritten(bound, rightBound))
+                )
             }
           case _ =>
             Let(arg, rewrittenValue, plannedIn(env))
@@ -406,7 +430,13 @@ object TestComparisonsDirectly {
           args.toList.foreach(name => bind(Right(name)))
           val plannedCaptures = captures.map(planExpr(_, comparisons))
           val plannedBody = planExpr(body, comparisons)
-          env => Lambda(plannedCaptures.map(_(env)), recursiveName, args, plannedBody(env))
+          env =>
+            Lambda(
+              plannedCaptures.map(_(env)),
+              recursiveName,
+              args,
+              plannedBody(env)
+            )
         case WhileExpr(cond, effectExpr, result) =>
           val plannedCond = planBool(cond, comparisons)
           val plannedEffect = planExpr(effectExpr, comparisons)
@@ -426,9 +456,14 @@ object TestComparisonsDirectly {
           val plannedElse = planExpr(elseExpr, comparisons)
           variantTest(cond).foreach { case (subject, _) =>
             if (comparisons(subject) && picksThreeWays(ex, subject))
-              meet(subject)(seen => seen.copy(threeWayPicks = seen.threeWayPicks + 1))
+              meet(subject)(seen =>
+                seen.copy(threeWayPicks = seen.threeWayPicks + 1)
+              )
           }
-          env => mergeNestedTests(If(plannedCond(env), plannedThen(env), plannedElse(env)))
+          env =>
+            mergeNestedTests(
+              If(plannedCond(env), plannedThen(env), plannedElse(env))
+            )
         case SwitchVariant(on, famArities, cases, default) =>
           readsIn(on)
           val plannedCases =
@@ -440,7 +475,9 @@ object TestComparisonsDirectly {
             SwitchVariant(
               on,
               famArities,
-              plannedCases.map { case (variant, branch) => (variant, branch(env)) },
+              plannedCases.map { case (variant, branch) =>
+                (variant, branch(env))
+              },
               plannedDefault.map(_(env))
             )
         case Always(cond, thenExpr) =>
@@ -451,8 +488,8 @@ object TestComparisonsDirectly {
           val plannedOf = planExpr(of, comparisons)
           env => PrevNat(plannedOf(env))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           readsIn(ex)
           _ => ex
