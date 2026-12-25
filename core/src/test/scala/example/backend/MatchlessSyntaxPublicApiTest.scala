@@ -10,6 +10,47 @@ import scala.compiletime.testing.typeCheckErrors
 // Keep these call sites outside dev.bosatsu to check public visibility of
 // both the macros and the constructors in their expansions.
 class MatchlessSyntaxPublicApiTest extends munit.FunSuite {
+  test("embed trees read at runtime in a checked template") {
+    def build(input: String, condition: String): scala.util.Try[Expr[Unit]] =
+      for {
+        value <- tryMl(input)
+        guard <- tryMlBool(condition)
+      } yield ml"(fn [x] (if $guard $value nil))"
+
+    val result = build("(Demo/run x)", "(= x 0)")
+    assertEquals(result.get, ml("(fn [x] (if (= x 0) (Demo/run x) nil))"))
+    assert(build("()", "true").isFailure)
+    val pred = mlBool"true"
+    assertEquals(mlBool"(let [x ${ml"42"}] $pred)", mlBool("(let [x 42] true)"))
+  }
+
+  test(
+    "the interpolator rejects malformed EDN and misplaced splices at compile time"
+  ) {
+    assert(typeCheckErrors("""ml"(fn [x]" """).nonEmpty)
+    assert(typeCheckErrors("""mlBool"(let [x] true)" """).nonEmpty)
+    assert(typeCheckErrors("""ml"(f ${42})" """).nonEmpty)
+    assert(typeCheckErrors("""ml"(f ${"x"})" """).nonEmpty)
+    assert(
+      typeCheckErrors("""val p = mlBool("true"); ml"(f $p)" """)
+        .exists(_.message.contains("Expr splice"))
+    )
+    assert(
+      typeCheckErrors("""val e = ml("x"); ml"(if $e 1 0)" """)
+        .exists(_.message.contains("BoolExpr splice"))
+    )
+    assert(
+      typeCheckErrors("""val e = ml("(f x)"); mlBool"(= $e 0)" """)
+        .exists(_.message.contains("CheapExpr splice"))
+    )
+    assert(typeCheckErrors("""val e = ml("x"); ml"(fn [$e] x)" """).nonEmpty)
+    assert(typeCheckErrors("""val e = ml("x"); ml"(f prefix$e)" """).nonEmpty)
+    assert(
+      typeCheckErrors("val e = ml(\"x\"); ml\"\"\"(f \"$e\")\"\"\"")
+        .exists(_.message.contains("whole Matchless node"))
+    )
+  }
+
   test("a backend can build expressions and predicates with each origin type") {
     def check[A](expr: Expr[A], pred: BoolExpr[A], origin: A): Unit = {
       val flag =
@@ -56,12 +97,19 @@ class MatchlessSyntaxPublicApiTest extends munit.FunSuite {
 
   test("dynamic strings direct callers to the corresponding runtime reader") {
     assert(
+      typeCheckErrors("""def f(s: String) = ml(s)""")
+        .exists(_.message.contains("tryMl"))
+    )
+    assert(
       typeCheckErrors("""def f(s: String) = matchless(0)(s)""")
         .exists(_.message.contains("MatchlessEdn.parseExpr"))
     )
     assert(
       typeCheckErrors("""def f(s: String) = mlBool(s)""")
-        .exists(_.message.contains("MatchlessEdn.parseBool"))
+        .exists(e =>
+          e.message.contains("tryMlBool") &&
+            e.message.contains("MatchlessEdn.parseBool")
+        )
     )
   }
 }

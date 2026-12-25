@@ -9,34 +9,34 @@ import Syntax.ml
 import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
 
 class MatchlessApplyArgsTest extends munit.FunSuite {
-  private val expensive = ml("(expensive 1)")
+  private val expensive = ml"(expensive 1)"
 
   test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
-    val lam = ml("(fn [deferred] (if true deferred 0))")
+    val lam = ml"(fn [deferred] (if true deferred 0))"
     assertExpr(
       ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
-      ml("(if true (expensive 1) 0)")
+      ml"(if true $expensive 0)"
     )
   }
 
   test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside SwitchVariant branches") {
-    val lam = ml("""
+    val lam = ml"""
       (fn [selector deferred]
         (case (tag selector [0 0])
           0 0
           1 deferred))
-    """)
+    """
     assertExpr(
-      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.of(ml("sel"), expensive)),
-      ml("(case (tag sel [0 0]) 0 0 1 (expensive 1))")
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.of(ml"sel", expensive)),
+      ml"(case (tag sel [0 0]) 0 0 1 $expensive)"
     )
   }
 
   test("ApplyArgs.inlineApplyArgs directly substitutes single eager non-cheap arguments") {
-    val lam = ml("(fn [arg] (consume arg))")
+    val lam = ml"(fn [arg] (consume arg))"
     assertExpr(
       ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)),
-      ml("(consume (expensive 1))")
+      ml"(consume $expensive)"
     )
   }
 

@@ -16,6 +16,82 @@ class SyntaxTest extends munit.FunSuite {
   private inline def checkBool(inline text: String): Unit =
     exact(mlBool(text), read(MatchlessEdn.parseBool[Unit](text)))
 
+  test("runtime strings use the same roots and errors as the EDN codec") {
+    def body(value: Int): String = s"(let [x $value] true)"
+    exact(tryMl(body(42)).get, ml("(let [x 42] true)"))
+    exact(tryMlBool(body(42)).get, mlBool("(let [x 42] true)"))
+    List("(", "(let [x] true)", "(with-origins [1] A/x)").foreach { text =>
+      assertEquals(
+        tryMl(text).failed.get.getMessage,
+        MatchlessEdn.parseExpr[Unit](text).swap.toOption.get
+      )
+      assertEquals(
+        tryMlBool(text).failed.get.getMessage,
+        MatchlessEdn.parseBool[Unit](text).swap.toOption.get
+      )
+    }
+    assert(tryMl("false").isSuccess)
+    assert(tryMlBool("false").isFailure)
+  }
+
+  test("interpolate typed subtrees in both roots without rebuilding them") {
+    val init: Expr[Unit] = ml"(Demo/f x)"
+    val cond: BoolExpr[Unit] = mlBool"(int/< x 10)"
+    val body = ml"(if $cond $init nil)"
+    exact(ml"(fn [x] $body)", ml("(fn [x] (if (int/< x 10) (Demo/f x) nil))"))
+    exact(
+      mlBool"(let [y $init] $cond)",
+      mlBool("(let [y (Demo/f x)] (int/< x 10))")
+    )
+    assert(ml"$init" eq init)
+    assert(mlBool"$cond" eq cond)
+    exact(ml"($init $body)", App(init, NonEmptyList.one(body)))
+    exact(mlBool"(and $cond $cond)", And(cond, cond))
+  }
+
+  test("cheap operands and predicate splices stay distinct") {
+    val x = ml"x"
+    exact(mlBool"(true? $x)", isTrueExpr(x))
+    exact(mlBool"(int/< $x $x)", mlBool("(int/< x x)"))
+    exact(ml"(get-struct $x 1 2)", ml("(get-struct x 1 2)"))
+    exact(ml"(if ${mlBool"(= $x 1)"} $x 0)", ml("(if (= x 1) x 0)"))
+    val projected = ml"(get-struct $x 1 2)"
+    exact(mlBool"(= $projected 1)", mlBool("(= (get-struct x 1 2) 1)"))
+  }
+
+  test(
+    "interpolator leaves EDN escapes, dollar signs and literal text intact"
+  ) {
+    val arg = ml"slot$$0"
+    exact(
+      ml"""["#ml0#" $arg "a\nλ" \space (global "Bosatsu/Predef" splice)]""",
+      ml("""["#ml0#" slot$0 "a\nλ" \space (global "Bosatsu/Predef" splice)]""")
+    )
+  }
+
+  test("splices run once in source order across deferred subtrees") {
+    val calls = List.newBuilder[Int]
+    def value(n: Int): Expr[Unit] = {
+      calls += n
+      Literal(Lit(n))
+    }
+    def pred(n: Int): BoolExpr[Unit] = {
+      calls += n
+      TrueConst
+    }
+    val tree = ml"""(if ${pred(1)}
+       (let [a 1 b 2 c 3 d 4 e 5 f 6 g 7 h 8 i 9 j 0 k 1 l 2 m 3 n 4 o 5 p 6]
+         ${value(2)})
+       (if ${pred(3)} ${value(4)} ${value(5)}))"""
+    assertEquals(calls.result(), List(1, 2, 3, 4, 5))
+    exact(
+      tree,
+      ml("""(if true
+       (let [a 1 b 2 c 3 d 4 e 5 f 6 g 7 h 8 i 9 j 0 k 1 l 2 m 3 n 4 o 5 p 6] 2)
+       (if true 4 5))""")
+    )
+  }
+
   test("the root determines every let, including the terminal true") {
     val x = Identifier.Name("x")
     val y = Identifier.Name("y")
@@ -100,7 +176,8 @@ class SyntaxTest extends munit.FunSuite {
     inline val fields = "x A/x y B/y z C/z w D/w "
     inline val bindings = fields + fields + fields + fields + fields
     inline val body = "(let [" + bindings + "] A/x)"
-    inline val text = "(if (let [" + bindings + "] B/y) " + body + " " + body + ")"
+    inline val text =
+      "(if (let [" + bindings + "] B/y) " + body + " " + body + ")"
     var calls = 0
     def next(): Int = {
       calls += 1
@@ -108,7 +185,10 @@ class SyntaxTest extends munit.FunSuite {
     }
     val tree = matchless(next())(text)
     assertEquals(calls, 1)
-    exact(tree, read(MatchlessEdn.parseExpr[Int]("(with-origins [1] " + text + ")")))
+    exact(
+      tree,
+      read(MatchlessEdn.parseExpr[Int]("(with-origins [1] " + text + ")"))
+    )
   }
 
   test("opaque origins are evaluated once even with zero or repeated globals") {

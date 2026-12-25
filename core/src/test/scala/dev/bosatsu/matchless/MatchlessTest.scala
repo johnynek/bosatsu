@@ -2388,7 +2388,7 @@ main = (cmp_guard, enum_guard)
   }
 
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
-    val expr = Matchless.App(letMutFunction, NonEmptyList.one(ml("y")))
+    val expr = ml"($letMutFunction y)"
     val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
     simplified match {
       case Matchless.LetMut(_, Matchless.If(_, _, _)) => ()

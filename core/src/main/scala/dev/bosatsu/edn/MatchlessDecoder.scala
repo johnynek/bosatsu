@@ -7,7 +7,9 @@ import dev.bosatsu.{Identifier, Lit, matchless, PackageName}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 
-private[edn] object MatchlessDecoder {
+private[bosatsu] object MatchlessDecoder {
+  type Splice[A] = matchless.Expr[A] | matchless.BoolExpr[A]
+
   // Short-circuit validation inside the Eval trampoline. Only our own
   // validation failures become Left.
   final private case class Invalid(message: String)
@@ -17,7 +19,19 @@ private[edn] object MatchlessDecoder {
   def run[A, T](origins: Vector[A], indexed: Boolean, edn: Edn)(
       read: (MatchlessDecoder[A], Edn) => Eval[T]
   ): Either[String, T] =
-    try Right(read(new MatchlessDecoder(origins, indexed, Nil), edn).value)
+    run(origins, indexed, edn, Map.empty[String, Splice[A]])(read)
+
+  // Only the Scala interpolators supply splices. Ordinary EDN has no hole syntax.
+  def run[A, T](
+      origins: Vector[A],
+      indexed: Boolean,
+      edn: Edn,
+      splices: Map[String, Splice[A]]
+  )(read: (MatchlessDecoder[A], Edn) => Eval[T]): Either[String, T] =
+    try
+      Right(
+        read(new MatchlessDecoder(origins, indexed, splices, Nil), edn).value
+      )
     catch { case Invalid(message) => Left(message) }
 
   private val relations = MatchlessEncoder.relations.map(_.swap)
@@ -29,9 +43,10 @@ private[edn] object MatchlessDecoder {
     Map("tab" -> 9, "space" -> 32, "return" -> 13, "newline" -> 10)
 }
 
-final private[edn] class MatchlessDecoder[A] private (
+final private[bosatsu] class MatchlessDecoder[A] private (
     origins: Vector[A],
     indexed: Boolean,
+    splices: Map[String, MatchlessDecoder.Splice[A]],
     path: List[String]
 ) {
   import Edn.*
@@ -40,7 +55,7 @@ final private[edn] class MatchlessDecoder[A] private (
   import MatchlessDecoder.*
 
   private def at(label: String): MatchlessDecoder[A] =
-    new MatchlessDecoder(origins, indexed, label :: path)
+    new MatchlessDecoder(origins, indexed, splices, label :: path)
 
   private def fail(what: String, found: Edn): Nothing = {
     val where = ("root" :: path.reverse).mkString(".")
@@ -273,6 +288,11 @@ final private[edn] class MatchlessDecoder[A] private (
 
   def expr(e: Edn): Eval[Expr[A]] = Eval.defer {
     e match {
+      case ESymbol(s) if splices.contains(s) =>
+        splices(s) match {
+          case x: Expr[A]     => Eval.now(x)
+          case _: BoolExpr[A] => fail("an Expr splice", e)
+        }
       case _: ENil.type        => Eval.now(UnitExpr)
       case EBool(v)            => Eval.now(if (v) TrueExpr else FalseExpr)
       case ESymbol("nat/zero") => Eval.now(ZeroNat)
@@ -316,7 +336,9 @@ final private[edn] class MatchlessDecoder[A] private (
         if (size == 1) fail("a non-unary struct", e)
         at("get-struct").cheap(c).map(GetStructElement(_, int(i), size))
       case EList(ESymbol("get-enum") :: c :: t :: i :: n :: f :: Nil) =>
-        at("get-enum").cheap(c).map(GetEnumElement(_, int(t), int(i), int(n), ints(f)))
+        at("get-enum")
+          .cheap(c)
+          .map(GetEnumElement(_, int(t), int(i), int(n), ints(f)))
       case EList(ESymbol("fn") :: items)              => lambda(items, e)
       case EList(ESymbol("let") :: bs :: body :: Nil) =>
         lets(bs, at("let.body").expr(body))((b, v, x) => Let(b, v, x))
@@ -350,6 +372,11 @@ final private[edn] class MatchlessDecoder[A] private (
 
   def bool(e: Edn): Eval[BoolExpr[A]] = Eval.defer {
     e match {
+      case ESymbol(s) if splices.contains(s) =>
+        splices(s) match {
+          case b: BoolExpr[A] => Eval.now(b)
+          case _: Expr[A]     => fail("a BoolExpr splice", e)
+        }
       case EBool(true) => Eval.now(TrueConst)
       case ESymbol(s)  => Eval.now(isTrueExpr(reference(e, s)))
       case EList(ESymbol("let") :: bs :: body :: Nil) =>

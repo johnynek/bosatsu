@@ -78,8 +78,34 @@ Use `mlBool` or `mlLibraryBool` for a standalone condition. The reader
 determines whether `let` produces a value or a condition.
 
 ```scala
-val value = ml("(let [x 1 y x] true)")     // Let → Let → TrueExpr
-val pred  = mlBool("(let [x 1 y x] true)") // LetBool → LetBool → TrueConst
+val value = ml"(let [x 1 y x] true)"     // Let → Let → TrueExpr
+val pred  = mlBool"(let [x 1 y x] true)" // LetBool → LetBool → TrueConst
+```
+
+You can splice whole trees into the interpolators. Scala checks the literal
+parts and the type of each splice at compile time.
+
+```scala
+val x = ml"x"
+val guard = mlBool"(= $x 0)"
+val step = ml"(Demo/step $x)"
+val fn = ml"(fn [x] (if $guard nil $step))"
+```
+
+The condition takes a `BoolExpr[Unit]` and the branches take `Expr[Unit]`.
+Comparison operands require `CheapExpr[Unit]`, which Scala infers for
+`ml"x"`. Use `ml"slot$$0"` for a literal dollar sign, or keep the method
+form `ml("slot$0")` when pasting from `show`.
+
+For strings read at runtime, `tryMl` and `tryMlBool` return a Scala `Try`.
+Invalid EDN or Matchless syntax yields a `Failure` with the reader's message.
+
+```scala
+def guarded(body: String, condition: String) =
+  for {
+    value <- tryMl(body)
+    test <- tryMlBool(condition)
+  } yield ml"(if $test $value nil)"
 ```
 
 If your backend uses its own origin type, use `matchless` and `matchlessBool`
@@ -90,9 +116,9 @@ val call = matchless("fixture")("(Demo/run Demo/input)")
 val ready = matchlessBool("fixture")("Demo/ready")
 ```
 
-For a runtime string, use `dev.bosatsu.edn.MatchlessEdn.parseExpr` or
-`parseBool` with the corresponding origin type, `Unit` or
-`(library.Name, library.Version)`. Use `exprDoc` or `boolDoc` and
+For a runtime string with library origins, use
+`dev.bosatsu.edn.MatchlessEdn.parseExpr` or `parseBool` with the origin
+type `(library.Name, library.Version)`. Use `exprDoc` or `boolDoc` and
 `.render(80)` to print a tree with the same layout as `show`.
 
 ### Show a single type

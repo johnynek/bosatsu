@@ -429,7 +429,7 @@ the old forms. Keep typed output unchanged.
 ## Scala 3 macro
 
 [matchless.Syntax](../../core/src/main/scala/dev/bosatsu/matchless/Syntax.scala)
-provides six public inline readers in the main `compiler-core` artifact.
+provides compile-time and runtime readers in the main `compiler-core` artifact.
 Scala 3 backends can import `dev.bosatsu.matchless.Syntax.*` in their own
 tests with just the regular core dependency. The structural comparison
 helpers used in this repo's tests stay in test sources.
@@ -447,10 +447,50 @@ inline def mlLibraryBool(inline str: String): matchless.BoolExpr[(library.Name, 
 the first two examples use identical text and construct different trees.
 
 ```scala
-val value = ml("""(let [x 1 y x] true)""")         // Let → Let → TrueExpr
-val pred = mlBool("""(let [x 1 y x] true)""")      // LetBool → LetBool → TrueConst
-val call = matchless(scope)("""(Test/f Test/x)""") // both globals share scope
+val value = ml"(let [x 1 y x] true)"        // Let → Let → TrueExpr
+val pred = mlBool"(let [x 1 y x] true)"     // LetBool → LetBool → TrueConst
+val call = matchless(scope)("(Test/f Test/x)") // both globals share scope
 ```
+
+### Splicing trees
+
+The interpolators accept a whole `Expr[Unit]` or `BoolExpr[Unit]` at each
+hole. The surrounding form determines which type belongs there.
+
+```scala
+val x = ml"x"
+val guard = mlBool"(= $x 0)"
+val next = ml"(Demo/step $x)"
+val fn = ml"(fn [x] (if $guard nil $next))"
+val test = mlBool"(let [y $next] (and $guard (= y 1)))"
+```
+
+The decoder checks each position at compile time. For example, `$guard`
+can be an `if` condition but cannot be a `let` initializer. A comparison
+operand must have a static `CheapExpr[Unit]` type. The `ml` interpolator
+retains that type for cheap results such as `x` above. Binders, numeric
+fields, string contents and parts of symbols cannot contain splices.
+
+The template reader uses raw string parts so EDN processes backslash escapes
+once. Use `slot$$0` in an interpolator for `slot$0`. The method form
+`ml("slot$0")` still accepts a literal copied directly from `show`.
+
+At expansion time each hole has a fresh symbol and a private origin index.
+Only the template decoder recognizes the symbols. Literal globals have no
+index, even if their names match a placeholder. The macro binds the supplied
+Scala expressions once in source order before constructing the surrounding
+tree. Spliced nodes retain their identity and binder names. No subtree is
+rendered, reparsed or renamed.
+
+### Runtime input
+
+`tryMl(text)` returns `Try[Expr[Unit]]` and `tryMlBool(text)` returns
+`Try[BoolExpr[Unit]]`. Each calls the corresponding `MatchlessEdn` reader.
+Invalid input returns a `Failure` containing an `IllegalArgumentException`
+with the parser or decoder message. The resulting nodes can be spliced
+into a compile-time template.
+
+### Expansion
 
 1. Extract a compile-time string with Scala quotes. Report nonconstant input at
    the argument and suggest the runtime decoder. Multiline examples must work
@@ -472,9 +512,6 @@ val call = matchless(scope)("""(Test/f Test/x)""") // both globals share scope
    and raw float bits. Generated code performs no EDN parsing or compiler
    passes. Keep the lifting matches exhaustive so a new node calls attention
    to the encoder and both macro roots.
-
-Use plain Scala literals initially. Typed subtree interpolation, pattern
-extractors and compile-time expansion of stress-test-sized trees can wait.
 
 ## Verification
 
@@ -588,8 +625,9 @@ Target the boundaries where different trees could accidentally print alike.
 checks constructor fidelity, origin evaluation and a library body copied
 from `show` on both targets.
 [MatchlessSyntaxPublicApiTest](../../core/src/test/scala/example/backend/MatchlessSyntaxPublicApiTest.scala)
-calls all six macros from outside `dev.bosatsu` and checks rejection of
-malformed or nonconstant input. Core compiles the macros before the test
+calls the readers from outside `dev.bosatsu` and checks rejection of
+malformed templates, misplaced splices and nonconstant macro arguments.
+Core compiles the macros before the test
 sources that use `typeCheckErrors`.
 
 Run the affected core suites on JVM and Scala.js, plus the CLI interoperability

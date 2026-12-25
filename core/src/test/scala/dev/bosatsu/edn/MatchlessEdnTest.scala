@@ -19,6 +19,20 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   private val generated = new MatchlessEdnGen(Gen.chooseNum(-2, 2))
   private val widths = Gen.choose(1, 140)
 
+  property("runtime readers and interpolators preserve trees at both roots") {
+    import matchless.Syntax.*
+    val nodes = new MatchlessEdnGen(Gen.const(()))
+    forAll(nodes.expr(4), nodes.bool(4), widths) { (e, b, width) =>
+      val value = tryMl(exprDoc(e).render(width)).get
+      val cond = tryMlBool(boolDoc(b).render(width)).get
+      exact(ml"(if $cond $value nil)", If(b, e, UnitExpr))
+      exact(
+        mlBool"(let [x $value] $cond)",
+        LetBool(Right(Identifier.Name("x")), e, b)
+      )
+    }
+  }
+
   generated.exprRoots(4).foreach { case (kind, gen) =>
     property(s"Expr: exact EDN and text round trip for $kind") {
       forAll(gen, widths)((e, w) => MatchlessEdnLaws.expr(e, w))
