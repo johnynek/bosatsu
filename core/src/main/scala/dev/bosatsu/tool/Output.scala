@@ -1,7 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.edn.MatchlessEdn
-import dev.bosatsu.matchless.{Expr, Pass}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass}
 import _root_.bosatsu.{TypedAst => proto}
 import cats.Eval
 import cats.data.{Chain, NonEmptyList}

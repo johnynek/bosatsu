@@ -1,6 +1,13 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, PassOptions}
+import dev.bosatsu.matchless.{
+  FromTypedExpr,
+  LocalPassOptions,
+  MatchlessEdn,
+  MatchlessEdnGen,
+  MatchlessEdnLaws,
+  PassOptions
+}
 import cats.data.NonEmptyList
 import dev.bosatsu.{
   CompileOptions,
@@ -30,7 +37,7 @@ import dev.bosatsu.{
   TypeName,
   TypedExpr
 }
-import dev.bosatsu.edn.{Edn, MatchlessEdn, MatchlessEdnGen, MatchlessEdnLaws}
+import dev.bosatsu.edn.Edn
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 

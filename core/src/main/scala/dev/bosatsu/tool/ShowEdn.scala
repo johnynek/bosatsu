@@ -6,7 +6,8 @@ import cats.parse.{Parser => P}
 import cats.syntax.all._
 import dev.bosatsu.matchless
 import dev.bosatsu.Declaration.MatchKind
-import dev.bosatsu.edn.{Edn, EdnCodec, MatchlessDoc, MatchlessEdn}
+import dev.bosatsu.edn.{Edn, EdnCodec}
+import dev.bosatsu.matchless.{MatchlessDoc, MatchlessEdn}
 import dev.bosatsu.rankn.{
   ConstructorFn,
   ConstructorParam,

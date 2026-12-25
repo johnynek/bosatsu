@@ -1,14 +1,15 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import dev.bosatsu.{Identifier, Lit, matchless, PackageName}
+import dev.bosatsu.{Identifier, Lit, PackageName}
+import dev.bosatsu.edn.Edn
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 
-private[bosatsu] object MatchlessDecoder {
-  type Splice[A] = matchless.Expr[A] | matchless.BoolExpr[A]
+private[matchless] object MatchlessDecoder {
+  type Splice[A] = Expr[A] | BoolExpr[A]
 
   // Short-circuit validation inside the Eval trampoline. Only our own
   // validation failures become Left.
@@ -43,15 +44,14 @@ private[bosatsu] object MatchlessDecoder {
     Map("tab" -> 9, "space" -> 32, "return" -> 13, "newline" -> 10)
 }
 
-final private[bosatsu] class MatchlessDecoder[A] private (
+final private[matchless] class MatchlessDecoder[A] private (
     origins: Vector[A],
     indexed: Boolean,
     splices: Map[String, MatchlessDecoder.Splice[A]],
     path: List[String]
 ) {
   import Edn.*
-  import matchless.*
-  import matchless.Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
+  import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
   import MatchlessDecoder.*
 
   private def at(label: String): MatchlessDecoder[A] =

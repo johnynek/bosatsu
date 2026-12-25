@@ -1,13 +1,13 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, matchless, PackageName, Platform, library}
+import dev.bosatsu.edn.{Edn, EdnCodec}
+import dev.bosatsu.{Identifier, Lit, PackageName, Platform, library}
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
 class MatchlessEdnTest extends munit.ScalaCheckSuite {
-  import matchless.*
-  import matchless.Expr.{TrueExpr, UnitExpr, isTrueExpr}
+  import Expr.{TrueExpr, UnitExpr, isTrueExpr}
   import MatchlessEdn.*
   import MatchlessEdnLaws.{exact, read, parse, difference}
 
@@ -20,7 +20,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   private val widths = Gen.choose(1, 140)
 
   property("runtime readers and interpolators preserve trees at both roots") {
-    import matchless.Syntax.*
+    import Syntax.*
     val nodes = new MatchlessEdnGen(Gen.const(()))
     forAll(nodes.expr(4), nodes.bool(4), widths) { (e, b, width) =>
       val value = tryMl(exprDoc(e).render(width)).get

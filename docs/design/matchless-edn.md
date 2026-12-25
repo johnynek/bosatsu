@@ -21,7 +21,7 @@ output show exactly where the binding moves.
 
 ```scala
 import dev.bosatsu.matchless.Syntax.*
-import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
+import dev.bosatsu.matchless.MatchlessEdnLaws.assertExpr
 import dev.bosatsu.matchless.{LocalPassOptions, PostLoweringCleanup}
 
 val input = ml("""
@@ -343,11 +343,14 @@ and suggest a typed comparison.
 
 ## One codec and one layout for tests and show
 
-Put the shared logic in `dev.bosatsu.edn.MatchlessEdn` in core. Expose
-`exprCodec[A]` and `boolCodec[A]` using
-[EdnCodec](../../core/src/main/scala/dev/bosatsu/edn/EdnCodec.scala). Both use
-the same origin handling, term decoders and Paiges layout. Provide `exprDoc`
-and `boolDoc` for tests and diagnostics. The macro shares this grammar.
+[dev.bosatsu.matchless.MatchlessEdn](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessEdn.scala)
+exposes `exprCodec[A]` and `boolCodec[A]` for the two root kinds, plus
+`exprDoc` and `boolDoc` for tests and diagnostics. Both codecs share the
+internal [MatchlessEncoder](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessEncoder.scala)
+and [MatchlessDecoder](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessDecoder.scala).
+The macros use the same grammar. The generic [Edn](../../core/src/main/scala/dev/bosatsu/edn/Edn.scala)
+and [EdnCodec](../../core/src/main/scala/dev/bosatsu/edn/EdnCodec.scala) stay in
+`dev.bosatsu.edn`.
 
 1. **Read.** Provide `parseExpr[A](text)` and `parseBool[A](text)` for
    runtime callers and the macro. Wrap `Edn.parser` in optional surrounding
@@ -365,7 +368,7 @@ and `boolDoc` for tests and diagnostics. The macro shares this grammar.
 3. **Print.** Encode the AST once as compact EDN. Lay out that value with Paiges.
    `EdnCodec.toDoc` delegates to `layout`, which defaults to the generic EDN
    renderer. The Matchless codecs and `show` use the same
-   [MatchlessDoc](../../core/src/main/scala/dev/bosatsu/edn/MatchlessDoc.scala)
+   [MatchlessDoc](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessDoc.scala)
    layout and reuse EDN string escaping. Keep a
    short call on one line, indent function bodies, align binding pairs and
    branches, and put each long switch arm on its own line. Width affects only
@@ -541,7 +544,7 @@ parseRoot(text(w)).map(renderAt(w)) == Right(text(w))
 read(text(w1))                 == read(text(w2))
 ```
 
-Use [MatchlessTreeDiff](../../core/src/test/scala/dev/bosatsu/edn/MatchlessTreeDiff.scala)
+Use [MatchlessTreeDiff](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessTreeDiff.scala)
 for tree equality. Its work list checks constructor tags and all fields
 independently of the encoder. Compare bindables by variant and text
 because `Identifier.equals` can equate different spellings. Compare floats by

@@ -1,13 +1,13 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.syntax.all.*
-import dev.bosatsu.{Identifier, Lit, matchless, PackageName}
+import dev.bosatsu.{Identifier, Lit, PackageName}
+import dev.bosatsu.edn.Edn
 import dev.bosatsu.Identifier.Bindable
 
-private[edn] object MatchlessEncoder {
+private[matchless] object MatchlessEncoder {
   import Edn.*
-  import matchless.*
 
   // A call of a local with one of these names needs an explicit app head.
   val reserved: Set[String] = Set(
@@ -137,9 +137,8 @@ private[edn] object MatchlessEncoder {
   }
 }
 
-final private[edn] class MatchlessEncoder[A](origin: A => Int) {
+final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
   import Edn.*
-  import matchless.*
   import MatchlessEncoder.*
 
   // Keep origin numbering in field order. In particular, defer visits to

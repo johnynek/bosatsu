@@ -1,10 +1,9 @@
 package example.backend
 
 import dev.bosatsu.{Identifier, PackageName}
-import dev.bosatsu.edn.MatchlessEdn
 import dev.bosatsu.library.{Name, Version}
 import dev.bosatsu.matchless.Syntax.*
-import dev.bosatsu.matchless.{BoolExpr, Expr, Global}
+import dev.bosatsu.matchless.{BoolExpr, Expr, Global, MatchlessEdn}
 import scala.compiletime.testing.typeCheckErrors
 
 // Keep these call sites outside dev.bosatsu to check public visibility of

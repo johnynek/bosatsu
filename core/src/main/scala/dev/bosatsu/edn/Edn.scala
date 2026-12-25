@@ -181,11 +181,11 @@ object Edn {
   private def renderString(str: String): Doc =
     Doc.char('"') + Doc.text(escapeEdnString(str)) + Doc.char('"')
 
-  private[edn] val MaxPrettyDepth = 20
+  private[bosatsu] val MaxPrettyDepth = 20
 
   // Keep the same EDN forms at depth, without growing the call stack or
   // padding every line of a long application spine with its full indentation.
-  private[edn] def compact(edn: Edn): Doc = {
+  private[bosatsu] def compact(edn: Edn): Doc = {
     val out = new java.lang.StringBuilder
     var pending: List[Edn | Char] = edn :: Nil
 

@@ -19,10 +19,10 @@ class ShowEdnInteropTest extends munit.ScalaCheckSuite {
   }
 
   property("edn-java accepts Matchless expressions and predicates") {
-    val gen = new edn.MatchlessEdnGen(Gen.chooseNum(-2, 2))
+    val gen = new matchless.MatchlessEdnGen(Gen.chooseNum(-2, 2))
     forAll(gen.expr(5), gen.bool(5), Gen.choose(1, 120)) { (e, b, width) =>
-      checkOneForm(edn.MatchlessEdn.exprDoc(e).render(width))
-      checkOneForm(edn.MatchlessEdn.boolDoc(b).render(width))
+      checkOneForm(matchless.MatchlessEdn.exprDoc(e).render(width))
+      checkOneForm(matchless.MatchlessEdn.boolDoc(b).render(width))
       val show = MatchlessShowLaws.report(List(Identifier.Name("test") -> e))
       checkOneForm(ShowEdn.showDoc(show).render(width))
     }

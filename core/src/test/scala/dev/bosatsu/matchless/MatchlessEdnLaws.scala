@@ -1,7 +1,7 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.Eq
-import dev.bosatsu.matchless.{BoolExpr, Expr}
+import dev.bosatsu.edn.{Edn, EdnCodec}
 
 private[bosatsu] object MatchlessEdnLaws extends munit.Assertions {
   import MatchlessTreeDiff.Node

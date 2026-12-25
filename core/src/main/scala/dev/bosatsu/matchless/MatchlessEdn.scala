@@ -1,9 +1,10 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.collections.HashMap
 import cats.syntax.all.*
-import dev.bosatsu.{library, matchless}
+import dev.bosatsu.edn.{Edn, EdnCodec}
+import dev.bosatsu.library
 import org.typelevel.paiges.Doc
 import scala.collection.mutable
 
@@ -12,15 +13,14 @@ import scala.collection.mutable
   */
 object MatchlessEdn {
   import Edn.*
-  import matchless.{Expr, BoolExpr}
 
   /** Unit needs no table. All other self-contained encodings preserve each
     * Global.from with a codec for the origin type.
     */
   sealed trait Origin[A]
   object Origin {
-    private[edn] case object Unscoped extends Origin[Unit]
-    final private[edn] case class Table[A](codec: EdnCodec[A]) extends Origin[A]
+    private[matchless] case object Unscoped extends Origin[Unit]
+    final private[matchless] case class Table[A](codec: EdnCodec[A]) extends Origin[A]
 
     given unit: Origin[Unit] = Unscoped
     given fromCodec[A](using c: EdnCodec[A]): Origin[A] = Table(c)

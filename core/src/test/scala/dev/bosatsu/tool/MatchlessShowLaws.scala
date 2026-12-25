@@ -1,7 +1,8 @@
 package dev.bosatsu.tool
 
 import dev.bosatsu.{CompileOptions, Identifier, Json, matchless, PackageName}
-import dev.bosatsu.edn.{Edn, MatchlessEdn, MatchlessEdnLaws}
+import dev.bosatsu.edn.Edn
+import dev.bosatsu.matchless.{MatchlessEdn, MatchlessEdnLaws}
 
 /** Read back the public formats and compare every definition with the selected
   * tree, including its original scopes. Comparing the two formats alone would

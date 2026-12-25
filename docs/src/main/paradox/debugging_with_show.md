@@ -117,10 +117,11 @@ val call = matchless("fixture")("(Demo/run Demo/input)")
 val ready = matchlessBool("fixture")("Demo/ready")
 ```
 
-For a runtime string with library origins, use
-`dev.bosatsu.edn.MatchlessEdn.parseExpr` or `parseBool` with the origin
-type `(library.Name, library.Version)`. Use `exprDoc` or `boolDoc` and
-`.render(80)` to print a tree with the same layout as `show`.
+For a runtime string with library origins, import
+`dev.bosatsu.matchless.MatchlessEdn` and call `MatchlessEdn.parseExpr` or
+`MatchlessEdn.parseBool` with the origin type `(library.Name, library.Version)`.
+Use `MatchlessEdn.exprDoc(tree).render(80)` or `MatchlessEdn.boolDoc(test).render(80)`
+to print a tree with the same layout as `show`.
 
 ### Show a single type
 

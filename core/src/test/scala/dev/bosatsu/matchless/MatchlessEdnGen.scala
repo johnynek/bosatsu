@@ -1,7 +1,7 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, matchless, PackageName}
+import dev.bosatsu.{Identifier, Lit, PackageName}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import org.scalacheck.{Arbitrary, Gen}
@@ -11,8 +11,7 @@ import org.scalacheck.{Arbitrary, Gen}
   * the same coverage as literals and locals.
   */
 final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
-  import matchless.*
-  import matchless.Expr.{FalseExpr, TrueExpr}
+  import Expr.{FalseExpr, TrueExpr}
 
   private val id = Gen.frequency(
     4 -> Gen.chooseNum(-3L, 12L),

@@ -6,7 +6,7 @@ import cats.data.NonEmptyList
 
 import Identifier.Bindable
 import Syntax.ml
-import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
+import MatchlessEdnLaws.assertExpr
 
 class MatchlessApplyArgsTest extends munit.FunSuite {
   private val expensive = ml"(expensive 1)"

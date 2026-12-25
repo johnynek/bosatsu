@@ -1,14 +1,13 @@
-package dev.bosatsu.edn
+package dev.bosatsu.matchless
 
 import cats.Eq
-import dev.bosatsu.{Identifier, Lit, matchless}
+import dev.bosatsu.{Identifier, Lit}
 import dev.bosatsu.Identifier.Bindable
 
 /** Independent of the EDN representation. Compare the fields at each node and
   * queue the children, so even a very deep mismatch has a useful path.
   */
-private[edn] object MatchlessTreeDiff {
-  import matchless.*
+private[matchless] object MatchlessTreeDiff {
   type Node[A] = ExprOrBool[A]
 
   // Identifier equality intentionally equates some distinct spellings.

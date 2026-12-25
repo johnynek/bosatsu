@@ -1,7 +1,6 @@
 package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
-import dev.bosatsu.edn.{MatchlessEdn, MatchlessEdnLaws}
 import dev.bosatsu.library.{Name, Version}
 import dev.bosatsu.{Identifier, Lit, PackageName}
 

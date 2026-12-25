@@ -32,8 +32,7 @@ import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
 import Syntax.{matchless, matchlessBool, ml, mlBool}
-import dev.bosatsu.edn.MatchlessEdnLaws
-import dev.bosatsu.edn.MatchlessEdnLaws.assertExpr
+import MatchlessEdnLaws.assertExpr
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.pattern

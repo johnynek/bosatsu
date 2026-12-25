@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
-import dev.bosatsu.edn.{Edn, EdnCodec, MatchlessDecoder, MatchlessEdn}
+import dev.bosatsu.edn.{Edn, EdnCodec}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.{Identifier, Lit, PackageName, library}

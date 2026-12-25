@@ -1,7 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.edn.MatchlessEdn
-import dev.bosatsu.matchless.{Expr, Pass, PassOptions}
+import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass, PassOptions}
 import cats.data.{Validated, ValidatedNel}
 import cats.syntax.all._
 import com.monovore.decline.Argument

@@ -1,9 +1,8 @@
 package dev.bosatsu
 
 import cats.data.{Chain, Ior}
-import dev.bosatsu.edn.MatchlessEdnLaws
 import dev.bosatsu.library.{LibConfig, Libraries, Name, Version}
-import dev.bosatsu.matchless.{App, ExprTraversal}
+import dev.bosatsu.matchless.{App, ExprTraversal, MatchlessEdnLaws}
 import dev.bosatsu.tool.{MatchlessShowLaws, Output, ShowEdn}
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
