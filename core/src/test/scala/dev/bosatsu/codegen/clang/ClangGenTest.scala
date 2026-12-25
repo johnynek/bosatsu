@@ -3,6 +3,7 @@ package dev.bosatsu.codegen.clang
 import dev.bosatsu.matchless.FromTypedExpr
 import dev.bosatsu.matchless
 import cats.Show
+import dev.bosatsu.MatchlessSyntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.genValidUtf
 import dev.bosatsu.IorMethods.IorExtension
@@ -886,56 +887,16 @@ main = pick
   }
 
   test("CheckVariantSet guards compile to direct variant membership comparisons") {
-    val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
-    val arg = Identifier.Name("v")
-    val body = matchless.If(
-      matchless.CheckVariantSet(
-        matchless.Local(arg),
-        NonEmptyList.of(0, 1),
-        0,
-        famArities
-      ),
-      matchless.Literal(Lit(1)),
-      matchless.If(
-        matchless.CheckVariantSet(
-          matchless.Local(arg),
-          NonEmptyList.of(3, 4),
-          0,
-          famArities
-        ),
-        matchless.Literal(Lit(2)),
-        matchless.If(
-          matchless.CheckVariantSet(
-            matchless.Local(arg),
-            NonEmptyList.of(1, 3),
-            0,
-            famArities
-          ),
-          matchless.Literal(Lit(3)),
-          matchless.If(
-            matchless.CheckVariantSet(
-              matchless.Local(arg),
-              NonEmptyList.of(0, 2, 4),
-              0,
-              famArities
-            ),
-            matchless.Literal(Lit(4)),
-            matchless.If(
-              matchless.CheckVariantSet(
-                matchless.Local(arg),
-                NonEmptyList.of(0, 1, 2, 3, 4),
-                0,
-                famArities
-              ),
-              matchless.Literal(Lit(5)),
-              matchless.Literal(Lit(0))
-            )
-          )
-        )
-      )
-    )
-    val mainExpr: matchless.Expr[Unit] =
-      matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
+    val mainExpr = ml("""
+      (fn [v]
+        (cond
+          (variant-set? v [0 1] 0 [0 0 0 0 0]) 1
+          (variant-set? v [3 4] 0 [0 0 0 0 0]) 2
+          (variant-set? v [1 3] 0 [0 0 0 0 0]) 3
+          (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 4
+          (variant-set? v [0 1 2 3 4] 0 [0 0 0 0 0]) 5
+          :else 0))
+    """)
     val rendered = renderMatchlessMain(mainExpr, Map.empty)
     assert(rendered.contains("< 2"), rendered)
     assert(rendered.contains(">= 3"), rendered)

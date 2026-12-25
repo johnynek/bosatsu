@@ -1,7 +1,7 @@
 # Inspecting Compiled Output with `show`
 
-`show` prints fully typechecked package data as EDN. It is useful when you
-want to inspect what Bosatsu inferred and what the compiler is lowering.
+`show` prints typed expressions or lowered Matchless code as EDN. Use it to
+inspect what Bosatsu inferred and how the compiler lowered a definition.
 Use `--json` when you want machine-readable output for tooling.
 
 ## Quick examples
@@ -34,10 +34,55 @@ top-level value is an object with `"$form": "show"` and fields such as
 ./bosatsuj show --name core_alpha --package Bosatsu/Char --ir matchless --color none
 ```
 
-This lowers the selected package to Matchless before rendering. The top-level
-`show` form reports `:ir matchless` and `:matchless-passes`. Matchless output
-is intentionally value-only: it omits typed sections such as `:interfaces` and
-package `:types`.
+The top-level `show` form reports `:ir matchless` and `:matchless-passes`.
+Matchless output omits typed sections such as `:interfaces` and package
+`:types`. Each entry in `:defs` has the form `(def name body)`. The body is
+the exact expression after the selected passes. A recursive function keeps
+its name in `fn`. A branch that returns functions stays a branch.
+
+### Copy a Matchless body into a Scala test
+
+Run the following command to inspect a single definition.
+
+```bash
+./bosatsuj show --name core_alpha --value Bosatsu/Char::char_to_Int --ir matchless
+```
+
+For example, with version 9.1.0 the definition is
+
+```clojure
+(def char_to_Int
+  (with-origins [["core_alpha" "9.1.0"]]
+    Bosatsu.Predef/char_to_Int))
+```
+
+Copy the third element of `def`, including any `with-origins` wrapper. It
+records the library and version of each global. The first entry is the
+default, and `(at 1 Some.Package/f)` refers to the second entry. In a core or
+CLI Scala test, paste that body into `mlLibrary` to check it at compile time.
+
+```scala
+import dev.bosatsu.MatchlessSyntax.*
+
+val expr = mlLibrary("""
+  (with-origins [["core_alpha" "9.1.0"]]
+    Bosatsu.Predef/char_to_Int)
+""")
+```
+
+Use `ml` for `tool show` or a body lowered with global inlining disabled.
+Use `mlBool` or `mlLibraryBool` for a standalone condition. The reader
+determines whether `let` produces a value or a condition.
+
+```scala
+val value = ml("(let [x 1 y x] true)")     // Let → Let → TrueExpr
+val pred  = mlBool("(let [x 1 y x] true)") // LetBool → LetBool → TrueConst
+```
+
+For a runtime string, use `dev.bosatsu.edn.MatchlessEdn.parseExpr` or
+`parseBool` with the corresponding origin type, `Unit` or
+`(library.Name, library.Version)`. Use `exprDoc` or `boolDoc` and
+`.render(80)` to print a tree with the same layout as `show`.
 
 ### Show a single type
 

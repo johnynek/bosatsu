@@ -15,6 +15,7 @@ import dev.bosatsu.tool.{
   ExitCode,
   GraphOutput,
   LintMode,
+  MatchlessShowLaws,
   Output,
   PackageResolver,
   ShowEdn
@@ -1562,7 +1563,7 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("show --ir matchless quotes package names consistently in globals") {
+  test("show --ir matchless preserves qualified globals without inlining") {
     val helperSrc =
       """package MyLib/Helper
 |
@@ -1625,8 +1626,9 @@ class ToolAndLibCommandTest extends FunSuite {
             "two"
           )
         )
-        assert(rendered.contains("""(global "MyLib/Helper" one)"""), rendered)
-        assert(rendered.contains("""(global "MyLib/Deep/Helper" two)"""), rendered)
+        assert(rendered.contains("MyLib.Helper/one"), rendered)
+        assert(rendered.contains("MyLib.Deep.Helper/two"), rendered)
+        MatchlessShowLaws.check(matchlessShowValue(show), 32, 120)
       case Right(other) =>
         fail(s"unexpected output: $other")
       case Left(err) =>
@@ -2302,7 +2304,7 @@ class ToolAndLibCommandTest extends FunSuite {
       """struct Box(value: Int)
 |
 |helper = Box(1)
-|main = helper
+|main = (helper, char_to_Int)
 |""".stripMargin
     val files = baseLibFiles(src)
 
@@ -2319,6 +2321,7 @@ class ToolAndLibCommandTest extends FunSuite {
     ) match {
       case Right(Output.ShowOutput(show, _)) =>
         val matchless = matchlessShowValue(show)
+        MatchlessShowLaws.check(matchless, 32, 120)
         assertEquals(
           matchless.matchlessPasses.map(_.cliName),
           List(
@@ -2333,6 +2336,8 @@ class ToolAndLibCommandTest extends FunSuite {
         assert(!rendered.contains(":interfaces"), rendered)
         assert(!rendered.contains(":types"), rendered)
         assert(rendered.contains("(def main"), rendered)
+        assert(rendered.contains("""(with-origins [["mylib" "0.0.1"]]"""), rendered)
+        assert(rendered.contains("Bosatsu.Predef/char_to_Int"), rendered)
       case Right(other) =>
         fail(s"unexpected output: $other")
       case Left(err) =>
@@ -2515,6 +2520,7 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Right(Output.ShowOutput(show, _)) =>
+        MatchlessShowLaws.check(matchlessShowValue(show), 32, 120)
         val rendered = renderShow(show)
         assert(rendered.contains(":matchless-passes"), rendered)
         assert(
@@ -2543,6 +2549,7 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Right(Output.ShowOutput(show, _)) =>
+        MatchlessShowLaws.check(matchlessShowValue(show), 32, 120)
         assert(
           containsGlobalExpr(matchlessDefExpr(show, "App/Caller", "use"), "App/Helper", "choose")
         )

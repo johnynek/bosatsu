@@ -1,12 +1,6 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{
-  App,
-  Global,
-  LocalPassOptions,
-  FromTypedExpr,
-  PassOptions
-}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, PassOptions}
 import cats.data.NonEmptyList
 import dev.bosatsu.{
   CompileOptions,
@@ -36,7 +30,7 @@ import dev.bosatsu.{
   TypeName,
   TypedExpr
 }
-import dev.bosatsu.edn.Edn
+import dev.bosatsu.edn.{Edn, MatchlessEdn, MatchlessEdnGen, MatchlessEdnLaws}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -294,36 +288,6 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     )
   }
 
-  private def collectGlobalPackageAtoms(edn: Edn): List[Edn] =
-    edn match {
-      case Edn.EList(Edn.ESymbol("global") :: packEdn :: _ :: Nil) =>
-        packEdn :: Nil
-      case Edn.EList(items) =>
-        items.flatMap(collectGlobalPackageAtoms)
-      case Edn.EVector(items) =>
-        items.flatMap(collectGlobalPackageAtoms)
-      case Edn.EMap(items) =>
-        items.flatMap { case (key, value) =>
-          collectGlobalPackageAtoms(key) ::: collectGlobalPackageAtoms(value)
-        }
-      case _ =>
-        Nil
-    }
-
-  private def collectGlobalPackageJsonAtoms(json: Json): List[Json] =
-    json match {
-      case Json.JArray(Vector(Json.JString("global"), packJson, _)) =>
-        packJson :: Nil
-      case Json.JArray(items) =>
-        items.toList.flatMap(collectGlobalPackageJsonAtoms)
-      case Json.JObject(fields) =>
-        fields.flatMap { case (_, value) =>
-          collectGlobalPackageJsonAtoms(value)
-        }
-      case _ =>
-        Nil
-    }
-
   private def collectPatternConstructorAtoms(edn: Edn): List[Edn] =
     edn match {
       case Edn.EList(Edn.ESymbol("pstruct") :: constructorEdn :: _ :: Nil) =>
@@ -353,37 +317,6 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
       case _ =>
         Nil
     }
-
-  private def showValueWithMixedDepthGlobalPackages(): Output.ShowValue.Matchless =
-    Output.ShowValue.Matchless(
-      packages =
-        Output.ShowValue.MatchlessPackage(
-          name = PackageName.parts("ShowEdn", "Sample"),
-          imports = Nil,
-          exportedValues = Nil,
-          externals = Nil,
-          defs = List(
-            Identifier.Name("main") ->
-              App(
-                Global(
-                  (),
-                  PackageName.parts("Bosatsu", "Prog"),
-                  Identifier.Name("await")
-                ),
-                NonEmptyList.one(
-                  Global(
-                    (),
-                    PackageName.parts("Zafu", "Tool", "Cat"),
-                    Identifier.Name("emit_stderr_line")
-                  )
-                )
-              )
-          )
-        ) :: Nil,
-      typedPasses = CompileOptions.Default.enabledTypedPasses,
-      matchlessPasses = PassOptions.Default.enabledPasses,
-      packageNamesOnly = false
-    )
 
   private def showValueWithMixedDepthPatternPackages(): Output.ShowValue.Typed = {
     val shallowPattern =
@@ -573,6 +506,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     import Edn._
 
     val show = sampleMatchlessShowValue()
+    MatchlessShowLaws.check(show, 24, 80, 120)
     val rendered = ShowEdn.showDoc(show).render(120)
     val parsed = Edn.parseAll(rendered) match {
       case Right(value) => value
@@ -602,72 +536,73 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("matchless showDoc renders package names consistently in globals") {
-    val show = showValueWithMixedDepthGlobalPackages()
-
-    val rendered = ShowEdn.showDoc(show).render(120)
-    val parsed = Edn.parseAll(rendered) match {
-      case Right(value) => value
-      case Left(err)    => fail(s"failed to parse Matchless showDoc output: $err")
+  property("Matchless definitions decode exactly at every width and agree with JSON") {
+    val gen = new MatchlessEdnGen(Gen.chooseNum(-2, 2))
+    forAll(gen.expr(5), gen.expr(4), Gen.choose(1, 140)) { (a, b, width) =>
+      val show = MatchlessShowLaws.report(List(
+        Identifier.Name("first") -> a,
+        Identifier.Backticked("second") -> b
+      ))
+      MatchlessShowLaws.check(show, width, 120)
     }
-    val packageAtoms = collectGlobalPackageAtoms(parsed)
-
-    assertEquals(
-      packageAtoms.map {
-        case Edn.ESymbol(value) => value
-        case Edn.EString(value) => value
-        case other              => fail(s"unexpected package atom in global: $other")
-      },
-      List("Bosatsu/Prog", "Zafu/Tool/Cat")
-    )
-    assertEquals(
-      packageAtoms.map {
-        case _: Edn.ESymbol => "symbol"
-        case _: Edn.EString => "string"
-        case other          => fail(s"unexpected package atom in global: $other")
-      }.distinct,
-      List("string")
-    )
   }
 
-  test("matchless showJson renders package names consistently in globals") {
-    val rendered = ShowEdn.showJson(showValueWithMixedDepthGlobalPackages()).render
+  test("Matchless globals are qualified symbols in both output formats") {
+    import dev.bosatsu.matchless.*
+    val caller = Global((), PackageName.parts("Bosatsu", "Prog"), Identifier.Name("await"))
+    val arg = Global((), PackageName.parts("Zafu", "Tool", "Cat"), Identifier.Name("emit_stderr_line"))
+    val expr = App(caller, NonEmptyList.one(arg))
+    val show = MatchlessShowLaws.report(List(Identifier.Name("main") -> expr))
+    val doc = ShowEdn.showDoc(show).render(120)
+    assert(doc.contains("(def main (Bosatsu.Prog/await Zafu.Tool.Cat/emit_stderr_line))"), doc)
+    MatchlessShowLaws.check(show, 24, 80, 120)
+    MatchlessShowLaws.check(show.copy(packageNamesOnly = true), 24, 120)
+  }
 
-    val parsed = Json.parserFile.parseAll(rendered) match {
-      case Right(value) => value
-      case Left(err)    => fail(s"failed to parse Matchless showJson output as JSON: $err")
+  test("show keeps branches of lambdas and recursive names on the original nodes") {
+    import dev.bosatsu.matchless.*
+    import dev.bosatsu.matchless.ApplyArgs.recoverTopLevelLambda
+    import dev.bosatsu.matchless.Expr.{UnitExpr, isTrueExpr}
+    val x = Identifier.Name("x")
+    val self = Identifier.Name("self")
+    val arg = NonEmptyList.one(x)
+    val fn = Lambda(Nil, None, arg, Local(x))
+    val branch = If(isTrueExpr(Local(x)), fn, Lambda(Nil, None, arg, UnitExpr))
+    assert(MatchlessEdnLaws.difference[Unit](branch, recoverTopLevelLambda(branch)).nonEmpty)
+    val rec = Lambda(List(Literal(Lit(42))), Some(self), arg, ClosureSlot(0))
+    val show = MatchlessShowLaws.report[Unit](List(
+      Identifier.Backticked("f") -> branch, self -> rec
+    ))
+    MatchlessShowLaws.check(show, 16, 80, 120)
+    val doc = ShowEdn.showDoc(show).render(120)
+    assert(doc.contains("""(def (backtick "f") (if x (fn [x] x) (fn [x] nil)))"""), doc)
+    assert(doc.contains("(def self (fn self [x] {:captures [42]} slot$0))"), doc)
+  }
+
+  test("a copied definition body preserves multiple library versions") {
+    import dev.bosatsu.library.{Name, Version}
+    type Scope = (Name, Version)
+    val text =
+      """(with-origins [["math" "1.0.0"] ["math" "2.0.0"]]
+        |  (fn [x] [(Math.Core/f x) ((at 1 Math.Core/f) x)]))""".stripMargin
+    val expr = MatchlessEdnLaws.read(MatchlessEdn.parseExpr[Scope](text))
+    val show = MatchlessShowLaws.report(List(Identifier.Name("both") -> expr))
+    MatchlessShowLaws.check(show, 24, 80, 120)
+    val rendered = ShowEdn.showDoc(show).render(140)
+    assert(rendered.contains(MatchlessEdn.exprDoc(expr).render(140)), rendered)
+  }
+
+  test("long list literals survive the complete Matchless show document") {
+    import dev.bosatsu.matchless.*
+    val cons = MakeEnum(1, 2, List(0, 2))
+    val end: Expr[Unit] = MakeEnum(0, 0, List(0, 2))
+    val size = if (Platform.isScalaJvm) 20000 else 3000
+    val tree = (0 until size).foldLeft(end) { (tail, i) =>
+      App(cons, NonEmptyList.of(Literal(Lit(i)), tail))
     }
-    val packageAtoms = collectGlobalPackageJsonAtoms(parsed)
-    assertEquals(
-      packageAtoms,
-      List(
-        Json.JObject(List("$str" -> Json.JString("Bosatsu/Prog"))),
-        Json.JObject(List("$str" -> Json.JString("Zafu/Tool/Cat")))
-      )
-    )
-
-    val decoded = ShowEdn.jsonToEdn(parsed) match {
-      case Right(value) => value
-      case Left(err)    => fail(s"failed to decode Matchless showJson output back to EDN: $err")
-    }
-    val decodedPackageAtoms = collectGlobalPackageAtoms(decoded)
-
-    assertEquals(
-      decodedPackageAtoms.map {
-        case Edn.EString(value) => value
-        case Edn.ESymbol(value) => value
-        case other              => fail(s"unexpected package atom in global: $other")
-      },
-      List("Bosatsu/Prog", "Zafu/Tool/Cat")
-    )
-    assertEquals(
-      decodedPackageAtoms.map {
-        case _: Edn.EString => "string"
-        case _: Edn.ESymbol => "symbol"
-        case other          => fail(s"unexpected package atom in global: $other")
-      }.distinct,
-      List("string")
-    )
+    val show = MatchlessShowLaws.report(List(Identifier.Name("xs") -> tree))
+    val parsed = MatchlessEdnLaws.parse(ShowEdn.showDoc(show).render(80))
+    MatchlessShowLaws.checkDefinitions(show, parsed)
   }
 
   test("typed showDoc renders constructor pattern package paths consistently") {

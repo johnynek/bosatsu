@@ -2,13 +2,13 @@ package dev.bosatsu.codegen.python
 
 import dev.bosatsu.matchless.FromTypedExpr
 import dev.bosatsu.matchless
+import dev.bosatsu.MatchlessSyntax.ml
 import cats.data.NonEmptyList
 import dev.bosatsu.Generators.bindIdentGen
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.{
   CompileOptions,
   Identifier,
-  Lit,
   LocationMap,
   Package,
   PackageMap,
@@ -700,56 +700,16 @@ main = before_astral
   }
 
   test("CheckVariantSet guards compile to direct Python membership comparisons") {
-    val famArities = 0 :: 0 :: 0 :: 0 :: 0 :: Nil
-    val arg = Identifier.Name("v")
-    val body = matchless.If(
-      matchless.CheckVariantSet(
-        matchless.Local(arg),
-        NonEmptyList.of(0, 1),
-        0,
-        famArities
-      ),
-      matchless.Literal(Lit(1)),
-      matchless.If(
-        matchless.CheckVariantSet(
-          matchless.Local(arg),
-          NonEmptyList.of(3, 4),
-          0,
-          famArities
-        ),
-        matchless.Literal(Lit(2)),
-        matchless.If(
-          matchless.CheckVariantSet(
-            matchless.Local(arg),
-            NonEmptyList.of(1, 3),
-            0,
-            famArities
-          ),
-          matchless.Literal(Lit(3)),
-          matchless.If(
-            matchless.CheckVariantSet(
-              matchless.Local(arg),
-              NonEmptyList.of(0, 2, 4),
-              0,
-              famArities
-            ),
-            matchless.Literal(Lit(4)),
-            matchless.If(
-              matchless.CheckVariantSet(
-                matchless.Local(arg),
-                NonEmptyList.of(0, 1, 2, 3, 4),
-                0,
-                famArities
-              ),
-              matchless.Literal(Lit(5)),
-              matchless.Literal(Lit(0))
-            )
-          )
-        )
-      )
-    )
-    val mainExpr: matchless.Expr[Unit] =
-      matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
+    val mainExpr = ml("""
+      (fn [v]
+        (cond
+          (variant-set? v [0 1] 0 [0 0 0 0 0]) 1
+          (variant-set? v [3 4] 0 [0 0 0 0 0]) 2
+          (variant-set? v [1 3] 0 [0 0 0 0 0]) 3
+          (variant-set? v [0 2 4] 0 [0 0 0 0 0]) 4
+          (variant-set? v [0 1 2 3 4] 0 [0 0 0 0 0]) 5
+          :else 0))
+    """)
     val pn = PackageName.parts("Test", "GuardCoverage")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
@@ -862,22 +822,15 @@ main = classify_char
   }
 
   test("SwitchVariant compiles through toIfElse in Python") {
-    val famArities = 0 :: 0 :: 1 :: 0 :: 0 :: Nil
-    val arg = Identifier.Name("v")
-    val body: matchless.Expr[Unit] =
-      matchless.SwitchVariant(
-        matchless.Local(arg),
-        famArities,
-        NonEmptyList.of(
-          0 -> matchless.Literal(Lit(1)),
-          1 -> matchless.Literal(Lit(2)),
-          3 -> matchless.Literal(Lit(3)),
-          4 -> matchless.Literal(Lit(4))
-        ),
-        Some(matchless.Literal(Lit(0)))
-      )
-    val mainExpr: matchless.Expr[Unit] =
-      matchless.Lambda(Nil, None, NonEmptyList.one(arg), body)
+    val mainExpr = ml("""
+      (fn [v]
+        (case (tag v [0 0 1 0 0])
+          0 1
+          1 2
+          3 3
+          4 4
+          0))
+    """)
     val pn = PackageName.parts("Test", "SwitchCoverage")
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
