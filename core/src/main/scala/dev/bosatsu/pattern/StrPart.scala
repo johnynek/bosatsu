@@ -17,11 +17,17 @@ object StrPart {
   // Also normalize non-capturing `${_}$.{_}` shapes to avoid generating a
   // search in Matchless.
   def compact(parts: List[StrPart]): List[StrPart] =
+    compact(parts, preserveSplits = false)
+
+  private[bosatsu] def compact(
+      parts: List[StrPart],
+      preserveSplits: Boolean
+  ): List[StrPart] =
     parts match {
       case Nil =>
         Nil
       case head :: tail =>
-        val compactedTail = compact(tail)
+        val compactedTail = compact(tail, preserveSplits)
         head match {
           case LitStr("") =>
             compactedTail
@@ -37,9 +43,11 @@ object StrPart {
               case WildChar :: _ =>
                 val (chars, rest) = compactedTail.span(_ == WildChar)
                 rest match {
+                  case IndexStr :: _ if preserveSplits =>
+                    // A failed guard can retry with a shorter capture.
+                    WildStr :: compactedTail
                   case (glob: Glob) :: tail =>
-                    // `${_}` before non-capturing chars and then `${...}` is
-                    // redundant. Keep a normalized non-searching form.
+                    // The first match always takes the leading glob empty.
                     chars ::: (glob :: tail)
                   case _ =>
                     // `${_}$.{_}` (both non-capturing) can be normalized to

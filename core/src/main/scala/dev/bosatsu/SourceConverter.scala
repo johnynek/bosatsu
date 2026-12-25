@@ -1959,64 +1959,24 @@ final class SourceConverter(
     }
   }
 
-  private val empty = Pattern.PositionalStruct(
-    (PackageName.PredefName, PredefNames.EmptyList),
-    Nil
-  )
-  private val nonEmpty =
-    (PackageName.PredefName, PredefNames.NonEmptyList)
+  private val emptyListCons = (PackageName.PredefName, PredefNames.EmptyList)
+  private val nonEmptyListCons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
-  /** As much as possible, convert a list pattern into a normal enum pattern
-    * which simplifies matching, and possibly allows us to more easily
-    * statically remove more of the match
-    */
   private def unlistPattern(
       parts: List[
         Pattern.ListPart[Pattern[(PackageName, Constructor), rankn.Type]]
       ]
   ): Pattern[(PackageName, Constructor), rankn.Type] = {
-    def loop(
-        parts: List[
-          Pattern.ListPart[Pattern[(PackageName, Constructor), rankn.Type]]
-        ],
-        topLevel: Boolean
-    ): Pattern[(PackageName, Constructor), rankn.Type] =
-      parts match {
-        case Nil                              => empty
-        case Pattern.ListPart.Item(h) :: tail =>
-          val tailPat = loop(tail, false)
-          Pattern.PositionalStruct(nonEmpty, h :: tailPat :: Nil)
-        case Pattern.ListPart.WildList :: Nil =>
-          if (topLevel) {
-            // this pattern shows we have a list of something, but we don't know what
-            // changing to _ would allow more things to typecheck, which we can't do
-            // and we can't annotate because we don't know the type of the list
-            Pattern.ListPat(parts)
-          } else {
-            // we are already in the tail of a list, so we can just put _ here
-            Pattern.WildCard
-          }
-        case Pattern.ListPart.NamedList(n) :: Nil =>
-          if (topLevel) {
-            // this pattern shows we have a list of something, but we don't know what
-            // changing to _ would allow more things to typecheck, which we can't do
-            // and we can't annotate because we don't know the type of the list
-            Pattern.ListPat(parts)
-          } else {
-            // we are already in the tail of a list, so we can just put n here
-            Pattern.Var(n)
-          }
-        case (Pattern.ListPart.WildList :: (i @ Pattern.ListPart.Item(
-              Pattern.WildCard
-            )) :: tail) =>
-          // [*_, _, x...] = [_, *_, x...]
-          loop(i :: Pattern.ListPart.WildList :: tail, topLevel)
-        case (Pattern.ListPart.WildList | Pattern.ListPart.NamedList(_)) :: _ =>
-          // this kind can't be simplified s
-          Pattern.ListPat(parts)
-      }
-
-    loop(parts, true)
+    val lp = Pattern.ListPat(parts)
+    parts match {
+      // A lone splice still constrains the scrutinee to be a list. Inside
+      // a cons the tail already has that constraint.
+      case (_: Pattern.ListPart.Glob) :: Nil => lp
+      case _ =>
+        Pattern.ListPat
+          .toPositionalStruct(lp, emptyListCons, nonEmptyListCons)
+          .getOrElse(lp)
+    }
   }
 
   /** Tuples are converted into standard types using an HList strategy
