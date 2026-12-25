@@ -313,9 +313,7 @@ object ReuseConstructors {
         case LetMutBool(name, in) =>
           val (in1, st1) = recurBool(in, st)
           (LetMutBool(name, in1), st1)
-        case CompareLit(_, _, _) | CompareInt(_, _, _) | CompareInt64(_, _, _) |
-            CompareFloat64(_, _, _) | EqualsNat(_, _) | CheckVariant(_, _, _, _) |
-            CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which contain no constructor
           // application to share
           (b, st)

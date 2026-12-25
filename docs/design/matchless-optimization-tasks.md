@@ -52,13 +52,13 @@ pattern interpreter or adding boolean nodes without a concrete use.
   compare equal strings and strings differing after the NUL.
 - [x] **Audit effects before eliminating more bindings.** `hasSideEffect` inspects
   the captures evaluated at closure creation. `readsMutable` counts the result
-  cell of a `WhileExpr` even when it runs zero iterations. `CheckVariant` only
+  cell of a `WhileExpr` even when it runs zero iterations. `CheckVariantSet` only
   tests the tag. Regressions check capture writes before branch selection and
   reads before a later write.
 
 ## 2. String pattern matching and dispatch
 
-Today lowering uses `CompareLit` and four Predef calls, `partition_String`,
+Today lowering uses `Compare` in the string domain and four Predef calls, `partition_String`,
 `rpartition_String`, `uncons_String` and `tail_or_empty_String`. Most searches
 represent the current position as a suffix string. The costs below come from
 reviewing generated C. Record Matchless and C for each case, then measure runtime
@@ -89,7 +89,7 @@ and allocation changes separately.
 
 - [ ] Prototype compiler-private intrinsics using `App(Global(...))`, following
   `Int64Intrinsics`. Keep the subject fixed and use opaque positions. Test
-  success with `CompareInt64` against zero. A search miss returns `-1`.
+  success with an Int64 `Compare` against zero. A search miss returns `-1`.
   Define the contract for each operation before implementing it.
 
   | Operation | Result |
@@ -137,29 +137,38 @@ and allocation changes separately.
 
 ## 3. Consistency and a smaller AST
 
-- [ ] **Unify comparisons.** Evaluate `Compare(domain, left, rel, right)` with
-  cheap operands, including `Literal` and `LitInt64`. Replace `CompareLit`,
-  `CompareInt`, `CompareInt64` and `CompareFloat64`. Extend
-  `BuiltinCompareDomain` and `TestComparisonsDirectly` to `cmp_String` and
-  `cmp_Char`. Recognize zero in the IR. Preserve evaluation order, code point
-  ordering and the distinction between Float64 runtime equality and literal
-  identity for signed zero and NaN payloads.
-- [ ] **Normalize enum metadata.** Derive arity from the family and tag where
-  possible. A set of tags with different arities has no single size. Consider
-  representing `CheckVariant` as a singleton `CheckVariantSet` while retaining
-  specialized C output. Account for `MakeEnum`, projections, ordering and raw
-  [EDN](matchless-edn.md) round trips, including explicitly supplied sizes.
-- [ ] **Clarify what can be duplicated.** Separate purity from stability across
-  writes. A read of `LocalAnonMut` can observe a later update. Share this
-  analysis between passes. Evaluate making `PrevNat` a cheap projection with
-  a cheap input, binding a computed argument exactly once.
-- [ ] **Consolidate builtin recognition.** Share typed identifiers and extractors
-  for integer operations, comparisons and string operations across lowering,
-  `IntLoop`, `StringLoop` and code generators. Keep private intrinsics separate
-  from the source-facing Predef API.
-- [ ] **Audit variance.** Check whether consistent covariance across immutable
-  node types removes the need for narrowed type parameters in code generation.
-  Retain the current signatures if changing them would weaken type inference.
-- [ ] For any IR change, update the traversal, effect analysis, ordering, EDN
-  codecs and generators together. Exercise raw and lowered trees, interpreter
-  behavior and generated code before accepting a new primitive.
+- [x] **Unify comparisons.** [Compare](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala)
+  takes a domain, two cheap operands and a relation. The five domains cover
+  Int, Int64, Float64, String and Char. Lowering and
+  [TestComparisonsDirectly](../../core/src/main/scala/dev/bosatsu/matchless/TestComparisonsDirectly.scala)
+  can test `cmp_String` and `cmp_Char` directly. C recognizes Int zero on
+  either side. String and Char ordering uses Unicode code points. Float64
+  comparisons use the runtime total order while keys retain the literal bits
+  for signed zeros and NaN payloads.
+- [x] **Normalize enum metadata.** `CheckVariantSet` represents singleton and
+  multi-tag tests. C still emits a direct test for a single tag. Mixed tags
+  have no common size. The [EDN codec](matchless-edn.md) preserves a size
+  override when the family cannot reconstruct it. Constructors and projections
+  derive arity from the family when needed and cache it to avoid repeated
+  indexing into a linked list. Lowering can reuse the arity from `DataRepr`.
+- [x] **Clarify what can be duplicated.** `Expr.isStable` excludes writes and
+  mutable reads, including projections of mutable cells. Inlining, sinking
+  and hoisting share that check. Comparison lowering snapshots a mutable left
+  operand before an effectful right operand. [CheapExpr](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala)
+  limits operands to references, literals and field reads. The goal is to
+  avoid fresh allocation per use. The cost model also counts `PrevNat` of
+  a cheap operand as inexpensive. It remains an `Expr` because its input
+  can be a computation whose effects must run exactly once.
+- [x] **Consolidate builtin recognition.** [PredefNames](../../core/src/main/scala/dev/bosatsu/PredefName.scala)
+  supplies checked identifiers. `PredefGlobal` verifies the package, and
+  [BuiltinCompareDomain](../../core/src/main/scala/dev/bosatsu/matchless/BuiltinCompareDomain.scala)
+  recognizes comparison and equality calls. String counting and C codegen
+  share `IntLoop.unitStep`. Int64 intrinsics retain their separate lookup.
+- [x] **Audit variance.** Immutable nodes are covariant in the origin type.
+  The C generator uses its existing origin type for calls, lambdas and loops.
+- [x] **Check the whole IR.** Traversals visit both operands. The
+  [EDN properties](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessEdnTest.scala)
+  and [order laws](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessOrderTest.scala)
+  cover raw trees. [Regression tests](../../core/src/test/scala/dev/bosatsu/matchless/MatchlessRegressionTest.scala)
+  check lowering, evaluation order and interpreter results. Backend tests
+  check the C operations and Python code point ordering.

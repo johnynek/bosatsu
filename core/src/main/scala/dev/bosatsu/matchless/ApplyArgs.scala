@@ -79,20 +79,12 @@ object ApplyArgs {
 
     def loopBool(ex: BoolExpr[A]): BoolExpr[A] =
       ex match {
-        case CompareLit(arg, rel, lit) =>
-          CompareLit(loopCheap(arg), rel, lit)
-        case CompareInt(left, rel, right) =>
-          CompareInt(loopCheap(left), rel, loopCheap(right))
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(loopCheap(left), rel, loopCheap(right))
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(loopCheap(left), rel, loopCheap(right))
+        case Compare(domain, left, rel, right) =>
+          Compare(domain, loopCheap(left), rel, loopCheap(right))
         case EqualsNat(arg, nat) =>
           EqualsNat(loopCheap(arg), nat)
         case And(left, right) =>
           And(loopBool(left), loopBool(right))
-        case CheckVariant(arg, expect, size, famArities) =>
-          CheckVariant(loopCheap(arg), expect, size, famArities)
         case CheckVariantSet(arg, expect, size, famArities) =>
           CheckVariantSet(loopCheap(arg), expect, size, famArities)
         case SetMut(target, value) =>
@@ -203,20 +195,12 @@ object ApplyArgs {
 
       def loopBool(ex: BoolExpr[A], env: Map[Bindable, Expr[A]]): BoolExpr[A] = {
         ex match {
-          case CompareLit(arg, rel, lit) =>
-            CompareLit(loopCheap(arg, env), rel, lit)
-          case CompareInt(left, rel, right) =>
-            CompareInt(loopCheap(left, env), rel, loopCheap(right, env))
-          case CompareInt64(left, rel, right) =>
-            CompareInt64(loopCheap(left, env), rel, loopCheap(right, env))
-          case CompareFloat64(left, rel, right) =>
-            CompareFloat64(loopCheap(left, env), rel, loopCheap(right, env))
+          case Compare(domain, left, rel, right) =>
+            Compare(domain, loopCheap(left, env), rel, loopCheap(right, env))
           case EqualsNat(arg, nat) =>
             EqualsNat(loopCheap(arg, env), nat)
           case And(left, right) =>
             And(loopBool(left, env), loopBool(right, env))
-          case CheckVariant(arg, expect, size, famArities) =>
-            CheckVariant(loopCheap(arg, env), expect, size, famArities)
           case CheckVariantSet(arg, expect, size, famArities) =>
             CheckVariantSet(loopCheap(arg, env), expect, size, famArities)
           case SetMut(target, value) =>
@@ -554,21 +538,10 @@ object ApplyArgs {
           st: RenameState
       ): (BoolExpr[A], RenameState) =
         ex match {
-          case CompareLit(arg, rel, lit) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (CompareLit(arg1, rel, lit), st1)
-          case CompareInt(left, rel, right) =>
+          case Compare(domain, left, rel, right) =>
             val (left1, st1) = loopCheap(left, env, st)
             val (right1, st2) = loopCheap(right, env, st1)
-            (CompareInt(left1, rel, right1), st2)
-          case CompareInt64(left, rel, right) =>
-            val (left1, st1) = loopCheap(left, env, st)
-            val (right1, st2) = loopCheap(right, env, st1)
-            (CompareInt64(left1, rel, right1), st2)
-          case CompareFloat64(left, rel, right) =>
-            val (left1, st1) = loopCheap(left, env, st)
-            val (right1, st2) = loopCheap(right, env, st1)
-            (CompareFloat64(left1, rel, right1), st2)
+            (Compare(domain, left1, rel, right1), st2)
           case EqualsNat(arg, nat) =>
             val (arg1, st1) = loopCheap(arg, env, st)
             (EqualsNat(arg1, nat), st1)
@@ -576,9 +549,6 @@ object ApplyArgs {
             val (left1, st1) = loopBool(left, env, st)
             val (right1, st2) = loopBool(right, env, st1)
             (And(left1, right1), st2)
-          case CheckVariant(arg, expect, size, famArities) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (CheckVariant(arg1, expect, size, famArities), st1)
           case CheckVariantSet(arg, expect, size, famArities) =>
             val (arg1, st1) = loopCheap(arg, env, st)
             (CheckVariantSet(arg1, expect, size, famArities), st1)
@@ -668,7 +638,11 @@ object ApplyArgs {
       }
 
       def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
-        !demand.unused && (arg match {
+        // Arguments run left to right before the body. Preserve even unused
+        // writes, and snapshot reads before another argument can mutate them.
+        if (demand.unused) Expr.hasSideEffect(arg)
+        else if (!Expr.isStable(arg)) true
+        else arg match {
           case _: CheapExpr[A] => false
           case App(MakeStruct(_), fields) if fields.forall(available) && usedInLoop(name) =>
             true
@@ -683,7 +657,7 @@ object ApplyArgs {
               // any non-cheap selector input preserves eager call semantics
               // while giving substitution a cheap local to reference.
               (demand.cheapPositionUses > 0)
-        })
+        }
 
       val argMemos = lamArgs.toList
         .zip(args.toList)

@@ -21,11 +21,6 @@ import cats.implicits._
 
 object StringMatcher {
   private val emptyStringLit: Lit = Lit.Str("")
-  private val partitionStringName = PredefName.value("partition_String")
-  private val rpartitionStringName = PredefName.value("rpartition_String")
-  private val unconsStringName = PredefName.value("uncons_String")
-  private val tailOrEmptyStringName =
-    PredefName.value("tail_or_empty_String")
   private val someCons = PredefNames.Some
   private val tuple2Cons = PredefName.constructor("Tuple2")
 
@@ -38,8 +33,8 @@ object StringMatcher {
       newConst: F[LocalAnon]
   ) {
     def optionIsSome(opt: CheapExpr[A]): BoolExpr[A] = {
-      val (variant, size, famArities) = optionSomeData
-      CheckVariant(opt, variant, size, famArities)
+      val (variant, _, famArities) = optionSomeData
+      CheckVariantSet.one(opt, variant, famArities)
     }
 
     def optionGetSome(opt: CheapExpr[A]): CheapExpr[A] = {
@@ -185,10 +180,10 @@ object StringMatcher {
       arg: CheapExpr[A],
       prefix: String
   ): BoolExpr[A] = {
-    val atLeast = CompareLit(arg, CompareRel.Gte, Lit.Str(prefix))
+    val atLeast = Compare.literal(arg, CompareRel.Gte, Lit.Str(prefix))
     StringUtil.prefixUpperBound(prefix) match {
       case Some(upper) =>
-        atLeast && CompareLit(arg, CompareRel.Lt, Lit.Str(upper))
+        atLeast && Compare.literal(arg, CompareRel.Lt, Lit.Str(upper))
       case None        =>
         atLeast
     }
@@ -213,7 +208,7 @@ object StringMatcher {
     } yield startsWithLit(arg, prefix) &&
       LetBool(
         Left(part),
-        call2(ctx.from, partitionStringName, arg, Literal(Lit.Str(prefix))),
+        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(prefix))),
         LetBool(Left(tuple), ctx.optionGetSome(part), restCheck)
       )
 
@@ -235,7 +230,7 @@ object StringMatcher {
       startsWithLit(arg, prefix),
       Let(
         Left(part),
-        call2(ctx.from, partitionStringName, arg, Literal(Lit.Str(prefix))),
+        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(prefix))),
         Let(Left(tuple), ctx.optionGetSome(part), restExpr)
       ),
       missExpr
@@ -334,7 +329,7 @@ object StringMatcher {
           )
         }
       case (charPart: StrPart.CharPart) :: tail =>
-        withSomeTuple2Expr(call1(ctx.from, unconsStringName, arg), ctx)(onMiss)(
+        withSomeTuple2Expr(call1(ctx.from, PredefNames.uncons_String, arg), ctx)(onMiss)(
           (head, rest) => {
             val nextBind1 =
               if (charPart.capture) nextBind + 1 else nextBind
@@ -361,11 +356,11 @@ object StringMatcher {
   ): F[Expr[A]] =
     ctx.newConst.map { part =>
       If(
-        CompareLit(prefix, CompareRel.Eq, emptyStringLit),
+        Compare.literal(prefix, CompareRel.Eq, emptyStringLit),
         s,
         Let(
           Left(part),
-          call2(ctx.from, partitionStringName, s, prefix),
+          call2(ctx.from, PredefNames.partition_String, s, prefix),
           ctx.getFromTuple2(ctx.optionGetSome(part), 1)
         )
       )
@@ -384,11 +379,11 @@ object StringMatcher {
   ): F[Expr[A]] =
     ctx.newConst.map { part =>
       If(
-        CompareLit(suffix, CompareRel.Eq, emptyStringLit),
+        Compare.literal(suffix, CompareRel.Eq, emptyStringLit),
         s,
         Let(
           Left(part),
-          call2(ctx.from, rpartitionStringName, s, suffix),
+          call2(ctx.from, PredefNames.rpartition_String, s, suffix),
           ctx.getFromTuple2(ctx.optionGetSome(part), 0)
         )
       )
@@ -446,7 +441,7 @@ object StringMatcher {
     if (expect.offsetByCodePoints(0, 1) == expect.length) Monad[F].pure(right)
     else
       withCandidate(current, skipped, ctx) { candidate =>
-        Monad[F].pure(call1(ctx.from, tailOrEmptyStringName, candidate))
+        Monad[F].pure(call1(ctx.from, PredefNames.tail_or_empty_String, candidate))
       }
 
   private def advanceCurrentByOneChar[A](
@@ -454,7 +449,7 @@ object StringMatcher {
       current: LocalAnonMut
   ): Expr[A] =
     setAll(
-      (current, call1(from, tailOrEmptyStringName, current)) :: Nil,
+      (current, call1(from, PredefNames.tail_or_empty_String, current)) :: Nil,
       UnitExpr
     )
 
@@ -554,7 +549,7 @@ object StringMatcher {
     } yield {
       val loopEffect =
         If(
-          CompareLit(currentMut, CompareRel.Eq, emptyStringLit),
+          Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
           stopStringSearchExpr(state),
           effect
         )
@@ -601,7 +596,7 @@ object StringMatcher {
       loopRes <- ctx.newConst
       state = StringSearchLoopState(runMut, resMut)
       effect <- withSomeTuple2Expr(
-        call2(ctx.from, partitionStringName, currentMut, Literal(Lit.Str(expect))),
+        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect))),
         ctx
       )(Monad[F].pure(stopStringSearchExpr(state)))(
         (left, right) =>
@@ -725,7 +720,7 @@ object StringMatcher {
                 matched
               case None    =>
                 If(
-                  CompareLit(remainder, CompareRel.Eq, emptyStringLit),
+                  Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
                   matched,
                   advance
                 )
@@ -735,7 +730,7 @@ object StringMatcher {
     } yield {
       val loopEffect =
         If(
-          CompareLit(currentMut, CompareRel.Eq, emptyStringLit),
+          Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
           stopStringSearchExpr(state),
           effect
         )
@@ -782,7 +777,7 @@ object StringMatcher {
       loopRes <- ctx.newConst
       state = StringSearchLoopState(runMut, resMut)
       effect <- withSomeTuple2Expr(
-        call2(ctx.from, partitionStringName, currentMut, Literal(Lit.Str(expect))),
+        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect))),
         ctx
       )(Monad[F].pure(stopStringSearchExpr(state)))(
         (left, right) =>
@@ -813,7 +808,7 @@ object StringMatcher {
                       matched
                     case None    =>
                       If(
-                        CompareLit(remainder, CompareRel.Eq, emptyStringLit),
+                        Compare.literal(remainder, CompareRel.Eq, emptyStringLit),
                         matched,
                         onCandidateMiss
                       )
@@ -946,7 +941,7 @@ object StringMatcher {
 
       val effect =
         If(
-          CompareLit(currentMut, CompareRel.Eq, emptyStringLit),
+          Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
           onEmpty,
           If(check, onHit, advanceCurrentByOneChar(ctx.from, currentMut))
         )
@@ -976,7 +971,7 @@ object StringMatcher {
       // no part here binds, so where `expect` is found can't change
       // what the continuation sees
       withCheap(
-        call2(ctx.from, partitionStringName, arg, Literal(Lit.Str(expect))),
+        call2(ctx.from, PredefNames.partition_String, arg, Literal(Lit.Str(expect))),
         ctx.newConst
       ) { part =>
         onMatch.getOrElse(Monad[F].pure(TrueConst)).map(ctx.optionIsSome(part) && _)
@@ -1035,7 +1030,7 @@ object StringMatcher {
         Let(Left(tupleTmp), ctx.optionGetSome(partTmp), body)
       }
       val partCall =
-        call2(ctx.from, partitionStringName, currentMut, Literal(Lit.Str(expect)))
+        call2(ctx.from, PredefNames.partition_String, currentMut, Literal(Lit.Str(expect)))
       val stepExpr =
         Let(
           Left(partTmp),
@@ -1045,7 +1040,7 @@ object StringMatcher {
       val onEmpty = setAll((runMut, FalseExpr) :: Nil, UnitExpr)
       val effect =
         If(
-          CompareLit(currentMut, CompareRel.Eq, emptyStringLit),
+          Compare.literal(currentMut, CompareRel.Eq, emptyStringLit),
           onEmpty,
           stepExpr
         )
@@ -1077,7 +1072,7 @@ object StringMatcher {
   ): F[BoolExpr[A]] =
     Defer[F].defer(parts match {
       case Nil =>
-        val atEnd = CompareLit(arg, CompareRel.Eq, emptyStringLit)
+        val atEnd = Compare.literal(arg, CompareRel.Eq, emptyStringLit)
         onMatch match {
           case None    => Monad[F].pure(atEnd)
           case Some(k) => k.map(atEnd && _)
@@ -1091,13 +1086,13 @@ object StringMatcher {
           if (charPart.capture) nextBind + 1 else nextBind
         if (!charPart.capture && ctx.mustMatch) {
           withCheap(
-            call1(ctx.from, tailOrEmptyStringName, arg),
+            call1(ctx.from, PredefNames.tail_or_empty_String, arg),
             ctx.newConst
           ) { rest =>
             matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx, onMatch)
           }
         } else {
-          withSomeTuple2(call1(ctx.from, unconsStringName, arg), ctx) {
+          withSomeTuple2(call1(ctx.from, PredefNames.uncons_String, arg), ctx) {
             (head, rest) =>
               matchStringParts(rest, tail, bindTargets, nextBindIdx, ctx, onMatch).map {
                 next =>

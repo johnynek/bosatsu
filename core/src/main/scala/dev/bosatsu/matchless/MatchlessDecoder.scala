@@ -388,6 +388,26 @@ final private[matchless] class MatchlessDecoder[A] private (
     }
   }
 
+  private def variantTest(
+      c: Edn,
+      tags: NonEmptyList[Int],
+      rest: List[Edn],
+      form: Edn
+  ): Eval[BoolExpr[A]] =
+    at("variant?").cheap(c).map { arg =>
+      rest match {
+        case f :: Nil =>
+          val family = ints(f)
+          val count = family.length
+          if (!tags.forall(t => t >= 0 && t < count))
+            fail("variant tags within the family", form)
+          CheckVariantSet(arg, tags, None, family)
+        case n :: f :: Nil =>
+          CheckVariantSet.withSize(arg, tags, int(n), ints(f))
+        case _ => fail("an enum family, optionally preceded by a size", form)
+      }
+    }
+
   def bool(e: Edn): Eval[BoolExpr[A]] = Eval.defer {
     e match {
       case ESymbol(s) if splices.contains(s) =>
@@ -408,16 +428,12 @@ final private[matchless] class MatchlessDecoder[A] private (
       case EList(ESymbol("true?") :: c :: Nil) =>
         at("true?").cheap(c).map(isTrueExpr(_))
       case EList(ESymbol("false?") :: c :: Nil) =>
-        at("false?").cheap(c).map(CheckVariant(_, 0, 0, List(0, 0)))
+        at("false?").cheap(c).map(CheckVariantSet.one(_, 0, List(0, 0)))
       case EList(ESymbol("variant?") :: c :: t :: rest) =>
         val tag = int(t)
-        val (size, fam) = enumLayout(rest, e)(_.lift(tag))
-        at("variant?").cheap(c).map(CheckVariant(_, tag, size, fam))
+        variantTest(c, NonEmptyList.one(tag), rest, e)
       case EList(ESymbol("variant-set?") :: c :: ts :: rest) =>
-        val tags = nonEmpty(ints(ts), ts)
-        val (size, fam) =
-          enumLayout(rest, e)(MatchlessEncoder.variantSetSize(tags, _))
-        at("variant-set?").cheap(c).map(CheckVariantSet(_, tags, size, fam))
+        variantTest(c, nonEmpty(ints(ts), ts), rest, e)
       case EList(ESymbol("nat/zero?") :: c :: Nil) =>
         at("nat/zero?").cheap(c).map(EqualsNat(_, DataRepr.ZeroNat))
       case EList(ESymbol("nat/succ?") :: c :: Nil) =>
@@ -427,7 +443,7 @@ final private[matchless] class MatchlessDecoder[A] private (
       case EList(ESymbol(op) :: x :: y :: Nil) if relations.contains(op) =>
         at(s"$op.left")
           .cheap(x)
-          .map(CompareLit(_, relations(op), at(s"$op.right").literal(y)))
+          .map(Compare.literal(_, relations(op), at(s"$op.right").literal(y)))
       case EList(ESymbol(op) :: x :: y :: Nil) if op.contains('/') =>
         val pos = op.indexOf('/')
         val rel = relations.getOrElse(
@@ -435,12 +451,11 @@ final private[matchless] class MatchlessDecoder[A] private (
           fail("a comparison relation", e)
         )
         (at(s"$op.left").cheap(x), at(s"$op.right").cheap(y)).mapN { (l, r) =>
-          op.take(pos) match {
-            case "int" => CompareInt(l, rel, r)
-            case "i64" => CompareInt64(l, rel, r)
-            case "f64" => CompareFloat64(l, rel, r)
-            case _     => fail("int, i64 or f64 comparison", e)
-          }
+          val domain = BuiltinCompareDomain.byNamespace.getOrElse(
+            op.take(pos),
+            fail("int, i64, f64, str or char comparison", e)
+          )
+          Compare(domain, l, rel, r)
         }
       case _ => fail("a predicate", e)
     }

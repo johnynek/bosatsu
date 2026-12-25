@@ -318,6 +318,15 @@ object Syntax {
       '{ Lit.Float64.fromRawLongBits(${ Q(f.toRawLongBits) }) }
   }
 
+  private def domain(d: BuiltinCompareDomain)(using Quotes): Q[BuiltinCompareDomain] =
+    d match {
+      case BuiltinCompareDomain.IntDomain => '{ BuiltinCompareDomain.IntDomain }
+      case BuiltinCompareDomain.Int64Domain => '{ BuiltinCompareDomain.Int64Domain }
+      case BuiltinCompareDomain.Float64Domain => '{ BuiltinCompareDomain.Float64Domain }
+      case BuiltinCompareDomain.StringDomain => '{ BuiltinCompareDomain.StringDomain }
+      case BuiltinCompareDomain.CharDomain => '{ BuiltinCompareDomain.CharDomain }
+    }
+
   private def rel(r: CompareRel)(using Quotes): Q[CompareRel] = r match {
     case CompareRel.Eq  => '{ CompareRel.Eq }
     case CompareRel.Ne  => '{ CompareRel.Ne }
@@ -456,26 +465,18 @@ object Syntax {
     private def boolNode(b: BoolExpr[In]): Q[BoolExpr[A]] = b match {
       // A real (true? $x) also has this shape. Only a predicate splice
       // replaces the entire check, while an expression replaces its operand.
-      case CheckVariant(Global(Spliced(arg), _, _), _, _, _)
+      case CheckVariantSet(Global(Spliced(arg), _, _), NonEmptyList(1, Nil), None, List(0, 0))
           if arg.isExprOf[BoolExpr[A]] =>
         arg.asExprOf[BoolExpr[A]]
       case TrueConst           => '{ TrueConst }
-      case CompareLit(x, r, l) =>
-        '{ CompareLit(${ cheap(x) }, ${ rel(r) }, ${ literal(l) }) }
-      case CompareInt(x, r, y) =>
-        '{ CompareInt(${ cheap(x) }, ${ rel(r) }, ${ cheap(y) }) }
-      case CompareInt64(x, r, y) =>
-        '{ CompareInt64(${ cheap(x) }, ${ rel(r) }, ${ cheap(y) }) }
-      case CompareFloat64(x, r, y) =>
-        '{ CompareFloat64(${ cheap(x) }, ${ rel(r) }, ${ cheap(y) }) }
+      case Compare(d, x, r, y) =>
+        '{ Compare(${ domain(d) }, ${ cheap(x) }, ${ rel(r) }, ${ cheap(y) }) }
       case EqualsNat(x, nat) =>
         val n = nat match {
           case DataRepr.ZeroNat => '{ DataRepr.ZeroNat }
           case DataRepr.SuccNat => '{ DataRepr.SuccNat }
         }
         '{ EqualsNat(${ cheap(x) }, $n) }
-      case CheckVariant(x, tag, size, fam) =>
-        '{ CheckVariant(${ cheap(x) }, ${ Q(tag) }, ${ Q(size) }, ${ Q(fam) }) }
       case CheckVariantSet(x, tags, size, fam) =>
         '{
           CheckVariantSet(

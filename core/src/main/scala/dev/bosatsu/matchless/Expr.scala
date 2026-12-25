@@ -241,140 +241,34 @@ object Expr {
       compareExpr(left, right)
   }
 
-  def containsWhileExpr[A](expr: Expr[A]): Boolean = {
-    def loopExpr(e: Expr[A]): Boolean =
-      e match {
-        case WhileExpr(_, _, _) =>
-          true
-        case Lambda(captures, _, _, body) =>
-          captures.exists(loopExpr) || loopExpr(body)
-        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-          existsApp2(app)(loopExpr)
-        case App(fn, args) =>
-          loopExpr(fn) || args.exists(loopExpr)
-        case Let(_, value, in) =>
-          loopExpr(value) || loopExpr(in)
-        case LetMut(_, in) =>
-          loopExpr(in)
-        case If(cond, thenExpr, elseExpr) =>
-          loopBool(cond) || loopExpr(thenExpr) || loopExpr(elseExpr)
-        case SwitchVariant(on, _, cases, default) =>
-          loopExpr(on) || cases.exists { case (_, branch) =>
-            loopExpr(branch)
-          } || default.exists(loopExpr)
-        case Always(cond, thenExpr) =>
-          loopBool(cond) || loopExpr(thenExpr)
-        case PrevNat(of) =>
-          loopExpr(of)
-        case ge: GetEnumElement[?] =>
-          loopExpr(ge.arg)
-        case gs: GetStructElement[?] =>
-          loopExpr(gs.arg)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-            LocalAnonMut(_) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
-          false
-      }
+  def containsWhileExpr[A](expr: Expr[A]): Boolean =
+    ExprTraversal.existsValue(expr, enterBodies = true) {
+      case WhileExpr(_, _, _) => true
+      case _                  => false
+    }
 
-    def loopBool(b: BoolExpr[A]): Boolean =
-      b match {
-        case CompareLit(expr, _, _) =>
-          loopExpr(expr)
-        case CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case CompareFloat64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case EqualsNat(expr, _) =>
-          loopExpr(expr)
-        case And(left, right) =>
-          loopBool(left) || loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          loopExpr(expr)
-        case CheckVariantSet(expr, _, _, _) =>
-          loopExpr(expr)
-        case SetMut(_, value) =>
-          loopExpr(value)
-        case LetBool(_, value, in) =>
-          loopExpr(value) || loopBool(in)
-        case LetMutBool(_, in) =>
-          loopBool(in)
-        case TrueConst =>
-          false
-      }
+  /** Can we re-evaluate this expression across writes to Matchless cells?
+    * The bindings and the facts that make field reads valid must still hold.
+    * This conservative check also excludes loops, which read a result cell.
+    */
+  def isStable[A](expr: Expr[A]): Boolean =
+    !hasSideEffect(expr) && !readsMutable(expr)
 
-    loopExpr(expr)
-  }
-
-  def readsMutable[A](expr: Expr[A]): Boolean = {
-    def loopExpr(e: Expr[A]): Boolean =
-      e match {
-        case LocalAnonMut(_) =>
-          true
-        case Lambda(captures, _, _, body) =>
-          captures.exists(loopExpr) || loopExpr(body)
-        case WhileExpr(_, _, _) =>
-          // Even zero iterations end with a read of the result cell.
-          true
-        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-          existsApp2(app)(loopExpr)
-        case App(fn, args) =>
-          loopExpr(fn) || args.exists(loopExpr)
-        case Let(_, value, in) =>
-          loopExpr(value) || loopExpr(in)
-        case LetMut(_, in) =>
-          loopExpr(in)
-        case If(cond, thenExpr, elseExpr) =>
-          loopBool(cond) || loopExpr(thenExpr) || loopExpr(elseExpr)
-        case SwitchVariant(on, _, cases, default) =>
-          loopExpr(on) || cases.exists { case (_, branch) =>
-            loopExpr(branch)
-          } || default.exists(loopExpr)
-        case Always(cond, thenExpr) =>
-          loopBool(cond) || loopExpr(thenExpr)
-        case PrevNat(of) =>
-          loopExpr(of)
-        case ge: GetEnumElement[?] =>
-          loopExpr(ge.arg)
-        case gs: GetStructElement[?] =>
-          loopExpr(gs.arg)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat =>
-          false
-      }
-
-    def loopBool(b: BoolExpr[A]): Boolean =
-      b match {
-        case CompareLit(expr, _, _) =>
-          loopExpr(expr)
-        case CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case CompareFloat64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case EqualsNat(expr, _) =>
-          loopExpr(expr)
-        case And(left, right) =>
-          loopBool(left) || loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          loopExpr(expr)
-        case CheckVariantSet(expr, _, _, _) =>
-          loopExpr(expr)
-        case SetMut(_, value) =>
-          loopExpr(value)
-        case LetBool(_, value, in) =>
-          loopExpr(value) || loopBool(in)
-        case LetMutBool(_, in) =>
-          loopBool(in)
-        case TrueConst =>
-          false
-      }
-
-    loopExpr(expr)
-  }
+  @annotation.tailrec
+  def readsMutable[A](expr: Expr[A]): Boolean =
+    expr match {
+      // Cheap arguments are common when inlining. Follow a chain of
+      // projections to its base without allocating a traversal worklist.
+      case GetEnumElement(base, _, _, _, _) => readsMutable(base)
+      case GetStructElement(base, _, _)     => readsMutable(base)
+      case LocalAnonMut(_)                  => true
+      case _: CheapExpr[A] | _: ConsExpr    => false
+      case _ =>
+        ExprTraversal.existsValue(expr, enterBodies = true) {
+          case LocalAnonMut(_) | WhileExpr(_, _, _) => true
+          case _                                    => false
+        }
+    }
 
   def referencesBindable[A](expr: Expr[A], target: Bindable): Boolean = {
     def checkExpr(expr: Expr[A]): Boolean =
@@ -597,50 +491,17 @@ object Expr {
     loop(root)
   }
 
-  def hasSideEffect(bx: BoolExpr[Any]): Boolean =
-    bx match {
-      case SetMut(_, _) => true
-      case TrueConst | CheckVariant(_, _, _, _) | CheckVariantSet(_, _, _, _) |
-          CompareLit(_, _, _) |
-          CompareInt(_, _, _) |
-          CompareInt64(_, _, _) |
-          CompareFloat64(_, _, _) |
-          EqualsNat(_, _) =>
+  def hasSideEffect[A](expr: ExprOrBool[A]): Boolean =
+    expr match {
+      case SetMut(_, _) | WhileExpr(_, _, _) => true
+      case _: CheapExpr[A] | _: ConsExpr | _: TrueConst.type |
+          CheckVariantSet(_, _, _, _) | Compare(_, _, _, _) | EqualsNat(_, _) =>
         false
-      case And(b1, b2)      => hasSideEffect(b1) || hasSideEffect(b2)
-      case LetBool(_, x, b) =>
-        hasSideEffect(b) || hasSideEffect(x)
-      case LetMutBool(_, b) => hasSideEffect(b)
-    }
-
-  def hasSideEffect(bx: Expr[Any]): Boolean =
-    bx match {
-      case _: CheapExpr[?] => false
-      case Always(b, x)    => hasSideEffect(b) || hasSideEffect(x)
-      case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-        existsApp2(app)(hasSideEffect(_))
-      case App(f, as) =>
-        hasSideEffect(f) || as.exists(hasSideEffect(_))
-      case If(c, t, f) =>
-        hasSideEffect(c) || hasSideEffect(t) || hasSideEffect(f)
-      case SwitchVariant(on, _, cases, default) =>
-        hasSideEffect(on) ||
-          cases.exists { case (_, branch) => hasSideEffect(branch) } ||
-          default.exists(hasSideEffect)
-      case Let(_, x, b) =>
-        hasSideEffect(b) || hasSideEffect(x)
-      case LetMut(_, in) => hasSideEffect(in)
-      case PrevNat(n)    => hasSideEffect(n)
-      case Lambda(captures, _, _, _) =>
-        // Closure creation evaluates the captures and defers the body.
-        captures.exists(hasSideEffect(_))
-      case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-        false
-      case WhileExpr(_, _, _) =>
-        // not all while loops have side effects technically, but we assume yes
-        // for now. We could have a list of all the known control mutables here
-        // but it seems hard
-        true
+      case _ =>
+        ExprTraversal.existsValue(expr, enterBodies = false) {
+          case SetMut(_, _) | WhileExpr(_, _, _) => true
+          case _                                  => false
+        }
     }
 
   def always[A](cond: BoolExpr[A], thenExpr: Expr[A]): Expr[A] =
@@ -649,15 +510,28 @@ object Expr {
 
   private[matchless] val boolFamArities = 0 :: 0 :: Nil
 
-  val FalseExpr: Expr[Nothing] = MakeEnum(0, 0, boolFamArities)
-  val TrueExpr: Expr[Nothing] = MakeEnum(1, 0, boolFamArities)
+  val FalseExpr: Expr[Nothing] = MakeEnum(0, boolFamArities)
+  val TrueExpr: Expr[Nothing] = MakeEnum(1, boolFamArities)
   val UnitExpr: Expr[Nothing] = MakeStruct(0)
 
   def isTrueExpr[A](e: CheapExpr[A]): BoolExpr[A] =
-    CheckVariant(e, 1, 0, boolFamArities)
+    CheckVariantSet.one(e, 1, boolFamArities)
 }
-// these hold bindings either in the code, or temporary
-// local ones, note CheapExpr never trigger a side effect
+
+/** A side-effect-free Matchless operand. Start with a reference or literal
+  * and optionally follow a chain of field reads. Predicates and projections
+  * can use it directly because it contains no calls, bindings, control flow
+  * or writes.
+  *
+  * Within the same scope and state, a valid read can be dropped or repeated.
+  * A LocalAnonMut or a projection of it can change across a write. Check
+  * Expr.isStable before moving a read across writes, or snapshot the value
+  * with Let or LetBool. Keep field reads under the guards that justify them.
+  *
+  * Aim for loads or immediates with no fresh allocation per use. The type
+  * makes no allocation guarantee. For example, C can initialize a global
+  * or allocate a cached large Int literal on its first read.
+  */
 sealed trait CheapExpr[+A] extends Expr[A]
 
 // name is set for recursive (but not tail recursive) methods
@@ -675,28 +549,36 @@ case class Lambda[+A](
 
 // This is a while loop, the result of which is result and the body is evaluated
 // while cond is true
-case class WhileExpr[A](
+case class WhileExpr[+A](
     cond: BoolExpr[A],
     effectExpr: Expr[A],
     result: LocalAnonMut
 ) extends Expr[A]
 
-case class Global[A](from: A, pack: PackageName, name: Bindable)
+private[matchless] object PredefGlobal {
+  def unapply[A](expr: Expr[A]): Option[Bindable] =
+    expr match {
+      case Global(_, PackageName.PredefName, name) => Some(name)
+      case _                                      => None
+    }
+}
+
+case class Global[+A](from: A, pack: PackageName, name: Bindable)
     extends CheapExpr[A]
 
 // these are immutable (but can be shadowed)
 case class Local(arg: Bindable) extends CheapExpr[Nothing]
 case class ClosureSlot(idx: Int) extends CheapExpr[Nothing]
-// these are is a separate namespace from Expr
+// Anonymous locals have a separate namespace from named locals.
 case class LocalAnon(ident: Long) extends CheapExpr[Nothing]
-// these are mutable variables that can be updated while evaluating an BoolExpr
+// As an operand this reads the current value of a cell. SetMut writes it.
 case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 
 // we aggregate all the applications to potentially make dispatch more efficient
 // note fn is never an App
-case class App[A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
+case class App[+A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
 
-case class Let[A](
+case class Let[+A](
     arg: Either[LocalAnon, Bindable],
     expr: Expr[A],
     in: Expr[A]
@@ -736,7 +618,7 @@ object Let {
     }
 }
 
-case class LetMut[A](name: LocalAnonMut, span: Expr[A]) extends Expr[A] {
+case class LetMut[+A](name: LocalAnonMut, span: Expr[A]) extends Expr[A] {
   // often we have several LetMut at once, return all them
   def flatten: (NonEmptyList[LocalAnonMut], Expr[A]) = {
     var reverseNames: List[LocalAnonMut] = name :: Nil
@@ -792,18 +674,14 @@ sealed abstract class BoolExpr[+A] derives CanEqual {
 object BoolExpr {
   private def boolTag[A](boolExpr: BoolExpr[A]): Int =
     boolExpr match {
-      case _: CompareLit[?]     => 0
-      case _: CompareInt[?]     => 1
-      case _: CompareInt64[?]   => 2
-      case _: CompareFloat64[?] => 3
-      case _: EqualsNat[?]      => 4
-      case _: And[?]            => 5
-      case _: CheckVariant[?]   => 6
-      case _: CheckVariantSet[?] => 7
-      case _: SetMut[?]          => 8
-      case TrueConst             => 9
-      case _: LetBool[?]         => 10
-      case _: LetMutBool[?]      => 11
+      case Compare(_, _, _, _)         => 0
+      case EqualsNat(_, _)             => 1
+      case And(_, _)                   => 2
+      case CheckVariantSet(_, _, _, _) => 3
+      case SetMut(_, _)                => 4
+      case TrueConst                   => 5
+      case LetBool(_, _, _)            => 6
+      case LetMutBool(_, _)            => 7
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -811,7 +689,6 @@ object BoolExpr {
   private given Order[Bindable] = Identifier.Bindable.bindableOrder
   private given Order[Either[LocalAnon, Bindable]] =
     Order[Either[LocalAnon, Bindable]]
-  private given Order[Lit] = Order.fromOrdering(using Lit.litOrdering)
   private given Order[CompareRel] = Order.by {
     case CompareRel.Eq  => 0
     case CompareRel.Ne  => 1
@@ -844,29 +721,10 @@ object BoolExpr {
   given [A: Order]: Order[BoolExpr[A]] with {
     def compare(left: BoolExpr[A], right: BoolExpr[A]): Int =
       (left, right) match {
-        case (CompareLit(exprL, relL, litL), CompareLit(exprR, relR, litR)) =>
-          val c1 = Order[Expr[A]].compare(exprL, exprR)
-          if (c1 != 0) c1
-          else {
-            val c2 = Order[CompareRel].compare(relL, relR)
-            if (c2 != 0) c2
-            else Order[Lit].compare(litL, litR)
-          }
-
-        case (CompareInt(leftL, relL, rightL), CompareInt(leftR, relR, rightR)) =>
-          compareExprRelExpr(leftL, relL, rightL, leftR, relR, rightR)
-
-        case (
-              CompareInt64(leftL, relL, rightL),
-              CompareInt64(leftR, relR, rightR)
-            ) =>
-          compareExprRelExpr(leftL, relL, rightL, leftR, relR, rightR)
-
-        case (
-              CompareFloat64(leftL, relL, rightL),
-              CompareFloat64(leftR, relR, rightR)
-            ) =>
-          compareExprRelExpr(leftL, relL, rightL, leftR, relR, rightR)
+        case (Compare(dl, l1, r1, x1), Compare(dr, l2, r2, x2)) =>
+          val domain = Order[BuiltinCompareDomain].compare(dl, dr)
+          if (domain != 0) domain
+          else compareExprRelExpr(l1, r1, x1, l2, r2, x2)
 
         case (EqualsNat(exprL, natL), EqualsNat(exprR, natR)) =>
           val c1 = Order[Expr[A]].compare(exprL, exprR)
@@ -879,22 +737,6 @@ object BoolExpr {
           else compare(rightL, rightR)
 
         case (
-              CheckVariant(exprL, expectL, sizeL, famAritiesL),
-              CheckVariant(exprR, expectR, sizeR, famAritiesR)
-            ) =>
-          val c1 = Order[Expr[A]].compare(exprL, exprR)
-          if (c1 != 0) c1
-          else {
-            val c2 = java.lang.Integer.compare(expectL, expectR)
-            if (c2 != 0) c2
-            else {
-              val c3 = java.lang.Integer.compare(sizeL, sizeR)
-              if (c3 != 0) c3
-              else Order[List[Int]].compare(famAritiesL, famAritiesR)
-            }
-          }
-
-        case (
               CheckVariantSet(exprL, expectL, sizeL, famAritiesL),
               CheckVariantSet(exprR, expectR, sizeR, famAritiesR)
             ) =>
@@ -904,7 +746,7 @@ object BoolExpr {
             val c2 = Order[NonEmptyList[Int]].compare(expectL, expectR)
             if (c2 != 0) c2
             else {
-              val c3 = java.lang.Integer.compare(sizeL, sizeR)
+              val c3 = Order[Option[Int]].compare(sizeL, sizeR)
               if (c3 != 0) c3
               else Order[List[Int]].compare(famAritiesL, famAritiesR)
             }
@@ -944,15 +786,7 @@ object BoolExpr {
     @annotation.tailrec
     def loopBool(boolExpr: BoolExpr[A]): Boolean =
       boolExpr match {
-        case CompareLit(expr, _, _) =>
-          Expr.referencesBindable(expr, target)
-        case CompareInt(left, _, right) =>
-          Expr.referencesBindable(left, target) ||
-            Expr.referencesBindable(right, target)
-        case CompareInt64(left, _, right) =>
-          Expr.referencesBindable(left, target) ||
-            Expr.referencesBindable(right, target)
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           Expr.referencesBindable(left, target) ||
             Expr.referencesBindable(right, target)
         case EqualsNat(expr, _) =>
@@ -960,8 +794,6 @@ object BoolExpr {
         case And(left, right) =>
           if (checkBool(left)) true
           else loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          Expr.referencesBindable(expr, target)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesBindable(expr, target)
         case SetMut(_, value) =>
@@ -989,15 +821,7 @@ object BoolExpr {
     @annotation.tailrec
     def loopBool(boolExpr: BoolExpr[A]): Boolean =
       boolExpr match {
-        case CompareLit(expr, _, _) =>
-          Expr.referencesLocalAnon(expr, target)
-        case CompareInt(left, _, right) =>
-          Expr.referencesLocalAnon(left, target) ||
-            Expr.referencesLocalAnon(right, target)
-        case CompareInt64(left, _, right) =>
-          Expr.referencesLocalAnon(left, target) ||
-            Expr.referencesLocalAnon(right, target)
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           Expr.referencesLocalAnon(left, target) ||
             Expr.referencesLocalAnon(right, target)
         case EqualsNat(expr, _) =>
@@ -1005,8 +829,6 @@ object BoolExpr {
         case And(left, right) =>
           if (checkBool(left)) true
           else loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          Expr.referencesLocalAnon(expr, target)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesLocalAnon(expr, target)
         case SetMut(_, value) =>
@@ -1039,60 +861,83 @@ object BoolExpr {
     }
 }
 // returns 1 if it does, else 0
-case class CompareLit[A](expr: CheapExpr[A], rel: CompareRel, lit: Lit)
-    extends BoolExpr[A]
-case class CompareInt[A](
+case class Compare[+A](
+    domain: BuiltinCompareDomain,
     left: CheapExpr[A],
     rel: CompareRel,
     right: CheapExpr[A]
 ) extends BoolExpr[A]
-case class CompareInt64[A](
-    left: CheapExpr[A],
-    rel: CompareRel,
-    right: CheapExpr[A]
-) extends BoolExpr[A]
-case class CompareFloat64[A](
-    left: CheapExpr[A],
-    rel: CompareRel,
-    right: CheapExpr[A]
-) extends BoolExpr[A]
+
+object Compare {
+  def literal[A](left: CheapExpr[A], rel: CompareRel, lit: Lit): Compare[A] =
+    Compare(BuiltinCompareDomain.ofLiteral(lit), left, rel, Literal(lit))
+
+  val intZero: Literal = Literal(Lit(0))
+}
+
 object EqualsLit {
   def apply[A](expr: CheapExpr[A], lit: Lit): BoolExpr[A] =
-    CompareLit(expr, CompareRel.Eq, lit)
+    Compare.literal(expr, CompareRel.Eq, lit)
 }
 
 object LtEqLit {
   def apply[A](expr: CheapExpr[A], lit: Lit): BoolExpr[A] =
-    CompareLit(expr, CompareRel.Lte, lit)
+    Compare.literal(expr, CompareRel.Lte, lit)
 }
-case class EqualsNat[A](expr: CheapExpr[A], nat: DataRepr.Nat)
+case class EqualsNat[+A](expr: CheapExpr[A], nat: DataRepr.Nat)
     extends BoolExpr[A]
 // 1 if both are > 0
-case class And[A](e1: BoolExpr[A], e2: BoolExpr[A]) extends BoolExpr[A]
-// Tests a single variant without modifying any bindings.
-case class CheckVariant[A](
-    expr: CheapExpr[A],
-    expect: Int,
-    size: Int,
-    famArities: List[Int]
-) extends BoolExpr[A]
-// checks if variant is in the provided sorted distinct set
-case class CheckVariantSet[A](
+case class And[+A](e1: BoolExpr[A], e2: BoolExpr[A]) extends BoolExpr[A]
+// Membership only depends on the tags and family. A raw EDN tree can also
+// carry a size that cannot be inferred, including on a mixed-arity set.
+case class CheckVariantSet[+A] private (
     expr: CheapExpr[A],
     expect: NonEmptyList[Int],
-    size: Int,
+    sizeOverride: Option[Int],
     famArities: List[Int]
 ) extends BoolExpr[A]
+
+object CheckVariantSet {
+  def apply[A](
+      expr: CheapExpr[A],
+      expect: NonEmptyList[Int],
+      sizeOverride: Option[Int],
+      famArities: List[Int]
+  ): CheckVariantSet[A] =
+    sizeOverride match {
+      case None    => new CheckVariantSet(expr, expect, None, famArities)
+      case Some(n) => withSize(expr, expect, n, famArities)
+    }
+
+  def one[A](expr: CheapExpr[A], tag: Int, family: List[Int]): CheckVariantSet[A] =
+    CheckVariantSet(expr, NonEmptyList.one(tag), None, family)
+
+  def withSize[A](
+      expr: CheapExpr[A],
+      tags: NonEmptyList[Int],
+      size: Int,
+      family: List[Int]
+  ): CheckVariantSet[A] = {
+    // Only raw input can override an arity. Index a large family just once.
+    val same = tags.tail match {
+      case Nil => family.lift(tags.head).contains(size)
+      case _ =>
+        val arities = family.toVector
+        tags.forall(tag => arities.lift(tag).contains(size))
+    }
+    new CheckVariantSet(expr, tags, Option.unless(same)(size), family)
+  }
+}
 // set the mutable variable to the given expr and return true
-case class SetMut[A](target: LocalAnonMut, expr: Expr[A]) extends BoolExpr[A]
+case class SetMut[+A](target: LocalAnonMut, expr: Expr[A]) extends BoolExpr[A]
 case object TrueConst extends BoolExpr[Nothing]
-case class LetBool[A](
+case class LetBool[+A](
     arg: Either[LocalAnon, Bindable],
     expr: Expr[A],
     in: BoolExpr[A]
 ) extends BoolExpr[A]
 
-case class LetMutBool[A](name: LocalAnonMut, span: BoolExpr[A])
+case class LetMutBool[+A](name: LocalAnonMut, span: BoolExpr[A])
     extends BoolExpr[A] {
   // often we have several LetMutBool at once, return all them
   def flatten: (NonEmptyList[LocalAnonMut], BoolExpr[A]) = {
@@ -1121,7 +966,7 @@ object LetMutBool {
     lst.foldRight(span)(LetMutBool(_, _))
 }
 
-case class If[A](cond: BoolExpr[A], thenExpr: Expr[A], elseExpr: Expr[A])
+case class If[+A](cond: BoolExpr[A], thenExpr: Expr[A], elseExpr: Expr[A])
     extends Expr[A] {
   def flatten: (NonEmptyList[(BoolExpr[A], Expr[A])], Expr[A]) = {
     @annotation.tailrec
@@ -1137,7 +982,7 @@ case class If[A](cond: BoolExpr[A], thenExpr: Expr[A], elseExpr: Expr[A])
     combine(elseExpr, NonEmptyList.one((cond, thenExpr)))
   }
 }
-case class SwitchVariant[A](
+case class SwitchVariant[+A](
     on: CheapExpr[A],
     famArities: List[Int],
     cases: NonEmptyList[(Int, Expr[A])],
@@ -1191,7 +1036,7 @@ case class SwitchVariant[A](
             val leftVariants =
               NonEmptyList.fromListUnsafe((from until split).toList)
             If(
-              CheckVariantSet(on, leftVariants, 0, famArities),
+              CheckVariantSet(on, leftVariants, None, famArities),
               left,
               right
             )
@@ -1201,7 +1046,7 @@ case class SwitchVariant[A](
     build(0, familySize)
   }
 }
-case class Always[A](cond: BoolExpr[A], thenExpr: Expr[A]) extends Expr[A]
+case class Always[+A](cond: BoolExpr[A], thenExpr: Expr[A]) extends Expr[A]
 object Always {
   object SetChain {
     // a common pattern is Always(SetMut(m, e), r)
@@ -1228,20 +1073,29 @@ object Always {
     }
 }
 
-/** These aren't really super cheap, but when we treat them cheap we check
-  * that we will only call them one time
-  */
-case class GetEnumElement[A](
+// The caller must know that arg has this variant before reading its fields.
+case class GetEnumElement[+A](
     arg: CheapExpr[A],
     variant: Int,
     index: Int,
     size: Int,
-    // the arity of every variant of the enum, as on CheckVariant: a
+    // the arity of every variant of the enum, as on CheckVariantSet: a
     // backend picks the layout of a variant by its whole family, and has
     // to read a field out of the layout it built
     famArities: List[Int]
 ) extends CheapExpr[A]
-case class GetStructElement[A](arg: CheapExpr[A], index: Int, size: Int)
+
+object GetEnumElement {
+  def apply[A](
+      arg: CheapExpr[A],
+      variant: Int,
+      index: Int,
+      family: List[Int]
+  ): GetEnumElement[A] =
+    GetEnumElement(arg, variant, index, family(variant), family)
+}
+
+case class GetStructElement[+A](arg: CheapExpr[A], index: Int, size: Int)
     extends CheapExpr[A] {
   Require(size != 1)
 }
@@ -1252,6 +1106,14 @@ sealed abstract class ConsExpr extends Expr[Nothing] {
 // we need to compile calls to constructors into these
 case class MakeEnum(variant: Int, arity: Int, famArities: List[Int])
     extends ConsExpr
+
+object MakeEnum {
+  // Lowering from DataRepr already has the arity. Keep it cached on the
+  // node to avoid walking a List for every arity query and to round-trip
+  // explicit raw layouts. Derive it when constructing from a family alone.
+  def apply(variant: Int, family: List[Int]): MakeEnum =
+    MakeEnum(variant, family(variant), family)
+}
 
 case class MakeStruct(arity: Int) extends ConsExpr {
   Require(arity != 1)
@@ -1264,6 +1126,9 @@ case object SuccNat extends ConsExpr {
   def arity = 1
 }
 
-case class PrevNat[A](of: Expr[A]) extends Expr[A]
+// The predecessor of a known successor. BSTS_NAT_PREV subtracts 2 from
+// the tagged word in C. The operand can be an arbitrary computation, so
+// bind the result once when a CheapExpr is required.
+case class PrevNat[+A](of: Expr[A]) extends Expr[A]
 
 type ExprOrBool[A] = Expr[A] | BoolExpr[A]

@@ -106,20 +106,12 @@ class Int64IntrinsicsTest extends munit.FunSuite {
 
     def loopBool(b: matchless.BoolExpr[A]): Boolean =
       onBool(b) || (b match {
-        case matchless.CompareLit(arg, _, _) =>
-          loop(arg)
-        case matchless.CompareInt(left, _, right) =>
-          loop(left) || loop(right)
-        case matchless.CompareInt64(left, _, right) =>
-          loop(left) || loop(right)
-        case matchless.CompareFloat64(left, _, right) =>
+        case matchless.Compare(_, left, _, right) =>
           loop(left) || loop(right)
         case matchless.EqualsNat(arg, _) =>
           loop(arg)
         case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case matchless.CheckVariant(arg, _, _, _) =>
-          loop(arg)
         case matchless.CheckVariantSet(arg, _, _, _) =>
           loop(arg)
         case matchless.SetMut(_, value) =>
@@ -149,7 +141,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           exists(expr)(
             _ => false,
             {
-              case matchless.CompareInt64(_, _, _) => true
+              case matchless.Compare(matchless.BuiltinCompareDomain.Int64Domain, _, _, _) => true
               case _                               => false
             }
           ),

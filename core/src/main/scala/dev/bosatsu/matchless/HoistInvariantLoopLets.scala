@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import Expr.{TrueExpr, hasSideEffect, isTrueExpr}
+import Expr.{TrueExpr, isTrueExpr}
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
@@ -26,9 +26,7 @@ object HoistInvariantLoopLets {
 
       noShadowingHazard &&
       Expr.usesBinding(in, arg) &&
-      !hasSideEffect(value) &&
-      !Expr.readsMutable(value) &&
-      !Expr.containsWhileExpr(value) &&
+      Expr.isStable(value) &&
       // Cheap bindings still extend live ranges and inflate the residual loop
       // body; require non-trivial work before we move them.
       !isTriviallyCheap(value) &&
@@ -79,9 +77,7 @@ object HoistInvariantLoopLets {
           LetBool(arg, recurExpr(value), recurBool(in))
         case LetMutBool(name, in) =>
           LetMutBool(name, recurBool(in))
-        case CompareLit(_, _, _) | CompareInt(_, _, _) | CompareInt64(_, _, _) |
-            CompareFloat64(_, _, _) | EqualsNat(_, _) | CheckVariant(_, _, _, _) |
-            CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which hold no loops
           b
       }

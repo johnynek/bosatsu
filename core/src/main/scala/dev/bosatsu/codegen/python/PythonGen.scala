@@ -15,6 +15,7 @@ import dev.bosatsu.{
   Parser,
   PredefImpl,
   PredefName,
+  PredefNames,
   ReservedPackage
 }
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, Idents}
@@ -1765,14 +1766,14 @@ object PythonGen {
       val results: Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
           (
-            PredefName.value("add"),
+            PredefNames.add,
             (
               input => Env.onLast2(input.head, input.tail.head)(_.evalPlus(_)),
               2
             )
           ),
           (
-            PredefName.value("sub"),
+            PredefNames.sub,
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head)(_.evalMinus(_))
@@ -1781,7 +1782,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("mul"),
+            PredefNames.mul,
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head)(_.evalTimes(_))
@@ -1790,7 +1791,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("div"),
+            PredefNames.div,
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head) { (a, b) =>
@@ -1882,9 +1883,9 @@ object PythonGen {
               2
             )
           ),
-          (PredefName.value("cmp_Int"), (cmpFn, 2)),
+          (PredefNames.cmp_Int, (cmpFn, 2)),
           (
-            PredefName.value("eq_Int"),
+            PredefNames.eq_Int,
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head)(
@@ -1894,9 +1895,9 @@ object PythonGen {
               2
             )
           ),
-          (PredefName.value("cmp_Char"), (cmpUtf32Fn, 2)),
+          (PredefNames.cmp_Char, (cmpUtf32Fn, 2)),
           (
-            PredefName.value("eq_Char"),
+            PredefNames.eq_Char,
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head)(
@@ -1906,14 +1907,14 @@ object PythonGen {
               2
             )
           ),
-          (PredefName.value("cmp_Float64"), (cmpFloatFn, 2)),
-          (PredefName.value("eq_Float64"), (eqFloatFn, 2)),
+          (PredefNames.cmp_Float64, (cmpFloatFn, 2)),
+          (PredefNames.eq_Float64, (eqFloatFn, 2)),
           (
             PredefName.value("shift_left_Int"),
             (shiftFn(left = true), 2)
           ),
           (
-            PredefName.value("shift_right_Int"),
+            PredefNames.shift_right_Int,
             (shiftFn(left = false), 2)
           ),
           (
@@ -2042,7 +2043,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("concat_String"),
+            PredefNames.concat_String,
             (
               { input =>
                 Env.onLastM(input.head) { listOfStrings =>
@@ -2108,7 +2109,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("char_to_String"),
+            PredefNames.char_to_String,
             // we encode chars as strings so this is just identity
             ({ input => Env.envMonad.pure(input.head) }, 1)
           ),
@@ -2201,7 +2202,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("partition_String"),
+            PredefNames.partition_String,
             (
               { input =>
                 Env.newAssignableVar
@@ -2233,7 +2234,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("rpartition_String"),
+            PredefNames.rpartition_String,
             (
               { input =>
                 Env.newAssignableVar
@@ -2263,7 +2264,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("uncons_String"),
+            PredefNames.uncons_String,
             (
               { input =>
                 Env.onLast(input.head) { str =>
@@ -2284,7 +2285,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("tail_or_empty_String"),
+            PredefNames.tail_or_empty_String,
             (
               { input =>
                 Env.onLast(input.head) { str =>
@@ -2294,7 +2295,7 @@ object PythonGen {
               1
             )
           ),
-          (PredefName.value("cmp_String"), (cmpStringFn, 2))
+          (PredefNames.cmp_String, (cmpStringFn, 2))
         )
 
       val arrayResults
@@ -3891,58 +3892,28 @@ object PythonGen {
             }
 
         ix match {
-          case CompareLit(expr, rel, lit: dev.bosatsu.Lit.Str) =>
-            val literal = Code.litToExpr(lit)
-            loop(expr, slotName, inlineSlots)
-              .flatMap(
-                Env.onLastM(_)(ex =>
-                  if (
-                    lit.toStr.isEmpty ||
-                    rel == matchless.CompareRel.Eq ||
-                    rel == matchless.CompareRel.Ne
-                  ) Env.pure(compareRelExpr(ex, rel, literal))
-                  else compareStringExpr(ex, rel, literal)
-                )
-              )
-          case CompareLit(expr, rel, lit: dev.bosatsu.Lit.Float64) =>
-            val literal = Code.litToExpr(lit)
-            loop(expr, slotName, inlineSlots)
-              .flatMap(Env.onLastM(_)(ex => compareFloatExpr(ex, rel, literal)))
-          case CompareLit(expr, rel, lit) =>
-            val literal = Code.litToExpr(lit)
-            loop(expr, slotName, inlineSlots)
-              .flatMap(Env.onLast(_)(ex => compareRelExpr(ex, rel, literal)))
-          case CompareInt(left, rel, right) =>
-            (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
-              .flatMapN(Env.onLast2(_, _)(compareRelExpr(_, rel, _)))
-          case CompareInt64(left, rel, right) =>
+          case Compare(domain, left, rel, right) =>
             (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
               .flatMapN { (leftValue, rightValue) =>
                 Env.onLastsM(leftValue :: rightValue :: Nil) {
-                  case leftExpr :: rightExpr :: Nil =>
-                    (unboxInt64(leftExpr), unboxInt64(rightExpr)).mapN {
-                      compareRelExpr(_, rel, _)
+                  case lhs :: rhs :: Nil =>
+                    domain match {
+                      case BuiltinCompareDomain.Int64Domain =>
+                        (unboxInt64(lhs), unboxInt64(rhs)).mapN(compareRelExpr(_, rel, _))
+                      case BuiltinCompareDomain.Float64Domain =>
+                        compareFloatExpr(lhs, rel, rhs)
+                      case BuiltinCompareDomain.StringDomain | BuiltinCompareDomain.CharDomain =>
+                        (rel, right) match {
+                          case (matchless.CompareRel.Eq | matchless.CompareRel.Ne, _) |
+                              (_, Literal(Lit.Str(""))) =>
+                            Env.pure(compareRelExpr(lhs, rel, rhs))
+                          case _ => compareStringExpr(lhs, rel, rhs)
+                        }
+                      case BuiltinCompareDomain.IntDomain =>
+                        Env.pure(compareRelExpr(lhs, rel, rhs))
                     }
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected two Int64 operands, found: $other"
-                    )
-                  // $COVERAGE-ON$
-                }
-              }
-          case CompareFloat64(left, rel, right) =>
-            (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
-              .flatMapN { (leftValue, rightValue) =>
-                Env.onLastsM(leftValue :: rightValue :: Nil) {
-                  case leftExpr :: rightExpr :: Nil =>
-                    compareFloatExpr(leftExpr, rel, rightExpr)
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected two Float64 operands, found: $other"
-                    )
-                  // $COVERAGE-ON$
+                  case _ =>
+                    throw new IllegalStateException("expected two comparison operands")
                 }
               }
           case EqualsNat(nat, zeroOrSucc) =>
@@ -3960,7 +3931,7 @@ object PythonGen {
               boolExpr(ix2, slotName, inlineSlots)
             )
               .flatMapN(Env.andCode(_, _))
-          case CheckVariant(enumV, idx, _, famArities) =>
+          case CheckVariantSet(enumV, NonEmptyList(idx, Nil), _, famArities) =>
             // if all arities are 0, we use
             // integers to represent,
             // otherwise, we use tuples with the first

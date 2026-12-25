@@ -301,7 +301,6 @@ object SplitProducts {
       // bindings inside the RHS. The match sees the original name as a
       // tag, plus fresh mutable slots enclosing both producer and consumer.
       val family = in.collect {
-        case If(CheckVariant(x: Ref, _, _, fam), _, _) if x == id => fam
         case If(CheckVariantSet(x: Ref, _, _, fam), _, _) if x == id => fam
         case SwitchVariant(x: Ref, fam, _, _) if x == id => fam
       }
@@ -521,16 +520,10 @@ object SplitProducts {
 
     def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer {
       b match {
-        case CompareLit(a, r, l) => cheap(a).map(CompareLit(_, r, l))
-        case CompareInt(a, r, b) => (cheap(a), cheap(b)).mapN(CompareInt(_, r, _))
-        case CompareInt64(a, r, b) => (cheap(a), cheap(b)).mapN(CompareInt64(_, r, _))
-        case CompareFloat64(a, r, b) => (cheap(a), cheap(b)).mapN(CompareFloat64(_, r, _))
+        case Compare(domain, a, r, b) => (cheap(a), cheap(b)).mapN(Compare(domain, _, r, _))
         case EqualsNat(a, n) => cheap(a).map(EqualsNat(_, n))
-        case CheckVariant(id: Ref, v, _, _) if enums.contains(id) =>
-          Eval.now(CheckVariant(id, v, 0, enums(id).tags))
         case CheckVariantSet(id: Ref, vs, _, _) if enums.contains(id) =>
-          Eval.now(CheckVariantSet(id, vs, 0, enums(id).tags))
-        case CheckVariant(a, v, n, fam) => cheap(a).map(CheckVariant(_, v, n, fam))
+          Eval.now(CheckVariantSet(id, vs, None, enums(id).tags))
         case CheckVariantSet(a, vs, n, fam) => cheap(a).map(CheckVariantSet(_, vs, n, fam))
         case And(l, r) => (bool(l), bool(r)).mapN(And(_, _))
         case LetBool(name, rhs, in) =>

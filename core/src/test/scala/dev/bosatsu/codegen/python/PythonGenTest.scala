@@ -666,7 +666,7 @@ main = compare_three
     }
   }
 
-  test("CompareLit string predicates keep the Python string helper") {
+  test("Literal string predicates keep the Python string helper") {
     val astral = new String(Character.toChars(0x10000))
     val pm = typeCheckPackage(s"""package Test
 from Bosatsu/Predef import cmp_String
@@ -815,8 +815,9 @@ main = classify_char
         val doc = rendered(())(TestUtils.testPackage)._2
         val code = doc.render(120)
 
-        assert(code.contains(" < "), code)
-        assert(code.contains("not"), code)
+        assert(code.contains("""u"\ue000" < u"\U00010000""""), code)
+        assert(code.contains(" != 2"), code)
+        assert(!code.contains("cmp_Char"), code)
       }
     }
   }
@@ -883,7 +884,7 @@ main = classify_char
       val code = doc.render(120)
 
       assert(code.contains("[0] < 2"), code)
-      assert(code.contains("[0] < 1"), code)
+      assert(code.contains("[0] == 0"), code)
       assert(code.contains("[0] == 2"), code)
       assert(code.contains("[0] == 3"), code)
       assert(!code.contains("elif"), code)
