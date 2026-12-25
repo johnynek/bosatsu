@@ -20,7 +20,7 @@ object ExprAnalysis {
     def loopExpr(e: Expr[A]): Int =
       e match {
         case Lambda(captures, _, _, body) =>
-          1 + captures.iterator.map(loopExpr).sum + loopExpr(body)
+          1 + captures.length + loopExpr(body)
         case WhileExpr(cond, effectExpr, _) =>
           2 + loopBool(cond) + loopExpr(effectExpr)
         case app @ App(_, NonEmptyList(_, _ :: Nil)) =>

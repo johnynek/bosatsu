@@ -565,7 +565,7 @@ object SplitProducts {
       e match {
         case c: CheapExpr[A] => cheap(c)
         case Lambda(cs, rec, args, body) =>
-          (cs.traverse(loop), loop(body)).mapN(Lambda(_, rec, args, _))
+          loop(body).map(Lambda(cs, rec, args, _))
         case WhileExpr(c, effect, result) =>
           (bool(c), loop(effect)).mapN(WhileExpr(_, _, result))
         case App(MakeStruct(n), args) =>

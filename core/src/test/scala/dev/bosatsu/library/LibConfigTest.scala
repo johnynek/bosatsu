@@ -13,7 +13,8 @@ import dev.bosatsu.{
   PackageMap,
   PackageName,
   Par,
-  Referant
+  Referant,
+  Region
 }
 import dev.bosatsu.IorMethods.IorExtension
 import scala.collection.immutable.SortedMap
@@ -44,6 +45,61 @@ class LibConfigTest extends munit.FunSuite {
       protoLib,
       exports.map(iface),
       PackageMap.empty
+    )
+  }
+
+  test("a major release preserves history without decoding obsolete packages") {
+    val dep = Library.dep("old_dependency", Version(1, 0, 0))
+    val old = lib("root", Version(1, 2, 3), Nil, List(dep))
+    val next = Version(2, 0, 0)
+    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next) {
+      _ => fail("a major release does not compare the previous API")
+    }
+    val desc = proto.LibDescriptor(
+      version = Some(old.version.toProto),
+      hashes = List(old.hashValue.toIdent)
+    )
+    val conf = LibConfig.init(old.name, "repo", next).copy(previous = Some(desc))
+    assertEquals(previous.toList.flatMap(_.publicDepsForDiff), Nil)
+    val built = conf.assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
+      .fold(errs => fail(errs.show), identity)
+    assertEquals(built.depth, old.protoLib.depth + 1)
+    assertEquals(built.history.flatMap(_.previousMajor), Some(desc))
+    val wrongHash = conf.copy(previous = Some(desc.copy(hashes = List("wrong"))))
+    assert(wrongHash.validatePreviousHist(previous).isInvalid)
+  }
+
+  test("patch and minor releases still require the previous API and dependencies") {
+    val dep = Library.dep("dependency", Version(1, 0, 0))
+    val old = lib("root", Version(1, 2, 3), Nil, List(dep))
+    List(Version(1, 2, 4), Version(1, 3, 0)).foreach { next =>
+      def load(result: Option[DecodedLibrary[Algo.Blake3]]) =
+        PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next)(_ => result)
+
+      assert(load(None).isEmpty)
+      assertEquals(load(Some(old)).toList.flatMap(_.publicDepsForDiff), List(dep))
+    }
+  }
+
+  test("validation rejects skipped versions and history loaded for a different release") {
+    val old = lib("root", Version(1, 2, 3), Nil, Nil)
+    val history = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, Version(2, 0, 0)) {
+      _ => fail("a major release only needs history")
+    }
+
+    def errors(next: Version, previous: Option[PreviousLibrary[Algo.Blake3]]) =
+      LibConfig.init(old.name, "repo", next)
+        .validatePacks(previous, Nil, Nil, Nil, Nil)
+        .fold(_.toList, _ => fail(s"expected validation to reject $next"))
+
+    val skipped = Version(1, 2, 5)
+    assertEquals(
+      errors(skipped, Some(old)),
+      List(LibConfig.Error.VersionNotAdjacent(old.version, skipped))
+    )
+    assertEquals(
+      errors(Version(1, 2, 4), history),
+      List(LibConfig.Error.InvalidPreviousLib("API comparison needs decoded packages", old.protoLib))
     )
   }
 

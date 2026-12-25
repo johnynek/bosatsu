@@ -60,7 +60,7 @@ object GlobalInlining {
       packs.transform { (_, lets) =>
         Par.start {
           lets.map { case (name, expr) =>
-            (name, postLoweringCleanup(expr, localPassOptions))
+            (name, postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local))
           }
         }
       }
@@ -147,11 +147,14 @@ object GlobalInlining {
                 s"missing let $name in cleaned Matchless package $pack for scope $scope"
               )
             )
+          // Fold with the local known-value environment after inlining, so
+          // cleanup can decide branches and callers see the folded summary.
           val rewrittenExpr =
             refreshAnonBinders(
               postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
-                localPassOptions
+                localPassOptions,
+                CleanupPhase.AfterGlobalInlining
               )
             )
           val available1 =
@@ -314,18 +317,18 @@ object GlobalInlining {
           case summary: ValueSummary[K]  => summary.value
         }
 
-    // A reference in a cheap position can only be replaced by a cheap value.
-    def inlineCheapReference(
+    // Only literals and globals among value summaries can fill a slot.
+    def inlineCaptureReference(
         from: K,
         pack: PackageName,
         name: Bindable
-    ): Option[CheapExpr[K]] =
+    ): Option[Capture[K]] =
       summaries
         .get(summaryKey(from, pack, name))
         .filter(shouldInlineReference)
         .flatMap {
-          case ValueSummary(cheap: CheapExpr[K], _, _, _) => Some(cheap)
-          case _: ValueSummary[K] | _: LambdaSummary[K]            => None
+          case ValueSummary(value: Capture[K], _, _, _) => Some(value)
+          case _: ValueSummary[K] | _: LambdaSummary[K] => None
         }
 
     def knownSummaryValue(
@@ -425,7 +428,7 @@ object GlobalInlining {
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(loop), recursiveName, args, loop(body))
+          Lambda(captures.map(loopCapture), recursiveName, args, loop(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(loopBool(cond), loop(effectExpr), result)
         case app @ App(fn, args) =>
@@ -461,7 +464,7 @@ object GlobalInlining {
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
-            .fold(global: Expr[K])(loop)
+            .fold(FoldConstants.global(global): Expr[K])(loop)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -477,11 +480,17 @@ object GlobalInlining {
           ex
       }
 
-    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+    def loopCapture(ex: Capture[K]): Capture[K] =
       ex match {
         case global @ Global(from, pack, name) =>
-          inlineCheapReference(from, pack, name)
-            .fold(global: CheapExpr[K])(loopCheap)
+          inlineCaptureReference(from, pack, name)
+            .fold(FoldConstants.global(global))(loopCapture)
+        case _ => ex
+      }
+
+    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+      ex match {
+        case global: Global[K] => loopCapture(global)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -834,10 +843,8 @@ object GlobalInlining {
   private def freeMutableAnonIds[A](expr: Expr[A]): Set[Long] = {
     def loopExpr(ex: Expr[A], boundMuts: Set[Long]): Set[Long] =
       ex match {
-        case Lambda(captures, _, _, body) =>
-          captures.iterator.foldLeft(loopExpr(body, boundMuts)) { case (acc, cap) =>
-            acc ++ loopExpr(cap, boundMuts)
-          }
+        case Lambda(_, _, _, body) =>
+          loopExpr(body, boundMuts)
         case WhileExpr(cond, effectExpr, result) =>
           val resultIds =
             if (boundMuts(result.ident)) Set.empty else Set(result.ident)
@@ -871,10 +878,7 @@ object GlobalInlining {
           loopExpr(ge.arg, boundMuts)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) |
-            LocalAnon(_) | Literal(_) | LitInt64(_) |
-            MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
+        case _: Capture[A] | _: ConsExpr =>
           Set.empty
       }
 

@@ -1,0 +1,360 @@
+package dev.bosatsu.matchless
+
+import cats.data.NonEmptyList
+import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
+import dev.bosatsu.Identifier.Bindable
+import dev.bosatsu.graph.Toposort
+import java.math.BigInteger
+import munit.FunSuite
+import scala.collection.immutable.SortedMap
+import Syntax.ml
+
+class FoldConstantsTest extends FunSuite {
+  private val pack = PackageName.parts("Test")
+  private val result = Identifier.Name("result")
+
+  private def evaluateClosed(expr: Expr[Unit]): Value =
+    ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+
+  private def optimize(e: Expr[Unit]): Expr[Unit] =
+    optimize(e, Nil)
+
+  private def optimize(
+      e: Expr[Unit],
+      defs: List[(Bindable, Expr[Unit])]
+  ): Expr[Unit] = {
+    val raw = SortedMap(() -> Map(pack -> ((result -> e) :: defs)))
+    val order = Toposort.sort(List(((), pack)))(_ => Nil)
+    Par.noParallelism {
+      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
+    }.apply(())(pack).toMap.apply(result)
+  }
+
+  test("publish a folded value before rewriting its callers in either package") {
+    val other = PackageName.parts("Other")
+    val code = Identifier.Name("code")
+    val offset = Identifier.Name("offset")
+    val codeExpr = ml"""(Bosatsu.Predef/char_to_Int (char "😀"))"""
+    val offsetExpr = ml"(Bosatsu.Predef/sub Test/code 128500)"
+    val caller = ml"""
+      (if (let [%0 (Bosatsu.Predef/mul Test/offset 3)
+                x (Bosatsu.Predef/add %0 6)]
+            (int/< x 42))
+          0 1)
+    """
+    val raw = SortedMap(() -> Map(
+      pack -> List(offset -> offsetExpr, code -> codeExpr),
+      other -> List(result -> caller)
+    ))
+    val order = Toposort.sort(List(((), other), ((), pack))) {
+      case (_, p) => if (p == other) List(((), pack)) else Nil
+    }
+    val compiled = Par.noParallelism {
+      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
+    }.apply(())
+    assertEquals(compiled(pack).toMap.apply(code), ml"128512")
+    assertEquals(compiled(pack).toMap.apply(offset), ml"12")
+    assertEquals(compiled(other).toMap.apply(result), ml"1")
+    assertEquals(
+      PostLoweringCleanup.postLoweringCleanup(
+        codeExpr,
+        LocalPassOptions.Default,
+        CleanupPhase.Local
+      ),
+      codeExpr
+    )
+  }
+
+  test("selecting a closure with a folded condition runs its capture once") {
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) !0)]} slot-0)]
+             (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3)) f (fn [x] 9)))
+           nil)))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a discarded closure's capture runs before the selected function's argument") {
+    val program = ml"""
+      (let-mut [!0]
+        (let [res ((let [f (fn [u] {:captures [(do (set! !0 1) 1)]} slot-0)]
+                     (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3))
+                       (fn [x] x) f))
+                   (do (set! !0 2) 2))]
+          !0))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(2))
+  }
+
+  private def checkPreservesOne(program: Expr[Unit]): Unit = {
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("nested inlining cannot shadow the caller's capture temporary") {
+    // Let lowering choose the temporary that carries 1 into k. The inner
+    // call must still return x even when its first argument evaluates to 2.
+    val outer = ml"(fn [u] {:captures [1 k]} (slot-1 slot-0))"
+    val call = ApplyArgs.applyArgs(outer, NonEmptyList.one(ml"nil"))
+    checkPreservesOne(ml"""
+      (let [k (fn [x]
+                (let-mut [!0]
+                  (do (set! !0 2)
+                    ((if (= !0 2) (fn [a b] b) (fn [a b] a)) !0 x))))]
+        $call)
+    """)
+  }
+
+  test("callee selection precedes an argument write") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((if (= !0 0) (fn [x] 1) (fn [x] 2))
+           (do (set! !0 1) nil))))
+    """)
+  }
+
+  test("callee writes precede an argument read") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          ((do (set! !0 1) (fn [x] x)) !0)))
+    """)
+  }
+
+  test("a returned closure snapshots a mutable read before a later write") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 1)
+          ((let [f (fn [x] {:captures [!0]} slot-0)]
+             (do (set! !0 2) f))
+           nil)))
+    """)
+  }
+
+  test("a returned closure snapshots a projection of a mutable read") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 [1 2])
+          ((let [f (fn [x] {:captures [(get-struct !0 0 2)]} slot-0)]
+             (do (set! !0 [2 3]) f))
+           nil)))
+    """)
+  }
+
+  test("selecting a closure under a shadowing let keeps its original local") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 2)
+          (let [a 1]
+            ((let [f (fn [x] {:captures [a]} slot-0)
+                   a !0]
+               (if (= a 2) f (fn [x] 9)))
+             nil))))
+    """)
+  }
+
+  test("folding away the last use of a closure preserves its capture write") {
+    // A skipped capture leaves the cell at zero. Repeating it sets the cell to two.
+    val program = ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) 2)]} slot-0)
+                p (if (let [n (Bosatsu.Predef/add 1 2)] (int/= n 3))
+                       [!0 (fn [x] x)]
+                       [!0 f])]
+            (get-struct p 0 2))))
+    """
+    assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
+  }
+
+  test("a closure captures a mutable value before the write at its call site") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 1)
+          (let [f (fn [x] {:captures [!0]} slot-0)]
+            (do (set! !0 2) (f nil)))))
+    """)
+  }
+
+  test("calling a closure twice does not repeat its capture write") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (let [f (fn [x] {:captures [(do (set! !0 (if (= !0 0) 1 2)) 4)]} slot-0)
+                pair [(f nil) (f nil)]]
+            !0)))
+    """)
+  }
+
+  test("a known closure keeps its capture across a shadowing let") {
+    checkPreservesOne(ml"""
+      (let [a 1 f (fn [x] {:captures [a]} slot-0)]
+        (let [a 2] (f nil)))
+    """)
+  }
+
+  test("a boolean let evaluates a closure capture even when its binding is unused") {
+    checkPreservesOne(ml"""
+      (let-mut [!0]
+        (do (set! !0 0)
+          (if (let [%0 (fn [x] {:captures [(do (set! !0 1) 2)]} slot-0)]
+                (= !0 1))
+              !0 0)))
+    """)
+  }
+
+  test("folding a leaf and projecting a subtree preserves sharing and the value") {
+    def tree(leaf: Expr[Unit], projection: Expr[Unit]): Expr[Unit] = ml"""
+      (let [a (enum 0 [1 2] $leaf)
+            %0 (enum 1 [1 2] a a)
+            b (enum 1 [1 2] %0 %0)
+            %1 (enum 1 [1 2] b b)
+            c (enum 1 [1 2] %1 %1)
+            pair [c a]
+            node (enum 1 [1 2] a c)]
+        $projection)
+    """
+    val expected = evaluateClosed(tree(ml"65", ml"c"))
+    val code = ml"""(Bosatsu.Predef/char_to_Int (char "A"))"""
+    List(ml"(get-struct pair 0 2)", ml"(get-enum node 1 1 [1 2])").foreach { field =>
+      val input = tree(code, field)
+      val folded = SimplifyKnownConditions.simplifyKnownConditions(
+        input,
+        CleanupPhase.AfterGlobalInlining
+      )
+      assertEquals(evaluateClosed(folded), expected)
+      assert(ExprAnalysis.exprWeight(folded) <= ExprAnalysis.exprWeight(input), field)
+      assertEquals(evaluateClosed(optimize(input)), expected)
+    }
+
+    // The analysis still sees through the projection to decide the tag.
+    val check = ml"(if (variant? (get-struct pair 0 2) 1 [1 2]) 1 0)"
+    assertEquals(optimize(tree(code, check)), ml"1")
+  }
+
+  test("an inlined Int64 operator wraps and selects the signed comparison branch") {
+    val add = Identifier.Name("plus")
+    val wrapper = ml"(fn [a b] (Bosatsu.Num.Int64/add_Int64 a b))"
+    val caller = ml"""
+      (let [one (Bosatsu.Num.Int64/int_low_bits_to_Int64 1)
+            sum (Test/plus Bosatsu.Num.Int64/max_value_Int64 one)]
+        (if (i64/< sum (i64 0))
+          (Bosatsu.Num.Int64/int64_to_Int sum)
+          0))
+    """
+    assertEquals(optimize(caller, List(add -> wrapper)), ml"-9223372036854775808")
+  }
+
+  test("fold through both Int64 conversions and decide an Option tag") {
+    val power = ml"(Bosatsu.Predef/shift_left_Int 1 63)"
+    val checked = ml"""
+      (let [x (Bosatsu.Num.Int64/int_to_Int64 $power)]
+        (if (variant? x 1 [0 1]) 1 0))
+    """
+    assertEquals(optimize(checked), ml"0")
+    val wrapped = ml"""
+      (let [x (Bosatsu.Num.Int64/int_low_bits_to_Int64 $power)
+            y (Bosatsu.Num.Int64/mul_Int64 x (i64 -1))
+            z (Bosatsu.Num.Int64/sub_Int64 y (i64 1))]
+        (if (i64/= z Bosatsu.Num.Int64/max_value_Int64) 1 0))
+    """
+    assertEquals(optimize(wrapped), ml"1")
+  }
+
+  test("an Int comparison sees the converted result of Int64 arithmetic") {
+    val caller = ml"""
+      (let [opt (Bosatsu.Num.Int64/int_to_Int64 (Bosatsu.Predef/sub 7 5))]
+        (if (variant? opt 1 [0 1])
+          (if (let [x (get-enum opt 1 0 [0 1])
+                    sum (Bosatsu.Num.Int64/add_Int64 x (i64 3))
+                    n (Bosatsu.Num.Int64/int64_to_Int sum)]
+                (int/= n 5))
+            42 0)
+          -1))
+    """
+    assertEquals(optimize(caller), ml"42")
+  }
+
+  test("Int arithmetic stays exact, with floor division and total zero divisors") {
+    assertEquals(
+      optimize(ml"(Bosatsu.Predef/mul 9223372036854775808N 2)"),
+      ml"18446744073709551616N"
+    )
+    assertEquals(optimize(ml"(Bosatsu.Predef/div -5 3)"), ml"-2")
+    assertEquals(optimize(ml"(Bosatsu.Predef/mod_Int 5 -3)"), ml"-1")
+    assertEquals(optimize(ml"(Bosatsu.Predef/div_mod -5 0)"), ml"[0 -5]")
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/div_Int64 Bosatsu.Num.Int64/min_value_Int64 (i64 -1))"),
+      ml"(i64 -9223372036854775808)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/mod_Int64 (i64 -5) (i64 0))"),
+      ml"(i64 -5)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/div_Int64 (i64 5) (i64 -3))"),
+      ml"(i64 -2)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/mod_Int64 (i64 5) (i64 -3))"),
+      ml"(i64 -1)"
+    )
+  }
+
+  test("shifts check the count before narrowing and bound the size of Int results") {
+    assertEquals(optimize(ml"(Bosatsu.Predef/shift_right_Int 3 -2)"), ml"12")
+    assertEquals(optimize(ml"(Bosatsu.Predef/shift_left_Int -7 -1)"), ml"-4")
+    assertEquals(
+      optimize(ml"(Bosatsu.Predef/shift_left_Int 1 1023)"),
+      Literal(Lit(BigInteger.ONE.shiftLeft(1023)))
+    )
+    val large = Literal(Lit(BigInteger.ONE.shiftLeft(3000)))
+    val min = Literal(Lit(BigInteger.ONE.shiftLeft(4096).negate()))
+    List(
+      ml"(Bosatsu.Predef/div_mod $min -1)",
+      ml"(Bosatsu.Predef/shift_left_Int 1 1024)",
+      ml"(Bosatsu.Predef/shift_right_Int 1 -1024)",
+      ml"(Bosatsu.Predef/shift_left_Int 1 18446744073709551617N)",
+      ml"(Bosatsu.Predef/mul $large $large)"
+    ).foreach(e => assertEquals(optimize(e), e))
+  }
+
+  test("Int64 shift counts do not wrap modulo 64") {
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 1) (i64 64))"),
+      ml"(i64 0)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/shift_right_Int64 (i64 -1) (i64 65))"),
+      ml"(i64 -1)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/shift_right_unsigned_Int64 (i64 -1) (i64 1))"),
+      ml"(i64 9223372036854775807)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 -4) (i64 -9223372036854775808))"),
+      ml"(i64 -1)"
+    )
+  }
+
+  test("unknown, mutable, effectful and unrelated operands stay at runtime") {
+    List(
+      ml"(Bosatsu.Predef/mul x 0)",
+      ml"(Bosatsu.Predef/sub !0 2)",
+      ml"(Bosatsu.Predef/add (do (set! !0 1) 2) 3)",
+      ml"(Other/add 1 2)",
+      ml"(Other/add_Int64 (i64 2) (i64 3))",
+      ml"(Other/int64_to_Int (i64 3))",
+      ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 1) 2)",
+      ml"(Bosatsu.Predef/add 1)",
+      ml"(Bosatsu.Predef/add 1 2 3)",
+      ml"""(Bosatsu.Predef/char_to_Int "a")"""
+    ).foreach(e => assertEquals(optimize(e), e))
+    val shadowed = ml"(let [x 1] (fn [x] (Bosatsu.Predef/add x 2)))"
+    assertEquals(optimize(shadowed), ml"(fn [x] (Bosatsu.Predef/add x 2))")
+  }
+}

@@ -90,7 +90,7 @@ object FromTypedExpr {
   def cleanup[K: Order](raw: Compiled[K], localPassOptions: LocalPassOptions): Compiled[K] =
     raw.view.mapValues { lets =>
       lets.map { case (name, expr) =>
-        (name, postLoweringCleanup(expr, localPassOptions))
+        (name, postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local))
       }
     }.toMap
 }

@@ -28,8 +28,8 @@ bosatsu_test(
 
 # One test runs every package in its group that has a test entry: a private
 # ProgTest on core's Prog externals and a plain TestSuite. Demo/Words has no
-# test entry and is skipped. This group uses nothing that changed between
-# core_alpha 9 and 10, so it also runs against the published core and runtime.
+# test entry and is skipped. Importing Prog requires a compatible core even
+# though this group never calls an Int64 shift directly.
 bosatsu_packages(
     name = "prog",
     srcs = [

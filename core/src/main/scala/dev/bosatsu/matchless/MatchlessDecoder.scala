@@ -10,6 +10,8 @@ import dev.bosatsu.rankn.DataRepr
 
 private[matchless] object MatchlessDecoder {
   type Splice[A] = Expr[A] | BoolExpr[A]
+  type BuildLambda[A] =
+    (List[Expr[A]], Option[Bindable], NonEmptyList[Bindable], Expr[A]) => Expr[A]
 
   // Short-circuit validation inside the Eval trampoline. Only our own
   // validation failures become Left.
@@ -20,18 +22,19 @@ private[matchless] object MatchlessDecoder {
   def run[A, T](origins: Vector[A], indexed: Boolean, edn: Edn)(
       read: (MatchlessDecoder[A], Edn) => Eval[T]
   ): Either[String, T] =
-    run(origins, indexed, edn, Map.empty[String, Splice[A]])(read)
+    run(origins, indexed, edn, Map.empty[String, Splice[A]], Lambda.withCaptures[A])(read)
 
   // Only the Scala interpolators supply splices. Ordinary EDN has no hole syntax.
   def run[A, T](
       origins: Vector[A],
       indexed: Boolean,
       edn: Edn,
-      splices: Map[String, Splice[A]]
+      splices: Map[String, Splice[A]],
+      buildLambda: BuildLambda[A]
   )(read: (MatchlessDecoder[A], Edn) => Eval[T]): Either[String, T] =
     try
       Right(
-        read(new MatchlessDecoder(origins, indexed, splices, Nil), edn).value
+        read(new MatchlessDecoder(origins, indexed, splices, buildLambda, Nil), edn).value
       )
     catch { case Invalid(message) => Left(message) }
 
@@ -48,6 +51,7 @@ final private[matchless] class MatchlessDecoder[A] private (
     origins: Vector[A],
     indexed: Boolean,
     splices: Map[String, MatchlessDecoder.Splice[A]],
+    buildLambda: MatchlessDecoder.BuildLambda[A],
     path: List[String]
 ) {
   import Edn.*
@@ -55,7 +59,7 @@ final private[matchless] class MatchlessDecoder[A] private (
   import MatchlessDecoder.*
 
   private def at(label: String): MatchlessDecoder[A] =
-    new MatchlessDecoder(origins, indexed, splices, label :: path)
+    new MatchlessDecoder(origins, indexed, splices, buildLambda, label :: path)
 
   private def fail(what: String, found: Edn): Nothing = {
     val where = ("root" :: path.reverse).mkString(".")
@@ -237,7 +241,7 @@ final private[matchless] class MatchlessDecoder[A] private (
           case _ => fail("an optional {:captures [...]} and one body", e)
         }
         (at("fn.captures").args(caps), at("fn.body").expr(body))
-          .mapN((cs, b) => Lambda(cs, rec, names, b))
+          .mapN((cs, b) => buildLambda(cs, rec, names, b))
       case _ => fail("a parameter vector", e)
     }
   }

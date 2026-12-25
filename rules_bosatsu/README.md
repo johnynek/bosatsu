@@ -605,13 +605,13 @@ The script builds throwaway workspaces with `bazel --ignore_all_rc_files`.
 It needs network access for its first build, its first core build and its
 first native build, which also downloads the zig toolchain, and runs every
 other build with `--repository_disable_download`. Its fixtures live in
-[`tests/`](tests). The `bosatsu_test` and `bosatsu_binary` cases first run
-tests and a program that use only what the catalog's core shares with this
-checkout's under a local manifest that pins the catalog's core and runtime
-and the candidate jar. The rest run
-under the toolchain a release of this checkout would publish: the candidate
-jar, the core library it publishes from `test_workspace` and an archive of
-`c_runtime`, built the way the release workflow builds them. The import
+[`tests/`](tests). The catalog compiler checks its own core. When a local
+manifest pairs the candidate compiler and runtime with `core_alpha` 9.0.2,
+a Predef-only test still passes. A test and a program importing
+`Bosatsu/Prog` must reject that core's obsolete `Int64` shift signatures.
+Both run with the matching toolchain built by the release workflow from
+this checkout, using the candidate jar, the core library it publishes from
+`test_workspace` and an archive of `c_runtime`. The import
 cases serve the Parser fixture graph from `test_workspace/inspect_library`
 through a local `file://` mirror. The Gazelle cases download rules_go,
 Gazelle and the Go SDK, check

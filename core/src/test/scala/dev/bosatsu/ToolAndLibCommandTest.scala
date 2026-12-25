@@ -9195,6 +9195,89 @@ main = 0
     }
   }
 
+  test("both assemble commands resolve the previous public dependency before decoding a patch") {
+    val appSrc =
+      """from Dep/Util import depBox
+        |export answer
+        |exposes Dep/Util
+        |
+        |answer = depBox
+        |""".stripMargin
+    val depSrc =
+      """export DepBox(), depBox
+        |
+        |struct DepBox(v: Int)
+        |
+        |depBox = DepBox(42)
+        |""".stripMargin
+    val confPath = Chain("repo", "src", "mylib_conf.json")
+    val repo = List("--repo_root", "repo")
+    val prepared = for {
+      state <- stateWithLibDocDependency(
+        appSrc,
+        depSrc,
+        depDocBaseUrl = "https://docs.example.com/deps",
+        includePredefInterface = false
+      )
+      conf = readJsonFile[LibConfig](state, confPath)
+      exporting = conf.copy(
+        exported_packages = List(LibConfig.PackageFilter.Name(PackageName.parts("MyLib", "Foo"))),
+        public_deps = conf.privateDeps,
+        private_deps = Nil
+      )
+      published <- runWithState(
+        "publish" :: repo ::: List("--outdir", "out", "--git_sha", "deadbeef"),
+        writeStringFile(state, confPath, renderJson(exporting))
+      )
+      checked <- runWithState("check" :: repo, published._1)
+      compiled <- runWithState(
+        List(
+          "tool",
+          "check",
+          "--input",
+          "repo/src/MyLib/Foo.bosatsu",
+          "--pub_dep",
+          "out/dep.bosatsu_lib",
+          "--output",
+          "out/Foo.bosatsu_package"
+        ),
+        checked._1
+      )
+    } yield compiled._1
+
+    val state = prepared.fold(err => fail(err.getMessage), identity)
+    val previous = readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
+    val previousArg = List("--previous_lib", "out/mylib-v0.0.1.bosatsu_lib")
+    def assemble(args: List[String]): proto.Library = {
+      val cmd = args ::: previousArg ::: List("--output", "out/next.bosatsu_lib")
+      val (next, _) =
+        runWithState(cmd, state).fold(err => fail(s"$args: ${err.getMessage}"), identity)
+      readLibraryFile(next, Chain("out", "next.bosatsu_lib")).arg
+    }
+
+    val tool = List("tool", "assemble", "--name", "mylib", "--version")
+    val major = assemble(tool ::: List("1.0.0"))
+    assertEquals(
+      major.history.flatMap(_.previousMajor).toList.flatMap(_.hashes),
+      List(previous.hash.toIdent)
+    )
+
+    val pack = List("-p", "out/Foo.bosatsu_package")
+    val viaTool = tool ::: List("0.0.2", "--pub_dep", "out/dep.bosatsu_lib")
+    val viaRepo =
+      "assemble" :: repo ::: List("--dep", "out/dep.bosatsu_lib", "--git_sha", "cafebabe")
+    List(viaTool, viaRepo).foreach { args =>
+      val patch = assemble(args ::: pack)
+      assertEquals(patch.descriptor.flatMap(_.version), Some(Version(0, 0, 2).toProto))
+      assertEquals(patch.publicDependencies.toList.map(_.name), List("dep"))
+      assertEquals(patch.depth, previous.arg.depth + 1)
+      assertEquals(
+        patch.history.flatMap(_.previousPatch).toList.flatMap(_.hashes),
+        List(previous.hash.toIdent)
+      )
+    }
+  }
+
   test("build without --main_pack reports missing main") {
     val files = baseLibFiles("main = 1\n")
 

@@ -18,7 +18,7 @@ object ApplyArgs {
     }
 
   private def substituteClosureSlots[A](
-      slots: Vector[CheapExpr[A]],
+      slots: Vector[Capture[A]],
       expr: Expr[A]
   ): Expr[A] = {
     def loopExpr(ex: Expr[A]): Expr[A] =
@@ -28,9 +28,11 @@ object ApplyArgs {
         case Lambda(captures, recName, args, body) =>
           // ClosureSlot indices are local to each lambda body, so we only
           // rewrite captures and leave the inner body unchanged.
-          Lambda(captures.map(loopExpr), recName, args, body)
+          Lambda(captures.map(loopCapture), recName, args, body)
         case App(fn, appArgs) =>
-          applyArgs(loopExpr(fn), appArgs.map(loopExpr))
+          // Reducing here could introduce a binder that shadows a caller
+          // argument before betaInline substitutes it.
+          App(loopExpr(fn), appArgs.map(loopExpr))
         case Let(arg, value, in) =>
           Let(arg, loopExpr(value), loopExpr(in))
         case LetMut(name, in) =>
@@ -56,7 +58,7 @@ object ApplyArgs {
           ex
       }
 
-    def loopCheap(ex: CheapExpr[A]): CheapExpr[A] =
+    def loopCapture(ex: Capture[A]): Capture[A] =
       ex match {
         case ClosureSlot(idx) =>
           slots.lift(idx) match {
@@ -68,6 +70,12 @@ object ApplyArgs {
               )
             // $COVERAGE-ON$
           }
+        case _ => ex
+      }
+
+    def loopCheap(ex: CheapExpr[A]): CheapExpr[A] =
+      ex match {
+        case slot: ClosureSlot => loopCapture(slot)
         case ge: GetEnumElement[?] =>
           ge.copy(arg = loopCheap(ge.arg))
         case gs: GetStructElement[?] =>
@@ -102,17 +110,27 @@ object ApplyArgs {
 
   private def resolveAlias[A](
       expr: Expr[A],
-      aliases: Map[Bindable, Lambda[A]],
-      seen: Set[Bindable]
+      aliases: Map[Bindable, Lambda[A]]
   ): Expr[A] =
     expr match {
-      case Local(name) if !seen(name) =>
-        aliases.get(name) match {
-          case Some(lam) => resolveAlias(lam, aliases, seen + name)
-          case None      => expr
+      case Local(name) => aliases.getOrElse(name, expr)
+      case _           => expr
+    }
+
+  // A later let may shadow one of the closure's captures. Leave such
+  // closures bound until the known-value pass resolves them at creation.
+  private def bindAlias[A](
+      arg: Either[LocalAnon, Bindable],
+      expr: Expr[A],
+      aliases: Map[Bindable, Lambda[A]]
+  ): Map[Bindable, Lambda[A]] =
+    arg match {
+      case Right(name) =>
+        resolveAlias(expr, aliases) match {
+          case lam: Lambda[A] if lam.captures.isEmpty => aliases.updated(name, lam)
+          case _                                     => aliases - name
         }
-      case _ =>
-        expr
+      case Left(_) => aliases
     }
 
   private def substituteBindables[A](
@@ -127,14 +145,12 @@ object ApplyArgs {
             env.getOrElse(name, ex)
           case Lambda(captures, recName, args, body) =>
             val bodyEnv = env -- recName.toSet -- args.toList
-            if (bodyEnv.isEmpty) ex
-            else
-              Lambda(
-                captures.map(loopExpr(_, env)),
-                recName,
-                args,
-                loopExpr(body, bodyEnv)
-              )
+            Lambda.withCaptures(
+              captures.map(loopExpr(_, env)),
+              recName,
+              args,
+              loopExpr(body, bodyEnv)
+            )
           case WhileExpr(cond, effectExpr, result) =>
             WhileExpr(loopBool(cond, env), loopExpr(effectExpr, env), result)
           case App(fn, appArgs) =>
@@ -247,7 +263,7 @@ object ApplyArgs {
           usedNames = usedNames
         )
       val (captureTmpNames, argTmpNames) = tmpNames.splitAt(captureCount)
-      val captureTmpLocals: List[CheapExpr[A]] =
+      val captureTmpLocals =
         captureTmpNames.map(Local(_))
 
       val bodyWithCaptures =
@@ -283,11 +299,11 @@ object ApplyArgs {
       Let.bindNamed(captureTmpNames.zip(captures), withArgTmps)
     }
 
-    // only computed if we reach a LetMut
+    lazy val argAnonIds: Set[Long] = args.foldMap(allLocalAnonIds)
     lazy val argMutIds: Set[Long] = args.foldMap(allLocalAnonMutIds)
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases, Set.empty) match {
+      resolveAlias(ex, aliases) match {
         case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
           args.head
         case lam: Lambda[A] if lam.arity == args.length =>
@@ -307,23 +323,13 @@ object ApplyArgs {
           Always(cond, loop(thenExpr, aliases))
         case let @ Let(arg, expr, in) =>
           val canPushPastLet = arg match {
-            case Left(_) =>
-              true
+            case Left(anon) =>
+              !argAnonIds(anon.ident)
             case Right(name) =>
               !args.exists(a => allNames(a)(name))
           }
           if (canPushPastLet) {
-            val aliases1 =
-              arg match {
-                case Right(name) =>
-                  resolveAlias(expr, aliases, Set.empty) match {
-                    case lam: Lambda[A] => aliases.updated(name, lam)
-                    case _              => aliases - name
-                  }
-                case Left(_) =>
-                  aliases
-              }
-            Let(arg, expr, loop(in, aliases1))
+            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
           }
           // We stop when the let-bound name appears in any argument. Pushing would
           // risk changing which binder those argument references resolve to.
@@ -475,18 +481,18 @@ object ApplyArgs {
           st: RenameState
       ): (Lambda[A], RenameState) = {
         val Lambda(captures, recName, lamArgs, body) = lam
-        val (captures1Rev, st1) =
-          captures.foldLeft((List.empty[Expr[A]], st)) { case ((acc, stN), cap) =>
-            val (cap1, stN1) = loopExpr(cap, env, stN)
-            (cap1 :: acc, stN1)
-          }
+        val captures1 = captures.map {
+          case local @ Local(name)  => env.bindables.get(name).fold(local)(Local(_))
+          case anon @ LocalAnon(id) => env.ids.anons.get(id).fold(anon)(LocalAnon(_))
+          case other                => other
+        }
         val (recName1, st2, env1) =
           recName match {
             case Some(name) =>
-              val (name1, stN) = st1.freshName("bsts_inline_rec")
+              val (name1, stN) = st.freshName("bsts_inline_rec")
               (Some(name1), stN, env.copy(bindables = env.bindables.updated(name, name1)))
             case None =>
-              (None, st1, env)
+              (None, st, env)
           }
         val (argsRev, st3, env2) =
           lamArgs.toList.foldLeft((List.empty[Bindable], st2, env1)) {
@@ -501,7 +507,7 @@ object ApplyArgs {
         val (body1, st4) = loopExpr(body, env2, st3)
         (
           Lambda(
-            captures1Rev.reverse,
+            captures1,
             recName1,
             NonEmptyList.fromListUnsafe(argsRev.reverse),
             body1
@@ -598,26 +604,16 @@ object ApplyArgs {
     }
 
     def betaInline(lam0: Lambda[A]): Expr[A] = {
-      val Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
-      val paramDemand = parameterDemandSummary(
-        Lambda(captures, recName, lamArgs, body)
-      )
+      val lam @ Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
+      val paramDemand = parameterDemandSummary(lam)
       val baseUsedNames =
         allNames(body) |
           allNamesMany(captures.iterator ++ args.iterator) |
           recName.toSet ++
           lamArgs.iterator
-      val captureTmpNames =
-        freshSyntheticNames(
-          prefix = "bsts_inline_capture",
-          count = captures.length,
-          usedNames = baseUsedNames
-        )
-      val captureTmpLocals: List[CheapExpr[A]] =
-        captureTmpNames.map(Local(_))
-
-      val bodyWithCaptures =
-        substituteClosureSlots(captureTmpLocals.toVector, body)
+      // The callee's binders are fresh, so immutable captures can replace
+      // their slots directly, even inside another closure's capture list.
+      val bodyWithCaptures = substituteClosureSlots(captures.toVector, body)
 
       // A single syntactic use can run many times. In get_key, for example,
       // substituting (key, v) into contains rebuilds the pair at every tree
@@ -632,9 +628,9 @@ object ApplyArgs {
       // The loop may run zero times or skip the branch that uses the
       // argument. Only move construction when the fields are already values.
       def available(field: Expr[A]): Boolean = field match {
-        case Local(_) | LocalAnon(_) | ClosureSlot(_) | Literal(_) | LitInt64(_) =>
-          true
-        case _ => false
+        case Global(_, _, _) => false
+        case _: Capture[A]   => true
+        case _               => false
       }
 
       def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
@@ -670,7 +666,7 @@ object ApplyArgs {
         freshSyntheticNames(
           prefix = "bsts_inline_arg",
           count = argMemos.length,
-          usedNames = baseUsedNames ++ captureTmpNames
+          usedNames = baseUsedNames
         )
       val argMemoSubst =
         argMemos.iterator
@@ -694,26 +690,16 @@ object ApplyArgs {
             // Recursive calls still target a single lambda bound at the call
             // site; this keeps recursion intact while the non-recursive
             // arguments can still benefit from direct substitution.
-            val recLam =
-              Lambda(
-                captures = captureTmpLocals,
-                recursiveName = recName,
-                args = lamArgs,
-                body = body
-              )
-            Let(name, recLam, bodyWithArgs)
+            Let(name, lam, bodyWithArgs)
           case None =>
             bodyWithArgs
         }
 
-      val withArgMemos =
-        Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
-
-      Let.bindNamed(captureTmpNames.zip(captures), withArgMemos)
+      Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
     }
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases, Set.empty) match {
+      resolveAlias(ex, aliases) match {
         case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
           args.head
         case lam: Lambda[A] if lam.arity == args.length =>
@@ -740,17 +726,7 @@ object ApplyArgs {
                 !argAnonIds(anon.ident)
             }
           if (canPushPastLet) {
-            val aliases1 =
-              arg match {
-                case Right(name) =>
-                  resolveAlias(expr, aliases, Set.empty) match {
-                    case lam: Lambda[A] => aliases.updated(name, lam)
-                    case _              => aliases - name
-                  }
-                case Left(_) =>
-                  aliases
-              }
-            Let(arg, expr, loop(in, aliases1))
+            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
           } else App(let, args)
         case letMut @ LetMut(name, in) =>
           if (!argMutIds(name.ident)) LetMut(name, loop(in, aliases))

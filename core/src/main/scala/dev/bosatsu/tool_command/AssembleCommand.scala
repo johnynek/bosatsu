@@ -5,7 +5,7 @@ import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{PackageName, PlatformIO}
 import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, Version}
+import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, PreviousLibrary, Version}
 import dev.bosatsu.library.LibConfig.PackageFilter
 import dev.bosatsu.tool.{CliException, Output}
 import org.typelevel.paiges.Doc
@@ -223,12 +223,7 @@ object AssembleCommand {
               "private",
               privDepsWithPath
             )
-            prevLib <- prevLibPath.traverse { path =>
-              for {
-                lib <- readLibrary(path)
-                decLib <- DecodedLibrary.decode(lib)
-              } yield decLib
-            }
+            previous <- prevLibPath.traverse(readLibrary(_))
             out <- outputPath match {
               case Some(path) => moduleIOMonad.pure(path)
               case None       =>
@@ -248,6 +243,29 @@ object AssembleCommand {
             depMap = (pubDeps ::: privDeps).iterator
               .map(dep => ((dep.name, dep.version), dep))
               .toMap
+            loaded <-
+              PreviousLibrary.loadForAssembly(previous, version, depMap) { prevDeps =>
+                prevDeps.traverse { dep =>
+                  depVersionOrError(platformIO, dep, "previous public deps")
+                    .flatMap { v =>
+                      depMap.get((Name(dep.name), v)) match {
+                        case Some(lib) => moduleIOMonad.pure(lib)
+                        case None      =>
+                          moduleIOMonad.raiseError[DecodedLibrary[
+                            Algo.Blake3
+                          ]](
+                            CliException(
+                              "missing previous public dependency",
+                              Doc.text(
+                                show"missing previous public dependency ${dep.name} $v; pass it with --pub_dep or --priv_dep."
+                              )
+                            )
+                          )
+                      }
+                    }
+                }
+              }
+            (prevLib, prevPublicDepLibs) = loaded
             prevDesc = prevLib.map { prev =>
               proto.LibDescriptor(
                 version = Some(prev.version.toProto),
@@ -277,29 +295,6 @@ object AssembleCommand {
                 }
                 .toEither
             )
-            prevPublicDepLibs <- prevLib match {
-              case None       => moduleIOMonad.pure(Nil)
-              case Some(prev) =>
-                prev.protoLib.publicDependencies.toList.traverse { dep =>
-                  depVersionOrError(platformIO, dep, "previous public deps")
-                    .flatMap { v =>
-                      depMap.get((Name(dep.name), v)) match {
-                        case Some(lib) => moduleIOMonad.pure(lib)
-                        case None      =>
-                          moduleIOMonad.raiseError[DecodedLibrary[
-                            Algo.Blake3
-                          ]](
-                            CliException(
-                              "missing previous public dependency",
-                              Doc.text(
-                                show"missing previous public dependency ${dep.name} $v; pass it with --pub_dep or --priv_dep."
-                              )
-                            )
-                          )
-                      }
-                    }
-                }
-            }
             lib <- moduleIOMonad.fromTry(
               LibConfig.Error.toTry(
                 conf.assemble(

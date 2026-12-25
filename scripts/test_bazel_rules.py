@@ -54,11 +54,10 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    catalog does not pin, and a missing or unsupplied archive are rejected,
    while a Predef-only group still builds without the archive and recompiles
    under a different jar.
-8. bosatsu_test. Against the catalog core, under a local manifest that
-   substitutes the candidate jar and an archive of c_runtime (the C a
-   compiler emits needs the runtime of the same checkout), a plain Test and
-   a group that uses only what core_alpha 9 and 10 share pass, and a
-   bosatsu_binary program exits 7. Then the candidate
+8. bosatsu_test. With the candidate jar and its own runtime, a Predef-only
+   test passes even when the manifest selects the catalog's incompatible
+   core_alpha 9.0.2. Targets that import it report the obsolete Int64 shift
+   signatures during library inspection. Then the candidate
    jar publishes core_alpha from test_workspace, and with that core and an
    archive of c_runtime, as a release of this checkout would pin them:
    targeted and wildcard runs pass a private plain Test, a group whose
@@ -1351,15 +1350,11 @@ def checkout_toolchain(bazel: Bazel, candidate: Path) -> str:
 
 
 def published_test_cases(bazel: Bazel, release: dict, version: str, candidate: Path, candidate_sha256: str) -> None:
-    """Runs tests against the catalog release's core.
+    """Checks which targets need the catalog release's core.
 
     bosatsu_test needs a compiler newer than the catalog's, so the candidate
-    jar stands in for it. The C it emits calls the runtime of its own
-    checkout, not the catalog's, so the archive is this checkout's c_runtime;
-    the jar embeds no runtime digest and accepts it. The tests use only what
-    core_alpha 9 and 10 share. The core is the copy an earlier case staged,
-    and the archive selects the C sources the catalog's does, so this runs
-    offline.
+    jar stands in for it. The generated C needs the same checkout's runtime.
+    An earlier case staged the core, so this runs offline.
     """
     runtime = checkout_runtime(bazel)
     manifest = write_manifest(bazel.work / "published-test-inputs" / MANIFEST, dict(
@@ -1372,9 +1367,21 @@ def published_test_cases(bazel: Bazel, release: dict, version: str, candidate: P
                core_library_path=str(release["manifest"].parent / CORE),
                c_runtime_archive_path=str(runtime))
     ws = native_tests_workspace(bazel, "published-tests", tags)
-    output = ws.test("//suites:math_test", "//suites:prog_test")
-    for target in ("//suites:math_test", "//suites:prog_test"):
-        check(re.search(rf"^{re.escape(target)}\s.*PASSED", output, re.M), f"{target} did not pass:\n{output}")
+    output = ws.test("//suites:math_test")
+    check(re.search(r"^//suites:math_test\s.*PASSED", output, re.M), f"math_test did not pass:\n{output}")
+    if release["manifest_json"]["core"]["version"] == "9.0.2":
+        # Even a group importing only Prog must verify the whole core before
+        # the compiler can assume the current Int64 intrinsic signatures.
+        for target in ("//suites:prog_test", "//programs:demo"):
+            ws.build(target, ok=False, expect=(
+                "cannot decode library core_alpha 9.0.2",
+                "shift_left_Int64 must have type (Int64, Int64) -> Int64, found (Int64, Int) -> Int64",
+            ))
+        print("ok: a Predef-only test passes and core imports reject the obsolete Int64 shift signatures")
+        return
+
+    output = ws.test("//suites:prog_test")
+    check(re.search(r"^//suites:prog_test\s.*PASSED", output, re.M), f"prog_test did not pass:\n{output}")
     prog_log = (ws.root / "bazel-testlogs" / "suites" / "prog_test" / "test.log").read_text()
     check(all(text in prog_log for text in ("Demo/Counter", "Demo/Parity", "3 tests, ")) and "failure" not in prog_log,
           f"unexpected //suites:prog_test log:\n{prog_log}")

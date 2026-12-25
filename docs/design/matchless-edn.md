@@ -246,7 +246,7 @@ This also lets optimizer tests represent inconsistent metadata such as
 | `(f x y)`, `(Test/f x)`, `((fn [x] x) y)` | `App` of any expression to one or more arguments |
 | `(app fn x)` | Explicit call of a local named `fn` |
 | `(fn [x y] e)`, `(fn self [x] (self x))` | `Lambda` with nonempty bindable parameters and an optional recursive name |
-| `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered capture expressions |
+| `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered captures |
 | `(let [x e] body)`, `(let [%0 e1 y e2] body)` | One or more sequential `Let` nodes |
 | `(let-mut [!0 !1] body)` | Two nested `LetMut` nodes with uninitialized cells |
 | `(if b yes no)`, `(when b yes)`, `(when-not b no)` | `If`. The omitted branch in a `when` form is exactly `nil` |
@@ -268,6 +268,14 @@ The optional name before the parameter vector sets `recursiveName`,
 even when unused. The optional map after the vector takes only `:captures`.
 Omit it for an empty list. Require exactly one body. Never infer captures or
 rewrite calls to `recur`. Preserve the names of all arguments and slots.
+
+**Captures.** The reader accepts expressions in the capture vector. A
+`Lambda` stores only immutable locals, enclosing closure slots, globals and
+literals. For every other operand the reader inserts a fresh `let` binding
+at the point of closure creation, in vector order. For example, the printer
+renders `(fn [x] {:captures [!0]} slot-0)` as
+`(let [%0 !0] (fn [x] {:captures [%0]} slot-0))`. Later writes to `!0`
+leave the captured value unchanged.
 
 **Bindings.** Always print a vector, including for a single binding. Group
 maximal runs of the same kind. Require nonempty vectors, complete pairs for

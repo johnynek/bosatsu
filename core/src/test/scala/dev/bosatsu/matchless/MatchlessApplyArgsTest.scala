@@ -11,6 +11,38 @@ import MatchlessEdnLaws.assertExpr
 class MatchlessApplyArgsTest extends munit.FunSuite {
   private val expensive = ml"(expensive 1)"
 
+  test("applying a closure cannot shadow an argument with a snapshot binder") {
+    val fn = ml"(fn [x] {:captures [!0]} x)"
+    val arg = ml"%0"
+    val call = ml"($fn $arg)"
+    val args = NonEmptyList.one(arg)
+    assertExpr(ApplyArgs.applyArgs(fn, args), call)
+    assertExpr(ApplyArgs.inlineApplyArgs(fn, args), call)
+  }
+
+  test("freshening allows direct capture substitution under an argument of the same name") {
+    val fn = ml"(fn [x] {:captures [x]} [slot-0 x])"
+    assertExpr(ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"1")), ml"[x 1]")
+  }
+
+  test("nested captures distinguish outer slots from inner slots") {
+    val fn = ml"""
+      (fn [a] {:captures [outer]}
+        (fn [x] {:captures [slot-0 a]} [slot-0 slot-1 x]))
+    """
+    val result = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(expensive))
+    result match {
+      case Let(Left(id), `expensive`, Lambda(List(Local(name), cap), _, _, body)) =>
+        assertEquals(name, Identifier.Name("outer"))
+        assertEquals(cap, id: Capture[Unit])
+        body match {
+          case App(MakeStruct(3), NonEmptyList(ClosureSlot(0), List(ClosureSlot(1), Local(_)))) => ()
+          case other => fail(s"unexpected inner body $other")
+        }
+      case other => fail(s"expected a materialized argument and two captures, found $other")
+    }
+  }
+
   test("ApplyArgs.inlineApplyArgs keeps non-cheap arguments inside If branches") {
     val lam = ml"(fn [deferred] (if true deferred 0))"
     assertExpr(
@@ -56,12 +88,14 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
-    val pair = ml"[(compute 0) 0]"
     val lam = ml"(fn [arg] (let-mut [!0] (do (while true (if true arg 0)) !0)))"
 
-    ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
-      case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
-      case other => fail(s"expected the field computation inside the branch, found: $other")
+    // A global can require initialization on its first use.
+    List(ml"[(compute 0) 0]", ml"[Test/key 0]").foreach { pair =>
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
+        case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
+        case other => fail(s"expected the field computation inside the branch, found: $other")
+      }
     }
   }
 

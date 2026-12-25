@@ -119,7 +119,7 @@ object Syntax {
         "tryMl or MatchlessEdn.parseExpr",
         Some("mlLibrary")
       )
-    new Lift[Unit, A](_ => from, _ => None).expression(tree)
+    new Lift[Unit, A](_ => from, _ => None, identity).expression(tree)
   }
 
   private def boolImpl[A: Type](from: Q[A], str: Q[String])(using
@@ -131,13 +131,13 @@ object Syntax {
       "tryMlBool or MatchlessEdn.parseBool",
       Some("mlLibraryBool")
     )
-    new Lift[Unit, A](_ => from, _ => None).predicate(tree)
+    new Lift[Unit, A](_ => from, _ => None, identity).predicate(tree)
   }
 
   private def libraryExprImpl(
       str: Q[String]
   )(using Quotes): Q[Expr[LibraryScope]] =
-    new Lift[LibraryScope, LibraryScope](scope, _ => None).expression(
+    new Lift[LibraryScope, LibraryScope](scope, _ => None, identity).expression(
       checked(
         str,
         MatchlessEdn.exprCodec[LibraryScope],
@@ -148,7 +148,7 @@ object Syntax {
   private def libraryBoolImpl(
       str: Q[String]
   )(using Quotes): Q[BoolExpr[LibraryScope]] =
-    new Lift[LibraryScope, LibraryScope](scope, _ => None).predicate(
+    new Lift[LibraryScope, LibraryScope](scope, _ => None, identity).predicate(
       checked(
         str,
         MatchlessEdn.boolCodec[LibraryScope],
@@ -174,9 +174,29 @@ object Syntax {
   ): Q[BoolExpr[Unit]] =
     interpolate(sc, args)((d, e) => d.bool(e))((l, x) => l.predicate(x))
 
-  // None denotes an ordinary global. Only an interpolated argument gets an
-  // index, so even an explicitly spelled global cannot forge a splice.
-  private type Slot = Option[Int]
+  // An explicitly spelled global cannot forge a splice. Keep computed
+  // captures in the template until all splices are available, so a snapshot
+  // cannot shadow a spliced local or run ahead of an earlier operand.
+  private enum Slot {
+    case Ordinary
+    case Hole(index: Int)
+    case Computed(value: Expr[Slot])
+  }
+
+  private def placeholder(slot: Slot): Global[Slot] =
+    Global(slot, PackageName.PredefName, Identifier.Name("splice"))
+
+  private val templateLambda: MatchlessDecoder.BuildLambda[Slot] =
+    (values, rec, params, body) =>
+      Lambda(
+        values.map {
+          case cap: Capture[Slot] => cap
+          case other              => placeholder(Slot.Computed(other))
+        },
+        rec,
+        params,
+        body
+      )
 
   private def interpolate[B, T: Type](sc: Q[StringContext], args: Q[Seq[Node]])(
       read: (MatchlessDecoder[Slot], Edn) => cats.Eval[B]
@@ -209,11 +229,7 @@ object Syntax {
       .zip(values)
       .zipWithIndex
       .map { case ((key, arg), i) =>
-        val ref = Global[Slot](
-          Some(i),
-          PackageName.PredefName,
-          Identifier.Name("splice")
-        )
+        val ref = placeholder(Slot.Hole(i))
         val node: MatchlessDecoder.Splice[Slot] =
           if (arg.isExprOf[BoolExpr[Unit]]) Expr.isTrueExpr(ref)
           else if (arg.isExprOf[Expr[Unit]]) ref
@@ -222,7 +238,7 @@ object Syntax {
       }
       .toMap
     val tree = MatchlessDecoder
-      .run(Vector[Slot](None), false, edn, holes)(read)
+      .run(Vector(Slot.Ordinary), false, edn, holes, templateLambda)(read)
       .fold(
         message => {
           val readable = keys.zipWithIndex.foldLeft(message) {
@@ -241,9 +257,15 @@ object Syntax {
         val used = scala.collection.mutable.BitSet.empty
         val lift = new Lift[Slot, Unit](
           _ => '{ () },
-          _.map { i =>
-            used += i
-            nodes(i)
+          {
+            case Slot.Hole(i) =>
+              used += i
+              Some(nodes(i))
+            case _ => None
+          },
+          {
+            case Global(Slot.Computed(value), _, _) => value
+            case other                              => other
           }
         )
         val result = build(lift, tree)
@@ -339,7 +361,8 @@ object Syntax {
   // In is the decoder's origin type. A is the type at the call site.
   final private class Lift[In, A: Type](
       origin: In => Q[A],
-      splice: In => Option[Q[Expr[A] | BoolExpr[A]]]
+      splice: In => Option[Q[Expr[A] | BoolExpr[A]]],
+      expandCapture: Capture[In] => Expr[In]
   )(using quotes: Quotes) {
     import quotes.reflect.{Block, Flags, Ref, Symbol, TypeRepr, ValDef, asTerm}
 
@@ -430,9 +453,9 @@ object Syntax {
       case PrevNat(x)   => '{ PrevNat(${ expr(x) }) }
       case App(f, args) => '{ App(${ expr(f) }, ${ nel(args.map(expr)) }) }
       case Lambda(captures, rec, params, body) =>
-        val cs = Q.ofList(captures.map(expr))
+        val cs = Q.ofList(captures.map(c => expr(expandCapture(c))))
         '{
-          Lambda(
+          Lambda.withCaptures(
             $cs,
             ${ option(rec.map(name)) },
             ${ nel(params.map(name)) },

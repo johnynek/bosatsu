@@ -14,12 +14,12 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FIXTURES = ROOT / "test_workspace/inspect_library"
 LEGACY_URI = (
-    "https://github.com/johnynek/bosatsu/releases/download/v0.0.69/"
-    "core_alpha-v9.0.1.bosatsu_lib"
+    "https://github.com/johnynek/bosatsu/releases/download/v0.0.64/"
+    "core_alpha-v7.0.1.bosatsu_lib"
 )
-LEGACY_NAME = "core_alpha-v9.0.1.bosatsu_lib"
-LEGACY_SIZE = 937080
-LEGACY_SHA256 = "b6e7d87fcb786084dd90da490fe9514678fee7f6920fc17e0abdf28210a11dff"
+LEGACY_NAME = "core_alpha-v7.0.1.bosatsu_lib"
+LEGACY_SIZE = 799196
+LEGACY_SHA256 = "57b9336aede5f6f53ae2e4dc8199b311c98575bd365d93b4250b19c74e42cfb2"
 
 
 DOWNLOAD_ATTEMPTS = 4

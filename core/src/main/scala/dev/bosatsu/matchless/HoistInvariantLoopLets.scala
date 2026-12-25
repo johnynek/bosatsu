@@ -85,7 +85,7 @@ object HoistInvariantLoopLets {
     def recurExpr(ex: Expr[A]): Expr[A] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(recurExpr), recursiveName, args, recurExpr(body))
+          Lambda(captures, recursiveName, args, recurExpr(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond), recurExpr(effectExpr), result)
         case App(fn, args) =>

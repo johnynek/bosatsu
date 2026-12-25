@@ -404,9 +404,9 @@ object TestComparisonsDirectly {
         case Lambda(captures, recursiveName, args, body) =>
           recursiveName.foreach(name => bind(Right(name)))
           args.toList.foreach(name => bind(Right(name)))
-          val plannedCaptures = captures.map(planExpr(_, comparisons))
+          captures.foreach(readsIn)
           val plannedBody = planExpr(body, comparisons)
-          env => Lambda(plannedCaptures.map(_(env)), recursiveName, args, plannedBody(env))
+          env => Lambda(captures, recursiveName, args, plannedBody(env))
         case WhileExpr(cond, effectExpr, result) =>
           val plannedCond = planBool(cond, comparisons)
           val plannedEffect = planExpr(effectExpr, comparisons)
