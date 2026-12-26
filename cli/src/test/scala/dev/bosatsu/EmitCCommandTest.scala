@@ -4,7 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.effect.IO
 import cats.syntax.all._
 import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.LibraryInspectionFixtures
+import dev.bosatsu.library.{LibraryInspectionFixtures, Version}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.FileTime
@@ -2830,7 +2830,7 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   // `stand_user` recorded a public edge to `stand_dep` 1.0.0. Only 1.1.0 is
   // supplied, which the dependency context declares as standing in for it;
-  // see LibraryInspectionFixtures.standInLibraries.
+  // see LibraryInspectionFixtures.standIn.
   private val standMain =
     """package Demo/Stand
       |from Bosatsu/Prog import Main, pure
@@ -2840,15 +2840,12 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("a group links to the release declared as standing in for the one its import recorded") {
     withRunner { (root, runner) =>
-      def library(name: String, version: String): (String, Array[Byte]) = {
-        val file = s"$name-v$version.bosatsu_lib"
-        val bytes = LibraryInspectionFixtures.standInLibraries
-          .collectFirst { case (path, _, bytes, _) if path.endsWith("/" + file) => bytes }
-          .getOrElse(fail(s"no fixture $file"))
-        file -> bytes
+      def library(name: String, version: Version): (String, Array[Byte]) = {
+        val (_, _, bytes, _) = LibraryInspectionFixtures.standIn(name, version)
+        s"$name-v${version.render}.bosatsu_lib" -> bytes
       }
-      val (userFile, userBytes) = library("stand_user", "1.0.0")
-      val (depFile, depBytes) = library("stand_dep", "1.1.0")
+      val (userFile, userBytes) = library("stand_user", Version(1, 0, 0))
+      val (depFile, depBytes) = library("stand_dep", Version(1, 1, 0))
       def sha256(bytes: Array[Byte]): String = s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
       def entry(name: String, version: String, file: String, bytes: Array[Byte], extra: List[(String, Json)]): Json =
         Json.JObject(List(

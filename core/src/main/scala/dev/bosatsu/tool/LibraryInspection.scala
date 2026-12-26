@@ -16,7 +16,8 @@ import dev.bosatsu.library.{
   VerifiedLibraryGraph,
   VerifiedLibrarySnapshot,
   Version,
-  libraryIdentityOrdering
+  libraryIdentityOrdering,
+  libraryIdentityText
 }
 import dev.bosatsu.tool.PackageBindings.{
   PublicIndex,
@@ -39,7 +40,7 @@ private[bosatsu] object LibraryInspection {
       hashes: List[String],
       // Older releases of this major version whose dependency edges this
       // file answers; see DeclaredReleases.
-      standsInFor: List[Version] = Nil
+      standsInFor: List[Version]
   )
 
   final case class DependencyContext[Path](libraries: List[DeclaredLibraryFile[Path]]) {
@@ -213,7 +214,9 @@ private[bosatsu] object LibraryInspection {
     * unused-transitive-public edge must be declared public and a private edge
     * private, and every declared identity must be the target of an edge of
     * the same class. Only identities are compared: graph verification then
-    * authenticates each edge against the file the caller supplies for it.
+    * authenticates the file the caller supplies for each edge, against the
+    * edge's pins when the recorded release answers it and against the
+    * supplied file's own declared pins when a stand-in does.
     * Every mismatch is reported, in identity order.
     *
     * The target of an edge is the release that answers it among `releases`,
@@ -228,7 +231,7 @@ private[bosatsu] object LibraryInspection {
     given Ordering[LibraryIdentity] = libraryIdentityOrdering
     val publicClass = "public"
     val privateClass = "private"
-    val rootText = s"${root.name.name} ${root.version.render}"
+    val rootText = libraryIdentityText((root.name, root.version))
     def classes(entries: List[(LibraryIdentity, String)]): SortedMap[LibraryIdentity, SortedSet[String]] =
       entries.foldLeft(SortedMap.empty[LibraryIdentity, SortedSet[String]]) {
         case (all, (identity, edgeClass)) =>
@@ -244,13 +247,19 @@ private[bosatsu] object LibraryInspection {
       }
     }.flatMap { edges =>
       // What each stand-in answers for, so a report names both releases.
-      val recordedBy = edges.collect {
-        case (_, recorded, target) if !summon[Ordering[LibraryIdentity]].equiv(recorded, target) =>
-          target -> recorded._2
-      }.groupMap(_._1)(_._2)
+      val recordedBy =
+        edges.foldLeft(SortedMap.empty[LibraryIdentity, SortedSet[Version]]) {
+          case (all, (_, recorded, target))
+              if !summon[Ordering[LibraryIdentity]].equiv(recorded, target) =>
+            all.updated(
+              target,
+              all.getOrElse(target, SortedSet.empty[Version]) + recorded._2
+            )
+          case (all, _) => all
+        }
       def text(identity: LibraryIdentity): String = {
-        val standsInFor = recordedBy.getOrElse(identity, Nil).distinct.sorted.map(_.render)
-        s"${identity._1.name} ${identity._2.render}" +
+        val standsInFor = recordedBy.get(identity).fold(List.empty[String])(_.toList.map(_.render))
+        libraryIdentityText(identity) +
           (if (standsInFor.isEmpty) "" else s" (standing in for ${standsInFor.mkString(", ")})")
       }
       val actual = classes(edges.map { case (visibility, _, target) =>

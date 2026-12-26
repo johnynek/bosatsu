@@ -6,6 +6,8 @@ import cats.collections.HashMap
 import cats.effect.{IO, Resource}
 import cats.implicits._
 import cats.effect.unsafe.implicits.global
+import dev.bosatsu.hashing.{Algo, HashValue}
+import dev.bosatsu.library.{Command, Version}
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, File, InputStream, PrintStream}
 import java.nio.file.{Files, Path, Paths}
 import java.util.Comparator
@@ -183,6 +185,42 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         malformedMsg = malformed.swap.toOption.getOrElse(fail("accepted an unsupported requirement version")).getMessage
         _ = assert(malformedMsg.contains("unsupported scoped build requirements version 2"), malformedMsg)
       } yield ()
+    }
+  }
+
+  test("a cached library is filed under its other hash in a cache directory that does not exist yet") {
+    val version = Some(Version(1, 0, 0).toProto)
+    val lib = proto.Library(
+      name = "dep",
+      descriptor = Some(proto.LibDescriptor(version = version))
+    )
+    val bytes = Bytes.fromMessage(lib)
+    val blake3 = Algo.WithAlgo[HashValue, Algo.Blake3](Algo.hash[Algo.Blake3](bytes))
+    val sha256 = Algo.WithAlgo[HashValue, Algo.Sha256](Algo.hash[Algo.Sha256](bytes))
+    val dep = proto.LibDependency(
+      name = "dep",
+      desc = Some(
+        proto.LibDescriptor(
+          version = version,
+          hashes = List(blake3.toIdent, sha256.toIdent)
+        )
+      )
+    )
+    withTempDir { dir =>
+      val cas = new Command.Cas(dir.resolve("cas"), IOPlatformIO)
+      val unchanged = List(Right(false), Right(false))
+      val check = for {
+        // in the cache under its BLAKE3 only: there is no sha256 directory
+        _ <- IOPlatformIO.writeFileSetAtomic(List(cas.hashPath(blake3) -> bytes))
+        filed <- cas.fetchIfNeeded(dep)
+        _ = assertEquals(filed.values.toList, unchanged)
+        copy <- IOPlatformIO.readBytes(cas.hashPath(sha256))
+        _ = assert(copy.sameBytes(bytes))
+        // the copy is then a cache hit of its own
+        again <- cas.fetchIfNeeded(dep)
+        _ = assertEquals(again.values.toList, unchanged)
+      } yield ()
+      check.unsafeRunSync()
     }
   }
 

@@ -17,6 +17,10 @@ private[bosatsu] type LibraryIdentity = (Name, Version)
 private[bosatsu] val libraryIdentityOrdering: Ordering[LibraryIdentity] =
   Ordering.Tuple2(using summon[Ordering[Name]], summon[Ordering[Version]])
 
+/** How a library identity is written in a diagnostic. */
+private[bosatsu] def libraryIdentityText(identity: LibraryIdentity): String =
+  s"${identity._1.name} ${identity._2.render}"
+
 private[bosatsu] enum LibraryDependencyVisibility derives CanEqual {
   case Public, Private, UnusedTransitivePublic
 
@@ -24,6 +28,13 @@ private[bosatsu] enum LibraryDependencyVisibility derives CanEqual {
     case Public                  => 0
     case Private                 => 1
     case UnusedTransitivePublic  => 2
+  }
+
+  /** How an edge of this visibility is written in a diagnostic. */
+  def label: String = this match {
+    case Public                  => "Public"
+    case Private                 => "Private"
+    case UnusedTransitivePublic  => "UnusedTransitivePublic"
   }
 }
 
@@ -41,10 +52,11 @@ private[bosatsu] enum LibraryDependencyVisibility derives CanEqual {
   * error at the edge.
   */
 private[bosatsu] final class DeclaredReleases private (
-    declared: SortedSet[LibraryIdentity],
-    standIns: SortedMap[LibraryIdentity, List[LibraryIdentity]]
+    private val declared: SortedSet[LibraryIdentity],
+    // The declared releases that stand in for each recorded one.
+    private val standIns: SortedMap[LibraryIdentity, SortedSet[LibraryIdentity]]
 ) {
-  import DeclaredReleases.{listed, text}
+  import DeclaredReleases.listed
 
   /** Also treat these as declared, such as roots a caller supplies itself. */
   def withDeclared(extra: Iterable[LibraryIdentity]): DeclaredReleases =
@@ -54,18 +66,18 @@ private[bosatsu] final class DeclaredReleases private (
     * answers resolves to `recorded` itself, which the caller finds missing.
     */
   def resolve(recorded: LibraryIdentity): Either[String, LibraryIdentity] =
-    (declared(recorded), standIns.getOrElse(recorded, Nil)) match {
+    (declared(recorded), standIns.get(recorded).fold(List.empty[LibraryIdentity])(_.toList)) match {
       case (_, Nil)            => Right(recorded)
       case (false, one :: Nil) => Right(one)
       case (true, some)        =>
         Left(
-          s"${text(recorded)} is declared and ${listed(some)} declared as " +
+          s"${libraryIdentityText(recorded)} is declared and ${listed(some)} declared as " +
             "standing in for it: keep one of them"
         )
       case (false, many) =>
         Left(
-          s"${many.map(text).mkString(" and ")} are each declared as standing in " +
-            s"for ${text(recorded)}"
+          s"${many.map(libraryIdentityText).mkString(" and ")} are each declared as standing in " +
+            s"for ${libraryIdentityText(recorded)}"
         )
     }
 
@@ -89,12 +101,9 @@ private[bosatsu] final class DeclaredReleases private (
 private[bosatsu] object DeclaredReleases {
   private given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
-  private def text(identity: LibraryIdentity): String =
-    s"${identity._1.name} ${identity._2.render}"
-
   /** "a 1.0.0 is" or "a 1.0.0 and a 1.1.0 are". */
   private def listed(identities: List[LibraryIdentity]): String =
-    identities.map(text).mkString(" and ") +
+    identities.map(libraryIdentityText).mkString(" and ") +
       (if (identities.lengthCompare(1) == 0) " is" else " are")
 
   val empty: DeclaredReleases =
@@ -113,24 +122,21 @@ private[bosatsu] object DeclaredReleases {
   def of(
       entries: Iterable[(LibraryIdentity, List[Version])]
   ): Either[String, DeclaredReleases] =
-    entries.toList
-      .flatTraverse { case (standIn, versions) =>
-        versions.traverse { recorded =>
+    entries.toList.foldLeftM(empty) { case (releases, (standIn, versions)) =>
+      versions
+        .foldLeftM(releases.standIns) { (standIns, recorded) =>
+          val key = (standIn._1, recorded)
           standInProblem(standIn._2, recorded)
             .map(problem => s"${standIn._1.name} $problem")
-            .toLeft((standIn._1, recorded) -> standIn)
+            .toLeft(
+              standIns.updated(
+                key,
+                standIns.getOrElse(key, SortedSet.empty[LibraryIdentity]) + standIn
+              )
+            )
         }
-      }
-      .map { claims =>
-        new DeclaredReleases(
-          SortedSet.from(entries.iterator.map(_._1)),
-          SortedMap.from(
-            claims.groupMap(_._1)(_._2).iterator.map { case (recorded, by) =>
-              recorded -> SortedSet.from(by).toList
-            }
-          )
-        )
-      }
+        .map(new DeclaredReleases(releases.declared + standIn, _))
+    }
 }
 
 /** A library artifact whose exact bytes have been checked against external
@@ -339,11 +345,19 @@ private[bosatsu] object VerifiedLibraryGraph {
       edges: List[VerifiedLibraryEdge[Path]]
   )
 
-  private def identityText(identity: Identity): String =
-    s"${identity._1.name} ${identity._2.render}"
-
   private def witnessText(reverseWitness: List[Identity]): String =
-    reverseWitness.reverseIterator.map(identityText).mkString(" -> ")
+    reverseWitness.reverseIterator.map(libraryIdentityText).mkString(" -> ")
+
+  // The edge a diagnostic is about, by the identity the referring library
+  // recorded, with the path that reached it.
+  private def edgeText(
+      from: Identity,
+      visibility: LibraryDependencyVisibility,
+      recorded: Identity,
+      reverseWitness: List[Identity]
+  ): String =
+    s"edge ${libraryIdentityText(from)} -${visibility.label}-> " +
+      s"${libraryIdentityText(recorded)} via ${witnessText(reverseWitness)}"
 
   private def compareStrings(left: List[String], right: List[String]): Int = {
     @annotation.tailrec
@@ -372,7 +386,7 @@ private[bosatsu] object VerifiedLibraryGraph {
         )
 
     all.traverse { case (visibility, dependency) =>
-      def context = s"dependency of ${identityText(from)} via ${witnessText(reverseWitness)}"
+      def context = s"dependency of ${libraryIdentityText(from)} via ${witnessText(reverseWitness)}"
       for {
         descriptor <- dependency.desc.toRight(
           s"missing descriptor for dependency '${dependency.name}' in $context"
@@ -469,10 +483,10 @@ private[bosatsu] object VerifiedLibraryGraph {
     else {
       val cyclic = remaining.iterator.collect { case (identity, left) if left > 0 => identity }
         .toList.sorted
-      val first = cyclic.headOption.fold(identityText(root))(identityText)
-      val witness = witnessPath(cyclic.headOption.getOrElse(root)).iterator.map(identityText).mkString(" -> ")
+      val first = cyclic.headOption.fold(libraryIdentityText(root))(libraryIdentityText)
+      val witness = witnessPath(cyclic.headOption.getOrElse(root)).iterator.map(libraryIdentityText).mkString(" -> ")
       Left(
-        s"dependency cycle prevents ordering ${cyclic.map(identityText).mkString(", ")} " +
+        s"dependency cycle prevents ordering ${cyclic.map(libraryIdentityText).mkString(", ")} " +
           s"(reachable via $witness; first unresolved identity $first)"
       )
     }
@@ -492,7 +506,10 @@ private[bosatsu] object VerifiedLibraryGraph {
 
   /** Authenticate the reachable descriptor graph before any decoder identity
     * cache is consulted. Every declared alias for a reachable identity is
-    * checked, and every incoming edge is checked against all of its snapshots.
+    * checked against its declared pins. Every incoming edge that its recorded
+    * release answers is also checked against all of that release's snapshots.
+    * An edge answered by a declared stand-in is not: its pins are those of
+    * the recorded release, which is other bytes (see [[DeclaredReleases]]).
     */
   def verify[F[_], Path](
       platform: PlatformIO[F, Path],
@@ -586,8 +603,8 @@ private[bosatsu] object VerifiedLibraryGraph {
             ) && existing.hasSameBytes(snapshot) => ()
         case Some(existing) => throw CliException.Basic(
           s"conflicting roots use ${pathText(snapshot.path)} for " +
-            s"${identityText(identity)} and " +
-            s"${identityText((existing.name, existing.version))}"
+            s"${libraryIdentityText(identity)} and " +
+            s"${libraryIdentityText((existing.name, existing.version))}"
         )
       }
     }
@@ -598,14 +615,15 @@ private[bosatsu] object VerifiedLibraryGraph {
         knownRoots: List[VerifiedLibrarySnapshot[Path]]
     ): F[Node[Path]] =
       knownRoots.traverse_(registerRootSnapshot(identity, _)).flatMap { _ =>
-        loadDeclaredAliases(identity, reverseWitness, knownRoots)
+        // A root is declared by the caller, so no release stands in for it.
+        loadDeclaredAliases(identity, reverseWitness, knownRoots, "")
       }
 
     def loadDeclaredAliases(
         identity: Identity,
         reverseWitness: List[Identity],
         knownRoots: List[VerifiedLibrarySnapshot[Path]],
-        missingHint: String = ""
+        missingHint: String
     ): F[Node[Path]] = {
       val files = declarations.getOrElse(identity, Nil)
       val byPath = files.groupByNel(_.path)(using cats.Order.fromOrdering(using pathOrdering))
@@ -622,7 +640,7 @@ private[bosatsu] object VerifiedLibraryGraph {
           case None =>
             F.raiseError[Node[Path]](
               CliException.Basic(
-                s"missing declared file for ${identityText(identity)} " +
+                s"missing declared file for ${libraryIdentityText(identity)} " +
                   s"via ${witnessText(reverseWitness)}$missingHint"
               )
             )
@@ -632,7 +650,7 @@ private[bosatsu] object VerifiedLibraryGraph {
               case Some(other) =>
                 F.raiseError[Node[Path]](
                   CliException.Basic(
-                    s"conflicting files claim ${identityText(identity)}: " +
+                    s"conflicting files claim ${libraryIdentityText(identity)}: " +
                       s"${pathText(primary.path)} and ${pathText(other.path)} " +
                       s"via ${witnessText(reverseWitness)}"
                   )
@@ -661,8 +679,7 @@ private[bosatsu] object VerifiedLibraryGraph {
         F.fromEither(
           snapshot.authenticatePins(pathText(snapshot.path), pending.hashes).leftMap { error =>
             CliException.Basic(
-              s"$error for edge ${identityText(from)} -${pending.visibility}-> " +
-                s"${identityText(pending.target)} via ${witnessText(edgeWitness)}"
+              s"$error for ${edgeText(from, pending.visibility, pending.target, edgeWitness)}"
             )
           }
         )
@@ -749,8 +766,12 @@ private[bosatsu] object VerifiedLibraryGraph {
                   F.fromEither(
                     releases.resolve(recorded).leftMap { error =>
                       CliException.Basic(
-                        s"$error for edge ${identityText(current)} -${descriptor.visibility}-> " +
-                          s"${identityText(recorded)} via ${witnessText(recorded :: node.reverseWitness)}"
+                        s"$error for " + edgeText(
+                          current,
+                          descriptor.visibility,
+                          recorded,
+                          recorded :: node.reverseWitness
+                        )
                       )
                     }
                   ).flatMap { selected =>

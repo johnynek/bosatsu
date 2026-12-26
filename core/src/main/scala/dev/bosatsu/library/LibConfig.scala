@@ -83,6 +83,8 @@ case class LibConfig(
   private def withDepDigests(
       deps: List[DecodedLibrary[Algo.Blake3]]
   ): LibConfig = {
+    // Validation has run: a dependency name has one edge and one artifact,
+    // and the artifact matches every hash its edge already gives.
     val artifacts =
       deps.iterator.map(dep => dep.name.name -> dep.toHashed).toMap
 
@@ -647,11 +649,13 @@ case class LibConfig(
       prev: PreviousLibrary[Algo.Blake3]
   ): proto.LibDescriptor = {
     val lib = Hashed(prev.hashValue, prev.protoLib)
+    // Taken once: they encode and hash the whole library.
+    val digests = LibraryDigests.ofLibrary(lib)
     val uris = previous.toList
       .filter { desc =>
         (desc.version.map(Version.fromProto(_)) === Some(prev.version)) &&
         LibraryDigests
-          .checkPins("the previous library", desc.hashes.toList, lib)
+          .checkPins("the previous library", desc.hashes.toList, lib, digests)
           .isRight
       }
       .flatMap(_.uris)
@@ -659,7 +663,7 @@ case class LibConfig(
 
     proto.LibDescriptor(
       version = Some(prev.version.toProto),
-      hashes = LibraryDigests.idents(lib),
+      hashes = LibraryDigests.idents(lib, digests),
       uris = uris
     )
   }
@@ -1280,10 +1284,12 @@ object LibConfig {
         s"invalid version ordering: $prevVersion not < $nextVersion"
       )
 
-      // The named slots are the links. A slot keeps pointing at the release
-      // its line was started from until a bump at that level replaces it, so
-      // following them reaches every ancestor. `others` only holds a link the
-      // slots do not already hold.
+      // The named slots are the links. A bump at one level replaces that
+      // level's slot with the previous release and clears the slots below it;
+      // the slots above keep pointing at the release their line was started
+      // from. The previous release is therefore always in a slot, so following
+      // slots reaches every ancestor. `others` only holds a link the slots do
+      // not already hold.
       if (prevVersion.major == nextVersion.major) {
         if (prevVersion.minor == nextVersion.minor) {
           if (prevVersion.patch == nextVersion.patch) {

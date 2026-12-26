@@ -679,10 +679,12 @@ field.
 - **One answer per edge.** An edge resolves to the release it records when the
   context declares that release, and otherwise to the one entry standing in
   for it. Declaring a recorded release together with a stand-in for it, or two
-  stand-ins for it, fails at the edge. An edge therefore resolves the same way
-  in every action, whatever else the action's context holds. An edge that
-  nothing answers fails as before, and the message names any newer release of
-  that major version that is declared without the claim.
+  stand-ins for it, fails at the edge. Adding entries to a context can
+  therefore turn an edge's answer into an error, but never silently into a
+  different release. Two actions still agree on an edge only if their contexts
+  declare the same answer for it, which is for the caller to arrange. An edge
+  that nothing answers fails as before, and the message names any newer
+  release of that major version that is declared without the claim.
 - **Pins.** The pins on an edge are those of the release it records, so they
   are not compared with a stand-in's bytes. The stand-in is authenticated
   against the pins of its own entry. An edge that records the stand-in's own
@@ -690,7 +692,12 @@ field.
 - **Compatibility is not checked here.** Inspection trusts the declaration.
   Showing that the newer release may replace the older one, through its
   hash-linked history or an API comparison, belongs to whatever writes the
-  context, when it writes it. No tool does that yet.
+  context, when it writes it. No tool does that yet. A false claim is not
+  detected: verification and decoding succeed, and the dependent links
+  whatever the stand-in exports under the names it uses. A name the stand-in
+  lacks fails only when it is looked up, and a name whose type changed is
+  linked as it is, so the program is no longer well typed
+  (`VerifiedLibraryGraphTest` pins both).
 - **Everything downstream uses the answering release.** The verified graph,
   decoding, the exposure projection, scoped compilation and C emission see the
   stand-in as the edge's target, and emitted C names carry its version.
@@ -1674,9 +1681,9 @@ bosatsu_library(
 
 ### History construction and lookup
 
-The current writer already computes `thisHistory = prevHistory.nextHistory(prevDesc, nextVersion)`. It reads `prevHistory` from the verified predecessor, or starts from empty history for the first release. It constructs `prevDesc` afresh with the predecessor's version and the BLAKE3 and SHA-256 of its bytes, and attaches the URIs the config declares for that release so a consumer can fetch the next hop. `tool assemble` has no config and takes them from `--previous_uri`. Preserve that recurrence. Links carried forward from older releases keep the hashes they were written with. The named major, minor, patch and prerelease fields are links into prior artifacts. `others` is documented as additional navigation links. [Assembly](../../core/src/main/scala/dev/bosatsu/library/LibConfig.scala#L594) · [Transition](../../core/src/main/scala/dev/bosatsu/library/LibConfig.scala#L1125) · [History wire format](../../proto/src/main/protobuf/bosatsu/TypedAst.proto#L422)
+The current writer already computes `thisHistory = prevHistory.nextHistory(prevDesc, nextVersion)`. It reads `prevHistory` from the verified predecessor, or starts from empty history for the first release. It constructs `prevDesc` afresh with the predecessor's version and the BLAKE3 and SHA-256 of its bytes, and attaches the URIs the config declares for that release so a consumer can fetch the next hop. `tool assemble` has no config and takes them from `--previous_uri`. Preserve that recurrence. Links carried forward from older releases keep the hashes they were written with. The named major, minor, patch and prerelease fields are links into prior artifacts. `others` is documented as additional navigation links. [Assembly](../../core/src/main/scala/dev/bosatsu/library/LibConfig.scala#L672) · [Transition](../../core/src/main/scala/dev/bosatsu/library/LibConfig.scala#L1276) · [History wire format](../../proto/src/main/protobuf/bosatsu/TypedAst.proto#L422)
 
-**Verified behavior.** Every branch places the immediate predecessor in a named slot, so induction gives a path to every published ancestor on the same lineage. Some transitions carry older SemVer-level links across later releases. For instance, on the sequence `1.0.0, 1.0.1, 1.0.2, 1.1.0, 1.1.1, 1.1.2`, version `1.1.2` can jump directly to `1.0.2`. `others` adds a link only in a run of prereleases, to the prerelease before the previous one. Releases written before that rule also repeat the minor and major links in `others`, and a later release does not carry those repeats forward. In a probe of the existing JVM method on 65 consecutive patches from `1.0.0` to `1.0.64`, all earlier releases were reachable and the oldest took 64 links from the newest. For 65 consecutive major releases the maximum was also 64, and for 65 consecutive prereleases it was 32. SemVer links can skip entire runs, but the current worst case is linear. No historical-version lookup routine was found in the current compiler. The CAS fetch traversal follows library dependencies. [CAS traversal](../../core/src/main/scala/dev/bosatsu/library/Command.scala#L3240)
+**Verified behavior.** Every branch places the immediate predecessor in a named slot, so induction gives a path to every published ancestor on the same lineage. Some transitions carry older SemVer-level links across later releases. For instance, on the sequence `1.0.0, 1.0.1, 1.0.2, 1.1.0, 1.1.1, 1.1.2`, version `1.1.2` can jump directly to `1.0.2`. `others` adds a link only in a run of prereleases, to the prerelease before the previous one. Releases written before that rule also repeat the minor and major links in `others`, and a later release does not carry those repeats forward. In a probe of the existing JVM method on 65 consecutive patches from `1.0.0` to `1.0.64`, all earlier releases were reachable and the oldest took 64 links from the newest. For 65 consecutive major releases the maximum was also 64, and for 65 consecutive prereleases it was 32. SemVer links can skip entire runs, but the current worst case is linear. No historical-version lookup routine was found in the current compiler. The CAS fetch traversal follows library dependencies. [CAS traversal](../../core/src/main/scala/dev/bosatsu/library/Command.scala#L3358)
 
 Add a lookup helper that uses Bosatsu's version ordering. At each step choose the oldest linked version at or above the requested version and strictly below the current one. Verify the fetched bytes against the link and check library name and version. Report an unpublished version if a valid chain passes the requested version or ends. Report a missing artifact or hash mismatch separately. A pinned resolver can supply locations for older links with missing URIs. Reuse verified cached bytes.
 

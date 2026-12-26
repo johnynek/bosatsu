@@ -129,9 +129,21 @@ class LibConfigTest extends munit.FunSuite {
     )
     val unchecked = otherRelease
       .unvalidatedAssemble[Region](Some(dec200), "rev", Nil, Nil)
-      .fold(err => fail(err.toString), identity)
+      .fold(err => fail(err.getMessage), identity)
     assertEquals(
       unchecked.history.flatMap(_.previousPatch),
+      Some(link200.copy(uris = Nil))
+    )
+    // nor are locations declared with a pin the previous library does not match
+    val otherBytes = conf201.copy(previous =
+      Some(link200.copy(hashes = List("blake3:" + ("02" * 32))))
+    )
+    assertEquals(
+      otherBytes
+        .unvalidatedAssemble[Region](Some(dec200), "rev", Nil, Nil)
+        .fold(err => fail(err.getMessage), identity)
+        .history
+        .flatMap(_.previousPatch),
       Some(link200.copy(uris = Nil))
     )
   }
@@ -166,19 +178,21 @@ class LibConfigTest extends munit.FunSuite {
       assertEquals(
         built.history.flatMap(_.previousMajor).toList.flatMap(_.hashes),
         List(blake3, sha256),
-        pins.toString
+        pins.mkString(", ")
       )
     }
 
-    // a wrong pin of either kind is refused, even next to a right one
+    // a wrong or malformed pin of either kind is refused, even next to a
+    // right one
     val wrong = "0" * 64
     List(
       List(blake3, s"sha256:$wrong"),
       List(s"blake3:$wrong", sha256),
       List(s"sha256:$wrong"),
+      List(blake3, "sha256:abc"),
       Nil
     ).foreach { pins =>
-      assert(assembleWith(pins).isInvalid, pins.toString)
+      assert(assembleWith(pins).isInvalid, pins.mkString(", "))
     }
   }
 

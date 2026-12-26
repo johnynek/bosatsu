@@ -7,6 +7,7 @@ import dev.bosatsu.{Bytes, Identifier, MemoryMain, PackageName, Par, PlatformIO,
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.tool.{LibraryInspection, ToolchainManifest}
 import scala.collection.mutable
+import scala.util.Try
 import org.scalacheck.{Gen, Prop}
 
 class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
@@ -95,7 +96,8 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
           Name(library.name),
           Library.getVersion(library).get,
           path(file),
-          hashes
+          hashes,
+          Nil
         )
       } ::: extra
     )
@@ -531,7 +533,8 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
       Name("common"),
       Version(1, 0, 0),
       path(aliasPath),
-      common._4
+      common._4,
+      Nil
     )
     val baseContext = fixtures.filterNot(_._1 == rootFixture._1)
     val equalContext = context(baseContext, List(alias))
@@ -714,15 +717,12 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
   }
 
   // Stand-ins: `stand_user` records `stand_dep` 1.0.0 and `stand_other`
-  // records 1.1.0; see LibraryInspectionFixtures.standInLibraries.
-  private val standIns = LibraryInspectionFixtures.standInLibraries
+  // records 1.1.0; see LibraryInspectionFixtures.standIn.
   private val standVersion10 = Version(1, 0, 0)
   private val standVersion11 = Version(1, 1, 0)
 
   private def standIn(name: String, version: Version): Fixture =
-    standIns.find { case (_, library, _, _) =>
-      library.name == name && Library.getVersion(library).contains(version)
-    }.get
+    LibraryInspectionFixtures.standIn(name, version)
 
   private val standDep10 = standIn("stand_dep", standVersion10)
   private val standDep11 = standIn("stand_dep", standVersion11)
@@ -733,9 +733,9 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
   private def idOf(fixture: Fixture): LibraryIdentity =
     (Name(fixture._2.name), Library.getVersion(fixture._2).get)
 
-  private def declare(
+  private def declareStandIn(
       fixture: Fixture,
-      standsInFor: List[Version] = Nil
+      standsInFor: List[Version]
   ): LibraryInspection.DeclaredLibraryFile[Path] =
     LibraryInspection.DeclaredLibraryFile(
       idOf(fixture)._1,
@@ -744,6 +744,9 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
       fixture._4,
       standsInFor
     )
+
+  private def declare(fixture: Fixture): LibraryInspection.DeclaredLibraryFile[Path] =
+    declareStandIn(fixture, Nil)
 
   /** Verify from declared roots, with only `files` present to be read. */
   private def verifyDeclared(
@@ -764,7 +767,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     val files = List(standTop, standUser, standDep11)
     val graph = verifyDeclared(
       NonEmptyList.one(standTop),
-      List(declare(standTop), declare(standUser), declare(standDep11, List(standVersion10))),
+      List(declare(standTop), declare(standUser), declareStandIn(standDep11, List(standVersion10))),
       files
     ).fold(error => fail(error.getMessage), identity)
 
@@ -801,7 +804,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     val top = Par.noParallelism {
       LibraryEvaluation(decoded, Predef.jvmExternals)
         .evaluateNameValue(PackageName.parts("Stand", "Top"), Identifier.Name("top"))
-        .fold(error => fail(error.toString), _._1.value)
+        .fold(error => fail(error.getMessage), _._1.value)
     }
     // `first` is 1 in the recorded release and 10 in the stand-in.
     assertEquals(top, Value.VInt(10))
@@ -809,7 +812,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
 
   test("an edge that records the stand-in itself still has its pins checked") {
     val declared =
-      List(declare(standUser), declare(standOther), declare(standDep11, List(standVersion10)))
+      List(declare(standUser), declare(standOther), declareStandIn(standDep11, List(standVersion10)))
     val roots = NonEmptyList.of(standUser, standOther)
     val graph = verifyDeclared(roots, declared, List(standUser, standOther, standDep11))
       .fold(error => fail(error.getMessage), identity)
@@ -832,7 +835,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     val failure = message(
       verifyDeclared(
         NonEmptyList.of(standUser, wrongPins),
-        List(declare(standUser), declare(wrongPins), declare(standDep11, List(standVersion10))),
+        List(declare(standUser), declare(wrongPins), declareStandIn(standDep11, List(standVersion10))),
         List(standUser, wrongPins, standDep11)
       )
     )
@@ -848,7 +851,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
       List(
         declare(standUser),
         declare(standDep11),
-        declare(standDep11, List(standVersion10)),
+        declareStandIn(standDep11, List(standVersion10)),
         declare(standDep11)
       ),
       List(standUser, standDep11)
@@ -861,11 +864,14 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
 
   test("a stand-in must be declared as one, be the only answer, and match its own pins") {
     val roots = NonEmptyList.one(standUser)
-    def refused(
-        declared: List[LibraryInspection.DeclaredLibraryFile[Path]],
-        files: List[Fixture] = List(standUser, standDep10, standDep11)
-    ): String =
-      message(verifyDeclared(roots, declare(standUser) :: declared, files))
+    def refused(declared: List[LibraryInspection.DeclaredLibraryFile[Path]]): String =
+      message(
+        verifyDeclared(
+          roots,
+          declare(standUser) :: declared,
+          List(standUser, standDep10, standDep11)
+        )
+      )
 
     // A newer release answers nothing unless it says so.
     val undeclared = refused(List(declare(standDep11)))
@@ -876,7 +882,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     )
 
     // The recorded release and a stand-in for it cannot both be declared.
-    val both = refused(List(declare(standDep10), declare(standDep11, List(standVersion10))))
+    val both = refused(List(declare(standDep10), declareStandIn(standDep11, List(standVersion10))))
     assert(
       both.contains(
         "stand_dep 1.0.0 is declared and stand_dep 1.1.0 is declared as standing in for it"
@@ -886,9 +892,9 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     assert(both.contains("for edge stand_user 1.0.0 -Public-> stand_dep 1.0.0"), both)
 
     // Nor can two releases stand in for the same one.
-    val later = declare(standDep11, List(standVersion10))
+    val later = declareStandIn(standDep11, List(standVersion10))
       .copy(version = Version(1, 2, 0), path = path("absent.bosatsu_lib"))
-    val two = refused(List(declare(standDep11, List(standVersion10)), later))
+    val two = refused(List(declareStandIn(standDep11, List(standVersion10)), later))
     assert(
       two.contains(
         "stand_dep 1.1.0 and stand_dep 1.2.0 are each declared as standing in for stand_dep 1.0.0"
@@ -898,7 +904,7 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
 
     // Only an older release of the same major version can be stood in for.
     List(Version(2, 0, 0), Version(0, 9, 0), standVersion11, Version(1, 1, 1)).foreach { bad =>
-      val failure = refused(List(declare(standDep11, List(bad))))
+      val failure = refused(List(declareStandIn(standDep11, List(bad))))
       assert(
         failure.contains(s"stand_dep 1.1.0 cannot stand in for ${bad.render}"),
         failure
@@ -906,17 +912,58 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     }
 
     // A stand-in for another library does not apply.
-    val otherName = declare(standDep11, List(standVersion10)).copy(name = Name("stand_other_dep"))
+    val otherName = declareStandIn(standDep11, List(standVersion10)).copy(name = Name("stand_other_dep"))
     assert(
       refused(List(otherName)).contains("missing declared file for stand_dep 1.0.0")
     )
 
     // The stand-in's bytes are checked against the pins declared for it.
     val wrongBytes = refused(
-      List(declare(standDep11, List(standVersion10)).copy(hashes = standUser._4))
+      List(declareStandIn(standDep11, List(standVersion10)).copy(hashes = standUser._4))
     )
     assert(wrongBytes.contains("pin mismatch"), wrongBytes)
     assert(wrongBytes.contains("stand_dep-v1.1.0"), wrongBytes)
+  }
+
+  test("a stand-in that does not keep the recorded API is not detected here") {
+    // `stand_user` was compiled against `stand_dep` 1.0.0, where `first` is
+    // an Int. Whoever declares a stand-in vouches that it keeps that API:
+    // verification and decoding take the claim as given. These two releases
+    // do not keep it, and this is what a false claim then does.
+    def topWith(version: Version): Either[Throwable, Value] = {
+      val falseClaim = standIn("stand_dep", version)
+      val files = List(standTop, standUser, falseClaim)
+      val graph = verifyDeclared(
+        NonEmptyList.one(standTop),
+        List(
+          declare(standTop),
+          declare(standUser),
+          declareStandIn(falseClaim, List(standVersion10))
+        ),
+        files
+      ).fold(error => fail(error.getMessage), identity)
+      val decoded = DecodedLibraryWithDeps
+        .decodeVerifiedGraph[MemoryMain.StateF[ErrorOr]](graph)
+        .runA(state(files.map(file => file._1 -> file._3)))
+        .fold(error => fail(error.getMessage), identity)
+      Try(
+        Par.noParallelism {
+          LibraryEvaluation(decoded, Predef.jvmExternals)
+            .evaluateNameValue(PackageName.parts("Stand", "Top"), Identifier.Name("top"))
+            .map(_._1.value)
+        }
+      ).toEither.flatMap(identity)
+    }
+
+    // 1.2.0 has no `first`: the dependent fails when the name is looked up.
+    assert(topWith(Version(1, 2, 0)).isLeft)
+    // 1.3.0 has `first` as a String: the dependent links it, and a value
+    // typed Int is a string.
+    topWith(Version(1, 3, 0)) match {
+      case Right(Value.Str(text)) => assertEquals(text, "ten")
+      case Right(_)               => fail("expected the stand-in's string")
+      case Left(error)            => fail(error.getMessage)
+    }
   }
 
   property("only a newer release of the same major version can stand in") {

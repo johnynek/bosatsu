@@ -181,9 +181,10 @@ private[bosatsu] object ToolchainManifest {
       left.build.map(_.asString) == right.build.map(_.asString)
 
   /** Check every reachable reference to the selected core, including private
-    * and legacy edges. Artifact bytes and descriptor pins have already been
-    * authenticated by VerifiedLibraryGraph; this check binds those bytes to
-    * the caller-selected toolchain manifest.
+    * and legacy edges. Artifact bytes have already been authenticated by
+    * VerifiedLibraryGraph, against the pins of the edges that record them or,
+    * for a stand-in, against its own declared pins; this check binds those
+    * bytes to the caller-selected toolchain manifest.
     */
   def validateCoreReferences[Path](
       graph: VerifiedLibraryGraph[Path],

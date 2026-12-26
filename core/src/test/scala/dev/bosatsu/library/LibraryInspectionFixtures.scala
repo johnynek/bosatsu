@@ -417,6 +417,27 @@ private[bosatsu] object LibraryInspectionFixtures {
       |""".stripMargin
   )
 
+  // Two releases that claim the 1.x line without keeping its API: one drops
+  // `first`, the other changes its type. Declaring either as a stand-in for
+  // 1.0.0 is a false claim, which nothing checks when the graph is verified.
+  private lazy val standDepWithoutFirst = build(
+    "stand_dep",
+    Version(1, 2, 0),
+    """package Stand/Dep
+      |export second
+      |second = 2
+      |""".stripMargin
+  )
+
+  private lazy val standDepRetyped = build(
+    "stand_dep",
+    Version(1, 3, 0),
+    """package Stand/Dep
+      |export first
+      |first = "ten"
+      |""".stripMargin
+  )
+
   private lazy val standUser = build(
     "stand_user",
     version1,
@@ -502,9 +523,36 @@ private[bosatsu] object LibraryInspectionFixtures {
   lazy val parsedLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
     libraries.map(parsed)
 
-  /** The stand-in releases; their paths name no checked-in file. */
-  lazy val standInLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
-    List(standDepV10, standDepV11, standUser, standTop, standOther).map(parsed)
+  private lazy val standInReleases: List[Built] =
+    List(
+      standDepV10,
+      standDepV11,
+      standDepWithoutFirst,
+      standDepRetyped,
+      standUser,
+      standTop,
+      standOther
+    )
+
+  /** One of the stand-in releases: `stand_dep` 1.0.0 and 1.1.0, `stand_user`
+    * (records a public edge to `stand_dep` 1.0.0), `stand_top` (privately
+    * depends on `stand_user`) and `stand_other` (records `stand_dep` 1.1.0).
+    * `stand_dep` 1.2.0 and 1.3.0 do not keep the API of 1.0.0: the first has
+    * no `first`, the second gives it another type. Their paths name no
+    * checked-in file.
+    */
+  def standIn(
+      name: String,
+      version: Version
+  ): (String, proto.Library, Array[Byte], List[String]) =
+    standInReleases
+      .find { built =>
+        built.name.name == name && Ordering[Version].equiv(built.version, version)
+      }
+      .map(parsed)
+      .getOrElse(
+        throw new NoSuchElementException(s"no stand-in fixture $name ${version.render}")
+      )
 
   def write(): Unit =
     generatedFiles.foreach { file =>

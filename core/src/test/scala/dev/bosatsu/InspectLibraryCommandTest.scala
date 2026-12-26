@@ -3,8 +3,9 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.Chain
 import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.{LibraryInspectionFixtures, Name}
+import dev.bosatsu.library.{LibraryInspectionFixtures, Name, Version}
 import dev.bosatsu.tool.ExitCode
+import java.nio.charset.StandardCharsets
 
 class InspectLibraryCommandTest extends munit.FunSuite {
   private type ErrorOr[A] = Either[Throwable, A]
@@ -97,7 +98,7 @@ class InspectLibraryCommandTest extends munit.FunSuite {
   private def text(state: MemoryMain.State, name: String): String =
     state.get(path(name)) match {
       case Some(Right(MemoryMain.FileContent.Bytes(value))) =>
-        new String(value.unsafeReadOnlyView, java.nio.charset.StandardCharsets.UTF_8)
+        new String(value.unsafeReadOnlyView, StandardCharsets.UTF_8)
       case Some(Right(MemoryMain.FileContent.Str(value))) => value
       case other => fail(s"expected JSON output at $name, found $other")
     }
@@ -244,27 +245,31 @@ class InspectLibraryCommandTest extends munit.FunSuite {
   }
 
   // `stand_user` records a public edge to `stand_dep` 1.0.0, and 1.1.0 is
-  // the release supplied; see LibraryInspectionFixtures.standInLibraries.
-  private val standIns = LibraryInspectionFixtures.standInLibraries
-  private def standIn(name: String, version: String) =
-    standIns.find { case (file, library, _, _) =>
-      library.name == name && file.endsWith(s"-v$version.bosatsu_lib")
-    }.get
-  private val standUser = standIn("stand_user", "1.0.0")
-  private val standDep11 = standIn("stand_dep", "1.1.0")
+  // the release supplied; see LibraryInspectionFixtures.standIn.
+  private val standUser = LibraryInspectionFixtures.standIn("stand_user", Version(1, 0, 0))
+  private val standDep10 = LibraryInspectionFixtures.standIn("stand_dep", Version(1, 0, 0))
+  private val standDep11 = LibraryInspectionFixtures.standIn("stand_dep", Version(1, 1, 0))
 
+  // Inspect `stand_user` with `stand_dep` 1.1.0 in the context, and with
+  // 1.0.0 beside it when `alsoRecorded`. Only 1.1.0's file is supplied.
   private def standInRun(
       standsInFor: Option[String],
+      alsoRecorded: Boolean,
       declared: List[String]
   ): ErrorOr[(MemoryMain.State, ExitCode)] = {
     val claim = standsInFor.fold("")(versions => s""","stands_in_for":$versions""")
+    val recordedEntry =
+      if (alsoRecorded)
+        s""",{"name":"stand_dep","version":"1.0.0","path":"${standDep10._1}",""" +
+          s""""hashes":["${standDep10._4.head}"]}"""
+      else ""
     val context =
       s"""{"schema_version":1,"libraries":[{"name":"stand_dep","version":"1.1.0",""" +
-        s""""path":"${standDep11._1}","hashes":["${standDep11._4.head}"]$claim}]}"""
+        s""""path":"${standDep11._1}","hashes":["${standDep11._4.head}"]$claim}$recordedEntry]}"""
     val state = List(
       standUser._1 -> standUser._3,
       standDep11._1 -> standDep11._3,
-      "stand-context.json" -> context.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+      "stand-context.json" -> context.getBytes(StandardCharsets.UTF_8)
     ).foldLeft(MemoryMain.State.empty) { case (current, (file, content)) =>
       current.withFile(path(file), MemoryMain.FileContent.Bytes(Bytes.copyFromArray(content))).get
     }
@@ -285,35 +290,33 @@ class InspectLibraryCommandTest extends munit.FunSuite {
   }
 
   test("a declared stand-in answers the root's edge, and the edge is declared by the stand-in") {
-    val (state, code) = standInRun(Some("""["1.0.0"]"""), List("stand_dep@1.1.0"))
+    val (state, code) = standInRun(Some("""["1.0.0"]"""), false, List("stand_dep@1.1.0"))
       .fold(error => fail(error.getMessage), identity)
     assertEquals(code, ExitCode.Success)
     assert(proto.Interfaces.parseFrom(bytes(state, "stand_user.sig")).interfaces.nonEmpty)
     // The projection names the release that answers and the one recorded.
-    val implementation = Json.parserFile.parseAll(text(state, "stand-implementation.json"))
-      .fold(error => fail(error.toString), identity)
-    def nameVersion(json: Json): (String, String) = json match {
+    val projection = text(state, "stand-implementation.json")
+    def field(json: Json, key: String): Json = json match {
       case obj: Json.JObject =>
-        (obj.toMap("name"), obj.toMap("version")) match {
-          case (Json.JString(name), Json.JString(version)) => (name, version)
-          case other => fail(s"unexpected identity $other")
-        }
-      case other => fail(s"unexpected identity $other")
+        obj.toMap.getOrElse(key, fail(s"no $key in ${json.render}"))
+      case _ => fail(s"expected an object with $key: ${json.render}")
     }
-    val edges = implementation match {
-      case obj: Json.JObject =>
-        obj.toMap("edges") match {
-          case Json.JArray(items) => items.toList.collect { case edge: Json.JObject => edge.toMap }
-          case other => fail(s"unexpected edges $other")
-        }
-      case other => fail(s"unexpected projection $other")
+    def string(json: Json): String = json match {
+      case Json.JString(value) => value
+      case _                   => fail(s"expected a string: ${json.render}")
     }
-    assertEquals(edges.map(edge => nameVersion(edge("to"))), List("stand_dep" -> "1.1.0"))
-    assertEquals(edges.map(edge => nameVersion(edge("recorded"))), List("stand_dep" -> "1.0.0"))
-    assertEquals(edges.map(edge => nameVersion(edge("from"))), List("stand_user" -> "1.0.0"))
+    def nameVersion(json: Json): (String, String) =
+      (string(field(json, "name")), string(field(json, "version")))
+    val edges = Json.parserFile.parseAll(projection).map(field(_, "edges")) match {
+      case Right(Json.JArray(items)) => items.toList
+      case _                         => fail(s"expected a projection with edges: $projection")
+    }
+    assertEquals(edges.map(edge => nameVersion(field(edge, "to"))), List("stand_dep" -> "1.1.0"))
+    assertEquals(edges.map(edge => nameVersion(field(edge, "recorded"))), List("stand_dep" -> "1.0.0"))
+    assertEquals(edges.map(edge => nameVersion(field(edge, "from"))), List("stand_user" -> "1.0.0"))
 
     // Declaring the release the root recorded no longer matches.
-    val recorded = failed(standInRun(Some("""["1.0.0"]"""), List("stand_dep@1.0.0")))
+    val recorded = failed(standInRun(Some("""["1.0.0"]"""), false, List("stand_dep@1.0.0")))
     assert(
       recorded.contains("public dependency stand_dep 1.1.0 (standing in for 1.0.0) is not declared"),
       recorded
@@ -321,13 +324,24 @@ class InspectLibraryCommandTest extends munit.FunSuite {
     assert(recorded.contains("stand_dep 1.0.0 is declared public but is not a dependency"), recorded)
 
     // Without the claim the newer release answers nothing.
-    val unclaimed = failed(standInRun(None, List("stand_dep@1.1.0")))
+    val unclaimed = failed(standInRun(None, false, List("stand_dep@1.1.0")))
     assert(
       unclaimed.contains(
         "public dependency stand_dep 1.0.0 is not declared; stand_dep 1.1.0 is declared, " +
           "but not as standing in for 1.0.0"
       ),
       unclaimed
+    )
+
+    // The recorded release declared beside its stand-in leaves the root's
+    // edge with two answers, whichever one the caller declares.
+    val both = failed(standInRun(Some("""["1.0.0"]"""), true, List("stand_dep@1.1.0")))
+    assert(
+      both.contains(
+        "stand_dep 1.0.0 is declared and stand_dep 1.1.0 is declared as standing in for it: " +
+          "keep one of them for a dependency of stand_user 1.0.0"
+      ),
+      both
     )
   }
 

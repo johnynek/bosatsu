@@ -2,6 +2,7 @@ package dev.bosatsu.tool
 
 import cats.data.Chain
 import dev.bosatsu.{Bytes, MemoryMain}
+import dev.bosatsu.library.{Name, Version}
 import org.scalacheck.{Gen, Prop}
 
 class LibraryInspectionTest extends munit.ScalaCheckSuite {
@@ -122,12 +123,10 @@ class LibraryInspectionTest extends munit.ScalaCheckSuite {
     val releases = readContext(standingInFor("""["1.0.0"]"""))
       .fold(error => fail(error.getMessage), identity)
       .releases.fold(fail(_), identity)
-    val parser = dev.bosatsu.library.Name("parser")
-    def version(text: String) =
-      dev.bosatsu.library.Version.parser.parseAll(text).fold(error => fail(error.toString), identity)
+    val parser = Name("parser")
     assertEquals(
-      releases.resolve((parser, version("1.0.0"))),
-      Right((parser, version("1.2.0")))
+      releases.resolve((parser, Version.unsafe("1.0.0"))),
+      Right((parser, Version.unsafe("1.2.0")))
     )
 
     // Not older, another major version, itself, and not a version at all.

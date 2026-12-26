@@ -392,7 +392,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     }
     val context = LibraryInspection.DependencyContext(selected.map {
       case (path, _, _, hashes, identity) =>
-        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes)
+        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes, Nil)
     })
     val contextJson = Json.JObject(List(
       "schema_version" -> Json.JNumberStr("1"),
@@ -720,7 +720,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     }
     val context = LibraryInspection.DependencyContext(selected.map {
       case (path, _, _, hashes, identity) =>
-        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes)
+        LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(path), hashes, Nil)
     })
     val contextJson = Json.JObject(List(
       "schema_version" -> Json.JNumberStr("1"),
@@ -1016,7 +1016,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
     val (libraryPath, library, libraryBytes, hashes) = fixture
     val identity = Name(library.name) -> Library.getVersion(library).get
     val context = LibraryInspection.DependencyContext(List(
-      LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(libraryPath), hashes)
+      LibraryInspection.DeclaredLibraryFile(identity._1, identity._2, file(libraryPath), hashes, Nil)
     ))
     val contextJson = Json.JObject(List(
       "schema_version" -> Json.JNumberStr("1"),
