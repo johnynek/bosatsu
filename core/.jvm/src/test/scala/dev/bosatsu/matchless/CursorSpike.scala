@@ -45,17 +45,28 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
     def write(name: String, text: String): Unit = {
       val _ = Files.writeString(dir.resolve(name), text)
     }
-    val pack = Parser.unsafeParse(Package.parser, source)
-    val pm = PackageMap.typeCheckParsed(
-      NonEmptyList.one((("cursor", LocationMap(source)), pack)),
-      Nil, "<predef>", CompileOptions.Default
-    ).strictToValidated.fold(errs => sys.error(errs.toList.mkString("\n")), identity)
-    val ns = CompilationSource.namespace(pm)
-    val c = ClangGen(pm).renderMain(pack.name, Identifier.Name("main"), Code.Ident("run_main"))
-      .fold(err => sys.error(err.toString), _.render(120))
-    write("probe.c", c)
-    write("probe.py", PythonGen.renderAll(ns, Map.empty, Map.empty)(using summon[Par.EC])(())(pack.name)._2.render(120))
-    val compiled = ns.compiled(())(pack.name)
+    def generate(stem: String, program: String) = {
+      write(s"$stem.bosatsu", program)
+      val pack = Parser.unsafeParse(Package.parser, program)
+      val pm = PackageMap.typeCheckParsed(
+        NonEmptyList.one((("cursor", LocationMap(program)), pack)),
+        Nil, "<predef>", CompileOptions.Default
+      ).strictToValidated.fold(errs => sys.error(errs.toList.mkString("\n")), identity)
+      val ns = CompilationSource.namespace(pm)
+      val c = ClangGen(pm).renderMain(pack.name, Identifier.Name("main"), Code.Ident("run_main"))
+        .fold(err => sys.error(err.toString), _.render(120))
+      write(s"$stem.c", c)
+      val modules = PythonGen.renderAll(ns, Map.empty, Map.empty)(using summon[Par.EC])(())
+      write(s"$stem.py", modules(pack.name)._2.render(120))
+      if (stem == "laws") {
+        // Captured list prefixes use the generated Predef.reverse.
+        val _ = Files.createDirectories(dir.resolve("Bosatsu"))
+        write("Bosatsu/Predef.py", modules(dev.bosatsu.PackageName.PredefName)._2.render(120))
+      }
+      ns.compiled(())(pack.name)
+    }
+    val _ = generate("laws", SequencePatternLaws.replaySource)
+    val compiled = generate("probe", source)
     val codec = MatchlessEdn.exprCodec[Unit]
     write("probe.edn", compiled.map { case (n, e) =>
       val rendered = codec.render(e)

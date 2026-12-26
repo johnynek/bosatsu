@@ -24,6 +24,26 @@ benchmark to `base` and `cursor`. Only the latter enables
 or `--only cursor` to run just the spike. The flag selects the lowering.
 Both modes understand the new nodes in an input Matchless tree.
 
+To run only the [String and List laws](matchless-optimization-tasks.md#23-check-equivalent-patterns-with-scalacheck)
+in the Value interpreter, use
+
+```sh
+for flag in true false
+do
+  sbt -Dsbt.supershell=false -Dbosatsu.cursorSpike=$flag \
+    'coreJVM/testOnly dev.bosatsu.matchless.SequencePatternLawsTest'
+done
+```
+
+Each run checks 60 general cases and 60 delimiter retries plus a shared
+replay sample. Each case runs through the default typed and local
+optimizations and through raw Matchless lowering with typed passes off.
+The Python driver above writes `laws.bosatsu`, `laws.c` and `laws.py`
+for the same replay sample. It passes the subjects to generated functions
+at runtime and checks the selected branch and every capture against the
+Scala oracle. A failing backend reports the representation and zero-based
+index into the corresponding list in `laws.bosatsu`.
+
 The Matchless, evaluation and backend suites passed with both flag settings.
 To repeat those checks, run
 
@@ -151,8 +171,12 @@ generated code shapes and EDN round trips. Cases include embedded NULs,
 short and heap strings, astral delimiters, overlapping retries and empty
 captures. Native checks also cover the maximum cursor, aliased inputs,
 empty needles and unchanged destinations on failure. The ScalaCheck EDN
-and ordering suites generate all six nodes. The proposed full equivalence
-laws for string and list patterns and parser benchmarks remain open.
+and ordering suites generate all six nodes. The
+[equivalence suite](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
+replays 17 boundary cases and 13 seeded ScalaCheck cases on all three
+backends. These expand to 94 pairs of functions per backend and flag
+setting, including the guard and branch variants. Parser benchmarks
+remain open.
 
 The spike covers unguarded literal runs with captures, one guarded delimiter
 between globs, a single character with an optional tail and lists with ignored

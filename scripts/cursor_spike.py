@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import shlex
 import statistics
+import sys
 import subprocess
 import timeit
 
@@ -59,6 +60,39 @@ def check_python(module, spike):
             print(f"Python {name} {size} {1e9 * statistics.median(samples[1:]) / n:.1f} ns/op")
 
 
+def compile_native(directory, flags, source, name):
+    exe = directory / name
+    subprocess.run(["clang", "-std=gnu11", "-DGC_THREADS", "-O3", "-flto",
+                    "-Ic_runtime", f"-I{directory}", source,
+                    "c_runtime/bosatsu_runtime.c", "c_runtime/bosatsu_ext_Bosatsu_l_Predef.c",
+                    *flags, "-o", str(exe)], cwd=ROOT, check=True)
+    return str(exe)
+
+
+def check_laws(directory, flags, spike):
+    assert ("bsts_cursor_find(" in (directory / "laws.c").read_text()) == spike
+    # Each run imports the Predef compiled in the corresponding mode.
+    sys.path.insert(0, str(directory))
+    try:
+        groups = runpy.run_path(str(directory / "laws.py"))["main"]
+    finally:
+        sys.path.pop(0)
+        sys.modules.pop("Bosatsu.Predef", None)
+    assert len(groups) == 2
+    counts = []
+    for form, xs in zip(("String", "List[Char]"), groups):
+        i = 0
+        while xs[0]:
+            _, (predicate, arg), xs = xs
+            assert predicate(arg), (form, i, arg)
+            i += 1
+        counts.append(i)
+    assert counts[0] and counts[0] == counts[1]
+    print(f"Python equivalence checks passed on {counts[0]} pairs")
+    exe = compile_native(directory, flags, "scripts/cursor_laws.c", "laws")
+    subprocess.run([exe], check=True)
+
+
 def run(directory, spike, generate):
     directory = directory.resolve()
     directory.mkdir(exist_ok=True, parents=True)
@@ -94,18 +128,15 @@ def run(directory, spike, generate):
     check_python(runpy.run_path(str(directory / "probe.py")), spike)
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--libs", "--cflags", "libuv", "bdw-gc"], text=True))
-    exe = directory / "bench"
-    subprocess.run(["clang", "-std=gnu11", "-DGC_THREADS", "-O3", "-flto",
-                    "-Ic_runtime", f"-I{directory}", "scripts/cursor_spike.c",
-                    "c_runtime/bosatsu_runtime.c", "c_runtime/bosatsu_ext_Bosatsu_l_Predef.c",
-                    *flags, "-o", str(exe)], cwd=ROOT, check=True)
-    subprocess.run([str(exe)] + (["cursor"] if spike else []), check=True)
+    check_laws(directory, flags, spike)
+    exe = compile_native(directory, flags, "scripts/cursor_spike.c", "bench")
+    subprocess.run([exe] + (["cursor"] if spike else []), check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--reuse", action="store_true", help="use existing probe.c and probe.py")
+    parser.add_argument("--reuse", action="store_true", help="reuse generated probes and equivalence cases")
     parser.add_argument("--only", choices=["base", "cursor"])
     args = parser.parse_args()
     for mode in ([args.only] if args.only else ["base", "cursor"]):

@@ -206,32 +206,37 @@ linear traversal quadratic.
 
 ### 2.3 Check equivalent patterns with ScalaCheck
 
-- [ ] Extend the [exhaustive split tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala)
-  with a generator for a subject, a pattern and a guard in the common
-  language. Render each case as both a `String` and a `List[Char]`. Expand a
-  literal into individual characters, map `$.{c}` to `c` and `${xs}` to
-  `*xs`, and translate wildcards likewise. Separate globs with at least one
-  item. Generate ordered alternatives with the same binders and translate
-  guards over captures, such as equality and prefix tests, to both forms.
-  Shrink the shared case so both renderings stay valid.
-- [ ] Build an independent oracle over small vectors of Unicode scalar values.
-  Enumerate arms and legal splits in language order, test each complete
-  binding with the generated guard and take the first accepted result.
-  Represent failure distinctly from a successful match with empty captures.
-  Normalize strings and captured spans to code point sequences before comparison.
-- [ ] **Equivalence.** Require both normalized results to equal the oracle's
-  result, including success, selected branch and every bound value. Run with
-  optimizations on and off. When several splits yield identical values, use
-  named spans to make the split observable in additional cases.
-- [ ] **Priority and retry.** An always-true guard must agree with no guard.
-  Rejecting early candidates must select the first later acceptable split
-  or fall through when none exists. Include guards on several captures,
-  overlapping delimiters, repeated literals, competing arms and all-reject
-  cases. Retain separate list tests for nested patterns and item unions.
-- [ ] Exercise empty inputs and captures, exact boundaries, ASCII, multibyte
-  and astral characters, and embedded NULs. Replay a reproducible sample and
-  minimized counterexamples through the interpreter, C and Python against
-  the same oracle.
+[SequencePatternLawsTest](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
+extends the [exhaustive split tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala).
+Run the suite in separate JVMs because the compiler reads the spike flag
+once. The [replay instructions](matchless-cursor-spike.md#reproduce) also
+cover generated C and Python.
+
+- [x] Generate a subject, a pattern and a guard in the common language.
+  Render each case as both a `String` and a `List[Char]`. Expand a literal into
+  individual characters, map `$.{c}` to `c` and `${xs}` to `*xs`, and translate
+  wildcards likewise. Separate globs with at least one item. Competing
+  alternatives share binders. Shrinking removes corresponding parts from
+  both arms and drops conditions that would lose their binding.
+- [x] Use an independent oracle over vectors of Unicode scalar values.
+  Enumerate arms in order and span lengths from shortest to longest.
+  Test each complete binding with the guard and take the first accepted
+  result. Encode failure as `None` and success as `Some((branch, captures))`.
+  Encode each captured sequence of code points in the subject's type,
+  including a singleton sequence for a captured character.
+- [x] **Equivalence.** Check both compiled functions against the oracle
+  with default optimizations and with raw lowering and typed passes off.
+  Check unions with a shared body and separate cases with distinct tags
+  to observe branch priority.
+- [x] **Priority and retry.** Check no guard, `if True` and a generated
+  guard against the same search order. Exercise equality and prefix tests,
+  guards on several captures, overlapping delimiters, repeated literals,
+  competing arms and all-reject cases. Keep separate list tests for nested
+  patterns and item unions.
+- [x] Exercise empty inputs and captures, exact boundaries, ASCII, multibyte
+  and astral characters, and embedded NULs. Replay a reproducible sample
+  against the same oracle in Value, C and Python. Add minimized failures
+  to the shared boundary cases.
 
 ### 2.4 Verify generated code and search cost
 
