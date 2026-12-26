@@ -5,26 +5,44 @@ import cats.data.NonEmptyList
 import cats.implicits._
 import dev.bosatsu.Identifier.Bindable
 
-/** Substitution at a lambda boundary. Applying a lambda replaces its slots
-  * with operands from the calling scope. Building a lambda replaces static
-  * slots with their values and compacts the remaining slot indices.
+/** Rewrites closure slots at a lambda boundary. Static substitution happens
+  * before simplifying the body. Dynamic slot compaction happens afterwards.
+  *
+  * For example, `inlineStaticCaptures` in SimplifyKnownConditions can resolve
+  * `foo` in `[a foo b]` to `42` in the enclosing scope. Given `[a 42 b]`,
+  * `fromAtoms` keeps `[a b]` and rewrites the body
+  * `(if (int/= slot-1 42) slot-2 slot-0)` to
+  * `(if (int/= 42 42) slot-1 slot-0)`.
+  *
+  * SimplifyKnownConditions can now fold the branch to `slot-1`.
+  * Only `b` is still used, so `compactDynamicSlots` drops `a` and rewrites
+  * the body to `slot-0`.
   */
 private[matchless] object ClosureSlots {
+  /** When inlining a call, replace the callee's slots with references from
+    * the caller. ApplyArgs has already made the binders safe for substitution.
+    */
   def substitute[A](slots: Vector[Capture], body: Expr[A]): Expr[A] =
     if (slots.isEmpty) body else rewrite(slots, body).value
 
+  /** Each input capture corresponds to one slot in the original body.
+    * Lambda.withCaptures supplies the initial atoms. SimplifyKnownConditions
+    * calls this again when it resolves a capture to a literal or global.
+    */
   def fromAtoms[A](
-      values: List[Atom[A]],
+      captures: List[Atom[A]],
       recursiveName: Option[Bindable],
       args: NonEmptyList[Bindable],
       body: Expr[A]
   ): Lambda[A] =
-    build(values, recursiveName, args, body).value
+    buildWithStaticSubstitution(captures, recursiveName, args, body).value
 
-  // Folding a branch can remove the last use of a dynamic slot.
-  // Inlining can also make two slots refer to the same immutable local.
-  // Any work to create these values is already bound outside the lambda.
-  def compact[A](fn: Lambda[A]): Lambda[A] = {
+  /** Remove unused or duplicate dynamic captures after simplifying the body.
+    * `buildWithStaticSubstitution` has already replaced static atoms in the
+    * body, so this rewrite only renumbers slots. Any work to create the
+    * captured values is already bound outside the lambda.
+    */
+  def compactDynamicSlots[A](fn: Lambda[A]): Lambda[A] = {
     val count = fn.captures.length
     if (count == 0) fn
     else {
@@ -40,25 +58,26 @@ private[matchless] object ClosureSlots {
       else {
         val indices = kept.zipWithIndex.toMap
         val slots = fn.captures.toVector
-        def lookup(i: Int): Capture =
+        def lookup(i: Int): ClosureSlot =
           ClosureSlot(slots.lift(i).flatMap(indices.get).getOrElse(i))
         fn.copy(captures = kept, body = rewrite(lookup, fn.body).value)
       }
     }
   }
 
-  private def build[A](
-      values: List[Atom[A]],
+  private def buildWithStaticSubstitution[A](
+      captures: List[Atom[A]],
       recursiveName: Option[Bindable],
       args: NonEmptyList[Bindable],
       body: Expr[A]
   ): Eval[Lambda[A]] = {
-    val captures = values.collect { case c: Capture => c }
-    if (captures.length == values.length)
-      Eval.now(Lambda(captures, recursiveName, args, body))
+    val dynamicCaptures = captures.collect { case c: Capture => c }
+    if (dynamicCaptures.length == captures.length)
+      Eval.now(Lambda(dynamicCaptures, recursiveName, args, body))
     else {
+      // Index by the original slot. Only dynamic captures consume a new slot.
       var next = 0
-      val slots = values.iterator.map {
+      val replacements = captures.iterator.map {
         case v: StaticAtom[A] => v
         case _: Capture =>
           val slot = ClosureSlot(next)
@@ -67,8 +86,8 @@ private[matchless] object ClosureSlots {
       }.toVector
       // The EDN reader also builds open fragments. Preserve an unbound
       // index there. Applying a lambda still requires every slot to exist.
-      def lookup(i: Int): Atom[A] = slots.lift(i).getOrElse(ClosureSlot(i))
-      rewrite(lookup, body).map(Lambda(captures, recursiveName, args, _))
+      def lookup(i: Int): Atom[A] = replacements.lift(i).getOrElse(ClosureSlot(i))
+      rewrite(lookup, body).map(Lambda(dynamicCaptures, recursiveName, args, _))
     }
   }
 
@@ -96,9 +115,9 @@ private[matchless] object ClosureSlots {
         case value: CheapExpr[A] => cheap(value)
         case fn @ Lambda(captures, rec, args, inner) =>
           // Only the captures use the parent's indices. If any become
-          // static, build remaps the child's separate slot namespace.
+          // static, rebuild the child's own slot mapping for its body.
           if (captures.isEmpty) Eval.now(fn)
-          else build(captures.map(capture), rec, args, inner)
+          else buildWithStaticSubstitution(captures.map(capture), rec, args, inner)
         case App(fn, args) =>
           // Reducing here could introduce a binder that shadows a caller
           // argument before betaInline substitutes it.

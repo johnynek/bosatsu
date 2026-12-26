@@ -327,9 +327,11 @@ object SimplifyKnownConditions {
       ex match {
         case fn: Lambda[A] =>
           val rewritten = inlineStaticCaptures(fn, env)
-          // Only the slots cross into the new scope.
+          // The body sees the substituted atoms and its own slots. Start
+          // with a fresh environment so outer bindings cannot leak in.
           val body = recurExpr(rewritten.body, emptyEnv)
-          simplifyLambda(ClosureSlots.compact(rewritten.copy(body = body)))
+          // Folding a branch can remove the last use of a dynamic slot.
+          simplifyLambda(ClosureSlots.compactDynamicSlots(rewritten.copy(body = body)))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond, env), recurExpr(effectExpr, env), result)
         case App(fn, args) =>

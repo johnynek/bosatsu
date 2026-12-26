@@ -108,6 +108,19 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [x] 7)")
   }
 
+  test("static substitution exposes a branch before dynamic slots are compacted") {
+    // The example in ClosureSlots. Building the lambda substitutes 42 and
+    // renumbers b, but both branches still refer to dynamic captures.
+    val fn = ml"(fn [x] {:captures [a 42 b]} (if (int/= slot-1 42) slot-2 slot-0))"
+    assertEquals(fn, ml"(fn [x] {:captures [a b]} (if (int/= 42 42) slot-1 slot-0))")
+
+    // Once the branch folds, only b needs a slot.
+    assertEquals(
+      optimize(ml"(fn [a b] $fn)"),
+      ml"(fn [a b] (fn [x] {:captures [b]} slot-0))"
+    )
+  }
+
   test("folding a condition drops the last dynamic capture of a returned function") {
     val input = ml"""
       (fn [a]

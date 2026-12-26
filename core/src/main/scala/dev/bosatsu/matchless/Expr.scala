@@ -530,15 +530,28 @@ object Expr {
   */
 sealed trait CheapExpr[+A] extends Expr[A]
 
-/** An immutable reference or literal. A projection may depend on a guard
-  * and a mutable read may change, so neither is an atom.
+/** An immutable reference or literal. The sealed hierarchy groups the cases
+  * by what a closure needs to store.
+  *
+  * {{{
+  * Atom[A]       = Capture | StaticAtom[A]
+  * Capture       = Local | LocalAnon | ClosureSlot
+  * StaticAtom[A] = Global[A] | Literal | LitInt64
+  * }}}
+  *
+  * A projection may depend on a guard and a mutable read may change, so
+  * neither is an atom. Lambda.withCaptures binds each to a fresh local.
   */
 sealed trait Atom[+A] extends CheapExpr[A]
 
-/** A closure slot holds a reference in the enclosing scope. */
+/** A reference in the enclosing scope. The closure stores the value it
+  * denotes at creation, even if a lambda parameter shadows its name.
+  */
 sealed trait Capture extends Atom[Nothing]
 
-/** A literal or scoped global can be read in any lambda body. */
+/** A literal or scoped global has the same meaning inside the lambda.
+  * It can replace a slot directly in the body.
+  */
 sealed trait StaticAtom[+A] extends Atom[A]
 
 // name is set for recursive (but not tail recursive) methods
@@ -555,24 +568,25 @@ case class Lambda[+A](
 }
 
 object Lambda {
-  /** Evaluate computations and mutable reads once, in capture order, in the
-    * enclosing scope. Inline globals and literals into the body. Only
-    * references to immutable locals and enclosing slots need storage.
+  /** The input captures correspond to the original slots in the body.
+    * Evaluate each non-atom once, in capture order, in the enclosing scope.
+    * ClosureSlots.fromAtoms then substitutes static atoms and leaves only
+    * dynamic references in Lambda.captures.
     */
   def withCaptures[A](
-      values: List[Expr[A]],
+      captures: List[Expr[A]],
       recursiveName: Option[Bindable],
       args: NonEmptyList[Bindable],
       body: Expr[A]
   ): Expr[A] = {
     // In an interpolated or decoded expression a later operand can already
     // read an anonymous local. Never shadow it with an earlier snapshot.
-    lazy val used = values.foldLeft(ExprTraversal.allLocalAnonIds(body)) {
+    lazy val used = captures.foldLeft(ExprTraversal.allLocalAnonIds(body)) {
       (ids, value) => ids ++ ExprTraversal.allLocalAnonIds(value)
     }
     var next = 0L
     val bindings = List.newBuilder[(LocalAnon, Expr[A])]
-    val captures = values.map {
+    val atoms = captures.map {
       case value: Atom[A] => value
       case value =>
         while (used(next)) next += 1
@@ -581,7 +595,7 @@ object Lambda {
         bindings += ((local, value))
         local
     }
-    val fn = ClosureSlots.fromAtoms(captures, recursiveName, args, body)
+    val fn = ClosureSlots.fromAtoms(atoms, recursiveName, args, body)
     Let.bindAnons(bindings.result(), fn)
   }
 }
