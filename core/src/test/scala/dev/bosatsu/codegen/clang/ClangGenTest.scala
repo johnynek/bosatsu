@@ -446,6 +446,23 @@ main = classify
     }
   }
 
+  test("direct comparisons use the zero, string, and code point operations") {
+    val fn = ml"""
+      (fn [n s t a b]
+        [(if (= n 0) 1 0)
+         (if (int/< 0 n) 1 0)
+         (if (str/< s t) 1 0)
+         (if (str/= s t) 1 0)
+         (if (char/> a b) 1 0)
+         (if (char/= a b) 1 0)])
+    """
+    val code = renderMatchlessMain(fn, Map.empty)
+    assertEquals("bsts_integer_cmp_zero".r.findAllIn(code).length, 2, code)
+    assertEquals("bsts_string_cmp".r.findAllIn(code).length, 1, code)
+    assertEquals("bsts_string_equals".r.findAllIn(code).length, 1, code)
+    assertEquals("bsts_char_code_point_from_value".r.findAllIn(code).length, 2, code)
+  }
+
   test("embedded NUL string comparisons negate equality and share one literal") {
     val fn = ml"""
       (fn [s]
@@ -533,6 +550,44 @@ main = foo_before_bar
       .findAllMatchIn(code)
       .map(_.group(1).nn)
       .toList
+
+  test("a lifted callback can call its enclosing function without boxing it") {
+    val fn = ml"(fn loop [x] (if x (Test/use (fn [a] (if a true (Test/loop a)))) false))"
+    val code = renderMatchlessProgram(
+      List(
+        Identifier.Name("use") -> ml"(fn [f] (f false))",
+        Identifier.Name("loop") -> fn,
+        Identifier.Name("main") -> ml"(Test/loop true)"
+      ),
+      Map.empty
+    )
+    val symbol = "bsts_glob_Test_l_loop"
+    val decl = code.indexOf(s"static BValue $symbol(")
+    val lifted = code.indexOf("static BValue bsts_c_t_lambda")
+    val call = code.indexOf(s"$symbol(", lifted)
+    val body = code.lastIndexOf(s"static BValue $symbol(")
+    assert(decl >= 0 && decl < lifted && lifted < call && call < body, code)
+    assert(!staticUnaryFunctions(code).valuesIterator.contains(symbol), code)
+  }
+
+  test("an indirect global callee inside a loop is prepared once") {
+    val make = ml"(fn [x] (fn [s] {:captures [x]} (if s slot-0 false)))"
+    val fn = ml"""
+      (fn [x] (let-mut [!0]
+        (do (set! !0 x) (while !0 (do (set! !0 (Test/digit !0)) nil)) !0)))
+    """
+    val code = renderMatchlessProgram(
+      List(
+        Identifier.Name("make") -> make,
+        Identifier.Name("digit") -> ml"(Test/make false)",
+        Identifier.Name("main") -> fn
+      ),
+      Map.empty
+    )
+    val prepare = code.indexOf("bsts_prepare_call(bsts_glob_Test_l_digit())")
+    val loop = code.indexOf("while (")
+    assert(prepare >= 0 && prepare < loop && loop < code.indexOf("call_prepared1("), code)
+  }
 
   test("a recursive function passed as a value has a declaration before its static closure") {
     val code = renderedC(
@@ -2552,7 +2607,7 @@ main = same
     }
   }
 
-  test("numeric comparison observations avoid Comparison tag inspection in C") {
+  test("builtin comparison observations avoid Comparison tag inspection in C") {
     val pm = typeCheckPackages(
       List(
         float64Pack,
@@ -2560,6 +2615,12 @@ main = same
         """package Test
           |
           |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64
+          |
+          |def before_string(x, y):
+          |  cmp_String(x, y) matches LT
+          |
+          |def before_char(x, y):
+          |  cmp_Char(x, y) matches LT
           |
           |def lte_zero(x):
           |  cmp_Int(x, 0) matches LT | EQ
@@ -2606,6 +2667,8 @@ main = same
           |    case GT: y
           |
           |main = (
+          |  before_string,
+          |  before_char,
           |  lte_zero,
           |  gte,
           |  neq,
@@ -2636,6 +2699,14 @@ main = same
         fail(err.toString)
       case Right(doc) =>
         val rendered = doc.render(120)
+
+        val beforeString = extractCFunction(rendered, "_l_before__string(BValue")
+        assert(beforeString.contains("bsts_string_cmp("), beforeString)
+        assert(!beforeString.contains("get_variant("), beforeString)
+
+        val beforeChar = extractCFunction(rendered, "_l_before__char(BValue")
+        assert(beforeChar.contains("bsts_char_code_point_from_value("), beforeChar)
+        assert(!beforeChar.contains("get_variant("), beforeChar)
 
         val lteZero = extractCFunction(rendered, "_l_lte__zero(BValue")
         assert(lteZero.contains("bsts_integer_cmp_zero"), lteZero)

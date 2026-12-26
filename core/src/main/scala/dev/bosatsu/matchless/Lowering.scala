@@ -64,7 +64,7 @@ object Lowering {
     postLoweringCleanup((for {
       c <- RefSpace.allocCounter
       expr <- fromLetRaw(from, name, rec, te, variantOf, c)
-    } yield expr).run.value, localPassOptions)
+    } yield expr).run.value, localPassOptions, CleanupPhase.Local)
 
   def fromLetRaw[A, B: Order](
       from: B,
@@ -109,7 +109,7 @@ object Lowering {
       localPassOptions: LocalPassOptions
   ): F[Expr[B]] =
     fromLetRaw(from, name, rec, te, variantOf, makeAnon)
-      .map(postLoweringCleanup(_, localPassOptions))
+      .map(postLoweringCleanup(_, localPassOptions, CleanupPhase.Local))
 
   // we need a TypeEnv to inline the creation of structs and variants
   def fromLetRaw[F[_]: Monad: Defer, A, B: Order](
@@ -123,8 +123,6 @@ object Lowering {
 
     val patterns = new PatternCompiler(from, variantOf, makeAnon)
 
-    val eqIntName = PredefNames.eq_Int
-    val eqFloat64Name = PredefName.value("eq_Float64")
     val someConstructor = PredefNames.Some
     val noneConstructor = PredefName.constructor("None")
 
@@ -168,21 +166,6 @@ object Lowering {
     // as the native implementations of those externals are the standard
     // runtime's. The compiler does not check native code (see
     // Int64Intrinsics).
-    def eqBuiltinDomain(
-        pack: PackageName,
-        fnName: Bindable
-    ): Option[BuiltinCompareDomain] =
-      if ((pack == PackageName.PredefName) && (fnName == eqIntName))
-        Some(BuiltinCompareDomain.IntDomain)
-      else if ((pack == PackageName.PredefName) && (fnName == eqFloat64Name))
-        Some(BuiltinCompareDomain.Float64Domain)
-      else
-        Int64Intrinsics.get(pack, fnName) match {
-          case Some(Int64Intrinsics.Intrinsic.EqInt64) =>
-            Some(BuiltinCompareDomain.Int64Domain)
-          case _ => None
-        }
-
     def maybeLiteralIntValue(expr: TypedExpr[A]): Option[java.math.BigInteger] =
       expr match {
         case TypedExpr.Literal(Lit.Integer(value), _, _) =>
@@ -191,7 +174,6 @@ object Lowering {
           None
       }
 
-    // Sound for the same reason as the builtin compares above.
     def maybeLiteralInt64App(
         fn: TypedExpr[A],
         args: List[TypedExpr[A]]
@@ -216,7 +198,7 @@ object Lowering {
 
     case class LambdaState(
         name: Option[Bindable],
-        slots: Map[Bindable, Expr[B]]
+        slots: Map[Bindable, Capture]
     ) {
       def names: Set[Bindable] =
         slots.keySet ++ name.iterator
@@ -234,13 +216,13 @@ object Lowering {
           else copy(slots = slots1)
         }
 
-      def apply(b: Bindable): Expr[B] =
+      def apply(b: Bindable): Capture =
         slots.get(b) match {
           case Some(expr) => expr
           case None       => Local(b)
         }
 
-      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Expr[B]]) =
+      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Capture]) =
         name match {
           case None =>
             val newSlots = frees.iterator.zipWithIndex.map { case (b, idx) =>
@@ -272,22 +254,9 @@ object Lowering {
         case SetMut(mut, e) => SetMut(mut, substituteLocals(m, e))
         case And(b1, b2)    =>
           And(substituteLocalsBool(m, b1), substituteLocalsBool(m, b2))
-        case CompareLit(x, rel, l) =>
-          CompareLit(substituteLocalsCheap(m, x), rel, l)
-        case CompareInt(left, rel, right) =>
-          CompareInt(
-            substituteLocalsCheap(m, left),
-            rel,
-            substituteLocalsCheap(m, right)
-          )
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(
-            substituteLocalsCheap(m, left),
-            rel,
-            substituteLocalsCheap(m, right)
-          )
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(
+        case Compare(domain, left, rel, right) =>
+          Compare(
+            domain,
             substituteLocalsCheap(m, left),
             rel,
             substituteLocalsCheap(m, right)
@@ -295,8 +264,6 @@ object Lowering {
         case EqualsNat(x, n) =>
           EqualsNat(substituteLocalsCheap(m, x), n)
         case TrueConst                           => TrueConst
-        case CheckVariant(expr, expect, sz, fam) =>
-          CheckVariant(substituteLocalsCheap(m, expr), expect, sz, fam)
         case CheckVariantSet(expr, expect, sz, fam) =>
           CheckVariantSet(substituteLocalsCheap(m, expr), expect, sz, fam)
         case LetBool(b, a, in) =>
@@ -357,9 +324,9 @@ object Lowering {
           // outer substitution map. The body additionally excludes lambda-bound
           // names (args and optional recursive name).
           val bodyMap = m -- as.toList -- r.toList
-          val c1 = c.map(substituteLocals(m, _))
+          val c1 = c.map(substituteLocalsCheap(m, _))
           val b1 = substituteLocals(bodyMap, b)
-          Lambda(c1, r, as, b1)
+          Lambda.withCaptures(c1, r, as, b1)
         case WhileExpr(c, ef, r) =>
           WhileExpr(substituteLocalsBool(m, c), substituteLocals(m, ef), r)
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
@@ -800,7 +767,7 @@ object Lowering {
                       TypedExpr.Global(pack, fnName: Bindable, _, _),
                       NonEmptyList(left, right :: Nil)
                     ) =>
-                  eqBuiltinDomain(pack, fnName) match {
+                  BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
                     case Some(domain) =>
                       (
                         loop(left, unnameSlots),

@@ -122,32 +122,14 @@ private[matchless] object MatchlessTreeDiff {
           n.ident == m.ident
         }
         case _: TrueConst.type => matches { case _: TrueConst.type => true }
-        case CompareLit(a, r, l) => matches { case CompareLit(b, s, k) =>
-          child("compare", a, b)
-          r == s && Lit.eqLit.eqv(l, k)
-        }
-        case CompareInt(a, r, b) => matches { case CompareInt(c, s, d) =>
-          child("int.right", b, d)
-          child("int.left", a, c)
-          r == s
-        }
-        case CompareInt64(a, r, b) => matches { case CompareInt64(c, s, d) =>
-          child("i64.right", b, d)
-          child("i64.left", a, c)
-          r == s
-        }
-        case CompareFloat64(a, r, b) => matches { case CompareFloat64(c, s, d) =>
-          child("f64.right", b, d)
-          child("f64.left", a, c)
-          r == s
+        case Compare(dom, a, r, b) => matches { case Compare(other, c, s, d) =>
+          child("compare.right", b, d)
+          child("compare.left", a, c)
+          dom == other && r == s
         }
         case EqualsNat(a, n) => matches { case EqualsNat(b, m) =>
           child("nat", a, b)
           n.isZero == m.isZero
-        }
-        case CheckVariant(a, t, n, f) => matches { case CheckVariant(b, u, m, g) =>
-          child("variant", a, b)
-          t == u && n == m && f == g
         }
         case CheckVariantSet(a, ts, n, f) => matches { case CheckVariantSet(b, us, m, g) =>
           child("variant-set", a, b)

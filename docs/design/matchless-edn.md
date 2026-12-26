@@ -126,7 +126,7 @@ The decoder never guesses from a binder's name, its value or the last token.
 ```
 
 The condition requires a predicate, so the first vector produces **two nested
-`LetBool` nodes** ending in `CompareLit`. The true branch requires an expression,
+`LetBool` nodes** ending in `Compare`. The true branch requires an expression,
 so the second produces **two nested `Let` nodes** ending in `Local(y)`. In both
 vectors each initializer is an ordinary `Expr`. The second initializer can use
 the first binding. A `LetBool` binds a value and continues with a predicate.
@@ -228,11 +228,10 @@ is a two-argument constructor, `(enum 1 [0 2] x xs)` applies it, and
 entry for `(variant? v 1 [0 2])`. Struct projections still need an explicit
 size because they carry no family.
 
-For `variant-set?`, use the common arity of the selected tags. When the
-arities differ, use zero for the tag-only test, as in `SwitchVariant.toIfElse`.
-For example, `(variant-set? v [1 2] [0 2 2])` has size two and
-`(variant-set? v [0 1] [0 2 2])` has size zero. Every selected tag must
-index the family when inferring a size.
+Both `variant?` and `variant-set?` test membership in a nonempty list of tags.
+Every tag must index the family when the size is omitted. The family gives
+each tag its own arity. A mixed set such as `(variant-set? v [0 1] [0 2])`
+has no common size. An explicit size of zero on this set survives printing.
 
 All four forms also accept an explicit size immediately before the family.
 The printer uses it only when inference would lose information. For example,
@@ -247,7 +246,7 @@ This also lets optimizer tests represent inconsistent metadata such as
 | `(f x y)`, `(Test/f x)`, `((fn [x] x) y)` | `App` of any expression to one or more arguments |
 | `(app fn x)` | Explicit call of a local named `fn` |
 | `(fn [x y] e)`, `(fn self [x] (self x))` | `Lambda` with nonempty bindable parameters and an optional recursive name |
-| `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered capture expressions |
+| `(fn [x] {:captures [k]} (slot-0 x))` | `Lambda` with explicit, ordered captures |
 | `(let [x e] body)`, `(let [%0 e1 y e2] body)` | One or more sequential `Let` nodes |
 | `(let-mut [!0 !1] body)` | Two nested `LetMut` nodes with uninitialized cells |
 | `(if b yes no)`, `(when b yes)`, `(when-not b no)` | `If`. The omitted branch in a `when` form is exactly `nil` |
@@ -269,6 +268,14 @@ The optional name before the parameter vector sets `recursiveName`,
 even when unused. The optional map after the vector takes only `:captures`.
 Omit it for an empty list. Require exactly one body. Never infer captures or
 rewrite calls to `recur`. Preserve the names of all arguments and slots.
+
+**Captures.** The reader accepts expressions in the capture vector. A
+`Lambda` stores only immutable locals, enclosing closure slots, globals and
+literals. For every other operand the reader inserts a fresh `let` binding
+at the point of closure creation, in vector order. For example, the printer
+renders `(fn [x] {:captures [!0]} slot-0)` as
+`(let [%0 !0] (fn [x] {:captures [%0]} slot-0))`. Later writes to `!0`
+leave the captured value unchanged.
 
 **Bindings.** Always print a vector, including for a single binding. Group
 maximal runs of the same kind. Require nonempty vectors, complete pairs for
@@ -331,12 +338,12 @@ The tests of `if`, `when`, `when-not`, `cond` and `while`, the argument of
 | Spelling | Meaning |
 | --- | --- |
 | `true` | `TrueConst`. There is no `FalseConst` |
-| `(= c l)`, `(not= c l)`, `(< c l)`, `(<= c l)`, `(> c l)`, `(>= c l)` | `CompareLit` with `Eq`, `Ne`, `Lt`, `Lte`, `Gt`, `Gte` respectively |
-| `(int/< x y)`, `(i64/not= x y)`, `(f64/<= x y)` | `CompareInt`, `CompareInt64`, `CompareFloat64`. Each namespace supports all six relations on two cheap operands |
+| `(= c l)`, `(not= c l)`, `(< c l)`, `(<= c l)`, `(> c l)`, `(>= c l)` | `Compare` in the domain of literal `l` with `Eq`, `Ne`, `Lt`, `Lte`, `Gt`, `Gte` respectively |
+| `(int/< x y)`, `(i64/not= x y)`, `(f64/<= x y)`, `(str/> x y)`, `(char/= x y)` | `Compare(domain, x, rel, y)`. Each namespace supports all six relations on two cheap operands |
 | `(nat/zero? c)`, `(nat/succ? c)` | `EqualsNat` with the corresponding `DataRepr.Nat` |
 | `(and b1 b2 b3)` | `And(b1, And(b2, b3))` |
-| `(true? c)`, `(false? c)` | `CheckVariant(c, tag, 0, List(0, 0))` for tag 1 and 0 respectively |
-| `(variant? c tag fam)` | `CheckVariant` |
+| `(true? c)`, `(false? c)` | `CheckVariantSet.one(c, tag, List(0, 0))` for tag 1 and 0 respectively |
+| `(variant? c tag fam)` | `CheckVariantSet.one(c, tag, fam)` |
 | `(variant-set? c [tag ...] fam)` | `CheckVariantSet` with a nonempty tag vector, including singletons |
 | `(set! !0 e)` | `SetMut`, which returns true |
 | `(let [x e1 y e2] b)`, `(let-mut [!0 !1] b)` | Sequential `LetBool` and `LetMutBool` nodes with a predicate body |
@@ -349,8 +356,13 @@ operands. `true` itself is always `TrueConst` in this position.
 Require at least two operands for `and`. Flatten only the right branch.
 `(and (and a b) c)` retains a nested first operand. Preserve sizes even when
 zero denotes a tag-only check on a family with payloads. Never sort, merge
-or deduplicate tag sets. A literal comparison takes a `Lit` on the right, so
-`(= x 0)` and `(int/= x 0)` are distinct. Reject `(= x y)` in predicate position
+or deduplicate tag sets. A singleton set prints as the corresponding single
+tag test, including the abbreviations for Boolean values.
+
+An unqualified comparison takes a `Lit` on the right. For example, `(= x 0)`
+and `(int/= x 0)` both print as `(= x 0)`. Keep the namespace if the right
+operand cannot identify the domain, including `LitInt64` and raw trees where
+the domain disagrees with the literal. Reject `(= x y)` in predicate position
 and suggest a typed comparison.
 
 ```clojure

@@ -29,17 +29,8 @@ object ReuseConstructors {
 
     def isImmutableCheap(ex: Expr[A]): Boolean =
       ex match {
-        case Local(_) | ClosureSlot(_) | LocalAnon(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) =>
-          true
-        case ge: GetEnumElement[?] =>
-          isImmutableCheap(ge.arg)
-        case gs: GetStructElement[?] =>
-          isImmutableCheap(gs.arg)
-        case LocalAnonMut(_) =>
-          false
-        case _ =>
-          false
+        case cheap: CheapExpr[A] => !Expr.readsMutable(cheap)
+        case _                   => false
       }
 
     // Only share constructor creation with immutable cheap args.
@@ -313,9 +304,7 @@ object ReuseConstructors {
         case LetMutBool(name, in) =>
           val (in1, st1) = recurBool(in, st)
           (LetMutBool(name, in1), st1)
-        case CompareLit(_, _, _) | CompareInt(_, _, _) | CompareInt64(_, _, _) |
-            CompareFloat64(_, _, _) | EqualsNat(_, _) | CheckVariant(_, _, _, _) |
-            CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which contain no constructor
           // application to share
           (b, st)
@@ -325,9 +314,8 @@ object ReuseConstructors {
       val (rewritten, st1) =
         ex match {
           case Lambda(captures, recursiveName, args, body) =>
-            val (captures1, stCaptures) = mapExprs(captures, st)
-            val (body1, stBody) = recurExpr(body, stCaptures)
-            (Lambda(captures1, recursiveName, args, body1), stBody)
+            val (body1, stBody) = recurExpr(body, st)
+            (Lambda(captures, recursiveName, args, body1), stBody)
           case WhileExpr(cond, effectExpr, result) =>
             val (cond1, stCond) = recurBool(cond, st)
             val (effectExpr1, stEffect) = recurExpr(effectExpr, stCond)

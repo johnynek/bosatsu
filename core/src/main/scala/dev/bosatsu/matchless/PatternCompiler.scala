@@ -159,7 +159,10 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   )(
       build: (CheapExpr[B], CheapExpr[B]) => Expr[B]
   ): F[Expr[B]] =
-    maybeMemoWith(left, makeAnon, _ => true) { leftCheap =>
+    // Binding the right operand first can move a mutable read past a write.
+    maybeMemoWith(left, makeAnon, c =>
+      Expr.isStable(c) || !Expr.hasSideEffect(right)
+    ) { leftCheap =>
       maybeMemoWith(right, makeAnon, _ => true) { rightCheap =>
         Monad[F].pure(build(leftCheap, rightCheap))
       } { (rightTmp, rightExpr, body) =>
@@ -176,7 +179,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       right: Expr[B]
   ): F[Expr[B]] =
     memoizeBinaryExpr(left, right) { (leftCheap, rightCheap) =>
-      If(domain.comparePredicate(leftCheap, rel, rightCheap), TrueExpr, FalseExpr)
+      If(Compare(domain, leftCheap, rel, rightCheap), TrueExpr, FalseExpr)
     }
 
   private def lowerConstantBool(value: Boolean): F[Expr[B]] =
@@ -191,7 +194,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     collectTrueVariants(
       expr,
       comparisonTrueVariants,
-      (selector, 0, comparisonFamArities)
+      (selector, None, comparisonFamArities)
     ).map(comparisonObservation)
 
   def maybeLowerComparisonObservationLet(
@@ -894,7 +897,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       case Pattern.Literal(lit) =>
         val cond =
           if (mustMatch) TrueConst
-          else CompareLit(arg, CompareRel.Eq, lit)
+          else Compare.literal(arg, CompareRel.Eq, lit)
         finish(Monad[F].pure(NonEmptyList((Nil, cond, Nil), Nil)))
       case Pattern.Var(v) =>
         finish(Monad[F].pure(
@@ -1082,7 +1085,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             // if we match the variant, then treat it as a struct
             val cv: BoolExpr[B] =
               if (mustMatch) TrueConst
-              else CheckVariant(arg, vidx, size, f)
+              else CheckVariantSet.one(arg, vidx, f)
             asStruct(pos => GetEnumElement(arg, vidx, pos, size, f)).run
               .map { case (anons, ums) =>
                 if (isWildMatch(ums)) {
@@ -1430,7 +1433,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                 (GetEnumElement(arg, vidx, idx, size, famArities), p)
               },
               Nil
-            ).map(CheckVariant(arg, vidx, size, famArities) && _)
+            ).map(CheckVariantSet.one(arg, vidx, famArities) && _)
           case DataRepr.ZeroNat =>
             onMatch(Nil).map(EqualsNat(arg, DataRepr.ZeroNat) && _)
           case DataRepr.SuccNat =>
@@ -1983,7 +1986,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       arity
     )
 
-  private type VariantSelector = (CheapExpr[B], Int, List[Int])
+  private type VariantSelector = (CheapExpr[B], Option[Int], List[Int])
 
   private def boolLiteralValue(expr: Expr[B]): Option[Boolean] =
     expr match {
@@ -2008,22 +2011,6 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       case Some(false) => Some(Set.empty[Int])
       case None        =>
         expr match {
-          case If(
-                CheckVariant(arg: CheapExpr[B], expect, size, famArities),
-                ifTrue,
-                ifFalse
-              )
-              if Order[Expr[B]].eqv(arg, selectorArg) &&
-                (size == selectorSize) &&
-                (famArities == selectorFamArities) &&
-                selectorFamArities.forall(_ == 0) =>
-            val onTrue: Set[Int] =
-              if (possible(expect)) Set(expect) else Set.empty[Int]
-            val onFalse = possible - expect
-            (
-              collectTrueVariants(ifTrue, onTrue, selector),
-              collectTrueVariants(ifFalse, onFalse, selector)
-            ).mapN(_ union _)
           case If(
                 CheckVariantSet(arg: CheapExpr[B], expect, size, famArities),
                 ifTrue,
@@ -2080,15 +2067,6 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     val allVariants = selectorFamArities.indices.toSet
     if (trueVariants.isEmpty) None
     else if (trueVariants.size == allVariants.size) Some(TrueConst)
-    else if (trueVariants.size == 1)
-      Some(
-        CheckVariant(
-          selectorArg,
-          trueVariants.iterator.next(),
-          selectorSize,
-          selectorFamArities
-        )
-      )
     else
       Some(
         CheckVariantSet(
@@ -2128,11 +2106,6 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         selectorGuardToBoolExpr(in).map(prependSetChain(muts, _))
       case selectorExpr @ If(cond, _, _) =>
         cond match {
-          case CheckVariant(arg, _, size, famArities)
-              if famArities.forall(_ == 0) =>
-            val selector: VariantSelector = (arg, size, famArities)
-            collectTrueVariants(selectorExpr, famArities.indices.toSet, selector)
-              .flatMap(buildVariantSelectorBool(selector, _))
           case CheckVariantSet(arg, _, size, famArities)
               if famArities.forall(_ == 0) =>
             val selector: VariantSelector = (arg, size, famArities)
@@ -2143,8 +2116,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         }
       case selectorExpr @ SwitchVariant(on, famArities, _, _)
           if famArities.forall(_ == 0) =>
-        // all-zero enum families carry no payload, so selector checks use size=0
-        val selector: VariantSelector = (on, 0, famArities)
+        val selector: VariantSelector = (on, None, famArities)
         collectTrueVariants(selectorExpr, famArities.indices.toSet, selector)
           .flatMap(buildVariantSelectorBool(selector, _))
       case _ =>
@@ -2211,7 +2183,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           case Pattern.Literal(lit) =>
             OptionT.some(
               if (mustMatch) TrueConst
-              else CompareLit(arg, CompareRel.Eq, lit)
+              else Compare.literal(arg, CompareRel.Eq, lit)
             )
           case Pattern.Annotation(p, _) =>
             bindingFreePatternBoolCheap(arg, p, mustMatch)
@@ -2246,7 +2218,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   }
                   .map(_.foldLeft(
                     if (mustMatch) TrueConst
-                    else CheckVariant(arg, vidx, size, famArities): BoolExpr[B]
+                    else CheckVariantSet.one(arg, vidx, famArities): BoolExpr[B]
                   )(_ && _))
               case DataRepr.ZeroNat if params.isEmpty =>
                 OptionT.some(
@@ -2629,7 +2601,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     val newOccs = occs.patch(colIdx, fields, 1)
                     val cond =
                       if (caseMustMatch) TrueConst
-                      else CheckVariant(occ, v, s, f)
+                      else CheckVariantSet.one(occ, v, f)
                     Monad[F].pure(
                       (
                         cond,
@@ -2653,7 +2625,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                       minimizeSpecializedRows(sig, rows, colIdx, 0)
                     val newOccs = occs.patch(colIdx, Nil, 1)
                     val cond =
-                      if (caseMustMatch) TrueConst else CompareLit(occ, CompareRel.Eq, lit)
+                      if (caseMustMatch) TrueConst else Compare.literal(occ, CompareRel.Eq, lit)
                     Monad[F].pure((cond, Nil, newRows, newOccs))
                   case ZeroSig =>
                     val (newRows, _) =
@@ -2842,14 +2814,14 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   if (lits.isEmpty) fallback
                   else if (lits.length == 1) {
                     val (lit, thenExpr) = lits.head
-                    If(CompareLit(occ, CompareRel.Eq, lit), thenExpr, fallback)
+                    If(Compare.literal(occ, CompareRel.Eq, lit), thenExpr, fallback)
                   } else {
                     // Keep the left branch as all literals <= pivot.
                     val leftSize = (lits.length + 1) / 2
                     val pivot = lits(leftSize - 1)._1
                     val leftTree = buildTree(lits.take(leftSize), fallback)
                     val rightTree = buildTree(lits.drop(leftSize), fallback)
-                    If(CompareLit(occ, CompareRel.Lte, pivot), leftTree, rightTree)
+                    If(Compare.literal(occ, CompareRel.Lte, pivot), leftTree, rightTree)
                   }
 
                 (sortedLits.traverse(compileLiteralCase), fallbackExpr).mapN {
@@ -2982,20 +2954,12 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
 
     def loopBool(b: BoolExpr[B]): Int =
       b match {
-        case CompareLit(expr, _, _) =>
-          1 + loopExpr(expr)
-        case CompareInt(left, _, right) =>
-          1 + loopExpr(left) + loopExpr(right)
-        case CompareInt64(left, _, right) =>
-          1 + loopExpr(left) + loopExpr(right)
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           1 + loopExpr(left) + loopExpr(right)
         case EqualsNat(expr, _) =>
           1 + loopExpr(expr)
         case And(left, right) =>
           1 + loopBool(left) + loopBool(right)
-        case CheckVariant(expr, _, _, _) =>
-          1 + loopExpr(expr)
         case CheckVariantSet(expr, _, _, _) =>
           1 + loopExpr(expr)
         case SetMut(_, expr) =>

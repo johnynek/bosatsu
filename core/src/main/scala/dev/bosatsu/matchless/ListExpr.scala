@@ -6,8 +6,8 @@ import cats.data.NonEmptyList
 object ListExpr {
   private val listFamArities = List(0, 2)
 
-  val Nil: Expr[Nothing] = MakeEnum(0, 0, listFamArities)
-  private val consFn = MakeEnum(1, 2, listFamArities)
+  val Nil: Expr[Nothing] = MakeEnum(0, listFamArities)
+  private val consFn = MakeEnum(1, listFamArities)
 
   def cons[A](h: Expr[A], t: Expr[A]): Expr[A] =
     applyArgs(consFn, NonEmptyList(h, t :: List.empty))
@@ -18,11 +18,11 @@ object ListExpr {
     }
 
   def notNil[A](e: CheapExpr[A]): BoolExpr[A] =
-    CheckVariant(e, 1, 2, listFamArities)
+    CheckVariantSet.one(e, 1, listFamArities)
 
   def head[A](arg: CheapExpr[A]): CheapExpr[A] =
-    GetEnumElement(arg, 1, 0, 2, listFamArities)
+    GetEnumElement(arg, 1, 0, listFamArities)
 
   def tail[A](arg: CheapExpr[A]): CheapExpr[A] =
-    GetEnumElement(arg, 1, 1, 2, listFamArities)
+    GetEnumElement(arg, 1, 1, listFamArities)
 }

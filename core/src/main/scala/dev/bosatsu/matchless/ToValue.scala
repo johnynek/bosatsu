@@ -4,7 +4,6 @@ import Expr.{foldApp2, isIdentity}
 import dev.bosatsu.{
   Identifier,
   InSetCompiler,
-  Lit,
   Nullable,
   PackageName,
   PredefImpl,
@@ -254,58 +253,41 @@ object ToValue {
     }
 
     class Env[F](resolve: (F, PackageName, Identifier) => Eval[Value]) {
-      private def compareIntValues(
-          left: Any,
+      private def compareValues(
+          domain: BuiltinCompareDomain,
+          left: Value,
           rel: CompareRel,
-          right: Any
+          right: Value
       ): Boolean =
-        (left, right) match {
-          case (BInt(lhs), BInt(rhs)) =>
-            rel.holds(lhs.compare(rhs))
-          case _ =>
-            false
-        }
-
-      private def compareInt64Values(
-          left: Any,
-          rel: CompareRel,
-          right: Any
-      ): Boolean =
-        (left, right) match {
-          case (lhs: java.lang.Long, rhs: java.lang.Long) =>
-            rel.holds(java.lang.Long.compare(lhs.longValue, rhs.longValue))
-          case _ =>
-            false
-        }
-
-      private def compareLiteralValue(
-          left: Any,
-          rel: CompareRel,
-          right: Lit
-      ): Boolean =
-        right match {
-          case Lit.Integer(value) =>
-            compareIntValues(left, rel, BInt.fromBigInteger(value))
-          case rhs: Lit.Chr =>
-            left match {
-              case s: String if s.codePointCount(0, s.length) == 1 =>
-                rel.holds(Integer.compare(s.codePointAt(0), rhs.toCodePoint))
-              case _ =>
-                false
+        domain match {
+          case BuiltinCompareDomain.IntDomain =>
+            (left, right) match {
+              case (ExternalValue(BInt(l)), ExternalValue(BInt(r))) =>
+                rel.holds(l.compare(r))
+              case _ => false
             }
-          case rhs: Lit.StringMatchResult =>
-            left match {
-              case s: String =>
-                rel.holds(StringUtil.codePointCompare(s, rhs.asStr))
-              case _ =>
-                false
+          case BuiltinCompareDomain.Int64Domain =>
+            (left, right) match {
+              case (ExternalValue(l: java.lang.Long), ExternalValue(r: java.lang.Long)) =>
+                rel.holds(java.lang.Long.compare(l.longValue, r.longValue))
+              case _ => false
             }
-          case rhs: Lit.Float64 =>
-            left match {
-              case d: java.lang.Double =>
-                rel.compareFloat64(d.doubleValue, rhs.toDouble)
-              case _ =>
-                false
+          case BuiltinCompareDomain.Float64Domain =>
+            (left, right) match {
+              case (VFloat(l), VFloat(r)) => rel.compareFloat64(l, r)
+              case _                      => false
+            }
+          case BuiltinCompareDomain.CharDomain =>
+            (left, right) match {
+              case (Str(l), Str(r)) if l.codePointCount(0, l.length) == 1 &&
+                    r.codePointCount(0, r.length) == 1 =>
+                rel.holds(Integer.compare(l.codePointAt(0), r.codePointAt(0)))
+              case _ => false
+            }
+          case BuiltinCompareDomain.StringDomain =>
+            (left, right) match {
+              case (Str(l), Str(r)) => rel.holds(StringUtil.codePointCompare(l, r))
+              case _                => false
             }
         }
 
@@ -333,30 +315,9 @@ object ToValue {
       // evaluating boolExpr can mutate an existing value in muts
       private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
         ix match {
-          case CompareLit(expr, rel, lit) =>
-            loop(expr).mapI { e =>
-              compareLiteralValue(e.asExternal.toAny, rel, lit)
-            }
-          case CompareInt(left, rel, right) =>
+          case Compare(domain, left, rel, right) =>
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
-              compareIntValues(lhs.asExternal.toAny, rel, rhs.asExternal.toAny)
-            }
-          case CompareInt64(left, rel, right) =>
-            Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
-              compareInt64Values(
-                lhs.asExternal.toAny,
-                rel,
-                rhs.asExternal.toAny
-              )
-            }
-          case CompareFloat64(left, rel, right) =>
-            Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
-              (lhs.asExternal.toAny, rhs.asExternal.toAny) match {
-                case (ld: java.lang.Double, rd: java.lang.Double) =>
-                  rel.compareFloat64(ld.doubleValue, rd.doubleValue)
-                case _ =>
-                  false
-              }
+              compareValues(domain, lhs, rel, rhs)
             }
 
           case EqualsNat(nat, zeroOrSucc) =>
@@ -375,7 +336,7 @@ object ToValue {
           case And(ix1, ix2) =>
             boolExpr(ix1).and(boolExpr(ix2))
 
-          case CheckVariant(enumV, idx, _, _) =>
+          case CheckVariantSet(enumV, NonEmptyList(idx, Nil), _, _) =>
             loop(enumV).mapI(_.asSum.variant == idx)
           case CheckVariantSet(enumV, idxs, _, famArities) =>
             val inSet = InSetCompiler.compile(famArities.length, idxs)

@@ -17,110 +17,29 @@ object ApplyArgs {
       acc ++ allNames(ex)
     }
 
-  private def substituteClosureSlots[A](
-      slots: Vector[CheapExpr[A]],
-      expr: Expr[A]
-  ): Expr[A] = {
-    def loopExpr(ex: Expr[A]): Expr[A] =
-      ex match {
-        case cheap: CheapExpr[A] =>
-          loopCheap(cheap)
-        case Lambda(captures, recName, args, body) =>
-          // ClosureSlot indices are local to each lambda body, so we only
-          // rewrite captures and leave the inner body unchanged.
-          Lambda(captures.map(loopExpr), recName, args, body)
-        case App(fn, appArgs) =>
-          applyArgs(loopExpr(fn), appArgs.map(loopExpr))
-        case Let(arg, value, in) =>
-          Let(arg, loopExpr(value), loopExpr(in))
-        case LetMut(name, in) =>
-          LetMut(name, loopExpr(in))
-        case If(cond, thenExpr, elseExpr) =>
-          If(loopBool(cond), loopExpr(thenExpr), loopExpr(elseExpr))
-        case SwitchVariant(on, famArities, cases, default) =>
-          SwitchVariant(
-            loopCheap(on),
-            famArities,
-            cases.map { case (variant, branch) =>
-              (variant, loopExpr(branch))
-            },
-            default.map(loopExpr)
-          )
-        case Always(cond, thenExpr) =>
-          Always(loopBool(cond), loopExpr(thenExpr))
-        case WhileExpr(cond, effectExpr, result) =>
-          WhileExpr(loopBool(cond), loopExpr(effectExpr), result)
-        case PrevNat(of) =>
-          PrevNat(loopExpr(of))
-        case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-          ex
-      }
-
-    def loopCheap(ex: CheapExpr[A]): CheapExpr[A] =
-      ex match {
-        case ClosureSlot(idx) =>
-          slots.lift(idx) match {
-            case Some(ch) => ch
-            case None     =>
-              // $COVERAGE-OFF$
-              sys.error(
-                s"missing closure slot $idx in expression: $expr"
-              )
-            // $COVERAGE-ON$
-          }
-        case ge: GetEnumElement[?] =>
-          ge.copy(arg = loopCheap(ge.arg))
-        case gs: GetStructElement[?] =>
-          gs.copy(arg = loopCheap(gs.arg))
-        case Local(_) | Global(_, _, _) | LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) =>
-          ex
-      }
-
-    def loopBool(ex: BoolExpr[A]): BoolExpr[A] =
-      ex match {
-        case CompareLit(arg, rel, lit) =>
-          CompareLit(loopCheap(arg), rel, lit)
-        case CompareInt(left, rel, right) =>
-          CompareInt(loopCheap(left), rel, loopCheap(right))
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(loopCheap(left), rel, loopCheap(right))
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(loopCheap(left), rel, loopCheap(right))
-        case EqualsNat(arg, nat) =>
-          EqualsNat(loopCheap(arg), nat)
-        case And(left, right) =>
-          And(loopBool(left), loopBool(right))
-        case CheckVariant(arg, expect, size, famArities) =>
-          CheckVariant(loopCheap(arg), expect, size, famArities)
-        case CheckVariantSet(arg, expect, size, famArities) =>
-          CheckVariantSet(loopCheap(arg), expect, size, famArities)
-        case SetMut(target, value) =>
-          SetMut(target, loopExpr(value))
-        case LetBool(arg, value, in) =>
-          LetBool(arg, loopExpr(value), loopBool(in))
-        case LetMutBool(name, in) =>
-          LetMutBool(name, loopBool(in))
-        case TrueConst =>
-          TrueConst
-      }
-
-    loopExpr(expr)
-  }
-
   private def resolveAlias[A](
       expr: Expr[A],
-      aliases: Map[Bindable, Lambda[A]],
-      seen: Set[Bindable]
+      aliases: Map[Bindable, Lambda[A]]
   ): Expr[A] =
     expr match {
-      case Local(name) if !seen(name) =>
-        aliases.get(name) match {
-          case Some(lam) => resolveAlias(lam, aliases, seen + name)
-          case None      => expr
+      case Local(name) => aliases.getOrElse(name, expr)
+      case _           => expr
+    }
+
+  // A later let may shadow one of the closure's captures. Leave such
+  // closures bound until the known-value pass resolves them at creation.
+  private def bindAlias[A](
+      arg: Either[LocalAnon, Bindable],
+      expr: Expr[A],
+      aliases: Map[Bindable, Lambda[A]]
+  ): Map[Bindable, Lambda[A]] =
+    arg match {
+      case Right(name) =>
+        resolveAlias(expr, aliases) match {
+          case lam: Lambda[A] if lam.captures.isEmpty => aliases.updated(name, lam)
+          case _                                     => aliases - name
         }
-      case _ =>
-        expr
+      case Left(_) => aliases
     }
 
   private def substituteBindables[A](
@@ -135,14 +54,12 @@ object ApplyArgs {
             env.getOrElse(name, ex)
           case Lambda(captures, recName, args, body) =>
             val bodyEnv = env -- recName.toSet -- args.toList
-            if (bodyEnv.isEmpty) ex
-            else
-              Lambda(
-                captures.map(loopExpr(_, env)),
-                recName,
-                args,
-                loopExpr(body, bodyEnv)
-              )
+            Lambda.withCaptures(
+              captures.map(loopExpr(_, env)),
+              recName,
+              args,
+              loopExpr(body, bodyEnv)
+            )
           case WhileExpr(cond, effectExpr, result) =>
             WhileExpr(loopBool(cond, env), loopExpr(effectExpr, env), result)
           case App(fn, appArgs) =>
@@ -203,20 +120,12 @@ object ApplyArgs {
 
       def loopBool(ex: BoolExpr[A], env: Map[Bindable, Expr[A]]): BoolExpr[A] = {
         ex match {
-          case CompareLit(arg, rel, lit) =>
-            CompareLit(loopCheap(arg, env), rel, lit)
-          case CompareInt(left, rel, right) =>
-            CompareInt(loopCheap(left, env), rel, loopCheap(right, env))
-          case CompareInt64(left, rel, right) =>
-            CompareInt64(loopCheap(left, env), rel, loopCheap(right, env))
-          case CompareFloat64(left, rel, right) =>
-            CompareFloat64(loopCheap(left, env), rel, loopCheap(right, env))
+          case Compare(domain, left, rel, right) =>
+            Compare(domain, loopCheap(left, env), rel, loopCheap(right, env))
           case EqualsNat(arg, nat) =>
             EqualsNat(loopCheap(arg, env), nat)
           case And(left, right) =>
             And(loopBool(left, env), loopBool(right, env))
-          case CheckVariant(arg, expect, size, famArities) =>
-            CheckVariant(loopCheap(arg, env), expect, size, famArities)
           case CheckVariantSet(arg, expect, size, famArities) =>
             CheckVariantSet(loopCheap(arg, env), expect, size, famArities)
           case SetMut(target, value) =>
@@ -263,11 +172,11 @@ object ApplyArgs {
           usedNames = usedNames
         )
       val (captureTmpNames, argTmpNames) = tmpNames.splitAt(captureCount)
-      val captureTmpLocals: List[CheapExpr[A]] =
+      val captureTmpLocals =
         captureTmpNames.map(Local(_))
 
       val bodyWithCaptures =
-        substituteClosureSlots(captureTmpLocals.toVector, body)
+        ClosureSlots.substitute(captureTmpLocals.toVector, body)
 
       val bodyWithArgs =
         Let.bindNamed(
@@ -299,11 +208,11 @@ object ApplyArgs {
       Let.bindNamed(captureTmpNames.zip(captures), withArgTmps)
     }
 
-    // only computed if we reach a LetMut
+    lazy val argAnonIds: Set[Long] = args.foldMap(allLocalAnonIds)
     lazy val argMutIds: Set[Long] = args.foldMap(allLocalAnonMutIds)
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases, Set.empty) match {
+      resolveAlias(ex, aliases) match {
         case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
           args.head
         case lam: Lambda[A] if lam.arity == args.length =>
@@ -323,23 +232,13 @@ object ApplyArgs {
           Always(cond, loop(thenExpr, aliases))
         case let @ Let(arg, expr, in) =>
           val canPushPastLet = arg match {
-            case Left(_) =>
-              true
+            case Left(anon) =>
+              !argAnonIds(anon.ident)
             case Right(name) =>
               !args.exists(a => allNames(a)(name))
           }
           if (canPushPastLet) {
-            val aliases1 =
-              arg match {
-                case Right(name) =>
-                  resolveAlias(expr, aliases, Set.empty) match {
-                    case lam: Lambda[A] => aliases.updated(name, lam)
-                    case _              => aliases - name
-                  }
-                case Left(_) =>
-                  aliases
-              }
-            Let(arg, expr, loop(in, aliases1))
+            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
           }
           // We stop when the let-bound name appears in any argument. Pushing would
           // risk changing which binder those argument references resolve to.
@@ -491,18 +390,18 @@ object ApplyArgs {
           st: RenameState
       ): (Lambda[A], RenameState) = {
         val Lambda(captures, recName, lamArgs, body) = lam
-        val (captures1Rev, st1) =
-          captures.foldLeft((List.empty[Expr[A]], st)) { case ((acc, stN), cap) =>
-            val (cap1, stN1) = loopExpr(cap, env, stN)
-            (cap1 :: acc, stN1)
-          }
+        val captures1 = captures.map {
+          case local @ Local(name)  => env.bindables.get(name).fold(local)(Local(_))
+          case anon @ LocalAnon(id) => env.ids.anons.get(id).fold(anon)(LocalAnon(_))
+          case other                => other
+        }
         val (recName1, st2, env1) =
           recName match {
             case Some(name) =>
-              val (name1, stN) = st1.freshName("bsts_inline_rec")
+              val (name1, stN) = st.freshName("bsts_inline_rec")
               (Some(name1), stN, env.copy(bindables = env.bindables.updated(name, name1)))
             case None =>
-              (None, st1, env)
+              (None, st, env)
           }
         val (argsRev, st3, env2) =
           lamArgs.toList.foldLeft((List.empty[Bindable], st2, env1)) {
@@ -517,7 +416,7 @@ object ApplyArgs {
         val (body1, st4) = loopExpr(body, env2, st3)
         (
           Lambda(
-            captures1Rev.reverse,
+            captures1,
             recName1,
             NonEmptyList.fromListUnsafe(argsRev.reverse),
             body1
@@ -554,21 +453,10 @@ object ApplyArgs {
           st: RenameState
       ): (BoolExpr[A], RenameState) =
         ex match {
-          case CompareLit(arg, rel, lit) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (CompareLit(arg1, rel, lit), st1)
-          case CompareInt(left, rel, right) =>
+          case Compare(domain, left, rel, right) =>
             val (left1, st1) = loopCheap(left, env, st)
             val (right1, st2) = loopCheap(right, env, st1)
-            (CompareInt(left1, rel, right1), st2)
-          case CompareInt64(left, rel, right) =>
-            val (left1, st1) = loopCheap(left, env, st)
-            val (right1, st2) = loopCheap(right, env, st1)
-            (CompareInt64(left1, rel, right1), st2)
-          case CompareFloat64(left, rel, right) =>
-            val (left1, st1) = loopCheap(left, env, st)
-            val (right1, st2) = loopCheap(right, env, st1)
-            (CompareFloat64(left1, rel, right1), st2)
+            (Compare(domain, left1, rel, right1), st2)
           case EqualsNat(arg, nat) =>
             val (arg1, st1) = loopCheap(arg, env, st)
             (EqualsNat(arg1, nat), st1)
@@ -576,9 +464,6 @@ object ApplyArgs {
             val (left1, st1) = loopBool(left, env, st)
             val (right1, st2) = loopBool(right, env, st1)
             (And(left1, right1), st2)
-          case CheckVariant(arg, expect, size, famArities) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (CheckVariant(arg1, expect, size, famArities), st1)
           case CheckVariantSet(arg, expect, size, famArities) =>
             val (arg1, st1) = loopCheap(arg, env, st)
             (CheckVariantSet(arg1, expect, size, famArities), st1)
@@ -628,26 +513,16 @@ object ApplyArgs {
     }
 
     def betaInline(lam0: Lambda[A]): Expr[A] = {
-      val Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
-      val paramDemand = parameterDemandSummary(
-        Lambda(captures, recName, lamArgs, body)
-      )
+      val lam @ Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
+      val paramDemand = parameterDemandSummary(lam)
       val baseUsedNames =
         allNames(body) |
           allNamesMany(captures.iterator ++ args.iterator) |
           recName.toSet ++
           lamArgs.iterator
-      val captureTmpNames =
-        freshSyntheticNames(
-          prefix = "bsts_inline_capture",
-          count = captures.length,
-          usedNames = baseUsedNames
-        )
-      val captureTmpLocals: List[CheapExpr[A]] =
-        captureTmpNames.map(Local(_))
-
-      val bodyWithCaptures =
-        substituteClosureSlots(captureTmpLocals.toVector, body)
+      // The callee's binders are fresh, so immutable captures can replace
+      // their slots directly, even inside another closure's capture list.
+      val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
 
       // A single syntactic use can run many times. In get_key, for example,
       // substituting (key, v) into contains rebuilds the pair at every tree
@@ -662,13 +537,17 @@ object ApplyArgs {
       // The loop may run zero times or skip the branch that uses the
       // argument. Only move construction when the fields are already values.
       def available(field: Expr[A]): Boolean = field match {
-        case Local(_) | LocalAnon(_) | ClosureSlot(_) | Literal(_) | LitInt64(_) =>
-          true
-        case _ => false
+        case Global(_, _, _) => false
+        case _: Atom[A]      => true
+        case _               => false
       }
 
       def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
-        !demand.unused && (arg match {
+        // Arguments run left to right before the body. Preserve even unused
+        // writes, and snapshot reads before another argument can mutate them.
+        if (demand.unused) Expr.hasSideEffect(arg)
+        else if (!Expr.isStable(arg)) true
+        else arg match {
           case _: CheapExpr[A] => false
           case App(MakeStruct(_), fields) if fields.forall(available) && usedInLoop(name) =>
             true
@@ -683,7 +562,7 @@ object ApplyArgs {
               // any non-cheap selector input preserves eager call semantics
               // while giving substitution a cheap local to reference.
               (demand.cheapPositionUses > 0)
-        })
+        }
 
       val argMemos = lamArgs.toList
         .zip(args.toList)
@@ -696,7 +575,7 @@ object ApplyArgs {
         freshSyntheticNames(
           prefix = "bsts_inline_arg",
           count = argMemos.length,
-          usedNames = baseUsedNames ++ captureTmpNames
+          usedNames = baseUsedNames
         )
       val argMemoSubst =
         argMemos.iterator
@@ -720,26 +599,16 @@ object ApplyArgs {
             // Recursive calls still target a single lambda bound at the call
             // site; this keeps recursion intact while the non-recursive
             // arguments can still benefit from direct substitution.
-            val recLam =
-              Lambda(
-                captures = captureTmpLocals,
-                recursiveName = recName,
-                args = lamArgs,
-                body = body
-              )
-            Let(name, recLam, bodyWithArgs)
+            Let(name, lam, bodyWithArgs)
           case None =>
             bodyWithArgs
         }
 
-      val withArgMemos =
-        Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
-
-      Let.bindNamed(captureTmpNames.zip(captures), withArgMemos)
+      Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
     }
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases, Set.empty) match {
+      resolveAlias(ex, aliases) match {
         case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
           args.head
         case lam: Lambda[A] if lam.arity == args.length =>
@@ -766,17 +635,7 @@ object ApplyArgs {
                 !argAnonIds(anon.ident)
             }
           if (canPushPastLet) {
-            val aliases1 =
-              arg match {
-                case Right(name) =>
-                  resolveAlias(expr, aliases, Set.empty) match {
-                    case lam: Lambda[A] => aliases.updated(name, lam)
-                    case _              => aliases - name
-                  }
-                case Left(_) =>
-                  aliases
-              }
-            Let(arg, expr, loop(in, aliases1))
+            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
           } else App(let, args)
         case letMut @ LetMut(name, in) =>
           if (!argMutIds(name.ident)) LetMut(name, loop(in, aliases))

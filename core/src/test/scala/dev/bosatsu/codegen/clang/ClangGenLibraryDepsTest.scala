@@ -1178,6 +1178,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         namespace.treeShake(Set((rootPackName, classifyName)))
 
       assertEquals(shaken.compiled.keySet.size, 2)
+
+      val empty = namespace.treeShake(Set.empty)
+      assert(empty.rootPackages.isEmpty)
+      assertEquals(empty.compiled.keys.toList, List(namespace.rootKey))
+      assert(empty.compiled(namespace.rootKey).isEmpty)
     }
   }
 }

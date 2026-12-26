@@ -108,20 +108,12 @@ main = parse_value(" null")
 
     def loopBool(b: matchless.BoolExpr[A]): Boolean =
       b match {
-        case matchless.CompareLit(expr, _, _) =>
-          loopExpr(expr)
-        case matchless.CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case matchless.CompareFloat64(left, _, right) =>
+        case matchless.Compare(_, left, _, right) =>
           loopExpr(left) || loopExpr(right)
         case matchless.EqualsNat(expr, _) =>
           loopExpr(expr)
         case matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case matchless.CheckVariant(expr, _, _, _) =>
-          loopExpr(expr)
         case matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr)
         case matchless.SetMut(_, expr) =>

@@ -487,14 +487,15 @@ object Command {
           privDecodes <- privLibs.traverse(decodeFromCas(_))
         } yield (pubDecodes, privDecodes)
 
-      def previousThis: F[Option[DecodedLibrary[Algo.Blake3]]] =
+      def previousThis: F[Option[PreviousLibrary[Algo.Blake3]]] =
         conf.previous.traverse { desc =>
           cas
             .libFromCas(Library.dep(conf.name, desc))
             .flatMap {
-              case Some(a) => decodeFromCas(a)
+              case Some(a) =>
+                PreviousLibrary.load(a, conf.nextVersion)(decodeFromCas)
               case None    =>
-                moduleIOMonad.raiseError[DecodedLibrary[Algo.Blake3]](
+                moduleIOMonad.raiseError[PreviousLibrary[Algo.Blake3]](
                   CliException(
                     "previous not in cas",
                     Doc.text("could not find previous version in CAS.") +
@@ -510,12 +511,12 @@ object Command {
         }
 
       def previousPublicDeps(
-          prevThis: Option[DecodedLibrary[Algo.Blake3]]
+          prevThis: Option[PreviousLibrary[Algo.Blake3]]
       ): F[List[DecodedLibrary[Algo.Blake3]]] =
         prevThis match {
           case None      => moduleIOMonad.pure(Nil)
           case Some(dec) =>
-            val prevDeps = dec.protoLib.publicDependencies.toList
+            val prevDeps = dec.publicDepsForDiff
             if (prevDeps.isEmpty) moduleIOMonad.pure(Nil)
             else
               cas
@@ -633,7 +634,7 @@ object Command {
         }
 
       case class CheckState(
-          prevThis: Option[DecodedLibrary[Algo.Blake3]],
+          prevThis: Option[PreviousLibrary[Algo.Blake3]],
           pubDecodes: List[DecodedLibrary[Algo.Blake3]],
           privDecodes: List[DecodedLibrary[Algo.Blake3]],
           publicDepClosureDecodes: List[DecodedLibrary[Algo.Blake3]],
@@ -1451,24 +1452,21 @@ object Command {
                     )
                 }
                 prevLib <- prevLibPath.traverse(platformIO.readLibrary(_))
-                prevLibDec <- prevLib.traverse(DecodedLibrary.decode(_))
                 packages <- platformIO.readPackages(packs)
                 depLibs <- deps.traverse(platformIO.readLibrary(_))
                 decLibs <- depLibs.traverse(DecodedLibrary.decode(_))
                 depMap = decLibs.iterator.map { lib =>
-                  ((lib.protoLib.name, lib.version), lib)
+                  ((lib.name, lib.version), lib)
                 }.toMap
                 directDeps = conf.publicDeps ::: conf.privateDeps
                 directDepDecodes = directDeps.flatMap { dep =>
-                  depMap.get((dep.name, Library.versionOrZero(dep)))
+                  depMap.get((Name(dep.name), Library.versionOrZero(dep)))
                 }
                 publicDepClosureLibs <-
                   if (directDepDecodes.isEmpty) moduleIOMonad.pure(Nil)
                   else publicDepClosureFromCas(cas, directDepDecodes)
-                prevPublicDepLibs <- prevLibDec match {
-                  case None          => moduleIOMonad.pure(Nil)
-                  case Some(prevDec) =>
-                    val prevDeps = prevDec.protoLib.publicDependencies.toList
+                previous <-
+                  PreviousLibrary.loadForAssembly(prevLib, conf.nextVersion, depMap) { prevDeps =>
                     if (prevDeps.isEmpty) moduleIOMonad.pure(Nil)
                     else {
                       def fromCas(
@@ -1481,7 +1479,7 @@ object Command {
                       val initial = prevDeps
                         .traverse { dep =>
                           depMap.get(
-                            (dep.name, Library.versionOrZero(dep))
+                            (Name(dep.name), Library.versionOrZero(dep))
                           ) match {
                             case Some(existing) =>
                               moduleIOMonad.pure(Some(existing))
@@ -1536,7 +1534,8 @@ object Command {
                         }
                       }
                     }
-                }
+                  }
+                (prevLibDec, prevPublicDepLibs) = previous
                 maybeNewLib = conf.assemble(
                   vcsIdent = gitSha,
                   prevLibDec,

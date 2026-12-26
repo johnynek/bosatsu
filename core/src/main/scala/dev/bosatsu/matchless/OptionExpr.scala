@@ -11,8 +11,8 @@ import cats.data.NonEmptyList
 object OptionExpr {
   private val optionFamArities = List(0, 1)
 
-  val None: Expr[Nothing] = MakeEnum(0, 0, optionFamArities)
-  private val someFn = MakeEnum(1, 1, optionFamArities)
+  val None: Expr[Nothing] = MakeEnum(0, optionFamArities)
+  private val someFn = MakeEnum(1, optionFamArities)
 
   def some[A](value: Expr[A]): Expr[A] =
     applyArgs(someFn, NonEmptyList.one(value))

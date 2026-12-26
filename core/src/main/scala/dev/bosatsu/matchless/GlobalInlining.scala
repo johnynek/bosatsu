@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
-import Expr.{flattenApp2, hasSideEffect, isIdentity}
+import Expr.{flattenApp2, isIdentity}
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
 import ParamDemand.parameterDemandSummary
 import PostLoweringCleanup.postLoweringCleanup
@@ -60,7 +60,7 @@ object GlobalInlining {
       packs.transform { (_, lets) =>
         Par.start {
           lets.map { case (name, expr) =>
-            (name, postLoweringCleanup(expr, localPassOptions))
+            (name, postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local))
           }
         }
       }
@@ -147,11 +147,15 @@ object GlobalInlining {
                 s"missing let $name in cleaned Matchless package $pack for scope $scope"
               )
             )
+          // Fold with the local known-value environment after inlining, so
+          // cleanup can decide branches and callers see the folded summary.
           val rewrittenExpr =
             refreshAnonBinders(
               postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
-                localPassOptions
+                localPassOptions,
+                CleanupPhase.AfterGlobalInlining,
+                Some(Global(scope, pack, name))
               )
             )
           val available1 =
@@ -238,8 +242,8 @@ object GlobalInlining {
       todo match {
         case head :: tail =>
           head match {
-            case Lambda(captures, _, _, body) =>
-              loop(body :: captures ::: tail, acc)
+            case Lambda(_, _, _, body) =>
+              loop(body :: tail, acc)
             case WhileExpr(cond, effectExpr, _) =>
               loop(cond :: effectExpr :: tail, acc)
             case App(fn, args) =>
@@ -262,20 +266,12 @@ object GlobalInlining {
               loop(ge.arg :: tail, acc)
             case gs: GetStructElement[?] =>
               loop(gs.arg :: tail, acc)
-            case CompareLit(arg, _, _) =>
-              loop(arg :: tail, acc)
-            case CompareInt(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareInt64(left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case CompareFloat64(left, _, right) =>
+            case Compare(_, left, _, right) =>
               loop(left :: right :: tail, acc)
             case EqualsNat(arg, _) =>
               loop(arg :: tail, acc)
             case And(left, right) =>
               loop(left :: right :: tail, acc)
-            case CheckVariant(arg, _, _, _) =>
-              loop(arg :: tail, acc)
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(_, value) =>
@@ -320,20 +316,6 @@ object GlobalInlining {
         .map {
           case summary: LambdaSummary[K] => summary.lambda
           case summary: ValueSummary[K]  => summary.value
-        }
-
-    // A reference in a cheap position can only be replaced by a cheap value.
-    def inlineCheapReference(
-        from: K,
-        pack: PackageName,
-        name: Bindable
-    ): Option[CheapExpr[K]] =
-      summaries
-        .get(summaryKey(from, pack, name))
-        .filter(shouldInlineReference)
-        .flatMap {
-          case ValueSummary(cheap: CheapExpr[K], _, _, _) => Some(cheap)
-          case _: ValueSummary[K] | _: LambdaSummary[K]            => None
         }
 
     def knownSummaryValue(
@@ -433,7 +415,7 @@ object GlobalInlining {
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(loop), recursiveName, args, loop(body))
+          Lambda(captures, recursiveName, args, loop(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(loopBool(cond), loop(effectExpr), result)
         case app @ App(fn, args) =>
@@ -469,7 +451,7 @@ object GlobalInlining {
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
-            .fold(global: Expr[K])(loop)
+            .fold(FoldConstants.global(global): Expr[K])(loop)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -485,11 +467,19 @@ object GlobalInlining {
           ex
       }
 
-    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+    def loopStatic(ex: StaticAtom[K]): StaticAtom[K] =
       ex match {
         case global @ Global(from, pack, name) =>
-          inlineCheapReference(from, pack, name)
-            .fold(global: CheapExpr[K])(loopCheap)
+          // A cheap position can only use the atomic summaries.
+          inlineReferenceExpr(from, pack, name)
+            .collect { case value: StaticAtom[K] => value }
+            .fold(FoldConstants.global(global))(loopStatic)
+        case _ => ex
+      }
+
+    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
+      ex match {
+        case global: Global[K] => loopStatic(global)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -515,20 +505,12 @@ object GlobalInlining {
 
     def loopBool(ex: BoolExpr[K]): BoolExpr[K] =
       ex match {
-        case CompareLit(arg, rel, lit) =>
-          CompareLit(loopCheap(arg), rel, lit)
-        case CompareInt(left, rel, right) =>
-          CompareInt(loopCheap(left), rel, loopCheap(right))
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(loopCheap(left), rel, loopCheap(right))
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(loopCheap(left), rel, loopCheap(right))
+        case Compare(domain, left, rel, right) =>
+          Compare(domain, loopCheap(left), rel, loopCheap(right))
         case EqualsNat(arg, nat) =>
           EqualsNat(loopCheap(arg), nat)
         case And(left, right) =>
           And(loopBool(left), loopBool(right))
-        case CheckVariant(arg, expect, size, famArities) =>
-          CheckVariant(loopCheap(arg), expect, size, famArities)
         case CheckVariantSet(arg, expect, size, famArities) =>
           CheckVariantSet(loopCheap(arg), expect, size, famArities)
         case SetMut(target, value) =>
@@ -689,11 +671,8 @@ object GlobalInlining {
       // A call with even one argument weighs at least four.
       case App(_, _) => false
       case _ =>
-        isTriviallyCheap(expr) ||
-          ((exprWeight(expr) <= CheapArgWeightBudget) &&
-            !hasSideEffect(expr) &&
-            !Expr.readsMutable(expr) &&
-            !Expr.containsWhileExpr(expr))
+        (isTriviallyCheap(expr) || exprWeight(expr) <= CheapArgWeightBudget) &&
+          Expr.isStable(expr)
     }
 
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
@@ -748,10 +727,7 @@ object GlobalInlining {
         true
       case PrevNat(of) if isDirectForwardedValue(of) =>
         true
-      case Let(_, value, in)
-          if isCheapArgument(value) &&
-            !hasSideEffect(value) &&
-            !Expr.readsMutable(value) =>
+      case Let(_, value, in) if isCheapArgument(value) =>
         exposesFollowOnReduction(in)
       case _ =>
         false
@@ -762,10 +738,7 @@ object GlobalInlining {
     expr match {
       case If(_, _, _) | SwitchVariant(_, _, _, _) =>
         true
-      case Let(_, value, in)
-          if isCheapArgument(value) &&
-            !hasSideEffect(value) &&
-            !Expr.readsMutable(value) =>
+      case Let(_, value, in) if isCheapArgument(value) =>
         exposesBranching(in)
       case _ =>
         false
@@ -837,10 +810,8 @@ object GlobalInlining {
 
     if (
       (exprWeight(expr) > TinyBodyWeightBudget) ||
-      Expr.containsWhileExpr(expr) ||
-      freeMutableAnonIds(expr).nonEmpty ||
-      hasSideEffect(expr) ||
-      Expr.readsMutable(expr)
+      !Expr.isStable(expr) ||
+      freeMutableAnonIds(expr).nonEmpty
     ) None
     else
       knownValue(expr).flatMap { value =>
@@ -861,10 +832,8 @@ object GlobalInlining {
   private def freeMutableAnonIds[A](expr: Expr[A]): Set[Long] = {
     def loopExpr(ex: Expr[A], boundMuts: Set[Long]): Set[Long] =
       ex match {
-        case Lambda(captures, _, _, body) =>
-          captures.iterator.foldLeft(loopExpr(body, boundMuts)) { case (acc, cap) =>
-            acc ++ loopExpr(cap, boundMuts)
-          }
+        case Lambda(_, _, _, body) =>
+          loopExpr(body, boundMuts)
         case WhileExpr(cond, effectExpr, result) =>
           val resultIds =
             if (boundMuts(result.ident)) Set.empty else Set(result.ident)
@@ -898,10 +867,7 @@ object GlobalInlining {
           loopExpr(ge.arg, boundMuts)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case Local(_) | Global(_, _, _) | ClosureSlot(_) |
-            LocalAnon(_) | Literal(_) | LitInt64(_) |
-            MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
+        case _: Atom[A] | _: ConsExpr =>
           Set.empty
       }
 
@@ -910,20 +876,12 @@ object GlobalInlining {
         boundMuts: Set[Long]
     ): Set[Long] =
       ex match {
-        case CompareLit(expr, _, _) =>
-          loopExpr(expr, boundMuts)
-        case CompareInt(left, _, right) =>
-          loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
-        case CompareInt64(left, _, right) =>
-          loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
-        case CompareFloat64(left, _, right) =>
+        case Compare(_, left, _, right) =>
           loopExpr(left, boundMuts) ++ loopExpr(right, boundMuts)
         case EqualsNat(expr, _) =>
           loopExpr(expr, boundMuts)
         case And(left, right) =>
           loopBool(left, boundMuts) ++ loopBool(right, boundMuts)
-        case CheckVariant(expr, _, _, _) =>
-          loopExpr(expr, boundMuts)
         case CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, boundMuts)
         case SetMut(target, value) =>

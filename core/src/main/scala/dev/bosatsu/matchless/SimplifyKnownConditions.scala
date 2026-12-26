@@ -4,78 +4,74 @@ import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.{canonicalLambda, hasSideEffect, isIdentity}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Int64Intrinsics.LiteralConversion
 import dev.bosatsu.rankn.DataRepr
-import dev.bosatsu.{Int64Intrinsics, Lit, StackSafe}
+import dev.bosatsu.{Lit, StackSafe}
 
 import cats.implicits._
 
 object SimplifyKnownConditions {
   // Evaluate selector-like tests against locally known pure values so inlining
   // can collapse branches such as `let x = False in if x then ... else ...`.
-  def simplifyKnownConditions[A](expr: Expr[A]): Expr[A] = {
+  def simplifyKnownConditions[A](
+      expr: Expr[A],
+      phase: CleanupPhase
+  ): Expr[A] =
+    simplifyKnownConditions(expr, phase, None)
+
+  private[matchless] def simplifyKnownConditions[A](
+      expr: Expr[A],
+      phase: CleanupPhase,
+      topLevel: Option[Global[A]]
+  ): Expr[A] = {
     case class KnownEnv(
         bindables: Map[Bindable, Expr[A]],
-        anons: Map[Long, Expr[A]]
-    )
+        anons: Map[Long, Expr[A]],
+        self: Option[(Bindable, Global[A])]
+    ) {
+      // Even an unknown initializer shadows a previous binding.
+      def bind(arg: Either[LocalAnon, Bindable], known: Option[Expr[A]]): KnownEnv =
+        arg match {
+          case Right(name) =>
+            val names = known match {
+              case Some(value) => bindables.updated(name, value)
+              case None        => bindables - name
+            }
+            copy(bindables = names, self = self.filterNot(_._1 == name))
+          case Left(LocalAnon(id)) =>
+            known match {
+              case Some(value) => copy(anons = anons.updated(id, value))
+              case None        => copy(anons = anons - id)
+            }
+        }
+    }
 
-    val emptyEnv = KnownEnv(Map.empty, Map.empty)
+    val emptyEnv = KnownEnv(Map.empty, Map.empty, None)
 
-    def shadowBinding(
-        env: KnownEnv,
-        arg: Either[LocalAnon, Bindable]
-    ): KnownEnv =
-      arg match {
-        case Right(name) =>
-          env.copy(bindables = env.bindables - name)
-        case Left(LocalAnon(id)) =>
-          env.copy(anons = env.anons - id)
-      }
-
-    def knownValue(
-        ex: Expr[A],
-        env: KnownEnv,
-        seenBindables: Set[Bindable],
-        seenAnons: Set[Long]
-    ): Option[Expr[A]] =
+    // Resolve a binding once in the environment of its initializer. An entry
+    // cannot refer back to itself. Rewalking the value on every lookup would
+    // expand both children of Node(previous, previous) at every level.
+    def knownValue(ex: Expr[A], env: KnownEnv): Option[Expr[A]] =
       ex match {
-        case Local(name) if !seenBindables(name) =>
-          env.bindables
-            .get(name)
-            .flatMap(knownValue(_, env, seenBindables + name, seenAnons))
-        case LocalAnon(id) if !seenAnons(id) =>
-          env.anons
-            .get(id)
-            .flatMap(knownValue(_, env, seenBindables, seenAnons + id))
-        case lam: Lambda[A] if lam.recursiveName.isEmpty =>
+        case Local(name)   => env.bindables.get(name)
+        case LocalAnon(id) => env.anons.get(id)
+        // Static operands were substituted when we visited the lambda.
+        // Remaining slots belong to a specific closure instance.
+        case lam: Lambda[A] if lam.recursiveName.isEmpty && lam.captures.isEmpty =>
           Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
         case lit @ (Literal(_) | LitInt64(_)) =>
           Some(lit)
-        case enumExpr @ MakeEnum(_, 0, _) =>
-          Some(enumExpr)
-        case structExpr @ MakeStruct(0) =>
-          Some(structExpr)
-        case ZeroNat =>
-          Some(ZeroNat)
-        case App(cons @ MakeEnum(_, arity, _), args) if args.length == arity =>
-          args.toList
-            .traverse(knownValue(_, env, seenBindables, seenAnons))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(cons @ MakeStruct(arity), args) if args.length == arity =>
-          args.toList
-            .traverse(knownValue(_, env, seenBindables, seenAnons))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(SuccNat, NonEmptyList(arg, Nil)) =>
-          knownValue(arg, env, seenBindables, seenAnons)
-            .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
+        case cons: ConsExpr if cons.arity == 0 =>
+          Some(cons)
+        case App(cons: ConsExpr, args) if args.length == cons.arity =>
+          args.traverse(knownValue(_, env)).map(App(cons, _))
         case PrevNat(of) =>
-          knownValue(of, env, seenBindables, seenAnons).collect {
+          knownValue(of, env).collect {
             case App(SuccNat, NonEmptyList(prev, Nil)) => prev
           }
         case GetEnumElement(arg, variant, index, size, _) =>
-          knownValue(arg, env, seenBindables, seenAnons).flatMap {
+          knownValue(arg, env).flatMap {
             case App(MakeEnum(v, arity, _), args)
                 if (v == variant) && (arity == size) =>
               args.toList.lift(index)
@@ -83,7 +79,7 @@ object SimplifyKnownConditions {
               None
           }
         case GetStructElement(arg, index, size) =>
-          knownValue(arg, env, seenBindables, seenAnons).flatMap {
+          knownValue(arg, env).flatMap {
             case App(MakeStruct(arity), args) if arity == size =>
               args.toList.lift(index)
             case _ =>
@@ -92,6 +88,19 @@ object SimplifyKnownConditions {
         case _ =>
           None
       }
+
+    // A reference to the enclosing function can escape through an alias
+    // before its local name is shadowed. Record the value at the binding.
+    def knownBinding(value: Expr[A], env: KnownEnv): Option[Expr[A]] =
+      (value, env.self) match {
+        case (Local(name), Some((rec, global))) if name == rec => Some(global)
+        case _ => knownValue(value, env)
+      }
+
+    // Keep shared constructor applications in the analysis. Substituting a
+    // whole subtree for a projection would expand it again in the output.
+    def knownAtom(ex: Expr[A], env: KnownEnv): Option[Expr[A]] =
+      knownValue(ex, env).filter(ExprAnalysis.isTriviallyCheap(_))
 
     def knownEnumTag(
         ex: Expr[A],
@@ -106,7 +115,7 @@ object SimplifyKnownConditions {
             famArities.lift(cons.variant).contains(cons.arity)
         )(cons.variant)
 
-      knownValue(ex, env, Set.empty, Set.empty).flatMap {
+      knownValue(ex, env).flatMap {
         case cons @ MakeEnum(_, 0, _) => tag(cons)
         case App(cons: MakeEnum, args) if args.length == cons.arity => tag(cons)
         case _ => None
@@ -114,79 +123,25 @@ object SimplifyKnownConditions {
     }
 
     def knownNatTag(ex: Expr[A], env: KnownEnv): Option[DataRepr.Nat] =
-      knownValue(ex, env, Set.empty, Set.empty).flatMap {
+      knownValue(ex, env).flatMap {
         case ZeroNat                            => Some(DataRepr.ZeroNat)
         case App(SuccNat, NonEmptyList(_, Nil)) => Some(DataRepr.SuccNat)
         case _                                  => None
       }
 
-    def compareLitBoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Lit
-    ): Option[Boolean] =
-      left match {
-        case Literal(found) =>
-          rel.compareLiterals(found, right)
-        case _ =>
-          None
-      }
-
-    def compareIntBoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (Literal(Lit.Integer(lhs)), Literal(Lit.Integer(rhs))) =>
-          Some(rel.holds(lhs.compareTo(rhs)))
-        case _ =>
-          None
-      }
-
-    def compareInt64BoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (LitInt64(lhs), LitInt64(rhs)) =>
-          Some(rel.holds(java.lang.Long.compare(lhs, rhs)))
-        case _ =>
-          None
-      }
-
-    def compareFloat64BoolValue(
-        left: Expr[A],
-        rel: CompareRel,
-        right: Expr[A]
-    ): Option[Boolean] =
-      (left, right) match {
-        case (Literal(lhs: Lit.Float64), Literal(rhs: Lit.Float64)) =>
-          Some(rel.compareFloat64(lhs.toDouble, rhs.toDouble))
-        case _ =>
-          None
-      }
-
     def boolValue(ex: BoolExpr[A], env: KnownEnv): Option[Boolean] =
       ex match {
-        case CompareLit(expr, rel, lit) =>
-          knownValue(expr, env, Set.empty, Set.empty).flatMap(compareLitBoolValue(_, rel, lit))
-        case CompareInt(left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareIntBoolValue(_, rel, _))
-        case CompareInt64(left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareInt64BoolValue(_, rel, _))
-        case CompareFloat64(left, rel, right) =>
-          (
-            knownValue(left, env, Set.empty, Set.empty),
-            knownValue(right, env, Set.empty, Set.empty)
-          ).flatMapN(compareFloat64BoolValue(_, rel, _))
+        case Compare(domain, left, rel, right) =>
+          (knownValue(left, env), knownValue(right, env)) match {
+            case (Some(LitInt64(a)), Some(LitInt64(b)))
+                if domain == BuiltinCompareDomain.Int64Domain =>
+              Some(rel.holds(java.lang.Long.compare(a, b)))
+            case (Some(Literal(a)), Some(Literal(b)))
+                if domain == BuiltinCompareDomain.ofLiteral(a) &&
+                  domain == BuiltinCompareDomain.ofLiteral(b) =>
+              rel.compareLiterals(a, b)
+            case _ => None
+          }
         case EqualsNat(expr, nat) =>
           knownNatTag(expr, env).map(_ == nat)
         case And(left, right) =>
@@ -200,46 +155,15 @@ object SimplifyKnownConditions {
             case _ =>
               None
           }
-        case CheckVariant(expr, expect, _, famArities) =>
-          knownEnumTag(expr, env, famArities).map(_ == expect)
         case CheckVariantSet(expr, expect, _, famArities) =>
           knownEnumTag(expr, env, famArities).map(v => expect.exists(_ == v))
         case LetBool(arg, value, in) =>
-          boolValue(in, extendEnv(env, arg, value))
+          boolValue(in, env.bind(arg, knownBinding(value, env)))
         case TrueConst =>
           Some(true)
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
-
-    def extendEnv(
-        env: KnownEnv,
-        arg: Either[LocalAnon, Bindable],
-        value: Expr[A]
-    ): KnownEnv = {
-      val base = shadowBinding(env, arg)
-      knownValue(value, env, Set.empty, Set.empty) match {
-        case Some(value1) =>
-          arg match {
-            case Right(name) =>
-              base.copy(bindables = base.bindables.updated(name, value1))
-            case Left(LocalAnon(id)) =>
-              base.copy(anons = base.anons.updated(id, value1))
-          }
-        case None =>
-          base
-      }
-    }
-
-    def canDiscardBinding(value: Expr[A], env: KnownEnv): Boolean =
-      knownValue(value, env, Set.empty, Set.empty).isDefined || (value match {
-        case Local(_) | ClosureSlot(_) | LocalAnon(_) | Global(_, _, _) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-            ZeroNat | Lambda(_, _, _, _) =>
-          true
-        case _ =>
-          false
-      })
 
     // A projection in a cheap position can only be replaced by a known value
     // that is itself cheap. A known constructor application is a value, but
@@ -268,21 +192,18 @@ object SimplifyKnownConditions {
       }
 
     def foldKnownCheap(rewritten: CheapExpr[A], env: KnownEnv): CheapExpr[A] =
-      knownValue(rewritten, env, Set.empty, Set.empty) match {
-        case Some(cheap: CheapExpr[A]) => recurExprCheap(cheap, env)
+      knownValue(rewritten, env) match {
+        case Some(cheap: CheapExpr[A]) => cheap
         case _                         => rewritten
       }
 
+    // In both let forms, a dead slot can leave its initializer unused.
+    // Bosatsu calls are pure and total, but evaluating their operands
+    // can still write Matchless cells, just as for unused arguments.
     def recurBool(ex: BoolExpr[A], env: KnownEnv): BoolExpr[A] =
       ex match {
-        case CompareLit(expr, rel, lit) =>
-          CompareLit(recurExprCheap(expr, env), rel, lit)
-        case CompareInt(left, rel, right) =>
-          CompareInt(recurExprCheap(left, env), rel, recurExprCheap(right, env))
-        case CompareInt64(left, rel, right) =>
-          CompareInt64(recurExprCheap(left, env), rel, recurExprCheap(right, env))
-        case CompareFloat64(left, rel, right) =>
-          CompareFloat64(recurExprCheap(left, env), rel, recurExprCheap(right, env))
+        case Compare(domain, left, rel, right) =>
+          Compare(domain, recurExprCheap(left, env), rel, recurExprCheap(right, env))
         case EqualsNat(expr, nat) =>
           EqualsNat(recurExprCheap(expr, env), nat)
         case And(left, right) =>
@@ -291,8 +212,6 @@ object SimplifyKnownConditions {
             case (left1, TrueConst)  => left1
             case (left1, right1)     => And(left1, right1)
           }
-        case CheckVariant(expr, expect, size, famArities) =>
-          CheckVariant(recurExprCheap(expr, env), expect, size, famArities)
         case CheckVariantSet(expr, expect, size, famArities) =>
           CheckVariantSet(
             recurExprCheap(expr, env),
@@ -304,9 +223,9 @@ object SimplifyKnownConditions {
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val env1 = extendEnv(env, arg, value1)
-          val in1 = recurBool(in, env1)
-          if (!BoolExpr.usesBinding(in1, arg) && canDiscardBinding(value1, env))
+          val known = knownBinding(value1, env)
+          val in1 = recurBool(in, env.bind(arg, known))
+          if (!BoolExpr.usesBinding(in1, arg) && !hasSideEffect(value1))
             in1
           else LetBool(arg, value1, in1)
         case LetMutBool(name, in) =>
@@ -352,8 +271,23 @@ object SimplifyKnownConditions {
         case _             => false
       }
 
-    // A closed global or the sole capture already denotes the function.
-    // Do not hoist a computation out of the lambda or drop other captures.
+    // The creation scope still applies to the captures, even if the
+    // recursive name or an argument shadows one of them in the body.
+    def inlineStaticCaptures(fn: Lambda[A], env: KnownEnv): Lambda[A] = {
+      def resolve(c: Capture): Option[StaticAtom[A]] =
+        knownBinding(c, env).collect { case v: StaticAtom[A] => v }
+
+      if (!fn.captures.exists(c => resolve(c).isDefined)) fn
+      else
+        ClosureSlots.fromAtoms(
+          fn.captures.map(c => resolve(c).getOrElse(c)),
+          fn.recursiveName,
+          fn.args,
+          fn.body
+        )
+    }
+
+    // A closed global or the sole remaining capture already denotes the function.
     def simplifyLambda(fn: Lambda[A]): Expr[A] =
       fn match {
         case Lambda(captures, None, args, App(target, actuals))
@@ -366,73 +300,68 @@ object SimplifyKnownConditions {
         case _ => canonicalLambda(fn)
       }
 
-    // Lowering folds an Int64 conversion of an Int literal that it can see.
-    // Inlining a helper or a constant can put a literal under such a call
-    // afterwards. Folding again here gives the interpreter and every code
-    // generator the constant, so `i64(3)` never costs a call at run time.
-    // Recognizing the call by name is sound for the reason given in
-    // Int64Intrinsics. This runs for every call that is not inlined, so it
-    // looks up the name, which is cheap, before the argument's value.
-    // The constant replaces the argument too. That drops no effect, because
-    // knownValue only sees through locals, constructors and projections.
-    def foldInt64Literal(
+    // Only known literals can replace the operands. In particular, never
+    // evaluate an arbitrary call, discard an effect or read a mutable slot.
+    def foldCall(
         fn: Expr[A],
         args: NonEmptyList[Expr[A]],
         env: KnownEnv
-    ): Option[Expr[A]] =
+    ): Option[Expr[A]] = {
+      def resolve(arg: Expr[A]): Expr[A] =
+        knownValue(arg, env).getOrElse(arg)
+
       fn match {
-        case Global(_, pack, name) if args.tail.isEmpty =>
-          Int64Intrinsics.literalConversion(pack, name).flatMap { convert =>
-            knownValue(args.head, env, Set.empty, Set.empty).collect {
-              case Literal(Lit.Integer(value)) =>
-                convert(value) match {
-                  case LiteralConversion.Value(bits) =>
-                    LitInt64(bits)
-                  case LiteralConversion.SomeValue(bits) =>
-                    OptionExpr.some(LitInt64(bits))
-                  case LiteralConversion.NoValue =>
-                    OptionExpr.None
-                }
-            }
+        case Global(_, pack, name) =>
+          args.tail match {
+            case Nil =>
+              FoldConstants.unary(pack, name, resolve(args.head), phase)
+            case right :: Nil if phase == CleanupPhase.AfterGlobalInlining =>
+              FoldConstants.binary(pack, name, resolve(args.head), resolve(right))
+            case _ => None
           }
         case _ => None
       }
+    }
 
     def recurExpr(ex: Expr[A], env: KnownEnv): Expr[A] =
       ex match {
-        case Lambda(captures, recursiveName, args, body) =>
-          val bodyEnv =
-            env.copy(bindables = env.bindables -- recursiveName.toSet -- args.toList)
-          simplifyLambda(
-            Lambda(
-              captures.map(recurExpr(_, env)),
-              recursiveName,
-              args,
-              recurExpr(body, bodyEnv)
-            )
-          )
+        case fn: Lambda[A] =>
+          val rewritten = inlineStaticCaptures(fn, env)
+          // The body sees the substituted atoms and its own slots. Start
+          // with a fresh environment so outer bindings cannot leak in.
+          val body = recurExpr(rewritten.body, emptyEnv)
+          // Folding a branch can remove the last use of a dynamic slot.
+          simplifyLambda(ClosureSlots.compactDynamicSlots(rewritten.copy(body = body)))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond, env), recurExpr(effectExpr, env), result)
         case App(fn, args) =>
           val fn1 = recurExpr(fn, env)
           val args1 = args.map(recurExpr(_, env))
           val resolvedFn =
-            knownValue(fn1, env, Set.empty, Set.empty).getOrElse(fn1)
+            knownValue(fn1, env).getOrElse(fn1)
 
-          recoverTopLevelLambda(resolvedFn) match {
+          // Recovery puts callee selection inside the new lambda body.
+          // Argument lets would then run first, before that selection.
+          val callee = resolvedFn match {
+            case Let(_, _, _) | LetMut(_, _) | If(_, _, _) | Always(_, _) |
+                SwitchVariant(_, _, _, _) if args1.forall(Expr.isStable(_)) =>
+              recoverTopLevelLambda(resolvedFn)
+            case _ => resolvedFn
+          }
+          callee match {
             case lam: Lambda[A] if args1.tail.isEmpty && isIdentity(lam) =>
               args1.head
             case lam: Lambda[A] if lam.arity == args1.length =>
               recurExpr(inlineApplyArgs(lam, args1), env)
             case _ =>
-              foldInt64Literal(resolvedFn, args1, env)
+              foldCall(resolvedFn, args1, env)
                 .getOrElse(App(resolvedFn, args1))
           }
         case Let(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val env1 = extendEnv(env, arg, value1)
-          val in1 = recurExpr(in, env1)
-          if (!Expr.usesBinding(in1, arg) && canDiscardBinding(value1, env)) in1
+          val known = knownBinding(value1, env)
+          val in1 = recurExpr(in, env.bind(arg, known))
+          if (!Expr.usesBinding(in1, arg) && !hasSideEffect(value1)) in1
           else simplifyLet(arg, value1, in1)
         case LetMut(name, in) =>
           LetMut(name, recurExpr(in, env))
@@ -502,10 +431,10 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          knownAtom(rewritten, env).getOrElse(rewritten)
         case GetStructElement(arg, index, size) =>
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
-          knownValue(rewritten, env, Set.empty, Set.empty).fold(rewritten: Expr[A])(recurExpr(_, env))
+          knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
             Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
@@ -514,6 +443,15 @@ object SimplifyKnownConditions {
 
     // This pass is a pure optimization. If recursion gets too deep, keep
     // semantics by returning the original expression.
-    StackSafe.onStackOverflow(recurExpr(expr, emptyEnv))(expr)
+    StackSafe.onStackOverflow {
+      // Preserve direct recursion as a local call. Only captures of this
+      // exact top-level binder can use the global function instead.
+      (expr, topLevel) match {
+        case (fn @ Lambda(Nil, Some(name), args, body), Some(global))
+            if !args.exists(_ == name) =>
+          fn.copy(body = recurExpr(body, emptyEnv.copy(self = Some((name, global)))))
+        case _ => recurExpr(expr, emptyEnv)
+      }
+    }(expr)
   }
 }

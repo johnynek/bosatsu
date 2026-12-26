@@ -109,10 +109,12 @@ def check_result(
             raise AssertionError(f"{label} differs between direct and worker invocation\n{detail}")
 
 
-LEGACY_CORE = "core_alpha-v9.0.1.bosatsu_lib"
-LEGACY_CORE_SIZE = 937080
-LEGACY_CORE_SHA256 = "b6e7d87fcb786084dd90da490fe9514678fee7f6920fc17e0abdf28210a11dff"
-LEGACY_CORE_BLAKE3 = "098f5eff00611599b54b5e6bce8b7696c8fdf89f4e99f8bfbbec521764ed8927"
+# Use a real old-format release from before the Int64 externals were added.
+LEGACY_CORE_VERSION = "7.0.1"
+LEGACY_CORE = f"core_alpha-v{LEGACY_CORE_VERSION}.bosatsu_lib"
+LEGACY_CORE_SIZE = 799196
+LEGACY_CORE_SHA256 = "57b9336aede5f6f53ae2e4dc8199b311c98575bd365d93b4250b19c74e42cfb2"
+LEGACY_CORE_BLAKE3 = "a6b1ec711d8411013f6859556acf28e8f41072f7a1f162c74b9f0f4c3d6cccfe"
 INSPECTION_ROOT = "test_workspace/inspect_library/parser-v1.0.0.bosatsu_lib"
 INSPECTION_CONTEXT = "test_workspace/inspect_library/parser-context.json"
 SCOPED_INSPECTION_CONTEXT = "test_workspace/inspect_library/scoped-context.json"
@@ -839,7 +841,7 @@ def test_library_inspection(
         legacy_command = inspection_command(
             legacy_input,
             "core_alpha",
-            "9.0.1",
+            LEGACY_CORE_VERSION,
             [f"sha256:{LEGACY_CORE_SHA256}", f"blake3:{LEGACY_CORE_BLAKE3}"],
             dependency_context=legacy_context,
             outputs=legacy_outputs,
@@ -873,7 +875,7 @@ def test_library_inspection(
 
         # A manifest with a different library name must still check the
         # released core that the authenticated graph actually uses.
-        legacy_identity = ("core_alpha", "9.0.1")
+        legacy_identity = ("core_alpha", LEGACY_CORE_VERSION)
         fake_identity = ("bosatsu", "2.0.0")
         fake_core = (legacy_cwd / "test_workspace/inspect_library/bosatsu-v2.0.0.bosatsu_lib").read_bytes()
         core_context = "core-context.json"
@@ -917,7 +919,8 @@ def test_library_inspection(
             if identity == fake_identity:
                 assert_diagnostic(
                     response, "mismatched core name", "toolchain core identity mismatch",
-                    "expected bosatsu 2.0.0, found core_alpha 9.0.1 via core_alpha 9.0.1",
+                    f"expected bosatsu 2.0.0, found core_alpha {LEGACY_CORE_VERSION} "
+                    f"via core_alpha {LEGACY_CORE_VERSION}",
                 )
 
 def output_bytes(cwd: Path, outputs: list[str]) -> dict[str, bytes]:

@@ -2,7 +2,7 @@ package dev.bosatsu.matchless
 
 import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
 import ExprTraversal.foldNodes
-import dev.bosatsu.{Lit, PredefName, PredefNames}
+import dev.bosatsu.{Lit, PredefNames}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 
@@ -12,11 +12,6 @@ import dev.bosatsu.Identifier.Bindable
   * string without constructing a new suffix at each step.
   */
 object StringLoop {
-  private val tailName = PredefName.value("tail_or_empty_String")
-  private val unconsName = PredefName.value("uncons_String")
-  private val one = Literal(Lit.Integer(1))
-  private val zero = Literal(Lit.Integer(0))
-
   /** Evaluate `input` and `seed` once, in the order given by `inputFirst`.
     * Initialize `state` to the seed. For each Unicode code point, bind `char`
     * if present and replace `state` with the value of `update`. Evaluate
@@ -32,7 +27,7 @@ object StringLoop {
       finish: Expr[A]
   ) {
     def startsAtZero: Boolean = seed match {
-      case `zero` => true
+      case Compare.intZero => true
       case _      => false
     }
   }
@@ -45,11 +40,10 @@ object StringLoop {
   def countWhen[A](state: LocalAnonMut, update: Expr[A]): Option[BoolExpr[A]] = {
     def increments(e: Expr[A]): Boolean =
       e match {
-        case App(Global(_, pack, PredefNames.add), args) if pack.isPredef =>
-          args match {
-            case NonEmptyList(`state`, `one` :: Nil) | NonEmptyList(`one`, `state` :: Nil) =>
-              true
-            case _ => false
+        case App(fn, NonEmptyList(left, right :: Nil)) =>
+          IntLoop.unitStep(fn, left, right) match {
+            case Some((`state`, 1)) => true
+            case _                  => false
           }
         case _ => false
       }
@@ -94,7 +88,12 @@ object StringLoop {
 
             body match {
               case If(
-                    CompareLit(rest: LocalAnonMut, CompareRel.Eq, Lit.Str("")),
+                    Compare(
+                      BuiltinCompareDomain.StringDomain,
+                      rest: LocalAnonMut,
+                      CompareRel.Eq,
+                      Literal(Lit.Str(""))
+                    ),
                     Always(
                       SetMut(`run`, FalseExpr),
                       Always(SetMut(`result`, finish), UnitExpr)
@@ -133,9 +132,9 @@ object StringLoop {
         test match {
           case LetBool(
                 Left(tmp),
-                App(Global(_, pack, `tailName`), NonEmptyList(`rest`, Nil)),
+                App(PredefGlobal(PredefNames.tail_or_empty_String), NonEmptyList(`rest`, Nil)),
                 SetMut(`t`, value: LocalAnon)
-              ) if pack.isPredef && value == tmp =>
+              ) if value == tmp =>
             Some(Step(None, tail, Set(t.ident), body))
           case _ => None
         }
@@ -167,12 +166,12 @@ object StringLoop {
     test match {
       case LetBool(
             Left(opt),
-            App(Global(_, pack, `unconsName`), NonEmptyList(`rest`, Nil)),
+            App(PredefGlobal(PredefNames.uncons_String), NonEmptyList(`rest`, Nil)),
             bindings
-          ) if pack.isPredef =>
+          ) =>
         bindings match {
           case And(
-                CheckVariant(`opt`, 1, 1, List(0, 1)),
+                CheckVariantSet(`opt`, NonEmptyList(1, Nil), _, List(0, 1)),
                 LetBool(Left(pair), GetEnumElement(`opt`, 1, 0, 1, List(0, 1)), fields)
               ) =>
             fields match {

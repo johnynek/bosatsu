@@ -100,7 +100,7 @@ class SplitProductsTest extends munit.FunSuite {
     checkValue(choose(ml"(enum 2 [0 0 0])"), Value.VInt(2))
     assertEquals(
       ExprTraversal.foldNodes(SplitProducts.plan(first).expr, 0) {
-        case (n, CompareInt(_, _, _)) => n + 1
+        case (n, Compare(BuiltinCompareDomain.IntDomain, _, _, _)) => n + 1
         case (n, _)                   => n
       },
       1
@@ -192,7 +192,7 @@ class SplitProductsTest extends munit.FunSuite {
     val split = checkEnum(expr, 1)
     assertEquals(
       ExprTraversal.foldNodes(split, 0) {
-        case (n, CheckVariantSet(_, _, 0, List(0, 0, 0))) => n + 1
+        case (n, CheckVariantSet(_, _, None, List(0, 0, 0))) => n + 1
         case (n, _)                                       => n
       },
       1
@@ -465,7 +465,7 @@ class SplitProductsTest extends munit.FunSuite {
     assert(selected(ml"(Bosatsu.Predef/b 1)", first).isEmpty)
     assert(selected(ml"(a 1)", first).isEmpty)
     assert(SplitProducts.result(ml"(fn a [b] $fields)").isEmpty)
-    assert(SplitProducts.result(ml"(fn [b] {:captures [1]} $fields)").isEmpty)
+    assert(SplitProducts.result(ml"(fn [b] {:captures [k]} $fields)").isEmpty)
     assert(SplitProducts.result(ml"(fn [b] (if true $fields b))").isEmpty)
   }
 

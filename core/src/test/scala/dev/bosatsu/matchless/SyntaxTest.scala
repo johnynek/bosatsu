@@ -53,8 +53,8 @@ class SyntaxTest extends munit.FunSuite {
     val test = mlBool"(variant-set? $x [1 2] [0 2 2])"
     val projection = ml"(get-enum $x 2 1 [0 2 2])"
     val ctor = ml"(make-enum 1 [0 2 2])"
-    exact(test, CheckVariantSet(x, NonEmptyList.of(1, 2), 2, List(0, 2, 2)))
-    exact(mlBool"(variant? $x 1 [0 2])", CheckVariant(x, 1, 2, List(0, 2)))
+    exact(test, CheckVariantSet(x, NonEmptyList.of(1, 2), None, List(0, 2, 2)))
+    exact(mlBool"(variant? $x 1 [0 2])", CheckVariantSet.one(x, 1, List(0, 2)))
     exact(projection, GetEnumElement(x, 2, 1, 2, List(0, 2, 2)))
     exact(ctor, MakeEnum(1, 2, List(0, 2, 2)))
     exact(tryMl("(make-enum 1 [0 2 2])").get, ctor)
@@ -244,9 +244,39 @@ class SyntaxTest extends munit.FunSuite {
     assertEquals(calls, 5)
     exact(
       matchlessBool(next())("(int/= A.B/x A.B/x)"),
-      CompareInt(global, CompareRel.Eq, global)
+      Compare(BuiltinCompareDomain.IntDomain, global, CompareRel.Eq, global)
     )
     assertEquals(calls, 6)
+  }
+
+  test("interpolation compacts static slots only after resolving the splices") {
+    val foo: Expr[Unit] = ml"42"
+    val capture: Expr[Unit] = ml"slot-0"
+    val input = ml"""
+      (fn [x] {:captures [$foo $capture Other/v !0]}
+        (fn [y] {:captures [slot-1 slot-0 slot-3 slot-2]} [slot-0 slot-1 slot-2 slot-3]))
+    """
+    val expected = ml"""
+      (let [%0 !0]
+        (fn [x] {:captures [slot-0 %0]}
+          (fn [y] {:captures [slot-0 slot-1]} [slot-0 42 slot-1 Other/v])))
+    """
+    exact(input, expected)
+  }
+
+  test("predicate and library readers preserve captures in nested lambdas") {
+    checkBool("(let [f (fn [x] {:captures [y]} slot-0)] true)")
+    inline val expr = """
+      (with-origins [["math" "1.0.0"] ["math" "2.0.0"]]
+        (fn [x] {:captures [Math.Core/f (at 1 Math.Core/f)]} (slot-1 (slot-0 x))))
+    """
+    inline val pred = """
+      (with-origins [["math" "1.0.0"] ["math" "2.0.0"]]
+        (let [f (fn [x] {:captures [(at 1 Math.Core/f)]} (slot-0 x))]
+          (let [y (f 1)] (= y 0))))
+    """
+    exact(mlLibrary(expr), read(MatchlessEdn.parseExpr[LibraryScope](expr)))
+    exact(mlLibraryBool(pred), read(MatchlessEdn.parseBool[LibraryScope](pred)))
   }
 
   test("a body copied from library show retains its defining scope") {

@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import ApplyArgs.{applyArgs, inlineApplyArgs}
 import Expr.Identity
 import PostLoweringCleanup.postLoweringCleanup
+import SimplifyKnownConditions.simplifyKnownConditions
 import dev.bosatsu.{
   CompileOptions,
   Generators,
@@ -217,20 +218,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(b: Matchless.BoolExpr[Unit]): List[Matchless.SwitchVariant[Unit]] =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          loopExpr(e)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left) ++ loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) ++ loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left) ++ loopExpr(right)
         case Matchless.EqualsNat(e, _) =>
           loopExpr(e)
         case Matchless.And(l, r) =>
           loopBool(l) ++ loopBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          loopExpr(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           loopExpr(e)
         case Matchless.SetMut(_, e) =>
@@ -426,20 +419,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(boolExpr: Matchless.BoolExpr[Unit]): Boolean =
       boolExpr match {
-        case Matchless.CompareLit(expr, _, _) =>
-          loopExpr(expr)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left) || loopExpr(right)
         case Matchless.EqualsNat(expr, _) =>
           loopExpr(expr)
         case Matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case Matchless.CheckVariant(expr, _, _, _) =>
-          loopExpr(expr)
         case Matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr)
         case Matchless.SetMut(_, _) =>
@@ -553,20 +538,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(ex: Matchless.BoolExpr[Unit]): Boolean =
       ex match {
-        case Matchless.CompareLit(arg, _, _) =>
-          loopExpr(arg)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left) || loopExpr(right)
         case Matchless.EqualsNat(arg, _) =>
           loopExpr(arg)
         case Matchless.And(left, right) =>
           loopBool(left) || loopBool(right)
-        case Matchless.CheckVariant(arg, _, _, _) =>
-          loopExpr(arg)
         case Matchless.CheckVariantSet(arg, _, _, _) =>
           loopExpr(arg)
         case Matchless.SetMut(_, value) =>
@@ -617,20 +594,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(ex: Matchless.BoolExpr[Unit]): Int =
       ex match {
-        case Matchless.CompareLit(arg, _, _) =>
-          loopExpr(arg)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left) + loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) + loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left) + loopExpr(right)
         case Matchless.EqualsNat(arg, _) =>
           loopExpr(arg)
         case Matchless.And(left, right) =>
           loopBool(left) + loopBool(right)
-        case Matchless.CheckVariant(arg, _, _, _) =>
-          loopExpr(arg)
         case Matchless.CheckVariantSet(arg, _, _, _) =>
           loopExpr(arg)
         case Matchless.SetMut(_, value) =>
@@ -681,20 +650,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(ex: Matchless.BoolExpr[Unit]): Int =
       ex match {
-        case Matchless.CompareLit(arg, _, _) =>
-          loopExpr(arg)
-        case Matchless.CompareInt(left, _, right) =>
-          loopExpr(left) + loopExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopExpr(left) + loopExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopExpr(left) + loopExpr(right)
         case Matchless.EqualsNat(arg, _) =>
           loopExpr(arg)
         case Matchless.And(left, right) =>
           loopBool(left) + loopBool(right)
-        case Matchless.CheckVariant(arg, _, _, _) =>
-          loopExpr(arg)
         case Matchless.CheckVariantSet(arg, _, _, _) =>
           loopExpr(arg)
         case Matchless.SetMut(_, value) =>
@@ -860,15 +821,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(b: Matchless.BoolExpr[Unit]): Unit =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          loopCheap(e)
-        case Matchless.CompareInt(left, _, right) =>
-          loopCheap(left)
-          loopCheap(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopCheap(left)
-          loopCheap(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopCheap(left)
           loopCheap(right)
         case Matchless.EqualsNat(e, _) =>
@@ -876,8 +829,6 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.And(l, r) =>
           loopBool(l)
           loopBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          loopCheap(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           loopCheap(e)
         case Matchless.SetMut(_, e) =>
@@ -970,20 +921,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         boolFn: Matchless.BoolExpr[Unit] => Boolean
     ): Boolean =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          exprFn(e)
-        case Matchless.CompareInt(left, _, right) =>
-          exprFn(left) || exprFn(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          exprFn(left) || exprFn(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           exprFn(left) || exprFn(right)
         case Matchless.EqualsNat(e, _) =>
           exprFn(e)
         case Matchless.And(l, r) =>
           boolFn(l) || boolFn(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          exprFn(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           exprFn(e)
         case Matchless.SetMut(_, e) =>
@@ -1073,24 +1016,15 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def withinWhileBool(b: Matchless.BoolExpr[Unit]): Int =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          withinWhileExpr(e)
-        case Matchless.CompareInt(left, _, right) =>
-          withinWhileExpr(left) + withinWhileExpr(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          withinWhileExpr(left) + withinWhileExpr(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           withinWhileExpr(left) + withinWhileExpr(right)
         case Matchless.EqualsNat(e, _) =>
           withinWhileExpr(e)
         case Matchless.And(l, r) =>
           withinWhileBool(l) + withinWhileBool(r)
-        case Matchless.CheckVariant(e, _, size, famArities) =>
-          withinWhileExpr(e) + (if ((size == 2) && (famArities == matchlessListFamArities)) 1
-                                else 0)
-        case Matchless.CheckVariantSet(e, _, size, famArities) =>
-          withinWhileExpr(e) + (if ((size == 2) && (famArities == matchlessListFamArities)) 1
-                                else 0)
+        case Matchless.CheckVariantSet(e, tags, _, famArities) =>
+          val cons = tags.head == 1 && tags.tail.isEmpty && famArities == matchlessListFamArities
+          withinWhileExpr(e) + (if (cons) 1 else 0)
         case Matchless.SetMut(_, e) =>
           withinWhileExpr(e)
         case Matchless.TrueConst =>
@@ -1103,20 +1037,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def findWhilesBool(b: Matchless.BoolExpr[Unit]): Int =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          findWhiles(e)
-        case Matchless.CompareInt(left, _, right) =>
-          findWhiles(left) + findWhiles(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          findWhiles(left) + findWhiles(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           findWhiles(left) + findWhiles(right)
         case Matchless.EqualsNat(e, _) =>
           findWhiles(e)
         case Matchless.And(l, r) =>
           findWhilesBool(l) + findWhilesBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          findWhiles(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           findWhiles(e)
         case Matchless.SetMut(_, e) =>
@@ -1205,20 +1131,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(b: Matchless.BoolExpr[Unit]): Int =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          loopCheap(e)
-        case Matchless.CompareInt(left, _, right) =>
-          loopCheap(left) + loopCheap(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopCheap(left) + loopCheap(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopCheap(left) + loopCheap(right)
         case Matchless.EqualsNat(e, _) =>
           loopCheap(e)
         case Matchless.And(l, r) =>
           loopBool(l) + loopBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          loopCheap(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           loopCheap(e)
         case Matchless.SetMut(_, e) =>
@@ -1288,20 +1206,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         inConditionalBranch: Boolean
     ): Boolean =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          loopCheap(e, inConditionalBranch)
-        case Matchless.CompareInt(left, _, right) =>
-          loopCheap(left, inConditionalBranch) || loopCheap(right, inConditionalBranch)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopCheap(left, inConditionalBranch) || loopCheap(right, inConditionalBranch)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopCheap(left, inConditionalBranch) || loopCheap(right, inConditionalBranch)
         case Matchless.EqualsNat(e, _) =>
           loopCheap(e, inConditionalBranch)
         case Matchless.And(l, r) =>
           loopBool(l, inConditionalBranch) || loopBool(r, inConditionalBranch)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          loopCheap(e, inConditionalBranch)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           loopCheap(e, inConditionalBranch)
         case Matchless.SetMut(_, e) =>
@@ -1393,20 +1303,12 @@ class MatchlessTest extends munit.ScalaCheckSuite {
 
     def loopBool(b: Matchless.BoolExpr[Unit]): Int =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          loopCheap(e)
-        case Matchless.CompareInt(left, _, right) =>
-          loopCheap(left) + loopCheap(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          loopCheap(left) + loopCheap(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           loopCheap(left) + loopCheap(right)
         case Matchless.EqualsNat(e, _) =>
           loopCheap(e)
         case Matchless.And(l, r) =>
           loopBool(l) + loopBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          loopCheap(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           loopCheap(e)
         case Matchless.SetMut(_, e) =>
@@ -1790,20 +1692,12 @@ main = select
 
       def loopBool(b: Matchless.BoolExpr[Unit]): Int =
         b match {
-          case Matchless.CompareLit(e, _, _) =>
-            loopCheap(e)
-          case Matchless.CompareInt(left, _, right) =>
-            loopCheap(left) + loopCheap(right)
-          case Matchless.CompareInt64(left, _, right) =>
-            loopCheap(left) + loopCheap(right)
-          case Matchless.CompareFloat64(left, _, right) =>
+          case Matchless.Compare(_, left, _, right) =>
             loopCheap(left) + loopCheap(right)
           case Matchless.EqualsNat(e, _) =>
             loopCheap(e)
           case Matchless.And(l, r) =>
             loopBool(l) + loopBool(r)
-          case Matchless.CheckVariant(e, _, _, _) =>
-            loopCheap(e)
           case Matchless.CheckVariantSet(e, _, _, _) =>
             loopCheap(e)
           case Matchless.SetMut(_, e) =>
@@ -1869,16 +1763,14 @@ main = select
           // never built: the question is the relation itself
           assert(
             bools.exists {
-              case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-              case _                                                    => false
+              case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+              case _                                                             => false
             },
             s"expected one direct relation, got: $bools"
           )
           assert(
             !bools.exists {
               case Matchless.CheckVariantSet(_, _, _, famArities) =>
-                famArities == comparisonFamArities
-              case Matchless.CheckVariant(_, _, _, famArities) =>
                 famArities == comparisonFamArities
               case _ =>
                 false
@@ -2001,8 +1893,8 @@ main = select
     assertEquals(hasLetBool(toNatBools), false)
     assert(
       toNatBools.exists {
-        case Matchless.CompareInt(_, Matchless.CompareRel.Gt, _) => true
-        case _                                                   => false
+        case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Gt, _) => true
+        case _                                                            => false
       },
       s"expected GT guard to lower to a greater-than relation, got: $toNatBools"
     )
@@ -2012,8 +1904,8 @@ main = select
     assertEquals(hasLetBool(bitCountBools), false)
     assert(
       bitCountBools.exists {
-        case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-        case _                                                    => false
+        case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+        case _                                                             => false
       },
       s"expected LT|EQ guard to lower to an at-most relation, got: $bitCountBools"
     )
@@ -2021,8 +1913,6 @@ main = select
     // neither guard leaves a Comparison value to test
     assert(
       !(toNatBools ::: bitCountBools).exists {
-        case Matchless.CheckVariant(_, _, _, famArities) =>
-          famArities == comparisonFamArities
         case Matchless.CheckVariantSet(_, _, _, famArities) =>
           famArities == comparisonFamArities
         case _ =>
@@ -2095,7 +1985,7 @@ main = (cmp_guard, enum_guard)
                 false
             } || variants.forall { v =>
               bools.exists {
-                case Matchless.CheckVariant(_, expect, _, fam) =>
+                case Matchless.CheckVariantSet(_, NonEmptyList(expect, Nil), _, fam) =>
                   expect == v && fam == famArities
                 case _ =>
                   false
@@ -2109,8 +1999,8 @@ main = (cmp_guard, enum_guard)
           // the comparison guard is one relation, with no Comparison value
           assert(
             allBools.exists {
-              case Matchless.CompareInt(_, Matchless.CompareRel.Lte, _) => true
-              case _                                                    => false
+              case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
+              case _                                                             => false
             },
             s"expected an at-most relation in the comparison guard, got: $allBools"
           )
@@ -2262,11 +2152,14 @@ main = (cmp_guard, enum_guard)
     val arg = ml"(Test/y nil)"
     val args = NonEmptyList.one(arg)
     List(ml"(fn [x] x)", ml"(fn [y] y)").foreach { fn =>
-      assert(postLoweringCleanup(fn, LocalPassOptions.None) eq Identity)
+      assert(postLoweringCleanup(fn, LocalPassOptions.None, CleanupPhase.Local) eq Identity)
       assert(evalExpr(fn) eq Value.FnValue.identity)
       assertEquals(applyArgs(fn, args), arg)
       assertEquals(inlineApplyArgs(fn, args), arg)
-      assertEquals(postLoweringCleanup(ml"($fn $arg)", LocalPassOptions.None), arg)
+      assertEquals(
+        postLoweringCleanup(ml"($fn $arg)", LocalPassOptions.None, CleanupPhase.Local),
+        arg
+      )
     }
   }
 
@@ -2282,7 +2175,10 @@ main = (cmp_guard, enum_guard)
     val raw = SortedMap(() -> Map(pack -> List(wrap -> Identity, use -> outer)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
 
-    assertEquals(postLoweringCleanup(outer, LocalPassOptions.None), outer)
+    assertEquals(
+      postLoweringCleanup(outer, LocalPassOptions.None, CleanupPhase.Local),
+      outer
+    )
     val optimized = Par.withEC {
       GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
     }
@@ -2291,7 +2187,7 @@ main = (cmp_guard, enum_guard)
 
   test("eta reduction only forwards exact arguments to a stable callee") {
     def clean(e: Expr[Unit]): Expr[Unit] =
-      postLoweringCleanup(e, LocalPassOptions.Default)
+      postLoweringCleanup(e, LocalPassOptions.Default, CleanupPhase.Local)
 
     assertExpr(clean(ml"(fn [x y] (Test/k x y))"), ml"Test/k")
     assertExpr(clean(ml"(fn [x y] {:captures [k]} (slot-0 x y))"), ml"k")
@@ -2308,9 +2204,18 @@ main = (cmp_guard, enum_guard)
       ml"(fn k [x y] (Test/k x y))",
       ml"(fn [x y] (Test/k x))",
       ml"(fn [x y] ((Test/k nil) x y))",
-      ml"(fn [x y] (x x y))",
-      ml"(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))"
+      ml"(fn [x y] (x x y))"
     ).foreach(fn => assertExpr(clean(fn), fn))
+
+    // The unused pure call can go with its slot. A write at closure
+    // creation still runs once, even after forwarding the callee.
+    val computed = ml"(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))"
+    assertExpr(clean(computed), ml"k")
+    val write = ml"(fn [x y] {:captures [k (do (set! !0 1) 2)]} (slot-0 x y))"
+    assertExpr(
+      RefreshAnonBinders.refreshAnonBindersFrom(clean(write), 0L),
+      ml"(let [%0 (do (set! !0 1) 2)] k)"
+    )
   }
 
   test("ApplyArgs.applyArgs beta-reduces Lambda into Lets") {
@@ -2379,7 +2284,15 @@ main = (cmp_guard, enum_guard)
       (let [%0 [1 2]]
         (if (= (get-struct %0 0 2) 1) 10 20))
     """
-    assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), ml"10")
+    assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), ml"10")
+  }
+
+  test("SimplifyKnownConditions recovers the predecessor of a known successor") {
+    val expr = ml"""
+      (let [%0 (nat/succ nat/zero) %1 (nat/prev %0)]
+        (if (nat/zero? %1) 1 2))
+    """
+    assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), ml"1")
   }
 
   test("SimplifyKnownConditions compares tags across different constructor arities") {
@@ -2389,7 +2302,7 @@ main = (cmp_guard, enum_guard)
         expected: Expr[Unit]
     ): Unit = {
       val expr = ml"(let [%0 $value] (if $cond 1 0))"
-      val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+      val simplified = simplifyKnownConditions(expr, CleanupPhase.Local)
       assertExpr(simplified, expected)
       assertEquals(evalExpr(simplified), evalExpr(expr))
     }
@@ -2411,46 +2324,24 @@ main = (cmp_guard, enum_guard)
       ml"(make-enum 2 0 [0 1])"  // tag outside the family
     ).foreach { value =>
       val expr = ml"(let [%0 $value] (if (variant? %0 0 [0 1]) 1 0))"
-      assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
+      assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), expr)
     }
   }
 
-  test("SimplifyKnownConditions compares tags across different constructor arities") {
-    def check(
-        value: Expr[Unit],
-        cond: BoolExpr[Unit],
-        expected: Expr[Unit]
-    ): Unit = {
-      val expr = ml"(let [%0 $value] (if $cond 1 0))"
-      val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
-      assertExpr(simplified, expected)
-      assertEquals(evalExpr(simplified), evalExpr(expr))
-    }
-
-    check(OptionExpr.None, mlBool("(variant? %0 1 1 [0 1])"), ml("0"))
-    val singleton = ListExpr.cons(ml("1"), ListExpr.Nil)
-    check(singleton, mlBool("(variant? %0 0 0 [0 2])"), ml("0"))
-    check(singleton, mlBool("(variant? %0 1 2 [0 2])"), ml("1"))
-
-    val inSet = mlBool("(variant-set? %0 [0 1] 0 [0 0 1])")
-    check(ml("(enum 2 [0 0 1] 1)"), inSet, ml("0"))
-    check(ml("(enum 1 [0 0 1])"), inSet, ml("1"))
-  }
-
-  test("SimplifyKnownConditions leaves inconsistent enum metadata alone") {
-    List(
-      ListExpr.Nil,                // different family
-      ml("(make-enum 1 0 [0 1])"), // wrong arity for tag 1
-      ml("(make-enum 2 0 [0 1])")  // tag outside the family
-    ).foreach { value =>
-      val expr = ml"(let [%0 $value] (if (variant? %0 0 0 [0 1]) 1 0))"
-      assertExpr(SimplifyKnownConditions.simplifyKnownConditions(expr), expr)
-    }
+  test("list and option helpers agree with inferred and explicit enum layouts") {
+    assertExpr(OptionExpr.None, ml"(enum 0 [0 1])")
+    assertExpr(ListExpr.Nil, ml"(enum 0 [0 2])")
+    val singleton = ListExpr.cons(ml"1", ListExpr.Nil)
+    assertExpr(singleton, ml"(enum 1 [0 2] 1 (enum 0 [0 2]))")
+    val xs = LocalAnon(0)
+    assertExpr(ListExpr.head(xs), ml"(get-enum %0 1 0 2 [0 2])")
+    assertExpr(ListExpr.tail(xs), ml"(get-enum %0 1 1 [0 2])")
+    assertEquals(ListExpr.notNil(xs), mlBool"(variant-set? %0 [1] 2 [0 2])")
   }
 
   test("SimplifyKnownConditions.simplifyKnownConditions inlines an applied LetMut function") {
     val expr = ml"($letMutFunction y)"
-    val simplified = SimplifyKnownConditions.simplifyKnownConditions(expr)
+    val simplified = simplifyKnownConditions(expr, CleanupPhase.Local)
     simplified match {
       case Matchless.LetMut(_, Matchless.If(_, _, _)) => ()
       case other                                      =>
@@ -2558,15 +2449,7 @@ main = (cmp_guard, enum_guard)
 
       def checkBool(boolExpr: Matchless.BoolExpr[Unit]): Unit =
         boolExpr match {
-          case Matchless.CompareLit(e, _, _) =>
-            requireSubset(e)
-          case Matchless.CompareInt(left, _, right) =>
-            requireSubset(left)
-            requireSubset(right)
-          case Matchless.CompareInt64(left, _, right) =>
-            requireSubset(left)
-            requireSubset(right)
-          case Matchless.CompareFloat64(left, _, right) =>
+          case Matchless.Compare(_, left, _, right) =>
             requireSubset(left)
             requireSubset(right)
           case Matchless.EqualsNat(e, _) =>
@@ -2574,8 +2457,6 @@ main = (cmp_guard, enum_guard)
           case Matchless.And(l, r) =>
             checkBool(l)
             checkBool(r)
-          case Matchless.CheckVariant(e, _, _, _) =>
-            requireSubset(e)
           case Matchless.CheckVariantSet(e, _, _, _) =>
             requireSubset(e)
           case Matchless.SetMut(_, e) =>
@@ -3106,20 +2987,12 @@ main = (cmp_guard, enum_guard)
 
     def hasNestedProjectionBool(b: Matchless.BoolExpr[Unit]): Boolean =
       b match {
-        case Matchless.CompareLit(e, _, _) =>
-          hasNestedProjectionCheap(e)
-        case Matchless.CompareInt(left, _, right) =>
-          hasNestedProjectionCheap(left) || hasNestedProjectionCheap(right)
-        case Matchless.CompareInt64(left, _, right) =>
-          hasNestedProjectionCheap(left) || hasNestedProjectionCheap(right)
-        case Matchless.CompareFloat64(left, _, right) =>
+        case Matchless.Compare(_, left, _, right) =>
           hasNestedProjectionCheap(left) || hasNestedProjectionCheap(right)
         case Matchless.EqualsNat(e, _) =>
           hasNestedProjectionCheap(e)
         case Matchless.And(l, r) =>
           hasNestedProjectionBool(l) || hasNestedProjectionBool(r)
-        case Matchless.CheckVariant(e, _, _, _) =>
-          hasNestedProjectionCheap(e)
         case Matchless.CheckVariantSet(e, _, _, _) =>
           hasNestedProjectionCheap(e)
         case Matchless.SetMut(_, e) =>
@@ -3387,8 +3260,8 @@ def small_spaces(rem):
       val expr = byName(Identifier.Name("small_spaces"))
       assertEquals(
         exprBoolSubexpressions(expr).exists {
-          case Matchless.CompareLit(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(_, _, CompareRel.Lte, Literal(_)) => true
+          case _                                         => false
         },
         true,
         expr.toString
@@ -3432,8 +3305,8 @@ def classify_char(ch):
       val expr = byName(Identifier.Name("classify_char"))
       assertEquals(
         exprBoolSubexpressions(expr).exists {
-          case Matchless.CompareLit(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(_, _, CompareRel.Lte, Literal(_)) => true
+          case _                                         => false
         },
         true,
         expr.toString
@@ -3481,8 +3354,8 @@ def classify_small(n):
       val expr = byName(Identifier.Name("classify_small"))
       assertEquals(
         exprBoolSubexpressions(expr).exists {
-          case Matchless.CompareLit(_, Matchless.CompareRel.Lte, _) => true
-          case _                                                    => false
+          case Compare(_, _, CompareRel.Lte, Literal(_)) => true
+          case _                                         => false
         },
         false,
         expr.toString
@@ -5248,7 +5121,7 @@ def seg_final_literal_char(s):
     assertEquals(hasStructConstructorOutsideConditional(lowered, 2), false)
   }
 
-  test("strict evaluation for inlined root fields is once and left-to-right") {
+  test("root fields are lowered once left-to-right before cleanup drops an unused pure call") {
     val first = Identifier.Name("first_field")
     val fName = Identifier.Name("f")
     val gName = Identifier.Name("g")
@@ -5288,7 +5161,7 @@ def seg_final_literal_char(s):
     )
 
     val lowered =
-      Lowering.fromLet((), out, RecursionKind.NonRecursive, expr)(issue1732Fn)
+      Lowering.fromLetRaw((), out, RecursionKind.NonRecursive, expr)(issue1732Fn)
 
     assertEquals(countStructConstructorApps(lowered, 2), 0)
     assertEquals(countGlobalCalls(lowered, TestUtils.testPackage, fName), 1)
@@ -5303,6 +5176,11 @@ def seg_final_literal_char(s):
       fIdx < gIdx,
       s"expected left-to-right call evaluation order f then g, got: $leadCalls"
     )
+
+    // Only the first field is observed after matching Pair(first, _).
+    val cleaned = postLoweringCleanup(lowered, LocalPassOptions.Default, CleanupPhase.Local)
+    assertEquals(countGlobalCalls(cleaned, TestUtils.testPackage, fName), 1)
+    assertEquals(countGlobalCalls(cleaned, TestUtils.testPackage, gName), 0)
   }
 
   test("MatchGuard lowering evaluates the guard scrutinee once") {
@@ -5436,7 +5314,7 @@ def direct(v):
       assertEquals(hasLetBool(direct), false, direct.toString)
       assert(
         guardBools.exists {
-          case Matchless.CheckVariant(_, 1, 0, famArities) =>
+          case Matchless.CheckVariantSet(_, NonEmptyList(1, Nil), None, famArities) =>
             famArities == List(0, 0)
           case _ =>
             false
@@ -5638,6 +5516,12 @@ def pick(v):
       )(fnFromTypeEnv(rankn.TypeEnv.empty))
 
     assertEquals(Matchless.Expr.referencesBindable(lowered, loopArg), false)
+    val snapshots = ExprTraversal.foldNodes(lowered, 0) {
+      case (n, Let(Left(id), LocalAnonMut(_), Lambda(List(local), _, _, _)))
+          if local == id => n + 1
+      case (n, _) => n
+    }
+    assertEquals(snapshots, 1)
   }
 
   test("optimized Matchless always inlines Bosatsu/Predef.and and Bosatsu/Predef.or") {
@@ -6471,7 +6355,7 @@ ${tmpLines}
                     NonEmptyList(Matchless.Local(arg), Nil)
                   ),
                   Matchless.If(
-                    Matchless.CheckVariant(checkArg, 1, 1, checkFamArities),
+                    Matchless.CheckVariantSet(checkArg, NonEmptyList(1, Nil), None, checkFamArities),
                     Matchless.GetEnumElement(getArg, 1, 0, 1, _),
                     Matchless.Literal(lit)
                   )
@@ -6593,7 +6477,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       expected
     )
   }
@@ -6605,7 +6489,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       input
     )
   }
@@ -6625,7 +6509,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       expected
     )
   }
@@ -6645,9 +6529,9 @@ ${tmpLines}
     """
 
     val options = Matchless.LocalPassOptions.Default
-    val cleaned = PostLoweringCleanup.postLoweringCleanup(input, options)
+    val cleaned = postLoweringCleanup(input, options, CleanupPhase.Local)
     assertExpr(cleaned, expected)
-    assertExpr(PostLoweringCleanup.postLoweringCleanup(cleaned, options), cleaned)
+    assertExpr(postLoweringCleanup(cleaned, options, CleanupPhase.Local), cleaned)
   }
 
   test("postLoweringCleanup beta reduces local lambda callees through alias lets") {
@@ -6658,7 +6542,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       ml"(consume arg)"
     )
   }
@@ -6671,7 +6555,7 @@ ${tmpLines}
     """
 
     assertExpr(
-      PostLoweringCleanup.postLoweringCleanup(input, Matchless.LocalPassOptions.Default),
+      postLoweringCleanup(input, LocalPassOptions.Default, CleanupPhase.Local),
       ml"(Matchless.Cleanup.Direct/helper arg)"
     )
   }
@@ -6680,11 +6564,12 @@ ${tmpLines}
     val expr = ml"(fn [left right] [[left right] [left right]])"
 
     val reused =
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val noReuse =
-      PostLoweringCleanup.postLoweringCleanup(
+      postLoweringCleanup(
         expr,
-        Matchless.LocalPassOptions(Set(Matchless.LocalPass.HoistInvariantLoopLets))
+        LocalPassOptions(Set(LocalPass.HoistInvariantLoopLets)),
+        CleanupPhase.Local
       )
 
     assertNotEquals(reused, noReuse)
@@ -6700,11 +6585,12 @@ ${tmpLines}
     """
 
     val hoistedExpr =
-      PostLoweringCleanup.postLoweringCleanup(expr, Matchless.LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val noHoist =
-      PostLoweringCleanup.postLoweringCleanup(
+      postLoweringCleanup(
         expr,
-        Matchless.LocalPassOptions(Set(Matchless.LocalPass.ReuseConstructors))
+        LocalPassOptions(Set(LocalPass.ReuseConstructors)),
+        CleanupPhase.Local
       )
 
     assert(hoistedExpr.isInstanceOf[Matchless.Let[Unit]], s"$hoistedExpr")
@@ -6740,7 +6626,7 @@ ${tmpLines}
     }
   }
 
-  test("CompareInt predicates agree with integer relation semantics") {
+  test("Int predicates agree with integer relation semantics") {
     val compareRels = List(
       Matchless.CompareRel.Eq,
       Matchless.CompareRel.Ne,
@@ -6756,7 +6642,8 @@ ${tmpLines}
       Gen.oneOf(compareRels)
     ) { (left, right, rel) =>
       val predicate =
-        Matchless.CompareInt(
+        Compare(
+          BuiltinCompareDomain.IntDomain,
           Matchless.Literal(Lit.fromInt(left)),
           rel,
           Matchless.Literal(Lit.fromInt(right))
@@ -6769,7 +6656,7 @@ ${tmpLines}
     }
   }
 
-  test("CompareInt64 predicates agree with signed Long relation semantics") {
+  test("Int64 predicates agree with signed Long relation semantics") {
     val compareRels = List(
       Matchless.CompareRel.Eq,
       Matchless.CompareRel.Ne,
@@ -6785,7 +6672,8 @@ ${tmpLines}
       Gen.oneOf(compareRels)
     ) { (left, right, rel) =>
       val predicate =
-        Matchless.CompareInt64(
+        Compare(
+          BuiltinCompareDomain.Int64Domain,
           Matchless.LitInt64(left),
           rel,
           Matchless.LitInt64(right)
@@ -6798,7 +6686,7 @@ ${tmpLines}
     }
   }
 
-  test("CompareFloat64 predicates agree with total-order Float64 semantics") {
+  test("Float64 predicates agree with total-order Float64 semantics") {
     val compareRels = List(
       Matchless.CompareRel.Eq,
       Matchless.CompareRel.Ne,
@@ -6836,7 +6724,8 @@ ${tmpLines}
         val left = java.lang.Double.longBitsToDouble(leftBits)
         val right = java.lang.Double.longBitsToDouble(rightBits)
         val predicate =
-          Matchless.CompareFloat64(
+          Compare(
+            BuiltinCompareDomain.Float64Domain,
             Matchless.Literal(Lit.Float64.fromRawLongBits(leftBits)),
             rel,
             Matchless.Literal(Lit.Float64.fromRawLongBits(rightBits))
@@ -6849,7 +6738,7 @@ ${tmpLines}
     }
   }
 
-  test("CompareLit Char predicates agree with code point relation semantics") {
+  test("Literal Char predicates agree with code point relation semantics") {
     val compareRels = List(
       Matchless.CompareRel.Eq,
       Matchless.CompareRel.Ne,
@@ -6875,7 +6764,7 @@ ${tmpLines}
       )
 
       val predicate =
-        Matchless.CompareLit(
+        Matchless.Compare.literal(
           Matchless.Literal(leftLit),
           rel,
           rightLit
@@ -6885,7 +6774,7 @@ ${tmpLines}
     }
   }
 
-  test("CompareLit String predicates use Bosatsu code point ordering for astral Unicode") {
+  test("Literal String predicates use Bosatsu code point ordering for astral Unicode") {
     val left = Lit.Str("\uE000")
     val right = Lit.Str(new String(Character.toChars(0x10000)))
     val compareRels = List(
@@ -6907,7 +6796,7 @@ ${tmpLines}
       )
 
       val predicate =
-        Matchless.CompareLit(
+        Matchless.Compare.literal(
           Matchless.Literal(left),
           rel,
           right
@@ -7056,7 +6945,7 @@ ${tmpLines}
     def lowBits(arg: Expr[Unit]) = ml"(Bosatsu.Num.Int64/int_low_bits_to_Int64 $arg)"
     def checked(arg: Expr[Unit]) = ml"(Bosatsu.Num.Int64/int_to_Int64 $arg)"
     def clean(expr: Expr[Unit]): Expr[Unit] =
-      postLoweringCleanup(expr, LocalPassOptions.Default)
+      postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local)
     val above = ml"9223372036854775808N"
     val below = ml"-9223372036854775809N"
     val min = ml"-9223372036854775808"

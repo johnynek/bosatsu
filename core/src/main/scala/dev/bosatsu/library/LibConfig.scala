@@ -58,7 +58,7 @@ case class LibConfig(
     */
   def assemble[A: HasRegion](
       vcsIdent: String,
-      previous: Option[DecodedLibrary[Algo.Blake3]],
+      previous: Option[PreviousLibrary[Algo.Blake3]],
       packs: List[Package.Typed[A]],
       deps: List[DecodedLibrary[Algo.Blake3]],
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
@@ -79,7 +79,7 @@ case class LibConfig(
 
   // Validates that the maximum version in history < nextVersion
   def validatePreviousHist(
-      previous: Option[DecodedLibrary[Algo.Blake3]]
+      previous: Option[PreviousLibrary[Algo.Blake3]]
   ): ValidatedNec[Error, Unit] = {
     import Error.inv
     val withPrev = previous.traverse_ { dec =>
@@ -297,7 +297,7 @@ case class LibConfig(
     *      the core library (validateDepArtifacts checks 7-10)
     */
   def validatePacks(
-      previous: Option[DecodedLibrary[Algo.Blake3]],
+      previous: Option[PreviousLibrary[Algo.Blake3]],
       packs: List[Package.Typed[Any]],
       deps: List[DecodedLibrary[Algo.Blake3]],
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
@@ -448,12 +448,17 @@ case class LibConfig(
       case Some(dec) =>
         val prevLib = dec.protoLib
         prevLib.version match {
+          case Some(prevVersion) if !prevVersion.justBefore(nextVersion) =>
+            inv(Error.VersionNotAdjacent(prevVersion, nextVersion))
           case Some(prevVersion) =>
-            if (prevVersion.justBefore(nextVersion)) {
-              val dk = prevVersion.diffKindTo(nextVersion)
-              if (!dk.isMajor) {
+            val dk = prevVersion.diffKindTo(nextVersion)
+            if (dk.isMajor) Validated.unit
+            else dec match {
+              case PreviousLibrary.History(_, _, _) =>
+                inv(Error.InvalidPreviousLib("API comparison needs decoded packages", prevLib))
+              case decoded: DecodedLibrary[Algo.Blake3] =>
                 val diff = LibConfig.validNextVersion(
-                  dec,
+                  decoded,
                   dk,
                   exportedPacks,
                   publicDepLibs,
@@ -468,7 +473,7 @@ case class LibConfig(
                       dk.isPatch &&
                       LibConfig
                         .validNextVersion(
-                          dec,
+                          decoded,
                           Version.DiffKind.Minor,
                           exportedPacks,
                           publicDepLibs,
@@ -489,12 +494,6 @@ case class LibConfig(
                     )
                   )
                 }
-              } else {
-                // a major version change allows anything
-                Validated.unit
-              }
-            } else {
-              inv(Error.VersionNotAdjacent(prevVersion, nextVersion))
             }
           case None =>
             inv(Error.InvalidPreviousLib("missing version", prevLib))
@@ -589,7 +588,7 @@ case class LibConfig(
     * be so fast you don't care).
     */
   def validate(
-      previous: Option[DecodedLibrary[Algo.Blake3]],
+      previous: Option[PreviousLibrary[Algo.Blake3]],
       packs: List[Package.Typed[Any]],
       deps: List[DecodedLibrary[Algo.Blake3]],
       publicDepClosureLibs: List[DecodedLibrary[Algo.Blake3]],
@@ -607,7 +606,7 @@ case class LibConfig(
 
   // just build the library without any validations
   def unvalidatedAssemble[A: HasRegion](
-      previous: Option[DecodedLibrary[Algo.Blake3]],
+      previous: Option[PreviousLibrary[Algo.Blake3]],
       vcsIdent: String,
       packs: List[Package.Typed[A]],
       unusedTrans: List[proto.LibDependency]

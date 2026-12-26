@@ -58,13 +58,12 @@ object RefreshAnonBinders {
         case cheap: CheapExpr[A] =>
           loopCheap(cheap, env, st)
         case Lambda(captures, recName, args, body) =>
-          val (captures1Rev, st1) =
-            captures.foldLeft((List.empty[Expr[A]], st)) { case ((acc, stN), capture) =>
-              val (capture1, stN1) = loopExpr(capture, env, stN)
-              (capture1 :: acc, stN1)
-            }
-          val (body1, st2) = loopExpr(body, env, st1)
-          (canonicalLambda(Lambda(captures1Rev.reverse, recName, args, body1)), st2)
+          val captures1 = captures.map {
+            case local @ LocalAnon(id) => env.anons.get(id).fold(local)(LocalAnon(_))
+            case other                 => other
+          }
+          val (body1, st1) = loopExpr(body, env, st)
+          (canonicalLambda(Lambda(captures1, recName, args, body1)), st1)
         case WhileExpr(cond, effectExpr, result) =>
           val result1 =
             env.muts.get(result.ident).fold(result)(LocalAnonMut(_))
@@ -177,21 +176,10 @@ object RefreshAnonBinders {
         st: RenameState
     ): (BoolExpr[A], RenameState) =
       ex match {
-        case CompareLit(arg, rel, lit) =>
-          val (arg1, st1) = loopCheap(arg, env, st)
-          (CompareLit(arg1, rel, lit), st1)
-        case CompareInt(left, rel, right) =>
+        case Compare(domain, left, rel, right) =>
           val (left1, st1) = loopCheap(left, env, st)
           val (right1, st2) = loopCheap(right, env, st1)
-          (CompareInt(left1, rel, right1), st2)
-        case CompareInt64(left, rel, right) =>
-          val (left1, st1) = loopCheap(left, env, st)
-          val (right1, st2) = loopCheap(right, env, st1)
-          (CompareInt64(left1, rel, right1), st2)
-        case CompareFloat64(left, rel, right) =>
-          val (left1, st1) = loopCheap(left, env, st)
-          val (right1, st2) = loopCheap(right, env, st1)
-          (CompareFloat64(left1, rel, right1), st2)
+          (Compare(domain, left1, rel, right1), st2)
         case EqualsNat(arg, nat) =>
           val (arg1, st1) = loopCheap(arg, env, st)
           (EqualsNat(arg1, nat), st1)
@@ -199,9 +187,6 @@ object RefreshAnonBinders {
           val (left1, st1) = loopBool(left, env, st)
           val (right1, st2) = loopBool(right, env, st1)
           (And(left1, right1), st2)
-        case CheckVariant(arg, expect, size, famArities) =>
-          val (arg1, st1) = loopCheap(arg, env, st)
-          (CheckVariant(arg1, expect, size, famArities), st1)
         case CheckVariantSet(arg, expect, size, famArities) =>
           val (arg1, st1) = loopCheap(arg, env, st)
           (CheckVariantSet(arg1, expect, size, famArities), st1)

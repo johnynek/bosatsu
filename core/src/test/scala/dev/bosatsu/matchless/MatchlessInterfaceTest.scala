@@ -81,20 +81,12 @@ class MatchlessInterfaceTest extends munit.FunSuite {
       name: Identifier.Bindable
   ): Boolean =
     boolExpr match {
-      case Matchless.CompareLit(arg, _, _) =>
-        containsGlobal(arg, pack, name)
-      case Matchless.CompareInt(left, _, right) =>
-        containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
-      case Matchless.CompareInt64(left, _, right) =>
-        containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
-      case Matchless.CompareFloat64(left, _, right) =>
+      case Matchless.Compare(_, left, _, right) =>
         containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
       case Matchless.EqualsNat(arg, _) =>
         containsGlobal(arg, pack, name)
       case Matchless.And(left, right) =>
         containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
-      case Matchless.CheckVariant(arg, _, _, _) =>
-        containsGlobal(arg, pack, name)
       case Matchless.CheckVariantSet(arg, _, _, _) =>
         containsGlobal(arg, pack, name)
       case Matchless.SetMut(_, value) =>
