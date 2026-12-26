@@ -335,6 +335,70 @@ class SplitProductsTest extends munit.FunSuite {
     }
   }
 
+  test("a pending value crosses a back edge through a tail-call temporary") {
+    val step = ml"""
+      (if (variant? !1 0 [0 1])
+        (let [%0 (enum 1 [0 1] 42)] (do (set! !1 %0) nil))
+        (do (set! !3 (get-enum !1 1 0 [0 1])) (set! !2 false) nil))
+    """
+    val run = ml"""
+      (let-mut [!1 !2 !3]
+        (do (set! !1 (enum 0 [0 1])) (set! !2 true) (while !2 $step) !3))
+    """
+    checkEnum(run, 42)
+  }
+
+  test("carried tags and payloads change together and preserve snapshots") {
+    val swap = ml"""
+      (enum 2 [0 1 2] (get-enum !1 2 1 [0 1 2]) (get-enum !1 2 0 [0 1 2]))
+    """
+    val read = ml"""
+      (case (tag !1 [0 1 2])
+        0 0
+        1 (get-enum !1 1 0 [0 1 2])
+        2 (get-enum !1 2 1 [0 1 2]))
+    """
+    val run = ml"""
+      (let-mut [!1]
+        (do (set! !1 (enum 2 [0 1 2] 7 3))
+            (set! !1 $swap)
+            (let [saved !1]
+              (do (set! !1 (enum 0 [0 1 2]))
+                  (set! !1 (enum 1 [0 1 2] (get-enum saved 2 1 [0 1 2])))
+                  $read))))
+    """
+    checkEnum(run, 7)
+  }
+
+  test("evaluate every field before a loop update overwrites the old payload") {
+    val late = ml"(do (set! !1 (enum 1 [0 2] 3 4)) 5)"
+    val run = ml"""
+      (let-mut [!1]
+        (do (set! !1 (enum 1 [0 2] 1 2))
+            (set! !1 (enum 1 [0 2] (get-enum !1 1 1 [0 2]) $late))
+            (if (variant? !1 1 [0 2]) (get-enum !1 1 0 [0 2]) 0)))
+    """
+    checkEnum(run, 2)
+  }
+
+  test("an escaping alias, opaque input or mismatched family keeps loop state boxed") {
+    val read = ml"(if (variant? !1 1 [0 1]) (get-enum !1 1 0 [0 1]) 0)"
+    def run(body: Expr[Unit]) =
+      ml"(let-mut [!1] (do (set! !1 (enum 1 [0 1] 42)) $body))"
+    List(
+      run(ml"(let [saved !1 n $read] (if (int/= n 42) saved (enum 0 [0 1])))"),
+      run(ml"(let [n $read] (fn [x] {:captures [!1]} slot-0))"),
+      run(ml"(let-mut [!1] (do (set! !1 (enum 0 [0 1])) $read))"),
+      run(ml"(do (set! !1 (f 0)) $read)"),
+      run(ml"(do (set! !1 (enum 0 [0 2])) $read)"),
+      run(ml"(let [a !1] (if (variant? a 1 [0 2]) $read 0))"),
+      run(ml"(if (variant? !1 1 [0 1]) (get-enum !1 1 1 [0 1]) 0)"),
+      ml"(fn [arg] ${run(ml"(do (set! !1 arg) $read)")})"
+    ).foreach { expr =>
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
+  }
+
   test("a snapshot through an immutable alias survives a subsequent write") {
     val save = ml"(let [%0 !1] (do (set! !1 [1 0]) (get-struct %0 0 2)))"
     checkValue(ml"(let-mut [!1] (do (set! !1 [0 1]) $save))", Value.VInt(0))
