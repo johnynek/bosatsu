@@ -660,6 +660,13 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       value("(fn [x] {:captures [42]} [slot-0 slot-9])"),
       value("(fn [x] [42 slot-9])")
     )
+    // An unbound slot must not count toward the early exit when all
+    // live indices have been seen, even if it occurs first.
+    val open = value("(fn [x] {:captures [a b]} [slot-9 slot-1])")
+    exact(
+      SimplifyKnownConditions.simplifyKnownConditions(open, CleanupPhase.Local),
+      value("(fn [x] {:captures [b]} [slot-9 slot-0])")
+    )
   }
 
   test("static capture substitution is stack safe through deep expressions and conditions") {

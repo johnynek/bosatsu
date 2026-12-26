@@ -29,9 +29,12 @@ private[matchless] object ClosureSlots {
     if (count == 0) fn
     else {
       val used = ExprTraversal.usedSlots(fn.body, count)
-      val kept = fn.captures.zipWithIndex.collect {
-        case (value, i) if used(i) => value
-      }.distinct
+      val live =
+        if (used.size == count) fn.captures
+        else fn.captures.zipWithIndex.collect {
+          case (value, i) if used(i) => value
+        }
+      val kept = live.distinct
       if (kept.length == count) fn
       else if (kept.isEmpty) fn.copy(captures = Nil)
       else {
