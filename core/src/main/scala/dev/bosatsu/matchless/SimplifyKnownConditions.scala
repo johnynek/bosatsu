@@ -231,7 +231,14 @@ object SimplifyKnownConditions {
             in1
           else LetBool(arg, value1, in1)
         case LetMutBool(name, in) =>
-          LetMutBool(name, recurBool(in, env))
+          recurBool(in, env) match {
+            // A literal guard can fix the trailing capture. When the
+            // private capture is only assigned, keep just the search.
+            case And(test: StringTest[A], SetMut(`name`, Literal(_)))
+                if !test.outputs.contains(name) && !test.inputs.exists(Expr.readsMutable) =>
+              test
+            case span => LetMutBool(name, span)
+          }
         case TrueConst =>
           TrueConst
       }

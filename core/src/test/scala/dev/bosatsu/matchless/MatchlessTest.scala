@@ -4260,6 +4260,40 @@ def guarded(s):
   private def mlStr(s: String): Matchless.Expr[Unit] =
     Matchless.Literal(Lit.Str(s))
 
+  test("a private trailing literal write disappears only if the search does not use its cell") {
+    val dead = ml"""
+      (if (let-mut [!0]
+            (and (str/find? :suffix s 0 nil "aa" nil nil) (set! !0 "")))
+          true false)
+    """
+    val live = ml"""
+      (if (let-mut [!0]
+            (and (str/find? :suffix s 0 nil "aa" !0 nil) (set! !0 "")))
+          true false)
+    """
+    assertEquals(
+      simplifyKnownConditions(dead, CleanupPhase.Local),
+      ml"""(if (str/find? :suffix s 0 nil "aa" nil nil) true false)"""
+    )
+    assertEquals(simplifyKnownConditions(live, CleanupPhase.Local), live)
+  }
+
+  test("literal suffix guards retain both captures at the unique split") {
+    val results = evalMatchlessFns("""
+def ends(s):
+  match s:
+    case "${x}aa${y}" if y matches "aa": (x, y)
+    case _: ("#", "#")
+""")(
+      "ends" -> List(mlStr("aaaaa")),
+      "ends" -> List(mlStr("aaa")),
+      "ends" -> List(mlStr("👋aaaa")),
+      "ends" -> List(mlStr("aaaaa!"))
+    )
+    def pair(x: String, y: String): Value = Value.Tuple(Value.Str(x), Value.Str(y))
+    assertEquals(results, Vector(pair("a", "aa"), pair("#", "#"), pair("👋", "aa"), pair("#", "#")))
+  }
+
   test("a string search guard can read the leading glob's capture") {
     // the guard ran before the leading glob's capture was set
     val got = evalMatchlessFns("""

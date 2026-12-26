@@ -94,7 +94,29 @@ def check_laws(directory, flags, spike):
     subprocess.run([exe], check=True)
 
 
-def run(directory, spike, generate):
+def compare_native(exe, spike, runs):
+    command = [exe] + (["cursor"] if spike else [])
+    if runs == 1:
+        subprocess.run(command, check=True)
+        return
+
+    results = {}
+    for _ in range(runs):
+        output = subprocess.check_output(command, text=True)
+        for line in output.splitlines():
+            if "ns/op" in line:
+                _, name, size, gen, _, _, ref, _, gap = line.split()
+                results.setdefault((name, size), []).append(
+                    (float(gen), float(ref), float(gap.rstrip("%"))))
+    assert results
+    print(f"C checks passed in {runs} processes. Median timings and paired differences")
+    for (name, size), rows in results.items():
+        assert len(rows) == runs
+        gen, ref, gap = map(statistics.median, zip(*rows))
+        print(f"C {name} {size} {gen:.2f} ns/op hand {ref:.2f} ns/op {gap:+.1f}%")
+
+
+def run(directory, spike, generate, native_runs):
     directory = directory.resolve()
     directory.mkdir(exist_ok=True, parents=True)
     if generate:
@@ -105,7 +127,7 @@ def run(directory, spike, generate):
     c = (directory / "probe.c").read_text()
     if spike:
         body = c.split("static BValue bsts_glob_CursorProbe_l_prefix(", 1)[1]
-        assert "bsts_cursor_find(" in body
+        assert "bsts_cursor_matches(" in body
         assert "bsts_cursor_next(" in body and "bsts_cursor_end(" not in body
         edn = (directory / "probe.edn").read_text()
         for form in ("find? :prefix", "find? :suffix", "find? :anywhere",
@@ -118,16 +140,21 @@ def run(directory, spike, generate):
         assert "_BosatsuInt64" not in py and ".partition(" not in py
         assert "uncons__String" not in py
         assert " in " in py.split("def contains(", 1)[1].split("def split(", 1)[0]
-        for name in ("prefix", "suffix", "contains", "split", "segment", "between", "one"):
+        for name in ("prefix", "suffix", "contains", "split", "segment", "between", "overlap", "unicode", "one"):
             function = c.split(f"static BValue bsts_glob_CursorProbe_l_{name}(", 1)[1].split("\n}", 1)[0]
             assert "while (" not in function, name
             if name in ("prefix", "suffix", "contains", "segment", "one"):
                 assert "substring" not in function and "alloc_" not in function, name
+            if name in ("prefix", "suffix", "contains", "segment", "between", "overlap", "unicode"):
+                assert function.count("bsts_cursor_matches(") == 1, name
+                assert "bsts_cursor_find(" not in function, name
             if name == "one":
-                assert function.count("bsts_cursor_next(") == 1
+                assert "bsts_string_equals(" in function and "bsts_cursor_next(" not in function
                 assert "bsts_option_some" not in function
             if name == "split":
-                assert function.count("bsts_cursor_find(") == 1
+                assert function.count("bsts_cursor_matches(") == 1 and "substring" not in function
+        headtail = c.split("static BValue bsts_glob_CursorProbe_l_headtail(", 1)[1].split("\n}", 1)[0]
+        assert headtail.count("bsts_cursor_next(") == 1 and "substring" not in headtail
         assert "bsts_cursor_" not in c.split("static BValue bsts_glob_CursorProbe_l_listsegment(", 1)[1].split("\n}", 1)[0]
     else:
         assert "bsts_cursor_" not in c
@@ -136,7 +163,7 @@ def run(directory, spike, generate):
         ["pkg-config", "--libs", "--cflags", "libuv", "bdw-gc"], text=True))
     check_laws(directory, flags, spike)
     exe = compile_native(directory, flags, "scripts/cursor_spike.c", "bench")
-    subprocess.run([exe] + (["cursor"] if spike else []), check=True)
+    compare_native(exe, spike, native_runs)
 
 
 if __name__ == "__main__":
@@ -144,7 +171,11 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--reuse", action="store_true", help="reuse generated probes and equivalence cases")
     parser.add_argument("--only", choices=["base", "cursor"])
+    parser.add_argument("--native-runs", type=int, default=1,
+                        help="report medians from this many fresh C benchmark processes")
     args = parser.parse_args()
+    if args.native_runs < 1:
+        parser.error("--native-runs must be positive")
     for mode in ([args.only] if args.only else ["base", "cursor"]):
         print(mode, flush=True)
-        run(args.out / mode, mode == "cursor", not args.reuse)
+        run(args.out / mode, mode == "cursor", not args.reuse, args.native_runs)

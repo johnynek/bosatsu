@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.FromTypedExpr
-import dev.bosatsu.matchless.Syntax.ml
+import dev.bosatsu.matchless.Syntax.{ml, mlBool}
 import dev.bosatsu.matchless
 import cats.Show
 import cats.data.NonEmptyList
@@ -530,8 +530,9 @@ main = foo_before_bar
 
         if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
           assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
-          assert(fooBeforeBar.contains("BSTS_CURSOR_SUFFIX"), fooBeforeBar)
-          assert(fooBeforeBar.indexOf("BSTS_CURSOR_ANYWHERE") > fooBeforeBar.indexOf("BSTS_CURSOR_SUFFIX"), fooBeforeBar)
+          assert(hasFoo.contains("bsts_cursor_matches("), hasFoo)
+          assert(fooBeforeBar.contains("bsts_cursor_matches("), fooBeforeBar)
+          assert(!fooBeforeBar.contains("bsts_cursor_find("), fooBeforeBar)
           assert(!fooBeforeBar.contains("substring"), fooBeforeBar)
         } else assertEquals("while \\(".r.findAllMatchIn(fooBeforeBar).length, 2, fooBeforeBar)
         assert(fooBeforeBar.contains("foo"), fooBeforeBar)
@@ -542,6 +543,72 @@ main = foo_before_bar
       case (_, Left(err)) =>
         fail(err.toString)
     }
+  }
+
+  test("a literal window can fuse private cursors and publish both slices") {
+    val split = ml"""
+      (fn [s] (let-mut [!0 !1]
+        (if (let-mut [!2 !3]
+              (and (str/find? :anywhere s 0 nil "👋" !2 !3)
+                   (set! !0 (str/slice s 0 !2))
+                   (set! !1 (str/slice s !3 nil))))
+            [!0 !1] ["" ""])))
+    """
+    val code = renderMatchlessMain(split, Map.empty)
+    assert(code.contains("bsts_cursor_matches("), code)
+    assert(!code.contains("bsts_cursor_find("), code)
+    assert(!code.contains("bsts_string_substring"), code)
+
+    val window = mlBool"""
+      (let-mut [!0]
+        (and (str/find? :prefix s 0 nil "p" nil !0)
+          (let-mut [!1]
+            (and (str/find? :suffix s !0 nil "b" !1 nil)
+                 (str/find? :anywhere s !0 !1 "a" nil nil)))))
+    """
+    assertEquals(
+      StringWindow.unapply(window),
+      Some(StringWindow.Plan(matchless.Local(Identifier.Name("s")), "p", "a", "b"))
+    )
+  }
+
+  test("window fusion preserves owners, bounds, scope and visible writes") {
+    val fallback = List(
+      mlBool"""(let-mut [!0] (and (str/find? :prefix s 0 nil "x" nil !0)
+                                   (str/find? :anywhere t !0 nil "y" nil nil)))""",
+      mlBool"""(let-mut [!0] (and (str/find? :suffix s 0 nil "x" !0 nil)
+                                   (str/find? :anywhere s 0 nil "y" nil nil)))""",
+      mlBool"""(let-mut [!0] (and (str/find? :prefix s 0 nil "x" nil !1)
+                                   (str/find? :suffix s !1 nil "y" nil nil)))""",
+      mlBool"""(let-mut [!0] (and (str/find? :anywhere s 0 nil "x" nil !0)
+                                   (set! !0 (str/slice s !0 nil))))""",
+      mlBool"""(let-mut [!0 !1] (and (str/find? :anywhere s 0 nil "=" !0 !1)
+                                      (set! !2 (str/slice s 0 !0))
+                                      (set! !3 (str/slice s !0 nil))))"""
+    )
+    fallback.foreach(test => assertEquals(StringWindow.unapply(test), None))
+    val exact = mlBool"""
+      (let-mut [!0] (and (str/next? :require-end s 0 !1 !0)
+                         (set! !2 (str/slice s !0 nil))))
+    """
+    assertEquals(StringWindow.HeadTail.unapply(exact), None)
+  }
+
+  test("only an exact character equality can become whole-string equality") {
+    val exact = ml"""
+      (fn [s] (let-mut [!0]
+        (if (str/next? :require-end s 0 !0 nil)
+            (let [c !0] (if (= c (char "👋")) true false)) false)))
+    """
+    val advance = ml"""
+      (fn [s] (let-mut [!0]
+        (if (str/next? :advance s 0 !0 nil)
+            (let [c !0] (if (= c (char "👋")) true false)) false)))
+    """
+    val code = renderMatchlessMain(exact, Map.empty)
+    assert(code.contains("bsts_string_equals("), code)
+    assert(!code.contains("bsts_cursor_next("), code)
+    assert(renderMatchlessMain(advance, Map.empty).contains("bsts_cursor_next("))
   }
 
   private def staticUnaryFunctions(code: String): Map[String, String] =

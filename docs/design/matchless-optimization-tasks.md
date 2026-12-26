@@ -67,6 +67,12 @@ tests and loops with only the state the pattern needs. Track both the size
 of the Matchless tree and the work in the generated code. A smaller tree
 that hides a second scan or allocates a suffix is a regression.
 
+On C, target a median cost within a few percent of a good hand-written
+function **for each workload**. Compare on the same inputs and runtime
+representation, including the same returned captures. Inspect the linked
+machine code for repeat scans, extra branches and allocations. A large
+speedup over the old lowering alone does not establish that we hit the goal.
+
 The [cursor spike](matchless-cursor-spike.md) exercises this design on eleven
 compiled fixtures. It includes the generated code checks, benchmark driver
 and the limits of the current coverage.
@@ -200,6 +206,14 @@ No new public externals or compiler-only functions are needed.
   and inlining. Check each node in the EDN round-trip and ordering laws.
 - [x] Lower the three instructions in C, Python and Value for the spike. Use
   literal widths known to the backend and read and advance in one step.
+- [x] Use a single C string view for a prefix, a suffix and at most one
+  interior search when cursors are private and the subject is immutable.
+  Check the combined minimum length first. Reuse the byte ranges for a
+  split and for the tail after a character step. Fall back to individual
+  instructions when reads or writes could be observed.
+- [x] When a trailing capture must equal a literal to pass the first guard
+  test, anchor the delimiter and literal at the end. The only possible
+  split is fixed. Keep both captures available to the continuation.
 - [ ] In C, keep positions unboxed in the scan, validate signed length
   conversions, check bounds before byte comparisons and handle embedded NULs.
   Keep the owner alive for inline and heap strings. Never retain a pointer

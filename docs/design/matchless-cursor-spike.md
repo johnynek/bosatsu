@@ -7,6 +7,10 @@ checks the end as part of the step. Its benchmark function shrinks from
 27 to 17 Matchless nodes. No public externals or intermediate `Option`
 values are needed.
 
+The C target is a few percent of a good hand-written implementation for
+each pattern. The [native comparison](#native-comparison) measures all
+eleven fixtures, including guarded and capturing patterns.
+
 ## Reproduce
 
 From the repository root, with sbt, Python 3, Clang with LTO, and
@@ -14,6 +18,7 @@ From the repository root, with sbt, Python 3, Clang with LTO, and
 
 ```sh
 python3 scripts/cursor_spike.py target/cursor-spike
+python3 scripts/cursor_spike.py target/cursor-spike --reuse --only cursor --native-runs 11
 ```
 
 The [driver](../../scripts/cursor_spike.py) compiles the same
@@ -55,8 +60,9 @@ do
 done
 ```
 
-The six-node baseline is `11b5804aa`. To reproduce the comparison, use
-its own checkout with its matching C header and generated code checks.
+The initial three-node version was `a1b3193e1`, before tuning against
+hand-written C. The six-node baseline is `11b5804aa`. To repeat that
+comparison, use its own checkout with its matching C header and generated code checks.
 Apply just the `one` and `one_miss` timing additions in the Scala, C and
 Python drivers to that checkout. Both drivers already define the same
 `one` function. Compare `probe.bosatsu` and `laws.bosatsu` across checkouts
@@ -79,8 +85,18 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
   can specialize each call. A character is a tiny UTF-8 string. The next
   step reads the leading byte, packs the requested bytes and advances by
   that width. On arm64 the linked segmented predicate calls only `memchr`.
-  The prefix, suffix and exact character predicates make no calls. Cursors
-  fit in an unsigned 63-bit offset.
+  Prefix and suffix make no calls. The exact character predicate takes a
+  direct equality path on tiny strings and supports heap strings too.
+  Cursors fit in an unsigned 63-bit offset.
+- [StringWindow](../../core/src/main/scala/dev/bosatsu/codegen/clang/StringWindow.scala)
+  recognizes a common sequence of searches on one immutable subject.
+  A single C helper tests the combined minimum width, checks the anchors,
+  then searches the bounded interior. It can publish either the final
+  gap or both sides of the delimiter. A pattern too wide for an immediate
+  can reject one before reading any bytes. A character step can return its
+  tail from the same view. Whole-string character capture followed solely
+  by equality with a literal becomes string equality. Longer searches,
+  different owners and observable intermediate writes take the general path.
 - Python emits `startswith`, `endswith`, `in`, bounded `find`, indexing
   and slices. A search writes both endpoints from one `find`. For a step
   known to succeed under `Always`, Python can skip the length test.
@@ -118,6 +134,14 @@ only `aa`. Bounding the find by the suffix start rejects the input. On
 in `aaa` can retry the delimiter `aa` at its second occurrence by advancing
 one code point from the first match's start.
 
+A first guard test of `rest matches "!"` in `"${_}👋👋${rest}"` fixes
+the delimiter position. A successful string must end in `👋👋!`.
+An empty literal guard works the same way, even with overlapping matches
+in `aaa`. The compiler binds the prefix and the known trailing value for
+the continuation. If the trailing capture is private and unread, cleanup
+drops its assignment. The two guarded predicates in the probe each shrink
+from 76 Matchless nodes to seven. Other guards can still require retries.
+
 For `"$.{c}"`, the test is `(str/next? :require-end s 0 !0 nil)`.
 The C helper compares the leading UTF-8 width with the available bytes
 before packing the character. Python checks `len(s) == 1` before indexing.
@@ -126,9 +150,68 @@ second cursor, a separate end lookup or a cursor comparison instruction.
 
 ## Measurements
 
-### Three-node comparison
+### Native comparison
 
-Compare the six-node spike with the three-node spike on the same inputs.
+The [C driver](../../scripts/cursor_spike.c) compiles generated functions and
+hand-written references into one executable. Both receive the same `BValue`
+and return the same kind of result, including tuples and slices. References
+use byte operations and the runtime representation directly. For instance,
+the hand-written segmented predicate checks the length and both ends before
+a single `memchr`. The guarded references check just the suffix. The
+character reference compares directly with the tiny string literal.
+
+Each process warms both implementations and alternates their order over
+nine timed pairs per case. The table reports medians across 11 processes
+using Apple Clang 21 on arm64 with `-O3 -flto`. Times are ns/call. The
+percentage is the median of the paired differences relative to hand C,
+computed separately from the two timing medians. Positive means slower.
+The three mixed tests cycle through 1,024 deterministic inputs of zero to
+256 bytes, varying inline and heap storage, lengths, hits, misses and
+delimiter positions. Other tests reuse one input. Construction of inputs
+and reference checks take place outside the timed loops.
+
+The largest median overhead was **1.8%**, for the bounded capture.
+The mixed cases ranged from 1.7% faster to even. The fixed cases below
+use the 256-byte padding described later, except the two character cases.
+Segmented hits and misses also ran at 64 and 128 bytes with 0.0% median
+paired overhead at both sizes.
+
+| Pattern and input | Generated | Hand C | Paired difference |
+| --- | ---: | ---: | ---: |
+| Exact character hit | 0.88 | 0.88 | 0.0% |
+| Exact character miss | 1.41 | 1.41 | 0.0% |
+| Prefix hit or miss | 0.88 | 0.88 | 0.0% |
+| Suffix hit or miss | 1.17 | 1.17 | 0.0% |
+| Containment miss | 7.91 | 8.24 | −3.5% |
+| Containment late hit | 7.91 | 8.20 | −3.6% |
+| Segmented miss | 1.46 | 1.46 | 0.0% |
+| Segmented hit | 3.35 | 3.35 | 0.0% |
+| Bounded capture after the first `aa` | 5.25 | 5.16 | +1.8% |
+| Guarded `aa` with empty rest | 1.22 | 1.22 | 0.0% |
+| Guarded `👋👋` with `!` rest | 1.17 | 1.17 | 0.0% |
+| Unicode head and tail | 10.14 | 13.03 | −18.3% |
+| First `=` split | 14.74 | 14.54 | +0.6% |
+| Equivalent list hit | 293.05 | 292.75 | +0.1% |
+| Prefix, mixed | 1.25 | 1.25 | 0.0% |
+| Segmented, mixed | 2.01 | 2.04 | −1.6% |
+| Split, mixed | 12.34 | 12.38 | −1.7% |
+
+The linked segmented functions each have 36 arm64 instructions and one
+call to `memchr`. Both split functions have 115 instructions. The bounded
+capture uses more code (108 versus 86 instructions) to support searching
+later positions with `memchr`. This input finds the delimiter immediately.
+The head/tail timings varied substantially during development. Treat the
+measured advantage there as provisional.
+
+Tiny predicates include the same indirect call on each side. Branch layout,
+clock speed and garbage collection affect the results, particularly for
+allocating functions. Use the timing comparison for local review and keep
+deterministic code shape and semantic checks in the tests. These fixtures
+do not establish performance for arbitrary patterns or complete parsers.
+
+### Initial three-node comparison
+
+These historical results compare six nodes with the initial three-node spike.
 Times below are median nanoseconds per call over six pairs, alternating
 which version ran first. Each process timed five batches after warmup
 and reported their median. Each Value measurement used a fresh JVM.
@@ -163,8 +246,8 @@ median across all three backends. Treat small differences cautiously.
 Even the unchanged list code varied by up to 8% between medians, and
 the Value timings were sensitive to JIT warmup.
 
-The standalone `one` function drops ten nodes. All ten other benchmark
-functions keep their previous node counts. The harness entry point
+At this stage the standalone `one` function drops ten nodes. All ten other
+benchmark functions keep their previous node counts. The harness entry point
 `main` grows from 52 to 68 nodes because the smaller `one` now qualifies
 for inlining into its tuple of functions. Mode fields, like literals,
 are compile-time data and do not contribute additional AST nodes.

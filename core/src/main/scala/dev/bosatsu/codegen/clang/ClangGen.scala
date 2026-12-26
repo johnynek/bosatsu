@@ -966,6 +966,22 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   }
               }(newLocalName)
             }
+          case StringWindow.HeadTail(step, rest) =>
+            cursorTest(step, None, Some(rest))
+          case StringWindow(plan) =>
+            def ptr(dest: Option[LocalAnonMut]): T[Code.Expression] =
+              dest.traverse(m => getAnon(m.ident)).map(_.fold[Code.Expression](Code.IntLiteral.Zero)(_.addr))
+            (ptr(plan.before), ptr(plan.after)).flatMapN { (before, after) =>
+              cursorArgs(List(plan.owner)) { xs =>
+                RuntimeIdent("bsts_cursor_matches")(
+                  xs.head,
+                  Code.StrLiteral(plan.prefix), utf8Width(plan.prefix),
+                  Code.StrLiteral(plan.middle), utf8Width(plan.middle),
+                  Code.StrLiteral(plan.suffix), utf8Width(plan.suffix),
+                  before, after
+                )
+              }.flatMap(cursorResult(_, plan.before.isDefined || plan.after.isDefined, None))
+            }
           case t: StringTest[K] => cursorTest(t, None)
           case SetMut(LocalAnonMut(idx), expr) =>
             for {
@@ -1387,9 +1403,15 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           }
         }
 
-      def cursorTest(test: StringTest[K], known: Option[Code.ValueLike]): T[Code.ValueLike] = {
-        def width(lit: String) = Code.IntLiteral(lit.getBytes(StandardCharsets.UTF_8).length)
-        test.outputs.traverse(m => getAnon(m.ident).map(m -> _)).flatMap { bindings =>
+      def utf8Width(lit: String): Code.IntLiteral =
+        Code.IntLiteral(lit.getBytes(StandardCharsets.UTF_8).length)
+
+      def cursorTest(
+          test: StringTest[K],
+          known: Option[Code.ValueLike],
+          tail: Option[LocalAnonMut] = None
+      ): T[Code.ValueLike] = {
+        (test.outputs ++ tail).traverse(m => getAnon(m.ident).map(m -> _)).flatMap { bindings =>
           def ptr(out: Option[LocalAnonMut]): Code.Expression =
             out.fold[Code.Expression](Code.IntLiteral.Zero)(m => bindings.toMap.apply(m).addr)
           cursorArgs(test.inputs) { xs =>
@@ -1403,26 +1425,27 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   case StringFindMode.Anywhere => RuntimeIdent("BSTS_CURSOR_ANYWHERE")
                 }
                 val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => cursorIndex(xs(2)))
-                RuntimeIdent("bsts_cursor_find")(anchor, s, i, stop, Code.StrLiteral(lit), width(lit), ptr(at), ptr(end))
+                RuntimeIdent("bsts_cursor_find")(anchor, s, i, stop, Code.StrLiteral(lit), utf8Width(lit), ptr(at), ptr(end))
               case StringNext(mode, _, _, ch, end) =>
                 val exact = Code.IntLiteral(if (mode == StringNextMode.RequireEnd) 1 else 0)
-                RuntimeIdent("bsts_cursor_next")(s, i, exact, ptr(ch), ptr(end))
+                RuntimeIdent("bsts_cursor_next")(s, i, exact, ptr(ch), ptr(end), ptr(tail))
             }
-          }.flatMap { call =>
-            // Effectful calls must occur in statements. C expression
-            // simplification is allowed to discard pure predicates.
-            if (bindings.isEmpty) pv(known.getOrElse(call))
-            else call.onExpr { expr =>
-              known match {
-                case Some(result) => pv(expr.stmt +: result)
-                case None => newLocalName("matched").map { matched =>
-                  Code.DeclareVar(Nil, Code.TypeIdent.Bool, matched, Some(expr)) +: matched
-                }
-              }
-            }(newLocalName)
-          }
+          }.flatMap(cursorResult(_, bindings.nonEmpty, known))
         }
       }
+
+      // Effectful calls must occur in statements. C expression
+      // simplification is allowed to discard pure predicates.
+      def cursorResult(call: Code.ValueLike, writes: Boolean, known: Option[Code.ValueLike]): T[Code.ValueLike] =
+        if (!writes) pv(known.getOrElse(call))
+        else call.onExpr { expr =>
+          known match {
+            case Some(result) => pv(expr.stmt +: result)
+            case None => newLocalName("matched").map { matched =>
+              Code.DeclareVar(Nil, Code.TypeIdent.Bool, matched, Some(expr)) +: matched
+            }
+          }
+        }(newLocalName)
 
       def innerApp(app: App[K]): T[Code.ValueLike] =
         app match {
@@ -1689,6 +1712,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
           case LocalAnon(ident)              => boxed(anonIdent(ident))
           case LocalAnonMut(ident)           => boxed(anonIdent(ident))
+          case StringWindow.ExactChar(test) =>
+            innerToValue(If(test, Expr.TrueExpr, Expr.FalseExpr))
           case StringLoop(fold) => stringLoop(fold)
           case block @ LetMut(LocalAnonMut(m), span) =>
             intPlan(block).flatMap {

@@ -1178,14 +1178,13 @@ object StringMatcher {
         })
       case ((left: StrPart.Glob) :: StrPart.LitStr(delim) :: (right: StrPart.Glob) :: Nil, Some(guard))
           if delim.nonEmpty && (left.capture || right.capture) =>
-        Some(for {
+        def retry(g: BoolExpr[A]): F[BoolExpr[A]] = for {
           from <- ctx.newMut
           run <- ctx.newMut
           result <- ctx.newMut
           tmp <- ctx.newConst
           pos <- ctx.newMut
           next <- dest(right.capture)
-          g <- guard
         } yield {
           val rhs = next.fold(g) { end =>
             SetMut(bindAt(targets, firstBind + (if (left.capture) 1 else 0)),
@@ -1202,6 +1201,30 @@ object StringMatcher {
           val init = setAll(List((from, zero), (run, TrueExpr), (result, FalseExpr)),
             WhileExpr(isTrueExpr(run), step, result))
           LetMutBool(List(from, run, result, pos) ::: next.toList, LetBool(Left(tmp), init, isTrueExpr(tmp)))
+        }
+        Some(guard.flatMap { g =>
+          // Equality on the trailing capture fixes the only possible split.
+          // Check that suffix once, then bind the captures for the body and
+          // any remaining continuation. No other split can pass this guard.
+          val (test, rest) = g match {
+            case And(first, more) => (first, more)
+            case _ => (g, TrueConst)
+          }
+          test match {
+            case LetBool(Right(name), cell: LocalAnonMut,
+                  Compare(BuiltinCompareDomain.StringDomain, Local(read), CompareRel.Eq, lit @ Literal(Lit.Str(s))))
+                if right.capture && name == read &&
+                  cell == bindAt(targets, firstBind + (if (left.capture) 1 else 0)) =>
+              dest(left.capture).map { at =>
+                val find = StringFind(Suffix, arg, zero, None, delim + s, at, None)
+                val tail = SetMut(cell, lit) && rest
+                val bind = at.fold(tail) { pos =>
+                  SetMut(bindAt(targets, firstBind), StringSlice(arg, zero, Some(pos))) && tail
+                }
+                LetMutBool(at.toList, find && bind)
+              }
+            case _ => retry(g)
+          }
         })
       case (_, None) if !parts.exists(_.isInstanceOf[StrPart.CharPart]) =>
         val (prefix, tail) = parts match {
