@@ -257,7 +257,7 @@ object Expr {
   @annotation.tailrec
   def readsMutable[A](expr: Expr[A]): Boolean =
     expr match {
-      case _: Capture[A] | _: ConsExpr => false
+      case _: Atom[A] | _: ConsExpr => false
       // Cheap arguments are common when inlining. Follow a chain of
       // projections to its base without allocating a traversal worklist.
       case GetEnumElement(base, _, _, _, _) => readsMutable(base)
@@ -341,7 +341,7 @@ object Expr {
           loopExpr(ge.arg)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
-        case _: Capture[A] | LocalAnonMut(_) | _: ConsExpr =>
+        case _: Atom[A] | LocalAnonMut(_) | _: ConsExpr =>
           false
       }
 
@@ -418,7 +418,7 @@ object Expr {
           loopExpr(ge.arg)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg)
-        case _: Capture[A] | LocalAnonMut(_) | _: ConsExpr =>
+        case _: Atom[A] | LocalAnonMut(_) | _: ConsExpr =>
           false
       }
 
@@ -530,15 +530,33 @@ object Expr {
   */
 sealed trait CheapExpr[+A] extends Expr[A]
 
-/** An immutable operand that a closure can store directly. A capture is
-  * stable in its defining scope. Moving it across a binder still requires
-  * respecting lexical scope, including the enclosing lambda's slots.
+/** An immutable reference or literal. The sealed hierarchy groups the cases
+  * by what a closure needs to store.
+  *
+  * {{{
+  * Atom[A]       = Capture | StaticAtom[A]
+  * Capture       = Local | LocalAnon | ClosureSlot
+  * StaticAtom[A] = Global[A] | Literal | LitInt64
+  * }}}
+  *
+  * A projection may depend on a guard and a mutable read may change, so
+  * neither is an atom. Lambda.withCaptures binds each to a fresh local.
   */
-sealed trait Capture[+A] extends CheapExpr[A]
+sealed trait Atom[+A] extends CheapExpr[A]
+
+/** A reference in the enclosing scope. The closure stores the value it
+  * denotes at creation, even if a lambda parameter shadows its name.
+  */
+sealed trait Capture extends Atom[Nothing]
+
+/** A literal or scoped global has the same meaning inside the lambda.
+  * It can replace a slot directly in the body.
+  */
+sealed trait StaticAtom[+A] extends Atom[A]
 
 // name is set for recursive (but not tail recursive) methods
 case class Lambda[+A](
-    captures: List[Capture[A]],
+    captures: List[Capture],
     recursiveName: Option[Bindable],
     args: NonEmptyList[Bindable],
     body: Expr[A]
@@ -550,24 +568,26 @@ case class Lambda[+A](
 }
 
 object Lambda {
-  /** Evaluate computations and mutable reads once, in capture order, in the
-    * enclosing scope. Only the new immutable references enter the closure.
+  /** The input captures correspond to the original slots in the body.
+    * Evaluate each non-atom once, in capture order, in the enclosing scope.
+    * ClosureSlots.fromAtoms then substitutes static atoms and leaves only
+    * dynamic references in Lambda.captures.
     */
   def withCaptures[A](
-      values: List[Expr[A]],
+      captures: List[Expr[A]],
       recursiveName: Option[Bindable],
       args: NonEmptyList[Bindable],
       body: Expr[A]
   ): Expr[A] = {
     // In an interpolated or decoded expression a later operand can already
     // read an anonymous local. Never shadow it with an earlier snapshot.
-    lazy val used = values.foldLeft(ExprTraversal.allLocalAnonIds(body)) {
+    lazy val used = captures.foldLeft(ExprTraversal.allLocalAnonIds(body)) {
       (ids, value) => ids ++ ExprTraversal.allLocalAnonIds(value)
     }
     var next = 0L
     val bindings = List.newBuilder[(LocalAnon, Expr[A])]
-    val captures = values.map {
-      case value: Capture[A] => value
+    val atoms = captures.map {
+      case value: Atom[A] => value
       case value =>
         while (used(next)) next += 1
         val local = LocalAnon(next)
@@ -575,7 +595,8 @@ object Lambda {
         bindings += ((local, value))
         local
     }
-    Let.bindAnons(bindings.result(), Lambda(captures, recursiveName, args, body))
+    val fn = ClosureSlots.fromAtoms(atoms, recursiveName, args, body)
+    Let.bindAnons(bindings.result(), fn)
   }
 }
 
@@ -596,13 +617,13 @@ private[matchless] object PredefGlobal {
 }
 
 case class Global[+A](from: A, pack: PackageName, name: Bindable)
-    extends Capture[A]
+    extends StaticAtom[A]
 
 // these are immutable (but can be shadowed)
-case class Local(arg: Bindable) extends Capture[Nothing]
-case class ClosureSlot(idx: Int) extends Capture[Nothing]
+case class Local(arg: Bindable) extends Capture
+case class ClosureSlot(idx: Int) extends Capture
 // Anonymous locals have a separate namespace from named locals.
-case class LocalAnon(ident: Long) extends Capture[Nothing]
+case class LocalAnon(ident: Long) extends Capture
 // As an operand this reads the current value of a cell. SetMut writes it.
 case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 
@@ -688,8 +709,8 @@ object LetMut {
     }
 }
 
-case class Literal(lit: Lit) extends Capture[Nothing]
-case class LitInt64(value: Long) extends Capture[Nothing]
+case class Literal(lit: Lit) extends StaticAtom[Nothing]
+case class LitInt64(value: Long) extends StaticAtom[Nothing]
 
 // these result in Int values which are also used as booleans
 // evaluating these CAN have side effects of mutating LocalAnon

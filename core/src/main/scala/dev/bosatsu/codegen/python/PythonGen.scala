@@ -4246,38 +4246,22 @@ object PythonGen {
               case None =>
                 applyExpr(fn, args.map(lower), slotName, inlineSlots)
             }
-          case Let(localOrBind, fn: Lambda[?], in) =>
-            localOrBind match {
-              case Right(b) if fn.captures.isEmpty =>
-                for {
-                  hoistedName <- Env.newHoistedDefName
-                  defStmt <- topFn(hoistedName, fn, None, None)
-                  _ <- Env.lift(defStmt)
-                  _ <- Env.bindTo(b, hoistedName)
-                  ine <- loop(in, slotName, inlineSlots)
-                  _ <- Env.unbind(b)
-                } yield ine
-              case Right(b) =>
-                val inF = loop(in, slotName, inlineSlots)
-                // for fn, bosatsu doesn't allow bind name
-                // shadowing, so the bind order of the name
-                // doesn't matter
-                for {
-                  bi <- Env.bind(b)
-                  tl <- topFn(bi, fn, slotName, inlineSlots)
-                  ine <- inF
-                  _ <- Env.unbind(b)
-                } yield tl.withValue(ine)
-              case Left(LocalAnon(l)) =>
-                val inF = loop(in, slotName, inlineSlots)
-                // anonymous names never shadow
-                Env
-                  .nameForAnon(l)
-                  .flatMap { bi =>
-                    val v = topFn(bi, fn, slotName, inlineSlots)
-                    (v, inF).mapN(_.withValue(_))
-                  }
-            }
+          case Let(Right(b), fn: Lambda[K], in) if fn.captures.isEmpty =>
+            for {
+              hoistedName <- Env.newHoistedDefName
+              defStmt <- topFn(hoistedName, fn, None, None)
+              _ <- Env.lift(defStmt)
+              _ <- Env.bindTo(b, hoistedName)
+              ine <- loop(in, slotName, inlineSlots)
+              _ <- Env.unbind(b)
+            } yield ine
+          case Let(Left(LocalAnon(l)), fn: Lambda[K], in) =>
+            // Anonymous names never shadow.
+            for {
+              bi <- Env.nameForAnon(l)
+              stmt <- topFn(bi, fn, slotName, inlineSlots)
+              ine <- loop(in, slotName, inlineSlots)
+            } yield stmt.withValue(ine)
           case Let(localOrBind @ Left(LocalAnon(_)), notFn, in)
               if !Expr.usesBinding(in, localOrBind) =>
             (
@@ -4286,11 +4270,12 @@ object PythonGen {
             ).mapN { (value, result) =>
               Code.always(value).withValue(result)
             }
-          case Let(localOrBind, notFn, in) =>
-            // we know that notFn is not Lambda here
+          case Let(localOrBind, value, in) =>
+            // A captured lambda also needs the ordinary let order. Its
+            // captures read the enclosing bindings before this name exists.
             doLet(
               localOrBind,
-              notFn,
+              value,
               loop(in, slotName, inlineSlots),
               slotName,
               inlineSlots

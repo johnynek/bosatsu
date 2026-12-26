@@ -1,5 +1,6 @@
 package dev.bosatsu.matchless
 
+import cats.Eval
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable
@@ -63,6 +64,230 @@ class FoldConstantsTest extends FunSuite {
       ),
       codeExpr
     )
+  }
+
+  test("substituting a literal for the last capture closes the lambda") {
+    val make = ml"(fn [foo] (fn [x] {:captures [foo]} slot-0))"
+    val inlined = ApplyArgs.inlineApplyArgs(make, NonEmptyList.one(ml"42"))
+    optimize(inlined) match {
+      case Lambda(Nil, None, _, body) => assertEquals(body, ml"42")
+      case other => fail(s"expected a capture-free function, found $other")
+    }
+  }
+
+  test("a folded middle capture is resolved before the lambda argument shadows it") {
+    val input = ml"""
+      (fn [a b]
+        (let [foo (Bosatsu.Predef/add 40 2)]
+          (fn [foo] {:captures [a foo b]} [slot-0 slot-1 slot-2 foo slot-1])))
+    """
+    val expected = ml"(fn [a b] (fn [foo] {:captures [a b]} [slot-0 42 slot-1 foo 42]))"
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a forwarded literal and the inner slot with the same index have distinct scopes") {
+    val input = ml"""
+      (fn [a]
+        (let [foo 42]
+          (fn [x] {:captures [foo a]}
+            (fn [y] {:captures [slot-1 x slot-0]} [slot-0 slot-1 slot-2 y]))))
+    """
+    val expected = ml"""
+      (fn [a]
+        (fn [x] {:captures [a]}
+          (fn [y] {:captures [slot-0 x]} [slot-0 slot-1 42 y])))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("an anonymous Int64 capture can decide a condition in a returned function") {
+    val input = ml"""
+      (let [%0 (i64 42)]
+        (fn [x] {:captures [%0]} (if (i64/= slot-0 (i64 42)) 7 x)))
+    """
+    assertEquals(optimize(input), ml"(fn [x] 7)")
+  }
+
+  test("static substitution exposes a branch before dynamic slots are compacted") {
+    // The example in ClosureSlots. Building the lambda substitutes 42 and
+    // renumbers b, but both branches still refer to dynamic captures.
+    val fn = ml"(fn [x] {:captures [a 42 b]} (if (int/= slot-1 42) slot-2 slot-0))"
+    assertEquals(fn, ml"(fn [x] {:captures [a b]} (if (int/= 42 42) slot-1 slot-0))")
+
+    // Once the branch folds, only b needs a slot.
+    assertEquals(
+      optimize(ml"(fn [a b] $fn)"),
+      ml"(fn [a b] (fn [x] {:captures [b]} slot-0))"
+    )
+  }
+
+  test("folding a condition drops the last dynamic capture of a returned function") {
+    val input = ml"""
+      (fn [a]
+        (let [foo (Bosatsu.Predef/add 40 2)]
+          (fn [x] {:captures [foo a]} (if (int/= slot-0 42) 7 slot-1))))
+    """
+    assertEquals(optimize(input), ml"(fn [a] (fn [x] 7))")
+  }
+
+  test("a slot used only by a nested capture survives removal of repeated and unused slots") {
+    val input = ml"""
+      (fn [a b c]
+        (fn [x] {:captures [a b a c]}
+          [slot-2 (fn [y] {:captures [slot-3 slot-0]} [slot-0 slot-1 y])]))
+    """
+    val expected = ml"""
+      (fn [a b c]
+        (fn [x] {:captures [a c]}
+          [slot-0 (fn [y] {:captures [slot-1 slot-0]} [slot-0 slot-1 y])]))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("an unknown argument hides the outer constant before capture") {
+    val fn = ml"(fn [foo] (fn [x] {:captures [foo]} [x slot-0]))"
+    assertEquals(optimize(ml"(let [foo 42] $fn)"), fn)
+  }
+
+  test("forwarded slots keep their values when each lambda reuses an outer name") {
+    val make = ml"""
+      (fn [x y]
+        (let [%0 y tag 42]
+          (fn [x] {:captures [x %0 tag x]}
+            (let [%0 x]
+              (fn [tag] {:captures [slot-1 %0 slot-2 slot-0 slot-3]}
+                [slot-3 slot-0 slot-2 slot-4 slot-1 tag])))))
+    """
+    // The second x shadows the first, %0 is rebound, and the two
+    // occurrences of the outer x can merge only within the same frame.
+    val args = NonEmptyList.of(ml"11", ml"22")
+    val calls = List(
+      ml"($make 11 22)",
+      ml"(${optimize(make)} 11 22)",
+      optimize(ApplyArgs.applyArgs(make, args)),
+      optimize(ApplyArgs.inlineApplyArgs(make, args))
+    )
+    val expected = evaluateClosed(ml"[11 22 42 11 33 44]")
+    calls.foreach { call =>
+      assertEquals(evaluateClosed(ml"(($call 33) 44)"), expected, call.toString)
+    }
+  }
+
+  test("predicate lets shadow constants only inside the predicate") {
+    val fn = ml"""
+      (fn [a b]
+        (let [x 11 %0 12]
+          (if (let [saved x %1 %0 x a %0 b
+                    g (fn [x] {:captures [x %0 saved %1]}
+                        (if (and (int/= slot-0 9) (int/= slot-1 10)) slot-2 slot-3))
+                    n (g 99)]
+                (int/= n 11))
+            [x %0 1] [x %0 0])))
+    """
+    val optimized = optimize(fn)
+    for {
+      a <- List(9, 11)
+      b <- List(10, 12)
+    } {
+      val args = NonEmptyList.of(Value.VInt(a), Value.VInt(b))
+      val expected = if (a == 9 && b == 10) ml"[11 12 1]" else ml"[11 12 0]"
+      List(fn, optimized).foreach { expr =>
+        assertEquals(evaluateClosed(expr).applyAll(args), evaluateClosed(expected))
+      }
+    }
+  }
+
+  test("a saved global, the shadowing local and a recursive callback stay distinct") {
+    val fn = ml"""
+      (fn loop [flag f]
+        (if flag
+          (let [saved loop loop f]
+            (fn loop [n] {:captures [loop saved]}
+              (if (int/= n 0)
+                (let [next (slot-1 false slot-0)] (next 17))
+                (loop 0))))
+          f))
+    """
+    List(fn, optimize(fn)).foreach { expr =>
+      // Resolving the rewritten Test/result must return this same function.
+      lazy val self: Eval[Value] = ToValue.traverse(List(expr)) { (_, p, n) =>
+        assertEquals(p, pack)
+        assertEquals(n, result: Identifier)
+        Eval.defer(self)
+      }.head
+      val callback = self.value.applyAll(NonEmptyList.of(Value.True, Value.FnValue.identity))
+      assertEquals(callback.applyAll(NonEmptyList.one(Value.VInt(1))), Value.VInt(17))
+    }
+  }
+
+  test("a discarded capture writes between snapshots before a shadowing argument runs") {
+    val fn = ml"""
+      (fn [v]
+        (let-mut [!0]
+          (do (set! !0 v)
+            (let [%0 42
+                  f (fn [v] {:captures [!0 %0 (do (set! !0 12) 0) !0]}
+                      (let [%0 v]
+                        (let-mut [!0]
+                          (do (set! !0 %0) [slot-0 slot-1 slot-3 !0]))))]
+              (f (do (set! !0 13) !0))))))
+    """
+    val expected = evaluateClosed(ml"[11 42 12 13]")
+    List(fn, optimize(fn)).foreach { expr =>
+      assertEquals(evaluateClosed(ml"($expr 11)"), expected)
+    }
+  }
+
+  test("a scoped global alias is read inside a returned lambda") {
+    val input = ml"(let [foo Other/value] (fn [x] {:captures [foo]} [x slot-0]))"
+    assertEquals(optimize(input), ml"(fn [x] [x Other/value])")
+  }
+
+  test("only nested references to the top-level recursive binder become globals") {
+    val input = ml"""
+      (fn loop [a]
+        (if a (loop false)
+          (fn [x] {:captures [a loop]}
+            (fn [y] {:captures [slot-1 x slot-0]} (slot-0 [slot-2 slot-1 y])))))
+    """
+    val expected = ml"""
+      (fn loop [a]
+        (if a (loop false)
+          (fn [x] {:captures [a]}
+            (fn [y] {:captures [x slot-0]} (Test/result [slot-1 slot-0 y])))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("an alias of the top-level function survives shadowing before capture") {
+    val input = ml"""
+      (fn loop [a]
+        (let [saved loop loop a]
+          (fn [x] {:captures [saved loop]} (slot-0 [x slot-1]))))
+    """
+    val expected = ml"""
+      (fn loop [a]
+        (let [loop a] (fn [x] {:captures [loop]} (Test/result [x slot-0]))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a local recursive function must retain its own environment") {
+    val input = ml"""
+      (fn [a]
+        (fn loop [b] {:captures [a]}
+          (fn [c] {:captures [loop slot-0]} (slot-0 [c slot-1]))))
+    """
+    assertEquals(optimize(input), input)
+  }
+
+  test("a let hides a top-level recursive binder only in its continuation") {
+    val input = ml"""
+      (fn loop [a]
+        (let [loop (a loop)]
+          (fn [x] {:captures [loop]} (slot-0 [x x]))))
+    """
+    assertEquals(optimize(input), input)
   }
 
   test("selecting a closure with a folded condition runs its capture once") {
@@ -194,6 +419,11 @@ class FoldConstantsTest extends FunSuite {
       (let [a 1 f (fn [x] {:captures [a]} slot-0)]
         (let [a 2] (f nil)))
     """)
+  }
+
+  test("a boolean let drops an unused pure call") {
+    val input = ml"(fn [x] (if (let [f (Test/make x)] x) 1 0))"
+    assertEquals(optimize(input), ml"(fn [x] (if x 1 0))")
   }
 
   test("a boolean let evaluates a closure capture even when its binding is unused") {

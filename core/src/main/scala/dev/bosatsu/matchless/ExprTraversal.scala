@@ -35,6 +35,14 @@ object ExprTraversal {
     walk(expr, false, mode)(found => !found)((_, node) => test(node))
   }
 
+  // A nested lambda reads our slots in its capture list. Its body
+  // uses its own indices, so stop at the same boundary as evaluation.
+  private[matchless] def usedSlots[A](body: Expr[A], count: Int): Set[Int] =
+    walk(body, Set.empty[Int], Walk.Evaluation)(_.size < count) {
+      case (used, ClosureSlot(i)) if i >= 0 && i < count => used + i
+      case (used, _) => used
+    }
+
   private def walk[A, B](expr: ExprOrBool[A], initial: B, mode: Walk)(
       more: B => Boolean
   )(

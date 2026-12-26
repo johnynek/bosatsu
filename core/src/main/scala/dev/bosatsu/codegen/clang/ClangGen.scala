@@ -2038,7 +2038,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               case m: LocalAnonMut => initialized(m) && !excluded(m)
               case name: Local => !excluded(name)
               case anon: LocalAnon => !excluded(anon)
-              case ClosureSlot(_) => true
+              // An indirect global callee may require a cached lookup.
+              // Prepare it once, just as we do for a closure slot.
+              case ClosureSlot(_) | Global(_, _, _) => true
               case _ => false
             }
           }
@@ -2050,6 +2052,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               includes: Chain[Code.Include],
               stmts: Chain[Code.Statement],
               currentTop: Option[(K, PackageName, Bindable)],
+              forwardDeclaration: Option[Code.Ident],
               productCalls: Map[SplitProducts.Binding, Code.Ident],
               binds: Map[Bindable, BindState],
               loopCalls: Option[LoopCalls],
@@ -2099,6 +2102,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 Chain.fromSeq(defaultIncludes),
                 Chain.empty,
                 None,
+                None,
                 Map.empty,
                 Map.empty,
                 None,
@@ -2130,9 +2134,12 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           def appendStatement(stmt: Code.Statement): T[Unit] =
             StateT.modify { s =>
               val before = stmt match {
-                // A recursive function can pass itself as a value. In that
-                // case its static initializer precedes the definition.
-                case fn: Code.DeclareFn if s.staticFunctions.contains(fn.ident) =>
+                // Lifted callbacks and static closure initializers precede
+                // the enclosing definition. A direct call needs the same
+                // prototype even when the function is never boxed.
+                case fn: Code.DeclareFn
+                    if s.forwardDeclaration.contains(fn.ident) ||
+                      s.staticFunctions.contains(fn.ident) =>
                   fn.copy(value = None) +: s.stmts
                 case _ => s.stmts
               }
@@ -2329,7 +2336,16 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                       val target =
                         if (isIdentity(fn)) state.identCache.getOrElse(Expr.Identity, ident)
                         else ident
-                      result(state, Some((target, fn.arity)))
+                      // A lifted callback can call the enclosing definition
+                      // by its global name before its body is emitted. Local
+                      // recursive calls already see their own definition.
+                      val isSelf = state.currentTop.exists { case (scope, p, name) =>
+                        name == key._3 && p == key._2 && ns.keyOrder.equiv(scope, key._1)
+                      }
+                      val next =
+                        if (isSelf) state.copy(forwardDeclaration = Some(target))
+                        else state
+                      result(next, Some((target, fn.arity)))
                     case Some((matchless.Global(nextK, nextPack, nextB), _)) =>
                       val nextKey = (ns.depFor(nextK, nextPack), nextPack, nextB)
                       loop(state, nextKey, seen + key)
@@ -2459,7 +2475,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               }
               a <- ta
               _ <- update { (s: State) =>
-                (s.copy(currentTop = None, productCalls = Map.empty, binds = bindState), ())
+                val outer = s.copy(
+                  currentTop = None,
+                  forwardDeclaration = None,
+                  productCalls = Map.empty,
+                  binds = bindState
+                )
+                (outer, ())
               }
             } yield a
 

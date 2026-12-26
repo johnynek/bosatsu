@@ -34,7 +34,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     result match {
       case Let(Left(id), `expensive`, Lambda(List(Local(name), cap), _, _, body)) =>
         assertEquals(name, Identifier.Name("outer"))
-        assertEquals(cap, id: Capture[Unit])
+        assertEquals(cap, id: Capture)
         body match {
           case App(MakeStruct(3), NonEmptyList(ClosureSlot(0), List(ClosureSlot(1), Local(_)))) => ()
           case other => fail(s"unexpected inner body $other")

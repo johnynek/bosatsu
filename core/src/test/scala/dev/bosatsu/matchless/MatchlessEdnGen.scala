@@ -65,18 +65,22 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
       tail <- Gen.listOfN(n, g)
     } yield NonEmptyList(head, tail)
 
-  private val captureRoots: List[(String, Gen[Capture[A]])] =
+  private val captureRoots: List[(String, Gen[Capture])] =
     List(
-      "Global" -> global,
       "Local" -> name.map(Local(_)),
       "ClosureSlot" -> Gen.chooseNum(0, Int.MaxValue).map(ClosureSlot(_)),
-      "LocalAnon" -> anon,
+      "LocalAnon" -> anon
+    )
+
+  private val atomRoots: List[(String, Gen[Atom[A]])] =
+    captureRoots ::: List(
+      "Global" -> global,
       "Literal" -> lit.map(Literal(_)),
       "LitInt64" -> id.map(LitInt64(_))
     )
 
   private def cheapRoots(depth: Int): List[(String, Gen[CheapExpr[A]])] = {
-    val atoms = ("LocalAnonMut" -> cell) :: captureRoots
+    val atoms = ("LocalAnonMut" -> cell) :: atomRoots
     if (depth <= 0) atoms
     else {
       val arg = Gen.lzy(pick(cheapRoots(depth - 1)))

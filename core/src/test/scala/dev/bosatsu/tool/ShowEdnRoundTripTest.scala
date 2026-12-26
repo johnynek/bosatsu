@@ -585,14 +585,14 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     val self = Identifier.Name("self")
     val branch = ml"(if x (fn [x] x) (fn [x] nil))"
     assert(MatchlessEdnLaws.difference[Unit](branch, recoverTopLevelLambda(branch)).nonEmpty)
-    val rec = ml"(fn self [x] {:captures [42]} slot-0)"
+    val rec = ml"(fn self [x] {:captures [k]} slot-0)"
     val show = MatchlessShowLaws.report[Unit](List(
       Identifier.Backticked("f") -> branch, self -> rec
     ))
     MatchlessShowLaws.check(show, 16, 80, 120)
     val doc = ShowEdn.showDoc(show).render(120)
     assert(doc.contains("""(def (backtick "f") (if x (fn [x] x) (fn [x] nil)))"""), doc)
-    assert(doc.contains("(def self (fn self [x] {:captures [42]} slot-0))"), doc)
+    assert(doc.contains("(def self (fn self [x] {:captures [k]} slot-0))"), doc)
   }
 
   test("a copied definition body preserves multiple library versions") {

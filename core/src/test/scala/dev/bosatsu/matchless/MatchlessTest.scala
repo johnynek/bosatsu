@@ -2207,10 +2207,14 @@ main = (cmp_guard, enum_guard)
       ml"(fn [x y] (x x y))"
     ).foreach(fn => assertExpr(clean(fn), fn))
 
+    // The unused pure call can go with its slot. A write at closure
+    // creation still runs once, even after forwarding the callee.
     val computed = ml"(fn [x y] {:captures [k (Test/k nil)]} (slot-0 x y))"
+    assertExpr(clean(computed), ml"k")
+    val write = ml"(fn [x y] {:captures [k (do (set! !0 1) 2)]} (slot-0 x y))"
     assertExpr(
-      RefreshAnonBinders.refreshAnonBindersFrom(clean(computed), 0L),
-      ml"(let [%0 (Test/k nil)] (fn [x y] {:captures [k %0]} (slot-0 x y)))"
+      RefreshAnonBinders.refreshAnonBindersFrom(clean(write), 0L),
+      ml"(let [%0 (do (set! !0 1) 2)] k)"
     )
   }
 
@@ -5117,7 +5121,7 @@ def seg_final_literal_char(s):
     assertEquals(hasStructConstructorOutsideConditional(lowered, 2), false)
   }
 
-  test("strict evaluation for inlined root fields is once and left-to-right") {
+  test("root fields are lowered once left-to-right before cleanup drops an unused pure call") {
     val first = Identifier.Name("first_field")
     val fName = Identifier.Name("f")
     val gName = Identifier.Name("g")
@@ -5157,7 +5161,7 @@ def seg_final_literal_char(s):
     )
 
     val lowered =
-      Lowering.fromLet((), out, RecursionKind.NonRecursive, expr)(issue1732Fn)
+      Lowering.fromLetRaw((), out, RecursionKind.NonRecursive, expr)(issue1732Fn)
 
     assertEquals(countStructConstructorApps(lowered, 2), 0)
     assertEquals(countGlobalCalls(lowered, TestUtils.testPackage, fName), 1)
@@ -5172,6 +5176,11 @@ def seg_final_literal_char(s):
       fIdx < gIdx,
       s"expected left-to-right call evaluation order f then g, got: $leadCalls"
     )
+
+    // Only the first field is observed after matching Pair(first, _).
+    val cleaned = postLoweringCleanup(lowered, LocalPassOptions.Default, CleanupPhase.Local)
+    assertEquals(countGlobalCalls(cleaned, TestUtils.testPackage, fName), 1)
+    assertEquals(countGlobalCalls(cleaned, TestUtils.testPackage, gName), 0)
   }
 
   test("MatchGuard lowering evaluates the guard scrutinee once") {

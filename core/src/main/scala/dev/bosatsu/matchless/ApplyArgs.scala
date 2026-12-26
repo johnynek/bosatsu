@@ -17,97 +17,6 @@ object ApplyArgs {
       acc ++ allNames(ex)
     }
 
-  private def substituteClosureSlots[A](
-      slots: Vector[Capture[A]],
-      expr: Expr[A]
-  ): Expr[A] = {
-    def loopExpr(ex: Expr[A]): Expr[A] =
-      ex match {
-        case cheap: CheapExpr[A] =>
-          loopCheap(cheap)
-        case Lambda(captures, recName, args, body) =>
-          // ClosureSlot indices are local to each lambda body, so we only
-          // rewrite captures and leave the inner body unchanged.
-          Lambda(captures.map(loopCapture), recName, args, body)
-        case App(fn, appArgs) =>
-          // Reducing here could introduce a binder that shadows a caller
-          // argument before betaInline substitutes it.
-          App(loopExpr(fn), appArgs.map(loopExpr))
-        case Let(arg, value, in) =>
-          Let(arg, loopExpr(value), loopExpr(in))
-        case LetMut(name, in) =>
-          LetMut(name, loopExpr(in))
-        case If(cond, thenExpr, elseExpr) =>
-          If(loopBool(cond), loopExpr(thenExpr), loopExpr(elseExpr))
-        case SwitchVariant(on, famArities, cases, default) =>
-          SwitchVariant(
-            loopCheap(on),
-            famArities,
-            cases.map { case (variant, branch) =>
-              (variant, loopExpr(branch))
-            },
-            default.map(loopExpr)
-          )
-        case Always(cond, thenExpr) =>
-          Always(loopBool(cond), loopExpr(thenExpr))
-        case WhileExpr(cond, effectExpr, result) =>
-          WhileExpr(loopBool(cond), loopExpr(effectExpr), result)
-        case PrevNat(of) =>
-          PrevNat(loopExpr(of))
-        case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-          ex
-      }
-
-    def loopCapture(ex: Capture[A]): Capture[A] =
-      ex match {
-        case ClosureSlot(idx) =>
-          slots.lift(idx) match {
-            case Some(ch) => ch
-            case None     =>
-              // $COVERAGE-OFF$
-              sys.error(
-                s"missing closure slot $idx in expression: $expr"
-              )
-            // $COVERAGE-ON$
-          }
-        case _ => ex
-      }
-
-    def loopCheap(ex: CheapExpr[A]): CheapExpr[A] =
-      ex match {
-        case slot: ClosureSlot => loopCapture(slot)
-        case ge: GetEnumElement[?] =>
-          ge.copy(arg = loopCheap(ge.arg))
-        case gs: GetStructElement[?] =>
-          gs.copy(arg = loopCheap(gs.arg))
-        case Local(_) | Global(_, _, _) | LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) =>
-          ex
-      }
-
-    def loopBool(ex: BoolExpr[A]): BoolExpr[A] =
-      ex match {
-        case Compare(domain, left, rel, right) =>
-          Compare(domain, loopCheap(left), rel, loopCheap(right))
-        case EqualsNat(arg, nat) =>
-          EqualsNat(loopCheap(arg), nat)
-        case And(left, right) =>
-          And(loopBool(left), loopBool(right))
-        case CheckVariantSet(arg, expect, size, famArities) =>
-          CheckVariantSet(loopCheap(arg), expect, size, famArities)
-        case SetMut(target, value) =>
-          SetMut(target, loopExpr(value))
-        case LetBool(arg, value, in) =>
-          LetBool(arg, loopExpr(value), loopBool(in))
-        case LetMutBool(name, in) =>
-          LetMutBool(name, loopBool(in))
-        case TrueConst =>
-          TrueConst
-      }
-
-    loopExpr(expr)
-  }
-
   private def resolveAlias[A](
       expr: Expr[A],
       aliases: Map[Bindable, Lambda[A]]
@@ -267,7 +176,7 @@ object ApplyArgs {
         captureTmpNames.map(Local(_))
 
       val bodyWithCaptures =
-        substituteClosureSlots(captureTmpLocals.toVector, body)
+        ClosureSlots.substitute(captureTmpLocals.toVector, body)
 
       val bodyWithArgs =
         Let.bindNamed(
@@ -613,7 +522,7 @@ object ApplyArgs {
           lamArgs.iterator
       // The callee's binders are fresh, so immutable captures can replace
       // their slots directly, even inside another closure's capture list.
-      val bodyWithCaptures = substituteClosureSlots(captures.toVector, body)
+      val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
 
       // A single syntactic use can run many times. In get_key, for example,
       // substituting (key, v) into contains rebuilds the pair at every tree
@@ -629,7 +538,7 @@ object ApplyArgs {
       // argument. Only move construction when the fields are already values.
       def available(field: Expr[A]): Boolean = field match {
         case Global(_, _, _) => false
-        case _: Capture[A]   => true
+        case _: Atom[A]      => true
         case _               => false
       }
 
