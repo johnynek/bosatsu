@@ -306,9 +306,10 @@ and allocations independently of the number of IR loops.
   the complete parser](matchless-cursor-spike.md#json-parser) with both
   lowerings and compare complete trees against C.
 - [x] [Remove JSON transition wrappers](matchless-cursor-spike.md#parser-loop)
-  and split nonescaping loop-carried enums into tag and payload locals in
-  the C backend. Preserve simultaneous argument updates, stack safety and
-  the final result's calling convention.
+  with a single tail-recursive loop. Preserve stack safety and the final
+  result's calling convention. The [combined measurements](matchless-cursor-spike.md#effect-of-the-loop-changes)
+  also include a separate C optimization that splits nonescaping loop-carried
+  enums into tag and payload locals while preserving simultaneous updates.
 - [ ] Measure the remaining container frame updates, whitespace and digit
   runs, and escape-heavy strings separately. Preserve arbitrary precision
   and ordered duplicate keys.

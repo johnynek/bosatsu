@@ -24,11 +24,6 @@ python3 scripts/cursor_spike.py target/cursor-spike
 python3 scripts/cursor_spike.py target/cursor-spike --reuse --only cursor --native-runs 11
 ```
 
-To repeat the paired comparison, run the first command in a worktree at
-`ef0045c43` with a separate output directory. Then use the current runner
-with `--compare` pointing at that directory and `--runs 10`. It checks the
-two saved binaries on the current corpus before timing all five processes.
-
 The [driver](../../scripts/cursor_spike.py) compiles the same
 [Bosatsu source](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/CursorSpike.scala)
 in separate JVMs. It writes `probe.edn`, `probe.c`, `probe.py` and the native
@@ -222,6 +217,12 @@ do not establish performance for arbitrary patterns or complete parsers.
 
 ### JSON parser
 
+The loop and end-to-end measurements below used a combined build with the
+parser changes and a separate C optimization for nonescaping loop-carried
+enums. Both the cursor-off and cursor-on builds included that optimization.
+The paired results measure the combined change. They do not isolate the
+effect of enum splitting.
+
 On three repository documents, the [Bosatsu parser](../../test_workspace/Bosatsu/Json.bosatsu)
 compiled to C takes **4.13–9.78×** as long as [hand-written C](../../scripts/json_cursor_spike.c)
 with the spike off and **2.35–3.45×** with it on. The full parser is still
@@ -229,7 +230,7 @@ well outside the goal of a few percent.
 
 #### Parser loop
 
-At checkpoint `ef0045c43`, each transition built a `ParseMode` and wrapped
+At checkpoint `edffed500`, each transition built a `ParseMode` and wrapped
 it in a `ParseStep`. The state crossed function boundaries before the next
 iteration inspected it. The new parser uses one tail-recursive loop over
 the remaining budget, input, container stack and an `Option[Json]`.
@@ -243,7 +244,7 @@ length plus one therefore suffices, including the final check for trailing
 input. The stack still supports arbitrary nesting subject to available
 memory. No parser-specific compiler rule is needed.
 
-The C backend's [SplitProducts](../../core/src/main/scala/dev/bosatsu/matchless/SplitProducts.scala)
+In the combined build, the C backend's [SplitProducts](../../core/src/main/scala/dev/bosatsu/matchless/SplitProducts.scala)
 pass follows copies between loop arguments and the temporaries that stage
 tail calls. When every input is a known constructor or copy and every
 other read is a tag check or projection of the same family, it stores
@@ -312,7 +313,7 @@ DEL is rejected and escaped `\u007f` is accepted. Treat the older timings as
 historical measurements.
 
 To account for clock speed changes, a separate ten-round run interleaved
-the original binaries from `45dec9a72` and checkpoint `ef0045c43` on the same
+the original binaries from `45dec9a72` and checkpoint `edffed500` on the same
 three documents. Median paired speedups include the parser edits and the
 C fold change, holding the spike setting fixed.
 
@@ -334,6 +335,19 @@ covering 2,049 bytes.
 python3 scripts/json_cursor_spike.py target/json-cursor --runs 12
 python3 scripts/json_cursor_spike.py target/json-cursor --reuse --sanitize
 ```
+
+To repeat the paired comparison, run the first command at checkpoint
+`edffed500` in a separate worktree. In a worktree with the new parser
+and the loop-carried enum change to `SplitProducts`, use the following
+command with the absolute path to the checkpoint output directory.
+
+```sh
+python3 scripts/json_cursor_spike.py target/json-cursor --compare "$CHECKPOINT_DIR" --runs 10
+```
+
+This checks both saved binaries on the current corpus before timing all
+five processes. To measure just the parser edits, use the same command
+with the original compiler's enum handling.
 
 The [driver](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/JsonCursorSpike.scala)
 typechecks the real parser and dependencies in fresh JVMs with
@@ -365,7 +379,7 @@ that parsed successfully.
 
 Times are **microseconds per parse** on arm64 with Apple Clang 21 and
 `-O3 -flto`. Ten rounds rotate and reverse the order of both checkpoint
-binaries, both current binaries and hand C. Each process starts with a
+binaries, both combined builds and hand C. Each process starts with a
 fresh GC heap, warms up and calibrates repetitions per input, then measures
 five batches with a monotonic clock.
 The table shows medians of the per-process medians. Ratios use paired
