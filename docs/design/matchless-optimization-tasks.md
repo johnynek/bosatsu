@@ -296,10 +296,16 @@ and allocations independently of the number of IR loops.
   `.'0' | .'1' | .'2'` shares its branch and remains recognizable to
   `StringLoop.countWhen`. For exact strings, compare length buckets and
   shared prefix tests with the current linear chain.
+- [x] [Benchmark the complete JSON parser](matchless-cursor-spike.md#json-parser)
+  against hand-written C with the spike off and on. Measure time and GC
+  allocation, including escape prefixes and four consecutive hex characters.
+  Isolate the cost of `drop_ws` with a separate source copy.
+- [ ] In [Bosatsu/Json](../../test_workspace/Bosatsu/Json.bosatsu), trim only
+  leading whitespace and avoid counting the whole suffix for each string
+  budget. Retain the termination bounds and remeasure the complete parser.
 - [ ] Measure generated code size, scans, allocations and throughput for short
-  and long subjects, hits and misses. Include the [JSON parser](../../test_workspace/Bosatsu/Json.bosatsu)
-  for escape prefixes and four consecutive hex characters, and equivalent
-  list workloads for splices, late failures and captures.
+  and long subjects, hits and misses. Include equivalent list workloads for
+  splices, late failures and captures.
 
 ## 3. Consistency and a smaller AST
 
