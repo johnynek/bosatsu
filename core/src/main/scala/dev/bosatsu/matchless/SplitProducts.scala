@@ -202,8 +202,9 @@ object SplitProducts {
     *
     * `Plan.expr` is equivalent to the input and can be emitted on its own.
     * It replaces projection-only local products with field bindings and
-    * immediately matched local enums with a tag and payload slots. Calls
-    * and the function's calling convention stay unchanged.
+    * nonescaping enums with a tag and payload slots. For loop arguments,
+    * the replacement includes the temporaries that stage simultaneous
+    * updates. Calls and the function's calling convention stay unchanged.
     *
     * For a backend that supports returning fields directly, first collect
     * each definition's optional `Plan.result`. Then use `Plan.directCalls`
@@ -226,6 +227,34 @@ object SplitProducts {
       var copies = List.empty[Ref]
       var scope = Option.empty[(Expr[A], Expr[A])]
       var call = Option.empty[(Binding, Global[A], Int)]
+
+      // A loop argument and its tail-call temporaries must share one
+      // representation. Allow only constructors and copies as inputs,
+      // and tag tests and projections of a single family as other uses.
+      var family = List.empty[Int]
+      var enumReads = 0
+      var allocates = false
+      var canSplitEnum = true
+
+      private def expectFamily(fam: List[Int]): Unit =
+        if (family.isEmpty) family = fam
+        else if (family != fam) canSplitEnum = false
+
+      def readEnum(fam: List[Int]): Unit = {
+        expectFamily(fam)
+        enumReads += 1
+      }
+
+      def enumSource(value: Expr[A]): Unit = value match {
+        case _: Ref => ()
+        case MakeEnum(v, 0, fam) if fam.lift(v).contains(0) =>
+          expectFamily(fam)
+        case App(MakeEnum(v, n, fam), args)
+            if fam.lift(v).contains(n) && args.length == n =>
+          expectFamily(fam)
+          allocates = true
+        case _ => canSplitEnum = false
+      }
 
       def expect(n: Int): Unit =
         if (size == 0) size = n
@@ -272,6 +301,7 @@ object SplitProducts {
     def bind(name: Binding, value: Expr[A], in: Option[Expr[A]]): Unit = {
       val id = ref(name)
       val u = declare(id)
+      u.enumSource(value)
 
       @annotation.tailrec
       def producer(e: Expr[A]): Expr[A] = e match {
@@ -340,13 +370,21 @@ object SplitProducts {
       case (_, LetMut(id, _))      => declare(id).whole -= 1
       case (_, LetMutBool(id, _))  => declare(id).whole -= 1
       case (_, SetMut(id, v)) =>
-        use(id).whole -= 1
+        val u = use(id)
+        u.whole -= 1
+        u.enumSource(v)
         loopResults.get(id).foreach(_.assign(v))
         write(id, v)
       case (_, Lambda(_, rec, args, _)) =>
-        rec.foreach(n => declare(Local(n)).boxed = true)
-        args.toList.foreach(n => declare(Local(n)).boxed = true)
+        (rec.toList ::: args.toList).foreach { n =>
+          val u = declare(Local(n))
+          u.boxed = true
+          u.canSplitEnum = false
+        }
+      case (_, CheckVariantSet(id: Ref, _, _, fam)) => use(id).readEnum(fam)
+      case (_, SwitchVariant(id: Ref, fam, _, _))   => use(id).readEnum(fam)
       case (_, GetEnumElement(id: Ref, v, i, n, fam)) =>
+        if (i >= 0 && i < n && fam.lift(v).contains(n)) use(id).readEnum(fam)
         matches.get(id).foreach(_.project(v, i, n, fam))
       case (_, GetStructElement(id: Ref, index, n)) if index >= 0 && index < n =>
         val u = use(id)
@@ -363,8 +401,8 @@ object SplitProducts {
 
     val enums = matches.filter { case (id, candidate) =>
       val u = uses(id)
-      // WhileExpr itself must be the sole reader. Reading the slot on
-      // a back edge would require splitting loop-carried enum state.
+      // This layout only handles a private result slot. Loop arguments
+      // need the separate copy-group analysis below.
       val privateResult = candidate.result.forall { slot =>
         val r = uses(slot)
         isolated(r) && r.whole == 1
@@ -420,11 +458,36 @@ object SplitProducts {
           }
       }
     }
+    // Use the existing simultaneous product updates for loop state. The
+    // first field is the tag, followed by the widest variant's payload.
+    val carried = Map.newBuilder[Ref, List[Int]]
+    uses.foreach {
+      case (slot: LocalAnonMut, u) if u.enumReads > 0 && !seen(slot) =>
+        val group = component(slot)
+        val width = u.family.maxOption.getOrElse(0)
+        def compatible(id: Ref): Boolean = {
+          val v = uses(id)
+          v.declared && !v.rebound && v.canSplitEnum && !v.projected &&
+            v.whole == v.enumReads && (v.family.isEmpty || v.family == u.family)
+        }
+        if (
+          supported(width + 1) && group.forall(compatible) &&
+          group.exists(uses(_).allocates)
+        ) {
+          val tags = u.family.map(_ => 0)
+          group.foreach { id =>
+            split += id -> (width + 1)
+            carried += id -> tags
+          }
+        }
+      case _ => ()
+    }
+
     val sizes = split.result()
     val layouts = enums.iterator.map { case (id, m) => id -> m.layout(sizes) }.toMap
     val body =
       if (sizes.isEmpty && layouts.isEmpty) expr
-      else rewrite(expr, sizes, layouts, next)
+      else rewrite(expr, sizes, layouts, carried.result(), next)
     new Plan(body, calls.result())
   }
 
@@ -432,6 +495,7 @@ object SplitProducts {
       expr: Expr[A],
       sizes: Map[Ref, Int],
       enums: Map[Ref, EnumLayout],
+      carried: Map[Ref, List[Int]],
       first: Long
   ): Expr[A] = {
     var next = first
@@ -469,6 +533,8 @@ object SplitProducts {
         case GetStructElement(id: Ref, i, _) if sizes.contains(id) =>
           Eval.now(fields(id)(i))
         case GetStructElement(a, i, n) => cheap(a).map(GetStructElement(_, i, n))
+        case GetEnumElement(id: Ref, _, i, _, _) if carried.contains(id) =>
+          Eval.now(fields(id)(i + 1))
         case GetEnumElement(id: Ref, _, i, _, _) if enums.contains(id) =>
           Eval.now(payload(id)(i))
         case GetEnumElement(a, v, i, n, fam) =>
@@ -477,7 +543,15 @@ object SplitProducts {
       }
     }
 
-    def values(rhs: Expr[A]): Eval[List[Expr[A]]] = rhs match {
+    // Padding initializes every field and drops the previous payload
+    // when switching to a smaller variant.
+    def variantFields(id: Ref, v: Int, vs: List[Expr[A]]): List[Expr[A]] =
+      MakeEnum(v, 0, carried(id)) :: vs.padTo(sizes(id) - 1, Expr.UnitExpr)
+
+    def values(dest: Ref, rhs: Expr[A]): Eval[List[Expr[A]]] = rhs match {
+      case MakeEnum(v, 0, _) => Eval.now(variantFields(dest, v, Nil))
+      case App(MakeEnum(v, _, _), args) =>
+        args.toList.traverse(loop).map(variantFields(dest, v, _))
       case App(MakeStruct(_), args) => args.toList.traverse(loop)
       case id: Ref                  => Eval.now(fields(id))
       case WhileExpr(c, effect, result) =>
@@ -514,7 +588,7 @@ object SplitProducts {
           loopInto(rhs, Output.Product(out)).map { last =>
             (out, (Left(names.last), last) :: prefix.zip(out))
           }
-        case _ => values(rhs).map(vs => (Nil, locals(id).map(Left(_)).zip(vs)))
+        case _ => values(id, rhs).map(vs => (Nil, locals(id).map(Left(_)).zip(vs)))
       }
     }
 
@@ -522,6 +596,8 @@ object SplitProducts {
       b match {
         case Compare(domain, a, r, b) => (cheap(a), cheap(b)).mapN(Compare(domain, _, r, _))
         case EqualsNat(a, n) => cheap(a).map(EqualsNat(_, n))
+        case CheckVariantSet(id: Ref, vs, _, _) if carried.contains(id) =>
+          Eval.now(CheckVariantSet(fields(id).head, vs, None, carried(id)))
         case CheckVariantSet(id: Ref, vs, _, _) if enums.contains(id) =>
           Eval.now(CheckVariantSet(id, vs, None, enums(id).tags))
         case CheckVariantSet(a, vs, n, fam) => cheap(a).map(CheckVariantSet(_, vs, n, fam))
@@ -544,7 +620,7 @@ object SplitProducts {
         case SetMut(id, rhs) if sizes.contains(id) =>
           // A later field can read any old slot, as in (p.second, p.first).
           // Snapshot the entire right hand side before the first write.
-          values(rhs).map { vs =>
+          values(id, rhs).map { vs =>
             val saved = vs.map(_ => LocalAnon(fresh()))
             val writes: List[BoolExpr[A]] =
               muts(id).zip(saved).map { case (m, v) => SetMut(m, v) }
@@ -618,11 +694,12 @@ object SplitProducts {
         case If(c, t, f) =>
           (bool(c), loopInto(t, out), loopInto(f, out)).mapN(If(_, _, _))
         case SwitchVariant(on, fam, cases, default) =>
-          val family = on match {
-            case id: Ref if enums.contains(id) => enums(id).tags
-            case _                             => fam
+          val (tag, family) = on match {
+            case id: Ref if carried.contains(id) => (fields(id).head, carried(id))
+            case id: Ref if enums.contains(id)   => (id, enums(id).tags)
+            case _                               => (on, fam)
           }
-          (cheap(on), cases.traverse { case (v, branch) =>
+          (cheap(tag), cases.traverse { case (v, branch) =>
             loopInto(branch, out).map((v, _))
           }, default.traverse(loopInto(_, out))).mapN(SwitchVariant(_, family, _, _))
         // Lowering already saves tail-call arguments in immutable lets.
