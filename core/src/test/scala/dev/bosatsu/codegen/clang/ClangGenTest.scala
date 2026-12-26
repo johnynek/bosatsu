@@ -1826,12 +1826,14 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(offset.indexOf("bsts_integer_add(") > offset.lastIndexOf("while ("), offset)
 
     val dots = cursor("dots")
+    assert(dots.contains("bsts_char_from_code_point((unsigned char)"), dots)
     assert(dots.contains("bsts_string_char_at("), dots)
     assert(dots.contains("bsts_integer_from_uint64("), dots)
     assert(!dots.contains("_l_add("), dots)
     assert(!dots.contains("bsts_integer_add("), dots)
 
     val collect = cursor("collect")
+    assert(collect.contains("bsts_char_from_code_point((unsigned char)"), collect)
     assert(collect.contains("bsts_string_char_at("), collect)
     assert(!collect.contains("bsts_integer_from_uint64("), collect)
 

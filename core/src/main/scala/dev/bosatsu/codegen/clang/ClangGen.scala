@@ -1589,7 +1589,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 for {
                   id <- getBinding(c)
                   stmt <- update
-                  char = RuntimeIdent("bsts_string_char_at")(owner, offset)
+                  // We already loaded the lead byte. For ASCII it is the
+                  // complete code point, even at a counting block boundary.
+                  char = Code.Ternary(
+                    byte :< IntLiteral(128),
+                    RuntimeIdent("bsts_char_from_code_point")(byte),
+                    RuntimeIdent("bsts_string_char_at")(owner, offset)
+                  )
                 } yield DeclareVar(Nil, TypeIdent.BValue, id, Some(char)) + stmt
               }
           }
