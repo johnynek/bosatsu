@@ -94,6 +94,7 @@ object ApplyArgs {
             )
           case Always(cond, thenExpr) =>
             Always(loopBool(cond, env), loopExpr(thenExpr, env))
+          case v: StringValue[A] => v.mapInputs(loopCheap(_, env))
           case PrevNat(of) =>
             PrevNat(loopExpr(of, env))
           case ge: GetEnumElement[?] =>
@@ -128,6 +129,7 @@ object ApplyArgs {
             And(loopBool(left, env), loopBool(right, env))
           case CheckVariantSet(arg, expect, size, famArities) =>
             CheckVariantSet(loopCheap(arg, env), expect, size, famArities)
+          case v: StringTest[A] => v.mapInputs(loopCheap(_, env))
           case SetMut(target, value) =>
             SetMut(target, loopExpr(value, env))
           case LetBool(arg, value, in) =>
@@ -377,6 +379,7 @@ object ApplyArgs {
             val (cond1, st1) = loopBool(cond, env, st)
             val (then1, st2) = loopExpr(thenExpr, env, st1)
             (Always(cond1, then1), st2)
+          case v: StringValue[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
           case PrevNat(of) =>
             val (of1, st1) = loopExpr(of, env, st)
             (PrevNat(of1), st1)
@@ -467,6 +470,7 @@ object ApplyArgs {
           case CheckVariantSet(arg, expect, size, famArities) =>
             val (arg1, st1) = loopCheap(arg, env, st)
             (CheckVariantSet(arg1, expect, size, famArities), st1)
+          case v: StringTest[A] => (v.mapInputs(loopCheap(_, env, st)._1, m => env.ids.muts.get(m.ident).fold(m)(LocalAnonMut(_))), st)
           case SetMut(target, value) =>
             val target1 =
               env.ids.muts.get(target.ident).fold(target)(LocalAnonMut(_))

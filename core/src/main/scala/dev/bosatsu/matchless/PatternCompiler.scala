@@ -979,7 +979,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     finish(exactTrailingListSearch(arg, glob, exactItems))
                   case None             =>
                     val plan = buildListSearchPlan(glob, right)
-                    val direct = if (StringCursor.enabled) literalCursors(arg, plan) else None
+                    val direct = if (StringMatcher.cursorSpike) literalCursors(arg, plan) else None
                     finish(direct.getOrElse(compilePureListSearchPlan(arg, plan)))
                 }
             }
@@ -2958,6 +2958,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             .sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
+        case v: StringValue[B] => 1 + v.inputs.size
         case PrevNat(of) =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
@@ -2975,6 +2976,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           1 + loopBool(left) + loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           1 + loopExpr(expr)
+        case v: StringTest[B] => 1 + v.inputs.size
         case SetMut(_, expr) =>
           1 + loopExpr(expr)
         case LetBool(_, value, in) =>

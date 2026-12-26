@@ -253,6 +253,8 @@ This also lets optimizer tests represent inconsistent metadata such as
 | `(cond b1 e1 b2 e2 :else e3)` | `If(b1, e1, If(b2, e2, e3))` |
 | `(case (tag c fam) 0 e1 1 e2 fallback)` | `SwitchVariant` with an optional trailing default |
 | `(get-struct c index size)`, `(get-enum c tag index fam)` | `GetStructElement` and `GetEnumElement`. Keep the full family vector because the backend uses it to determine the enum layout. |
+| `(str/end s)` | `StringEnd`, the final boundary of the subject |
+| `(str/slice s start end)` | `StringSlice` over a half-open range, with `nil` for the subject end |
 | `(do (set! !0 e) body)` | `Always(SetMut(!0, e), body)` |
 | `(do (assert b) body)` | `Always(b, body)` for any predicate |
 | `(do (while b effect) !0)` | `WhileExpr(b, effect, !0)` |
@@ -339,14 +341,25 @@ The tests of `if`, `when`, `when-not`, `cond` and `while`, the argument of
 | --- | --- |
 | `true` | `TrueConst`. There is no `FalseConst` |
 | `(= c l)`, `(not= c l)`, `(< c l)`, `(<= c l)`, `(> c l)`, `(>= c l)` | `Compare` in the domain of literal `l` with `Eq`, `Ne`, `Lt`, `Lte`, `Gt`, `Gte` respectively |
-| `(int/< x y)`, `(i64/not= x y)`, `(f64/<= x y)`, `(str/> x y)`, `(char/= x y)` | `Compare(domain, x, rel, y)`. Each namespace supports all six relations on two cheap operands |
+| `(int/< x y)`, `(i64/not= x y)`, `(f64/<= x y)`, `(str/> x y)`, `(char/= x y)`, `(cursor/= x y)` | `Compare(domain, x, rel, y)`. Each namespace supports all six relations on two cheap operands |
 | `(nat/zero? c)`, `(nat/succ? c)` | `EqualsNat` with the corresponding `DataRepr.Nat` |
 | `(and b1 b2 b3)` | `And(b1, And(b2, b3))` |
 | `(true? c)`, `(false? c)` | `CheckVariantSet.one(c, tag, List(0, 0))` for tag 1 and 0 respectively |
 | `(variant? c tag fam)` | `CheckVariantSet.one(c, tag, fam)` |
 | `(variant-set? c [tag ...] fam)` | `CheckVariantSet` with a nonempty tag vector, including singletons |
+| `(str/prefix? s i "lit" !0)` | `StringPrefix` at `i`, writing the end |
+| `(str/suffix? s i "lit" !0)` | `StringSuffix` starting no earlier than `i`, writing the start |
+| `(str/find? s i limit "lit" !0 !1)` | `StringFind` in `[i, limit)`, writing start and end |
+| `(str/next? s i !0 !1)` | `StringNext`, writing the character and next cursor |
 | `(set! !0 e)` | `SetMut`, which returns true |
 | `(let [x e1 y e2] b)`, `(let-mut [!0 !1] b)` | Sequential `LetBool` and `LetMutBool` nodes with a predicate body |
+
+For [string cursor instructions](matchless-optimization-tasks.md#string-instructions),
+`nil` in a destination position discards that output. A `nil` limit means the
+end of the subject. Tests write only on success. Two destinations must be
+distinct. For example, `(str/find? s 0 nil "foo" nil nil)` tests containment
+without keeping either boundary. Subjects and positions are cheap operands.
+Literal needles must be EDN strings.
 
 In predicate position a bare reference such as `flag`, `%0`, `!0`, `slot-0` or
 `Test/ready` abbreviates `(true? ref)`. This tests the Bosatsu True variant.

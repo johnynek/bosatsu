@@ -298,39 +298,6 @@ _Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_
 // (&String, size_t) -> int
 int bsts_string_code_point_bytes(BValue, size_t offset);
 
-// The owner stays in scope for the view, including inline strings.
-// Valid UTF-8 literals only start on code point boundaries.
-static inline int64_t bsts_cursor_prefix(BValue owner, size_t at, const char *lit, size_t n) {
-  BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (at > v.len || n > v.len - at) return -1;
-  return !n || memcmp(v.bytes + at, lit, n) == 0 ? (int64_t)(at + n) : -1;
-}
-
-static inline int64_t bsts_cursor_ends(BValue owner, size_t from, const char *lit, size_t n) {
-  BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (n > v.len || from > v.len - n) return -1;
-  return !n || memcmp(v.bytes + (v.len - n), lit, n) == 0 ? (int64_t)(v.len - n) : -1;
-}
-
-static inline int64_t bsts_cursor_find_before(BValue owner, size_t from, size_t end, const char *lit, size_t n) {
-  BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (end < v.len) v.len = end;
-  if (n > v.len || from > v.len - n) return -1;
-  if (!n) return (int64_t)from;
-  const size_t limit = v.len - n;
-  while (from <= limit) {
-    const char *p = memchr(v.bytes + from, (unsigned char)lit[0], limit - from + 1);
-    if (!p) return -1;
-    if (n == 1 || memcmp(p + 1, lit + 1, n - 1) == 0) return p - v.bytes;
-    from = (size_t)(p - v.bytes) + 1;
-  }
-  return -1;
-}
-
-static inline int64_t bsts_cursor_find(BValue owner, size_t from, const char *lit, size_t n) {
-  return bsts_cursor_find_before(owner, from, SIZE_MAX, lit, n);
-}
-
 // (&String, size_t) -> char
 BValue bsts_string_char_at(BValue, size_t offset);
 
@@ -703,6 +670,74 @@ BValue bsts_integer_div(BValue l, BValue r);
 BValue bsts_integer_mod(BValue l, BValue r);
 // Integer -> uint64, taking low 64 bits in two's complement for negatives.
 uint64_t bsts_integer_to_low_uint64(BValue bint);
+
+// Matchless cursors are boundaries in one owner. Keep the owner in scope
+// while using its view, including for inline strings. All arguments are
+// evaluated before the first output is written. A miss writes nothing.
+// Encode the full unsigned 63-bit range in a BValue. Zero coincides with
+// Int zero. Unsigned word comparisons preserve order even above INT64_MAX/2.
+static inline BValue bsts_cursor_position(size_t i) {
+  return ((BValue)i << 1) | (BValue)1;
+}
+
+static inline size_t bsts_cursor_index(BValue i) {
+  return i >> 1;
+}
+
+static inline BValue bsts_cursor_end(BValue owner) {
+  return bsts_cursor_position(bsts_string_view_ref(&owner).len);
+}
+
+static inline _Bool bsts_cursor_prefix(BValue owner, size_t at, const char *lit,
+                                       size_t n, BValue *end) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (at > v.len || n > v.len - at || (n && memcmp(v.bytes + at, lit, n))) return 0;
+  if (end) *end = bsts_cursor_position(at + n);
+  return 1;
+}
+
+static inline _Bool bsts_cursor_suffix(BValue owner, size_t from, const char *lit,
+                                       size_t n, BValue *start) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (n > v.len || from > v.len - n || (n && memcmp(v.bytes + (v.len - n), lit, n))) return 0;
+  if (start) *start = bsts_cursor_position(v.len - n);
+  return 1;
+}
+
+// Valid UTF-8 literals can only begin at code point boundaries.
+static inline _Bool bsts_cursor_find(BValue owner, size_t from, size_t end,
+                                     const char *lit, size_t n,
+                                     BValue *start, BValue *after) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (end < v.len) v.len = end;
+  if (n > v.len || from > v.len - n) return 0;
+  if (n) {
+    const size_t limit = v.len - n;
+    for (;;) {
+      const char *p = memchr(v.bytes + from, (unsigned char)lit[0], limit - from + 1);
+      if (!p) return 0;
+      from = (size_t)(p - v.bytes);
+      if (n == 1 || !memcmp(p + 1, lit + 1, n - 1)) break;
+      if (++from > limit) return 0;
+    }
+  }
+  if (start) *start = bsts_cursor_position(from);
+  if (after) *after = bsts_cursor_position(from + n);
+  return 1;
+}
+
+static inline _Bool bsts_cursor_next(BValue owner, size_t at, BValue *ch, BValue *end) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (at >= v.len) return 0;
+  // A Char is precisely the tiny string of these UTF-8 bytes.
+  const unsigned char c = (unsigned char)v.bytes[at];
+  const size_t width = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+  if (width > v.len - at) return 0;
+  if (ch) *ch = bsts_tiny_string_from_bytes(width, v.bytes + at);
+  if (end) *end = bsts_cursor_position(at + width);
+  return 1;
+}
+
 // Integer -> Float64 using round-to-nearest, ties-to-even semantics.
 double bsts_integer_to_double(BValue bint);
 // Integral finite Float64 -> Integer.

@@ -855,6 +855,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
               lv.onExpr { lhs =>
                 domain match {
+                  case BuiltinCompareDomain.CursorDomain =>
+                    rv.onExpr(rhs => pv(lhs.bin(compareRelBinOp(rel), rhs)))(newLocalName)
                   case BuiltinCompareDomain.IntDomain =>
                     compareIntExpr(lhs, rel, rv)
                   case BuiltinCompareDomain.Int64Domain =>
@@ -966,6 +968,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   }
               }(newLocalName)
             }
+          case t: StringTest[K] => cursorTest(t, None)
           case SetMut(LocalAnonMut(idx), expr) =>
             for {
               name <- getAnon(idx)
@@ -1000,6 +1003,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           result: Code.ValueLike
       ): T[Code.ValueLike] =
         boolExpr match {
+          case t: StringTest[K] => cursorTest(t, Some(result))
           case TrueConst | CheckVariantSet(_, _, _, _) | Compare(_, _, _, _) | EqualsNat(_, _) =>
             // these only read: see hasSideEffect
             pv(result)
@@ -1365,49 +1369,64 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         }._2
       }
 
-      // Cursor operands are cheap and the literal is static. Pass its bytes
-      // and width directly so the C compiler can specialize memcmp/memchr.
-      def cursorCall(op: StringCursor.Op, args: List[Expr[K]]): T[Code.ValueLike] = {
-        import StringCursor.Op
-        def values(xs: List[Expr[K]])(fn: List[Code.Expression] => Code.Expression) =
-          NonEmptyList.fromListUnsafe(xs).traverse(innerToValue).flatMap { vs =>
-            Code.ValueLike.buildArgs(vs)(fn)(newLocalName)
+      def cursorArgs(args: List[CheapExpr[K]])(
+          build: List[Code.Expression] => Code.Expression
+      ): T[Code.ValueLike] =
+        NonEmptyList.fromListUnsafe(args).traverse(innerToValue).flatMap { vs =>
+          Code.ValueLike.buildArgs(vs)(build)(newLocalName)
+        }
+
+      def cursorIndex(value: Code.Expression): Code.Expression =
+        RuntimeIdent("bsts_cursor_index")(value)
+
+      def cursorValue(v: StringValue[K]): T[Code.ValueLike] =
+        cursorArgs(v.inputs) { xs =>
+          v match {
+            case StringEnd(_) => RuntimeIdent("bsts_cursor_end")(xs.head)
+            case StringSlice(_, _, None) =>
+              RuntimeIdent("bsts_string_substring_tail")(xs.head, cursorIndex(xs(1)))
+            case StringSlice(_, _, Some(_)) =>
+              RuntimeIdent("bsts_string_substring")(xs.head, cursorIndex(xs(1)), cursorIndex(xs(2)))
           }
-        def index(x: Code.Expression) = RuntimeIdent("bsts_int64_to_int64")(x)
-        def position(x: Code.Expression) = RuntimeIdent("bsts_int64_from_int64")(x)
-        def width(s: String) = Code.IntLiteral(s.getBytes(StandardCharsets.UTF_8).length)
-        (op, args) match {
-          case (Op.After, at :: Literal(Lit.Str(s)) :: Nil) =>
-            values(List(at))(xs => position(index(xs.head) + width(s)))
-          case (Op.Slice, _) =>
-            values(args)(xs => RuntimeIdent("bsts_string_substring")(xs.head, index(xs(1)), index(xs(2))))
-          case (Op.Tail, _) =>
-            values(args)(xs => RuntimeIdent("bsts_string_substring_tail")(xs.head, index(xs(1))))
-          case (Op.Next, _) =>
-            values(args) { xs =>
-              val i = index(xs(1))
-              position(i + RuntimeIdent("bsts_string_code_point_bytes")(xs.head, i))
+        }
+
+      def cursorTest(test: StringTest[K], known: Option[Code.ValueLike]): T[Code.ValueLike] = {
+        def width(lit: String) = Code.IntLiteral(lit.getBytes(StandardCharsets.UTF_8).length)
+        test.outputs.traverse(m => getAnon(m.ident).map(m -> _)).flatMap { bindings =>
+          def ptr(out: Option[LocalAnonMut]): Code.Expression =
+            out.fold[Code.Expression](Code.IntLiteral.Zero)(m => bindings.toMap.apply(m).addr)
+          cursorArgs(test.inputs) { xs =>
+            val s = xs.head
+            val i = cursorIndex(xs(1))
+            test match {
+              case StringPrefix(_, _, lit, end) =>
+                RuntimeIdent("bsts_cursor_prefix")(s, i, Code.StrLiteral(lit), width(lit), ptr(end))
+              case StringSuffix(_, _, lit, at) =>
+                RuntimeIdent("bsts_cursor_suffix")(s, i, Code.StrLiteral(lit), width(lit), ptr(at))
+              case StringFind(_, _, limit, lit, at, end) =>
+                val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => cursorIndex(xs(2)))
+                RuntimeIdent("bsts_cursor_find")(s, i, stop, Code.StrLiteral(lit), width(lit), ptr(at), ptr(end))
+              case StringNext(_, _, ch, end) =>
+                RuntimeIdent("bsts_cursor_next")(s, i, ptr(ch), ptr(end))
             }
-          case (Op.FindBefore, subject :: at :: end :: Literal(Lit.Str(s)) :: Nil) =>
-            values(List(subject, at, end))(xs =>
-              position(RuntimeIdent("bsts_cursor_find_before")(xs.head, index(xs(1)), index(xs(2)),
-                Code.StrLiteral(s), width(s))))
-          case (_, subject :: at :: Literal(Lit.Str(s)) :: Nil) =>
-            val f = op match {
-              case Op.Find => RuntimeIdent("bsts_cursor_find")
-              case Op.Prefix => RuntimeIdent("bsts_cursor_prefix")
-              case Op.Ends => RuntimeIdent("bsts_cursor_ends")
-              case _ => sys.error(s"invalid cursor scan $op")
-            }
-            values(List(subject, at))(xs =>
-              position(f(xs.head, index(xs(1)), Code.StrLiteral(s), width(s))))
-          case _ => sys.error(s"invalid cursor operation $op")
+          }.flatMap { call =>
+            // Effectful calls must occur in statements. C expression
+            // simplification is allowed to discard pure predicates.
+            if (bindings.isEmpty) pv(known.getOrElse(call))
+            else call.onExpr { expr =>
+              known match {
+                case Some(result) => pv(expr.stmt +: result)
+                case None => newLocalName("matched").map { matched =>
+                  Code.DeclareVar(Nil, Code.TypeIdent.Bool, matched, Some(expr)) +: matched
+                }
+              }
+            }(newLocalName)
+          }
         }
       }
 
       def innerApp(app: App[K]): T[Code.ValueLike] =
         app match {
-          case StringCursor(op, args) => cursorCall(op, args)
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
             lowerAppChain(binary)
           case App(fn, args) =>
@@ -1823,6 +1842,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 applyArgs(SuccNat, NonEmptyList.one(Local(arg)))
               )
             )
+          case v: StringValue[K] => cursorValue(v)
           case PrevNat(of) =>
             innerToValue(of).flatMap { argVL =>
               Code.ValueLike.applyArgs(
@@ -2435,6 +2455,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
               case (acc, LetMut(m, _))        => acc + m
               case (acc, LetMutBool(m, _))    => acc + m
+              case (acc, t: StringTest[K]) => acc ++ t.outputs
               case (acc, SetMut(m, _))        => acc + m
               case (acc, _)                   => acc
             }

@@ -48,8 +48,33 @@ static BValue hand_split(BValue s) {
                          bsts_string_substring(s, i + 1, v.len));
 }
 
+static void check_outputs(void) {
+    BValue s = bsts_string_from_utf8_bytes_static(6, "a👋b");
+    BValue x = bsts_cursor_position(7), y = bsts_cursor_position(8);
+    assert(bsts_cursor_position(0) == bsts_integer_from_int(0));
+    assert(bsts_cursor_index(bsts_cursor_position(BSTS_STRING_MAX_LEN)) == BSTS_STRING_MAX_LEN);
+    assert(bsts_cursor_position(BSTS_STRING_MAX_LEN) > bsts_cursor_position(BSTS_STRING_MAX_LEN - 1));
+    assert(!bsts_cursor_prefix(s, 0, "b", 1, &x));
+    assert(!bsts_cursor_suffix(s, 1, "a👋b", 6, &y));
+    assert(!bsts_cursor_find(s, 1, 5, "👋b", 5, &x, &y));
+    assert(!bsts_cursor_next(s, 6, &x, &y));
+    assert(bsts_cursor_index(x) == 7 && bsts_cursor_index(y) == 8);
+    assert(bsts_cursor_find(s, 1, 5, "👋", 4, &x, &y));
+    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
+    assert(bsts_cursor_next(s, bsts_cursor_index(x), &y, &x));
+    assert(y == bsts_char_from_code_point(0x1f44b) && bsts_cursor_index(x) == 5);
+    assert(bsts_cursor_find(s, 6, 6, "", 0, &x, &y));
+    assert(bsts_cursor_index(x) == 6 && x == y);
+    assert(!bsts_cursor_find(s, 6, 5, "", 0, &x, &y));
+}
+
 static void check(const char *data, size_t n) {
     BValue s = bsts_string_from_utf8_bytes_copy(n, data);
+    BValue ht = GENERATED(headtail)(s);
+    assert(get_struct_index(ht, 0) == (n ? bsts_string_char_at(s, 0) : bsts_char_from_code_point('?')));
+    assert(bsts_string_equals(get_struct_index(ht, 1),
+        bsts_string_substring_tail(s, n ? bsts_string_code_point_bytes(s, 0) : 0)));
+    assert(GENERATED(one)(s) == (n == 4 && !memcmp(data, "👋", 4)));
     assert(GENERATED(prefix)(s) == hand_prefix(s));
     assert(GENERATED(suffix)(s) == hand_suffix(s));
     assert(GENERATED(segment)(s) == hand_segment(s));
@@ -98,6 +123,8 @@ int run_main(BValue main_value, int argc, char **argv) {
     (void)argc;
     (void)argv;
 #define CHECK(s) check(s, sizeof(s) - 1)
+    check_outputs();
+    CHECK("👋"); CHECK("\0"); CHECK("€x"); CHECK("áa");
     CHECK(""); CHECK("http://x"); CHECK("no!"); CHECK("foo"); CHECK("aaa");
     CHECK("aaaX"); CHECK("👋aaa"); CHECK("pab"); CHECK("paab!"); CHECK("p👋a\0b");
     CHECK("👋=a=b"); CHECK("=z"); CHECK("a="); CHECK("foo\0a=👋🙂🙂");
@@ -127,6 +154,9 @@ int run_main(BValue main_value, int argc, char **argv) {
                 xs = bsts_list_cons(bsts_char_from_code_point(bytes[i]), xs);
             bench("listsegment", GENERATED(listsegment), xs, n, 20000);
             bench("hand_list", hand_list, xs, n, 20000);
+            char astral[261] = "👋";
+            memcpy(astral + 4, bytes, n + 1);
+            bench("headtail", GENERATED(headtail), bsts_string_from_utf8_bytes_copy(n + 5, astral), n, 50000);
             bytes[n / 2] = '=';
             BValue pair = bsts_string_from_utf8_bytes_copy(n + 1, bytes);
             bench("split", GENERATED(split), pair, n, 50000);

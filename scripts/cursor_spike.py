@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check_python(module, spike):
-    prefix, suffix, contains, split, segment, overlap, lists, between, unicode_guard = module["main"]
+    prefix, suffix, contains, split, segment, overlap, lists, between, unicode_guard, headtail, one = module["main"]
     inputs = ["http://x", "foo", "foo!", "👋=a=b", "👋👋👋!", "👋👋?!",
               "pxaaa👋ab", "p😀aa\0ab", "pab", "paab", "paaab", "paaaaab"]
     for length in range(5):
@@ -22,6 +22,8 @@ def check_python(module, spike):
         xs = (0,)
         for c in reversed(s):
             xs = (1, c, xs)
+        assert headtail(s) == (s[:1] or "?", s[1:]), s
+        assert bool(one(s)) == (s == "👋"), s
         assert bool(prefix(s)) == s.startswith("http://"), s
         assert bool(suffix(s)) == s.endswith("!"), s
         assert bool(contains(s)) == ("foo" in s), s
@@ -38,9 +40,11 @@ def check_python(module, spike):
     print(f"Python checks passed on {len(inputs)} inputs")
     for name, fn in (("prefix", prefix), ("suffix", suffix), ("contains", contains),
                      ("split", split), ("segment", segment), ("segment_hit", segment),
-                     ("listsegment", lists)):
+                     ("listsegment", lists), ("headtail", headtail)):
         for size in ([64, 128, 256] if name == "segment" else [256]):
             s = "p" + "a" * size
+            if name == "headtail":
+                s = "👋" + s
             if name == "split":
                 s = s[:size // 2] + "=" + s[size // 2 + 1:]
             if name in ("segment_hit", "listsegment"):
@@ -66,10 +70,16 @@ def run(directory, spike, generate):
     c = (directory / "probe.c").read_text()
     if spike:
         body = c.split("static BValue bsts_glob_CursorProbe_l_prefix(", 1)[1]
-        assert "bsts_cursor_find_before" in body
+        assert "bsts_cursor_find(" in body
+        assert "bsts_cursor_next(" in body and "bsts_cursor_end(" in body
+        edn = (directory / "probe.edn").read_text()
+        for name in ("prefix?", "suffix?", "find?", "next?", "end", "slice"):
+            assert "(str/" + name + " " in edn, name
+        assert "Bosatsu.Compiler.StringCursor" not in edn
         assert "partition__String" not in body
         py = (directory / "probe.py").read_text()
         assert "_BosatsuInt64" not in py and ".partition(" not in py
+        assert "uncons__String" not in py
         assert " in " in py.split("def contains(", 1)[1].split("def split(", 1)[0]
         for name in ("prefix", "suffix", "contains", "split", "segment", "between"):
             function = c.split(f"static BValue bsts_glob_CursorProbe_l_{name}(", 1)[1].split("\n}", 1)[0]

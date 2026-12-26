@@ -12,7 +12,7 @@ import java.nio.file.{Files, Paths}
 /** JVM driver for scripts/cursor_spike.py. All fixtures go through the compiler. */
 object CursorSpike {
   private val source = """package CursorProbe
-export (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode, main)
+export (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode, headtail, one, main)
 
 def prefix(s: String) -> Bool: s matches "http://${_}"
 def suffix(s: String) -> Bool: s matches "${_}!"
@@ -29,7 +29,15 @@ def between(s: String) -> String:
     case "p${_}aa${mid}ab": mid
     case _: "#"
 def unicode(s: String) -> Bool: s matches "${_}👋👋${rest}" if rest matches "!"
-main = (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode)
+def headtail(s: String) -> (Char, String):
+  match s:
+    case "$.{c}${rest}": (c, rest)
+    case _: (.'?', "")
+def one(s: String) -> Bool:
+  match s:
+    case "$.{c}": c matches .'👋'
+    case _: False
+main = (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode, headtail, one)
 """
 
   def main(args: Array[String]): Unit = Par.noParallelism {
@@ -70,10 +78,16 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
     val listSegment = get("listsegment")
     val between = get("between")
     val unicode = get("unicode")
-    val samples = List("", "http://x", "no!", "foo", "aaa", "aaaX", "👋aaa", "pab", "paab!", "p👋a\u0000b", "👋=a=b", "=z", "a=", "p" + ("a" * 64),
+    val headtail = get("headtail")
+    val one = get("one")
+    val samples = List("", "👋", "👋x", "\u0000", "€x", "áa", "http://x", "no!", "foo", "aaa", "aaaX", "👋aaa", "pab", "paab!", "p👋a\u0000b", "👋=a=b", "=z", "a=", "p" + ("a" * 64),
       "👋👋👋!", "👋👋?!", "paab", "paaab", "paaaaab", "pxaaa👋ab", "p😀aa\u0000ab")
     samples.foreach { s =>
       val in = NonEmptyList.one(Value.Str(s))
+      val width = if (s.isEmpty) 0 else Character.charCount(s.codePointAt(0))
+      val head = if (s.isEmpty) "?" else s.take(width)
+      require(headtail(in) == Value.Tuple(Value.Str(head), Value.Str(s.drop(width))), s)
+      require((one(in).asSum.variant == 1) == (s == "👋"), s)
       val seg = s.startsWith("p") && s.endsWith("b") && s.contains("a")
       cases.foreach { case (n, fn) =>
         val want = n match {
@@ -97,31 +111,32 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
       val chars = s.codePoints().toArray.toList.map(c => Value.Str(new String(Character.toChars(c))))
       require((listSegment(NonEmptyList.one(Value.VList(chars))).asSum.variant == 1) == seg, s)
     }
-    println(s"Value: ${samples.size * 9} checks passed")
+    println(s"Value: ${samples.size * 11} checks passed")
     val benches = cases.filterNot(_._1 == "overlap") ++
-      List("segment_hit" -> get("segment"), "listsegment" -> listSegment, "split" -> split)
+      List("segment_hit" -> get("segment"), "listsegment" -> listSegment, "split" -> split, "headtail" -> headtail)
     for ((n, fn) <- benches; size <- List(64, 128, 256) if n == "segment" || size == 256) {
       val text = "p" + ("a" * size)
       val arg = n match {
         case "listsegment" => Value.VList((text + "b").toList.map(c => Value.Str(c.toString)))
         case "segment_hit" => Value.Str(text + "b")
+        case "headtail" => Value.Str("👋" + text)
         case "split" => Value.Str(text.updated(size / 2, '='))
         case _ => Value.Str(text)
       }
       val in = NonEmptyList.one(arg)
-      val reps = if (n == "listsegment" || (n == "segment" && !StringCursor.enabled)) 500 else 30000
+      val reps = if (n == "listsegment" || (n == "segment" && !StringMatcher.cursorSpike)) 500 else 30000
       def measure(): Long = {
         var i = 0
         var hits = 0
         val start = System.nanoTime()
         while (i < reps) {
           val out = fn(in)
-          hits += (if (n == "split") out.asProduct.values.length else out.asSum.variant)
+          hits += (if (n == "split" || n == "headtail") out.asProduct.values.length else out.asSum.variant)
           i += 1
         }
         val expected = n match {
           case "segment_hit" | "listsegment" => reps
-          case "split" => 2 * reps
+          case "split" | "headtail" => 2 * reps
           case _ => 0
         }
         require(hits == expected)

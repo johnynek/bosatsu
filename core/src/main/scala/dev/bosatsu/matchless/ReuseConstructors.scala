@@ -294,6 +294,7 @@ object ReuseConstructors {
           val (l1, st1) = recurBool(left, st)
           val (r1, st2) = recurBool(right, st1)
           (And(l1, r1), st2)
+        case v: StringTest[A] => (v, st)
         case SetMut(target, expr) =>
           val (expr1, st1) = recurExpr(expr, st)
           (SetMut(target, expr1), st1)
@@ -364,6 +365,7 @@ object ReuseConstructors {
             val (cond1, stCond) = recurBool(cond, st)
             val (then1, stThen) = recurExpr(thenExpr, stCond)
             (Always(cond1, then1), stThen)
+          case v: StringValue[A] => (v, st)
           case PrevNat(of) =>
             val (of1, st1) = recurExpr(of, st)
             (PrevNat(of1), st1)

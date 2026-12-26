@@ -71,6 +71,7 @@ object HoistInvariantLoopLets {
       b match {
         case And(left, right) =>
           And(recurBool(left), recurBool(right))
+        case v: StringTest[A] => v
         case SetMut(target, value) =>
           SetMut(target, recurExpr(value))
         case LetBool(arg, value, in) =>
@@ -107,6 +108,7 @@ object HoistInvariantLoopLets {
           )
         case Always(cond, thenExpr) =>
           rewriteCanonicalRecursionLoop(recurBool(cond), recurExpr(thenExpr))
+        case v: StringValue[A] => v
         case PrevNat(of) =>
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |

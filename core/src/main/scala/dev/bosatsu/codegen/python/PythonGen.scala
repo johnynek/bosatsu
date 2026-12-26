@@ -3811,57 +3811,72 @@ object PythonGen {
         makeLam(ce.arity - sz, args)
       }
 
-      // Internal positions never escape to a source Int64 call. Keep
-      // Python's native indices through find, the miss test and slicing.
-      private def cursorCall(
-          op: StringCursor.Op,
-          args: List[Expr[K]],
+      private def cursorTest(
+          test: StringTest[K],
           slotName: Option[Code.Ident],
           inlineSlots: InlineSlots,
-          testOnly: Boolean
-      ): Env[ValueLike] = {
-        import StringCursor.Op
-        args.traverse {
-          case LitInt64(0L) => Env.pure[ValueLike](Code.fromInt(0))
-          case e => loop(e, slotName, inlineSlots)
-        }.flatMap { vs =>
-          Env.onLasts(vs) { xs =>
-            val a = xs.head
-            val b = xs(1)
-            def width(x: Code.Expression): Code.Expression = x match {
-              case Code.PyString(str) => Code.fromInt(str.codePointCount(0, str.length))
-              case _ => Code.Ident("len")(x)
+          knownTrue: Boolean
+      ): Env[ValueLike] =
+        test.inputs.traverse(loop(_, slotName, inlineSlots)).flatMap { vs =>
+          Env.onLastsM(vs) { xs =>
+            val s = xs.head
+            val i = xs(1)
+            val zero = Code.fromInt(0)
+            def width(lit: String) = Code.fromInt(lit.codePointCount(0, lit.length))
+            def length = Code.Ident("len")(s)
+            def hit(pos: Code.Expression) = !(pos :< zero)
+            def save(
+                cond: Code.Expression,
+                writes: (Option[LocalAnonMut], Code.Expression)*
+            ): Env[ValueLike] =
+              writes.toList.collect { case (Some(m), x) => (m, x) }
+                .traverse { case (m, x) => Env.nameForAnon(m.ident).map((_, x)) }
+                .map {
+                  case Nil => cond
+                  case pairs =>
+                    val effects = pairs match {
+                      // Both right hand sides must see the old inputs.
+                      case (a, x) :: (b, y) :: Nil if y.countOf(a) > 0 =>
+                        Code.MakeTuple(List(a, b)) := Code.MakeTuple(List(x, y))
+                      case _ => pairs.foldLeft[Code.Statement](Code.Pass) {
+                        case (acc, (v, x)) => acc :+ (v := x)
+                      }
+                    }
+                    val success = effects.withValue(Code.Const.True)
+                    if (knownTrue) success
+                    else Code.ValueLike.ifThenElse(cond, success, Code.Const.False)
+                }
+            def anchor(method: String, lit: String): Code.Expression = {
+              val check = s.dot(Code.Ident(method))
+              val text = Code.PyString(lit)
+              if (i == zero) check(text) else check(text, i)
             }
-            def hit(x: Code.Expression) = !(x :< Code.fromInt(0))
-            op match {
-              case Op.Find if testOnly && b == Code.fromInt(0) =>
-                Code.Op(xs(2), Code.Const.In, a)
-              case Op.Find | Op.FindBefore =>
-                val find = a.dot(Code.Ident("find"))
-                val pos = if (op == Op.Find) find(xs(2), b) else find(xs(3), b, xs(2))
-                if (testOnly) hit(pos) else pos
-              case Op.Prefix | Op.Ends =>
-                val prefix = op == Op.Prefix
-                val lit = xs(2)
-                val method = if (prefix) "startswith" else "endswith"
-                val check = a.dot(Code.Ident(method))
-                val ok = if (b == Code.fromInt(0)) check(lit) else check(lit, b)
-                if (testOnly) ok
-                else Code.Ternary(if (prefix) b + width(lit) else width(a) - width(lit),
-                  ok, Code.fromInt(-1))
-              case Op.After => a + width(b)
-              case Op.Slice => Code.SelectRange(a, Option.when(b != Code.fromInt(0))(b), Some(xs(2)))
-              case Op.Tail => Code.SelectRange(a, Some(b), None)
-              case Op.Next => b + Code.fromInt(1)
+            test match {
+              case StringPrefix(_, _, lit, end) =>
+                save(anchor("startswith", lit), end -> (i + width(lit)))
+              case StringSuffix(_, _, lit, at) =>
+                save(anchor("endswith", lit), at -> (length - width(lit)))
+              case StringFind(_, _, None, lit, None, None) if i == zero =>
+                Env.pure(Code.Op(Code.PyString(lit), Code.Const.In, s))
+              case StringFind(_, _, limit, lit, at, end) =>
+                val find = s.dot(Code.Ident("find"))
+                val text = Code.PyString(lit)
+                val pos = if (limit.isEmpty) find(text, i) else find(text, i, xs(2))
+                if (at.isEmpty && end.isEmpty) Env.pure(hit(pos))
+                else Env.newAssignableVar.flatMap { p =>
+                  save(hit(p), at -> p, end -> (p + width(lit))).map((p := pos).withValue(_))
+                }
+              case StringNext(_, _, ch, end) =>
+                save(i :< length, ch -> Code.SelectItem(s, i), end -> (i + Code.fromInt(1)))
             }
           }
         }
-      }
 
       def boolExpr(
           ix: BoolExpr[K],
           slotName: Option[Code.Ident],
-          inlineSlots: InlineSlots
+          inlineSlots: InlineSlots,
+          knownTrue: Boolean = false
       ): Env[ValueLike] =
         def compareRelExpr(
             left: Code.Expression,
@@ -3939,17 +3954,7 @@ object PythonGen {
             }
 
         ix match {
-          case StringCursor.Checked(id, op, args, rest) =>
-            val used = BoolExpr.usesBinding(rest, Left(id))
-            val scan = cursorCall(op, args, slotName, inlineSlots, testOnly = !used)
-            val test = if (!used) scan
-              else (Env.nameForAnon(id.ident), scan).mapN { (v, value) =>
-                (v := value).withValue(!(v :< Code.fromInt(0)))
-              }
-            rest match {
-              case TrueConst => test
-              case _ => (test, boolExpr(rest, slotName, inlineSlots)).flatMapN(Env.andCode(_, _))
-            }
+          case t: StringTest[K] => cursorTest(t, slotName, inlineSlots, knownTrue)
           case Compare(domain, left, rel, right) =>
             (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
               .flatMapN { (leftValue, rightValue) =>
@@ -3967,7 +3972,7 @@ object PythonGen {
                             Env.pure(compareRelExpr(lhs, rel, rhs))
                           case _ => compareStringExpr(lhs, rel, rhs)
                         }
-                      case BuiltinCompareDomain.IntDomain =>
+                      case BuiltinCompareDomain.IntDomain | BuiltinCompareDomain.CursorDomain =>
                         Env.pure(compareRelExpr(lhs, rel, rhs))
                     }
                   case _ =>
@@ -3985,8 +3990,8 @@ object PythonGen {
           case TrueConst     => Env.pure(Code.Const.True)
           case And(ix1, ix2) =>
             (
-              boolExpr(ix1, slotName, inlineSlots),
-              boolExpr(ix2, slotName, inlineSlots)
+              boolExpr(ix1, slotName, inlineSlots, knownTrue),
+              boolExpr(ix2, slotName, inlineSlots, knownTrue)
             )
               .flatMapN(Env.andCode(_, _))
           case CheckVariantSet(enumV, NonEmptyList(idx, Nil), _, famArities) =>
@@ -4060,7 +4065,7 @@ object PythonGen {
               if !matchless.BoolExpr.usesBinding(in, n) =>
             (
               loop(v, slotName, inlineSlots),
-              boolExpr(in, slotName, inlineSlots)
+              boolExpr(in, slotName, inlineSlots, knownTrue)
             ).mapN { (value, result) =>
               Code.always(value).withValue(result)
             }
@@ -4068,13 +4073,13 @@ object PythonGen {
             doLet(
               n,
               v,
-              boolExpr(in, slotName, inlineSlots),
+              boolExpr(in, slotName, inlineSlots, knownTrue),
               slotName,
               inlineSlots
             )
           case LetMutBool(_, in) =>
             // in python we just ignore this
-            boolExpr(in, slotName, inlineSlots)
+            boolExpr(in, slotName, inlineSlots, knownTrue)
         }
 
       private def capturedLambdaValue(
@@ -4291,8 +4296,16 @@ object PythonGen {
                   // $COVERAGE-ON$
                 }
             }
-          case StringCursor(op, args) =>
-            cursorCall(op, args, slotName, inlineSlots, testOnly = false)
+          case v: StringValue[K] =>
+            v.inputs.traverse(loop(_, slotName, inlineSlots)).flatMap { vs =>
+              Env.onLasts(vs) { xs =>
+                v match {
+                  case StringEnd(_) => Code.Ident("len")(xs.head)
+                  case StringSlice(_, _, end) =>
+                    Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), end.map(_ => xs(2)))
+                }
+              }
+            }
           case app @ App(fn, args) =>
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)
@@ -4380,7 +4393,7 @@ object PythonGen {
             }
           case Always(cond, expr) =>
             (
-              boolExpr(cond, slotName, inlineSlots).map(Code.always),
+              boolExpr(cond, slotName, inlineSlots, knownTrue = true).map(Code.always),
               loop(expr, slotName, inlineSlots)
             )
               .mapN(_.withValue(_))

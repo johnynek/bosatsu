@@ -304,6 +304,9 @@ object TestComparisonsDirectly {
           val plannedLeft = planBool(left, comparisons)
           val plannedRight = planBool(right, comparisons)
           env => And(plannedLeft(env), plannedRight(env))
+        case v: StringTest[A] =>
+          v.inputs.foreach(readsIn)
+          _ => v
         case SetMut(target, value) =>
           val plannedValue = planExpr(value, comparisons)
           env => SetMut(target, plannedValue(env))
@@ -447,6 +450,9 @@ object TestComparisonsDirectly {
           val plannedCond = planBool(cond, comparisons)
           val plannedThen = planExpr(thenExpr, comparisons)
           env => Always(plannedCond(env), plannedThen(env))
+        case v: StringValue[A] =>
+          v.inputs.foreach(readsIn)
+          _ => v
         case PrevNat(of) =>
           val plannedOf = planExpr(of, comparisons)
           env => PrevNat(plannedOf(env))

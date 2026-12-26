@@ -20,6 +20,9 @@ import dev.bosatsu.{
 import cats.implicits._
 
 object StringMatcher {
+  private[bosatsu] val cursorSpike: Boolean =
+    sys.props.get("bosatsu.cursorSpike").contains("true")
+
   private val emptyStringLit: Lit = Lit.Str("")
   private val someCons = PredefNames.Some
   private val tuple2Cons = PredefName.constructor("Tuple2")
@@ -1103,8 +1106,8 @@ object StringMatcher {
         }
     })
 
-  // Spike scope: literal runs with arbitrary captures, plus a guarded split.
-  // Keep the original path for character runs and nested backtracking.
+  // Lower literal runs, one guarded delimiter and a single head character.
+  // Other shapes keep using the general matcher during the spike.
   private def cursorSearch[F[_]: Monad: Defer, A](
       arg: CheapExpr[A],
       parts: List[StrPart],
@@ -1113,14 +1116,10 @@ object StringMatcher {
       onMatch: Option[F[BoolExpr[A]]],
       ctx: Ctx[F, A]
   ): Option[F[BoolExpr[A]]] = {
-    import StringCursor.Op
-    val zero = LitInt64(0L)
-    val pure = Monad[F]
-    def checked(call: App[A])(next: LocalAnon => F[BoolExpr[A]]): F[BoolExpr[A]] =
-      ctx.newConst.flatMap { pos =>
-        val hit = Compare(BuiltinCompareDomain.Int64Domain, pos, CompareRel.Gte, zero)
-        next(pos).map(body => LetBool(Left(pos), call, hit && body))
-      }
+    val zero = Compare.intZero
+    val monad = Monad[F]
+    def dest(needed: Boolean): F[Option[LocalAnonMut]] =
+      if (needed) ctx.newMut.map(Some(_)) else monad.pure(None)
 
     def commit(writes: List[SetMut[A]]): BoolExpr[A] =
       writes.foldLeft(TrueConst: BoolExpr[A])((rest, set) => set && rest)
@@ -1131,77 +1130,81 @@ object StringMatcher {
         start: CheapExpr[A],
         idx: Int,
         writes: List[SetMut[A]],
-        limit: Option[LocalAnon]
+        limit: Option[LocalAnonMut]
     ): F[BoolExpr[A]] = Defer[F].defer {
       tail match {
         case Nil =>
-          val all = if (end.exists(_.capture)) {
-            val slice = limit match {
-              case None => Op.Tail.call(ctx.from, arg, start)
-              case Some(stop) => Op.Slice.call(ctx.from, arg, start, stop)
-            }
-            SetMut(bindAt(targets, idx), slice) :: writes
-          } else writes
-          pure.pure(commit(all))
+          val all = if (end.exists(_.capture))
+            SetMut(bindAt(targets, idx), StringSlice(arg, start, limit)) :: writes
+          else writes
+          monad.pure(commit(all))
         case run :: rest =>
           val lit = run.items.head match {
-            case StrPart.LitStr(s) => Literal(Lit.Str(s))
+            case StrPart.LitStr(s) => s
             case _ => sys.error("expected a literal run")
           }
-          val find = limit match {
-            case None => Op.Find.call(ctx.from, arg, start, lit)
-            case Some(stop) => Op.FindBefore.call(ctx.from, arg, start, stop, lit)
-          }
-          checked(find) { pos =>
-            val capture = run.glob.capture
-            val updated = if (capture)
-              SetMut(bindAt(targets, idx), Op.Slice.call(ctx.from, arg, start, pos)) :: writes
-            else writes
-            if (rest.isEmpty && !end.exists(_.capture)) pure.pure(commit(updated))
-            else withCheap(Op.After.call(ctx.from, pos, lit), ctx.newConst) { from =>
-              scan(rest, end, from, if (capture) idx + 1 else idx, updated, limit)
+          for {
+            at <- dest(run.glob.capture)
+            next <- dest(rest.nonEmpty || end.exists(_.capture))
+            updated = at.fold(writes) { pos =>
+              SetMut(bindAt(targets, idx), StringSlice(arg, start, Some(pos))) :: writes
             }
-          }
+            body <- next match {
+              case None => monad.pure(commit(updated))
+              case Some(from) => scan(rest, end, from, idx + (if (run.glob.capture) 1 else 0), updated, limit)
+            }
+          } yield LetMutBool(at.toList ::: next.toList,
+            StringFind(arg, start, limit, lit, at, next) && body)
       }
     }
 
     (parts, onMatch) match {
+      case ((ch: StrPart.CharPart) :: Nil, None) =>
+        val out = Option.when(ch.capture)(bindAt(targets, firstBind))
+        Some(for {
+          next <- ctx.newMut
+          end <- ctx.newConst
+        } yield LetMutBool(next, StringNext(arg, zero, out, Some(next)) &&
+          LetBool(Left(end), StringEnd(arg), Compare(BuiltinCompareDomain.CursorDomain, next, CompareRel.Eq, end))))
+      case ((ch: StrPart.CharPart) :: (rest: StrPart.Glob) :: Nil, None) =>
+        val out = Option.when(ch.capture)(bindAt(targets, firstBind))
+        Some(dest(rest.capture).map { next =>
+          val test = StringNext(arg, zero, out, next)
+          next match {
+            case None => test
+            case Some(pos) =>
+              LetMutBool(pos, test &&
+                SetMut(bindAt(targets, firstBind + (if (ch.capture) 1 else 0)), StringSlice(arg, pos, None)))
+          }
+        })
       case ((left: StrPart.Glob) :: StrPart.LitStr(delim) :: (right: StrPart.Glob) :: Nil, Some(guard))
           if delim.nonEmpty && (left.capture || right.capture) =>
-        val lit = Literal(Lit.Str(delim))
         Some(for {
           from <- ctx.newMut
           run <- ctx.newMut
           result <- ctx.newMut
           tmp <- ctx.newConst
-          test <- checked(Op.Find.call(ctx.from, arg, from, lit)) { pos =>
-            withCheap(Op.After.call(ctx.from, pos, lit), ctx.newConst) { next =>
-              guard.map { g =>
-                val rhs = if (right.capture)
-                  SetMut(bindAt(targets, firstBind + (if (left.capture) 1 else 0)),
-                    Op.Tail.call(ctx.from, arg, next)) && g
-                else g
-                val attempt = if (left.capture)
-                  SetMut(bindAt(targets, firstBind), Op.Slice.call(ctx.from, arg, zero, pos)) && rhs
-                else rhs
-                // Record the next start before trying the guard. Rejected
-                // splits resume one code point after the start, even for "aa".
-                SetMut(run, TrueExpr) && SetMut(from, Op.Next.call(ctx.from, arg, pos)) && attempt
-              }
-            }
-          }
+          pos <- ctx.newMut
+          next <- dest(right.capture)
+          g <- guard
         } yield {
+          val rhs = next.fold(g) { end =>
+            SetMut(bindAt(targets, firstBind + (if (left.capture) 1 else 0)),
+              StringSlice(arg, end, None)) && g
+          }
+          val attempt = if (left.capture)
+            SetMut(bindAt(targets, firstBind), StringSlice(arg, zero, Some(pos))) && rhs
+          else rhs
+          // Resume one code point after the start, even for overlapping "aa".
+          val test = StringFind(arg, from, None, delim, Some(pos), next) &&
+            StringNext(arg, pos, None, Some(from)) && SetMut(run, TrueExpr) && attempt
           val found = setAll(List((result, TrueExpr), (run, FalseExpr)), UnitExpr)
           val step = setAll(List((run, FalseExpr)), If(test, found, UnitExpr))
-          val start = Op.After.call(ctx.from, zero, Literal(emptyStringLit))
-          val init = setAll(List((from, start), (run, TrueExpr), (result, FalseExpr)),
+          val init = setAll(List((from, zero), (run, TrueExpr), (result, FalseExpr)),
             WhileExpr(isTrueExpr(run), step, result))
-          LetMutBool(List(from, run, result), LetBool(Left(tmp), init, isTrueExpr(tmp)))
+          LetMutBool(List(from, run, result, pos) ::: next.toList, LetBool(Left(tmp), init, isTrueExpr(tmp)))
         })
-      case (_, None) if parts.forall {
-          case _: StrPart.CharPart => false
-          case _ => true
-        } =>
+      case (_, None) if !parts.exists(_.isInstanceOf[StrPart.CharPart]) =>
         val (prefix, tail) = parts match {
           case StrPart.LitStr(s) :: tail => (Some(s), tail)
           case _ => (None, parts)
@@ -1210,13 +1213,13 @@ object StringMatcher {
         def remainder(start: CheapExpr[A]): F[BoolExpr[A]] =
           plan.map(_.runs) match {
             case Some((runs, Some(last))) =>
-              // The final run has a unique position. Bound every earlier
-              // search by its start, so two runs cannot overlap.
+              // Bound every earlier search by the anchored suffix.
               last.items.head match {
                 case StrPart.LitStr(lit) =>
-                  checked(Op.Ends.call(ctx.from, arg, start, Literal(Lit.Str(lit)))) { stop =>
-                    scan(runs, Some(last.glob), start, firstBind, Nil, Some(stop))
-                  }
+                  for {
+                    stop <- dest(runs.nonEmpty || last.glob.capture)
+                    body <- scan(runs, Some(last.glob), start, firstBind, Nil, stop)
+                  } yield LetMutBool(stop.toList, StringSuffix(arg, start, lit, stop) && body)
                 case _ => sys.error("expected a terminal literal")
               }
             case Some((runs, None)) =>
@@ -1224,10 +1227,13 @@ object StringMatcher {
             case None => scan(Nil, tail.collectFirst { case g: StrPart.Glob => g }, start, firstBind, Nil, None)
           }
         tail match {
-          case (_: StrPart.Glob) :: _ =>
+          case (g: StrPart.Glob) :: rest =>
             Some(prefix match {
+              case Some(s) if rest.isEmpty && !g.capture =>
+                monad.pure(StringPrefix(arg, zero, s, None))
               case Some(s) =>
-                checked(Op.Prefix.call(ctx.from, arg, zero, Literal(Lit.Str(s))))(remainder)
+                ctx.newMut.flatMap(pos => remainder(pos).map(body =>
+                  LetMutBool(pos, StringPrefix(arg, zero, s, Some(pos)) && body)))
               case None => remainder(zero)
             })
           case _ => None
@@ -1271,7 +1277,7 @@ object StringMatcher {
       newConst = makeAnon.map(LocalAnon(_))
     )
     val spike =
-      if (StringCursor.enabled)
+      if (StringMatcher.cursorSpike)
         cursorSearch(arg, compactPat, bindTargets, nextBind, onMatch, ctx)
       else None
     spike.getOrElse(onMatch match {

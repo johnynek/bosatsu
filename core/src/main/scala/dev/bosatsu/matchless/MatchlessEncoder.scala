@@ -26,6 +26,8 @@ private[matchless] object MatchlessEncoder {
     "make-enum",
     "enum",
     "nat/prev",
+    "str/end",
+    "str/slice",
     "app",
     "fn",
     "let",
@@ -181,6 +183,10 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         Eval.now(enumForm("make-enum", n, fam, fam.lift(v))(number(v)))
       case ZeroNat                        => Eval.now(ESymbol("nat/zero"))
       case SuccNat                        => Eval.now(ESymbol("nat/succ"))
+      case StringEnd(s) => expr(s).map(form("str/end", _))
+      case StringSlice(s, i, end) =>
+        (expr(s), expr(i), end.traverse(expr)).mapN((a, b, c) =>
+          form("str/slice", a, b, c.getOrElse(ENil)))
       case PrevNat(of)                    => expr(of).map(form("nat/prev", _))
       case GetStructElement(c, idx, size) =>
         expr(c).map(form("get-struct", _, number(idx), number(size)))
@@ -276,6 +282,8 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
   ): Eval[Edn] =
     (expr(l), expr(r)).mapN((x, y) => form(ns + "/" + relations(rel), x, y))
 
+  private def output(dest: Option[LocalAnonMut]): Edn = dest.fold[Edn](ENil)(cell)
+
   def bool(b: BoolExpr[A]): Eval[Edn] = Eval.defer {
     b match {
       case TrueConst             => Eval.now(EBool(true))
@@ -310,6 +318,15 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
             case _ => form("and", x, y)
           }
         }
+      case StringPrefix(s, i, lit, out) =>
+        (expr(s), expr(i)).mapN(form("str/prefix?", _, _, EString(lit), output(out)))
+      case StringSuffix(s, i, lit, out) =>
+        (expr(s), expr(i)).mapN(form("str/suffix?", _, _, EString(lit), output(out)))
+      case StringFind(s, i, limit, lit, start, end) =>
+        (expr(s), expr(i), limit.traverse(expr)).mapN((a, b, c) =>
+          form("str/find?", a, b, c.getOrElse(ENil), EString(lit), output(start), output(end)))
+      case StringNext(s, i, ch, end) =>
+        (expr(s), expr(i)).mapN(form("str/next?", _, _, output(ch), output(end)))
       case SetMut(m, v)        => expr(v).map(form("set!", cell(m), _))
       case LetBool(arg, v, in) =>
         (expr(v), bool(in)).mapN((x, b) =>

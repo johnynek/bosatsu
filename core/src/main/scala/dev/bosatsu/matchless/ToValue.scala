@@ -150,9 +150,15 @@ object ToValue {
       def let(b: Bindable, v: Value): Scope =
         copy(locals = locals.updated(b, v))
 
-      def letMuts(idxs: Iterator[Long]): Scope = {
-        val mut1 = muts ++ idxs.map(l => (l, new Cell))
-        copy(muts = mut1)
+      // The binding ids are fixed at compilation. Only allocate the cells per call.
+      def letMuts(idxs: Array[Long]): Scope = {
+        var next = muts
+        var i = 0
+        while (i < idxs.length) {
+          next = next.updated(idxs(i), new Cell)
+          i += 1
+        }
+        copy(muts = next)
       }
       def letMut(idx: Long): Scope =
         copy(muts = muts.updated(idx, new Cell))
@@ -260,7 +266,7 @@ object ToValue {
           right: Value
       ): Boolean =
         domain match {
-          case BuiltinCompareDomain.IntDomain =>
+          case BuiltinCompareDomain.IntDomain | BuiltinCompareDomain.CursorDomain =>
             (left, right) match {
               case (ExternalValue(BInt(l)), ExternalValue(BInt(r))) =>
                 rel.holds(l.compare(r))
@@ -323,79 +329,146 @@ object ToValue {
       }
 
       private def offset(e: Expr[F]): Scope => Int = e match {
-        case LitInt64(0L) => _ => 0
+        case Compare.intZero => _ => 0
         case _ =>
           val v = loop(e).toFn
           s => v(s) match {
-            case ExternalValue(n: java.lang.Long) => n.intValue
+            case ExternalValue(n: java.lang.Number) => n.intValue
             case other => sys.error(s"expected position, got $other")
           }
       }
 
-      private def search(op: StringCursor.Op, args: List[Expr[F]]): Scope => Int = {
-        import StringCursor.Op
-        val subject = stringAt(args.head)
-        val start = offset(args(1))
-        val lit = args.last match {
-          case Literal(dev.bosatsu.Lit.Str(v)) => v
-          case other => sys.error(s"expected literal, got $other")
+      // A straight-line search often has several private cursor cells.
+      // Give them dense indices at compile time and one scratch array per
+      // evaluation. A character, capture, or escaping cursor still uses
+      // the ordinary Scope. Never share scratch space between invocations.
+      private type Slots = Map[LocalAnonMut, Int]
+      private type Step = (Scope, Array[Int]) => Boolean
+
+      private def cursorRead(e: CheapExpr[F], slots: Slots): (Scope, Array[Int]) => Int =
+        e match {
+          case m: LocalAnonMut if slots.contains(m) =>
+            val i = slots(m)
+            (_, scratch) => scratch(i)
+          case Compare.intZero => (_, _) => 0
+          case _ =>
+            val get = offset(e)
+            (scope, _) => get(scope)
         }
-        op match {
-          case Op.Find => s => subject(s).indexOf(lit, start(s))
-          case Op.FindBefore =>
-            val stop = offset(args(2))
-            s => {
-              val i = subject(s).indexOf(lit, start(s))
-              if (i <= stop(s) - lit.length) i else -1
+
+      private def stringTest(test: StringTest[F], slots: Slots): Step = {
+        val subject = stringAt(test.str)
+        val start = cursorRead(test.start, slots)
+        def writer(out: Option[LocalAnonMut]): (Scope, Array[Int], Int) => Unit =
+          out match {
+            case None => (_, _, _) => ()
+            case Some(m) if slots.contains(m) =>
+              val idx = slots(m)
+              (_, scratch, pos) => scratch(idx) = pos
+            case Some(m) => (s, _, pos) => s.updateMut(m.ident, VInt(pos))
+          }
+
+        test match {
+          case StringPrefix(_, _, lit, end) =>
+            val write = writer(end)
+            (s, scratch) => {
+              val str = subject(s)
+              val i = start(s, scratch)
+              val hit = str.startsWith(lit, i)
+              if (hit) write(s, scratch, i + lit.length)
+              hit
             }
-          case Op.Prefix => s => {
-            val i = start(s)
-            if (subject(s).startsWith(lit, i)) i + lit.length else -1
-          }
-          case Op.Ends => s => {
-            val str = subject(s)
-            val i = str.length - lit.length
-            if (i >= start(s) && str.endsWith(lit)) i else -1
-          }
-          case _ => sys.error(s"expected a search, got $op")
+          case StringSuffix(_, _, lit, at) =>
+            val write = writer(at)
+            (s, scratch) => {
+              val str = subject(s)
+              val i = str.length - lit.length
+              val hit = i >= start(s, scratch) && str.endsWith(lit)
+              if (hit) write(s, scratch, i)
+              hit
+            }
+          case StringFind(_, _, limit, lit, at, end) =>
+            val bound = limit.map(cursorRead(_, slots))
+            val writeStart = writer(at)
+            val writeEnd = writer(end)
+            (s, scratch) => {
+              val str = subject(s)
+              val i = start(s, scratch)
+              val last = bound.fold(str.length)(_(s, scratch)) - lit.length
+              val pos = if (i <= last) str.indexOf(lit, i) else -1
+              val hit = pos >= 0 && pos <= last
+              if (hit) {
+                writeStart(s, scratch, pos)
+                writeEnd(s, scratch, pos + lit.length)
+              }
+              hit
+            }
+          case StringNext(_, _, ch, end) =>
+            val write = writer(end)
+            (s, scratch) => {
+              val str = subject(s)
+              val i = start(s, scratch)
+              if (i >= str.length) false
+              else {
+                val j = i + Character.charCount(str.codePointAt(i))
+                ch.foreach(m => s.updateMut(m.ident, Str(str.substring(i, j))))
+                write(s, scratch, j)
+                true
+              }
+            }
         }
       }
 
-      private def position(i: Int): Value = ExternalValue(PredefImpl.Int64Value(i.toLong))
+      private def cursorBlock(root: LetMutBool[F]): Option[Scoped[Boolean]] = {
+        // Only direct cursor inputs may refer to a private cell. Reject
+        // projections, shadowing and any non-cursor use of these cells.
+        def simple(e: CheapExpr[F]): Boolean =
+          e.isInstanceOf[LocalAnonMut] || !Expr.readsMutable(e)
+        def compile(b: BoolExpr[F], slots: Slots): Option[Step] = b match {
+          case group @ LetMutBool(_, _) =>
+            val (cells, body) = group.flatten
+            val inner = cells.iterator.foldLeft(slots) { (acc, m) =>
+              acc.updated(m, acc.size)
+            }
+            if (inner.size == slots.size + cells.length) compile(body, inner)
+            else None
+          case And(left, right) =>
+            for {
+              l <- compile(left, slots)
+              r <- compile(right, slots)
+            } yield (s, scratch) => l(s, scratch) && r(s, scratch)
+          case StringNext(_, _, Some(ch), _) if slots.contains(ch) => None
+          case t: StringTest[F] if !Expr.readsMutable(t.str) && t.inputs.tail.forall(simple) =>
+            Some(stringTest(t, slots))
+          case SetMut(m, StringSlice(str, start, end))
+              if !slots.contains(m) && !Expr.readsMutable(str) && simple(start) && end.forall(simple) =>
+            val subject = stringAt(str)
+            val i = cursorRead(start, slots)
+            val j = end.map(cursorRead(_, slots))
+            Some { (s, scratch) =>
+              val text = subject(s)
+              val result = text.substring(i(s, scratch), j.fold(text.length)(_(s, scratch)))
+              s.updateMut(m.ident, Str(result))
+              true
+            }
+          case _ => None
+        }
 
-      private def cursorCall(op: StringCursor.Op, args: List[Expr[F]]): Scoped[Value] = {
-        import StringCursor.Op
-        (op, args) match {
-          case (Op.Slice, str :: start :: end :: Nil) =>
-            val (arg, i, j) = (stringAt(str), offset(start), offset(end))
-            Dynamic(s => Str(arg(s).substring(i(s), j(s))))
-          case (Op.Tail, str :: start :: Nil) =>
-            val (arg, i) = (stringAt(str), offset(start))
-            Dynamic(s => Str(arg(s).substring(i(s))))
-          case (Op.After, start :: Literal(dev.bosatsu.Lit.Str(v)) :: Nil) =>
-            val i = offset(start)
-            Dynamic(s => position(i(s) + v.length))
-          case (Op.Next, str :: start :: Nil) =>
-            val (arg, i) = (stringAt(str), offset(start))
-            Dynamic(s => position(arg(s).offsetByCodePoints(i(s), 1)))
-          case _ =>
-            val scan = search(op, args)
-            Dynamic(s => position(scan(s)))
+        compile(root, Map.empty).map { run =>
+          val size = ExprTraversal.foldNodes(root, 0) {
+            case (n, LetMutBool(_, _)) => n + 1
+            case (n, _) => n
+          }
+          Dynamic(s => run(s, new Array[Int](size)))
         }
       }
 
       // evaluating boolExpr can mutate an existing value in muts
       private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
         ix match {
-          case StringCursor.Checked(id, op, args, rest) =>
-            val scan = search(op, args)
-            val next = boolExpr(rest).toFn
-            if (BoolExpr.usesBinding(rest, Left(id)))
-              Dynamic { s =>
-                val i = scan(s)
-                i >= 0 && next(s.copy(anon = s.anon.updated(id.ident, position(i))))
-              }
-            else Dynamic(s => scan(s) >= 0 && next(s))
+          case t: StringTest[F] =>
+            val test = stringTest(t, Map.empty)
+            Dynamic(s => test(s, Array.emptyIntArray))
           case Compare(domain, left, rel, right) =>
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
               compareValues(domain, lhs, rel, rhs)
@@ -434,10 +507,14 @@ object ToValue {
             bind(localOrBind, loop(value), boolExpr(in))
           case lm @ LetMutBool(_, _) =>
             val (anonMuts, in) = lm.flatten
-            val inF = boolExpr(in)
-            Dynamic { (scope: Scope) =>
-              val scope1 = scope.letMuts(anonMuts.iterator.map(_.ident))
-              inF(scope1)
+            val compiled = in match {
+              case And(_: StringTest[?], _) => cursorBlock(lm)
+              case _ => None
+            }
+            compiled.getOrElse {
+              val ids = anonMuts.iterator.map(_.ident).toArray
+              val inF = boolExpr(in)
+              Dynamic(scope => inF(scope.letMuts(ids)))
             }
         }
 
@@ -555,7 +632,17 @@ object ToValue {
               }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
-          case StringCursor(op, args) => cursorCall(op, args)
+          case StringEnd(str) =>
+            val subject = stringAt(str)
+            Dynamic(s => VInt(subject(s).length))
+          case StringSlice(str, start, end) =>
+            val subject = stringAt(str)
+            val i = offset(start)
+            val j = end.map(offset)
+            Dynamic { s =>
+              val text = subject(s)
+              Str(text.substring(i(s), j.fold(text.length)(_(s))))
+            }
           case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
             compileAppSpine(app)
           case App(expr, args)  =>
@@ -574,6 +661,7 @@ object ToValue {
             bind(localOrBind, loop(value), loop(in))
           case lm @ LetMut(_, _) =>
             val (anonMuts, in) = lm.flatten
+            val ids = anonMuts.iterator.map(_.ident).toArray
             val inF = loop(in)
             Dynamic { (scope: Scope) =>
               // we make sure there is
@@ -581,7 +669,7 @@ object ToValue {
               // strange in tests,
               // for an optimization we could
               // avoid this
-              val scope1 = scope.letMuts(anonMuts.iterator.map(_.ident))
+              val scope1 = scope.letMuts(ids)
               inF(scope1)
             }
           case Literal(lit) =>

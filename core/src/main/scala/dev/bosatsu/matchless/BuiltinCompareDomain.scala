@@ -12,6 +12,8 @@ enum BuiltinCompareDomain(val namespace: String) derives CanEqual {
   case Float64Domain extends BuiltinCompareDomain("f64")
   case StringDomain extends BuiltinCompareDomain("str")
   case CharDomain extends BuiltinCompareDomain("char")
+  // Comparable only within one string. The only portable constant is zero.
+  case CursorDomain extends BuiltinCompareDomain("cursor")
 }
 
 object BuiltinCompareDomain {

@@ -135,6 +135,8 @@ object ParamDemand {
                   LoopState(thenExpr, branchOnly, false, insideLambda, false, shadowed) ::
                   tail
               )
+            case s: StringValue[A] =>
+              loop(s.inputs.map(x => LoopState(x, branchOnly, false, insideLambda, true, shadowed)) ::: tail)
             case PrevNat(of) =>
               loop(
                 LoopState(of, branchOnly, false, insideLambda, false, shadowed) :: tail
@@ -163,6 +165,8 @@ object ParamDemand {
               )
             case CheckVariantSet(arg, _, _, _) =>
               loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
+            case s: StringTest[A] =>
+              loop(s.inputs.map(x => LoopState(x, branchOnly, false, insideLambda, true, shadowed)) ::: tail)
             case SetMut(_, value) =>
               loop(
                 LoopState(value, branchOnly, false, insideLambda, false, shadowed) :: tail

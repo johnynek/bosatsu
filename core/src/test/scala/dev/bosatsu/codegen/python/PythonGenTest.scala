@@ -656,12 +656,20 @@ main = foo_before_bar
         normalizeGeneratedTemps(extractPythonDef(fooBeforeBarCode, "foo_before_bar"))
 
       assertEquals("while ___v".r.findAllMatchIn(hasFoo).length, 0, hasFoo)
-      assert(hasFoo.contains("""partition(u"foo")"""), hasFoo)
+      if (dev.bosatsu.matchless.StringMatcher.cursorSpike) assert(hasFoo.contains("""u"foo" in """), hasFoo)
+      else assert(hasFoo.contains("""partition(u"foo")"""), hasFoo)
       assertEquals(deadPythonTemps(hasFoo), Set.empty, hasFoo)
 
-      assertEquals("while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2, true, fooBeforeBar)
-      assert(fooBeforeBar.contains("""partition(u"foo")"""), fooBeforeBar)
-      assert(fooBeforeBar.contains("""partition(u"bar")"""), fooBeforeBar)
+      if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
+        assert(!fooBeforeBar.contains("while "), fooBeforeBar)
+        assert(fooBeforeBar.contains(""".endswith(u"bar")"""), fooBeforeBar)
+        assert(fooBeforeBar.contains(""".find(u"foo", 0,"""), fooBeforeBar)
+        assert(!fooBeforeBar.contains(".partition("), fooBeforeBar)
+      } else {
+        assertEquals("while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2, true, fooBeforeBar)
+        assert(fooBeforeBar.contains("""partition(u"foo")"""), fooBeforeBar)
+        assert(fooBeforeBar.contains("""partition(u"bar")"""), fooBeforeBar)
+      }
       assertEquals(deadPythonTemps(fooBeforeBar), Set.empty, fooBeforeBar)
     }
   }

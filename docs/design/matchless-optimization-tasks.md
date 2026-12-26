@@ -3,7 +3,7 @@
 Plan string and list searches once in the compiler. Lower the plan through
 [StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
 and [PatternCompiler](../../core/src/main/scala/dev/bosatsu/matchless/PatternCompiler.scala)
-to existing Matchless expressions. Backends specialize scans, slices and
+to six string instructions and existing control flow. Backends specialize scans, slices and
 dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
 `SetMut`, and the current loop exit protocol.
 
@@ -60,13 +60,14 @@ dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
 
 Use one compile-time algorithm to choose which positions to try, in what order,
 and when to stop. A string cursor is a position in the original string. A list
-cursor is the remaining list. Neither needs a new `Expr` or `BoolExpr` variant.
+cursor is the remaining list. List matching keeps the existing AST. String
+matching uses four `BoolExpr` tests and two `Expr` operations.
 The planner disappears during lowering. Generated code should contain direct
 tests and loops with only the state the pattern needs. Track both the size
 of the Matchless tree and the work in the generated code. A smaller tree
 that hides a second scan or allocates a suffix is a regression.
 
-The [cursor spike](matchless-cursor-spike.md) exercises this design on nine
+The [cursor spike](matchless-cursor-spike.md) exercises this design on eleven
 compiled fixtures. It includes the generated code checks, benchmark driver
 and the limits of the current coverage.
 
@@ -96,8 +97,8 @@ For example, match `"p${_}a${_}b"` and `[.'p', *_, .'a', *_, .'b']` against
 `p` followed by many `a`s. After consuming `p`, the first `a` leaves a suffix
 that cannot end in `b`. Trying every later `a` repeats the same failed search.
 Lists already stop after the first such failure in
-`searchFixedListWindowEarlyStop`. Strings currently call
-`buildStringSearchPlan` only at entry, missing this case after a prefix.
+`searchFixedListWindowEarlyStop`. The default string lowering calls
+`buildStringSearchPlan` only at entry. The spike also plans after a prefix.
 
 - [ ] Preserve the first complete decomposition accepted by the continuation.
   Try glob lengths shortest first, varying the rightmost choice fastest.
@@ -130,32 +131,71 @@ Lists already stop after the first such failure in
   tail directly. For a named prefix, defer reversal until a guard or the
   selected body needs the value. Avoid rebuilding it for rejected candidates
   whose guards inspect only other bindings.
-- [ ] Express string operations as compiler-private, saturated
-  `App(Global(...), ...)` calls. Centralize identities, signatures and
-  extractors following [Int64Intrinsics](../../core/src/main/scala/dev/bosatsu/Int64Intrinsics.scala).
-  Expose the recognizer to backend authors. Handle these calls directly in
-  the interpreter and backends, outside source Predef and ordinary global
-  dependency resolution. Bind a computed position once and use
-  an Int64 `Compare` to check `position >= 0`.
+#### String instructions
 
-| String operation | Contract |
-| --- | --- |
-| `len(s)` | End position in the backend's native units |
-| `match_lit(s, at, lit)` | End of a literal anchored at `at`, or `-1` |
-| `find_lit(s, from, lit)` | First start at or after `from`, or `-1` |
-| `find_before(s, from, end, lit)` | First match wholly inside `[from, end)`, or `-1` |
-| `after_lit(start, lit)` | End of a proven match, computed from the literal's native width |
-| `ends_lit(s, from, lit)` | Start of a match ending at `len(s)` and starting at or after `from`, or `-1` |
-| `next_char(s, at)` | Next code point boundary, or `-1` at the end |
-| `char_at(s, at)` | Code point at a valid nonterminal boundary |
-| `substring(s, start, end)` | The capture over `[start, end)` |
+Use the six nodes in [Expr.scala](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
+These are compiler operations. No public Bosatsu functions, synthetic
+globals, library dependencies or source access controls are required.
+Every subject and input cursor is a `CheapExpr`. Every literal is a static
+string. A missing upper bound means the end of the subject.
 
-- [ ] Keep positions opaque outside these operations. Use UTF-8 bytes in C,
-  UTF-16 units on the JVM and code points in Python. Only pass valid code
-  point boundaries for the same subject. Fold the width in `after_lit` at
-  code generation time. Fuse character reads and advances into one decode.
-  Empty literals match at the supplied position, or at the end for
-  `ends_lit`. Elide empty runs and ensure every retry advances or stops.
+| Node | Kind | Success or value | Optional outputs, in order |
+| --- | --- | --- | --- |
+| `StringPrefix(s, start, literal, end)` | `BoolExpr` | The literal matches exactly at `start` | End of match |
+| `StringSuffix(s, start, literal, at)` | `BoolExpr` | The literal ends at the end of `s` and begins at or after `start` | Start of match |
+| `StringFind(s, start, limit, literal, at, end)` | `BoolExpr` | First match wholly inside `[start, limit)` | Start and end of match |
+| `StringNext(s, start, char, end)` | `BoolExpr` | A code point exists at `start` | Character and following boundary |
+| `StringEnd(s)` | `Expr` | Boundary just past the last code point | — |
+| `StringSlice(s, start, end)` | `Expr` | String spanning `[start, end)` | — |
+
+Each test evaluates its operands before writing any `Option[LocalAnonMut]`
+destinations. Two outputs must be distinct. An input may also be a destination,
+as in advancing the current cursor in place. On failure return false and leave
+every cell unchanged. On success write only the requested results and return
+true. With no destinations a test is pure. The backend can use a membership
+test or a nonempty check. There is no failure sentinel or invalid `Char` in
+Matchless. A native search can still use a sentinel internally.
+
+Use short-circuiting `And` to guard reads of successful results. A later
+failure does not undo earlier writes. Keep tentative cursors private, overwrite
+them on retry, and publish captures only when needed by the guard or chosen
+branch. A rejected split resumes one code point after the **start** returned
+by `StringFind`. Its end is already available for the right capture, even for
+a multibyte delimiter. For example, the following predicate splits at the
+first equals sign and writes the two captures into outer cells.
+
+```clojure
+(let-mut [!2 !3]
+  (and (str/find? s 0 nil "=" !2 !3)
+       (set! !0 (str/slice s 0 !2))
+       (set! !1 (str/slice s !3 nil))))
+```
+
+The [EDN syntax](matchless-edn.md#predicates) uses `nil` for an omitted bound
+or destination. Empty literals match at the supplied boundary in a prefix
+or find, and at the subject end for a suffix. A reversed search interval
+fails even for an empty needle. Skip empty runs so every retry advances.
+`StringNext` fails at the end. A slice may be empty and requires ordered
+boundaries. Empty captures remain distinguishable from a failed test.
+
+Keep cursors opaque to source programs. Lowering starts at zero, obtains
+all other boundaries from the same subject and compares them using
+`Compare` with `CursorDomain`. This keeps cursor comparisons
+separate from source integers, with zero as the only portable constant.
+C stores an unsigned byte offset shifted left one bit with the low bit set.
+The representation covers all 63 bits of `BSTS_STRING_MAX_LEN`, shares
+the encoding of integer zero and preserves order in unsigned comparisons.
+It avoids an arbitrary precision integer fallback in a bounded search.
+The JVM uses UTF-16 indices and Python uses code point indices.
+Comparisons preserve order across these encodings. Exposing the offset
+or performing arithmetic on it would break portability. Counting from the
+start to translate every cursor to a code point index could also make a
+linear traversal quadratic.
+
+- [x] Track destination writes in effect analysis, traversal, binder renaming
+  and inlining. Check each node in the EDN round-trip and ordering laws.
+- [x] Lower the six instructions in C, Python and Value for the spike. Use
+  literal widths known to the backend and read and advance in one step.
 - [ ] In C, keep positions unboxed in the scan, validate signed length
   conversions, check bounds before byte comparisons and handle embedded NULs.
   Keep the owner alive for inline and heap strings. Never retain a pointer
@@ -222,9 +262,9 @@ and allocations independently of the number of IR loops.
   For `[*_, x, *_, y, *_] if pred(x, y)` and its string equivalent, an
   arbitrary predicate can reject all `n(n-1)/2` pairs. Preserve the required
   calls while avoiding repeated work unrelated to the guard.
-- [ ] Teach [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
-  to recognize cursor operations alongside existing Predef calls. Carry the
-  cursor across iterations when the subject is used only for matching and
+- [x] Teach [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
+  to recognize the cursor step alongside existing Predef calls in a two-argument fold.
+- [ ] Carry the cursor across iterations when the subject is used only for matching and
   updated only to its own suffix. Check a three-argument tokenizer, early
   exit, reassignment, escaping suffixes and the optimized counting loop.
 - [ ] Share literal dispatch across arms using existing comparisons. Preserve
@@ -241,8 +281,9 @@ and allocations independently of the number of IR loops.
 ## 3. Consistency and a smaller AST
 
 - [x] **Unify comparisons.** [Compare](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala)
-  takes a domain, two cheap operands and a relation. The five domains cover
-  Int, Int64, Float64, String and Char. Lowering and
+  takes a domain, two cheap operands and a relation. The five source domains cover
+  Int, Int64, Float64, String and Char. The spike also supports internal
+  cursor comparisons. Lowering and
   [TestComparisonsDirectly](../../core/src/main/scala/dev/bosatsu/matchless/TestComparisonsDirectly.scala)
   can test `cmp_String` and `cmp_Char` directly. C recognizes Int zero on
   either side. String and Char ordering uses Unicode code points. Float64

@@ -142,6 +142,7 @@ object RefreshAnonBinders {
           val (cond1, st1) = loopBool(cond, env, st)
           val (then1, st2) = loopExpr(thenExpr, env, st1)
           (Always(cond1, then1), st2)
+        case v: StringValue[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
         case PrevNat(of) =>
           val (of1, st1) = loopExpr(of, env, st)
           (PrevNat(of1), st1)
@@ -190,6 +191,7 @@ object RefreshAnonBinders {
         case CheckVariantSet(arg, expect, size, famArities) =>
           val (arg1, st1) = loopCheap(arg, env, st)
           (CheckVariantSet(arg1, expect, size, famArities), st1)
+        case v: StringTest[A] => (v.mapInputs(loopCheap(_, env, st)._1, m => env.muts.get(m.ident).fold(m)(LocalAnonMut(_))), st)
         case SetMut(target, value) =>
           val target1 =
             env.muts.get(target.ident).fold(target)(LocalAnonMut(_))

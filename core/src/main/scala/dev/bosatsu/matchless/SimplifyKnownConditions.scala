@@ -161,6 +161,7 @@ object SimplifyKnownConditions {
           boolValue(in, env.bind(arg, knownBinding(value, env)))
         case TrueConst =>
           Some(true)
+        case _: StringTest[A] => None
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
@@ -219,6 +220,7 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
+        case v: StringTest[A] => v.mapInputs(recurExprCheap(_, env))
         case SetMut(target, value) =>
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
@@ -421,6 +423,7 @@ object SimplifyKnownConditions {
             recurExpr(thenExpr, env)
           else
             Always(cond1, recurExpr(thenExpr, env))
+        case v: StringValue[A] => v.mapInputs(recurExprCheap(_, env))
         case PrevNat(of) =>
           PrevNat(recurExpr(of, env))
         case GetEnumElement(arg, variant, index, size, famArities) =>

@@ -164,6 +164,7 @@ object IntLoop {
       visitCall: Expr[A] => Unit
   ): Boolean =
     foldNodesWhile(e, true)(identity) {
+      case (_, t: StringTest[?]) if t.outputs.nonEmpty => false
       case (_, SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)) => false
       case (_, m: LocalAnonMut) => !hidden(m)
       case (ok, App(fn, _)) =>

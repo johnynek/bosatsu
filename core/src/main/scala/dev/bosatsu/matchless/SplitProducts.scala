@@ -535,6 +535,7 @@ object SplitProducts {
         case LetMutBool(id, in) =>
           val ids = if (sizes.contains(id)) muts(id) else id :: Nil
           bool(in).map(tail => ids.foldRight(tail)(LetMutBool(_, _)))
+        case v: StringTest[A] => v.traverseInputs(cheap)
         case SetMut(id, rhs) if owners.contains(id) =>
           // Keep the original slot and WhileExpr for the tag. The payload
           // slots enclose the let, so writes stay in scope at each exit
@@ -630,6 +631,7 @@ object SplitProducts {
         case Always(SetMut(id, src: Ref), in) if sizes.contains(id) =>
           loopInto(in, out).map(Always.setAll(muts(id).zip(fields(src)), _))
         case Always(c, in) => (bool(c), loopInto(in, out)).mapN(Always(_, _))
+        case v: StringValue[A] => v.traverseInputs(cheap)
         case PrevNat(of)   => loop(of).map(PrevNat(_))
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat => Eval.now(e)
       }
