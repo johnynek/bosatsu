@@ -15,19 +15,28 @@ object SimplifyKnownConditions {
   def simplifyKnownConditions[A](
       expr: Expr[A],
       phase: CleanupPhase
+  ): Expr[A] =
+    simplifyKnownConditions(expr, phase, None)
+
+  private[matchless] def simplifyKnownConditions[A](
+      expr: Expr[A],
+      phase: CleanupPhase,
+      topLevel: Option[Global[A]]
   ): Expr[A] = {
     case class KnownEnv(
         bindables: Map[Bindable, Expr[A]],
-        anons: Map[Long, Expr[A]]
+        anons: Map[Long, Expr[A]],
+        self: Option[(Bindable, Global[A])]
     ) {
       // Even an unknown initializer shadows a previous binding.
       def bind(arg: Either[LocalAnon, Bindable], known: Option[Expr[A]]): KnownEnv =
         arg match {
           case Right(name) =>
-            known match {
-              case Some(value) => copy(bindables = bindables.updated(name, value))
-              case None        => copy(bindables = bindables - name)
+            val names = known match {
+              case Some(value) => bindables.updated(name, value)
+              case None        => bindables - name
             }
+            copy(bindables = names, self = self.filterNot(_._1 == name))
           case Left(LocalAnon(id)) =>
             known match {
               case Some(value) => copy(anons = anons.updated(id, value))
@@ -36,7 +45,7 @@ object SimplifyKnownConditions {
         }
     }
 
-    val emptyEnv = KnownEnv(Map.empty, Map.empty)
+    val emptyEnv = KnownEnv(Map.empty, Map.empty, None)
 
     // Resolve a binding once in the environment of its initializer. An entry
     // cannot refer back to itself. Rewalking the value on every lookup would
@@ -45,14 +54,10 @@ object SimplifyKnownConditions {
       ex match {
         case Local(name)   => env.bindables.get(name)
         case LocalAnon(id) => env.anons.get(id)
-        case lam: Lambda[A] if lam.recursiveName.isEmpty =>
-          // Resolve each capture in its defining scope. A local name or
-          // closure slot can denote a different value at the call site.
-          if (lam.captures.isEmpty) Some(lam)
-          else
-            lam.captures
-              .traverse(c => knownValue(c, env).collect { case v: Capture[A] => v })
-              .map(cs => lam.copy(captures = cs))
+        // Static operands were substituted when we visited the lambda.
+        // Remaining slots belong to a specific closure instance.
+        case lam: Lambda[A] if lam.recursiveName.isEmpty && lam.captures.isEmpty =>
+          Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
         case lit @ (Literal(_) | LitInt64(_)) =>
@@ -82,6 +87,14 @@ object SimplifyKnownConditions {
           }
         case _ =>
           None
+      }
+
+    // A reference to the enclosing function can escape through an alias
+    // before its local name is shadowed. Record the value at the binding.
+    def knownBinding(value: Expr[A], env: KnownEnv): Option[Expr[A]] =
+      (value, env.self) match {
+        case (Local(name), Some((rec, global))) if name == rec => Some(global)
+        case _ => knownValue(value, env)
       }
 
     // Keep shared constructor applications in the analysis. Substituting a
@@ -145,18 +158,12 @@ object SimplifyKnownConditions {
         case CheckVariantSet(expr, expect, _, famArities) =>
           knownEnumTag(expr, env, famArities).map(v => expect.exists(_ == v))
         case LetBool(arg, value, in) =>
-          boolValue(in, env.bind(arg, knownValue(value, env)))
+          boolValue(in, env.bind(arg, knownBinding(value, env)))
         case TrueConst =>
           Some(true)
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
-
-    def canDiscardBinding(value: Expr[A], known: Option[Expr[A]]): Boolean =
-      known.isDefined || (value match {
-        case _: Lambda[A] | _: Capture[A] | _: ConsExpr => true
-        case _ => false
-      })
 
     // A projection in a cheap position can only be replaced by a known value
     // that is itself cheap. A known constructor application is a value, but
@@ -190,6 +197,9 @@ object SimplifyKnownConditions {
         case _                         => rewritten
       }
 
+    // In both let forms, a dead slot can leave its initializer unused.
+    // Bosatsu calls are pure and total, but evaluating their operands
+    // can still write Matchless cells, just as for unused arguments.
     def recurBool(ex: BoolExpr[A], env: KnownEnv): BoolExpr[A] =
       ex match {
         case Compare(domain, left, rel, right) =>
@@ -213,9 +223,9 @@ object SimplifyKnownConditions {
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val known = knownValue(value1, env)
+          val known = knownBinding(value1, env)
           val in1 = recurBool(in, env.bind(arg, known))
-          if (!BoolExpr.usesBinding(in1, arg) && canDiscardBinding(value1, known))
+          if (!BoolExpr.usesBinding(in1, arg) && !hasSideEffect(value1))
             in1
           else LetBool(arg, value1, in1)
         case LetMutBool(name, in) =>
@@ -261,8 +271,23 @@ object SimplifyKnownConditions {
         case _             => false
       }
 
-    // A closed global or the sole capture already denotes the function.
-    // Do not hoist a computation out of the lambda or drop other captures.
+    // The creation scope still applies to the captures, even if the
+    // recursive name or an argument shadows one of them in the body.
+    def inlineStaticCaptures(fn: Lambda[A], env: KnownEnv): Lambda[A] = {
+      def resolve(c: Capture): Option[StaticAtom[A]] =
+        knownBinding(c, env).collect { case v: StaticAtom[A] => v }
+
+      if (!fn.captures.exists(c => resolve(c).isDefined)) fn
+      else
+        ClosureSlots.fromAtoms(
+          fn.captures.map(c => resolve(c).getOrElse(c)),
+          fn.recursiveName,
+          fn.args,
+          fn.body
+        )
+    }
+
+    // A closed global or the sole remaining capture already denotes the function.
     def simplifyLambda(fn: Lambda[A]): Expr[A] =
       fn match {
         case Lambda(captures, None, args, App(target, actuals))
@@ -300,17 +325,11 @@ object SimplifyKnownConditions {
 
     def recurExpr(ex: Expr[A], env: KnownEnv): Expr[A] =
       ex match {
-        case Lambda(captures, recursiveName, args, body) =>
-          val bodyEnv =
-            env.copy(bindables = env.bindables -- recursiveName.toSet -- args.toList)
-          simplifyLambda(
-            Lambda(
-              captures,
-              recursiveName,
-              args,
-              recurExpr(body, bodyEnv)
-            )
-          )
+        case fn: Lambda[A] =>
+          val rewritten = inlineStaticCaptures(fn, env)
+          // Only the slots cross into the new scope.
+          val body = recurExpr(rewritten.body, emptyEnv)
+          simplifyLambda(ClosureSlots.compact(rewritten.copy(body = body)))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond, env), recurExpr(effectExpr, env), result)
         case App(fn, args) =>
@@ -338,9 +357,9 @@ object SimplifyKnownConditions {
           }
         case Let(arg, value, in) =>
           val value1 = recurExpr(value, env)
-          val known = knownValue(value1, env)
+          val known = knownBinding(value1, env)
           val in1 = recurExpr(in, env.bind(arg, known))
-          if (!Expr.usesBinding(in1, arg) && canDiscardBinding(value1, known)) in1
+          if (!Expr.usesBinding(in1, arg) && !hasSideEffect(value1)) in1
           else simplifyLet(arg, value1, in1)
         case LetMut(name, in) =>
           LetMut(name, recurExpr(in, env))
@@ -422,6 +441,15 @@ object SimplifyKnownConditions {
 
     // This pass is a pure optimization. If recursion gets too deep, keep
     // semantics by returning the original expression.
-    StackSafe.onStackOverflow(recurExpr(expr, emptyEnv))(expr)
+    StackSafe.onStackOverflow {
+      // Preserve direct recursion as a local call. Only captures of this
+      // exact top-level binder can use the global function instead.
+      (expr, topLevel) match {
+        case (fn @ Lambda(Nil, Some(name), args, body), Some(global))
+            if !args.exists(_ == name) =>
+          fn.copy(body = recurExpr(body, emptyEnv.copy(self = Some((name, global)))))
+        case _ => recurExpr(expr, emptyEnv)
+      }
+    }(expr)
   }
 }

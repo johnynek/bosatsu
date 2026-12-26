@@ -198,7 +198,7 @@ object Lowering {
 
     case class LambdaState(
         name: Option[Bindable],
-        slots: Map[Bindable, Capture[B]]
+        slots: Map[Bindable, Capture]
     ) {
       def names: Set[Bindable] =
         slots.keySet ++ name.iterator
@@ -216,13 +216,13 @@ object Lowering {
           else copy(slots = slots1)
         }
 
-      def apply(b: Bindable): Capture[B] =
+      def apply(b: Bindable): Capture =
         slots.get(b) match {
           case Some(expr) => expr
           case None       => Local(b)
         }
 
-      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Capture[B]]) =
+      def lambdaFrees(frees: List[Bindable]): (LambdaState, List[Capture]) =
         name match {
           case None =>
             val newSlots = frees.iterator.zipWithIndex.map { case (b, idx) =>

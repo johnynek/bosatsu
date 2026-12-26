@@ -132,7 +132,7 @@ class InlineProductsTest extends munit.FunSuite {
     val callee = ml"(fn [x] [1 x])"
     assertEquals(InlineProducts.candidate(callee), None)
     val recursive = ml"(fn f [x] $fields)"
-    val closure = ml"(fn [x] {:captures [0]} $fields)"
+    val closure = ml"(fn [x] {:captures [k]} $fields)"
     assertEquals(InlineProducts.candidate(recursive), None)
     assertEquals(InlineProducts.candidate(closure), None)
     val calls = List(

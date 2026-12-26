@@ -23,7 +23,8 @@ object PostLoweringCleanup {
   private def postLoweringCleanupRound[A: Order](
       expr: Expr[A],
       localPassOptions: LocalPassOptions,
-      phase: CleanupPhase
+      phase: CleanupPhase,
+      topLevel: Option[Global[A]]
   ): Expr[A] = {
     val hoisted =
       if (localPassOptions.enables(LocalPass.HoistInvariantLoopLets))
@@ -38,13 +39,21 @@ object PostLoweringCleanup {
     val branchSunk =
       sinkBranchOnlyLets(reused)
 
-    simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase)
+    simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase, topLevel)
   }
 
   def postLoweringCleanup[A: Order](
       expr: Expr[A],
       localPassOptions: LocalPassOptions,
       phase: CleanupPhase
+  ): Expr[A] =
+    postLoweringCleanup(expr, localPassOptions, phase, None)
+
+  private[matchless] def postLoweringCleanup[A: Order](
+      expr: Expr[A],
+      localPassOptions: LocalPassOptions,
+      phase: CleanupPhase,
+      topLevel: Option[Global[A]]
   ): Expr[A] = {
     val structuralOrder = summon[Order[Expr[A]]]
     val cleanupOrder: Order[Expr[A]] =
@@ -70,7 +79,7 @@ object PostLoweringCleanup {
       if (roundsLeft <= 0) current
       else {
         val next = canonical(
-          postLoweringCleanupRound(current, localPassOptions, phase)
+          postLoweringCleanupRound(current, localPassOptions, phase, topLevel)
         )
         if (structurallyEqual(next, current)) current
         else {

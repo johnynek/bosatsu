@@ -551,6 +551,44 @@ main = foo_before_bar
       .map(_.group(1).nn)
       .toList
 
+  test("a lifted callback can call its enclosing function without boxing it") {
+    val fn = ml"(fn loop [x] (if x (Test/use (fn [a] (if a true (Test/loop a)))) false))"
+    val code = renderMatchlessProgram(
+      List(
+        Identifier.Name("use") -> ml"(fn [f] (f false))",
+        Identifier.Name("loop") -> fn,
+        Identifier.Name("main") -> ml"(Test/loop true)"
+      ),
+      Map.empty
+    )
+    val symbol = "bsts_glob_Test_l_loop"
+    val decl = code.indexOf(s"static BValue $symbol(")
+    val lifted = code.indexOf("static BValue bsts_c_t_lambda")
+    val call = code.indexOf(s"$symbol(", lifted)
+    val body = code.lastIndexOf(s"static BValue $symbol(")
+    assert(decl >= 0 && decl < lifted && lifted < call && call < body, code)
+    assert(!staticUnaryFunctions(code).valuesIterator.contains(symbol), code)
+  }
+
+  test("an indirect global callee inside a loop is prepared once") {
+    val make = ml"(fn [x] (fn [s] {:captures [x]} (if s slot-0 false)))"
+    val fn = ml"""
+      (fn [x] (let-mut [!0]
+        (do (set! !0 x) (while !0 (do (set! !0 (Test/digit !0)) nil)) !0)))
+    """
+    val code = renderMatchlessProgram(
+      List(
+        Identifier.Name("make") -> make,
+        Identifier.Name("digit") -> ml"(Test/make false)",
+        Identifier.Name("main") -> fn
+      ),
+      Map.empty
+    )
+    val prepare = code.indexOf("bsts_prepare_call(bsts_glob_Test_l_digit())")
+    val loop = code.indexOf("while (")
+    assert(prepare >= 0 && prepare < loop && loop < code.indexOf("call_prepared1("), code)
+  }
+
   test("a recursive function passed as a value has a declaration before its static closure") {
     val code = renderedC(
       List("""package Test

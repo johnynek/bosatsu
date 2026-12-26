@@ -249,6 +249,21 @@ class SyntaxTest extends munit.FunSuite {
     assertEquals(calls, 6)
   }
 
+  test("interpolation compacts static slots only after resolving the splices") {
+    val foo: Expr[Unit] = ml"42"
+    val capture: Expr[Unit] = ml"slot-0"
+    val input = ml"""
+      (fn [x] {:captures [$foo $capture Other/v !0]}
+        (fn [y] {:captures [slot-1 slot-0 slot-3 slot-2]} [slot-0 slot-1 slot-2 slot-3]))
+    """
+    val expected = ml"""
+      (let [%0 !0]
+        (fn [x] {:captures [slot-0 %0]}
+          (fn [y] {:captures [slot-0 slot-1]} [slot-0 42 slot-1 Other/v])))
+    """
+    exact(input, expected)
+  }
+
   test("predicate and library readers preserve captures in nested lambdas") {
     checkBool("(let [f (fn [x] {:captures [y]} slot-0)] true)")
     inline val expr = """

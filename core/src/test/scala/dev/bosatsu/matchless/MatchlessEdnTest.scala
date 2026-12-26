@@ -350,7 +350,10 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val g = Global(first, pack, x)
     val h = Global(second, pack, x)
     val b = Compare(BuiltinCompareDomain.IntDomain, g, CompareRel.Ne, h)
-    val tree = Lambda(List(g, h), None, NonEmptyList.one(x), If(b, h, g))
+    val tree = Lambda.withCaptures(
+      List(g, h), None, NonEmptyList.one(x), If(b, ClosureSlot(1), ClosureSlot(0))
+    )
+    assertEquals(tree, Lambda(Nil, None, NonEmptyList.one(x), If(b, h, g)))
     MatchlessEdnLaws.expr(tree, 20)
     MatchlessEdnLaws.bool(b, 80)
     assertEquals(
@@ -374,7 +377,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       test
     )
     val (data, scopes) = encodeIndexed(tree)
-    assertEquals(scopes, Vector(first, second, first, second, second, first))
+    assertEquals(scopes, Vector(first, second, second, first))
     exact(read(decodeIndexedExpr(data, scopes)), tree)
   }
 
@@ -630,6 +633,43 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       failure.left.exists(_.contains("fn.body.if.condition.=.left")),
       failure.toString
     )
+  }
+
+  test("compaction remaps projections, predicates, loops and both switch paths") {
+    val body = """
+      (case (tag slot-1 [0 2 0])
+        0 nil
+        1 (let [item (get-struct (get-enum slot-1 1 0 [0 2 0]) 1 2)]
+            (if (let-mut [!0]
+                  (let [p slot-0]
+                    (and (set! !0 p) (nat/succ? slot-0) (true? !0))))
+              (nat/prev slot-0)
+              item))
+        (let-mut [!1]
+          (do (set! !1 slot-0) (while (nat/succ? !1) (do (set! !1 (nat/prev !1)) nil)) !1)))
+    """
+    val expected = body.replace("slot-0", "Test/n").replace("slot-1", "slot-0")
+    exact(
+      value(s"(fn [x] {:captures [Test/n obj]} $body)"),
+      value(s"(fn [x] {:captures [obj]} $expected)")
+    )
+  }
+
+  test("an out-of-range slot stays out of range when compacting an open fragment") {
+    exact(
+      value("(fn [x] {:captures [42]} [slot-0 slot-9])"),
+      value("(fn [x] [42 slot-9])")
+    )
+  }
+
+  test("static capture substitution is stack safe through deep expressions and conditions") {
+    val n = if (Platform.isScalaJvm) 20000 else 3000
+    val deep = (0 until n).foldLeft(TrueConst: BoolExpr[Unit])((test, _) =>
+      And(TrueConst, test)
+    )
+    val input = If(deep, ClosureSlot(0), ClosureSlot(1))
+    val fn = Lambda.withCaptures(List(one, variable), None, NonEmptyList.one(x), input)
+    exact(fn, Lambda(List(variable), None, NonEmptyList.one(x), If(deep, one, ClosureSlot(0))))
   }
 
   test("deep spines round trip through the text reader and both decoders") {

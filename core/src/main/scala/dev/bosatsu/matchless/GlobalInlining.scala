@@ -154,7 +154,8 @@ object GlobalInlining {
               postLoweringCleanup(
                 rewriteExpr(expr0, available, depFor),
                 localPassOptions,
-                CleanupPhase.AfterGlobalInlining
+                CleanupPhase.AfterGlobalInlining,
+                Some(Global(scope, pack, name))
               )
             )
           val available1 =
@@ -241,8 +242,8 @@ object GlobalInlining {
       todo match {
         case head :: tail =>
           head match {
-            case Lambda(captures, _, _, body) =>
-              loop(body :: captures ::: tail, acc)
+            case Lambda(_, _, _, body) =>
+              loop(body :: tail, acc)
             case WhileExpr(cond, effectExpr, _) =>
               loop(cond :: effectExpr :: tail, acc)
             case App(fn, args) =>
@@ -315,20 +316,6 @@ object GlobalInlining {
         .map {
           case summary: LambdaSummary[K] => summary.lambda
           case summary: ValueSummary[K]  => summary.value
-        }
-
-    // Only literals and globals among value summaries can fill a slot.
-    def inlineCaptureReference(
-        from: K,
-        pack: PackageName,
-        name: Bindable
-    ): Option[Capture[K]] =
-      summaries
-        .get(summaryKey(from, pack, name))
-        .filter(shouldInlineReference)
-        .flatMap {
-          case ValueSummary(value: Capture[K], _, _, _) => Some(value)
-          case _: ValueSummary[K] | _: LambdaSummary[K] => None
         }
 
     def knownSummaryValue(
@@ -428,7 +415,7 @@ object GlobalInlining {
     def loop(ex: Expr[K]): Expr[K] =
       ex match {
         case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures.map(loopCapture), recursiveName, args, loop(body))
+          Lambda(captures, recursiveName, args, loop(body))
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(loopBool(cond), loop(effectExpr), result)
         case app @ App(fn, args) =>
@@ -480,17 +467,19 @@ object GlobalInlining {
           ex
       }
 
-    def loopCapture(ex: Capture[K]): Capture[K] =
+    def loopStatic(ex: StaticAtom[K]): StaticAtom[K] =
       ex match {
         case global @ Global(from, pack, name) =>
-          inlineCaptureReference(from, pack, name)
-            .fold(FoldConstants.global(global))(loopCapture)
+          // A cheap position can only use the atomic summaries.
+          inlineReferenceExpr(from, pack, name)
+            .collect { case value: StaticAtom[K] => value }
+            .fold(FoldConstants.global(global))(loopStatic)
         case _ => ex
       }
 
     def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
       ex match {
-        case global: Global[K] => loopCapture(global)
+        case global: Global[K] => loopStatic(global)
         case GetEnumElement(arg, variant, index, size, famArities) =>
           foldKnownCheap(
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -878,7 +867,7 @@ object GlobalInlining {
           loopExpr(ge.arg, boundMuts)
         case gs: GetStructElement[?] =>
           loopExpr(gs.arg, boundMuts)
-        case _: Capture[A] | _: ConsExpr =>
+        case _: Atom[A] | _: ConsExpr =>
           Set.empty
       }
 

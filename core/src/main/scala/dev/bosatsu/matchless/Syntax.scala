@@ -5,6 +5,7 @@ import dev.bosatsu.edn.{Edn, EdnCodec}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.{Identifier, Lit, PackageName, library}
+import scala.collection.mutable
 import scala.quoted.{Expr as Q, Quotes, Type, Varargs}
 import scala.util.Try
 
@@ -180,23 +181,10 @@ object Syntax {
   private enum Slot {
     case Ordinary
     case Hole(index: Int)
-    case Computed(value: Expr[Slot])
   }
 
   private def placeholder(slot: Slot): Global[Slot] =
     Global(slot, PackageName.PredefName, Identifier.Name("splice"))
-
-  private val templateLambda: MatchlessDecoder.BuildLambda[Slot] =
-    (values, rec, params, body) =>
-      Lambda(
-        values.map {
-          case cap: Capture[Slot] => cap
-          case other              => placeholder(Slot.Computed(other))
-        },
-        rec,
-        params,
-        body
-      )
 
   private def interpolate[B, T: Type](sc: Q[StringContext], args: Q[Seq[Node]])(
       read: (MatchlessDecoder[Slot], Edn) => cats.Eval[B]
@@ -237,6 +225,21 @@ object Syntax {
         key -> node
       }
       .toMap
+    // Keep locals directly. Use slot indices for the operands that must
+    // wait until after splicing. A user-written slot goes in the table
+    // too, so it cannot be confused with a template index.
+    val operands = mutable.ArrayBuffer.empty[Expr[Slot]]
+    val templateLambda: MatchlessDecoder.BuildLambda[Slot] =
+      (values, rec, params, body) => {
+        val captures = values.map {
+          case c @ (Local(_) | LocalAnon(_)) => c
+          case value =>
+            val idx = operands.length
+            operands += value
+            ClosureSlot(idx)
+        }
+        Lambda(captures, rec, params, body)
+      }
     val tree = MatchlessDecoder
       .run(Vector(Slot.Ordinary), false, edn, holes, templateLambda)(read)
       .fold(
@@ -254,7 +257,7 @@ object Syntax {
     ValDef
       .let(Symbol.spliceOwner, values.map(_.asTerm)) { refs =>
         val nodes = refs.map(_.asExprOf[Node]).toVector
-        val used = scala.collection.mutable.BitSet.empty
+        val used = mutable.BitSet.empty
         val lift = new Lift[Slot, Unit](
           _ => '{ () },
           {
@@ -264,8 +267,8 @@ object Syntax {
             case _ => None
           },
           {
-            case Global(Slot.Computed(value), _, _) => value
-            case other                              => other
+            case ClosureSlot(i) => operands(i)
+            case other          => other
           }
         )
         val result = build(lift, tree)
@@ -362,7 +365,7 @@ object Syntax {
   final private class Lift[In, A: Type](
       origin: In => Q[A],
       splice: In => Option[Q[Expr[A] | BoolExpr[A]]],
-      expandCapture: Capture[In] => Expr[In]
+      expandCapture: Capture => Expr[In]
   )(using quotes: Quotes) {
     import quotes.reflect.{Block, Flags, Ref, Symbol, TypeRepr, ValDef, asTerm}
 
