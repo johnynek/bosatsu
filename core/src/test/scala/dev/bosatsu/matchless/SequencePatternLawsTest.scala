@@ -523,6 +523,13 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
     replay.foreach(verify)
   }
 
+  test("character-led runs preserve both captures when literal search cannot apply") {
+    import Part.*
+    val arm = List(Span("_"), Item("first"), Fixed('a'), Span("_"), Item("last"), Fixed('b'))
+    val subject = StringUtil.codePoints("x👋a--éb").toVector
+    verify(Example(subject, List(arm), Nil))
+  }
+
   property(
     "String and List[Char] agree with exhaustive splits with no guard, True and a generated guard"
   ) {

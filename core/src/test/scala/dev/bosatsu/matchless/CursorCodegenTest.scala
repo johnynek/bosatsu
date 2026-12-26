@@ -85,6 +85,25 @@ main = (count, segment, split, retry)
     assert(py.contains(""".find(u"aa","""), py)
   }
 
+  test("a matrix match shares a large terminal fallback containing cursor captures") {
+    val (c, py) = render("""package CursorFallback
+export main
+def main(key: Option[Option[Int]], s: String) -> (String, String):
+  match key:
+    case Some(Some(0)): ("zero", "")
+    case _:
+      match s:
+        case "prefix${tail}": ("prefix hit", tail)
+        case "${a}=${b}": (a, b)
+        case _: ("", "")
+""", useCursors = true)
+    // Both searches must occur once, independent of which part of the
+    // nested Option pattern failed.
+    assertEquals(c.split("bsts_cursor_matches\\(", -1).length, 3, c)
+    assertEquals(py.linesIterator.count(_.contains(""".startswith(u"prefix")""")), 1, py)
+    assertEquals(py.linesIterator.count(_.contains(""".find(u"=",""")), 1, py)
+  }
+
   test("multiple interior runs keep both searches bounded by the suffix") {
     val (c, py) = render("""package Bounded
 export main
