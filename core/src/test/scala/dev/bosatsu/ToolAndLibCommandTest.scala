@@ -259,6 +259,15 @@ class ToolAndLibCommandTest extends FunSuite {
     repoRoot ++ Chain(".bosatsuc", "cas", "blake3", hex.take(2), hex.drop(2))
   }
 
+  // both hashes of a library file, taken from its bytes
+  private def fileHashes(lib: Hashed[Algo.Blake3, proto.Library]): List[String] = {
+    val bytes = Bytes.fromMessage(lib.arg)
+    List(
+      Algo.hash[Algo.Blake3](bytes).toIdent,
+      Algo.hash[Algo.Sha256](bytes).toIdent
+    )
+  }
+
   private def stateWithConfiguredCachedDep(
       appSrc: String,
       depNameInConfig: String,
@@ -8927,6 +8936,63 @@ main = 0
     }
   }
 
+  test("fetch files a cached library under each declared hash instead of fetching it again") {
+    val depSrc =
+      """export DepBox(), depBox
+        |
+        |struct DepBox(v: Int)
+        |
+        |depBox = DepBox(7)
+        |""".stripMargin
+    val appSrc =
+      """from Dep/Util import depBox
+        |
+        |main = depBox
+        |""".stripMargin
+    val confPath = Chain("repo", "src", "mylib_conf.json")
+    // the dependency is in the cache under its BLAKE3 only
+    val state = stateWithLibDocDependency(
+      appSrc,
+      depSrc,
+      depDocBaseUrl = "https://docs.example.com/deps",
+      includePredefInterface = false
+    ).fold(err => fail(err.getMessage), identity)
+    val depLib = readLibraryFile(state, Chain("out", "dep.bosatsu_lib"))
+    val List(blake3, sha256) = fileHashes(depLib)
+    val sha256Hex = sha256.stripPrefix("sha256:")
+    val sha256Path =
+      Chain("repo", ".bosatsuc", "cas", "sha256", sha256Hex.take(2), sha256Hex.drop(2))
+    val conf = readJsonFile[LibConfig](state, confPath)
+
+    def fetch(pins: List[String]) = {
+      val pinned = conf.copy(private_deps =
+        conf.privateDeps.map(dep => dep.copy(desc = dep.desc.map(_.copy(hashes = pins))))
+      )
+      runWithState(
+        List("fetch", "--repo_root", "repo"),
+        writeStringFile(state, confPath, renderJson(pinned))
+      )
+    }
+
+    assertNoFile(state, sha256Path)
+    // the memory platform cannot download, so this passes only without one
+    val (fetched, _) =
+      fetch(List(blake3, sha256)).fold(err => fail(err.getMessage), identity)
+    assertEquals(readLibraryFile(fetched, sha256Path).arg, depLib.arg)
+
+    // the cached library is checked against the other hash before it is filed
+    val wrong = "0" * 64
+    fetch(List(blake3, s"sha256:$wrong")) match {
+      case Right(_)  => fail("expected hashes that disagree to be refused")
+      case Left(err) =>
+        val msg = err match {
+          case ce: CliException => ce.errDoc.render(200)
+          case other            => Option(other.getMessage).getOrElse(other.toString)
+        }
+        assert(msg.contains("declared hashes disagree"), msg)
+    }
+  }
+
   test("fetch reports hash mismatch with expected and found hashes") {
     val files = baseLibFiles("main = 1\n")
 
@@ -9247,6 +9313,7 @@ main = 0
 
     val state = prepared.fold(err => fail(err.getMessage), identity)
     val previous = readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
+    val depLib = readLibraryFile(state, Chain("out", "dep.bosatsu_lib"))
     val previousArg = List("--previous_lib", "out/mylib-v0.0.1.bosatsu_lib")
     def assemble(args: List[String]): proto.Library = {
       val cmd = args ::: previousArg ::: List("--output", "out/next.bosatsu_lib")
@@ -9259,7 +9326,7 @@ main = 0
     val major = assemble(tool ::: List("1.0.0"))
     assertEquals(
       major.history.flatMap(_.previousMajor).toList.flatMap(_.hashes),
-      List(previous.hash.toIdent)
+      fileHashes(previous)
     )
 
     val pack = List("-p", "out/Foo.bosatsu_package")
@@ -9270,11 +9337,154 @@ main = 0
       val patch = assemble(args ::: pack)
       assertEquals(patch.descriptor.flatMap(_.version), Some(Version(0, 0, 2).toProto))
       assertEquals(patch.publicDependencies.toList.map(_.name), List("dep"))
+      // the edge gives both hashes of the dependency it was built against
+      assertEquals(
+        patch.publicDependencies.toList.flatMap(_.desc).flatMap(_.hashes),
+        fileHashes(depLib)
+      )
       assertEquals(patch.depth, previous.arg.depth + 1)
       assertEquals(
         patch.history.flatMap(_.previousPatch).toList.flatMap(_.hashes),
-        List(previous.hash.toIdent)
+        fileHashes(previous)
       )
+    }
+  }
+
+  test("both assemble commands record where the previous release can be fetched") {
+    val repo = List("--repo_root", "repo")
+    val prepared = for {
+      s0 <- stateFromFiles(baseLibFiles("main = 1\n"))
+      published <- runWithState(
+        "publish" :: repo ::: List(
+          "--outdir",
+          "out",
+          "--git_sha",
+          "deadbeef",
+          "--uri-base",
+          "https://example.com/libs"
+        ),
+        s0
+      )
+      compiled <- runWithState(
+        List(
+          "tool",
+          "check",
+          "--input",
+          "repo/src/MyLib/Foo.bosatsu",
+          "--output",
+          "out/Foo.bosatsu_package"
+        ),
+        published._1
+      )
+    } yield compiled._1
+
+    val state = prepared.fold(err => fail(err.getMessage), identity)
+    val previous = readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
+    val uri = "https://example.com/libs/mylib-v0.0.1.bosatsu_lib"
+    val link = proto.LibDescriptor(
+      version = Some(Version(0, 0, 1).toProto),
+      hashes = fileHashes(previous),
+      uris = List(uri)
+    )
+    // publish hashed the library it built both ways, for the next release
+    assertEquals(
+      readJsonFile[LibConfig](state, Chain("repo", "src", "mylib_conf.json")).previous,
+      Some(link)
+    )
+    val pack = List("-p", "out/Foo.bosatsu_package", "--output", "out/next.bosatsu_lib")
+    val previousArg = List("--previous_lib", "out/mylib-v0.0.1.bosatsu_lib")
+    // the config exports no packages, so the tool command must not either:
+    // exporting MyLib/Foo would be an API addition, which a patch cannot make
+    val tool = List(
+      "tool",
+      "assemble",
+      "--name",
+      "mylib",
+      "--version",
+      "0.0.2",
+      "--private_pack",
+      "MyLib/Foo",
+      "--previous_uri",
+      uri
+    )
+    // the repo command reads the location publish wrote into the config
+    val viaRepo = "assemble" :: repo ::: List("--git_sha", "cafebabe")
+    List(tool, viaRepo).foreach { args =>
+      val cmd = args ::: previousArg ::: pack
+      val (next, _) =
+        runWithState(cmd, state).fold(err => fail(s"$args: ${err.getMessage}"), identity)
+      assertEquals(
+        readLibraryFile(next, Chain("out", "next.bosatsu_lib")).arg.history,
+        Some(proto.LibHistory(previousPatch = Some(link)))
+      )
+    }
+
+    runWithState(tool ::: pack, state) match {
+      case Right((_, out)) =>
+        fail(s"expected --previous_uri to need --previous_lib, got: $out")
+      case Left(err) =>
+        val msg = Option(err.getMessage).getOrElse(err.toString)
+        assert(msg.contains("--previous_uri needs --previous_lib"), msg)
+    }
+  }
+
+  test("a dependency may be pinned by either hash, and every pin given must hold") {
+    val depSrc =
+      """export DepBox(), depBox
+        |
+        |struct DepBox(v: Int)
+        |
+        |depBox = DepBox(7)
+        |""".stripMargin
+    val appSrc =
+      """from Dep/Util import depBox
+        |
+        |main = depBox
+        |""".stripMargin
+    val confPath = Chain("repo", "src", "mylib_conf.json")
+    val state0 = stateWithLibDocDependency(
+      appSrc,
+      depSrc,
+      depDocBaseUrl = "https://docs.example.com/deps",
+      includePredefInterface = false
+    ).fold(err => fail(err.getMessage), identity)
+    val depLib = readLibraryFile(state0, Chain("out", "dep.bosatsu_lib"))
+    val List(blake3, sha256) = fileHashes(depLib)
+    // the cache keeps a library under each hash it was fetched by
+    val sha256Hex = sha256.stripPrefix("sha256:")
+    val state = state0
+      .withFile(
+        Chain("repo", ".bosatsuc", "cas", "sha256", sha256Hex.take(2), sha256Hex.drop(2)),
+        MemoryMain.FileContent.Lib(depLib)
+      )
+      .getOrElse(fail("could not add the dependency to the cache"))
+    val conf = readJsonFile[LibConfig](state, confPath)
+
+    def check(pins: List[String]) = {
+      val pinned = conf.copy(private_deps =
+        conf.privateDeps.map(dep => dep.copy(desc = dep.desc.map(_.copy(hashes = pins))))
+      )
+      runWithState(
+        List("check", "--repo_root", "repo"),
+        writeStringFile(state, confPath, renderJson(pinned))
+      )
+    }
+
+    List(List(blake3), List(sha256), List(blake3, sha256)).foreach { pins =>
+      check(pins).fold(err => fail(s"$pins: ${err.getMessage}"), _ => ())
+    }
+
+    val wrong = "0" * 64
+    List(
+      List(blake3, s"sha256:$wrong") -> "sha256 pin mismatch",
+      List(s"blake3:$wrong", sha256) -> "blake3 pin mismatch"
+    ).foreach { case (pins, expected) =>
+      check(pins) match {
+        case Right(_)  => fail(s"expected $pins to be refused")
+        case Left(err) =>
+          val msg = Option(err.getMessage).getOrElse(err.toString)
+          assert(msg.contains(expected), msg)
+      }
     }
   }
 

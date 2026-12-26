@@ -4,6 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.syntax.all._
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.{
+  Bytes,
   CompileOptions,
   Identifier,
   Json,
@@ -41,7 +42,8 @@ class LibConfigTest extends munit.FunSuite {
     DecodedLibrary(
       Name(name),
       v,
-      HashValue[Algo.Blake3]("00"),
+      // well formed, but not the hash of any bytes
+      HashValue[Algo.Blake3]("00" * 32),
       protoLib,
       exports.map(iface),
       PackageMap.empty
@@ -67,6 +69,117 @@ class LibConfigTest extends munit.FunSuite {
     assertEquals(built.history.flatMap(_.previousMajor), Some(desc))
     val wrongHash = conf.copy(previous = Some(desc.copy(hashes = List("wrong"))))
     assert(wrongHash.validatePreviousHist(previous).isInvalid)
+  }
+
+  test("a history link carries the locations the config declares for that release") {
+    val old = lib("root", Version(1, 2, 3), Nil, Nil)
+    val v200 = Version(2, 0, 0)
+    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) {
+      _ => fail("a major release does not compare the previous API")
+    }
+    val oldLink = proto.LibDescriptor(
+      version = Some(old.version.toProto),
+      hashes = List(old.hashValue.toIdent),
+      uris = List(
+        "https://example.com/root-v1.2.3.bosatsu_lib",
+        "https://mirror.example.com/root-v1.2.3.bosatsu_lib"
+      )
+    )
+    val conf200 =
+      LibConfig.init(old.name, "repo", v200).copy(previous = Some(oldLink))
+    val built200 = conf200.assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
+      .fold(errs => fail(errs.show), identity)
+    assertEquals(
+      built200.history,
+      Some(proto.LibHistory(previousMajor = Some(oldLink)))
+    )
+
+    // the next release links 2.0.0 and still says where 1.2.3 is
+    val dec200 = DecodedLibrary[Algo.Blake3](
+      old.name,
+      v200,
+      HashValue[Algo.Blake3]("01" * 32),
+      built200,
+      Nil,
+      PackageMap.empty
+    )
+    val link200 = proto.LibDescriptor(
+      version = Some(v200.toProto),
+      hashes = List(dec200.hashValue.toIdent),
+      uris = List("https://example.com/root-v2.0.0.bosatsu_lib")
+    )
+    val conf201 = LibConfig.init(old.name, "repo", Version(2, 0, 1))
+      .copy(previous = Some(link200))
+    val built201 =
+      conf201.assemble[Region]("rev", Some(dec200), Nil, Nil, Nil, Nil)
+        .fold(errs => fail(errs.show), identity)
+    assertEquals(
+      built201.history,
+      Some(
+        proto.LibHistory(
+          previousPatch = Some(link200),
+          previousMajor = Some(oldLink)
+        )
+      )
+    )
+
+    // locations declared for some other release are not attached to this one
+    val otherRelease = conf201.copy(previous =
+      Some(link200.copy(version = Some(Version(1, 9, 9).toProto)))
+    )
+    val unchecked = otherRelease
+      .unvalidatedAssemble[Region](Some(dec200), "rev", Nil, Nil)
+      .fold(err => fail(err.toString), identity)
+    assertEquals(
+      unchecked.history.flatMap(_.previousPatch),
+      Some(link200.copy(uris = Nil))
+    )
+  }
+
+  test("a new history link records both hashes, and the config may pin the previous release by either") {
+    val unhashed = lib("root", Version(1, 2, 3), Nil, Nil)
+    val bytes = Bytes.fromMessage(unhashed.protoLib)
+    // as read from a file: the hash is the hash of the library's bytes
+    val old = unhashed.copy(hashValue = Algo.hash[Algo.Blake3](bytes))
+    val blake3 = old.hashValue.toIdent
+    val sha256 = Algo.hash[Algo.Sha256](bytes).toIdent
+    val v200 = Version(2, 0, 0)
+    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) {
+      _ => fail("a major release does not compare the previous API")
+    }
+
+    def assembleWith(pins: List[String]) =
+      LibConfig
+        .init(old.name, "repo", v200)
+        .copy(previous =
+          Some(
+            proto.LibDescriptor(
+              version = Some(old.version.toProto),
+              hashes = pins
+            )
+          )
+        )
+        .assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
+
+    List(List(blake3), List(sha256), List(blake3, sha256)).foreach { pins =>
+      val built = assembleWith(pins).fold(errs => fail(errs.show), identity)
+      assertEquals(
+        built.history.flatMap(_.previousMajor).toList.flatMap(_.hashes),
+        List(blake3, sha256),
+        pins.toString
+      )
+    }
+
+    // a wrong pin of either kind is refused, even next to a right one
+    val wrong = "0" * 64
+    List(
+      List(blake3, s"sha256:$wrong"),
+      List(s"blake3:$wrong", sha256),
+      List(s"sha256:$wrong"),
+      Nil
+    ).foreach { pins =>
+      assert(assembleWith(pins).isInvalid, pins.toString)
+    }
   }
 
   test("patch and minor releases still require the previous API and dependencies") {

@@ -4,6 +4,7 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.effect.IO
 import cats.syntax.all._
 import dev.bosatsu.hashing.Algo
+import dev.bosatsu.library.LibraryInspectionFixtures
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.FileTime
@@ -2823,6 +2824,82 @@ class EmitCCommandTest extends FileCommandFixtures {
           "bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
           "bsts_glob___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
         ).foreach(symbol => assert(code.contains(symbol), symbol))
+      } yield ()
+    }
+  }
+
+  // `stand_user` recorded a public edge to `stand_dep` 1.0.0. Only 1.1.0 is
+  // supplied, which the dependency context declares as standing in for it;
+  // see LibraryInspectionFixtures.standInLibraries.
+  private val standMain =
+    """package Demo/Stand
+      |from Bosatsu/Prog import Main, pure
+      |from Stand/User import total
+      |main = Main(_ -> pure(total))
+      |""".stripMargin
+
+  test("a group links to the release declared as standing in for the one its import recorded") {
+    withRunner { (root, runner) =>
+      def library(name: String, version: String): (String, Array[Byte]) = {
+        val file = s"$name-v$version.bosatsu_lib"
+        val bytes = LibraryInspectionFixtures.standInLibraries
+          .collectFirst { case (path, _, bytes, _) if path.endsWith("/" + file) => bytes }
+          .getOrElse(fail(s"no fixture $file"))
+        file -> bytes
+      }
+      val (userFile, userBytes) = library("stand_user", "1.0.0")
+      val (depFile, depBytes) = library("stand_dep", "1.1.0")
+      def sha256(bytes: Array[Byte]): String = s"sha256:${Algo.hashBytes[Algo.Sha256](bytes).hex}"
+      def entry(name: String, version: String, file: String, bytes: Array[Byte], extra: List[(String, Json)]): Json =
+        Json.JObject(List(
+          "name" -> Json.JString(name), "version" -> Json.JString(version), "path" -> Json.JString(file),
+          "hashes" -> Json.JArray(Vector(Json.JString(sha256(bytes))))
+        ) ::: extra)
+      def imports(standsInFor: List[(String, Json)]): IO[Unit] =
+        write(root, "imports.json", Json.JObject(List(
+          "schema_version" -> Json.JNumberStr("1"),
+          "libraries" -> Json.JArray(Vector(
+            entry("stand_user", "1.0.0", userFile, userBytes, Nil),
+            entry("stand_dep", "1.1.0", depFile, depBytes, standsInFor)
+          ))
+        )).render)
+      val claim = List("stands_in_for" -> Json.JArray(Vector(Json.JString("1.0.0"))))
+      for {
+        _ <- toolchainCore(root, runner, importedProgApi, "core.bosatsu_lib")
+        _ <- IO.blocking {
+          Files.write(root.resolve(userFile), userBytes)
+          Files.write(root.resolve(depFile), depBytes)
+        }
+        _ <- imports(claim)
+        inspected <- runner.run(root, List(
+          "inspect-library", "--input", userFile, "--expected-name", "stand_user",
+          "--expected-version", "1.0.0", "--expected-hash", sha256(userBytes),
+          "--dependency-context", "imports.json", "--exact-dependencies",
+          "--public-dependency", "stand_dep@1.1.0", "--sig-out", "stand_user.sig"
+        ))
+        _ = success(inspected)
+        _ <- compile(runner, root, "stand", List("Stand.bosatsu" -> standMain), List("core", "stand_user"))
+        _ <- write(root, "runtime.json", importRuntime(List("stand.pkg"), List("stand_user" -> "1.0.0")))
+        program <- emitProgram(runner, root, "stand.pkg", "Demo/Stand", "program.c")
+        _ = success(program)
+        code <- read(root, "program.c")
+        // Library code keeps its release in its C names: `stand_user` calls
+        // the release that stands in, and the recorded one is not linked.
+        _ = List(
+          "bsts_glob___stand__user_l_1_k_0_k_0_l_Stand_l_User_l_total",
+          "bsts_glob___stand__dep_l_1_k_1_k_0_l_Stand_l_Dep_l_first"
+        ).foreach(symbol => assert(code.contains(symbol), symbol))
+        _ = assert(!code.contains("stand__dep_l_1_k_0_k_0"), code)
+        // Without the claim, nothing answers the edge to 1.0.0.
+        _ <- imports(Nil)
+        _ <- IO.blocking(Files.delete(root.resolve("program.c")))
+        unclaimed <- emitProgram(runner, root, "stand.pkg", "Demo/Stand", "program.c")
+        _ = failure(unclaimed)
+        _ = assert(unclaimed.stderr.contains(
+          "missing declared file for stand_dep 1.0.0 via stand_user 1.0.0 -> stand_dep 1.0.0; " +
+            "stand_dep 1.1.0 is declared, but not as standing in for 1.0.0"
+        ), unclaimed.stderr)
+        _ = assert(!Files.exists(root.resolve("program.c")))
       } yield ()
     }
   }

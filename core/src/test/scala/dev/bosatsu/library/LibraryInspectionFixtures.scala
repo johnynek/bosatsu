@@ -394,6 +394,62 @@ private[bosatsu] object LibraryInspectionFixtures {
 
   private val nativeLibraries: List[Built] = List(nativeApiV1, nativeApiV2)
 
+  // Releases for stand-in tests, kept in memory only. `stand_dep` 1.1.0 adds
+  // an export to 1.0.0 and changes the value of `first`, so a test can tell
+  // which release a dependent ran against. `stand_user` was built against
+  // 1.0.0, `stand_top` against `stand_user`, and `stand_other` against 1.1.0.
+  private lazy val standDepV10 = build(
+    "stand_dep",
+    Version(1, 0, 0),
+    """package Stand/Dep
+      |export first
+      |first = 1
+      |""".stripMargin
+  )
+
+  private lazy val standDepV11 = build(
+    "stand_dep",
+    Version(1, 1, 0),
+    """package Stand/Dep
+      |export first, second
+      |first = 10
+      |second = 2
+      |""".stripMargin
+  )
+
+  private lazy val standUser = build(
+    "stand_user",
+    version1,
+    """package Stand/User
+      |from Stand/Dep import first
+      |export total
+      |total = first
+      |""".stripMargin,
+    public = List(standDepV10)
+  )
+
+  private lazy val standTop = build(
+    "stand_top",
+    version1,
+    """package Stand/Top
+      |from Stand/User import total
+      |export top
+      |top = total
+      |""".stripMargin,
+    privateDeps = List(standUser)
+  )
+
+  private lazy val standOther = build(
+    "stand_other",
+    version1,
+    """package Stand/Other
+      |from Stand/Dep import second
+      |export other
+      |other = second
+      |""".stripMargin,
+    privateDeps = List(standDepV11)
+  )
+
   private lazy val libraries: List[Built] =
     parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries :::
       mixedScopeArtifacts
@@ -435,15 +491,20 @@ private[bosatsu] object LibraryInspectionFixtures {
     )
   }
 
+  private def parsed(library: Built): (String, proto.Library, Array[Byte], List[String]) =
+    (
+      library.path,
+      library.protoLib,
+      library.bytes,
+      List(s"blake3:${library.blake3}", s"sha256:${library.sha256}")
+    )
+
   lazy val parsedLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
-    libraries.map { library =>
-      (
-        library.path,
-        library.protoLib,
-        library.bytes,
-        List(s"blake3:${library.blake3}", s"sha256:${library.sha256}")
-      )
-    }
+    libraries.map(parsed)
+
+  /** The stand-in releases; their paths name no checked-in file. */
+  lazy val standInLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
+    List(standDepV10, standDepV11, standUser, standTop, standOther).map(parsed)
 
   def write(): Unit =
     generatedFiles.foreach { file =>

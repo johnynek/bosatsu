@@ -7,6 +7,7 @@ import dev.bosatsu.{Bytes, Json, Kind, PackageName, PackageSignatures, PlatformI
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.library.{
+  DeclaredReleases,
   DecodedLibrary,
   DecodedLibraryWithDeps,
   LibraryDependencyVisibility,
@@ -35,10 +36,19 @@ private[bosatsu] object LibraryInspection {
       name: Name,
       version: Version,
       path: Path,
-      hashes: List[String]
+      hashes: List[String],
+      // Older releases of this major version whose dependency edges this
+      // file answers; see DeclaredReleases.
+      standsInFor: List[Version] = Nil
   )
 
-  final case class DependencyContext[Path](libraries: List[DeclaredLibraryFile[Path]])
+  final case class DependencyContext[Path](libraries: List[DeclaredLibraryFile[Path]]) {
+    /** Which declared release answers each recorded dependency edge. */
+    def releases: Either[String, DeclaredReleases] =
+      DeclaredReleases.of(
+        libraries.map(library => (library.name, library.version) -> library.standsInFor)
+      )
+  }
 
   /** Authenticated imported inputs shared by graph validation and compilation.
     * Signature bundles are the exact parsed bytes checked against the
@@ -55,7 +65,8 @@ private[bosatsu] object LibraryInspection {
       name: Name,
       version: Version,
       path: String,
-      hashes: List[String]
+      hashes: List[String],
+      standsInFor: List[Version]
   )
 
   private final case class RawDependencyContext(libraries: List[RawLibraryFile])
@@ -204,24 +215,45 @@ private[bosatsu] object LibraryInspection {
     * the same class. Only identities are compared: graph verification then
     * authenticates each edge against the file the caller supplies for it.
     * Every mismatch is reported, in identity order.
+    *
+    * The target of an edge is the release that answers it among `releases`,
+    * so the caller declares a stand-in, not the release the root recorded.
     */
   def checkDeclaredDependencies[P](
       root: VerifiedLibrarySnapshot[P],
+      releases: DeclaredReleases,
       declaredPublic: List[LibraryIdentity],
       declaredPrivate: List[LibraryIdentity]
   ): Either[String, Unit] = {
     given Ordering[LibraryIdentity] = libraryIdentityOrdering
     val publicClass = "public"
     val privateClass = "private"
-    def text(identity: LibraryIdentity): String = s"${identity._1.name} ${identity._2.render}"
+    val rootText = s"${root.name.name} ${root.version.render}"
     def classes(entries: List[(LibraryIdentity, String)]): SortedMap[LibraryIdentity, SortedSet[String]] =
       entries.foldLeft(SortedMap.empty[LibraryIdentity, SortedSet[String]]) {
         case (all, (identity, edgeClass)) =>
           all.updated(identity, all.getOrElse(identity, SortedSet.empty[String]) + edgeClass)
       }
 
-    VerifiedLibraryGraph.directDependencies(root).flatMap { edges =>
-      val actual = classes(edges.map { case (visibility, target) =>
+    VerifiedLibraryGraph.directDependencies(root).flatMap { recordedEdges =>
+      recordedEdges.traverse { case (visibility, recorded) =>
+        releases.resolve(recorded).bimap(
+          error => s"$error for a dependency of $rootText",
+          target => (visibility, recorded, target)
+        )
+      }
+    }.flatMap { edges =>
+      // What each stand-in answers for, so a report names both releases.
+      val recordedBy = edges.collect {
+        case (_, recorded, target) if !summon[Ordering[LibraryIdentity]].equiv(recorded, target) =>
+          target -> recorded._2
+      }.groupMap(_._1)(_._2)
+      def text(identity: LibraryIdentity): String = {
+        val standsInFor = recordedBy.getOrElse(identity, Nil).distinct.sorted.map(_.render)
+        s"${identity._1.name} ${identity._2.render}" +
+          (if (standsInFor.isEmpty) "" else s" (standing in for ${standsInFor.mkString(", ")})")
+      }
+      val actual = classes(edges.map { case (visibility, _, target) =>
         target -> (visibility match {
           case LibraryDependencyVisibility.Private => privateClass
           case LibraryDependencyVisibility.Public |
@@ -238,7 +270,10 @@ private[bosatsu] object LibraryInspection {
         else if (edgeClasses.isEmpty)
           List(s"${text(identity)} is declared ${declaredClasses.mkString(" and ")} but is not a dependency")
         else if (declaredClasses.isEmpty)
-          List(s"${edgeClasses.mkString(" and ")} dependency ${text(identity)} is not declared")
+          List(
+            s"${edgeClasses.mkString(" and ")} dependency ${text(identity)} is not declared" +
+              releases.missingHint(identity)
+          )
         else
           List(
             s"${edgeClasses.mkString(" and ")} dependency ${text(identity)} is declared " +
@@ -248,7 +283,7 @@ private[bosatsu] object LibraryInspection {
       Either.cond(
         problems.isEmpty,
         (),
-        s"declared dependencies of ${text((root.name, root.version))} do not match its descriptor: " +
+        s"declared dependencies of $rootText do not match its descriptor: " +
           problems.mkString("; ")
       )
     }
@@ -428,7 +463,13 @@ private[bosatsu] object LibraryInspection {
     val edges = graph.edges.map { edge =>
       Json.JObject(List(
         "from" -> identityJson(edge.referringIdentity),
-        "to" -> identityJson(edge.targetIdentity),
+        "to" -> identityJson(edge.targetIdentity)
+      ) ::: (
+        // Present only when `to` stands in for the release `from` recorded;
+        // `hashes` and `uris` are then those of the recorded release.
+        if (edge.isStandIn) List("recorded" -> identityJson(edge.recordedIdentity))
+        else Nil
+      ) ::: List(
         "visibility" -> Json.JString(visibilityName(edge.visibility)),
         "hashes" -> stringsJson(edge.expectedHashes),
         "uris" -> stringsJson(edge.mirrorUris),
@@ -449,7 +490,7 @@ private[bosatsu] object LibraryInspection {
         _ <- BuildManifest.onlyFields(
           from,
           "declared library file",
-          Set("name", "version", "path", "hashes")
+          Set("name", "version", "path", "hashes", "stands_in_for")
         )
         name <- from.field[Name]("name")(using BuildManifest.libraryName)
         version <- from.field[Version]("version")
@@ -459,7 +500,15 @@ private[bosatsu] object LibraryInspection {
         )
         _ <- Either.cond(hashes.nonEmpty, (),
           ("expected at least one recorded hash", from.j, from.path.key("hashes")))
-      } yield RawLibraryFile(name, version, path, hashes)
+        standsInFor <- from.optional[List[Version]]("stands_in_for")(
+          using Json.Reader.listReader(using Version.versionReader)
+        ).map(_.getOrElse(Nil))
+        _ <- standsInFor.traverse_ { older =>
+          DeclaredReleases.standInProblem(version, older).toLeft(()).leftMap { problem =>
+            (s"${name.name} $problem", from.j, from.path.key("stands_in_for"))
+          }
+        }
+      } yield RawLibraryFile(name, version, path, hashes, standsInFor)
     }
 
   private val rawContextReader: Json.Reader[RawDependencyContext] =
@@ -495,7 +544,13 @@ private[bosatsu] object LibraryInspection {
                 s"/libraries[$index].path: ${errors.toList.mkString(", ")}"
             )
           }.map { path =>
-            DeclaredLibraryFile(library.name, library.version, path, library.hashes)
+            DeclaredLibraryFile(
+              library.name,
+              library.version,
+              path,
+              library.hashes,
+              library.standsInFor
+            )
           }
         )
       }.map(DependencyContext(_))

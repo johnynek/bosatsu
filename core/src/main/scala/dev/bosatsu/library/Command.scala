@@ -2776,7 +2776,9 @@ object Command {
     ): proto.LibDescriptor =
       proto.LibDescriptor(
         version = hashedLib.arg.descriptor.flatMap(_.version),
-        hashes = hashedLib.hash.toIdent :: Nil,
+        // both hashes of the library just built, so the next release can be
+        // checked against either
+        hashes = LibraryDigests.idents(hashedLib),
         uris = uris
       )
 
@@ -3125,78 +3127,152 @@ object Command {
           Doc.text(Option(other.getMessage).getOrElse(other.getClass.getName))
       }
 
+    // One artifact serves every hash a descriptor gives for it. Once it is
+    // in the cache under one of them, file it under the others after checking
+    // it against them. None means the copy's bytes cannot be vouched for, so
+    // the caller downloads by that hash instead.
+    private def fileUnder(
+        dep: proto.LibDependency,
+        cached: Hashed[Algo.Blake3, proto.Library],
+        hashValue: Algo.WithAlgo[HashValue],
+        path: P
+    ): F[Option[DownloadRes]] =
+      LibraryDigests.ofLibrary(cached) match {
+        case Left(_)        => moduleIOMonad.pure(None)
+        case Right(digests) =>
+          val ident = hashValue.toIdent
+          if (digests.idents.contains(ident))
+            platformIO
+              .writeLibrary(cached.arg, path)
+              .as(Some(Right(false): DownloadRes))
+          else
+            moduleIOMonad.pure(
+              Some(
+                Left(
+                  CliException(
+                    "declared hashes disagree",
+                    Doc.text(
+                      show"${dep.name} is in the cache with ${digests.idents.mkString(" and ")}, which does not match the declared $ident"
+                    )
+                  )
+                )
+              )
+            )
+      }
+
     def fetchIfNeeded(
         dep: proto.LibDependency
     ): F[SortedMap[Algo.WithAlgo[HashValue], DownloadRes]] = {
-      val paths = casPaths(dep)
+      val paths = casPaths(dep).toList.map { case (hashValue, hashed) =>
+        (hashValue, hashed.value.arg)
+      }
       val uris = depUris(dep)
 
-      paths.transform { (hashValue, hashed) =>
-        val path = hashed.value.arg
-        platformIO
-          .fileExists(path)
-          .flatMap {
-            case true  =>
-              platformIO.readLibrary(path).attempt.map[DownloadRes] {
-                case Left(err) => Left(err)
-                case Right(lib) =>
-                  validateCachedDependency(dep, lib)
-                    .leftMap { mismatches =>
-                      CliException(
-                        "cached library descriptor mismatch",
-                        cachedMismatchDoc(dep, lib, mismatches)
-                      )
-                    }
-                    .toEither
-                    .map(_ => false)
+      def checkCached(path: P): F[DownloadRes] =
+        platformIO.readLibrary(path).attempt.map[DownloadRes] {
+          case Left(err) => Left(err)
+          case Right(lib) =>
+            validateCachedDependency(dep, lib)
+              .leftMap { mismatches =>
+                CliException(
+                  "cached library descriptor mismatch",
+                  cachedMismatchDoc(dep, lib, mismatches)
+                )
               }
-            case false =>
-              {
-                // We need to download
-                uris
-                  .foldM((List.empty[PlatformIO.FetchHashFailure], false)) {
-                    case ((fails, false), uri) =>
-                      platformIO
-                        .fetchHash(hashValue.algo, hashValue.value, path, uri)
-                        .map {
-                          case Right(_) => ((fails, true))
-                          case Left(e)  => ((e :: fails, false))
-                        }
-                        .handleError { e =>
-                          val message = Option(e.getMessage).getOrElse(e.toString)
-                          (
-                            PlatformIO.FetchHashFailure.Network(uri, message) :: fails,
-                            false
-                          )
-                        }
-                    case (done, _) => Monad[F].pure(done)
-                  }
-                  .map {
-                    case (_, true) =>
-                      // we were able to download
-                      Right(true)
-                    case (fails, false) =>
-                      // couldn't download
-                      val inOrderFails = fails.reverse
-                      val detailDoc =
-                        if (inOrderFails.isEmpty)
-                          Doc.text("reason=no uris configured")
-                        else
-                          Doc.intercalate(
-                            Doc.line + Doc.line,
-                            inOrderFails.map(PlatformIO.FetchHashFailure.toDoc)
-                          )
-                      Left(
-                        CliException(
-                          downloadFailureSummary(inOrderFails.size),
-                          detailDoc
-                        )
-                      )
-                  }
-              }
-                .widen[DownloadRes]
+              .toEither
+              .map(_ => false)
+        }
+
+      def download(
+          hashValue: Algo.WithAlgo[HashValue],
+          path: P
+      ): F[DownloadRes] = {
+        // We need to download
+        uris
+          .foldM((List.empty[PlatformIO.FetchHashFailure], false)) {
+            case ((fails, false), uri) =>
+              platformIO
+                .fetchHash(hashValue.algo, hashValue.value, path, uri)
+                .map {
+                  case Right(_) => ((fails, true))
+                  case Left(e)  => ((e :: fails, false))
+                }
+                .handleError { e =>
+                  val message = Option(e.getMessage).getOrElse(e.toString)
+                  (
+                    PlatformIO.FetchHashFailure.Network(uri, message) :: fails,
+                    false
+                  )
+                }
+            case (done, _) => Monad[F].pure(done)
           }
-      }.parSequence
+          .map {
+            case (_, true) =>
+              // we were able to download
+              Right(true)
+            case (fails, false) =>
+              // couldn't download
+              val inOrderFails = fails.reverse
+              val detailDoc =
+                if (inOrderFails.isEmpty)
+                  Doc.text("reason=no uris configured")
+                else
+                  Doc.intercalate(
+                    Doc.line + Doc.line,
+                    inOrderFails.map(PlatformIO.FetchHashFailure.toDoc)
+                  )
+              Left(
+                CliException(
+                  downloadFailureSummary(inOrderFails.size),
+                  detailDoc
+                )
+              )
+          }
+      }
+        .widen[DownloadRes]
+
+      def cachedOrDownload(
+          hashValue: Algo.WithAlgo[HashValue],
+          path: P
+      ): F[DownloadRes] =
+        platformIO.fileExists(path).flatMap {
+          case true  => checkCached(path)
+          case false => download(hashValue, path)
+        }
+
+      def readCached(path: P): F[Option[Hashed[Algo.Blake3, proto.Library]]] =
+        platformIO.readLibrary(path).attempt.map(_.toOption)
+
+      type Results = SortedMap[Algo.WithAlgo[HashValue], DownloadRes]
+
+      for {
+        present <- paths.filterA { case (_, path) => platformIO.fileExists(path) }
+        alreadyCached <- present.headOption.flatTraverse { case (_, path) =>
+          readCached(path)
+        }
+        done <- paths.foldM((SortedMap.empty: Results, alreadyCached)) {
+          case ((results, cached), (hashValue, path)) =>
+            val filed: F[Option[DownloadRes]] =
+              cached match {
+                case None      => moduleIOMonad.pure(None)
+                case Some(lib) =>
+                  platformIO.fileExists(path).flatMap {
+                    case true  => moduleIOMonad.pure(None)
+                    case false => fileUnder(dep, lib, hashValue, path)
+                  }
+              }
+            for {
+              res <- filed.flatMap {
+                case Some(res) => moduleIOMonad.pure(res)
+                case None      => cachedOrDownload(hashValue, path)
+              }
+              nextCached <- (cached, res) match {
+                case (None, Right(_)) => readCached(path)
+                case _                => moduleIOMonad.pure(cached)
+              }
+            } yield (results.updated(hashValue, res), nextCached)
+        }
+      } yield done._1
     }
 
     private def fetchStateDoc(fs: FetchState): Doc = {

@@ -205,11 +205,18 @@ class InspectLibraryCommandTest extends munit.FunSuite {
 
   test("exact dependencies reject missing, unused and misclassified edges before reading dependencies") {
     def rejected(publicDeps: List[String], privateDeps: List[String]): String = {
-      // Only the root is present: the check runs before the dependency
-      // context or any dependency file is read.
+      // Only the root and the dependency context are present: the check
+      // runs before any dependency file is read. The context says which
+      // release answers each edge, so it is read first.
+      val contextFile = "test_workspace/inspect_library/parser-context.json"
       val rootOnly = MemoryMain.State.empty.withFile(
         path(parser._1),
         MemoryMain.FileContent.Bytes(Bytes.copyFromArray(parser._3))
+      ).get.withFile(
+        path(contextFile),
+        MemoryMain.FileContent.Bytes(Bytes.copyFromArray(
+          LibraryInspectionFixtures.generatedFiles.find(_.path == contextFile).get.bytes
+        ))
       ).get
       val message = failed(run(exactArgs(publicDeps, privateDeps), rootOnly))
       assert(message.contains("declared dependencies of parser 1.0.0 do not match its descriptor"), message)
@@ -234,6 +241,100 @@ class InspectLibraryCommandTest extends munit.FunSuite {
     val order = List("common 1.0.0", "extra 1.0.0", "left 1.0.0", "legacy 1.0.0", "private_child 1.0.0",
       "public_child 1.0.0", "right 1.0.0").map(all.indexOf(_))
     assert(order.forall(_ >= 0) && order == order.sorted, all)
+  }
+
+  // `stand_user` records a public edge to `stand_dep` 1.0.0, and 1.1.0 is
+  // the release supplied; see LibraryInspectionFixtures.standInLibraries.
+  private val standIns = LibraryInspectionFixtures.standInLibraries
+  private def standIn(name: String, version: String) =
+    standIns.find { case (file, library, _, _) =>
+      library.name == name && file.endsWith(s"-v$version.bosatsu_lib")
+    }.get
+  private val standUser = standIn("stand_user", "1.0.0")
+  private val standDep11 = standIn("stand_dep", "1.1.0")
+
+  private def standInRun(
+      standsInFor: Option[String],
+      declared: List[String]
+  ): ErrorOr[(MemoryMain.State, ExitCode)] = {
+    val claim = standsInFor.fold("")(versions => s""","stands_in_for":$versions""")
+    val context =
+      s"""{"schema_version":1,"libraries":[{"name":"stand_dep","version":"1.1.0",""" +
+        s""""path":"${standDep11._1}","hashes":["${standDep11._4.head}"]$claim}]}"""
+    val state = List(
+      standUser._1 -> standUser._3,
+      standDep11._1 -> standDep11._3,
+      "stand-context.json" -> context.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    ).foldLeft(MemoryMain.State.empty) { case (current, (file, content)) =>
+      current.withFile(path(file), MemoryMain.FileContent.Bytes(Bytes.copyFromArray(content))).get
+    }
+    run(
+      List(
+        "tool", "inspect-library",
+        "--input", standUser._1,
+        "--expected-name", "stand_user",
+        "--expected-version", "1.0.0",
+        "--expected-hash", standUser._4.head,
+        "--dependency-context", "stand-context.json",
+        "--sig-out", "stand_user.sig",
+        "--implementation-out", "stand-implementation.json",
+        "--exact-dependencies"
+      ) ++ declared.flatMap(List("--public-dependency", _)),
+      state
+    )
+  }
+
+  test("a declared stand-in answers the root's edge, and the edge is declared by the stand-in") {
+    val (state, code) = standInRun(Some("""["1.0.0"]"""), List("stand_dep@1.1.0"))
+      .fold(error => fail(error.getMessage), identity)
+    assertEquals(code, ExitCode.Success)
+    assert(proto.Interfaces.parseFrom(bytes(state, "stand_user.sig")).interfaces.nonEmpty)
+    // The projection names the release that answers and the one recorded.
+    val implementation = Json.parserFile.parseAll(text(state, "stand-implementation.json"))
+      .fold(error => fail(error.toString), identity)
+    def nameVersion(json: Json): (String, String) = json match {
+      case obj: Json.JObject =>
+        (obj.toMap("name"), obj.toMap("version")) match {
+          case (Json.JString(name), Json.JString(version)) => (name, version)
+          case other => fail(s"unexpected identity $other")
+        }
+      case other => fail(s"unexpected identity $other")
+    }
+    val edges = implementation match {
+      case obj: Json.JObject =>
+        obj.toMap("edges") match {
+          case Json.JArray(items) => items.toList.collect { case edge: Json.JObject => edge.toMap }
+          case other => fail(s"unexpected edges $other")
+        }
+      case other => fail(s"unexpected projection $other")
+    }
+    assertEquals(edges.map(edge => nameVersion(edge("to"))), List("stand_dep" -> "1.1.0"))
+    assertEquals(edges.map(edge => nameVersion(edge("recorded"))), List("stand_dep" -> "1.0.0"))
+    assertEquals(edges.map(edge => nameVersion(edge("from"))), List("stand_user" -> "1.0.0"))
+
+    // Declaring the release the root recorded no longer matches.
+    val recorded = failed(standInRun(Some("""["1.0.0"]"""), List("stand_dep@1.0.0")))
+    assert(
+      recorded.contains("public dependency stand_dep 1.1.0 (standing in for 1.0.0) is not declared"),
+      recorded
+    )
+    assert(recorded.contains("stand_dep 1.0.0 is declared public but is not a dependency"), recorded)
+
+    // Without the claim the newer release answers nothing.
+    val unclaimed = failed(standInRun(None, List("stand_dep@1.1.0")))
+    assert(
+      unclaimed.contains(
+        "public dependency stand_dep 1.0.0 is not declared; stand_dep 1.1.0 is declared, " +
+          "but not as standing in for 1.0.0"
+      ),
+      unclaimed
+    )
+  }
+
+  test("a projection of a graph without stand-ins names no recorded release") {
+    val (state, _) = run(args("descriptor.json", descriptorOnly = false), fixtureState)
+      .fold(error => fail(error.getMessage), identity)
+    assert(!text(state, "implementation.json").contains("\"recorded\""))
   }
 
   test("serialized root and dependency versions fail before descriptor or signature output") {

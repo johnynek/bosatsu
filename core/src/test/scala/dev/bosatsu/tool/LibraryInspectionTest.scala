@@ -104,4 +104,41 @@ class LibraryInspectionTest extends munit.ScalaCheckSuite {
     rejects(readContext(context(valid.replace("[\"sha256:abc\"]", "[]"))), "at least one recorded hash")
     rejects(readContext("{not json}"), "invalid JSON")
   }
+
+  test("a declared file may name the older releases of its major version it stands in for") {
+    val valid = entry("parser", "1.2.0", "deps/parser.bosatsu_lib", "sha256:abc")
+    def standingInFor(versions: String): String =
+      context(valid.replace("\"hashes\"", s"\"stands_in_for\":$versions,\"hashes\""))
+    def versions(json: String): List[List[String]] =
+      readContext(json).fold(error => fail(error.getMessage), identity)
+        .libraries.map(_.standsInFor.map(_.render))
+
+    assertEquals(versions(context(valid)), List(Nil))
+    assertEquals(versions(standingInFor("[]")), List(Nil))
+    assertEquals(
+      versions(standingInFor("""["1.0.0","1.1.3","1.2.0-rc.1"]""")),
+      List(List("1.0.0", "1.1.3", "1.2.0-rc.1"))
+    )
+    val releases = readContext(standingInFor("""["1.0.0"]"""))
+      .fold(error => fail(error.getMessage), identity)
+      .releases.fold(fail(_), identity)
+    val parser = dev.bosatsu.library.Name("parser")
+    def version(text: String) =
+      dev.bosatsu.library.Version.parser.parseAll(text).fold(error => fail(error.toString), identity)
+    assertEquals(
+      releases.resolve((parser, version("1.0.0"))),
+      Right((parser, version("1.2.0")))
+    )
+
+    // Not older, another major version, itself, and not a version at all.
+    List("1.2.1", "1.3.0", "2.0.0", "0.9.0", "1.2.0").foreach { bad =>
+      rejects(
+        readContext(standingInFor(s"""["1.0.0","$bad"]""")),
+        s"parser 1.2.0 cannot stand in for $bad",
+        "stands_in_for"
+      )
+    }
+    rejects(readContext(standingInFor("""["one"]""")), "couldn't parse semver")
+    rejects(readContext(standingInFor("\"1.0.0\"")), "stands_in_for")
+  }
 }

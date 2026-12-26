@@ -4,8 +4,16 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{PackageName, PlatformIO}
-import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, PreviousLibrary, Version}
+import dev.bosatsu.hashing.{Algo, Hashed}
+import dev.bosatsu.library.{
+  DecodedLibrary,
+  LibConfig,
+  Library,
+  LibraryDigests,
+  Name,
+  PreviousLibrary,
+  Version
+}
 import dev.bosatsu.library.LibConfig.PackageFilter
 import dev.bosatsu.tool.{CliException, Output}
 import org.typelevel.paiges.Doc
@@ -138,6 +146,14 @@ object AssembleCommand {
           help = "previous version of this library (.bosatsu_lib)"
         )
         .orNone
+    val prevUrisOpt =
+      Opts
+        .options[String](
+          "previous_uri",
+          help =
+            "URI where the previous version can be fetched, recorded in this library's history (repeatable, needs --previous_lib)"
+        )
+        .orEmpty
     val defaultMainOpt =
       Opts
         .option[PackageName](
@@ -174,6 +190,7 @@ object AssembleCommand {
       pubDepsOpt,
       privDepsOpt,
       prevLibOpt,
+      prevUrisOpt,
       defaultMainOpt,
       docBaseUrlOpt,
       outputOpt
@@ -195,11 +212,23 @@ object AssembleCommand {
             pubDepPaths,
             privDepPaths,
             prevLibPath,
+            prevUris,
             defaultMain,
             docBaseUrl,
             outputPath
         ) =>
           for {
+            _ <-
+              if (prevUris.nonEmpty && prevLibPath.isEmpty)
+                moduleIOMonad.raiseError[Unit](
+                  CliException(
+                    "--previous_uri needs --previous_lib",
+                    Doc.text(
+                      "--previous_uri records where the library given by --previous_lib can be fetched."
+                    )
+                  )
+                )
+              else moduleIOMonad.unit
             packs <- readPackages(packagePaths)
             pubDepsWithPath <- pubDepPaths.traverse { path =>
               for {
@@ -269,7 +298,10 @@ object AssembleCommand {
             prevDesc = prevLib.map { prev =>
               proto.LibDescriptor(
                 version = Some(prev.version.toProto),
-                hashes = prev.hashValue.toIdent :: Nil
+                hashes = LibraryDigests.idents(
+                  Hashed(prev.hashValue, prev.protoLib)
+                ),
+                uris = prevUris.distinct
               )
             }
             conf = LibConfig(
