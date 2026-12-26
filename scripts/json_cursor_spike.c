@@ -3,6 +3,7 @@
 #include "parser.c"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #define GENERATED bsts_glob_Bosatsu_l_Json_l_parse__Json

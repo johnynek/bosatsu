@@ -2,6 +2,7 @@
 #include "probe.c"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #define GENERATED(name) bsts_glob_CursorProbe_l_##name
