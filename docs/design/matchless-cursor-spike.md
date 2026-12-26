@@ -7,9 +7,10 @@ checks the end as part of the step. Its benchmark function shrinks from
 27 to 17 Matchless nodes. No public externals or intermediate `Option`
 values are needed.
 
-The C target is a few percent of a good hand-written implementation for
-each pattern. The [native comparison](#native-comparison) measures all
-eleven fixtures, including guarded and capturing patterns. The
+The goal is for generated C to run within a few percent of a good
+hand-written implementation of each pattern. The
+[native comparison](#native-comparison) measures all eleven fixtures,
+including guarded and capturing patterns. The
 [JSON benchmark](#json-parser) measures the complete parser. Its performance
 is still far from the target even though the individual patterns are close.
 
@@ -114,6 +115,9 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
   beginning at its output cursor. This preserves the existing C optimization
   for folds whose only use of the tail is the next iteration. A `RequireEnd`
   test would impose an additional constraint and cannot use that rewrite.
+  In either mode, when the fold uses the character, the C backend reuses
+  the lead byte for ASCII and decodes a multibyte character from the
+  original string. This also works across counting block boundaries.
 
 For `"p${_}a${_}b"`, the generated predicate checks the prefix and suffix
 before looking for `a`. A missing `b` rules out every split. The final
@@ -213,104 +217,141 @@ do not establish performance for arbitrary patterns or complete parsers.
 
 ### JSON parser
 
-On the three repository files, enabling the spike reduced median paired
-parse time by **14–16%**. The [checked-in parser](../../test_workspace/Bosatsu/Json.bosatsu)
-still took **232–585 times** as long as the [hand-written C parser](../../scripts/json_cursor_spike.c).
-The largest problem is repeatedly rebuilding the remaining input in
-`drop_ws`. Changing only that function in a benchmark copy reduced the
-gap to **12–28 times** on those files.
+On three repository documents, the [Bosatsu parser](../../test_workspace/Bosatsu/Json.bosatsu)
+compiled to C takes **4.19–9.89×** as long as [hand-written C](../../scripts/json_cursor_spike.c)
+with the spike off and **2.49–3.70×** with it on. Enabling the spike
+cut paired parse time by **42–63%** and won every round on these files.
+The full parser is still well outside the goal of a few percent.
 
-Reproduce from the repository root with the same dependencies as above.
+#### What changed
+
+- `drop_ws` consumes just the four JSON whitespace characters at the
+  front of the input. It returns the remaining string as soon as the next
+  character is something else. Previously, calling it between tokens in a
+  1,025-byte compact array rebuilt suffixes totaling 526,849 bytes.
+- `parse_Json` counts the document's code points once to bound its explicit
+  stack machine. Both string loops recurse on strict suffixes. The outer
+  loop splits at the next quote. The inner loop consumes backslash escapes
+  within that chunk. A final unpaired backslash means the quote was escaped,
+  so the outer loop continues. Hex digits and surrogate pairs are checked
+  before conversion. Each new scan stays within the current chunk or starts
+  after the last quote.
+- A string without escapes can reuse its matched slice. The parser checks
+  each plain run for control characters with a fold. C iterates over the
+  original UTF-8 bytes and handles ASCII directly in both compiler modes.
+  Escaped strings collect runs and decoded escapes in reverse order and
+  concatenate once. Number parsing also avoids concatenating a single
+  digit or an empty sign.
+- No new Matchless nodes, externals or unchecked Bosatsu operations were
+  needed. The parser keeps its stack-safe state machine and integer and
+  floating-point conversions.
+
+At `45dec9a72` the enabled parser took 232–585× the C time on the three
+files. A copy changing only whitespace handling took 12–28×. Those runs
+used the earlier C reference, which accepted raw DEL. The comparison below
+matches the existing Bosatsu `is_ascii_control` rule on both sides. Raw
+DEL is rejected and escaped `\u007f` is accepted. Treat the older timings as
+historical measurements.
+
+To account for clock speed changes, a separate ten-round run interleaved
+the original binaries from `45dec9a72` and the updated binaries on the same
+three documents. Median paired speedups include the parser edits and the
+C fold change, holding the spike setting fixed.
+
+| Input | Speedup with spike off | Speedup with spike on |
+| --- | ---: | ---: |
+| Dependencies | 36.8× | 82.3× |
+| Library config | 43.8× | 99.2× |
+| Code plan | 160.7× | 227.1× |
+
+In a separate untimed check, counters at entry to the generated
+`length_String` recorded one call per parse in both modes on all 167 inputs.
+The compact records went from 81 calls covering 49,230 UTF-8 bytes to one
+covering 1,162. The array of 512 one-character strings needed one call
+covering 2,049 bytes.
+
+#### Reproduce
 
 ```sh
-python3 scripts/json_cursor_spike.py target/json-cursor --runs 10
+python3 scripts/json_cursor_spike.py target/json-cursor --runs 12
 python3 scripts/json_cursor_spike.py target/json-cursor --reuse --sanitize
 ```
 
-The [Scala driver](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/JsonCursorSpike.scala)
-compiles `Bosatsu/Json.parse_Json` with its dependencies in separate JVMs
-for each flag setting. Each JVM also compiles a diagnostic copy where
-`drop_ws` loops over leading spaces, tabs, line feeds and carriage returns
-using string patterns. The production source stays unchanged. The
-[runner](../../scripts/json_cursor_spike.py) checks that the original
-matches the file on disk and that each pair uses identical source.
-It saves the source copies, generated C, inputs and `samples.json`.
+The [driver](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/JsonCursorSpike.scala)
+typechecks the real parser and dependencies in fresh JVMs with
+`bosatsu.cursorSpike` off and on. The [runner](../../scripts/json_cursor_spike.py)
+verifies the source against the checked-in file and checks the lowering
+in the generated C. It saves the source, generated C, inputs and
+`samples.json`. Regenerate after changing the compiler or its dependencies.
 
-Both parsers take an existing UTF-8 Bosatsu string and materialize the
-complete `Option[Json]` with the same GC, constructors, ordered object
-entries and list representation. The C parser uses recursive descent,
-advances a byte pointer and links fresh list cells in source order. It
-shares unescaped string ranges when the runtime permits and decodes
-escapes into a reusable buffer. It uses the runtime conversions for large
-integers, floats and quoted non-finite values. It limits recursion to
-256 levels, whereas the Bosatsu parser uses an explicit stack. The deepest
-test has 64 nested arrays. Each of the four builds matched the C reference
-on 141 inputs, also under UBSan. Checks compare acceptance and `eq_Json`
-on the full result outside the timed region. Cases include malformed JSON,
-duplicate keys, surrogate pairs, escaped NUL, big integers and 100 seeded
-examples.
+Each parser takes a Bosatsu UTF-8 string and builds a full `Option[Json]`
+with the same GC, constructors, lists and ordered object entries. C uses
+recursive descent, a byte pointer, a reusable escape buffer and direct
+linking of fresh list cells. It uses the same conversions for big integers,
+floats and quoted non-finite numbers. The reference caps recursion at 256
+levels. The comparison includes 64 nested arrays. A separate
+[Value test](../../core/src/test/scala/dev/bosatsu/BosatsuJsonTest.scala)
+exercises 4,096 levels in Bosatsu.
+
+Both builds matched the reference on 167 inputs, including under UBSan.
+Checks compare acceptance and `eq_Json` on complete results outside the
+timings. The corpus includes malformed input, duplicate keys, surrogate
+pairs, escapes, multibyte text, arbitrary-precision integers and 100
+seeded examples. A separate differential check compared every quoted
+sequence of zero to five fragments drawn from `a`, a quote, a
+backslash, `n`, `\u0041`, `\ud834`, `\udd1e`, a raw tab and `👋`.
+Both modes agreed with C on all 66,430 strings, including the 4,193
+that parsed successfully.
 
 #### End-to-end times
 
 Times are **microseconds per parse** on arm64 with Apple Clang 21 and
-`-O3 -flto`. Off and on use the checked-in parser. Trim off and trim on
-use the diagnostic copy. Ratios are median paired time ratios to hand C
-with the spike enabled. A ratio of 1 would be even.
+`-O3 -flto`. Twelve rounds rotate and reverse process order, using a fresh
+GC heap per implementation and round. Each process warms up and calibrates
+repetitions per input, then measures five batches with a monotonic clock.
+The table shows medians of the per-process medians. Ratios use paired
+times within each round before taking the median. Input construction,
+file I/O, comparison and rendering are outside the timed region.
 
-| Input | Bytes | Off | On | Trim off | Trim on | Hand C | On / C | Trim on / C |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Dependencies](../../c_runtime/deps.json) | 779 | 431 | 335 | 56.2 | 18.1 | 1.24 | 268× | 14.8× |
-| [Library config](../../test_workspace/core_alpha_conf.json) | 1,056 | 664 | 533 | 84.2 | 26.6 | 2.26 | 232× | 11.9× |
-| [Code plan](../code-plans/2334-scalawasiz3-failure.json) | 5,795 | 4,514 | 3,524 | 561 | 168 | 6.04 | 585× | 28.0× |
-| One record | 71 | 14.4 | 10.7 | 5.15 | 1.78 | 0.215 | 49.6× | 8.2× |
-| 16 compact records | 1,162 | 2,700 | 2,265 | 83.1 | 29.8 | 3.55 | 639× | 8.4× |
-| Same records, indented | 2,059 | 4,888 | 4,291 | 104 | 34.5 | 4.01 | 1,070× | 8.7× |
-| One ASCII string | 1,026 | 123 | 38.9 | 110 | 30.7 | 0.860 | 44.8× | 35.7× |
-| One string with escapes | 1,022 | 43.7 | 23.6 | 33.2 | 14.5 | 1.32 | 17.7× | 11.0× |
-| 32 digits in an array | 65 | 29.2 | 23.1 | 7.38 | 3.20 | 0.305 | 75.8× | 10.5× |
-| 128 digits in an array | 257 | 377 | 312 | 28.0 | 12.5 | 1.17 | 267× | 10.6× |
-| 512 digits in an array | 1,025 | 5,828 | 4,757 | 115 | 51.7 | 4.67 | 1,003× | 11.1× |
+| Input | Bytes | Off | On | Hand C | On / off | On / C |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Dependencies](../../c_runtime/deps.json) | 779 | 27.9 | 10.3 | 2.72 | 0.37× | 3.70× |
+| [Library config](../../test_workspace/core_alpha_conf.json) | 1,056 | 35.1 | 13.8 | 4.89 | 0.41× | 2.77× |
+| [Code plan](../code-plans/2334-scalawasiz3-failure.json) | 5,795 | 60.4 | 35.4 | 14.2 | 0.58× | 2.49× |
+| Plain ASCII string | 1,026 | 5.88 | 4.62 | 1.94 | 0.79× | 2.40× |
+| Sparse escapes, Greek | 994 | 8.38 | 5.22 | 2.34 | 0.62× | 2.24× |
+| Dense escapes, surrogate pairs | 1,022 | 54 | 30.7 | 2.64 | 0.57× | 12.20× |
+| Mixed numbers | 1,465 | 130 | 74.2 | 11.1 | 0.60× | 7.12× |
+| One record | 71 | 5.48 | 2.27 | 0.477 | 0.44× | 4.72× |
+| 16 compact records | 1,162 | 86.2 | 34.9 | 7.77 | 0.42× | 4.64× |
+| 16 indented records | 2,059 | 127 | 45.1 | 9.09 | 0.35× | 5.02× |
+| 32 single-digit integers | 65 | 13.9 | 5.07 | 0.679 | 0.36× | 7.38× |
+| 32 short strings | 129 | 14.4 | 6 | 2.42 | 0.44× | 2.47× |
+| 128 single-digit integers | 257 | 52.7 | 22.2 | 2.62 | 0.42× | 8.19× |
+| 128 short strings | 513 | 53.9 | 24.1 | 9.7 | 0.44× | 2.43× |
+| 512 single-digit integers | 1,025 | 219 | 84.2 | 11.1 | 0.39× | 7.90× |
+| 512 short strings | 2,049 | 226 | 96.6 | 40.2 | 0.44× | 2.49× |
 
-Each of ten rounds starts a fresh process for each implementation, rotating
-and reversing the order to balance position and keep GC heaps independent.
-Each process warms up and calibrates repetitions per input, then measures
-five batches with a monotonic clock. The table uses the median of the
-per-process medians. Ratios are computed within rounds before taking the
-median, so they can differ from dividing table entries. Allocation and GC
-timings varied, particularly for indented records. The spike was faster
-in seven of ten rounds on that input. File I/O, input construction, tree
-comparison and rendering are outside the timings.
+#### Remaining costs
 
-#### What dominates
+For 32, 128 and 512 short strings, the enabled parser took 6.0, 24.1
+and 96.6 µs, with 15, 60 and 240 KiB of GC allocations. Both measurements
+grew approximately in proportion to the item count. For 512 integers,
+allocations fell from 33.1 MiB in the original enabled parser to 309 KiB,
+compared with 32 KiB in C.
 
-1. **Whitespace handling scales quadratically on token-dense inputs.**
-   Each `drop_ws` builds a character list from the whole suffix, reverses
-   it, skips whitespace and converts what remains back to a string. Even
-   a compact array pays this cost. A separate untimed run counted calls
-   and summed the input byte lengths at entry to the generated `drop_ws`.
-   For 32, 128 and 512 single-digit integers it visited 2,209, 33,409 and
-   526,849 bytes respectively. For an input of `n` bytes, the parser trims
-   the whole input, trims after the opening bracket and then trims suffixes
-   of lengths `n-1` down to zero. That sums to `2n-1 + n(n-1)/2` bytes.
-   The last input has only 1,025 bytes. With the spike on, GC allocation
-   per parse fell from 33.1 MiB to 400 KiB
-   when only `drop_ws` changed. Hand C used 32 KiB. These are estimates
-   from `GC_get_total_bytes`, excluding ordinary `malloc` scratch storage.
-2. **String parsing still scans and allocates per character.** The
-   generated `parse_string_tail_with_budget` tries escape prefixes, uses
-   `uncons_String` for the control-character guard, reads the character
-   again, takes a suffix and conses a part. The trim experiment still
-   allocated 177 KiB of GC storage for the 1,026-byte ASCII input. Hand C
-   takes the whole plain run as one slice. Both parsers then check string
-   values for non-finite floats. The Bosatsu parser
-   also calls `length_String` on the entire remaining suffix for each
-   opening quote. The 16 compact records caused 81 length calls over
-   49,230 bytes including the initial document length.
-3. **Next steps.** Start with the prefix-only whitespace loop. Reuse the
-   document budget for strings, share the character test across arms and
-   keep a cursor across iterations. Copy or slice a run of plain text
-   once. Recheck integer arrays separately because even without quoted
-   strings the trim version still takes about eleven times as long as C.
+The code plan used 51.9 KiB with the spike off, 30.7 KiB on and 6.6 KiB
+in C. The plain string used 0.41 KiB with the spike on, while dense
+escapes took 82.4 KiB. These estimates use `GC_get_total_bytes` and
+exclude C's ordinary `malloc` scratch buffer.
+
+Each whitespace step can still create a new suffix. The generated parser
+allocates state transitions, list cells and numeric token fragments.
+The escape-heavy case also creates intermediate digit options and decoded
+parts. The gap on integer arrays shows that optimizing strings alone cannot
+close the gap for the full parser. Measure cursor reuse across loop
+iterations and elimination of temporary parser states separately before
+considering more instructions.
 
 ### Initial three-node comparison
 

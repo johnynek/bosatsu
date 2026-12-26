@@ -105,6 +105,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     topLevelValue("json_test_render_budget")
   private lazy val renderWithBudgetFunction =
     topLevelValue("json_test_render_with_budget")
+  private lazy val publicParseFunction = topLevelValue("parse_Json")
   private lazy val publicRenderFunction = topLevelValue("render_Json")
 
   private def callIntFunction(fn: Value, arg: Value): Int =
@@ -128,6 +129,12 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
       case Value.VOption(Some(Value.Str(value))) => Some(value)
       case Value.VOption(None)                   => None
       case other => fail(s"expected an Option[String] result, got $other")
+    }
+
+  private def callPublicParse(input: String): Option[Value] =
+    publicParseFunction.applyAll(NonEmptyList.one(Value.Str(input))) match {
+      case Value.VOption(result) => result
+      case other => fail(s"expected an Option[Json] result, got $other")
     }
 
   private def callPublicRender(value: Value): String =
@@ -236,7 +243,15 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
 
   private def genText: Gen[String] =
     Gen.choose(0, 8).flatMap { size =>
-      Gen.listOfN(size, Gen.alphaChar).map(_.mkString)
+      // Include escapes and supplementary code points, but exclude spellings
+      // such as "NaN" that parse as non-finite floats by design.
+      val special = Gen.oneOf(
+        "0", " ", "€", "👋", "\\", "\"", "\b", "\f", "\n", "\r", "\t", "\u0000"
+      )
+      val part = Gen.frequency(3 -> Gen.alphaChar.map(_.toString), 2 -> special)
+      Gen.listOfN(size, part).map(_.mkString).suchThat { text =>
+        !Set("nan", "inf", "infinity")(text.trim.toLowerCase)
+      }
     }
 
   private def genJsonAt(depth: Int): Gen[JsonModel] = {
@@ -277,6 +292,39 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     }
     assert(testValue.assertions > 0)
     assertEquals(testValue.failureCount, 0)
+  }
+
+  property("parse_Json recovers the independent model with surrounding whitespace") {
+    forAllNoShrink(genJson) { model =>
+      val text = expectedJson(model)
+      callPublicParse(s"\t \n$text\r ").contains(toBosatsuValue(model))
+    }
+  }
+
+  test("parse_Json preserves repeated keys and many short strings") {
+    val model = ObjectModel(List.tabulate(512) { i =>
+      s"k${i % 7}" -> StringModel(s"👋$i")
+    })
+    val text = expectedJson(model)
+    assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
+    assertEquals(callPublicParse(text.dropRight(2)), None)
+  }
+
+  test("parse_Json handles long whitespace and escape runs without growing the stack") {
+    val padding = " \r\t\n" * 512
+    val value = "a\"\\\n👋" * 512
+    val text = expectedJsonString(value)
+    assertEquals(
+      callPublicParse(padding + text + padding),
+      Some(toBosatsuValue(StringModel(value)))
+    )
+    assertEquals(callPublicParse(text.dropRight(1)), None)
+  }
+
+  test("parse_Json retains its explicit stack for deeply nested arrays") {
+    val text = "[" * 4096 + "null" + "]" * 4096
+    assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
+    assertEquals(callPublicParse(text.dropRight(1)), None)
   }
 
   test("scalar and empty containers each count as one node") {

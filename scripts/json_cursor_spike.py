@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = ("base", "cursor", "trim-base", "trim-cursor")
+VARIANTS = ("base", "cursor")
 
 
 def corpus(directory):
@@ -24,23 +24,35 @@ def corpus(directory):
         "config": (ROOT / "test_workspace/core_alpha_conf.json").read_text(),
         "plan": (ROOT / "docs/code-plans/2334-scalawasiz3-failure.json").read_text(),
         "ascii": json.dumps("abcd" * 256),
+        "sparse": json.dumps(('α' * 60 + '"\\') * 8, ensure_ascii=False),
         "escaped": json.dumps("x\n👋\t" * 60),
+        "numbers": json.dumps([12345, -73042, 0.125, -1.25e-9, 10**30] * 24,
+                              separators=(",", ":")),
         "record": json.dumps(records[1], ensure_ascii=False, separators=(",", ":")),
         "records": json.dumps(records, ensure_ascii=False, separators=(",", ":")),
         "pretty": json.dumps(records, ensure_ascii=False, indent=2),
     }
     for n in (32, 128, 512):
         cases[f"ints-{n}"] = "[" + ",".join(str(i % 10) for i in range(n)) + "]"
+        cases[f"strings-{n}"] = json.dumps(["x"] * n, separators=(",", ":"))
     valid = [
+        "[0,-0,-0.0,1.0e-9,1e+3,1E-3,10,20,12345,-42]",
         "null", " true ", "\r\n[false,{},[]]\t", "-0", "-1.25E+12",
+        json.dumps("a" * 127 + "👋\u007e€" * 64, ensure_ascii=False),
+        r'"\u007f"', r'"a\\\"b\u1234c\\\\"', r'{"x\"y": "a\"b\\c𝄞👋\\"}',
         "123456789012345678901234567890", '"Infinity"', '"NaN"',
         r'{"a":1,"a":2,"b":"\u0000\u00a9\uD83D\uDC4B"}',
         r'"\\\/\"\b\f\r\n\t"', "[" * 64 + "0" + "]" * 64,
+        ' \r{\n" a " \t:\r " b ", \n "c" : [\ttrue \r, null ]\t} \n',
+        r'"a\"b\\c\uD834\uDD1E\ud83d\udc4b\u0000z"',
     ]
     invalid = [
         "", " ", "t", "false!", "[1,]", '{"a":}', "[}", "1.", "01", "1e-",
         "null null", '"unfinished', '"\x00"', r'"\q"', r'"\u12x4"',
         r'"\uD83D"', r'"\uDC4B"', r'"\uD83D\u005A"', '{"a":1,}',
+        '"a\\"b\nc"', '"a' + 'x' * 127 + '\x01b"', '"👋\x1f"', r'"a\u1\"234"',
+        '"\x7f"', '\vnull', '[\f0]', r'"\u123"', r'"\uD83D\uDC4"', '"a\\',
+        r'"a\"', r'"\uD83D\\uDC4B"', r'"\uFFＦF"', '"a\nb"',
     ]
     rng = random.Random(42)
 
@@ -70,25 +82,20 @@ def compile_all(out, reuse, sanitize):
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--libs", "--cflags", "libuv", "bdw-gc"], text=True))
     if not reuse:
-        for mode in ("base", "cursor"):
+        for mode in VARIANTS:
             subprocess.run([
                 "sbt", "-Dsbt.supershell=false", f"-Dbosatsu.cursorSpike={str(mode == 'cursor').lower()}",
                 f'coreJVM/Test/runMain dev.bosatsu.matchless.JsonCursorSpike "{ROOT}" "{out / mode}"'
             ], cwd=ROOT, check=True)
     original = (ROOT / "test_workspace/Bosatsu/Json.bosatsu").read_bytes()
     binaries = {}
-    for variant in VARIANTS:
-        mode = variant.split("-")[-1]
-        form = "trim" if variant.startswith("trim-") else "original"
-        directory = out / mode / form
-        source = (directory / "Json.bosatsu").read_bytes()
-        if source != (out / "base" / form / "Json.bosatsu").read_bytes():
-            raise ValueError(f"mismatched parser sources for {form}")
-        if form == "original" and source != original:
+    for mode in VARIANTS:
+        directory = out / mode
+        if (directory / "Json.bosatsu").read_bytes() != original:
             raise ValueError("regenerate stale Bosatsu/Json sources")
         generated = (directory / "parser.c").read_text()
         if ("bsts_cursor_matches(" in generated) != (mode == "cursor"):
-            raise ValueError(f"wrong cursor lowering in {variant}")
+            raise ValueError(f"wrong cursor lowering in {mode}")
         binary = directory / ("bench-san" if sanitize else "bench")
         options = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if sanitize else []
         subprocess.run([
@@ -99,7 +106,7 @@ def compile_all(out, reuse, sanitize):
               for name in ("Predef", "Num_l_Float64", "Lazy", "Eval")),
             *flags, "-o", binary
         ], cwd=ROOT, check=True)
-        binaries[variant] = binary
+        binaries[mode] = binary
     return binaries
 
 
@@ -131,7 +138,7 @@ def benchmark(out, binaries, cases, runs):
     (out / "samples.json").write_text(json.dumps(results, indent=2))
     median = statistics.median
     for metric, unit in enumerate(("microseconds/parse", "GC KiB/parse")):
-        print(unit, "bytes", *order, "cursor/base", "cursor/hand", "trim-cursor/hand")
+        print(unit, "bytes", *order, "cursor/base", "cursor/hand", "base/hand")
         for name in cases:
             measurements = {
                 mode: [median(x[metric] for x in row[mode][name]) for row in results]
@@ -145,14 +152,14 @@ def benchmark(out, binaries, cases, runs):
             print(name, (directory / name).stat().st_size,
                   *(f"{median(measurements[m]) / scale:.3f}" for m in order),
                   f"{ratio('cursor', 'base'):.3f}", f"{ratio('cursor', 'hand'):.2f}",
-                  f"{ratio('trim-cursor', 'hand'):.2f}")
+                  f"{ratio('base', 'hand'):.2f}")
 
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("out", type=Path)
     args.add_argument("--reuse", action="store_true", help="reuse generated C sources")
-    args.add_argument("--runs", type=int, default=10)
+    args.add_argument("--runs", type=int, default=12)
     args.add_argument("--sanitize", action="store_true", help="check with UBSan and skip timing")
     opts = args.parse_args()
     if opts.runs < 1:

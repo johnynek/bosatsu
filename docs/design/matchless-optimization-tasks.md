@@ -300,9 +300,14 @@ and allocations independently of the number of IR loops.
   against hand-written C with the spike off and on. Measure time and GC
   allocation, including escape prefixes and four consecutive hex characters.
   Isolate the cost of `drop_ws` with a separate source copy.
-- [ ] In [Bosatsu/Json](../../test_workspace/Bosatsu/Json.bosatsu), trim only
-  leading whitespace and avoid counting the whole suffix for each string
-  budget. Retain the termination bounds and remeasure the complete parser.
+- [x] In [Bosatsu/Json](../../test_workspace/Bosatsu/Json.bosatsu), consume
+  only leading JSON whitespace and count the input once for the document
+  budget. Use structural recursion on string chunks and escapes. [Remeasure
+  the complete parser](matchless-cursor-spike.md#json-parser) with both
+  lowerings and compare complete trees against C.
+- [ ] Reduce temporary allocations in the JSON benchmark. Measure whitespace
+  and digit runs, parser state transitions and escaped strings separately.
+  Preserve arbitrary precision, ordered duplicate keys and stack safety.
 - [ ] Measure generated code size, scans, allocations and throughput for short
   and long subjects, hits and misses. Include equivalent list workloads for
   splices, late failures and captures.

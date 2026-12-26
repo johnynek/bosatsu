@@ -48,10 +48,10 @@ static BValue read_string(Reader *r) {
     if (!take(r, '"')) return 0;
     size_t used = 0;
     for (;;) {
-        // Input is a well-formed Bosatsu String. Only ASCII bytes are special.
+        // Bosatsu/Json uses is_ascii_control, which also rejects raw DEL.
         const char *start = r->p;
         while (r->p != r->end && (unsigned char)*r->p >= 32 &&
-               *r->p != '"' && *r->p != '\\') ++r->p;
+               *r->p != 127 && *r->p != '"' && *r->p != '\\') ++r->p;
         size_t n = (size_t)(r->p - start);
         if (take(r, '"')) {
             if (!used) return bsts_string_from_utf8_bytes_static(n, start);
