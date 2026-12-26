@@ -1,11 +1,11 @@
 # Matchless cursor spike
 
-The [six string instructions](matchless-optimization-tasks.md#string-instructions)
-keep the search order of the original spike and remove its compiler-only
-functions. The segmented predicate shrinks from 34 to 22 structural nodes.
-The C split still takes about 15 ns and the Unicode head-and-tail case
-improves on all three backends. There are tradeoffs. In this run a segmented
-hit takes slightly longer in C and a segmented miss takes longer in Value.
+The [three string instructions](matchless-optimization-tasks.md#string-instructions)
+are `StringFind`, `StringNext` and `StringSlice`. They preserve the bounded
+search and retry order of the six-node spike. An exact character match now
+checks the end as part of the step. Its benchmark function shrinks from
+27 to 17 Matchless nodes. No public externals or intermediate `Option`
+values are needed.
 
 ## Reproduce
 
@@ -55,11 +55,12 @@ do
 done
 ```
 
-The earlier implementation is at `d1a92e14c`. It needs its own checkout
-and matching C header. Its driver covers the original nine fixtures. For
-the comparison below, the two additional character fixtures were also run
-on that compiler before replacing the synthetic calls. Both used the
-general character matcher there.
+The six-node baseline is `11b5804aa`. To reproduce the comparison, use
+its own checkout with its matching C header and generated code checks.
+Apply just the `one` and `one_miss` timing additions in the Scala, C and
+Python drivers to that checkout. Both drivers already define the same
+`one` function. Compare `probe.bosatsu` and `laws.bosatsu` across checkouts
+before timing. The earlier synthetic-call spike is at `d1a92e14c`.
 
 ## What changed
 
@@ -68,18 +69,18 @@ general character matcher there.
   list lowerings share this decision. Lists visit the last cell in traversal
   order. Strings can check the end first.
 - [StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
-  emits `StringPrefix`, `StringSuffix`, `StringFind` and `StringNext` as
-  predicates. They write optional results only on success. `StringSlice`
-  materializes captures. `StringEnd` supplies the final boundary for an
-  exact character match. No synthetic globals, additional source functions,
-  failure sentinels in Matchless or extra list nodes are needed.
+  emits `StringFind` with a static anchor. Prefix, suffix and first-match
+  searches all use the same half-open range and optional start and end
+  outputs. `StringNext` either advances one character or requires that
+  character to exhaust the input. Both predicates write only on success.
+  `StringSlice` materializes captures.
 - The [C helpers](../../c_runtime/bosatsu_runtime.h) receive UTF-8 literals
-  with byte lengths and optional output pointers. A character is already
-  represented as a tiny UTF-8 string. The next step reads the leading byte,
-  packs the requested bytes and advances by that width. On arm64 the linked
-  segmented predicate calls only `memchr`. The prefix and suffix predicates
-  make no calls. Packing cursors as unsigned 63-bit offsets removed a slow
-  path for arbitrary precision integers from the segmented hit.
+  with byte lengths, constant modes and optional output pointers. Clang
+  can specialize each call. A character is a tiny UTF-8 string. The next
+  step reads the leading byte, packs the requested bytes and advances by
+  that width. On arm64 the linked segmented predicate calls only `memchr`.
+  The prefix, suffix and exact character predicates make no calls. Cursors
+  fit in an unsigned 63-bit offset.
 - Python emits `startswith`, `endswith`, `in`, bounded `find`, indexing
   and slices. A search writes both endpoints from one `find`. For a step
   known to succeed under `Always`, Python can skip the length test.
@@ -91,9 +92,10 @@ general character matcher there.
   positions still use ordinary cells. Unsupported shapes use the ordinary
   interpreter. No mutable scratch storage is shared between calls.
 - [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
-  also recognizes a character step followed by a slice of the same subject
+  recognizes an `Advance` step followed by a slice of the same subject
   beginning at its output cursor. This preserves the existing C optimization
-  for folds whose only use of the tail is the next iteration.
+  for folds whose only use of the tail is the next iteration. A `RequireEnd`
+  test would impose an additional constraint and cannot use that rewrite.
 
 For `"p${_}a${_}b"`, the generated predicate checks the prefix and suffix
 before looking for `a`. A missing `b` rules out every split. The final
@@ -102,10 +104,10 @@ before looking for `a`. A missing `b` rules out every split. The final
 ```clojure
 (fn [s]
   (if (let-mut [!26]
-        (and (str/prefix? s 0 "p" !26)
+        (and (str/find? :prefix s 0 nil "p" nil !26)
              (let-mut [!27]
-               (and (str/suffix? s !26 "b" !27)
-                    (str/find? s !26 !27 "a" nil nil)))))
+               (and (str/find? :suffix s !26 nil "b" !27 nil)
+                    (str/find? :anywhere s !26 !27 "a" nil nil)))))
     true
     false))
 ```
@@ -116,15 +118,65 @@ only `aa`. Bounding the find by the suffix start rejects the input. On
 in `aaa` can retry the delimiter `aa` at its second occurrence by advancing
 one code point from the first match's start.
 
+For `"$.{c}"`, the test is `(str/next? :require-end s 0 !0 nil)`.
+The C helper compares the leading UTF-8 width with the available bytes
+before packing the character. Python checks `len(s) == 1` before indexing.
+Value checks the UTF-16 width of the first code point. No backend needs a
+second cursor, a separate end lookup or a cursor comparison instruction.
+
 ## Measurements
 
-All times are nanoseconds per call on macOS arm64, Apple Clang 21
-(`-O3 -flto`), CPython 3.9.6 and Java 21. Each arrow compares the
-**synthetic-call spike → six nodes**. Lower is better. The C and Python
+### Three-node comparison
+
+Compare the six-node spike with the three-node spike on the same inputs.
+Times below are median nanoseconds per call over six pairs, alternating
+which version ran first. Each process timed five batches after warmup
+and reported their median. Each Value measurement used a fresh JVM.
+Both versions used the same Bosatsu source and replay cases. The C binary
+was built with Apple Clang 21, `-O3 -flto` on arm64. Python ran on CPython
+3.9.6 and Value on Java 21. Compare columns within this run because the
+host ran at different speeds during the earlier experiments.
+
+The `one` fixture matches `"$.{c}"` and tests whether `c` is `👋`. The
+hit uses `👋` and the miss uses `👋a`. The latter lets `RequireEnd` reject
+the input before materializing or storing the first character. Other
+workloads use the 256-character padding described below.
+
+| Six nodes → three nodes | C | Python | Value |
+| --- | ---: | ---: | ---: |
+| Exact character hit | 3.92 → 3.26 | 259.5 → 175.3 | 243.5 → 142 |
+| Exact character miss | 4.15 → 2.43 | 232.0 → 121.6 | 171.5 → 80.5 |
+| Prefix miss | 2.23 → 2.31 | 175.3 → 179.3 | 93.5 → 99 |
+| Suffix miss | 1.83 → 1.84 | 174.6 → 183.0 | 115 → 59.5 |
+| Containment miss | — | 219.9 → 206.5 | 234 → 226.5 |
+| First `=` split | 29.22 → 30.05 | 426.7 → 418.3 | 357.5 → 265.5 |
+| Segmented miss | 2.30 → 2.30 | 340.0 → 321.3 | 71.5 → 66 |
+| Segmented hit | 5.99 → 5.54 | 594.9 → 566.3 | 225 → 221 |
+| Unicode head and tail | 19.90 → 15.61 | 325.7 → 306.4 | 358 → 261 |
+| Equivalent list hit | 366.27 → 367.38 | 20,246 → 18,622 | 8,699.5 → 8,879.5 |
+
+The clearest gain is rejecting the extra character. It took less time in
+every pair on all three backends. Median latency fell by 41% in C, 48% in
+Python and 53% in Value. Exact hits also improved on median, though C
+was faster in four of six pairs. Prefix misses cost slightly more on
+median across all three backends. Treat small differences cautiously.
+Even the unchanged list code varied by up to 8% between medians, and
+the Value timings were sensitive to JIT warmup.
+
+The standalone `one` function drops ten nodes. All ten other benchmark
+functions keep their previous node counts. The harness entry point
+`main` grows from 52 to 68 nodes because the smaller `one` now qualifies
+for inlining into its tuple of functions. Mode fields, like literals,
+are compile-time data and do not contribute additional AST nodes.
+
+### Earlier results
+
+The following historical measurements compare the **synthetic-call spike
+→ six nodes** in nanoseconds per call. Lower is better. The C and Python
 numbers are medians of eight paired runs, alternating which implementation
 ran first. Each native batch uses the median of five measurements after a
 warmup. The hand-written C values come from the [reference functions](../../scripts/cursor_spike.c)
-in the new binary. Value uses the median of five batches after two warmups
+in the six-node binary. Value uses the median of five batches after two warmups
 in a separate JVM for each compiler. Treat small changes cautiously,
 especially in Value where JIT warmup varied between runs.
 
@@ -165,13 +217,14 @@ the gain over the default lowering.
 
 ## Coverage and limits
 
-The C checks also passed under Clang undefined-behavior sanitization.
+The C checks and all 94 replay pairs passed under Clang undefined-behavior
+sanitization with the spike enabled.
 The driver checks 286 Value results, 2,813 Python inputs, native examples,
 generated code shapes and EDN round trips. Cases include embedded NULs,
 short and heap strings, astral delimiters, overlapping retries and empty
 captures. Native checks also cover the maximum cursor, aliased inputs,
 empty needles and unchanged destinations on failure. The ScalaCheck EDN
-and ordering suites generate all six nodes. The
+and ordering suites generate all three nodes and all five modes. The
 [equivalence suite](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
 replays 17 boundary cases and 13 seeded ScalaCheck cases on all three
 backends. These expand to 94 pairs of functions per backend and flag

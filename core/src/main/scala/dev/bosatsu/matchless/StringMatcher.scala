@@ -1116,6 +1116,9 @@ object StringMatcher {
       onMatch: Option[F[BoolExpr[A]]],
       ctx: Ctx[F, A]
   ): Option[F[BoolExpr[A]]] = {
+    import StringFindMode.{Anywhere, Prefix, Suffix}
+    import StringNextMode.{Advance, RequireEnd}
+
     val zero = Compare.intZero
     val monad = Monad[F]
     def dest(needed: Boolean): F[Option[LocalAnonMut]] =
@@ -1154,22 +1157,18 @@ object StringMatcher {
               case Some(from) => scan(rest, end, from, idx + (if (run.glob.capture) 1 else 0), updated, limit)
             }
           } yield LetMutBool(at.toList ::: next.toList,
-            StringFind(arg, start, limit, lit, at, next) && body)
+            StringFind(Anywhere, arg, start, limit, lit, at, next) && body)
       }
     }
 
     (parts, onMatch) match {
       case ((ch: StrPart.CharPart) :: Nil, None) =>
         val out = Option.when(ch.capture)(bindAt(targets, firstBind))
-        Some(for {
-          next <- ctx.newMut
-          end <- ctx.newConst
-        } yield LetMutBool(next, StringNext(arg, zero, out, Some(next)) &&
-          LetBool(Left(end), StringEnd(arg), Compare(BuiltinCompareDomain.CursorDomain, next, CompareRel.Eq, end))))
+        Some(monad.pure(StringNext(RequireEnd, arg, zero, out, None)))
       case ((ch: StrPart.CharPart) :: (rest: StrPart.Glob) :: Nil, None) =>
         val out = Option.when(ch.capture)(bindAt(targets, firstBind))
         Some(dest(rest.capture).map { next =>
-          val test = StringNext(arg, zero, out, next)
+          val test = StringNext(Advance, arg, zero, out, next)
           next match {
             case None => test
             case Some(pos) =>
@@ -1196,8 +1195,8 @@ object StringMatcher {
             SetMut(bindAt(targets, firstBind), StringSlice(arg, zero, Some(pos))) && rhs
           else rhs
           // Resume one code point after the start, even for overlapping "aa".
-          val test = StringFind(arg, from, None, delim, Some(pos), next) &&
-            StringNext(arg, pos, None, Some(from)) && SetMut(run, TrueExpr) && attempt
+          val test = StringFind(Anywhere, arg, from, None, delim, Some(pos), next) &&
+            StringNext(Advance, arg, pos, None, Some(from)) && SetMut(run, TrueExpr) && attempt
           val found = setAll(List((result, TrueExpr), (run, FalseExpr)), UnitExpr)
           val step = setAll(List((run, FalseExpr)), If(test, found, UnitExpr))
           val init = setAll(List((from, zero), (run, TrueExpr), (result, FalseExpr)),
@@ -1219,7 +1218,7 @@ object StringMatcher {
                   for {
                     stop <- dest(runs.nonEmpty || last.glob.capture)
                     body <- scan(runs, Some(last.glob), start, firstBind, Nil, stop)
-                  } yield LetMutBool(stop.toList, StringSuffix(arg, start, lit, stop) && body)
+                  } yield LetMutBool(stop.toList, StringFind(Suffix, arg, start, None, lit, stop, None) && body)
                 case _ => sys.error("expected a terminal literal")
               }
             case Some((runs, None)) =>
@@ -1230,10 +1229,10 @@ object StringMatcher {
           case (g: StrPart.Glob) :: rest =>
             Some(prefix match {
               case Some(s) if rest.isEmpty && !g.capture =>
-                monad.pure(StringPrefix(arg, zero, s, None))
+                monad.pure(StringFind(Prefix, arg, zero, None, s, None, None))
               case Some(s) =>
                 ctx.newMut.flatMap(pos => remainder(pos).map(body =>
-                  LetMutBool(pos, StringPrefix(arg, zero, s, Some(pos)) && body)))
+                  LetMutBool(pos, StringFind(Prefix, arg, zero, None, s, None, Some(pos)) && body)))
               case None => remainder(zero)
             })
           case _ => None

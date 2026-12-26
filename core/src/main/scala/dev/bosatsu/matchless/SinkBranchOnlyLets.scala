@@ -114,7 +114,7 @@ object SinkBranchOnlyLets {
           )
         case Always(cond, thenExpr) =>
           Always(loopBool(cond), loopExpr(thenExpr))
-        case v: StringValue[A] => v
+        case v: StringSlice[A] => v
         case PrevNat(of) =>
           PrevNat(loopExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |

@@ -2958,7 +2958,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             .sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
-        case v: StringValue[B] => 1 + v.inputs.size
+        case v: StringSlice[B] => 1 + v.inputs.size
         case PrevNat(of) =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |

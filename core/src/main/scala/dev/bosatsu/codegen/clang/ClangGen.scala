@@ -855,8 +855,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             (innerToValue(left), innerToValue(right)).flatMapN { (lv, rv) =>
               lv.onExpr { lhs =>
                 domain match {
-                  case BuiltinCompareDomain.CursorDomain =>
-                    rv.onExpr(rhs => pv(lhs.bin(compareRelBinOp(rel), rhs)))(newLocalName)
                   case BuiltinCompareDomain.IntDomain =>
                     compareIntExpr(lhs, rel, rv)
                   case BuiltinCompareDomain.Int64Domain =>
@@ -1379,10 +1377,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       def cursorIndex(value: Code.Expression): Code.Expression =
         RuntimeIdent("bsts_cursor_index")(value)
 
-      def cursorValue(v: StringValue[K]): T[Code.ValueLike] =
+      def cursorValue(v: StringSlice[K]): T[Code.ValueLike] =
         cursorArgs(v.inputs) { xs =>
           v match {
-            case StringEnd(_) => RuntimeIdent("bsts_cursor_end")(xs.head)
             case StringSlice(_, _, None) =>
               RuntimeIdent("bsts_string_substring_tail")(xs.head, cursorIndex(xs(1)))
             case StringSlice(_, _, Some(_)) =>
@@ -1399,15 +1396,17 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             val s = xs.head
             val i = cursorIndex(xs(1))
             test match {
-              case StringPrefix(_, _, lit, end) =>
-                RuntimeIdent("bsts_cursor_prefix")(s, i, Code.StrLiteral(lit), width(lit), ptr(end))
-              case StringSuffix(_, _, lit, at) =>
-                RuntimeIdent("bsts_cursor_suffix")(s, i, Code.StrLiteral(lit), width(lit), ptr(at))
-              case StringFind(_, _, limit, lit, at, end) =>
+              case StringFind(mode, _, _, limit, lit, at, end) =>
+                val anchor = mode match {
+                  case StringFindMode.Prefix   => RuntimeIdent("BSTS_CURSOR_PREFIX")
+                  case StringFindMode.Suffix   => RuntimeIdent("BSTS_CURSOR_SUFFIX")
+                  case StringFindMode.Anywhere => RuntimeIdent("BSTS_CURSOR_ANYWHERE")
+                }
                 val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => cursorIndex(xs(2)))
-                RuntimeIdent("bsts_cursor_find")(s, i, stop, Code.StrLiteral(lit), width(lit), ptr(at), ptr(end))
-              case StringNext(_, _, ch, end) =>
-                RuntimeIdent("bsts_cursor_next")(s, i, ptr(ch), ptr(end))
+                RuntimeIdent("bsts_cursor_find")(anchor, s, i, stop, Code.StrLiteral(lit), width(lit), ptr(at), ptr(end))
+              case StringNext(mode, _, _, ch, end) =>
+                val exact = Code.IntLiteral(if (mode == StringNextMode.RequireEnd) 1 else 0)
+                RuntimeIdent("bsts_cursor_next")(s, i, exact, ptr(ch), ptr(end))
             }
           }.flatMap { call =>
             // Effectful calls must occur in statements. C expression
@@ -1842,7 +1841,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 applyArgs(SuccNat, NonEmptyList.one(Local(arg)))
               )
             )
-          case v: StringValue[K] => cursorValue(v)
+          case v: StringSlice[K] => cursorValue(v)
           case PrevNat(of) =>
             innerToValue(of).flatMap { argVL =>
               Code.ValueLike.applyArgs(

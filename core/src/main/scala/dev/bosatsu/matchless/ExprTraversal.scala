@@ -71,7 +71,7 @@ object ExprTraversal {
               loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
-            case s: StringValue[A] => loop(s.inputs ::: tail, acc)
+            case s: StringSlice[A] => loop(s.inputs ::: tail, acc)
             case s: StringTest[A] =>
               val rest = if (mode == Walk.Structure) s.outputs ::: tail else tail
               loop(s.inputs ::: rest, acc)

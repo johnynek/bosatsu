@@ -60,6 +60,20 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     assert(order.eqv(mlBool"(variant-set? x [0] [0 2])", mlBool"(variant? x 0 [0 2])"))
   }
 
+  test("otherwise identical string predicates distinguish their modes") {
+    val order = Order[BoolExpr[Unit]]
+    val finds = List(
+      mlBool"""(str/find? :prefix s 0 nil "a" !0 !1)""",
+      mlBool"""(str/find? :suffix s 0 nil "a" !0 !1)""",
+      mlBool"""(str/find? :anywhere s 0 nil "a" !0 !1)"""
+    )
+    finds.combinations(2).foreach(pair => assert(!order.eqv(pair.head, pair.last)))
+    assert(!order.eqv(
+      mlBool"(str/next? :advance s 0 !0 !1)",
+      mlBool"(str/next? :require-end s 0 !0 !1)"
+    ))
+  }
+
   test("GetEnumElement distinguishes tagless and tagged field reads") {
     val tagless = ml"(get-enum x 1 0 [0 1])"
     val tagged = ml"(get-enum x 1 0 [1 1])"

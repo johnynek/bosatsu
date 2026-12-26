@@ -266,7 +266,7 @@ object ToValue {
           right: Value
       ): Boolean =
         domain match {
-          case BuiltinCompareDomain.IntDomain | BuiltinCompareDomain.CursorDomain =>
+          case BuiltinCompareDomain.IntDomain =>
             (left, right) match {
               case (ExternalValue(BInt(l)), ExternalValue(BInt(r))) =>
                 rel.holds(l.compare(r))
@@ -369,25 +369,7 @@ object ToValue {
           }
 
         test match {
-          case StringPrefix(_, _, lit, end) =>
-            val write = writer(end)
-            (s, scratch) => {
-              val str = subject(s)
-              val i = start(s, scratch)
-              val hit = str.startsWith(lit, i)
-              if (hit) write(s, scratch, i + lit.length)
-              hit
-            }
-          case StringSuffix(_, _, lit, at) =>
-            val write = writer(at)
-            (s, scratch) => {
-              val str = subject(s)
-              val i = str.length - lit.length
-              val hit = i >= start(s, scratch) && str.endsWith(lit)
-              if (hit) write(s, scratch, i)
-              hit
-            }
-          case StringFind(_, _, limit, lit, at, end) =>
+          case StringFind(mode, _, _, limit, lit, at, end) =>
             val bound = limit.map(cursorRead(_, slots))
             val writeStart = writer(at)
             val writeEnd = writer(end)
@@ -395,7 +377,13 @@ object ToValue {
               val str = subject(s)
               val i = start(s, scratch)
               val last = bound.fold(str.length)(_(s, scratch)) - lit.length
-              val pos = if (i <= last) str.indexOf(lit, i) else -1
+              val pos =
+                if (i > last) -1
+                else mode match {
+                  case StringFindMode.Prefix => if (str.startsWith(lit, i)) i else -1
+                  case StringFindMode.Suffix => if (str.startsWith(lit, last)) last else -1
+                  case StringFindMode.Anywhere => str.indexOf(lit, i)
+                }
               val hit = pos >= 0 && pos <= last
               if (hit) {
                 writeStart(s, scratch, pos)
@@ -403,17 +391,21 @@ object ToValue {
               }
               hit
             }
-          case StringNext(_, _, ch, end) =>
+          case StringNext(mode, _, _, ch, end) =>
             val write = writer(end)
+            val exact = mode == StringNextMode.RequireEnd
             (s, scratch) => {
               val str = subject(s)
               val i = start(s, scratch)
               if (i >= str.length) false
               else {
                 val j = i + Character.charCount(str.codePointAt(i))
-                ch.foreach(m => s.updateMut(m.ident, Str(str.substring(i, j))))
-                write(s, scratch, j)
-                true
+                val hit = !exact || j == str.length
+                if (hit) {
+                  ch.foreach(m => s.updateMut(m.ident, Str(str.substring(i, j))))
+                  write(s, scratch, j)
+                }
+                hit
               }
             }
         }
@@ -437,7 +429,7 @@ object ToValue {
               l <- compile(left, slots)
               r <- compile(right, slots)
             } yield (s, scratch) => l(s, scratch) && r(s, scratch)
-          case StringNext(_, _, Some(ch), _) if slots.contains(ch) => None
+          case StringNext(_, _, _, Some(ch), _) if slots.contains(ch) => None
           case t: StringTest[F] if !Expr.readsMutable(t.str) && t.inputs.tail.forall(simple) =>
             Some(stringTest(t, slots))
           case SetMut(m, StringSlice(str, start, end))
@@ -632,9 +624,6 @@ object ToValue {
               }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
-          case StringEnd(str) =>
-            val subject = stringAt(str)
-            Dynamic(s => VInt(subject(s).length))
           case StringSlice(str, start, end) =>
             val subject = stringAt(str)
             val i = offset(start)

@@ -1017,7 +1017,7 @@ class ToolAndLibCommandTest extends FunSuite {
           } || default.exists(loopExpr)
         case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case v: matchless.StringValue[?] => v.inputs.exists(loopExpr)
+        case v: matchless.StringSlice[?] => v.inputs.exists(loopExpr)
         case matchless.PrevNat(of) =>
           loopExpr(of)
         case ge: matchless.GetEnumElement[?] =>

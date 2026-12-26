@@ -135,7 +135,7 @@ private[matchless] object ClosureSlots {
         case Always(cond, next) => (bool(cond), expr(next)).mapN(Always(_, _))
         case WhileExpr(cond, effect, result) =>
           (bool(cond), expr(effect)).mapN(WhileExpr(_, _, result))
-        case v: StringValue[A] => v.traverseInputs(cheap)
+        case v: StringSlice[A] => v.traverseInputs(cheap)
         case PrevNat(of) => expr(of).map(PrevNat(_))
         case _: ConsExpr => Eval.now(e)
       }

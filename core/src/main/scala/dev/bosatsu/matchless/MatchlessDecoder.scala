@@ -350,8 +350,6 @@ final private[matchless] class MatchlessDecoder[A] private (
       case EList(ESymbol("global") :: _) => Eval.now(global(e, 0))
       case EList(ESymbol("at") :: idx :: g :: Nil) if indexed =>
         Eval.now(global(g, int(idx)))
-      case EList(ESymbol("str/end") :: s :: Nil) =>
-        at("str/end").cheap(s).map(StringEnd(_))
       case EList(ESymbol("str/slice") :: s :: i :: end :: Nil) =>
         (at("str/slice.str").cheap(s), at("str/slice.start").cheap(i), limit(end))
           .mapN(StringSlice(_, _, _))
@@ -464,20 +462,25 @@ final private[matchless] class MatchlessDecoder[A] private (
         at("nat/zero?").cheap(c).map(EqualsNat(_, DataRepr.ZeroNat))
       case EList(ESymbol("nat/succ?") :: c :: Nil) =>
         at("nat/succ?").cheap(c).map(EqualsNat(_, DataRepr.SuccNat))
-      case EList(ESymbol("str/prefix?") :: s :: i :: EString(lit) :: out :: Nil) =>
-        (at("str/prefix?.str").cheap(s), at("str/prefix?.start").cheap(i))
-          .mapN(StringPrefix(_, _, lit, output(out)))
-      case EList(ESymbol("str/suffix?") :: s :: i :: EString(lit) :: out :: Nil) =>
-        (at("str/suffix?.str").cheap(s), at("str/suffix?.start").cheap(i))
-          .mapN(StringSuffix(_, _, lit, output(out)))
-      case EList(ESymbol("str/find?") :: s :: i :: stop :: EString(lit) :: a :: b :: Nil) =>
+      case EList(ESymbol("str/find?") :: anchor :: s :: i :: stop :: EString(lit) :: a :: b :: Nil) =>
+        val mode = anchor match {
+          case EKeyword("prefix")   => StringFindMode.Prefix
+          case EKeyword("suffix")   => StringFindMode.Suffix
+          case EKeyword("anywhere") => StringFindMode.Anywhere
+          case _ => fail(":prefix, :suffix or :anywhere", anchor)
+        }
         val (start, end) = outputs(e, a, b)
         (at("str/find?.str").cheap(s), at("str/find?.start").cheap(i), limit(stop))
-          .mapN(StringFind(_, _, _, lit, start, end))
-      case EList(ESymbol("str/next?") :: s :: i :: a :: b :: Nil) =>
+          .mapN(StringFind(mode, _, _, _, lit, start, end))
+      case EList(ESymbol("str/next?") :: step :: s :: i :: a :: b :: Nil) =>
+        val mode = step match {
+          case EKeyword("advance")     => StringNextMode.Advance
+          case EKeyword("require-end") => StringNextMode.RequireEnd
+          case _ => fail(":advance or :require-end", step)
+        }
         val (ch, end) = outputs(e, a, b)
         (at("str/next?.str").cheap(s), at("str/next?.start").cheap(i))
-          .mapN(StringNext(_, _, ch, end))
+          .mapN(StringNext(mode, _, _, ch, end))
       case EList(ESymbol("set!") :: m :: x :: Nil) =>
         at("set!.value").expr(x).map(SetMut(cell(m), _))
       case EList(ESymbol(op) :: x :: y :: Nil) if relations.contains(op) =>

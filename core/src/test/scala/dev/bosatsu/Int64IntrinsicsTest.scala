@@ -94,7 +94,7 @@ class Int64IntrinsicsTest extends munit.FunSuite {
             default.exists(loop)
         case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loop(thenExpr)
-        case v: matchless.StringValue[A] => v.inputs.exists(loop)
+        case v: matchless.StringSlice[A] => v.inputs.exists(loop)
         case matchless.PrevNat(of) =>
           loop(of)
         case matchless.GetEnumElement(arg, _, _, _, _) =>

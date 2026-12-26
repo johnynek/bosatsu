@@ -530,8 +530,8 @@ main = foo_before_bar
 
         if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
           assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
-          assert(fooBeforeBar.contains("bsts_cursor_suffix("), fooBeforeBar)
-          assert(fooBeforeBar.indexOf("bsts_cursor_find(") > fooBeforeBar.indexOf("bsts_cursor_suffix("), fooBeforeBar)
+          assert(fooBeforeBar.contains("BSTS_CURSOR_SUFFIX"), fooBeforeBar)
+          assert(fooBeforeBar.indexOf("BSTS_CURSOR_ANYWHERE") > fooBeforeBar.indexOf("BSTS_CURSOR_SUFFIX"), fooBeforeBar)
           assert(!fooBeforeBar.contains("substring"), fooBeforeBar)
         } else assertEquals("while \\(".r.findAllMatchIn(fooBeforeBar).length, 2, fooBeforeBar)
         assert(fooBeforeBar.contains("foo"), fooBeforeBar)

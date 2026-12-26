@@ -160,7 +160,6 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
           NonEmptyList.of(2 -> first, 0 -> second),
           default
         )),
-        "StringEnd" -> c.map(StringEnd(_)),
         "StringSlice" -> (for {
           s <- c
           i <- c
@@ -176,30 +175,20 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     val rel = Gen.oneOf(CompareRel.values.toList)
     val two = for { l <- c; op <- rel; r <- c } yield (l, op, r)
     val tests: List[(String, Gen[BoolExpr[A]])] = List(
-      "StringPrefix" -> (for {
-        s <- c
-        i <- c
-        lit <- text
-        out <- Gen.option(cell)
-      } yield StringPrefix(s, i, lit, out)),
-      "StringSuffix" -> (for {
-        s <- c
-        i <- c
-        lit <- text
-        out <- Gen.option(cell)
-      } yield StringSuffix(s, i, lit, out)),
       "StringFind" -> (for {
+        mode <- Gen.oneOf(StringFindMode.values.toList)
         s <- c
         i <- c
         limit <- Gen.option(c)
         lit <- text
         (a, b) <- outputs
-      } yield StringFind(s, i, limit, lit, a, b)),
+      } yield StringFind(mode, s, i, limit, lit, a, b)),
       "StringNext" -> (for {
+        mode <- Gen.oneOf(StringNextMode.values.toList)
         s <- c
         i <- c
         (a, b) <- outputs
-      } yield StringNext(s, i, a, b)),
+      } yield StringNext(mode, s, i, a, b)),
       "TrueConst" -> Gen.const(TrueConst),
       "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare.literal(
         x,

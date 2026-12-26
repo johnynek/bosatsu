@@ -108,7 +108,7 @@ object HoistInvariantLoopLets {
           )
         case Always(cond, thenExpr) =>
           rewriteCanonicalRecursionLoop(recurBool(cond), recurExpr(thenExpr))
-        case v: StringValue[A] => v
+        case v: StringSlice[A] => v
         case PrevNat(of) =>
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |

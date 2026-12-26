@@ -142,7 +142,7 @@ object RefreshAnonBinders {
           val (cond1, st1) = loopBool(cond, env, st)
           val (then1, st2) = loopExpr(thenExpr, env, st1)
           (Always(cond1, then1), st2)
-        case v: StringValue[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
+        case v: StringSlice[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
         case PrevNat(of) =>
           val (of1, st1) = loopExpr(of, env, st)
           (PrevNat(of1), st1)

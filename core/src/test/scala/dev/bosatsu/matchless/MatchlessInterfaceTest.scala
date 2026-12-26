@@ -65,7 +65,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
           default.exists(containsGlobal(_, pack, name))
       case Matchless.Always(cond, thenExpr) =>
         containsGlobal(cond, pack, name) || containsGlobal(thenExpr, pack, name)
-      case v: Matchless.StringValue[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
+      case v: Matchless.StringSlice[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
       case Matchless.PrevNat(of) =>
         containsGlobal(of, pack, name)
       case ge: Matchless.GetEnumElement[?] =>

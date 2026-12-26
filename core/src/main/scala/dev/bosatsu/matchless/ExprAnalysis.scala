@@ -44,7 +44,7 @@ object ExprAnalysis {
             .sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
-        case s: StringValue[A] => 1 + s.inputs.size
+        case s: StringSlice[A] => 1 + s.inputs.size
         case PrevNat(of) =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
@@ -133,7 +133,7 @@ object ExprAnalysis {
           }
         case Always(cond, thenExpr) =>
           loopExpr(thenExpr, loopBool(cond, acc))
-        case s: StringValue[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
+        case s: StringSlice[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
         case PrevNat(of) =>
           loopExpr(of, acc)
         case Local(name) =>

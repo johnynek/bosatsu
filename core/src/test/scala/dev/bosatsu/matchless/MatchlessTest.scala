@@ -181,7 +181,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         } ++ default.toList.flatMap(exprBoolSubexpressions)
       case Matchless.Always(cond, thenExpr) =>
         boolSubexpressions(cond) ++ exprBoolSubexpressions(thenExpr)
-      case v: Matchless.StringValue[Unit] => v.inputs.flatMap(exprBoolSubexpressions)
+      case v: Matchless.StringSlice[Unit] => v.inputs.flatMap(exprBoolSubexpressions)
       case Matchless.PrevNat(of) =>
         exprBoolSubexpressions(of)
       case _ =>
@@ -211,7 +211,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           } ++ default.toList.flatMap(loopExpr))
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) ++ loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.flatMap(loopExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.flatMap(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -417,7 +417,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             Matchless.LitInt64(_) | Matchless.MakeEnum(_, _, _) |
             Matchless.MakeStruct(_) | Matchless.ZeroNat | Matchless.SuccNat =>
           false
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(loopExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
       }
@@ -532,7 +532,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           } || default.exists(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(loopExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case ge: Matchless.GetEnumElement[?] =>
@@ -590,7 +590,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.foldLeft(0)(_ + loopExpr(_))
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) + loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(loopExpr).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case ge: Matchless.GetEnumElement[?] =>
@@ -648,7 +648,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.foldLeft(0)(_ + loopExpr(_))
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) + loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(loopExpr).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case ge: Matchless.GetEnumElement[?] =>
@@ -884,7 +884,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond)
           loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.foreach(loopExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.foreach(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case c: Matchless.CheapExpr[Unit] =>
@@ -921,7 +921,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           } || default.exists(exprHasIf)
         case Matchless.Always(cond, thenExpr) =>
           boolHasIf(cond) || exprHasIf(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(exprHasIf)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(exprHasIf)
         case Matchless.PrevNat(of) =>
           exprHasIf(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -981,7 +981,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           } || default.exists(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(loopExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -1017,7 +1017,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.toList.map(withinWhileExpr).sum
         case Matchless.Always(cond, thenExpr) =>
           withinWhileBool(cond) + withinWhileExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(withinWhileExpr).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(withinWhileExpr).sum
         case Matchless.PrevNat(of) =>
           withinWhileExpr(of)
         case ge: Matchless.GetEnumElement[?] =>
@@ -1095,7 +1095,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             default.toList.map(findWhiles).sum
         case Matchless.Always(cond, thenExpr) =>
           findWhilesBool(cond) + findWhiles(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(findWhiles).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(findWhiles).sum
         case Matchless.PrevNat(of) =>
           findWhiles(of)
         case ge: Matchless.GetEnumElement[?] =>
@@ -1194,7 +1194,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           }.sum + default.fold(0)(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) + loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(loopExpr).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case c: Matchless.CheapExpr[Unit] =>
@@ -1295,7 +1295,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
             thenExpr,
             inConditionalBranch
           )
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(loopExpr(_, inConditionalBranch))
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr(_, inConditionalBranch))
         case Matchless.PrevNat(of) =>
           loopExpr(of, inConditionalBranch)
         case c: Matchless.CheapExpr[Unit] =>
@@ -1370,7 +1370,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           }.sum + default.fold(0)(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) + loopExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.map(loopExpr).sum
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case c: Matchless.CheapExpr[Unit] =>
@@ -1442,7 +1442,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           }.orElse(default.flatMap(loop))
         case Matchless.Always(_, thenExpr) =>
           loop(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.iterator.flatMap(loop).nextOption()
+        case v: Matchless.StringSlice[Unit] => v.inputs.iterator.flatMap(loop).nextOption()
         case Matchless.PrevNat(of) =>
           loop(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -1759,7 +1759,7 @@ main = select
             }.sum + default.fold(0)(loopExpr)
           case Matchless.Always(cond, thenExpr) =>
             loopBool(cond) + loopExpr(thenExpr)
-          case v: Matchless.StringValue[Unit] => v.inputs.map(loopExpr).sum
+          case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr).sum
           case Matchless.PrevNat(of) =>
             loopExpr(of)
           case Matchless.MakeEnum(_, arity, famArities)
@@ -2545,7 +2545,7 @@ main = (cmp_guard, enum_guard)
         case Matchless.Always(cond, thenExpr) =>
           checkBool(cond)
           requireSubset(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.foreach(requireSubset)
+        case v: Matchless.StringSlice[Unit] => v.inputs.foreach(requireSubset)
         case Matchless.PrevNat(of) =>
           requireSubset(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -3062,7 +3062,7 @@ main = (cmp_guard, enum_guard)
           } || default.exists(hasNestedProjectionExpr)
         case Matchless.Always(cond, thenExpr) =>
           hasNestedProjectionBool(cond) || hasNestedProjectionExpr(thenExpr)
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(hasNestedProjectionExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(hasNestedProjectionExpr)
         case Matchless.PrevNat(of) =>
           hasNestedProjectionExpr(of)
         case c: Matchless.CheapExpr[Unit] =>
@@ -5492,7 +5492,7 @@ def pick(v):
           containsWhile(t) || containsWhile(f)
         case Matchless.Always(_, e) =>
           containsWhile(e)
-        case v: Matchless.StringValue[Unit] => v.inputs.exists(containsWhile)
+        case v: Matchless.StringSlice[Unit] => v.inputs.exists(containsWhile)
         case Matchless.PrevNat(e) =>
           containsWhile(e)
         case _ =>

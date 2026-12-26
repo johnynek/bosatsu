@@ -675,7 +675,7 @@ uint64_t bsts_integer_to_low_uint64(BValue bint);
 // while using its view, including for inline strings. All arguments are
 // evaluated before the first output is written. A miss writes nothing.
 // Encode the full unsigned 63-bit range in a BValue. Zero coincides with
-// Int zero. Unsigned word comparisons preserve order even above INT64_MAX/2.
+// Int zero. Other offsets are opaque outside these helpers and slicing.
 static inline BValue bsts_cursor_position(size_t i) {
   return ((BValue)i << 1) | (BValue)1;
 }
@@ -684,35 +684,26 @@ static inline size_t bsts_cursor_index(BValue i) {
   return i >> 1;
 }
 
-static inline BValue bsts_cursor_end(BValue owner) {
-  return bsts_cursor_position(bsts_string_view_ref(&owner).len);
-}
+typedef enum {
+  BSTS_CURSOR_PREFIX,
+  BSTS_CURSOR_SUFFIX,
+  BSTS_CURSOR_ANYWHERE
+} BSTS_Cursor_Anchor;
 
-static inline _Bool bsts_cursor_prefix(BValue owner, size_t at, const char *lit,
-                                       size_t n, BValue *end) {
+// The generator always supplies a constant anchor. Bounds and success-only
+// writes are shared across all three searches. SIZE_MAX means subject end.
+static inline _Bool bsts_cursor_find(BSTS_Cursor_Anchor anchor, BValue owner,
+                                     size_t from, size_t end, const char *lit,
+                                     size_t n, BValue *start, BValue *after) {
   BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (at > v.len || n > v.len - at || (n && memcmp(v.bytes + at, lit, n))) return 0;
-  if (end) *end = bsts_cursor_position(at + n);
-  return 1;
-}
-
-static inline _Bool bsts_cursor_suffix(BValue owner, size_t from, const char *lit,
-                                       size_t n, BValue *start) {
-  BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (n > v.len || from > v.len - n || (n && memcmp(v.bytes + (v.len - n), lit, n))) return 0;
-  if (start) *start = bsts_cursor_position(v.len - n);
-  return 1;
-}
-
-// Valid UTF-8 literals can only begin at code point boundaries.
-static inline _Bool bsts_cursor_find(BValue owner, size_t from, size_t end,
-                                     const char *lit, size_t n,
-                                     BValue *start, BValue *after) {
-  BSTS_String_View v = bsts_string_view_ref(&owner);
-  if (end < v.len) v.len = end;
-  if (n > v.len || from > v.len - n) return 0;
-  if (n) {
-    const size_t limit = v.len - n;
+  if (end == SIZE_MAX) end = v.len;
+  if (end > v.len || from > end || n > end - from) return 0;
+  const size_t limit = end - n;
+  if (anchor == BSTS_CURSOR_SUFFIX) from = limit;
+  if (n && anchor != BSTS_CURSOR_ANYWHERE) {
+    if (memcmp(v.bytes + from, lit, n)) return 0;
+  } else if (n) {
+    // Valid UTF-8 literals can only begin at code point boundaries.
     for (;;) {
       const char *p = memchr(v.bytes + from, (unsigned char)lit[0], limit - from + 1);
       if (!p) return 0;
@@ -726,13 +717,14 @@ static inline _Bool bsts_cursor_find(BValue owner, size_t from, size_t end,
   return 1;
 }
 
-static inline _Bool bsts_cursor_next(BValue owner, size_t at, BValue *ch, BValue *end) {
+static inline _Bool bsts_cursor_next(BValue owner, size_t at, _Bool require_end,
+                                     BValue *ch, BValue *end) {
   BSTS_String_View v = bsts_string_view_ref(&owner);
   if (at >= v.len) return 0;
   // A Char is precisely the tiny string of these UTF-8 bytes.
   const unsigned char c = (unsigned char)v.bytes[at];
   const size_t width = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-  if (width > v.len - at) return 0;
+  if (width > v.len - at || (require_end && width != v.len - at)) return 0;
   if (ch) *ch = bsts_tiny_string_from_bytes(width, v.bytes + at);
   if (end) *end = bsts_cursor_position(at + width);
   return 1;

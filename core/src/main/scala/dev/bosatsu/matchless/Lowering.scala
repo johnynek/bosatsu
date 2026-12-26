@@ -319,7 +319,7 @@ object Lowering {
             case _        => m
           }
           Let(n, substituteLocals(m, v), substituteLocals(m1, in))
-        case v: StringValue[B] => v.mapInputs(substituteLocalsCheap(m, _))
+        case v: StringSlice[B] => v.mapInputs(substituteLocalsCheap(m, _))
         case PrevNat(n)          => PrevNat(substituteLocals(m, n))
         case Lambda(c, r, as, b) =>
           // Captures are evaluated at lambda creation site, so they see the
@@ -439,7 +439,7 @@ object Lowering {
           case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) | Global(_, _, _) | Lambda(_, _, _, _) |
               Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
-              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | _: StringValue[?] | SuccNat |
+              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | _: StringSlice[?] | SuccNat |
               WhileExpr(_, _, _) | ZeroNat =>
             None
         }

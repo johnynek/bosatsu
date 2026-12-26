@@ -135,7 +135,7 @@ object ParamDemand {
                   LoopState(thenExpr, branchOnly, false, insideLambda, false, shadowed) ::
                   tail
               )
-            case s: StringValue[A] =>
+            case s: StringSlice[A] =>
               loop(s.inputs.map(x => LoopState(x, branchOnly, false, insideLambda, true, shadowed)) ::: tail)
             case PrevNat(of) =>
               loop(

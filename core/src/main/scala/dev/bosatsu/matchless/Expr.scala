@@ -36,8 +36,7 @@ object Expr {
       case ZeroNat                => 19
       case SuccNat                => 20
       case _: PrevNat[?]          => 21
-      case _: StringEnd[?] => 22
-      case _: StringSlice[?] => 23
+      case _: StringSlice[?]      => 22
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -232,7 +231,7 @@ object Expr {
         case (SuccNat, SuccNat) =>
           0
 
-        case (l: StringValue[A], r: StringValue[A]) =>
+        case (l: StringSlice[A], r: StringSlice[A]) =>
           Order[List[Expr[A]]].compare(l.inputs, r.inputs)
 
         case (PrevNat(ofL), PrevNat(ofR)) =>
@@ -340,7 +339,7 @@ object Expr {
         case Always(cond, thenExpr) =>
           if (BoolExpr.referencesBindable(cond, target)) true
           else loopExpr(thenExpr)
-        case s: StringValue[A] => loopExprList(s.inputs)
+        case s: StringSlice[A] => loopExprList(s.inputs)
         case PrevNat(of) =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
@@ -418,7 +417,7 @@ object Expr {
         case Always(cond, thenExpr) =>
           if (BoolExpr.referencesLocalAnon(cond, target)) true
           else loopExpr(thenExpr)
-        case s: StringValue[A] => loopExprList(s.inputs)
+        case s: StringSlice[A] => loopExprList(s.inputs)
         case PrevNat(of) =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
@@ -743,10 +742,8 @@ object BoolExpr {
       case TrueConst                   => 5
       case LetBool(_, _, _)            => 6
       case LetMutBool(_, _)            => 7
-      case _: StringPrefix[?] => 8
-      case _: StringSuffix[?] => 9
-      case _: StringFind[?] => 10
-      case _: StringNext[?] => 11
+      case _: StringFind[?]             => 8
+      case _: StringNext[?]             => 9
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -818,13 +815,13 @@ object BoolExpr {
           }
 
         case (l: StringTest[A], r: StringTest[A]) =>
-          type Key = (Int, List[Expr[A]], String, Option[LocalAnonMut], Option[LocalAnonMut])
+          type Key = (Int, Int, List[Expr[A]], String, Option[LocalAnonMut], Option[LocalAnonMut])
           def key(t: StringTest[A]): Key =
             t match {
-              case StringPrefix(_, _, lit, end) => (boolTag(t), t.inputs, lit, None, end)
-              case StringSuffix(_, _, lit, at) => (boolTag(t), t.inputs, lit, at, None)
-              case StringFind(_, _, _, lit, at, end) => (boolTag(t), t.inputs, lit, at, end)
-              case StringNext(_, _, ch, end) => (boolTag(t), t.inputs, "", ch, end)
+              case StringFind(mode, _, _, _, lit, at, end) =>
+                (boolTag(t), mode.ordinal, t.inputs, lit, at, end)
+              case StringNext(mode, _, _, ch, end) =>
+                (boolTag(t), mode.ordinal, t.inputs, "", ch, end)
             }
           Order[Key].compare(key(l), key(r))
 
@@ -1209,63 +1206,53 @@ case object SuccNat extends ConsExpr {
 // bind the result once when a CheapExpr is required.
 case class PrevNat[+A](of: Expr[A]) extends Expr[A]
 
-/** Positions denote code point boundaries of a single subject. Only zero,
-  * comparison and these instructions are portable across backend encodings.
+/** Positions denote code point boundaries in one subject. Only zero is a
+  * portable constant. A missing upper boundary denotes the subject's end.
   */
-sealed abstract class StringValue[+A] extends Expr[A] {
-  final def inputs: List[CheapExpr[A]] = this match {
-    case StringEnd(s) => List(s)
-    case StringSlice(s, start, end) => s :: start :: end.toList
-  }
+final case class StringSlice[+A](
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    end: Option[CheapExpr[A]]
+) extends Expr[A] {
+  def inputs: List[CheapExpr[A]] = str :: start :: end.toList
 
-  final def traverseInputs[F[_]: cats.Applicative, B](
+  def traverseInputs[F[_]: cats.Applicative, B](
       f: CheapExpr[A] => F[CheapExpr[B]]
-  ): F[StringValue[B]] = this match {
-    case StringEnd(s) => f(s).map(StringEnd(_))
-    case StringSlice(s, start, end) =>
-      (f(s), f(start), end.traverse(f)).mapN(StringSlice(_, _, _))
-  }
+  ): F[StringSlice[B]] =
+    (f(str), f(start), end.traverse(f)).mapN(StringSlice(_, _, _))
 
-  final def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringValue[B] =
+  def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringSlice[B] =
     traverseInputs[cats.Id, B](f)
 }
 
-final case class StringEnd[+A](str: CheapExpr[A]) extends StringValue[A]
-final case class StringSlice[+A](
-    str: CheapExpr[A], start: CheapExpr[A], end: Option[CheapExpr[A]]
-) extends StringValue[A]
-
-/** Read the operands before writing any destination. Write only on success.
+/** Read all operands before writing any destination. Only write on success.
   * Two requested results must use distinct cells. None skips the write.
   */
 sealed abstract class StringTest[+A] extends BoolExpr[A] {
   def str: CheapExpr[A]
   def start: CheapExpr[A]
+  def end: Option[LocalAnonMut]
 
   final def inputs: List[CheapExpr[A]] = this match {
-    case StringFind(s, i, end, _, _, _) => s :: i :: end.toList
-    case _ => List(str, start)
+    case find: StringFind[A] => str :: start :: find.limit.toList
+    case _: StringNext[A]    => str :: start :: Nil
   }
 
   final def outputs: List[LocalAnonMut] = this match {
-    case StringPrefix(_, _, _, end) => end.toList
-    case StringSuffix(_, _, _, at) => at.toList
-    case StringFind(_, _, _, _, at, end) => at.toList ::: end.toList
-    case StringNext(_, _, ch, end) => ch.toList ::: end.toList
+    case find: StringFind[A] => find.at.toList ::: end.toList
+    case next: StringNext[A] => next.char.toList ::: end.toList
   }
 
   final def traverseInputs[F[_]: cats.Applicative, B](
       f: CheapExpr[A] => F[CheapExpr[B]],
       rename: LocalAnonMut => LocalAnonMut = identity
   ): F[StringTest[B]] = this match {
-    case StringPrefix(s, i, lit, end) =>
-      (f(s), f(i)).mapN(StringPrefix(_, _, lit, end.map(rename)))
-    case StringSuffix(s, i, lit, at) =>
-      (f(s), f(i)).mapN(StringSuffix(_, _, lit, at.map(rename)))
-    case StringFind(s, i, limit, lit, at, end) =>
-      (f(s), f(i), limit.traverse(f)).mapN(StringFind(_, _, _, lit, at.map(rename), end.map(rename)))
-    case StringNext(s, i, ch, end) =>
-      (f(s), f(i)).mapN(StringNext(_, _, ch.map(rename), end.map(rename)))
+    case StringFind(mode, s, i, limit, lit, at, end) =>
+      (f(s), f(i), limit.traverse(f)).mapN(
+        StringFind(mode, _, _, _, lit, at.map(rename), end.map(rename))
+      )
+    case StringNext(mode, s, i, ch, end) =>
+      (f(s), f(i)).mapN(StringNext(mode, _, _, ch.map(rename), end.map(rename)))
   }
 
   final def mapInputs[B](
@@ -1274,20 +1261,36 @@ sealed abstract class StringTest[+A] extends BoolExpr[A] {
   ): StringTest[B] = traverseInputs[cats.Id, B](f, rename)
 }
 
-final case class StringPrefix[+A](
-    str: CheapExpr[A], start: CheapExpr[A], literal: String, end: Option[LocalAnonMut]
-) extends StringTest[A]
-final case class StringSuffix[+A](
-    str: CheapExpr[A], start: CheapExpr[A], literal: String, at: Option[LocalAnonMut]
-) extends StringTest[A]
+enum StringFindMode derives CanEqual {
+  case Prefix, Suffix, Anywhere
+}
+
+/** Match a literal within [start, limit), optionally saving both boundaries.
+  * Prefix anchors at start, Suffix at limit, Anywhere takes the first match.
+  */
 final case class StringFind[+A](
-    str: CheapExpr[A], start: CheapExpr[A], limit: Option[CheapExpr[A]],
-    literal: String, at: Option[LocalAnonMut], end: Option[LocalAnonMut]
+    mode: StringFindMode,
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    limit: Option[CheapExpr[A]],
+    literal: String,
+    at: Option[LocalAnonMut],
+    end: Option[LocalAnonMut]
 ) extends StringTest[A] {
   Require(at.isEmpty || at != end)
 }
+
+enum StringNextMode derives CanEqual {
+  case Advance, RequireEnd
+}
+
+/** Read one code point. RequireEnd also checks that it is the final one. */
 final case class StringNext[+A](
-    str: CheapExpr[A], start: CheapExpr[A], char: Option[LocalAnonMut], end: Option[LocalAnonMut]
+    mode: StringNextMode,
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    char: Option[LocalAnonMut],
+    end: Option[LocalAnonMut]
 ) extends StringTest[A] {
   Require(char.isEmpty || char != end)
 }

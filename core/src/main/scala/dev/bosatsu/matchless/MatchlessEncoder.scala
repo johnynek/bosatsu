@@ -26,7 +26,6 @@ private[matchless] object MatchlessEncoder {
     "make-enum",
     "enum",
     "nat/prev",
-    "str/end",
     "str/slice",
     "app",
     "fn",
@@ -183,7 +182,6 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         Eval.now(enumForm("make-enum", n, fam, fam.lift(v))(number(v)))
       case ZeroNat                        => Eval.now(ESymbol("nat/zero"))
       case SuccNat                        => Eval.now(ESymbol("nat/succ"))
-      case StringEnd(s) => expr(s).map(form("str/end", _))
       case StringSlice(s, i, end) =>
         (expr(s), expr(i), end.traverse(expr)).mapN((a, b, c) =>
           form("str/slice", a, b, c.getOrElse(ENil)))
@@ -318,15 +316,20 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
             case _ => form("and", x, y)
           }
         }
-      case StringPrefix(s, i, lit, out) =>
-        (expr(s), expr(i)).mapN(form("str/prefix?", _, _, EString(lit), output(out)))
-      case StringSuffix(s, i, lit, out) =>
-        (expr(s), expr(i)).mapN(form("str/suffix?", _, _, EString(lit), output(out)))
-      case StringFind(s, i, limit, lit, start, end) =>
+      case StringFind(mode, s, i, limit, lit, start, end) =>
+        val anchor = mode match {
+          case StringFindMode.Prefix   => EKeyword("prefix")
+          case StringFindMode.Suffix   => EKeyword("suffix")
+          case StringFindMode.Anywhere => EKeyword("anywhere")
+        }
         (expr(s), expr(i), limit.traverse(expr)).mapN((a, b, c) =>
-          form("str/find?", a, b, c.getOrElse(ENil), EString(lit), output(start), output(end)))
-      case StringNext(s, i, ch, end) =>
-        (expr(s), expr(i)).mapN(form("str/next?", _, _, output(ch), output(end)))
+          form("str/find?", anchor, a, b, c.getOrElse(ENil), EString(lit), output(start), output(end)))
+      case StringNext(mode, s, i, ch, end) =>
+        val step = mode match {
+          case StringNextMode.Advance    => EKeyword("advance")
+          case StringNextMode.RequireEnd => EKeyword("require-end")
+        }
+        (expr(s), expr(i)).mapN(form("str/next?", step, _, _, output(ch), output(end)))
       case SetMut(m, v)        => expr(v).map(form("set!", cell(m), _))
       case LetBool(arg, v, in) =>
         (expr(v), bool(in)).mapN((x, b) =>

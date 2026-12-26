@@ -349,7 +349,6 @@ object Syntax {
       case BuiltinCompareDomain.Int64Domain => '{ BuiltinCompareDomain.Int64Domain }
       case BuiltinCompareDomain.Float64Domain => '{ BuiltinCompareDomain.Float64Domain }
       case BuiltinCompareDomain.StringDomain => '{ BuiltinCompareDomain.StringDomain }
-      case BuiltinCompareDomain.CursorDomain => '{ BuiltinCompareDomain.CursorDomain }
       case BuiltinCompareDomain.CharDomain => '{ BuiltinCompareDomain.CharDomain }
     }
 
@@ -454,7 +453,6 @@ object Syntax {
         '{ MakeEnum(${ Q(tag) }, ${ Q(n) }, ${ Q(fam) }) }
       case ZeroNat      => '{ ZeroNat }
       case SuccNat      => '{ SuccNat }
-      case StringEnd(s) => '{ StringEnd(${cheap(s)}) }
       case StringSlice(s, i, end) => '{ StringSlice(${cheap(s)}, ${cheap(i)}, ${option(end.map(cheap))}) }
       case PrevNat(x)   => '{ PrevNat(${ expr(x) }) }
       case App(f, args) => '{ App(${ expr(f) }, ${ nel(args.map(expr)) }) }
@@ -516,14 +514,19 @@ object Syntax {
           )
         }
       case And(l, r)               => '{ And(${ bool(l) }, ${ bool(r) }) }
-      case StringPrefix(s, i, lit, out) =>
-        '{ StringPrefix(${cheap(s)}, ${cheap(i)}, ${Q(lit)}, ${option(out.map(cell))}) }
-      case StringSuffix(s, i, lit, out) =>
-        '{ StringSuffix(${cheap(s)}, ${cheap(i)}, ${Q(lit)}, ${option(out.map(cell))}) }
-      case StringNext(s, i, ch, end) =>
-        '{ StringNext(${cheap(s)}, ${cheap(i)}, ${option(ch.map(cell))}, ${option(end.map(cell))}) }
-      case StringFind(s, i, limit, lit, start, end) =>
-        '{ StringFind(${cheap(s)}, ${cheap(i)}, ${option(limit.map(cheap))}, ${Q(lit)},
+      case StringNext(mode, s, i, ch, end) =>
+        val step = mode match {
+          case StringNextMode.Advance    => '{ StringNextMode.Advance }
+          case StringNextMode.RequireEnd => '{ StringNextMode.RequireEnd }
+        }
+        '{ StringNext($step, ${cheap(s)}, ${cheap(i)}, ${option(ch.map(cell))}, ${option(end.map(cell))}) }
+      case StringFind(mode, s, i, limit, lit, start, end) =>
+        val anchor = mode match {
+          case StringFindMode.Prefix   => '{ StringFindMode.Prefix }
+          case StringFindMode.Suffix   => '{ StringFindMode.Suffix }
+          case StringFindMode.Anywhere => '{ StringFindMode.Anywhere }
+        }
+        '{ StringFind($anchor, ${cheap(s)}, ${cheap(i)}, ${option(limit.map(cheap))}, ${Q(lit)},
             ${option(start.map(cell))}, ${option(end.map(cell))}) }
       case SetMut(m, x)            => '{ SetMut(${ cell(m) }, ${ expr(x) }) }
       case LetBool(b, value, body) =>

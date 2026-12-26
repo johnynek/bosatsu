@@ -41,9 +41,10 @@ def check_python(module, spike):
     print(f"Python checks passed on {len(inputs)} inputs")
     for name, fn in (("prefix", prefix), ("suffix", suffix), ("contains", contains),
                      ("split", split), ("segment", segment), ("segment_hit", segment),
-                     ("listsegment", lists), ("headtail", headtail)):
-        for size in ([64, 128, 256] if name == "segment" else [256]):
-            s = "p" + "a" * size
+                     ("listsegment", lists), ("headtail", headtail), ("one", one), ("one_miss", one)):
+        sizes = {"segment": [64, 128, 256], "one": [1], "one_miss": [2]}
+        for size in sizes.get(name, [256]):
+            s = {"one": "👋", "one_miss": "👋a"}.get(name, "p" + "a" * size)
             if name == "headtail":
                 s = "👋" + s
             if name == "split":
@@ -105,21 +106,26 @@ def run(directory, spike, generate):
     if spike:
         body = c.split("static BValue bsts_glob_CursorProbe_l_prefix(", 1)[1]
         assert "bsts_cursor_find(" in body
-        assert "bsts_cursor_next(" in body and "bsts_cursor_end(" in body
+        assert "bsts_cursor_next(" in body and "bsts_cursor_end(" not in body
         edn = (directory / "probe.edn").read_text()
-        for name in ("prefix?", "suffix?", "find?", "next?", "end", "slice"):
-            assert "(str/" + name + " " in edn, name
+        for form in ("find? :prefix", "find? :suffix", "find? :anywhere",
+                     "next? :advance", "next? :require-end", "slice"):
+            assert "(str/" + form + " " in edn, form
+        assert "cursor/=" not in edn and "(str/end " not in edn
         assert "Bosatsu.Compiler.StringCursor" not in edn
         assert "partition__String" not in body
         py = (directory / "probe.py").read_text()
         assert "_BosatsuInt64" not in py and ".partition(" not in py
         assert "uncons__String" not in py
         assert " in " in py.split("def contains(", 1)[1].split("def split(", 1)[0]
-        for name in ("prefix", "suffix", "contains", "split", "segment", "between"):
+        for name in ("prefix", "suffix", "contains", "split", "segment", "between", "one"):
             function = c.split(f"static BValue bsts_glob_CursorProbe_l_{name}(", 1)[1].split("\n}", 1)[0]
             assert "while (" not in function, name
-            if name in ("prefix", "suffix", "contains", "segment"):
+            if name in ("prefix", "suffix", "contains", "segment", "one"):
                 assert "substring" not in function and "alloc_" not in function, name
+            if name == "one":
+                assert function.count("bsts_cursor_next(") == 1
+                assert "bsts_option_some" not in function
             if name == "split":
                 assert function.count("bsts_cursor_find(") == 1
         assert "bsts_cursor_" not in c.split("static BValue bsts_glob_CursorProbe_l_listsegment(", 1)[1].split("\n}", 1)[0]

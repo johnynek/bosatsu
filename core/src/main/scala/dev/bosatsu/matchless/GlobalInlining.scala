@@ -258,7 +258,7 @@ object GlobalInlining {
               loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
-            case v: StringValue[A] => loop(v.inputs ::: tail, acc)
+            case v: StringSlice[A] => loop(v.inputs ::: tail, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
             case Global(from, pkg, name) =>
@@ -449,7 +449,7 @@ object GlobalInlining {
           )
         case Always(cond, thenExpr) =>
           Always(loopBool(cond), loop(thenExpr))
-        case v: StringValue[K] => v.mapInputs(loopCheap)
+        case v: StringSlice[K] => v.mapInputs(loopCheap)
         case PrevNat(of) =>
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
@@ -863,7 +863,7 @@ object GlobalInlining {
             default.fold(Set.empty[Long])(loopExpr(_, boundMuts))
         case Always(cond, thenExpr) =>
           loopBool(cond, boundMuts) ++ loopExpr(thenExpr, boundMuts)
-        case v: StringValue[A] => v.inputs.iterator.flatMap(loopExpr(_, boundMuts)).toSet
+        case v: StringSlice[A] => v.inputs.iterator.flatMap(loopExpr(_, boundMuts)).toSet
         case PrevNat(of) =>
           loopExpr(of, boundMuts)
         case LocalAnonMut(id) =>

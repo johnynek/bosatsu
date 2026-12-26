@@ -3846,28 +3846,39 @@ object PythonGen {
                     if (knownTrue) success
                     else Code.ValueLike.ifThenElse(cond, success, Code.Const.False)
                 }
-            def anchor(method: String, lit: String): Code.Expression = {
-              val check = s.dot(Code.Ident(method))
-              val text = Code.PyString(lit)
-              if (i == zero) check(text) else check(text, i)
-            }
             test match {
-              case StringPrefix(_, _, lit, end) =>
-                save(anchor("startswith", lit), end -> (i + width(lit)))
-              case StringSuffix(_, _, lit, at) =>
-                save(anchor("endswith", lit), at -> (length - width(lit)))
-              case StringFind(_, _, None, lit, None, None) if i == zero =>
-                Env.pure(Code.Op(Code.PyString(lit), Code.Const.In, s))
-              case StringFind(_, _, limit, lit, at, end) =>
-                val find = s.dot(Code.Ident("find"))
+              case StringFind(mode, _, _, limit, lit, at, end) =>
                 val text = Code.PyString(lit)
-                val pos = if (limit.isEmpty) find(text, i) else find(text, i, xs(2))
-                if (at.isEmpty && end.isEmpty) Env.pure(hit(pos))
-                else Env.newAssignableVar.flatMap { p =>
-                  save(hit(p), at -> p, end -> (p + width(lit))).map((p := pos).withValue(_))
+                def anchor(method: String): Code.Expression = {
+                  val check = s.dot(Code.Ident(method))
+                  if (limit.nonEmpty) check(text, i, xs(2))
+                  else if (i == zero) check(text)
+                  else check(text, i)
                 }
-              case StringNext(_, _, ch, end) =>
-                save(i :< length, ch -> Code.SelectItem(s, i), end -> (i + Code.fromInt(1)))
+                mode match {
+                  case StringFindMode.Prefix =>
+                    save(anchor("startswith"), at -> i, end -> (i + width(lit)))
+                  case StringFindMode.Suffix =>
+                    val stop = limit.fold(length)(_ => xs(2))
+                    save(anchor("endswith"), at -> (stop - width(lit)), end -> stop)
+                  case StringFindMode.Anywhere
+                      if limit.isEmpty && i == zero && at.isEmpty && end.isEmpty =>
+                    Env.pure(Code.Op(text, Code.Const.In, s))
+                  case StringFindMode.Anywhere =>
+                    val find = s.dot(Code.Ident("find"))
+                    val pos = if (limit.isEmpty) find(text, i) else find(text, i, xs(2))
+                    if (at.isEmpty && end.isEmpty) Env.pure(hit(pos))
+                    else Env.newAssignableVar.flatMap { p =>
+                      save(hit(p), at -> p, end -> (p + width(lit))).map((p := pos).withValue(_))
+                    }
+                }
+              case StringNext(mode, _, _, ch, end) =>
+                val next = i + Code.fromInt(1)
+                val ok = mode match {
+                  case StringNextMode.Advance    => i :< length
+                  case StringNextMode.RequireEnd => next =:= length
+                }
+                save(ok, ch -> Code.SelectItem(s, i), end -> next)
             }
           }
         }
@@ -3972,7 +3983,7 @@ object PythonGen {
                             Env.pure(compareRelExpr(lhs, rel, rhs))
                           case _ => compareStringExpr(lhs, rel, rhs)
                         }
-                      case BuiltinCompareDomain.IntDomain | BuiltinCompareDomain.CursorDomain =>
+                      case BuiltinCompareDomain.IntDomain =>
                         Env.pure(compareRelExpr(lhs, rel, rhs))
                     }
                   case _ =>
@@ -4296,14 +4307,10 @@ object PythonGen {
                   // $COVERAGE-ON$
                 }
             }
-          case v: StringValue[K] =>
+          case v: StringSlice[K] =>
             v.inputs.traverse(loop(_, slotName, inlineSlots)).flatMap { vs =>
               Env.onLasts(vs) { xs =>
-                v match {
-                  case StringEnd(_) => Code.Ident("len")(xs.head)
-                  case StringSlice(_, _, end) =>
-                    Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), end.map(_ => xs(2)))
-                }
+                Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), v.end.map(_ => xs(2)))
               }
             }
           case app @ App(fn, args) =>

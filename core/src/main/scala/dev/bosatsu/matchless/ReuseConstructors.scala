@@ -365,7 +365,7 @@ object ReuseConstructors {
             val (cond1, stCond) = recurBool(cond, st)
             val (then1, stThen) = recurExpr(thenExpr, stCond)
             (Always(cond1, then1), stThen)
-          case v: StringValue[A] => (v, st)
+          case v: StringSlice[A] => (v, st)
           case PrevNat(of) =>
             val (of1, st1) = recurExpr(of, st)
             (PrevNat(of1), st1)

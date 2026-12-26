@@ -3,7 +3,7 @@
 Plan string and list searches once in the compiler. Lower the plan through
 [StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
 and [PatternCompiler](../../core/src/main/scala/dev/bosatsu/matchless/PatternCompiler.scala)
-to six string instructions and existing control flow. Backends specialize scans, slices and
+to three string instructions and existing control flow. Backends specialize scans, slices and
 dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
 `SetMut`, and the current loop exit protocol.
 
@@ -61,7 +61,7 @@ dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
 Use one compile-time algorithm to choose which positions to try, in what order,
 and when to stop. A string cursor is a position in the original string. A list
 cursor is the remaining list. List matching keeps the existing AST. String
-matching uses four `BoolExpr` tests and two `Expr` operations.
+matching uses two `BoolExpr` tests and one `Expr` operation.
 The planner disappears during lowering. Generated code should contain direct
 tests and loops with only the state the pattern needs. Track both the size
 of the Matchless tree and the work in the generated code. A smaller tree
@@ -131,22 +131,33 @@ Lists already stop after the first such failure in
   tail directly. For a named prefix, defer reversal until a guard or the
   selected body needs the value. Avoid rebuilding it for rejected candidates
   whose guards inspect only other bindings.
+
 #### String instructions
 
-Use the six nodes in [Expr.scala](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
-These are compiler operations. No public Bosatsu functions, synthetic
-globals, library dependencies or source access controls are required.
-Every subject and input cursor is a `CheapExpr`. Every literal is a static
-string. A missing upper bound means the end of the subject.
+Use three nodes in [Expr.scala](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
+The subject and input cursors are `CheapExpr` operands. Modes and literal
+needles are compile-time constants. A missing upper boundary denotes the
+end of the subject. The output cells are optional.
 
-| Node | Kind | Success or value | Optional outputs, in order |
-| --- | --- | --- | --- |
-| `StringPrefix(s, start, literal, end)` | `BoolExpr` | The literal matches exactly at `start` | End of match |
-| `StringSuffix(s, start, literal, at)` | `BoolExpr` | The literal ends at the end of `s` and begins at or after `start` | Start of match |
-| `StringFind(s, start, limit, literal, at, end)` | `BoolExpr` | First match wholly inside `[start, limit)` | Start and end of match |
-| `StringNext(s, start, char, end)` | `BoolExpr` | A code point exists at `start` | Character and following boundary |
-| `StringEnd(s)` | `Expr` | Boundary just past the last code point | — |
+| Node | Kind | Result | Outputs, in order |
+|---|---|---|---|
+| `StringFind(mode, s, start, limit, literal, at, end)` | `BoolExpr` | A literal matches within `[start, limit)` | Start and end of match |
+| `StringNext(mode, s, start, char, end)` | `BoolExpr` | One code point matches at `start` | Character and following boundary |
 | `StringSlice(s, start, end)` | `Expr` | String spanning `[start, end)` | — |
+
+`StringFindMode.Prefix` anchors at `start`, `Suffix` anchors at `limit`,
+and `Anywhere` selects the first occurrence. All modes reject a reversed
+range and require the whole literal to fit. For an empty literal, `Prefix`
+and `Anywhere` match at `start` and `Suffix` matches at `limit`.
+Skip empty runs in the planner so every retry advances.
+
+`StringNextMode.Advance` requires at least one remaining code point.
+`RequireEnd` requires exactly one. Both fail at the end. The latter checks
+the decoded character's width against the remaining input **before**
+publishing either output. For example, `"$.{c}"` lowers to one
+`(str/next? :require-end s 0 !0 nil)`. This removes the temporary cursor,
+end lookup and comparison. Calling a typed `String -> Option[Char]`
+external here would require eliminating a `Some` allocation on success.
 
 Each test evaluates its operands before writing any `Option[LocalAnonMut]`
 destinations. Two outputs must be distinct. An input may also be a destination,
@@ -166,35 +177,28 @@ first equals sign and writes the two captures into outer cells.
 
 ```clojure
 (let-mut [!2 !3]
-  (and (str/find? s 0 nil "=" !2 !3)
+  (and (str/find? :anywhere s 0 nil "=" !2 !3)
        (set! !0 (str/slice s 0 !2))
        (set! !1 (str/slice s !3 nil))))
 ```
 
 The [EDN syntax](matchless-edn.md#predicates) uses `nil` for an omitted bound
-or destination. Empty literals match at the supplied boundary in a prefix
-or find, and at the subject end for a suffix. A reversed search interval
-fails even for an empty needle. Skip empty runs so every retry advances.
-`StringNext` fails at the end. A slice may be empty and requires ordered
-boundaries. Empty captures remain distinguishable from a failed test.
+or destination. A slice may be empty and requires ordered boundaries.
+Empty captures remain distinguishable from a failed test.
 
-Keep cursors opaque to source programs. Lowering starts at zero, obtains
-all other boundaries from the same subject and compares them using
-`Compare` with `CursorDomain`. This keeps cursor comparisons
-separate from source integers, with zero as the only portable constant.
-C stores an unsigned byte offset shifted left one bit with the low bit set.
-The representation covers all 63 bits of `BSTS_STRING_MAX_LEN`, shares
-the encoding of integer zero and preserves order in unsigned comparisons.
-It avoids an arbitrary precision integer fallback in a bounded search.
-The JVM uses UTF-16 indices and Python uses code point indices.
-Comparisons preserve order across these encodings. Exposing the offset
-or performing arithmetic on it would break portability. Counting from the
-start to translate every cursor to a code point index could also make a
-linear traversal quadratic.
+Keep cursors opaque to source programs. Lowering starts at zero and obtains
+all other boundaries from successful tests on the same subject. Bounds
+checks happen inside the two predicates, so Matchless needs no cursor
+comparison domain. C stores an unsigned byte offset shifted left one bit
+with the low bit set. This covers all 63 bits of `BSTS_STRING_MAX_LEN`
+and shares the encoding of integer zero. The JVM uses UTF-16 indices and
+Python uses code point indices. Converting each result to a code point
+offset by counting from the start could make a linear traversal quadratic.
+No new public externals or compiler-only functions are needed.
 
 - [x] Track destination writes in effect analysis, traversal, binder renaming
   and inlining. Check each node in the EDN round-trip and ordering laws.
-- [x] Lower the six instructions in C, Python and Value for the spike. Use
+- [x] Lower the three instructions in C, Python and Value for the spike. Use
   literal widths known to the backend and read and advance in one step.
 - [ ] In C, keep positions unboxed in the scan, validate signed length
   conversions, check bounds before byte comparisons and handle embedded NULs.
@@ -287,8 +291,7 @@ and allocations independently of the number of IR loops.
 
 - [x] **Unify comparisons.** [Compare](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala)
   takes a domain, two cheap operands and a relation. The five source domains cover
-  Int, Int64, Float64, String and Char. The spike also supports internal
-  cursor comparisons. Lowering and
+  Int, Int64, Float64, String and Char. Lowering and
   [TestComparisonsDirectly](../../core/src/main/scala/dev/bosatsu/matchless/TestComparisonsDirectly.scala)
   can test `cmp_String` and `cmp_Char` directly. C recognizes Int zero on
   either side. String and Char ordering uses Unicode code points. Float64

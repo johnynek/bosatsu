@@ -66,25 +66,16 @@ private[matchless] object MatchlessTreeDiff {
         }
         case _: ZeroNat.type => matches { case _: ZeroNat.type => true }
         case _: SuccNat.type => matches { case _: SuccNat.type => true }
-        case StringEnd(a) => matches { case StringEnd(b) =>
-          child("end", a, b)
-          true
-        }
         case StringSlice(a, i, j) => matches { case StringSlice(b, k, l) =>
           children("slice", a :: i :: j.toList, b :: k :: l.toList)
         }
-        case StringPrefix(a, i, lit, out) => matches { case StringPrefix(b, j, other, dest) =>
-          lit == other && out == dest && children("prefix", List(a, i), List(b, j))
+        case StringNext(mode, a, i, ch, end) => matches {
+          case StringNext(m, b, j, c, next) =>
+            mode == m && ch == c && end == next && children("next", List(a, i), List(b, j))
         }
-        case StringSuffix(a, i, lit, out) => matches { case StringSuffix(b, j, other, dest) =>
-          lit == other && out == dest && children("suffix", List(a, i), List(b, j))
-        }
-        case StringNext(a, i, ch, end) => matches { case StringNext(b, j, c, next) =>
-          ch == c && end == next && children("next", List(a, i), List(b, j))
-        }
-        case StringFind(a, i, j, lit, at, end) => matches {
-          case StringFind(b, k, l, other, x, y) =>
-            lit == other && at == x && end == y &&
+        case StringFind(mode, a, i, j, lit, at, end) => matches {
+          case StringFind(m, b, k, l, other, x, y) =>
+            mode == m && lit == other && at == x && end == y &&
               children("find", a :: i :: j.toList, b :: k :: l.toList)
         }
         case PrevNat(a) => matches { case PrevNat(b) =>

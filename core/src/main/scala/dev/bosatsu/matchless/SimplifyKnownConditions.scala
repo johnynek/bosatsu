@@ -423,7 +423,7 @@ object SimplifyKnownConditions {
             recurExpr(thenExpr, env)
           else
             Always(cond1, recurExpr(thenExpr, env))
-        case v: StringValue[A] => v.mapInputs(recurExprCheap(_, env))
+        case v: StringSlice[A] => v.mapInputs(recurExprCheap(_, env))
         case PrevNat(of) =>
           PrevNat(recurExpr(of, env))
         case GetEnumElement(arg, variant, index, size, famArities) =>

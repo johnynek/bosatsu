@@ -54,18 +54,27 @@ static void check_outputs(void) {
     assert(bsts_cursor_position(0) == bsts_integer_from_int(0));
     assert(bsts_cursor_index(bsts_cursor_position(BSTS_STRING_MAX_LEN)) == BSTS_STRING_MAX_LEN);
     assert(bsts_cursor_position(BSTS_STRING_MAX_LEN) > bsts_cursor_position(BSTS_STRING_MAX_LEN - 1));
-    assert(!bsts_cursor_prefix(s, 0, "b", 1, &x));
-    assert(!bsts_cursor_suffix(s, 1, "a👋b", 6, &y));
-    assert(!bsts_cursor_find(s, 1, 5, "👋b", 5, &x, &y));
-    assert(!bsts_cursor_next(s, 6, &x, &y));
+    assert(!bsts_cursor_find(BSTS_CURSOR_PREFIX, s, 0, SIZE_MAX, "b", 1, &x, &y));
+    assert(!bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 1, SIZE_MAX, "a👋b", 6, &x, &y));
+    assert(!bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 1, 5, "b", 1, &x, &y));
+    assert(!bsts_cursor_next(s, 6, 0, &x, &y));
+    assert(!bsts_cursor_next(s, 1, 1, &x, &y)); // one more character follows
     assert(bsts_cursor_index(x) == 7 && bsts_cursor_index(y) == 8);
-    assert(bsts_cursor_find(s, 1, 5, "👋", 4, &x, &y));
+    assert(bsts_cursor_find(BSTS_CURSOR_PREFIX, s, 1, 5, "👋", 4, &x, &y));
     assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
-    assert(bsts_cursor_next(s, bsts_cursor_index(x), &y, &x));
+    assert(bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 0, 5, "👋", 4, &x, &y));
+    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
+    assert(bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 1, 5, "👋", 4, &x, &y));
+    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
+    assert(bsts_cursor_next(s, bsts_cursor_index(x), 0, &y, &x));
     assert(y == bsts_char_from_code_point(0x1f44b) && bsts_cursor_index(x) == 5);
-    assert(bsts_cursor_find(s, 6, 6, "", 0, &x, &y));
+    assert(bsts_cursor_next(s, bsts_cursor_index(x), 1, &y, &x));
+    assert(y == bsts_char_from_code_point('b') && bsts_cursor_index(x) == 6);
+    assert(bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 6, 6, "", 0, &x, &y));
     assert(bsts_cursor_index(x) == 6 && x == y);
-    assert(!bsts_cursor_find(s, 6, 5, "", 0, &x, &y));
+    assert(bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 0, 5, "", 0, &x, &y));
+    assert(bsts_cursor_index(x) == 5 && x == y);
+    assert(!bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 6, 5, "", 0, &x, &y));
 }
 
 static void check(const char *data, size_t n) {
@@ -132,6 +141,8 @@ int run_main(BValue main_value, int argc, char **argv) {
     CHECK("👋👋👋!"); CHECK("x👋👋?"); CHECK("p😀aa\0ab"); CHECK("pxaaa👋ab");
     CHECK("paab"); CHECK("paaab"); CHECK("paaaaab");
     puts("C checks passed");
+    bench("one", GENERATED(one), bsts_string_from_utf8_bytes_static(4, "👋"), 1, 300000);
+    bench("one_miss", GENERATED(one), bsts_string_from_utf8_bytes_static(5, "👋a"), 2, 300000);
     int miss_reps = argc > 1 ? 300000 : 500;
     for (int n = 64; n <= 256; n *= 2) {
         char bytes[258];

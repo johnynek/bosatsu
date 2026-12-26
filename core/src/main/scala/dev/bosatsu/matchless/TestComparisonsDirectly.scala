@@ -450,7 +450,7 @@ object TestComparisonsDirectly {
           val plannedCond = planBool(cond, comparisons)
           val plannedThen = planExpr(thenExpr, comparisons)
           env => Always(plannedCond(env), plannedThen(env))
-        case v: StringValue[A] =>
+        case v: StringSlice[A] =>
           v.inputs.foreach(readsIn)
           _ => v
         case PrevNat(of) =>

@@ -631,7 +631,7 @@ object SplitProducts {
         case Always(SetMut(id, src: Ref), in) if sizes.contains(id) =>
           loopInto(in, out).map(Always.setAll(muts(id).zip(fields(src)), _))
         case Always(c, in) => (bool(c), loopInto(in, out)).mapN(Always(_, _))
-        case v: StringValue[A] => v.traverseInputs(cheap)
+        case v: StringSlice[A] => v.traverseInputs(cheap)
         case PrevNat(of)   => loop(of).map(PrevNat(_))
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat => Eval.now(e)
       }

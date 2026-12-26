@@ -124,12 +124,19 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
     }
     println(s"Value: ${samples.size * 11} checks passed")
     val benches = cases.filterNot(_._1 == "overlap") ++
-      List("segment_hit" -> get("segment"), "listsegment" -> listSegment, "split" -> split, "headtail" -> headtail)
-    for ((n, fn) <- benches; size <- List(64, 128, 256) if n == "segment" || size == 256) {
+      List("segment_hit" -> get("segment"), "listsegment" -> listSegment, "split" -> split, "headtail" -> headtail, "one" -> one, "one_miss" -> one)
+    for ((n, fn) <- benches; size <- n match {
+      case "segment" => List(64, 128, 256)
+      case "one" => List(1)
+      case "one_miss" => List(2)
+      case _ => List(256)
+    }) {
       val text = "p" + ("a" * size)
       val arg = n match {
         case "listsegment" => Value.VList((text + "b").toList.map(c => Value.Str(c.toString)))
         case "segment_hit" => Value.Str(text + "b")
+        case "one" => Value.Str("👋")
+        case "one_miss" => Value.Str("👋a")
         case "headtail" => Value.Str("👋" + text)
         case "split" => Value.Str(text.updated(size / 2, '='))
         case _ => Value.Str(text)
@@ -146,7 +153,7 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
           i += 1
         }
         val expected = n match {
-          case "segment_hit" | "listsegment" => reps
+          case "segment_hit" | "listsegment" | "one" => reps
           case "split" | "headtail" => 2 * reps
           case _ => 0
         }
