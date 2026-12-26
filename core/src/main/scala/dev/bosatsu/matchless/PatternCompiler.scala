@@ -271,15 +271,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         }
     }
 
-  private case class ListSearchSegment(
-      glob: Pattern.ListPart.Glob,
-      items: NonEmptyList[Pat]
-  )
-
-  private case class ListSearchPlan(
-      segments: NonEmptyList[ListSearchSegment],
-      trailingGlob: Option[Pattern.ListPart.Glob]
-  )
+  private type ListSearchSegment = SequencePlan.Segment[Pattern.ListPart.Glob, Pat]
+  private type ListSearchPlan = SequencePlan[Pattern.ListPart.Glob, Pat]
 
   private case class SearchLoopState(runMut: LocalAnonMut, resMut: LocalAnonMut)
 
@@ -291,40 +284,11 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   private def buildListSearchPlan(
       glob: Pattern.ListPart.Glob,
       right: NonEmptyList[Pattern.ListPart[Pat]]
-  ): ListSearchPlan = {
-    var currentGlob: Pattern.ListPart.Glob = glob
-    var currentItemsRev: List[Pat] = Nil
-    var segmentsRev: List[ListSearchSegment] = Nil
-
-    right.toList.foreach {
-      case Pattern.ListPart.Item(p) =>
-        currentItemsRev = p :: currentItemsRev
-      case nextGlob: Pattern.ListPart.Glob =>
-        val currentItems =
-          NonEmptyList.fromList(currentItemsRev.reverse).getOrElse {
-            throw new IllegalStateException(
-              s"expected exact items before trailing glob in list search pattern: $right"
-            )
-          }
-        segmentsRev = ListSearchSegment(currentGlob, currentItems) :: segmentsRev
-        currentGlob = nextGlob
-        currentItemsRev = Nil
-    }
-
-    val trailingGlob =
-      NonEmptyList.fromList(currentItemsRev.reverse) match {
-        case Some(lastItems) =>
-          segmentsRev = ListSearchSegment(currentGlob, lastItems) :: segmentsRev
-          None
-        case None            =>
-          Some(currentGlob)
-      }
-
-    ListSearchPlan(
-      NonEmptyList.fromListUnsafe(segmentsRev.reverse),
-      trailingGlob
-    )
-  }
+  ): ListSearchPlan =
+    SequencePlan.build(glob, right.toList) {
+      case Pattern.ListPart.Item(p) => Right(p)
+      case g: Pattern.ListPart.Glob => Left(g)
+    }.getOrElse(sys.error("expected an interior splice"))
 
   private def exactTrailingItems(
       right: NonEmptyList[Pattern.ListPart[Pat]]
@@ -778,6 +742,53 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     }
   }
 
+  // A single literal between ignored splices needs only the remaining list.
+  // A one-item suffix can stop at the last cell without a separate lead cursor.
+  private def literalCursors(arg: CheapExpr[B], plan: ListSearchPlan): Option[F[UnionMatch]] = {
+    import Pattern.ListPart.WildList
+    def literal(run: ListSearchSegment): Option[Lit] = run match {
+      case SequencePlan.Segment(WildList, NonEmptyList(Pattern.Literal(lit), Nil)) =>
+        Some(lit)
+      case _ => None
+    }
+
+    val (middle, last) = plan.runs
+    for {
+      _ <- Option.when(plan.trailingGlob.forall(_ == WildList))(())
+      runs <- middle.traverse(literal)
+      suffix <- last.traverse(literal)
+    } yield makeAnon.flatMap { id =>
+      val cursor = LocalAnonMut(id)
+      val advance = setAll(List((cursor, ListExpr.tail(cursor))), UnitExpr)
+      def scan(test: BoolExpr[B])(next: LocalAnon => BoolExpr[B]): F[BoolExpr[B]] =
+        makeAnon.map { tmp =>
+          val pos = LocalAnon(tmp)
+          LetBool(Left(pos), WhileExpr(test, advance, cursor), next(pos))
+        }
+
+      val end: F[BoolExpr[B]] = suffix match {
+        case None => Monad[F].pure(TrueConst)
+        case Some(lit) =>
+          // Enter with a nonempty cursor. Advancing preserves that invariant.
+          scan(ListExpr.notNil(ListExpr.tail(cursor))) { pos =>
+            Compare.literal(ListExpr.head(pos), CompareRel.Eq, lit)
+          }.map(ListExpr.notNil(cursor) && _)
+      }
+      end.flatMap { finish =>
+        runs.reverse.foldM(finish) { (next, lit) =>
+          val retry = Compare.literal(ListExpr.head(cursor), CompareRel.Ne, lit)
+          scan(ListExpr.notNil(cursor) && retry) { pos =>
+            val resume = next match {
+              case TrueConst => TrueConst
+              case _ => SetMut(cursor, ListExpr.tail(pos)) && next
+            }
+            ListExpr.notNil(pos) && resume
+          }
+        }
+      }.map(body => NonEmptyList.one((List(cursor), SetMut(cursor, arg) && body, Nil)))
+    }
+  }
+
   private def compilePureListSearchPlan(
       arg: CheapExpr[B],
       plan: ListSearchPlan
@@ -789,7 +800,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         compileLeadingListSearchSegment(
           arg,
           segment,
-          ListSearchPlan(NonEmptyList(next, tail), plan.trailingGlob)
+          SequencePlan(NonEmptyList(next, tail), plan.trailingGlob)
         )
     })
 
@@ -967,7 +978,9 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   case Some(exactItems) =>
                     finish(exactTrailingListSearch(arg, glob, exactItems))
                   case None             =>
-                    finish(compilePureListSearchPlan(arg, buildListSearchPlan(glob, right)))
+                    val plan = buildListSearchPlan(glob, right)
+                    val direct = if (StringCursor.enabled) literalCursors(arg, plan) else None
+                    finish(direct.getOrElse(compilePureListSearchPlan(arg, plan)))
                 }
             }
           case Left(

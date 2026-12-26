@@ -66,6 +66,10 @@ tests and loops with only the state the pattern needs. Track both the size
 of the Matchless tree and the work in the generated code. A smaller tree
 that hides a second scan or allocates a suffix is a regression.
 
+The [cursor spike](matchless-cursor-spike.md) exercises this design on nine
+compiled fixtures. It includes the generated code checks, benchmark driver
+and the limits of the current coverage.
+
 ### 2.1 Share the search algorithm
 
 - [ ] Replace the separate segment planners in `StringMatcher` and
@@ -76,7 +80,10 @@ that hides a second scan or allocates a suffix is a regression.
   into fixed-width runs separated by globs (`${...}` or `*...`). A run consumes
   a known number of code points or list elements, even when the encoded byte
   length varies. Anchor the final run at the end unless a trailing glob can
-  absorb the rest. A lone remaining glob takes the entire suffix.
+  absorb the rest. A lone remaining glob takes the entire suffix. For
+  strings, test an anchored final literal before searching the interior.
+  Bound earlier searches by its start so the runs cannot overlap. For
+  lists, consume the same runs in order on the way to the end.
 - [ ] Try each unanchored run at the earliest legal position. On a partial
   match or a retry, advance one element from the candidate **start** so
   overlaps survive. For example, `"${_}aa${rest}"` on `aaa` must allow a
@@ -136,6 +143,7 @@ Lists already stop after the first such failure in
 | `len(s)` | End position in the backend's native units |
 | `match_lit(s, at, lit)` | End of a literal anchored at `at`, or `-1` |
 | `find_lit(s, from, lit)` | First start at or after `from`, or `-1` |
+| `find_before(s, from, end, lit)` | First match wholly inside `[from, end)`, or `-1` |
 | `after_lit(start, lit)` | End of a proven match, computed from the literal's native width |
 | `ends_lit(s, from, lit)` | Start of a match ending at `len(s)` and starting at or after `from`, or `-1` |
 | `next_char(s, at)` | Next code point boundary, or `-1` at the end |

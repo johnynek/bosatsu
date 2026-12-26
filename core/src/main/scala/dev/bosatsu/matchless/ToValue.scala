@@ -312,9 +312,90 @@ object ToValue {
             }
         }
 
+      // Compile each operation once. Scans call String's UTF-16 primitives
+      // directly, without an argument list or a partition object per attempt.
+      private def stringAt(e: Expr[F]): Scope => String = {
+        val v = loop(e).toFn
+        s => v(s) match {
+          case ExternalValue(str: String) => str
+          case other => sys.error(s"expected string, got $other")
+        }
+      }
+
+      private def offset(e: Expr[F]): Scope => Int = e match {
+        case LitInt64(0L) => _ => 0
+        case _ =>
+          val v = loop(e).toFn
+          s => v(s) match {
+            case ExternalValue(n: java.lang.Long) => n.intValue
+            case other => sys.error(s"expected position, got $other")
+          }
+      }
+
+      private def search(op: StringCursor.Op, args: List[Expr[F]]): Scope => Int = {
+        import StringCursor.Op
+        val subject = stringAt(args.head)
+        val start = offset(args(1))
+        val lit = args.last match {
+          case Literal(dev.bosatsu.Lit.Str(v)) => v
+          case other => sys.error(s"expected literal, got $other")
+        }
+        op match {
+          case Op.Find => s => subject(s).indexOf(lit, start(s))
+          case Op.FindBefore =>
+            val stop = offset(args(2))
+            s => {
+              val i = subject(s).indexOf(lit, start(s))
+              if (i <= stop(s) - lit.length) i else -1
+            }
+          case Op.Prefix => s => {
+            val i = start(s)
+            if (subject(s).startsWith(lit, i)) i + lit.length else -1
+          }
+          case Op.Ends => s => {
+            val str = subject(s)
+            val i = str.length - lit.length
+            if (i >= start(s) && str.endsWith(lit)) i else -1
+          }
+          case _ => sys.error(s"expected a search, got $op")
+        }
+      }
+
+      private def position(i: Int): Value = ExternalValue(PredefImpl.Int64Value(i.toLong))
+
+      private def cursorCall(op: StringCursor.Op, args: List[Expr[F]]): Scoped[Value] = {
+        import StringCursor.Op
+        (op, args) match {
+          case (Op.Slice, str :: start :: end :: Nil) =>
+            val (arg, i, j) = (stringAt(str), offset(start), offset(end))
+            Dynamic(s => Str(arg(s).substring(i(s), j(s))))
+          case (Op.Tail, str :: start :: Nil) =>
+            val (arg, i) = (stringAt(str), offset(start))
+            Dynamic(s => Str(arg(s).substring(i(s))))
+          case (Op.After, start :: Literal(dev.bosatsu.Lit.Str(v)) :: Nil) =>
+            val i = offset(start)
+            Dynamic(s => position(i(s) + v.length))
+          case (Op.Next, str :: start :: Nil) =>
+            val (arg, i) = (stringAt(str), offset(start))
+            Dynamic(s => position(arg(s).offsetByCodePoints(i(s), 1)))
+          case _ =>
+            val scan = search(op, args)
+            Dynamic(s => position(scan(s)))
+        }
+      }
+
       // evaluating boolExpr can mutate an existing value in muts
       private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
         ix match {
+          case StringCursor.Checked(id, op, args, rest) =>
+            val scan = search(op, args)
+            val next = boolExpr(rest).toFn
+            if (BoolExpr.usesBinding(rest, Left(id)))
+              Dynamic { s =>
+                val i = scan(s)
+                i >= 0 && next(s.copy(anon = s.anon.updated(id.ident, position(i))))
+              }
+            else Dynamic(s => scan(s) >= 0 && next(s))
           case Compare(domain, left, rel, right) =>
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
               compareValues(domain, lhs, rel, rhs)
@@ -474,6 +555,7 @@ object ToValue {
               }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
+          case StringCursor(op, args) => cursorCall(op, args)
           case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
             compileAppSpine(app)
           case App(expr, args)  =>

@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 // Bump this number AND ClangGen.runtimeAbi whenever older generated C or
 // compiled externals could misinterpret a value or call the wrong interface.
@@ -296,6 +297,39 @@ _Bool bsts_utf8_is_valid_prefix(const char* bytes, size_t len, size_t* complete_
 // How many bytes is the codepoint at this offset, 1, 2, 3, 4, or -1 on error
 // (&String, size_t) -> int
 int bsts_string_code_point_bytes(BValue, size_t offset);
+
+// The owner stays in scope for the view, including inline strings.
+// Valid UTF-8 literals only start on code point boundaries.
+static inline int64_t bsts_cursor_prefix(BValue owner, size_t at, const char *lit, size_t n) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (at > v.len || n > v.len - at) return -1;
+  return !n || memcmp(v.bytes + at, lit, n) == 0 ? (int64_t)(at + n) : -1;
+}
+
+static inline int64_t bsts_cursor_ends(BValue owner, size_t from, const char *lit, size_t n) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (n > v.len || from > v.len - n) return -1;
+  return !n || memcmp(v.bytes + (v.len - n), lit, n) == 0 ? (int64_t)(v.len - n) : -1;
+}
+
+static inline int64_t bsts_cursor_find_before(BValue owner, size_t from, size_t end, const char *lit, size_t n) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (end < v.len) v.len = end;
+  if (n > v.len || from > v.len - n) return -1;
+  if (!n) return (int64_t)from;
+  const size_t limit = v.len - n;
+  while (from <= limit) {
+    const char *p = memchr(v.bytes + from, (unsigned char)lit[0], limit - from + 1);
+    if (!p) return -1;
+    if (n == 1 || memcmp(p + 1, lit + 1, n - 1) == 0) return p - v.bytes;
+    from = (size_t)(p - v.bytes) + 1;
+  }
+  return -1;
+}
+
+static inline int64_t bsts_cursor_find(BValue owner, size_t from, const char *lit, size_t n) {
+  return bsts_cursor_find_before(owner, from, SIZE_MAX, lit, n);
+}
 
 // (&String, size_t) -> char
 BValue bsts_string_char_at(BValue, size_t offset);

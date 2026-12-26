@@ -238,15 +238,8 @@ object StringMatcher {
 
   private type ExactStrPart = StrPart.CharPart | StrPart.LitStr
 
-  final private case class StringSearchSegment(
-      glob: StrPart.Glob,
-      parts: NonEmptyList[ExactStrPart]
-  )
-
-  final private case class StringSearchPlan(
-      segments: NonEmptyList[StringSearchSegment],
-      trailingGlob: Option[StrPart.Glob]
-  )
+  private type StringSearchSegment = SequencePlan.Segment[StrPart.Glob, ExactStrPart]
+  private type StringSearchPlan = SequencePlan[StrPart.Glob, ExactStrPart]
 
   private def bindAt(
       bindTargets: IndexedSeq[LocalAnonMut],
@@ -267,47 +260,15 @@ object StringMatcher {
       case _                 => false
     }
 
-  private def buildStringSearchPlan(
-      parts: List[StrPart]
-  ): Option[StringSearchPlan] =
-      parts match {
+  private def buildStringSearchPlan(parts: List[StrPart]): Option[StringSearchPlan] =
+    parts match {
       case (glob: StrPart.Glob) :: tail =>
-        var currentGlob: StrPart.Glob = glob
-        var currentItemsRev: List[ExactStrPart] = Nil
-        var segmentsRev: List[StringSearchSegment] = Nil
-
-        tail.foreach {
-          case nextGlob: StrPart.Glob =>
-            val currentItems =
-              NonEmptyList.fromList(currentItemsRev.reverse).getOrElse {
-                throw new IllegalStateException(
-                  s"expected exact string items before trailing glob in string search pattern: $parts"
-                )
-              }
-            segmentsRev = StringSearchSegment(currentGlob, currentItems) :: segmentsRev
-            currentGlob = nextGlob
-            currentItemsRev = Nil
-          case part: StrPart.CharPart =>
-            currentItemsRev = part :: currentItemsRev
-          case part: StrPart.LitStr =>
-            currentItemsRev = part :: currentItemsRev
+        SequencePlan.build[StrPart, StrPart.Glob, ExactStrPart](glob, tail) {
+          case g: StrPart.Glob => Left(g)
+          case c: StrPart.CharPart => Right(c)
+          case l: StrPart.LitStr => Right(l)
         }
-
-        val trailingGlob =
-          NonEmptyList.fromList(currentItemsRev.reverse) match {
-            case Some(lastItems) =>
-              segmentsRev = StringSearchSegment(currentGlob, lastItems) :: segmentsRev
-              None
-            case None            =>
-              Some(currentGlob)
-          }
-
-        NonEmptyList
-          .fromList(segmentsRev.reverse)
-          .map(StringSearchPlan(_, trailingGlob))
-          .filter(_.segments.tail.nonEmpty)
-      case _ =>
-        None
+      case _ => None
     }
 
   private def ifExactStringParts[F[_]: Monad: Defer, A](
@@ -508,7 +469,7 @@ object StringMatcher {
   ): F[BoolExpr[A]] = {
     val segmentBindStart =
       if (segment.glob.capture) nextBind + 1 else nextBind
-    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.parts)
+    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.items)
 
     for {
       runMut <- ctx.newMut
@@ -527,7 +488,7 @@ object StringMatcher {
       )
       effect <- ifExactStringParts(
         currentMut,
-        segment.parts.toList,
+        segment.items.toList,
         bindTargets,
         segmentBindStart,
         ctx
@@ -577,17 +538,17 @@ object StringMatcher {
       ctx: Ctx[F, A]
   ): F[BoolExpr[A]] = {
     val expect =
-      segment.parts.head match {
+      segment.items.head match {
         case StrPart.LitStr(s) => s
         case _                 =>
           throw new IllegalStateException(
-            s"expected literal-led string segment: ${segment.parts}"
+            s"expected literal-led string segment: ${segment.items}"
           )
       }
-    val exactTail = segment.parts.tail
+    val exactTail = segment.items.tail
     val segmentBindStart =
       if (segment.glob.capture) nextBind + 1 else nextBind
-    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.parts)
+    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.items)
 
     for {
       runMut <- ctx.newMut
@@ -649,7 +610,7 @@ object StringMatcher {
       nextBind: Int,
       ctx: Ctx[F, A]
   ): F[BoolExpr[A]] =
-    segment.parts.head match {
+    segment.items.head match {
       case _: StrPart.CharPart =>
         compileLeadingStringSearchSegmentWithChars(
           arg,
@@ -683,7 +644,7 @@ object StringMatcher {
   ): F[BoolExpr[A]] = {
     val segmentBindStart =
       if (segment.glob.capture) nextBind + 1 else nextBind
-    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.parts)
+    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.items)
 
     for {
       runMut <- ctx.newMut
@@ -703,7 +664,7 @@ object StringMatcher {
       )
       effect <- ifExactStringParts(
         currentMut,
-        segment.parts.toList,
+        segment.items.toList,
         bindTargets,
         segmentBindStart,
         ctx
@@ -758,17 +719,17 @@ object StringMatcher {
       ctx: Ctx[F, A]
   ): F[BoolExpr[A]] = {
     val expect =
-      segment.parts.head match {
+      segment.items.head match {
         case StrPart.LitStr(s) => s
         case _                 =>
           throw new IllegalStateException(
-            s"expected literal-led string segment: ${segment.parts}"
+            s"expected literal-led string segment: ${segment.items}"
           )
       }
-    val exactTail = segment.parts.tail
+    val exactTail = segment.items.tail
     val segmentBindStart =
       if (segment.glob.capture) nextBind + 1 else nextBind
-    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.parts)
+    val afterSegmentBinds = segmentBindStart + exactBindCount(segment.items)
 
     for {
       runMut <- ctx.newMut
@@ -838,7 +799,7 @@ object StringMatcher {
       nextBind: Int,
       ctx: Ctx[F, A]
   ): F[BoolExpr[A]] =
-    segment.parts.head match {
+    segment.items.head match {
       case _: StrPart.CharPart =>
         compileFinalStringSearchSegmentWithChars(
           arg,
@@ -880,7 +841,7 @@ object StringMatcher {
         compileLeadingStringSearchSegment(
           arg,
           segment,
-          StringSearchPlan(NonEmptyList(next, tail), plan.trailingGlob),
+          SequencePlan(NonEmptyList(next, tail), plan.trailingGlob),
           bindTargets,
           nextBind,
           ctx
@@ -1142,6 +1103,139 @@ object StringMatcher {
         }
     })
 
+  // Spike scope: literal runs with arbitrary captures, plus a guarded split.
+  // Keep the original path for character runs and nested backtracking.
+  private def cursorSearch[F[_]: Monad: Defer, A](
+      arg: CheapExpr[A],
+      parts: List[StrPart],
+      targets: IndexedSeq[LocalAnonMut],
+      firstBind: Int,
+      onMatch: Option[F[BoolExpr[A]]],
+      ctx: Ctx[F, A]
+  ): Option[F[BoolExpr[A]]] = {
+    import StringCursor.Op
+    val zero = LitInt64(0L)
+    val pure = Monad[F]
+    def checked(call: App[A])(next: LocalAnon => F[BoolExpr[A]]): F[BoolExpr[A]] =
+      ctx.newConst.flatMap { pos =>
+        val hit = Compare(BuiltinCompareDomain.Int64Domain, pos, CompareRel.Gte, zero)
+        next(pos).map(body => LetBool(Left(pos), call, hit && body))
+      }
+
+    def commit(writes: List[SetMut[A]]): BoolExpr[A] =
+      writes.foldLeft(TrueConst: BoolExpr[A])((rest, set) => set && rest)
+
+    def scan(
+        tail: List[StringSearchSegment],
+        end: Option[StrPart.Glob],
+        start: CheapExpr[A],
+        idx: Int,
+        writes: List[SetMut[A]],
+        limit: Option[LocalAnon]
+    ): F[BoolExpr[A]] = Defer[F].defer {
+      tail match {
+        case Nil =>
+          val all = if (end.exists(_.capture)) {
+            val slice = limit match {
+              case None => Op.Tail.call(ctx.from, arg, start)
+              case Some(stop) => Op.Slice.call(ctx.from, arg, start, stop)
+            }
+            SetMut(bindAt(targets, idx), slice) :: writes
+          } else writes
+          pure.pure(commit(all))
+        case run :: rest =>
+          val lit = run.items.head match {
+            case StrPart.LitStr(s) => Literal(Lit.Str(s))
+            case _ => sys.error("expected a literal run")
+          }
+          val find = limit match {
+            case None => Op.Find.call(ctx.from, arg, start, lit)
+            case Some(stop) => Op.FindBefore.call(ctx.from, arg, start, stop, lit)
+          }
+          checked(find) { pos =>
+            val capture = run.glob.capture
+            val updated = if (capture)
+              SetMut(bindAt(targets, idx), Op.Slice.call(ctx.from, arg, start, pos)) :: writes
+            else writes
+            if (rest.isEmpty && !end.exists(_.capture)) pure.pure(commit(updated))
+            else withCheap(Op.After.call(ctx.from, pos, lit), ctx.newConst) { from =>
+              scan(rest, end, from, if (capture) idx + 1 else idx, updated, limit)
+            }
+          }
+      }
+    }
+
+    (parts, onMatch) match {
+      case ((left: StrPart.Glob) :: StrPart.LitStr(delim) :: (right: StrPart.Glob) :: Nil, Some(guard))
+          if delim.nonEmpty && (left.capture || right.capture) =>
+        val lit = Literal(Lit.Str(delim))
+        Some(for {
+          from <- ctx.newMut
+          run <- ctx.newMut
+          result <- ctx.newMut
+          tmp <- ctx.newConst
+          test <- checked(Op.Find.call(ctx.from, arg, from, lit)) { pos =>
+            withCheap(Op.After.call(ctx.from, pos, lit), ctx.newConst) { next =>
+              guard.map { g =>
+                val rhs = if (right.capture)
+                  SetMut(bindAt(targets, firstBind + (if (left.capture) 1 else 0)),
+                    Op.Tail.call(ctx.from, arg, next)) && g
+                else g
+                val attempt = if (left.capture)
+                  SetMut(bindAt(targets, firstBind), Op.Slice.call(ctx.from, arg, zero, pos)) && rhs
+                else rhs
+                // Record the next start before trying the guard. Rejected
+                // splits resume one code point after the start, even for "aa".
+                SetMut(run, TrueExpr) && SetMut(from, Op.Next.call(ctx.from, arg, pos)) && attempt
+              }
+            }
+          }
+        } yield {
+          val found = setAll(List((result, TrueExpr), (run, FalseExpr)), UnitExpr)
+          val step = setAll(List((run, FalseExpr)), If(test, found, UnitExpr))
+          val start = Op.After.call(ctx.from, zero, Literal(emptyStringLit))
+          val init = setAll(List((from, start), (run, TrueExpr), (result, FalseExpr)),
+            WhileExpr(isTrueExpr(run), step, result))
+          LetMutBool(List(from, run, result), LetBool(Left(tmp), init, isTrueExpr(tmp)))
+        })
+      case (_, None) if parts.forall {
+          case _: StrPart.CharPart => false
+          case _ => true
+        } =>
+        val (prefix, tail) = parts match {
+          case StrPart.LitStr(s) :: tail => (Some(s), tail)
+          case _ => (None, parts)
+        }
+        val plan = buildStringSearchPlan(tail)
+        def remainder(start: CheapExpr[A]): F[BoolExpr[A]] =
+          plan.map(_.runs) match {
+            case Some((runs, Some(last))) =>
+              // The final run has a unique position. Bound every earlier
+              // search by its start, so two runs cannot overlap.
+              last.items.head match {
+                case StrPart.LitStr(lit) =>
+                  checked(Op.Ends.call(ctx.from, arg, start, Literal(Lit.Str(lit)))) { stop =>
+                    scan(runs, Some(last.glob), start, firstBind, Nil, Some(stop))
+                  }
+                case _ => sys.error("expected a terminal literal")
+              }
+            case Some((runs, None)) =>
+              scan(runs, plan.flatMap(_.trailingGlob), start, firstBind, Nil, None)
+            case None => scan(Nil, tail.collectFirst { case g: StrPart.Glob => g }, start, firstBind, Nil, None)
+          }
+        tail match {
+          case (_: StrPart.Glob) :: _ =>
+            Some(prefix match {
+              case Some(s) =>
+                checked(Op.Prefix.call(ctx.from, arg, zero, Literal(Lit.Str(s))))(remainder)
+              case None => remainder(zero)
+            })
+          case _ => None
+        }
+      case _ => None
+    }
+  }
+
   def apply[F[_]: Monad: Defer, A](
       arg: CheapExpr[A],
       parts: List[StrPart],
@@ -1176,9 +1270,13 @@ object StringMatcher {
       newMut = makeAnon.map(LocalAnonMut(_)),
       newConst = makeAnon.map(LocalAnon(_))
     )
-    onMatch match {
+    val spike =
+      if (StringCursor.enabled)
+        cursorSearch(arg, compactPat, bindTargets, nextBind, onMatch, ctx)
+      else None
+    spike.getOrElse(onMatch match {
       case None =>
-        buildStringSearchPlan(compactPat) match {
+        buildStringSearchPlan(compactPat).filter(_.segments.tail.nonEmpty) match {
           case Some(plan) =>
             compileStringSearchPlan(arg, plan, bindTargets, nextBind, ctx)
           case None       =>
@@ -1189,6 +1287,6 @@ object StringMatcher {
         // the rest of the plan matches, which is only right when nothing
         // reads the captures. matchStringParts backtracks into every glob.
         matchStringParts(arg, compactPat, bindTargets, nextBind, ctx, onMatch)
-    }
+    })
   }
 }

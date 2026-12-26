@@ -1365,8 +1365,49 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         }._2
       }
 
+      // Cursor operands are cheap and the literal is static. Pass its bytes
+      // and width directly so the C compiler can specialize memcmp/memchr.
+      def cursorCall(op: StringCursor.Op, args: List[Expr[K]]): T[Code.ValueLike] = {
+        import StringCursor.Op
+        def values(xs: List[Expr[K]])(fn: List[Code.Expression] => Code.Expression) =
+          NonEmptyList.fromListUnsafe(xs).traverse(innerToValue).flatMap { vs =>
+            Code.ValueLike.buildArgs(vs)(fn)(newLocalName)
+          }
+        def index(x: Code.Expression) = RuntimeIdent("bsts_int64_to_int64")(x)
+        def position(x: Code.Expression) = RuntimeIdent("bsts_int64_from_int64")(x)
+        def width(s: String) = Code.IntLiteral(s.getBytes(StandardCharsets.UTF_8).length)
+        (op, args) match {
+          case (Op.After, at :: Literal(Lit.Str(s)) :: Nil) =>
+            values(List(at))(xs => position(index(xs.head) + width(s)))
+          case (Op.Slice, _) =>
+            values(args)(xs => RuntimeIdent("bsts_string_substring")(xs.head, index(xs(1)), index(xs(2))))
+          case (Op.Tail, _) =>
+            values(args)(xs => RuntimeIdent("bsts_string_substring_tail")(xs.head, index(xs(1))))
+          case (Op.Next, _) =>
+            values(args) { xs =>
+              val i = index(xs(1))
+              position(i + RuntimeIdent("bsts_string_code_point_bytes")(xs.head, i))
+            }
+          case (Op.FindBefore, subject :: at :: end :: Literal(Lit.Str(s)) :: Nil) =>
+            values(List(subject, at, end))(xs =>
+              position(RuntimeIdent("bsts_cursor_find_before")(xs.head, index(xs(1)), index(xs(2)),
+                Code.StrLiteral(s), width(s))))
+          case (_, subject :: at :: Literal(Lit.Str(s)) :: Nil) =>
+            val f = op match {
+              case Op.Find => RuntimeIdent("bsts_cursor_find")
+              case Op.Prefix => RuntimeIdent("bsts_cursor_prefix")
+              case Op.Ends => RuntimeIdent("bsts_cursor_ends")
+              case _ => sys.error(s"invalid cursor scan $op")
+            }
+            values(List(subject, at))(xs =>
+              position(f(xs.head, index(xs(1)), Code.StrLiteral(s), width(s))))
+          case _ => sys.error(s"invalid cursor operation $op")
+        }
+      }
+
       def innerApp(app: App[K]): T[Code.ValueLike] =
         app match {
+          case StringCursor(op, args) => cursorCall(op, args)
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
             lowerAppChain(binary)
           case App(fn, args) =>

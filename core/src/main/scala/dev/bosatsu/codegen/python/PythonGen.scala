@@ -3811,6 +3811,53 @@ object PythonGen {
         makeLam(ce.arity - sz, args)
       }
 
+      // Internal positions never escape to a source Int64 call. Keep
+      // Python's native indices through find, the miss test and slicing.
+      private def cursorCall(
+          op: StringCursor.Op,
+          args: List[Expr[K]],
+          slotName: Option[Code.Ident],
+          inlineSlots: InlineSlots,
+          testOnly: Boolean
+      ): Env[ValueLike] = {
+        import StringCursor.Op
+        args.traverse {
+          case LitInt64(0L) => Env.pure[ValueLike](Code.fromInt(0))
+          case e => loop(e, slotName, inlineSlots)
+        }.flatMap { vs =>
+          Env.onLasts(vs) { xs =>
+            val a = xs.head
+            val b = xs(1)
+            def width(x: Code.Expression): Code.Expression = x match {
+              case Code.PyString(str) => Code.fromInt(str.codePointCount(0, str.length))
+              case _ => Code.Ident("len")(x)
+            }
+            def hit(x: Code.Expression) = !(x :< Code.fromInt(0))
+            op match {
+              case Op.Find if testOnly && b == Code.fromInt(0) =>
+                Code.Op(xs(2), Code.Const.In, a)
+              case Op.Find | Op.FindBefore =>
+                val find = a.dot(Code.Ident("find"))
+                val pos = if (op == Op.Find) find(xs(2), b) else find(xs(3), b, xs(2))
+                if (testOnly) hit(pos) else pos
+              case Op.Prefix | Op.Ends =>
+                val prefix = op == Op.Prefix
+                val lit = xs(2)
+                val method = if (prefix) "startswith" else "endswith"
+                val check = a.dot(Code.Ident(method))
+                val ok = if (b == Code.fromInt(0)) check(lit) else check(lit, b)
+                if (testOnly) ok
+                else Code.Ternary(if (prefix) b + width(lit) else width(a) - width(lit),
+                  ok, Code.fromInt(-1))
+              case Op.After => a + width(b)
+              case Op.Slice => Code.SelectRange(a, Option.when(b != Code.fromInt(0))(b), Some(xs(2)))
+              case Op.Tail => Code.SelectRange(a, Some(b), None)
+              case Op.Next => b + Code.fromInt(1)
+            }
+          }
+        }
+      }
+
       def boolExpr(
           ix: BoolExpr[K],
           slotName: Option[Code.Ident],
@@ -3892,6 +3939,17 @@ object PythonGen {
             }
 
         ix match {
+          case StringCursor.Checked(id, op, args, rest) =>
+            val used = BoolExpr.usesBinding(rest, Left(id))
+            val scan = cursorCall(op, args, slotName, inlineSlots, testOnly = !used)
+            val test = if (!used) scan
+              else (Env.nameForAnon(id.ident), scan).mapN { (v, value) =>
+                (v := value).withValue(!(v :< Code.fromInt(0)))
+              }
+            rest match {
+              case TrueConst => test
+              case _ => (test, boolExpr(rest, slotName, inlineSlots)).flatMapN(Env.andCode(_, _))
+            }
           case Compare(domain, left, rel, right) =>
             (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
               .flatMapN { (leftValue, rightValue) =>
@@ -4233,6 +4291,8 @@ object PythonGen {
                   // $COVERAGE-ON$
                 }
             }
+          case StringCursor(op, args) =>
+            cursorCall(op, args, slotName, inlineSlots, testOnly = false)
           case app @ App(fn, args) =>
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)
