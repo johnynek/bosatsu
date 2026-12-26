@@ -17,6 +17,18 @@ class SplitProductsTest extends munit.FunSuite {
     })
   }
 
+  test("rewrite cursor operands when the owner is a field of a split pair") {
+    val pair = ml"""["a👋" 0]"""
+    val expr = ml"""
+      (let [p $pair]
+        (let-mut [!0]
+          (if (str/next? :advance (get-struct p 0 2) (get-struct p 1 2) nil !0)
+            (str/slice (get-struct p 0 2) !0 nil)
+            "")))
+    """
+    checkValue(expr, Value.Str("👋"))
+  }
+
   test("bind each field once, including repeated reads through an alias") {
     val call = ml"(b 0)"
     val expr = ml"""

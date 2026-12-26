@@ -3887,7 +3887,7 @@ object PythonGen {
           ix: BoolExpr[K],
           slotName: Option[Code.Ident],
           inlineSlots: InlineSlots,
-          knownTrue: Boolean = false
+          knownTrue: Boolean
       ): Env[ValueLike] =
         def compareRelExpr(
             left: Code.Expression,
@@ -4244,7 +4244,7 @@ object PythonGen {
 
           case WhileExpr(cond, effect, res) =>
             (
-              boolExpr(cond, slotName, inlineSlots),
+              boolExpr(cond, slotName, inlineSlots, knownTrue = false),
               loop(effect, slotName, inlineSlots),
               loop(res, slotName, inlineSlots),
               Env.newAssignableVar
@@ -4372,7 +4372,7 @@ object PythonGen {
 
             val ifsV = ifs.traverse { case (c, t) =>
               (
-                boolExpr(c, slotName, inlineSlots),
+                boolExpr(c, slotName, inlineSlots, knownTrue = false),
                 loop(t, slotName, inlineSlots)
               ).tupled
             }

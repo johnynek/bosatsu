@@ -391,6 +391,28 @@ main = (count, keep)
     }
   }
 
+  test("a string fold must consume exactly the tail produced by its step") {
+    def fold(slice: Expr[Unit]) = {
+      val loop = ml"""
+        (let-mut [!0 !1 !2 !3]
+          (do (set! !2 s) (set! !3 0) (set! !0 true)
+              (while !0
+                (if (= !2 "")
+                  (do (set! !0 false) (set! !1 !3) nil)
+                  (let-mut [!4]
+                    (do (assert (let-mut [!5]
+                            (and (str/next? :advance !2 0 nil !5)
+                                 (set! !4 $slice))))
+                      (let [tail !4 %6 tail %7 (Bosatsu.Predef/add !3 1)]
+                        (do (set! !2 %6) (set! !3 %7) nil))))))
+              !1))
+      """
+      StringLoop.unapply(loop)
+    }
+    assert(fold(ml"(str/slice !2 !5 nil)").isDefined)
+    assertEquals(fold(ml"(str/slice !2 0 nil)"), None)
+  }
+
   test("string fold count analysis is stack safe and rejects hidden reads and writes") {
     val n = Matchless.LocalAnonMut(1L)
     val inc = ml"(Bosatsu.Predef/add $n 1)"
@@ -471,6 +493,84 @@ def branch_blowup(args: L) -> Nat:
 
   private def evaluateClosed(expr: Expr[Unit]): Value =
     ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+
+  test("cursor substitutions preserve closure slots, parameter references and fresh outputs") {
+    val fn = ml"""
+      (fn [start] {:captures [s]}
+        (let-mut [!0]
+          (if (str/find? :prefix slot-0 start nil "a" nil !0)
+              (str/slice slot-0 !0 nil)
+              "")))
+    """
+    val args = NonEmptyList.one(ml"!0")
+    val inlined = ApplyArgs.inlineApplyArgs(fn, args)
+    val applied = ApplyArgs.applyArgs(fn, args)
+    List(inlined, applied).foreach { expr =>
+      val program = ml"""
+        (let [s "a👋"]
+          (let-mut [!0] (do (set! !0 0) [$expr !0])))
+      """
+      assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.VInt(0)))
+    }
+    val name = Identifier.Name("stop")
+    val slice = ml"(str/slice s %7 stop)"
+    val find = mlBool"""(str/find? :anywhere s %7 stop "a" nil nil)"""
+    assert(Expr.referencesBindable(slice, name))
+    assert(Expr.referencesLocalAnon(slice, 7L))
+    assert(BoolExpr.referencesBindable(find, name))
+    assert(BoolExpr.referencesLocalAnon(find, 7L))
+    assertEquals(ExprAnalysis.allNames(ml"(if $find $slice nil)"), Set[Identifier.Bindable](Identifier.Name("s"), name))
+  }
+
+  test("private cursor programs compile and execute long conjunctions without recursion") {
+    val step = mlBool"""(str/find? :prefix "abc" 0 nil "a" nil !1)"""
+    val last = mlBool"""(str/find? :suffix "abc" !1 nil "bc" nil nil)"""
+    val checks = (0 until 20000).foldLeft[BoolExpr[Unit]](last) { (rest, _) =>
+      mlBool"(and $step $rest)"
+    }
+    val program = ml"(if (let-mut [!1] $checks) 1 0)"
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+  }
+
+  test("private character and ordinary mutable cells use the general evaluator") {
+    val ch = ml"""
+      (if (let-mut [!0]
+            (and (str/next? :advance "👋" 0 !0 nil)
+                 (= !0 (char "👋"))))
+        1 0)
+    """
+    val value = ml"""
+      (if (let-mut [!0]
+            (and (str/next? :advance "👋" 0 nil nil)
+                 (set! !0 3)
+                 (int/= !0 3)))
+        1 0)
+    """
+    assertEquals(evaluateClosed(ch), Value.VInt(1))
+    assertEquals(evaluateClosed(value), Value.VInt(1))
+  }
+
+  test("private cursor slots respect nested mutable scopes") {
+    val expr = ml"""
+      (let [s "ab"]
+        (let-mut [!0]
+          (if (let-mut [!1]
+                (and (str/next? :advance s 0 nil !1)
+                     (let-mut [!1] (str/find? :prefix s 0 nil "ab" nil !1))
+                     (set! !0 (str/slice s !1 nil))))
+              !0 "")))
+    """
+    assertEquals(evaluateClosed(expr), Value.Str("b"))
+  }
+
+  test("ill-typed cursor inputs in raw Matchless have descriptive interpreter errors") {
+    def check(expr: Expr[Unit], message: String): Unit = {
+      val error = intercept[RuntimeException](evaluateClosed(expr))
+      assert(error.getMessage.contains(message), error.getMessage)
+    }
+    check(ml"(str/slice 1 0 nil)", "expected string")
+    check(ml"""(str/slice "abc" "x" nil)""", "expected position")
+  }
 
   test("cursor failures preserve every output and short-circuit later writes") {
     val misses = List(
@@ -638,7 +738,7 @@ def branch_blowup(args: L) -> Nat:
       id += 1L
       id
     }
-    val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh)
+    val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh, useCursors = false)
     val result = compiler.lowerBooleanCompare(
       BuiltinCompareDomain.IntDomain,
       ml"!0",

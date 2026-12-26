@@ -226,9 +226,11 @@ No new public externals or compiler-only functions are needed.
 
 [SequencePatternLawsTest](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
 extends the [exhaustive split tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala).
-Run the suite in separate JVMs because the compiler reads the spike flag
-once. The [replay instructions](matchless-cursor-spike.md#reproduce) also
-cover generated C and Python.
+For every example the suite explicitly selects both lowerings in the
+same JVM. This lets the coverage job exercise the cursor optimizations
+while the compiler default stays unchanged. The
+[replay instructions](matchless-cursor-spike.md#reproduce) also cover
+generated C and Python.
 
 - [x] Generate a subject, a pattern and a guard in the common language.
   Render each case as both a `String` and a `List[Char]`. Expand a literal into

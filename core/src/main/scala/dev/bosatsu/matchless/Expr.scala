@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import cats.Order
+import cats.{Applicative, Id, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
@@ -36,7 +36,7 @@ object Expr {
       case ZeroNat                => 19
       case SuccNat                => 20
       case _: PrevNat[?]          => 21
-      case _: StringSlice[?]      => 22
+      case _: StringSlice[A]      => 22
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -502,7 +502,7 @@ object Expr {
       case _ =>
         ExprTraversal.existsValue(expr, enterBodies = false) {
           case SetMut(_, _) | WhileExpr(_, _, _) => true
-          case s: StringTest[?] => s.outputs.nonEmpty
+          case s: StringTest[A] => s.outputs.nonEmpty
           case _                                  => false
         }
     }
@@ -742,8 +742,8 @@ object BoolExpr {
       case TrueConst                   => 5
       case LetBool(_, _, _)            => 6
       case LetMutBool(_, _)            => 7
-      case _: StringFind[?]             => 8
-      case _: StringNext[?]             => 9
+      case _: StringFind[A]             => 8
+      case _: StringNext[A]             => 9
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -1216,13 +1216,13 @@ final case class StringSlice[+A](
 ) extends Expr[A] {
   def inputs: List[CheapExpr[A]] = str :: start :: end.toList
 
-  def traverseInputs[F[_]: cats.Applicative, B](
+  def traverseInputs[F[_]: Applicative, B](
       f: CheapExpr[A] => F[CheapExpr[B]]
   ): F[StringSlice[B]] =
     (f(str), f(start), end.traverse(f)).mapN(StringSlice(_, _, _))
 
   def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringSlice[B] =
-    traverseInputs[cats.Id, B](f)
+    traverseInputs[Id, B](f)
 }
 
 /** Read all operands before writing any destination. Only write on success.
@@ -1233,9 +1233,11 @@ sealed abstract class StringTest[+A] extends BoolExpr[A] {
   def start: CheapExpr[A]
   def end: Option[LocalAnonMut]
 
-  final def inputs: List[CheapExpr[A]] = this match {
-    case find: StringFind[A] => str :: start :: find.limit.toList
-    case _: StringNext[A]    => str :: start :: Nil
+  final def inputs: List[CheapExpr[A]] = str :: positions
+
+  private[bosatsu] final def positions: List[CheapExpr[A]] = this match {
+    case find: StringFind[A] => start :: find.limit.toList
+    case _: StringNext[A]    => start :: Nil
   }
 
   final def outputs: List[LocalAnonMut] = this match {
@@ -1243,9 +1245,13 @@ sealed abstract class StringTest[+A] extends BoolExpr[A] {
     case next: StringNext[A] => next.char.toList ::: end.toList
   }
 
-  final def traverseInputs[F[_]: cats.Applicative, B](
+  final def traverseInputs[F[_]: Applicative, B](
+      f: CheapExpr[A] => F[CheapExpr[B]]
+  ): F[StringTest[B]] = traverseInputs(f, identity)
+
+  final def traverseInputs[F[_]: Applicative, B](
       f: CheapExpr[A] => F[CheapExpr[B]],
-      rename: LocalAnonMut => LocalAnonMut = identity
+      rename: LocalAnonMut => LocalAnonMut
   ): F[StringTest[B]] = this match {
     case StringFind(mode, s, i, limit, lit, at, end) =>
       (f(s), f(i), limit.traverse(f)).mapN(
@@ -1255,10 +1261,13 @@ sealed abstract class StringTest[+A] extends BoolExpr[A] {
       (f(s), f(i)).mapN(StringNext(mode, _, _, ch.map(rename), end.map(rename)))
   }
 
+  final def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringTest[B] =
+    mapInputs(f, identity)
+
   final def mapInputs[B](
       f: CheapExpr[A] => CheapExpr[B],
-      rename: LocalAnonMut => LocalAnonMut = identity
-  ): StringTest[B] = traverseInputs[cats.Id, B](f, rename)
+      rename: LocalAnonMut => LocalAnonMut
+  ): StringTest[B] = traverseInputs[Id, B](f, rename)
 }
 
 enum StringFindMode derives CanEqual {

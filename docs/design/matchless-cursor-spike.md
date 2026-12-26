@@ -25,27 +25,29 @@ python3 scripts/cursor_spike.py target/cursor-spike --reuse --only cursor --nati
 ```
 
 The [driver](../../scripts/cursor_spike.py) compiles the same
-[Bosatsu source](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/CursorSpike.scala)
+[Bosatsu source](../../core/src/test/scala/dev/bosatsu/matchless/CursorFixtures.scala)
 in separate JVMs. It writes `probe.edn`, `probe.c`, `probe.py` and the native
 benchmark to `base` and `cursor`. Only the latter enables
 `-Dbosatsu.cursorSpike=true`. Use `--reuse` to repeat C and Python checks
 or `--only cursor` to run just the spike. The flag selects the lowering.
 Both modes understand the new nodes in an input Matchless tree.
 
-To run only the [String and List laws](matchless-optimization-tasks.md#23-check-equivalent-patterns-with-scalacheck)
-in the Value interpreter, use
+The [String and List laws](matchless-optimization-tasks.md#23-check-equivalent-patterns-with-scalacheck)
+and [code generation tests](../../core/src/test/scala/dev/bosatsu/matchless/CursorCodegenTest.scala)
+select the lowering per compilation. Both run in the instrumented JVM
+without changing the process flag. To run those suites alone, use
 
 ```sh
-for flag in true false
-do
-  sbt -Dsbt.supershell=false -Dbosatsu.cursorSpike=$flag \
-    'coreJVM/testOnly dev.bosatsu.matchless.SequencePatternLawsTest'
-done
+sbt 'coreJVM/testOnly dev.bosatsu.matchless.SequencePatternLawsTest dev.bosatsu.matchless.CursorCodegenTest'
 ```
 
-Each run checks 60 general cases and 60 delimiter retries plus a shared
-replay sample. Each case runs through the default typed and local
-optimizations and through raw Matchless lowering with typed passes off.
+Each JVM run checks 60 general cases and 60 delimiter retries plus a
+shared replay sample. For each case, the compiler type checks the source
+with optimizations on and off. Both lowerings compile each typed program,
+then the Value interpreter checks each result against the same oracle.
+The code generation tests also check the C and Python for the shared
+fixtures, including bounded searches, overlapping retries and captures.
+
 The Python driver above writes `laws.bosatsu`, `laws.c` and `laws.py`
 for the same replay sample. It passes the subjects to generated functions
 at runtime and checks the selected branch and every capture against the
@@ -519,8 +521,8 @@ captures. Native checks also cover the maximum cursor, aliased inputs,
 empty needles and unchanged destinations on failure. The ScalaCheck EDN
 and ordering suites generate all three nodes and all five modes. The
 [equivalence suite](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
-replays 17 boundary cases and 13 seeded ScalaCheck cases on all three
-backends. These expand to 94 pairs of functions per backend and flag
+replays 19 boundary cases and 13 seeded ScalaCheck cases on all three
+backends. These expand to 100 pairs of functions per backend and flag
 setting, including the guard and branch variants. The separate [JSON
 benchmark](#json-parser) covers complete parses with the C backend.
 

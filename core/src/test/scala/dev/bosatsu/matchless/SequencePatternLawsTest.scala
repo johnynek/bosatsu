@@ -145,7 +145,10 @@ private[matchless] object SequencePatternLaws {
 
   // Change one literal to form a competing union arm with identical binders.
   private def alternatives(arm: Arm): Gen[List[Arm]] = {
-    val i = arm.indexWhere(_.isInstanceOf[Fixed])
+    val i = arm.indexWhere {
+      case Fixed(_) => true
+      case _        => false
+    }
     if (i < 0) Gen.const(List(arm))
     else {
       val other =
@@ -369,6 +372,8 @@ private[matchless] object SequencePatternLaws {
         List(List(Item("c"), x)),
         List(equal("c", "👋"), equal("x", ""))
       ),
+      Example(chars("👋a"), List(List(Item("c"), skip)), Nil),
+      Example(chars("aabb"), List(List(skip, a, skip, b, skip)), Nil),
       Example(chars("👋"), List(List(Item("c"))), List(equal("c", "👋"))),
       Example(
         chars("a"),
@@ -422,7 +427,7 @@ private[matchless] object SequencePatternLaws {
     )
   }
 
-  // Run exactly these cases on all three backends, in both JVM processes.
+  // Run exactly these cases on all three backends with both lowerings.
   val replay: List[Example] =
     boundaries ++ Gen
       .listOfN(10, examples)
@@ -463,6 +468,11 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
       case _ => fail(s"unexpected global $pack.$id")
     }
 
+  private val strategies = List(
+    ("standard", new Lowering(useCursors = false)),
+    ("cursor", new Lowering(useCursors = true))
+  )
+
   private def verify(e: Example): Unit = Par.noParallelism {
     val checks = probes(e)
     val names = checks.map(_.name).mkString(", ")
@@ -483,33 +493,33 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
           errs => fail(source + "\n" + errs.toList.mkString("\n")),
           identity
         )
-      val byName = pm
-        .toMap(pack.name)
-        .lets
-        .map { case (name, rec, te) =>
-          val expr =
-            if (options.optimize)
-              Lowering.fromLet((), name, rec, te)(pm.getDataRepr)
-            else Lowering.fromLetRaw((), name, rec, te)(pm.getDataRepr)
-          name -> expr
+      strategies.foreach { case (strategy, lowering) =>
+        val byName = pm
+          .toMap(pack.name)
+          .lets
+          .map { case (name, rec, te) =>
+            val expr =
+              if (options.optimize)
+                lowering.fromLet((), name, rec, te)(pm.getDataRepr)
+              else lowering.fromLetRaw((), name, rec, te)(pm.getDataRepr)
+            name -> expr
+          }
+          .toMap
+        val exprs = checks.map(c => byName(Identifier.Name(c.name)))
+        val functions = ToValue.traverse(exprs)((_, p, n) => resolve(p, n))
+        checks.zip(functions).foreach { case (check, f) =>
+          val fn = f.value.asFn
+          assertEquals(
+            fn(NonEmptyList.one(check.input)),
+            check.expected,
+            s"$strategy $options\n${check.definition}${check.assertion(check.subject)}"
+          )
         }
-        .toMap
-      val exprs = checks.map(c => byName(Identifier.Name(c.name)))
-      val functions = ToValue.traverse(exprs)((_, p, n) => resolve(p, n))
-      checks.zip(functions).foreach { case (check, f) =>
-        val fn = f.value.asFn
-        assertEquals(
-          fn(NonEmptyList.one(check.input)),
-          check.expected,
-          s"$options\n${check.definition}${check.assertion(check.subject)}"
-        )
       }
     }
   }
 
-  test(
-    s"Unicode boundaries, branch priority and seeded replay (cursorSpike=${StringMatcher.cursorSpike})"
-  ) {
+  test("both lowerings preserve Unicode boundaries, branch priority and seeded replay") {
     replay.foreach(verify)
   }
 

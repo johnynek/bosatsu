@@ -61,6 +61,15 @@ class SyntaxTest extends munit.FunSuite {
     exact(tryMlBool("(variant-set? x [1 2] [0 2 2])").get, test)
   }
 
+  test("cursor modes, bounds and output cells agree with the runtime reader") {
+    checkExpr("(str/slice s !0 !1)")
+    checkBool("(str/next? :advance s !0 !1 !0)")
+    checkBool("(str/next? :require-end s 0 nil !1)")
+    checkBool("""(str/find? :prefix s 0 nil "👋" !0 !1)""")
+    checkBool("""(str/find? :suffix s !0 !1 "z" !0 nil)""")
+    checkBool("""(str/find? :anywhere s !0 !1 "x" nil !1)""")
+  }
+
   test("cheap operands and predicate splices stay distinct") {
     val x = ml"x"
     exact(mlBool"(true? $x)", isTrueExpr(x))

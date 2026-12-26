@@ -2,6 +2,7 @@ package dev.bosatsu.codegen
 
 import dev.bosatsu.matchless.{
   LocalPassOptions,
+  Lowering,
   FromTypedExpr,
   GlobalInlining
 }
@@ -40,6 +41,11 @@ object CompilationSource {
   implicit def packageMapSrc[A](implicit
       ec: Par.EC
   ): CompilationSource[PackageMap.Typed[A]] { type ScopeKey = Unit } =
+    packageMapWithLowering(Lowering)
+
+  private[bosatsu] def packageMapWithLowering[A](lowering: Lowering)(implicit
+      ec: Par.EC
+  ): CompilationSource[PackageMap.Typed[A]] { type ScopeKey = Unit } =
     new CompilationSource[PackageMap.Typed[A]] { self =>
       type ScopeKey = Unit
 
@@ -61,7 +67,7 @@ object CompilationSource {
               localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] = {
-            val raw = FromTypedExpr.compileRaw((), pm)
+            val raw = Par.await(FromTypedExpr.startCompileRaw((), pm, lowering))
             if (enableGlobalInlining)
               GlobalInlining.optimize(
                 SortedMap(() -> raw),

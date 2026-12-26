@@ -20,30 +20,33 @@ private[matchless] final case class SequencePlan[G, A](
 private[matchless] object SequencePlan {
   final case class Segment[G, A](glob: G, items: NonEmptyList[A])
 
-  def build[P, G, A](first: G, rest: List[P])(
+  // The first item proves that there is a run. Each subsequent glob
+  // either starts another run or remains the trailing capture.
+  def build[P, G, A](first: G, item: A, rest: List[P])(
       split: P => Either[G, A]
-  ): Option[SequencePlan[G, A]] = {
-    var glob = first
-    var items = List.empty[A]
-    val segments = List.newBuilder[Segment[G, A]]
-    def emit(): Unit = {
-      segments += Segment(glob, NonEmptyList.fromListUnsafe(items.reverse))
-      items = Nil
-    }
+  ): SequencePlan[G, A] = {
+    var current = Segment(first, NonEmptyList.one(item))
+    var done = List.empty[Segment[G, A]]
+    var pending = Option.empty[G]
     rest.foreach { part =>
       split(part) match {
-        case Right(a) => items = a :: items
         case Left(g) =>
-          emit()
-          glob = g
+          require(pending.isEmpty, "adjacent globs in sequence pattern")
+          pending = Some(g)
+        case Right(a) =>
+          pending match {
+            case None =>
+              current = Segment(current.glob, a :: current.items)
+            case Some(g) =>
+              done = current :: done
+              current = Segment(g, NonEmptyList.one(a))
+              pending = None
+          }
       }
     }
-    val trailing =
-      if (items.isEmpty) Some(glob)
-      else {
-        emit()
-        None
-      }
-    NonEmptyList.fromList(segments.result()).map(SequencePlan(_, trailing))
+    val runs = NonEmptyList(current, done).reverse.map { run =>
+      Segment(run.glob, run.items.reverse)
+    }
+    SequencePlan(runs, pending)
   }
 }

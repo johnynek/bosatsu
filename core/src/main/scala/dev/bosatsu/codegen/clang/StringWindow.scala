@@ -13,8 +13,8 @@ private[clang] object StringWindow {
       prefix: String,
       middle: String,
       suffix: String,
-      before: Option[LocalAnonMut] = None,
-      after: Option[LocalAnonMut] = None
+      before: Option[LocalAnonMut],
+      after: Option[LocalAnonMut]
   )
 
   def unapply[A](test: BoolExpr[A]): Option[Plan] = {
@@ -22,7 +22,7 @@ private[clang] object StringWindow {
       def interior(limit: Option[LocalAnonMut], suffix: String, body: BoolExpr[A]): Option[Plan] =
         body match {
           case StringFind(Anywhere, `owner`, `start`, `limit`, m, None, None) =>
-            Some(Plan(owner, prefix, m, suffix))
+            Some(Plan(owner, prefix, m, suffix, None, None))
           case LetMutBool(at, LetMutBool(end, And(
                 StringFind(Anywhere, `owner`, `start`, `limit`, m, Some(i), Some(j)),
                 And(SetMut(l, StringSlice(`owner`, `start`, Some(to))),
@@ -36,16 +36,16 @@ private[clang] object StringWindow {
                 SetMut(dest, StringSlice(`owner`, from, `limit`))
               )) if end == out && end == from && end != start && !limit.contains(end) &&
                 dest != start && dest != end && !limit.contains(dest) =>
-            Some(Plan(owner, prefix, m, suffix, after = Some(dest)))
+            Some(Plan(owner, prefix, m, suffix, None, Some(dest)))
           case SetMut(dest, StringSlice(`owner`, `start`, `limit`))
               if dest != start && !limit.contains(dest) =>
-            Some(Plan(owner, prefix, "", suffix, after = Some(dest)))
+            Some(Plan(owner, prefix, "", suffix, None, Some(dest)))
           case _ => None
         }
 
       rest match {
         case StringFind(Suffix, `owner`, `start`, None, s, None, None) =>
-          Some(Plan(owner, prefix, "", s))
+          Some(Plan(owner, prefix, "", s, None, None))
         case LetMutBool(stop, And(
               StringFind(Suffix, `owner`, `start`, None, s, Some(out), None),
               body
@@ -57,7 +57,7 @@ private[clang] object StringWindow {
 
     test match {
       case StringFind(Prefix, owner: Capture, Compare.intZero, None, p, None, None) =>
-        Some(Plan(owner, p, "", ""))
+        Some(Plan(owner, p, "", "", None, None))
       case LetMutBool(start, And(
             StringFind(Prefix, owner: Capture, Compare.intZero, None, p, None, Some(out)),
             rest

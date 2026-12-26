@@ -26,6 +26,7 @@ import dev.bosatsu.{
   Require,
   StringUtil
 }
+import dev.bosatsu.matchless.StringMatcher
 import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.Type
@@ -528,7 +529,7 @@ main = foo_before_bar
         assert(hasFoo.contains("foo"), hasFoo)
         assertEquals(deadCTemps(hasFoo), Set.empty, hasFoo)
 
-        if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
+        if (StringMatcher.cursorSpike) {
           assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
           assert(hasFoo.contains("bsts_cursor_matches("), hasFoo)
           assert(fooBeforeBar.contains("bsts_cursor_matches("), fooBeforeBar)
@@ -543,6 +544,24 @@ main = foo_before_bar
       case (_, Left(err)) =>
         fail(err.toString)
     }
+  }
+
+  test("a cursor step known to succeed still advances once before slicing") {
+    val main = ml"""
+      (fn [s]
+        (let-mut [!0 !1]
+          (do (set! !0 0)
+              (set! !1 s)
+              (while (str/next? :advance s !0 nil nil)
+                (do (assert (str/next? :advance s !0 nil !0))
+                    (set! !1 (str/slice s !0 nil)) nil))
+              !1)))
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    val step = code.linesIterator.filter(_.trim.startsWith("bsts_cursor_next(")).toList
+    assertEquals(step.size, 1, code)
+    assert(step.head.contains("&"), code)
+    assert(code.indexOf(step.head) < code.indexOf("bsts_string_substring_tail("), code)
   }
 
   test("a literal window can fuse private cursors and publish both slices") {
@@ -568,7 +587,7 @@ main = foo_before_bar
     """
     assertEquals(
       StringWindow.unapply(window),
-      Some(StringWindow.Plan(matchless.Local(Identifier.Name("s")), "p", "a", "b"))
+      Some(StringWindow.Plan(matchless.Local(Identifier.Name("s")), "p", "a", "b", None, None))
     )
   }
 
@@ -1753,7 +1772,7 @@ main = (last_char, chars)
     // Saving the suffix requires a real String. uncons_String returns an
     // Option, which is known here to be Some.
     val chars = extractCFunction(rendered, "_l_chars(BValue")
-    if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
+    if (StringMatcher.cursorSpike) {
       assert(chars.contains("bsts_cursor_next("), chars)
       assert(chars.contains("bsts_string_substring_tail("), chars)
       assert(!chars.contains("= bsts_cursor_next("), chars)
@@ -1871,14 +1890,14 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(!stride.contains("bsts_integer_from_uint64("), stride)
 
     val prefix = extractCFunction(code, "_l_prefix(BValue")
-    if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
+    if (StringMatcher.cursorSpike) {
       assert(prefix.contains("bsts_cursor_next("), prefix)
       assert(prefix.contains("bsts_string_substring_tail("), prefix)
     } else assert(prefix.contains("uncons__String("), prefix)
     assert(!prefix.contains("bsts_string_view_ref("), prefix)
 
     val suffixes = extractCFunction(code, "_l_suffixes(BValue")
-    if (dev.bosatsu.matchless.StringMatcher.cursorSpike) {
+    if (StringMatcher.cursorSpike) {
       assert(suffixes.contains("bsts_cursor_next("), suffixes)
       assert(suffixes.contains("bsts_string_substring_tail("), suffixes)
     } else assert(suffixes.contains("tail__or__empty__String("), suffixes)

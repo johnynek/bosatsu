@@ -53,7 +53,7 @@ object StringLoop {
     def independent(test: BoolExpr[A]): Boolean =
       foldNodes(test, true) {
         case (_, LocalAnonMut(id)) if id == state.ident => false
-        case (_, t: StringTest[?]) if t.outputs.nonEmpty => false
+        case (_, t: StringTest[A]) if t.outputs.nonEmpty => false
         case (_, SetMut(_, _) | WhileExpr(_, _, _))     => false
         case (ok, _)                                    => ok
       }

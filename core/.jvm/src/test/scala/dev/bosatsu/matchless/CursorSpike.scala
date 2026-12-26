@@ -3,7 +3,7 @@ package dev.bosatsu.matchless
 import dev.bosatsu.IorMethods.*
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap, Par, Parser, Predef, Value}
+import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap, PackageName, Par, Parser, Predef, Value}
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.codegen.clang.{ClangGen, Code}
 import dev.bosatsu.codegen.python.PythonGen
@@ -11,35 +11,6 @@ import java.nio.file.{Files, Paths}
 
 /** JVM driver for scripts/cursor_spike.py. All fixtures go through the compiler. */
 object CursorSpike {
-  private val source = """package CursorProbe
-export (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode, headtail, one, main)
-
-def prefix(s: String) -> Bool: s matches "http://${_}"
-def suffix(s: String) -> Bool: s matches "${_}!"
-def contains(s: String) -> Bool: s matches "${_}foo${_}"
-def split(s: String) -> (String, String):
-  match s:
-    case "${k}=${v}": (k, v)
-    case _: ("", "")
-def segment(s: String) -> Bool: s matches "p${_}a${_}b"
-def overlap(s: String) -> Bool: s matches "${_}aa${rest}" if rest matches ""
-def listsegment(s: List[Char]) -> Bool: s matches [.'p', *_, .'a', *_, .'b']
-def between(s: String) -> String:
-  match s:
-    case "p${_}aa${mid}ab": mid
-    case _: "#"
-def unicode(s: String) -> Bool: s matches "${_}👋👋${rest}" if rest matches "!"
-def headtail(s: String) -> (Char, String):
-  match s:
-    case "$.{c}${rest}": (c, rest)
-    case _: (.'?', "")
-def one(s: String) -> Bool:
-  match s:
-    case "$.{c}": c matches .'👋'
-    case _: False
-main = (prefix, suffix, contains, split, segment, overlap, listsegment, between, unicode, headtail, one)
-"""
-
   def main(args: Array[String]): Unit = Par.noParallelism {
     val dir = Files.createDirectories(Paths.get(args(0)))
     def write(name: String, text: String): Unit = {
@@ -61,12 +32,12 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
       if (stem == "laws") {
         // Captured list prefixes use the generated Predef.reverse.
         val _ = Files.createDirectories(dir.resolve("Bosatsu"))
-        write("Bosatsu/Predef.py", modules(dev.bosatsu.PackageName.PredefName)._2.render(120))
+        write("Bosatsu/Predef.py", modules(PackageName.PredefName)._2.render(120))
       }
       ns.compiled(())(pack.name)
     }
     val _ = generate("laws", SequencePatternLaws.replaySource)
-    val compiled = generate("probe", source)
+    val compiled = generate("probe", CursorFixtures.source)
     val codec = MatchlessEdn.exprCodec[Unit]
     write("probe.edn", compiled.map { case (n, e) =>
       val rendered = codec.render(e)
@@ -80,7 +51,10 @@ main = (prefix, suffix, contains, split, segment, overlap, listsegment, between,
       ToValue.traverse(List(byName(Identifier.Name(name)))) { (_, p, n) =>
         n match {
           case b: Identifier.Bindable =>
-            Eval.now(Predef.pureExternals.toMap((p, b)).call(dev.bosatsu.rankn.Type.IntType))
+            val tpe = PackageMap.predefCompiled.types.getValue(p, b).getOrElse(
+              sys.error(s"missing Predef type for $b")
+            )
+            Eval.now(Predef.pureExternals.toMap((p, b)).call(tpe))
           case _ => sys.error(n.toString)
         }
       }.head.value.asFn

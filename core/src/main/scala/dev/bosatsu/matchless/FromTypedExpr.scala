@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import Lowering.fromLetRaw
 import PostLoweringCleanup.postLoweringCleanup
 import dev.bosatsu.{ExportedName, Kind, PackageMap, PackageName, Par}
 import dev.bosatsu.Identifier.{Bindable, Constructor}
@@ -25,6 +24,13 @@ object FromTypedExpr {
   def startCompileRaw[K: Order, A](
       from: K,
       pm: PackageMap.Typed[A]
+  )(implicit ec: Par.EC): Par.F[Compiled[K]] =
+    startCompileRaw(from, pm, Lowering)
+
+  private[bosatsu] def startCompileRaw[K: Order, A](
+      from: K,
+      pm: PackageMap.Typed[A],
+      lowering: Lowering
   )(implicit ec: Par.EC): Par.F[Compiled[K]] = {
 
     val gdr = pm.getDataRepr
@@ -66,7 +72,7 @@ object FromTypedExpr {
               .flatMap { c =>
                 lets
                   .traverse { case (name, rec, te) =>
-                    fromLetRaw(from, name, rec, te, variantOf, c)
+                    lowering.fromLetRaw(from, name, rec, te, variantOf, c)
                       .map((name, _))
                   }
               }

@@ -65,7 +65,8 @@ private[matchless] object PatternCompiler {
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     from: B,
     variantOf: (PackageName, Constructor) => Option[DataRepr],
-    makeAnon: F[Long]
+    makeAnon: F[Long],
+    useCursors: Boolean
 ) {
   import PatternCompiler._
 
@@ -283,12 +284,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   // always has at least two exact segments.
   private def buildListSearchPlan(
       glob: Pattern.ListPart.Glob,
-      right: NonEmptyList[Pattern.ListPart[Pat]]
+      item: Pat,
+      rest: List[Pattern.ListPart[Pat]]
   ): ListSearchPlan =
-    SequencePlan.build(glob, right.toList) {
+    SequencePlan.build(glob, item, rest) {
       case Pattern.ListPart.Item(p) => Right(p)
       case g: Pattern.ListPart.Glob => Left(g)
-    }.getOrElse(sys.error("expected an interior splice"))
+    }
 
   private def exactTrailingItems(
       right: NonEmptyList[Pattern.ListPart[Pat]]
@@ -949,7 +951,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                 makeAnon.map(LocalAnonMut(_)).map((b, _))
               }
               ms = binds.map(_._2)
-              cond <- StringMatcher(
+              cond <- StringMatcher.lower(
+                useCursors,
                 arg,
                 pat,
                 ms.toIndexedSeq,
@@ -968,7 +971,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             // rootInlined = None: list patterns match enum constructors, not root structs.
             doesMatch(arg, p, mustMatch, None, candidateGuard)
           case Left(
-                (glob, right @ NonEmptyList(Pattern.ListPart.Item(_), _))
+                (glob, right @ NonEmptyList(Pattern.ListPart.Item(item), rest))
               ) =>
             exactMiddleItems(right) match {
               case Some((middleItems, rightGlob)) =>
@@ -978,8 +981,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   case Some(exactItems) =>
                     finish(exactTrailingListSearch(arg, glob, exactItems))
                   case None             =>
-                    val plan = buildListSearchPlan(glob, right)
-                    val direct = if (StringMatcher.cursorSpike) literalCursors(arg, plan) else None
+                    val plan = buildListSearchPlan(glob, item, rest)
+                    val direct = if (useCursors) literalCursors(arg, plan) else None
                     finish(direct.getOrElse(compilePureListSearchPlan(arg, plan)))
                 }
             }
@@ -1488,7 +1491,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               .traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
               .flatMap { binds =>
                 val muts = binds.map(_._2)
-                StringMatcher(
+                StringMatcher.lower(
+                  useCursors,
                   arg,
                   parts,
                   muts.toIndexedSeq,

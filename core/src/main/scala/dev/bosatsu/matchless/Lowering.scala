@@ -33,7 +33,11 @@ import cats.implicits._
 
 // Keeping lowering separate lets the pattern compiler and cleanup passes
 // depend on the IR without a source dependency cycle.
-object Lowering {
+object Lowering extends Lowering(StringMatcher.cursorSpike)
+
+// Keep the choice on the compiler instance. A process may lower the same
+// typed package with both strategies without changing global state.
+sealed class Lowering private[bosatsu] (useCursors: Boolean) {
   // Allocate anonymous ids with RefSpace, then run the shared post-lowering
   // cleanup pipeline over the raw Matchless tree.
   def fromLet[A, B: Order](
@@ -121,7 +125,7 @@ object Lowering {
       makeAnon: F[Long]
   ): F[Expr[B]] = {
 
-    val patterns = new PatternCompiler(from, variantOf, makeAnon)
+    val patterns = new PatternCompiler(from, variantOf, makeAnon, useCursors)
 
     val someConstructor = PredefNames.Some
     val noneConstructor = PredefName.constructor("None")
@@ -439,7 +443,7 @@ object Lowering {
           case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) | Global(_, _, _) | Lambda(_, _, _, _) |
               Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
-              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | _: StringSlice[?] | SuccNat |
+              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | StringSlice(_, _, _) | SuccNat |
               WhileExpr(_, _, _) | ZeroNat =>
             None
         }

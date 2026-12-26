@@ -333,7 +333,7 @@ object ToValue {
         case _ =>
           val v = loop(e).toFn
           s => v(s) match {
-            case ExternalValue(n: java.lang.Number) => n.intValue
+            case ExternalValue(BInt(n)) => n.toBigInteger.intValue
             case other => sys.error(s"expected position, got $other")
           }
       }
@@ -414,23 +414,13 @@ object ToValue {
       private def cursorBlock(root: LetMutBool[F]): Option[Scoped[Boolean]] = {
         // Only direct cursor inputs may refer to a private cell. Reject
         // projections, shadowing and any non-cursor use of these cells.
-        def simple(e: CheapExpr[F]): Boolean =
-          e.isInstanceOf[LocalAnonMut] || !Expr.readsMutable(e)
-        def compile(b: BoolExpr[F], slots: Slots): Option[Step] = b match {
-          case group @ LetMutBool(_, _) =>
-            val (cells, body) = group.flatten
-            val inner = cells.iterator.foldLeft(slots) { (acc, m) =>
-              acc.updated(m, acc.size)
-            }
-            if (inner.size == slots.size + cells.length) compile(body, inner)
-            else None
-          case And(left, right) =>
-            for {
-              l <- compile(left, slots)
-              r <- compile(right, slots)
-            } yield (s, scratch) => l(s, scratch) && r(s, scratch)
+        def simple(e: CheapExpr[F]): Boolean = e match {
+          case LocalAnonMut(_) => true
+          case _               => !Expr.readsMutable(e)
+        }
+        def operation(b: BoolExpr[F], slots: Slots): Option[Step] = b match {
           case StringNext(_, _, _, Some(ch), _) if slots.contains(ch) => None
-          case t: StringTest[F] if !Expr.readsMutable(t.str) && t.inputs.tail.forall(simple) =>
+          case t: StringTest[F] if !Expr.readsMutable(t.str) && t.positions.forall(simple) =>
             Some(stringTest(t, slots))
           case SetMut(m, StringSlice(str, start, end))
               if !slots.contains(m) && !Expr.readsMutable(str) && simple(start) && end.forall(simple) =>
@@ -446,13 +436,35 @@ object ToValue {
           case _ => None
         }
 
-        compile(root, Map.empty).map { run =>
-          val size = ExprTraversal.foldNodes(root, 0) {
-            case (n, LetMutBool(_, _)) => n + 1
-            case (n, _) => n
+        // Flatten the conjunction once. Each pending subtree retains its
+        // lexical environment. Neither compiling nor executing a long
+        // sequence of cursor tests needs a recursive call per step.
+        val steps = Array.newBuilder[Step]
+        @annotation.tailrec
+        def compile(todo: List[(BoolExpr[F], Slots)], size: Int): Option[Scoped[Boolean]] =
+          todo match {
+            case Nil =>
+              val program = steps.result()
+              Some(Dynamic { scope =>
+                val scratch = new Array[Int](size)
+                var i = 0
+                while (i < program.length && program(i)(scope, scratch)) i += 1
+                i == program.length
+              })
+            case (LetMutBool(cell, body), slots) :: rest =>
+              if (slots.contains(cell)) None
+              else compile((body, slots.updated(cell, size)) :: rest, size + 1)
+            case (And(left, right), slots) :: rest =>
+              compile((left, slots) :: (right, slots) :: rest, size)
+            case (test, slots) :: rest =>
+              operation(test, slots) match {
+                case None => None
+                case Some(step) =>
+                  steps += step
+                  compile(rest, size)
+              }
           }
-          Dynamic(s => run(s, new Array[Int](size)))
-        }
+        compile(List((root, Map.empty)), 0)
       }
 
       // evaluating boolExpr can mutate an existing value in muts
@@ -500,7 +512,7 @@ object ToValue {
           case lm @ LetMutBool(_, _) =>
             val (anonMuts, in) = lm.flatten
             val compiled = in match {
-              case And(_: StringTest[?], _) => cursorBlock(lm)
+              case And(_: StringTest[F], _) => cursorBlock(lm)
               case _ => None
             }
             compiled.getOrElse {
