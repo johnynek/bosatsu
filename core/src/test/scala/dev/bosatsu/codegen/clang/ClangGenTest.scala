@@ -1151,6 +1151,31 @@ main = pick
     assert(!code.contains("bsts_prepare_call("), code)
   }
 
+  test("C keeps a nonescaping Option loop argument in tag and payload locals") {
+    val code = renderedC(List("""
+package Pending
+
+export run
+
+def run(limit: Int, value: Int) -> Int:
+  def go(n: Int, pending: Option[Int]) -> Int:
+    loop n:
+      if cmp_Int(n, 0) matches LT | EQ:
+        match pending:
+          case Some(x): x
+          case None: 0
+      else:
+        match pending:
+          case None: go(n.sub(1), Some(value))
+          case Some(_): go(n.sub(1), None)
+  go(limit, None)
+"""), "run")
+    val fn = extractCFunction(code, "Pending_l_run(")
+    assert(fn.contains("while ("), fn)
+    assert(!fn.contains("alloc_tagless1("), fn)
+    assert(!fn.contains("get_tagless_index("), fn)
+  }
+
   test("C unboxes a fixed countdown and a resetting counter without cloning") {
     val code = renderedC(List("""
 package Fixed
