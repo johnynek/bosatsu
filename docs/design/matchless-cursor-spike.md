@@ -24,6 +24,11 @@ python3 scripts/cursor_spike.py target/cursor-spike
 python3 scripts/cursor_spike.py target/cursor-spike --reuse --only cursor --native-runs 11
 ```
 
+To repeat the paired comparison, run the first command in a worktree at
+`ef0045c43` with a separate output directory. Then use the current runner
+with `--compare` pointing at that directory and `--runs 10`. It checks the
+two saved binaries on the current corpus before timing all five processes.
+
 The [driver](../../scripts/cursor_spike.py) compiles the same
 [Bosatsu source](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/CursorSpike.scala)
 in separate JVMs. It writes `probe.edn`, `probe.c`, `probe.py` and the native
@@ -218,12 +223,65 @@ do not establish performance for arbitrary patterns or complete parsers.
 ### JSON parser
 
 On three repository documents, the [Bosatsu parser](../../test_workspace/Bosatsu/Json.bosatsu)
-compiled to C takes **4.19–9.89×** as long as [hand-written C](../../scripts/json_cursor_spike.c)
-with the spike off and **2.49–3.70×** with it on. Enabling the spike
-cut paired parse time by **42–63%** and won every round on these files.
-The full parser is still well outside the goal of a few percent.
+compiled to C takes **4.13–9.78×** as long as [hand-written C](../../scripts/json_cursor_spike.c)
+with the spike off and **2.35–3.45×** with it on. The full parser is still
+well outside the goal of a few percent.
 
-#### What changed
+#### Parser loop
+
+At checkpoint `ef0045c43`, each transition built a `ParseMode` and wrapped
+it in a `ParseStep`. The state crossed function boundaries before the next
+iteration inspected it. The new parser uses one tail-recursive loop over
+the remaining budget, input, container stack and an `Option[Json]`.
+`None` requests a value. `Some(value)` attaches it to the current frame
+or finishes at the root. A recursive `ParseStack` links each frame directly
+to its parent, so there is no separate list cell for the link.
+
+A continuing step consumes a value, an opening delimiter, a comma or a
+closing delimiter. Each consumes at least one code point. The document
+length plus one therefore suffices, including the final check for trailing
+input. The stack still supports arbitrary nesting subject to available
+memory. No parser-specific compiler rule is needed.
+
+The C backend's [SplitProducts](../../core/src/main/scala/dev/bosatsu/matchless/SplitProducts.scala)
+pass follows copies between loop arguments and the temporaries that stage
+tail calls. When every input is a known constructor or copy and every
+other read is a tag check or projection of the same family, it stores
+the tag and payload in separate locals. It uses the existing limit of
+eight fields, including the tag. Assignments evaluate all fields before
+overwriting the old state. Shorter variants clear unused slots. An opaque
+input, whole-value use, shadowed binding or mismatched family keeps the
+group boxed. This leaves the shared Matchless syntax and the public
+calling convention unchanged.
+
+In both C builds the parser has one loop. In a separate instrumented
+run over the 167 inputs with the spike enabled, `parse_Json` allocated
+exactly one `Some` for each successful parse and none for failures.
+This count excludes helper functions. The source also eliminates the
+two transition wrappers in the other backends. Only C applies this
+extra enum optimization.
+
+#### Effect of the loop changes
+
+The table compares paired rounds with the cursor spike enabled. Positive
+percentages mean less time per parse. Allocation is GC KiB per parse.
+
+| Input | Time saved | Faster rounds | Checkpoint KiB | Updated KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Dependencies | 12.2% | 8/10 | 20.3 | 16.7 |
+| Library config | 13.7% | 7/10 | 26.5 | 20.2 |
+| Code plan | 6.7% | 6/10 | 30.7 | 24.4 |
+| 16 compact records | 16.8% | 6/10 | 95.5 | 74.2 |
+| 512 integers | 28.1% | 9/10 | 308.8 | 220.6 |
+| 512 short strings | 25.4% | 9/10 | 240.2 | 151.9 |
+
+With the spike disabled, paired time fell by 2–4% on the three documents,
+but several synthetic inputs were slower. Allocation decreased in both
+modes. On 512 short strings with the spike on, the single loop alone
+reduced GC allocation to 176 KiB. Splitting the pending option saved
+another 8 KiB and linking the frames directly saved 16 KiB more.
+
+#### Earlier parser changes
 
 - `drop_ws` consumes just the four JSON whitespace characters at the
   front of the input. It returns the remaining string as soon as the next
@@ -254,7 +312,7 @@ DEL is rejected and escaped `\u007f` is accepted. Treat the older timings as
 historical measurements.
 
 To account for clock speed changes, a separate ten-round run interleaved
-the original binaries from `45dec9a72` and the updated binaries on the same
+the original binaries from `45dec9a72` and checkpoint `ef0045c43` on the same
 three documents. Median paired speedups include the parser edits and the
 C fold change, holding the spike setting fixed.
 
@@ -306,52 +364,46 @@ that parsed successfully.
 #### End-to-end times
 
 Times are **microseconds per parse** on arm64 with Apple Clang 21 and
-`-O3 -flto`. Twelve rounds rotate and reverse process order, using a fresh
-GC heap per implementation and round. Each process warms up and calibrates
-repetitions per input, then measures five batches with a monotonic clock.
+`-O3 -flto`. Ten rounds rotate and reverse the order of both checkpoint
+binaries, both current binaries and hand C. Each process starts with a
+fresh GC heap, warms up and calibrates repetitions per input, then measures
+five batches with a monotonic clock.
 The table shows medians of the per-process medians. Ratios use paired
 times within each round before taking the median. Input construction,
 file I/O, comparison and rendering are outside the timed region.
 
 | Input | Bytes | Off | On | Hand C | On / off | On / C |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Dependencies](../../c_runtime/deps.json) | 779 | 27.9 | 10.3 | 2.72 | 0.37× | 3.70× |
-| [Library config](../../test_workspace/core_alpha_conf.json) | 1,056 | 35.1 | 13.8 | 4.89 | 0.41× | 2.77× |
-| [Code plan](../code-plans/2334-scalawasiz3-failure.json) | 5,795 | 60.4 | 35.4 | 14.2 | 0.58× | 2.49× |
-| Plain ASCII string | 1,026 | 5.88 | 4.62 | 1.94 | 0.79× | 2.40× |
-| Sparse escapes, Greek | 994 | 8.38 | 5.22 | 2.34 | 0.62× | 2.24× |
-| Dense escapes, surrogate pairs | 1,022 | 54 | 30.7 | 2.64 | 0.57× | 12.20× |
-| Mixed numbers | 1,465 | 130 | 74.2 | 11.1 | 0.60× | 7.12× |
-| One record | 71 | 5.48 | 2.27 | 0.477 | 0.44× | 4.72× |
-| 16 compact records | 1,162 | 86.2 | 34.9 | 7.77 | 0.42× | 4.64× |
-| 16 indented records | 2,059 | 127 | 45.1 | 9.09 | 0.35× | 5.02× |
-| 32 single-digit integers | 65 | 13.9 | 5.07 | 0.679 | 0.36× | 7.38× |
-| 32 short strings | 129 | 14.4 | 6 | 2.42 | 0.44× | 2.47× |
-| 128 single-digit integers | 257 | 52.7 | 22.2 | 2.62 | 0.42× | 8.19× |
-| 128 short strings | 513 | 53.9 | 24.1 | 9.7 | 0.44× | 2.43× |
-| 512 single-digit integers | 1,025 | 219 | 84.2 | 11.1 | 0.39× | 7.90× |
-| 512 short strings | 2,049 | 226 | 96.6 | 40.2 | 0.44× | 2.49× |
+| [Dependencies](../../c_runtime/deps.json) | 779 | 19.5 | 6.6 | 2.01 | 0.34× | 3.45× |
+| [Library config](../../test_workspace/core_alpha_conf.json) | 1,056 | 25.7 | 9.19 | 3.61 | 0.36× | 2.49× |
+| [Code plan](../code-plans/2334-scalawasiz3-failure.json) | 5,795 | 45.8 | 23.9 | 10.8 | 0.57× | 2.35× |
+| Plain ASCII string | 1,026 | 4.37 | 3.17 | 1.45 | 0.76× | 2.26× |
+| Sparse escapes, Greek | 994 | 6.22 | 3.69 | 1.71 | 0.63× | 2.18× |
+| Dense escapes, surrogate pairs | 1,022 | 42.4 | 21 | 2.07 | 0.54× | 10.26× |
+| Mixed numbers | 1,465 | 91.6 | 47.4 | 7.61 | 0.53× | 6.18× |
+| One record | 71 | 4.07 | 1.23 | 0.351 | 0.33× | 3.66× |
+| 16 compact records | 1,162 | 62 | 20 | 5.72 | 0.35× | 3.75× |
+| 16 indented records | 2,059 | 101 | 28.9 | 6.71 | 0.31× | 4.41× |
+| 32 single-digit integers | 65 | 10.3 | 2.63 | 0.504 | 0.27× | 5.30× |
+| 32 short strings | 129 | 11.1 | 3.44 | 2.05 | 0.34× | 1.76× |
+| 128 single-digit integers | 257 | 40.4 | 10.2 | 2.05 | 0.27× | 5.00× |
+| 128 short strings | 513 | 41.4 | 14.1 | 8 | 0.35× | 1.79× |
+| 512 single-digit integers | 1,025 | 151 | 41.2 | 7.99 | 0.28× | 5.38× |
+| 512 short strings | 2,049 | 151 | 54.7 | 30.2 | 0.35× | 1.75× |
 
 #### Remaining costs
 
-For 32, 128 and 512 short strings, the enabled parser took 6.0, 24.1
-and 96.6 µs, with 15, 60 and 240 KiB of GC allocations. Both measurements
-grew approximately in proportion to the item count. For 512 integers,
-allocations fell from 33.1 MiB in the original enabled parser to 309 KiB,
-compared with 32 KiB in C.
-
-The code plan used 51.9 KiB with the spike off, 30.7 KiB on and 6.6 KiB
-in C. The plain string used 0.41 KiB with the spike on, while dense
-escapes took 82.4 KiB. These estimates use `GC_get_total_bytes` and
-exclude C's ordinary `malloc` scratch buffer.
-
-Each whitespace step can still create a new suffix. The generated parser
-allocates state transitions, list cells and numeric token fragments.
-The escape-heavy case also creates intermediate digit options and decoded
-parts. The gap on integer arrays shows that optimizing strings alone cannot
-close the gap for the full parser. Measure cursor reuse across loop
-iterations and elimination of temporary parser states separately before
-considering more instructions.
+An array or object still needs a new frame after a comma, along with
+list cells for its accumulated results. Both 512-item arrays created
+512 array frames. The 16 compact records created 64 array and 64 object
+frames. One direction to measure next is keeping the active container
+in locals and saving a frame only when entering a nested container.
+Whitespace and numeric scanning still materialize suffixes, and number
+parsing builds token fragments.
+The escape-heavy case creates intermediate digit options and decoded
+parts. With the spike enabled it uses 82.1 KiB versus 0.19 KiB for
+the plain ASCII string. GC measurements use `GC_get_total_bytes` and
+exclude the C reference's `malloc` scratch buffer.
 
 ### Initial three-node comparison
 

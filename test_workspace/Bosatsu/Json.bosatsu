@@ -275,122 +275,94 @@ def parse_object_key_start(s: String) -> Option[(String, String)]:
     case _:
       None
 
-enum ParseFrame:
-  TopFrame
-  ArrFrame(rev_items: List[Json])
-  ObjFrame(key: String, rev_items: List[(String, Json)])
-
-enum ParseMode:
-  ParseValueMode(input: String, stack: List[ParseFrame])
-  ReturnMode(input: String, value: Json, stack: List[ParseFrame])
-
-enum ParseStep:
-  ParseContinue(next_mode: ParseMode)
-  ParseDone(result: Option[(String, Json)])
-
-def parse_value(input: String, stack: List[ParseFrame]) -> ParseStep:
-  rest = drop_ws(input)
-  match rest:
-    case "null${tail}":
-      ParseContinue(ReturnMode(tail, JNull, stack))
-    case "true${tail}":
-      ParseContinue(ReturnMode(tail, JBool(True), stack))
-    case "false${tail}":
-      ParseContinue(ReturnMode(tail, JBool(False), stack))
-    case "\"${after_quote}":
-      match parse_string_contents(after_quote, []):
-        case Some((tail, str)):
-          ParseContinue(ReturnMode(tail, to_json_string_or_nonfinite_float(str), stack))
-        case None:
-          ParseDone(None)
-    case "[${tail}":
-      after_open = drop_ws(tail)
-      match after_open:
-        case "]${tail1}":
-          ParseContinue(ReturnMode(tail1, JArray([]), stack))
-        case _:
-          ParseContinue(ParseValueMode(after_open, [ArrFrame([]), *stack]))
-    case "{${tail}":
-      after_open = drop_ws(tail)
-      match after_open:
-        case "}${tail1}":
-          ParseContinue(ReturnMode(tail1, JObject([]), stack))
-        case _:
-          match parse_object_key_start(after_open):
-            case Some((after_colon, key)):
-              ParseContinue(ParseValueMode(after_colon, [ObjFrame(key, []), *stack]))
-            case None:
-              ParseDone(None)
-    case _:
-      match parse_number(rest):
-        case Some((tail, number_json)):
-          ParseContinue(ReturnMode(tail, number_json, stack))
-        case None:
-          ParseDone(None)
-
-def parse_return(input: String, value: Json, stack: List[ParseFrame]) -> ParseStep:
-  match stack:
-    case []:
-      ParseDone(Some((input, value)))
-    case [TopFrame]:
-      ParseDone(Some((input, value)))
-    case [TopFrame, *_]:
-      ParseDone(None)
-    case [ArrFrame(rev_items), *stack_tail]:
-      updated_items = [value, *rev_items]
-      after = drop_ws(input)
-      match after:
-        case ",${tail}":
-          ParseContinue(ParseValueMode(tail, [ArrFrame(updated_items), *stack_tail]))
-        case "]${tail}":
-          ParseContinue(ReturnMode(tail, JArray(updated_items.reverse()), stack_tail))
-        case _:
-          ParseDone(None)
-    case [ObjFrame(key, rev_items), *stack_tail]:
-      updated_items = [(key, value), *rev_items]
-      after = drop_ws(input)
-      match after:
-        case ",${tail}":
-          match parse_object_key_start(drop_ws(tail)):
-            case Some((after_colon, next_key)):
-              ParseContinue(ParseValueMode(after_colon, [ObjFrame(next_key, updated_items), *stack_tail]))
-            case None:
-              ParseDone(None)
-        case "}${tail}":
-          ParseContinue(ReturnMode(tail, JObject(updated_items.reverse()), stack_tail))
-        case _:
-          ParseDone(None)
-
-def parse_mode_with_budget(budget: Int, mode: ParseMode) -> Option[(String, Json)]:
-  loop budget:
-    if cmp_Int(budget, 0) matches (LT | EQ):
-      None
-    else:
-      step = match mode:
-        case ParseValueMode(input, stack):
-          parse_value(input, stack)
-        case ReturnMode(input, value, stack):
-          parse_return(input, value, stack)
-
-      match step:
-        case ParseContinue(next_mode):
-          parse_mode_with_budget(budget.sub(1), next_mode)
-        case ParseDone(result):
-          result
+enum ParseStack:
+  Root
+  ArrFrame(rev_items: List[Json], outer: ParseStack)
+  ObjFrame(key: String, rev_items: List[(String, Json)], outer: ParseStack)
 
 def parse_Json(s: String) -> Option[Json]:
-  # Only the document state machine needs a budget. The two string loops
-  # recurse on strict suffixes of their input.
-  len = length_String(s)
-  # Each parser transition consumes input or closes one pending frame; 8*len + 32
-  # is a conservative upper bound for valid/invalid JSON in this parser state machine.
-  budget = len.mul(8).add(32)
-  parsed <- parse_mode_with_budget(budget, ParseValueMode(s, [TopFrame])).if_Some()
-  (rest, value) = parsed
-  if drop_ws(rest) matches "":
-    Some(value)
-  else:
-    None
+  # None requests a value. Some(value) attaches a completed value to
+  # the innermost container, or finishes the document at an empty stack.
+  def loop(
+    budget: Int,
+    input: String,
+    stack: ParseStack,
+    pending: Option[Json],
+  ) -> Option[Json]:
+    loop budget:
+      if cmp_Int(budget, 0) matches (LT | EQ):
+        None
+      else:
+        next = budget.sub(1)
+        rest = drop_ws(input)
+        match pending:
+          case None:
+            match rest:
+              case "null${tail}":
+                loop(next, tail, stack, Some(JNull))
+              case "true${tail}":
+                loop(next, tail, stack, Some(JBool(True)))
+              case "false${tail}":
+                loop(next, tail, stack, Some(JBool(False)))
+              case "\"${after_quote}":
+                match parse_string_contents(after_quote, []):
+                  case Some((tail, str)):
+                    loop(next, tail, stack, Some(to_json_string_or_nonfinite_float(str)))
+                  case None:
+                    None
+              case "[${tail}":
+                match drop_ws(tail):
+                  case "]${after}":
+                    loop(next, after, stack, Some(JArray([])))
+                  case items:
+                    loop(next, items, ArrFrame([], stack), None)
+              case "{${tail}":
+                match drop_ws(tail):
+                  case "}${after}":
+                    loop(next, after, stack, Some(JObject([])))
+                  case entries:
+                    match parse_object_key_start(entries):
+                      case Some((after_colon, key)):
+                        loop(next, after_colon, ObjFrame(key, [], stack), None)
+                      case None:
+                        None
+              case _:
+                match parse_number(rest):
+                  case Some((tail, number)):
+                    loop(next, tail, stack, Some(number))
+                  case None:
+                    None
+          case Some(value):
+            match stack:
+              case Root:
+                if rest matches "": Some(value)
+                else: None
+              case ArrFrame(rev_items, outer):
+                items = [value, *rev_items]
+                match rest:
+                  case ",${tail}":
+                    loop(next, tail, ArrFrame(items, outer), None)
+                  case "]${tail}":
+                    loop(next, tail, outer, Some(JArray(items.reverse())))
+                  case _:
+                    None
+              case ObjFrame(key, rev_items, outer):
+                entries = [(key, value), *rev_items]
+                match rest:
+                  case ",${tail}":
+                    match parse_object_key_start(drop_ws(tail)):
+                      case Some((after_colon, next_key)):
+                        loop(next, after_colon, ObjFrame(next_key, entries, outer), None)
+                      case None:
+                        None
+                  case "}${tail}":
+                    loop(next, tail, outer, Some(JObject(entries.reverse())))
+                  case _:
+                    None
+
+  # Every continuing step consumes at least one code point. One final
+  # step checks for trailing whitespace after the top-level value.
+  loop(length_String(s).add(1), s, Root, None)
 
 def to_hex_digit(d: Int) -> String:
   match from_digit(d, 16):

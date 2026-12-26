@@ -113,7 +113,8 @@ def compile_all(out, reuse, sanitize):
 def benchmark(out, binaries, cases, runs):
     # Use separate processes to avoid biasing the hand parser with a GC heap
     # that has just grown to accommodate the generated parser (or vice versa).
-    order = [*VARIANTS, "hand"]
+    order = [*binaries, "hand"]
+    paired = [mode for mode in VARIANTS if f"before-{mode}" in binaries]
     results = []
     directory = out / "inputs"
     for i in range(runs):
@@ -138,7 +139,8 @@ def benchmark(out, binaries, cases, runs):
     (out / "samples.json").write_text(json.dumps(results, indent=2))
     median = statistics.median
     for metric, unit in enumerate(("microseconds/parse", "GC KiB/parse")):
-        print(unit, "bytes", *order, "cursor/base", "cursor/hand", "base/hand")
+        print(unit, "bytes", *order, "cursor/base", "cursor/hand", "base/hand",
+              *(f"{mode}/before" for mode in paired))
         for name in cases:
             measurements = {
                 mode: [median(x[metric] for x in row[mode][name]) for row in results]
@@ -152,7 +154,8 @@ def benchmark(out, binaries, cases, runs):
             print(name, (directory / name).stat().st_size,
                   *(f"{median(measurements[m]) / scale:.3f}" for m in order),
                   f"{ratio('cursor', 'base'):.3f}", f"{ratio('cursor', 'hand'):.2f}",
-                  f"{ratio('base', 'hand'):.2f}")
+                  f"{ratio('base', 'hand'):.2f}",
+                  *(f"{ratio(mode, 'before-' + mode):.3f}" for mode in paired))
 
 
 if __name__ == "__main__":
@@ -160,13 +163,26 @@ if __name__ == "__main__":
     args.add_argument("out", type=Path)
     args.add_argument("--reuse", action="store_true", help="reuse generated C sources")
     args.add_argument("--runs", type=int, default=12)
-    args.add_argument("--sanitize", action="store_true", help="check with UBSan and skip timing")
+    mode = args.add_mutually_exclusive_group()
+    mode.add_argument("--sanitize", action="store_true", help="check with UBSan and skip timing")
+    mode.add_argument("--compare", type=Path,
+                      help="also run both bench binaries from a previous output directory")
     opts = args.parse_args()
     if opts.runs < 1:
         args.error("--runs must be positive")
     output_dir = opts.out.resolve()
+    before = {}
+    if opts.compare:
+        checkpoint = opts.compare.resolve()
+        if checkpoint == output_dir:
+            args.error("--compare needs a separate output directory")
+        for variant in VARIANTS:
+            binary = checkpoint / variant / "bench"
+            if not binary.is_file():
+                args.error(f"missing checkpoint binary {binary}")
+            before[f"before-{variant}"] = binary
     timed, checks = corpus(output_dir / "inputs")
-    parsers = compile_all(output_dir, opts.reuse, opts.sanitize)
+    parsers = {**before, **compile_all(output_dir, opts.reuse, opts.sanitize)}
     for variant, exe in parsers.items():
         subprocess.run([exe, "check", *checks], cwd=output_dir / "inputs", check=True)
         print(f"{variant} matched hand C on {len(checks)} inputs", flush=True)

@@ -305,9 +305,13 @@ and allocations independently of the number of IR loops.
   budget. Use structural recursion on string chunks and escapes. [Remeasure
   the complete parser](matchless-cursor-spike.md#json-parser) with both
   lowerings and compare complete trees against C.
-- [ ] Reduce temporary allocations in the JSON benchmark. Measure whitespace
-  and digit runs, parser state transitions and escaped strings separately.
-  Preserve arbitrary precision, ordered duplicate keys and stack safety.
+- [x] [Remove JSON transition wrappers](matchless-cursor-spike.md#parser-loop)
+  and split nonescaping loop-carried enums into tag and payload locals in
+  the C backend. Preserve simultaneous argument updates, stack safety and
+  the final result's calling convention.
+- [ ] Measure the remaining container frame updates, whitespace and digit
+  runs, and escape-heavy strings separately. Preserve arbitrary precision
+  and ordered duplicate keys.
 - [ ] Measure generated code size, scans, allocations and throughput for short
   and long subjects, hits and misses. Include equivalent list workloads for
   splices, late failures and captures.

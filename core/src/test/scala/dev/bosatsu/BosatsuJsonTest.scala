@@ -321,6 +321,13 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicParse(text.dropRight(1)), None)
   }
 
+  test("the parse budget covers one transition per code point plus the final check") {
+    List("0", "[0]", "[0,1,2]", "[[0],[1],[[2]]]", """{"":[0],"k":1}""").foreach { text =>
+      assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
+      assertEquals(callPublicParse(text + ","), None)
+    }
+  }
+
   test("parse_Json retains its explicit stack for deeply nested arrays") {
     val text = "[" * 4096 + "null" + "]" * 4096
     assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
