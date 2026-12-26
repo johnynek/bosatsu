@@ -1,5 +1,6 @@
 package dev.bosatsu.matchless
 
+import cats.Eval
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable
@@ -133,6 +134,95 @@ class FoldConstantsTest extends FunSuite {
   test("an unknown argument hides the outer constant before capture") {
     val fn = ml"(fn [foo] (fn [x] {:captures [foo]} [x slot-0]))"
     assertEquals(optimize(ml"(let [foo 42] $fn)"), fn)
+  }
+
+  test("forwarded slots keep their values when each lambda reuses an outer name") {
+    val make = ml"""
+      (fn [x y]
+        (let [%0 y tag 42]
+          (fn [x] {:captures [x %0 tag x]}
+            (let [%0 x]
+              (fn [tag] {:captures [slot-1 %0 slot-2 slot-0 slot-3]}
+                [slot-3 slot-0 slot-2 slot-4 slot-1 tag])))))
+    """
+    // The second x shadows the first, %0 is rebound, and the two
+    // occurrences of the outer x can merge only within the same frame.
+    val args = NonEmptyList.of(ml"11", ml"22")
+    val calls = List(
+      ml"($make 11 22)",
+      ml"(${optimize(make)} 11 22)",
+      optimize(ApplyArgs.applyArgs(make, args)),
+      optimize(ApplyArgs.inlineApplyArgs(make, args))
+    )
+    val expected = evaluateClosed(ml"[11 22 42 11 33 44]")
+    calls.foreach { call =>
+      assertEquals(evaluateClosed(ml"(($call 33) 44)"), expected, call.toString)
+    }
+  }
+
+  test("predicate lets shadow constants only inside the predicate") {
+    val fn = ml"""
+      (fn [a b]
+        (let [x 11 %0 12]
+          (if (let [saved x %1 %0 x a %0 b
+                    g (fn [x] {:captures [x %0 saved %1]}
+                        (if (and (int/= slot-0 9) (int/= slot-1 10)) slot-2 slot-3))
+                    n (g 99)]
+                (int/= n 11))
+            [x %0 1] [x %0 0])))
+    """
+    val optimized = optimize(fn)
+    for {
+      a <- List(9, 11)
+      b <- List(10, 12)
+    } {
+      val args = NonEmptyList.of(Value.VInt(a), Value.VInt(b))
+      val expected = if (a == 9 && b == 10) ml"[11 12 1]" else ml"[11 12 0]"
+      List(fn, optimized).foreach { expr =>
+        assertEquals(evaluateClosed(expr).applyAll(args), evaluateClosed(expected))
+      }
+    }
+  }
+
+  test("a saved global, the shadowing local and a recursive callback stay distinct") {
+    val fn = ml"""
+      (fn loop [flag f]
+        (if flag
+          (let [saved loop loop f]
+            (fn loop [n] {:captures [loop saved]}
+              (if (int/= n 0)
+                (let [next (slot-1 false slot-0)] (next 17))
+                (loop 0))))
+          f))
+    """
+    List(fn, optimize(fn)).foreach { expr =>
+      // Resolving the rewritten Test/result must return this same function.
+      lazy val self: Eval[Value] = ToValue.traverse(List(expr)) { (_, p, n) =>
+        assertEquals(p, pack)
+        assertEquals(n, result: Identifier)
+        Eval.defer(self)
+      }.head
+      val callback = self.value.applyAll(NonEmptyList.of(Value.True, Value.FnValue.identity))
+      assertEquals(callback.applyAll(NonEmptyList.one(Value.VInt(1))), Value.VInt(17))
+    }
+  }
+
+  test("a discarded capture writes between snapshots before a shadowing argument runs") {
+    val fn = ml"""
+      (fn [v]
+        (let-mut [!0]
+          (do (set! !0 v)
+            (let [%0 42
+                  f (fn [v] {:captures [!0 %0 (do (set! !0 12) 0) !0]}
+                      (let [%0 v]
+                        (let-mut [!0]
+                          (do (set! !0 %0) [slot-0 slot-1 slot-3 !0]))))]
+              (f (do (set! !0 13) !0))))))
+    """
+    val expected = evaluateClosed(ml"[11 42 12 13]")
+    List(fn, optimize(fn)).foreach { expr =>
+      assertEquals(evaluateClosed(ml"($expr 11)"), expected)
+    }
   }
 
   test("a scoped global alias is read inside a returned lambda") {

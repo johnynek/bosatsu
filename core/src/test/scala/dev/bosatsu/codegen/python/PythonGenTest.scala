@@ -76,26 +76,25 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     names.filterNot(name => code.linesIterator.exists(lineReads(name, _)))
   }
 
-  private def typeCheckPackage(src: String): PackageMap.Typed[Any] = {
-    val pack = Parser.unsafeParse(Package.parser, src)
-    val nel = NonEmptyList.one((("test", LocationMap(src)), pack))
-    Par.noParallelism {
-      PackageMap
-        .typeCheckParsed(nel, Nil, "<predef>", CompileOptions.Default)
-        .strictToValidated
-        .fold(errs => fail(errs.toList.mkString("\n")), identity)
-    }
-  }
+  private def typeCheckPackage(src: String): PackageMap.Typed[Any] =
+    typeCheckPackage(src, Nil, CompileOptions.Default)
 
   private def typeCheckPackage(
       src: String,
       ifaces: List[Package.Interface]
+  ): PackageMap.Typed[Any] =
+    typeCheckPackage(src, ifaces, CompileOptions.Default)
+
+  private def typeCheckPackage(
+      src: String,
+      ifaces: List[Package.Interface],
+      options: CompileOptions
   ): PackageMap.Typed[Any] = {
     val pack = Parser.unsafeParse(Package.parser, src)
     val nel = NonEmptyList.one((("test", LocationMap(src)), pack))
     Par.noParallelism {
       PackageMap
-        .typeCheckParsed(nel, ifaces, "<predef>", CompileOptions.Default)
+        .typeCheckParsed(nel, ifaces, "<predef>", options)
         .strictToValidated
         .fold(errs => fail(errs.toList.mkString("\n")), identity)
     }
@@ -377,6 +376,39 @@ main = has_two
         gteI64
       )
       assert(!gteI64.contains("cmp_Int64"), gteI64)
+    }
+  }
+
+  test("a captured lambda reads the outer x before its let shadows x") {
+    // Typed normalization normally renames the inner x. Exercise Matchless
+    // directly on the typed source, where both binders still have that name.
+    val pm = typeCheckPackage(
+      """package Test
+        |export (main)
+        |def main(x: Int -> Int):
+        |  x = (
+        |    p = x(1)
+        |    flag = 42
+        |    y -> (x(9) if flag matches 42 else add(p, y))
+        |  )
+        |  x(2)
+        |""".stripMargin,
+      Nil,
+      CompileOptions.NoOptimize
+    )
+
+    Par.noParallelism {
+      val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+      val code = rendered(())(TestUtils.testPackage)._2.render(120)
+      val main = extractPythonDef(code, "main")
+      // After folding flag the factory takes just the outer x. Match the
+      // actual parameter name so renumbering temporaries is harmless.
+      val arg = """def main\((\w+)\):""".r
+        .findFirstMatchIn(main)
+        .map(_.group(1).nn)
+        .getOrElse(fail(main))
+      val call = raw"""___h\d+\($arg\)""".r
+      assert(call.findFirstIn(main).nonEmpty, main)
     }
   }
 
