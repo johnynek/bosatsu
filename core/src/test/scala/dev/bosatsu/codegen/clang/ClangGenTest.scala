@@ -26,7 +26,6 @@ import dev.bosatsu.{
   Require,
   StringUtil
 }
-import dev.bosatsu.matchless.StringMatcher
 import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.Type
@@ -529,13 +528,11 @@ main = foo_before_bar
         assert(hasFoo.contains("foo"), hasFoo)
         assertEquals(deadCTemps(hasFoo), Set.empty, hasFoo)
 
-        if (StringMatcher.cursorSpike) {
-          assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
-          assert(hasFoo.contains("bsts_cursor_matches("), hasFoo)
-          assert(fooBeforeBar.contains("bsts_cursor_matches("), fooBeforeBar)
-          assert(!fooBeforeBar.contains("bsts_cursor_find("), fooBeforeBar)
-          assert(!fooBeforeBar.contains("substring"), fooBeforeBar)
-        } else assertEquals("while \\(".r.findAllMatchIn(fooBeforeBar).length, 2, fooBeforeBar)
+        assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
+        assert(hasFoo.contains("bsts_cursor_matches("), hasFoo)
+        assert(fooBeforeBar.contains("bsts_cursor_matches("), fooBeforeBar)
+        assert(!fooBeforeBar.contains("bsts_cursor_find("), fooBeforeBar)
+        assert(!fooBeforeBar.contains("substring"), fooBeforeBar)
         assert(fooBeforeBar.contains("foo"), fooBeforeBar)
         assert(fooBeforeBar.contains("bar"), fooBeforeBar)
         assertEquals(deadCTemps(fooBeforeBar), Set.empty, fooBeforeBar)
@@ -1769,19 +1766,11 @@ main = (last_char, chars)
       lastChar
     )
 
-    // Saving the suffix requires a real String. uncons_String returns an
-    // Option, which is known here to be Some.
+    // Saving the suffix requires a real String.
     val chars = extractCFunction(rendered, "_l_chars(BValue")
-    if (StringMatcher.cursorSpike) {
-      assert(chars.contains("bsts_cursor_next("), chars)
-      assert(chars.contains("bsts_string_substring_tail("), chars)
-      assert(!chars.contains("= bsts_cursor_next("), chars)
-    } else assert(
-      "BValue (bsts_c_a_\\d+) = bsts_glob_Bosatsu_l_Predef_l_uncons__String\\(bsts_c_a_\\d+\\);\\s+BValue bsts_c_a_\\d+ = get_tagless_index\\(\\1, 0\\);".r
-        .findFirstIn(chars)
-        .nonEmpty,
-      chars
-    )
+    assert(chars.contains("bsts_cursor_next("), chars)
+    assert(chars.contains("bsts_string_substring_tail("), chars)
+    assert(!chars.contains("= bsts_cursor_next("), chars)
     assert(!chars.contains("bsts_is_tagless_boxed"), chars)
   }
 
@@ -1890,17 +1879,13 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(!stride.contains("bsts_integer_from_uint64("), stride)
 
     val prefix = extractCFunction(code, "_l_prefix(BValue")
-    if (StringMatcher.cursorSpike) {
-      assert(prefix.contains("bsts_cursor_next("), prefix)
-      assert(prefix.contains("bsts_string_substring_tail("), prefix)
-    } else assert(prefix.contains("uncons__String("), prefix)
+    assert(prefix.contains("bsts_cursor_next("), prefix)
+    assert(prefix.contains("bsts_string_substring_tail("), prefix)
     assert(!prefix.contains("bsts_string_view_ref("), prefix)
 
     val suffixes = extractCFunction(code, "_l_suffixes(BValue")
-    if (StringMatcher.cursorSpike) {
-      assert(suffixes.contains("bsts_cursor_next("), suffixes)
-      assert(suffixes.contains("bsts_string_substring_tail("), suffixes)
-    } else assert(suffixes.contains("tail__or__empty__String("), suffixes)
+    assert(suffixes.contains("bsts_cursor_next("), suffixes)
+    assert(suffixes.contains("bsts_string_substring_tail("), suffixes)
     assert(!suffixes.contains("bsts_string_view_ref("), suffixes)
   }
 

@@ -256,6 +256,7 @@ static void mixed(void) {
 
 int run_main(BValue main_value, int argc, char **argv) {
     (void)main_value;
+    (void)argc;
     (void)argv;
 #define CHECK(s) check(s, sizeof(s) - 1)
     check_outputs();
@@ -269,14 +270,13 @@ int run_main(BValue main_value, int argc, char **argv) {
     puts("C checks passed");
     bench("one", GENERATED(one), hand_one, bsts_string_from_utf8_bytes_static(4, "👋"), 1, 500000);
     bench("one_miss", GENERATED(one), hand_one, bsts_string_from_utf8_bytes_static(5, "👋a"), 2, 500000);
-    int spike = argc > 1;
     mixed();
     for (int n = 64; n <= 256; n *= 2) {
         char bytes[258];
         bytes[0] = 'p';
         memset(bytes + 1, 'a', n);
         BValue miss = bsts_string_from_utf8_bytes_copy(n + 1, bytes);
-        bench("segment", GENERATED(segment), hand_segment, miss, n, spike ? 500000 : 10000);
+        bench("segment", GENERATED(segment), hand_segment, miss, n, 500000);
         bytes[n + 1] = 'b';
         BValue hit = bsts_string_from_utf8_bytes_copy(n + 2, bytes);
         bench("segment_hit", GENERATED(segment), hand_segment, hit, n, 300000);
@@ -285,7 +285,7 @@ int run_main(BValue main_value, int argc, char **argv) {
             bench("suffix", GENERATED(suffix), hand_suffix, miss, n, 500000);
             bench("contains", GENERATED(contains), hand_contains, miss, n, 200000);
             bench("between", GENERATED(between), hand_between, hit, n, 200000);
-            bench("overlap", GENERATED(overlap), hand_overlap, miss, n, spike ? 500000 : 5000);
+            bench("overlap", GENERATED(overlap), hand_overlap, miss, n, 500000);
             BValue xs = bsts_list_empty();
             for (int i = n + 1; i >= 0; --i)
                 xs = bsts_list_cons(bsts_char_from_code_point(bytes[i]), xs);
@@ -306,7 +306,7 @@ int run_main(BValue main_value, int argc, char **argv) {
             for (int i = 0; i < n; i += 4) memcpy(bytes + i, "👋", 4);
             bytes[n] = '!';
             BValue waves = bsts_string_from_utf8_bytes_copy(n + 1, bytes);
-            bench("unicode", GENERATED(unicode), hand_unicode, waves, n, spike ? 500000 : 10000);
+            bench("unicode", GENERATED(unicode), hand_unicode, waves, n, 500000);
         }
     }
     return 0;

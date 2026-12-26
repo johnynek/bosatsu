@@ -1,4 +1,4 @@
-"""Compare Bosatsu/Json compiled with both cursor modes and a native DOM parser."""
+"""Compare Bosatsu/Json against a native DOM parser."""
 
 import argparse
 import json
@@ -9,7 +9,6 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VARIANTS = ("base", "cursor")
 
 
 def corpus(directory):
@@ -78,43 +77,38 @@ def corpus(directory):
     return list(cases), checks
 
 
-def compile_all(out, reuse, sanitize):
+def compile_parser(out, reuse, sanitize):
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--libs", "--cflags", "libuv", "bdw-gc"], text=True))
+    directory = out / "cursor"
     if not reuse:
-        for mode in VARIANTS:
-            subprocess.run([
-                "sbt", "-Dsbt.supershell=false", f"-Dbosatsu.cursorSpike={str(mode == 'cursor').lower()}",
-                f'coreJVM/Test/runMain dev.bosatsu.matchless.JsonCursorSpike "{ROOT}" "{out / mode}"'
-            ], cwd=ROOT, check=True)
-    original = (ROOT / "test_workspace/Bosatsu/Json.bosatsu").read_bytes()
-    binaries = {}
-    for mode in VARIANTS:
-        directory = out / mode
-        if (directory / "Json.bosatsu").read_bytes() != original:
-            raise ValueError("regenerate stale Bosatsu/Json sources")
-        generated = (directory / "parser.c").read_text()
-        if ("bsts_cursor_matches(" in generated) != (mode == "cursor"):
-            raise ValueError(f"wrong cursor lowering in {mode}")
-        binary = directory / ("bench-san" if sanitize else "bench")
-        options = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if sanitize else []
         subprocess.run([
-            "clang", "-std=gnu11", "-DGC_THREADS", "-O3", "-flto", *options,
-            "-Ic_runtime", f"-I{directory}", "scripts/json_cursor_spike.c",
-            "c_runtime/bosatsu_runtime.c",
-            *(f"c_runtime/bosatsu_ext_Bosatsu_l_{name}.c"
-              for name in ("Predef", "Num_l_Float64", "Lazy", "Eval")),
-            *flags, "-o", binary
+            "sbt", "-Dsbt.supershell=false",
+            f'coreJVM/Test/runMain dev.bosatsu.matchless.JsonCursorSpike "{ROOT}" "{directory}"'
         ], cwd=ROOT, check=True)
-        binaries[mode] = binary
-    return binaries
+    original = (ROOT / "test_workspace/Bosatsu/Json.bosatsu").read_bytes()
+    if (directory / "Json.bosatsu").read_bytes() != original:
+        raise ValueError("regenerate stale Bosatsu/Json sources")
+    if "bsts_cursor_matches(" not in (directory / "parser.c").read_text():
+        raise ValueError("missing cursor lowering")
+    binary = directory / ("bench-san" if sanitize else "bench")
+    options = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if sanitize else []
+    subprocess.run([
+        "clang", "-std=gnu11", "-DGC_THREADS", "-O3", "-flto", *options,
+        "-Ic_runtime", f"-I{directory}", "scripts/json_cursor_spike.c",
+        "c_runtime/bosatsu_runtime.c",
+        *(f"c_runtime/bosatsu_ext_Bosatsu_l_{name}.c"
+          for name in ("Predef", "Num_l_Float64", "Lazy", "Eval")),
+        *flags, "-o", binary
+    ], cwd=ROOT, check=True)
+    return binary
 
 
 def benchmark(out, binaries, cases, runs):
     # Use separate processes to avoid biasing the hand parser with a GC heap
     # that has just grown to accommodate the generated parser (or vice versa).
     order = [*binaries, "hand"]
-    paired = [mode for mode in VARIANTS if f"before-{mode}" in binaries]
+    compare = "before" in binaries
     results = []
     directory = out / "inputs"
     for i in range(runs):
@@ -123,7 +117,7 @@ def benchmark(out, binaries, cases, runs):
             rotation.reverse()
         row = {}
         for mode in rotation:
-            exe = binaries["base"] if mode == "hand" else binaries[mode]
+            exe = binaries["cursor"] if mode == "hand" else binaries[mode]
             output = subprocess.check_output(
                 [exe, "hand" if mode == "hand" else "generated", *cases],
                 cwd=directory, text=True)
@@ -139,8 +133,7 @@ def benchmark(out, binaries, cases, runs):
     (out / "samples.json").write_text(json.dumps(results, indent=2))
     median = statistics.median
     for metric, unit in enumerate(("microseconds/parse", "GC KiB/parse")):
-        print(unit, "bytes", *order, "cursor/base", "cursor/hand", "base/hand",
-              *(f"{mode}/before" for mode in paired))
+        print(unit, "bytes", *order, "cursor/hand", *(["cursor/before"] if compare else []))
         for name in cases:
             measurements = {
                 mode: [median(x[metric] for x in row[mode][name]) for row in results]
@@ -153,9 +146,8 @@ def benchmark(out, binaries, cases, runs):
             scale = 1000 if metric == 0 else 1024
             print(name, (directory / name).stat().st_size,
                   *(f"{median(measurements[m]) / scale:.3f}" for m in order),
-                  f"{ratio('cursor', 'base'):.3f}", f"{ratio('cursor', 'hand'):.2f}",
-                  f"{ratio('base', 'hand'):.2f}",
-                  *(f"{ratio(mode, 'before-' + mode):.3f}" for mode in paired))
+                  f"{ratio('cursor', 'hand'):.2f}",
+                  *([f"{ratio('cursor', 'before'):.3f}"] if compare else []))
 
 
 if __name__ == "__main__":
@@ -166,7 +158,7 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--sanitize", action="store_true", help="check with UBSan and skip timing")
     mode.add_argument("--compare", type=Path,
-                      help="also run both bench binaries from a previous output directory")
+                      help="also run the bench binary from a previous output directory")
     opts = args.parse_args()
     if opts.runs < 1:
         args.error("--runs must be positive")
@@ -176,13 +168,12 @@ if __name__ == "__main__":
         checkpoint = opts.compare.resolve()
         if checkpoint == output_dir:
             args.error("--compare needs a separate output directory")
-        for variant in VARIANTS:
-            binary = checkpoint / variant / "bench"
-            if not binary.is_file():
-                args.error(f"missing checkpoint binary {binary}")
-            before[f"before-{variant}"] = binary
+        binary = checkpoint / "cursor" / "bench"
+        if not binary.is_file():
+            args.error(f"missing checkpoint binary {binary}")
+        before["before"] = binary
     timed, checks = corpus(output_dir / "inputs")
-    parsers = {**before, **compile_all(output_dir, opts.reuse, opts.sanitize)}
+    parsers = {**before, "cursor": compile_parser(output_dir, opts.reuse, opts.sanitize)}
     for variant, exe in parsers.items():
         subprocess.run([exe, "check", *checks], cwd=output_dir / "inputs", check=True)
         print(f"{variant} matched hand C on {len(checks)} inputs", flush=True)

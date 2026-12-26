@@ -116,7 +116,7 @@ object CursorSpike {
         case _ => Value.Str(text)
       }
       val in = NonEmptyList.one(arg)
-      val reps = if (n == "listsegment" || (n == "segment" && !StringMatcher.cursorSpike)) 500 else 30000
+      val reps = if (n == "listsegment") 500 else 30000
       def measure(): Long = {
         var i = 0
         var hits = 0

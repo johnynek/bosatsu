@@ -1,4 +1,4 @@
-# Matchless cursor spike
+# Matchless string cursors
 
 The [three string instructions](matchless-optimization-tasks.md#string-instructions)
 are `StringFind`, `StringNext` and `StringSlice`. They preserve the bounded
@@ -21,21 +21,21 @@ From the repository root, with sbt, Python 3, Clang with LTO, and
 
 ```sh
 python3 scripts/cursor_spike.py target/cursor-spike
-python3 scripts/cursor_spike.py target/cursor-spike --reuse --only cursor --native-runs 11
+python3 scripts/cursor_spike.py target/cursor-spike --reuse --native-runs 11
 ```
 
-The [driver](../../scripts/cursor_spike.py) compiles the same
-[Bosatsu source](../../core/src/test/scala/dev/bosatsu/matchless/CursorFixtures.scala)
-in separate JVMs. It writes `probe.edn`, `probe.c`, `probe.py` and the native
-benchmark to `base` and `cursor`. Only the latter enables
-`-Dbosatsu.cursorSpike=true`. Use `--reuse` to repeat C and Python checks
-or `--only cursor` to run just the spike. The flag selects the lowering.
-Both modes understand the new nodes in an input Matchless tree.
+String patterns always lower to cursor operations, including in raw Matchless.
+Simple patterns that reduce to literal equality, a variable or a wildcard
+need no scan. There is no runtime or compiler switch for the matcher.
 
-The [String and List laws](matchless-optimization-tasks.md#23-check-equivalent-patterns-with-scalacheck)
+The [driver](../../scripts/cursor_spike.py) compiles the
+[Bosatsu fixtures](../../core/src/test/scala/dev/bosatsu/matchless/CursorFixtures.scala)
+and writes `probe.edn`, `probe.c`, `probe.py` and the native benchmark under
+`cursor`. Use `--reuse` to repeat C and Python checks without regenerating them.
+
+Run the [String and List laws](matchless-optimization-tasks.md#23-check-equivalent-patterns-with-scalacheck)
 and [code generation tests](../../core/src/test/scala/dev/bosatsu/matchless/CursorCodegenTest.scala)
-select the lowering per compilation. Both run in the instrumented JVM
-without changing the process flag. To run those suites alone, use
+in the instrumented JVM with the following command.
 
 ```sh
 sbt 'coreJVM/testOnly dev.bosatsu.matchless.SequencePatternLawsTest dev.bosatsu.matchless.CursorCodegenTest'
@@ -43,8 +43,8 @@ sbt 'coreJVM/testOnly dev.bosatsu.matchless.SequencePatternLawsTest dev.bosatsu.
 
 Each JVM run checks 60 general cases and 60 delimiter retries plus a
 shared replay sample. For each case, the compiler type checks the source
-with optimizations on and off. Both lowerings compile each typed program,
-then the Value interpreter checks each result against the same oracle.
+with optimizations on and off. The Value interpreter checks both raw and
+optimized Matchless against the same oracle.
 The code generation tests also check the C and Python for the shared
 fixtures, including bounded searches, overlapping retries and captures.
 
@@ -54,16 +54,15 @@ at runtime and checks the selected branch and every capture against the
 Scala oracle. A failing backend reports the representation and zero-based
 index into the corresponding list in `laws.bosatsu`.
 
-The Matchless, evaluation and backend suites passed with both flag settings.
-To repeat those checks, run
+To include the Matchless, evaluation and backend suites, run
 
 ```sh
-for flag in true false
-do
-  sbt -Dsbt.supershell=false -Dbosatsu.cursorSpike=$flag \
-    'coreJVM/testOnly dev.bosatsu.matchless.* dev.bosatsu.EvaluationTest dev.bosatsu.codegen.clang.ClangGenTest dev.bosatsu.codegen.python.PythonGenTest'
-done
+sbt 'coreJVM/testOnly dev.bosatsu.matchless.* dev.bosatsu.EvaluationTest dev.bosatsu.codegen.clang.ClangGenTest dev.bosatsu.codegen.python.PythonGenTest'
 ```
+
+The tables comparing cursor and pre-cursor builds below are historical.
+Use the drivers at `0fb6b3b5d` in a separate checkout to run both versions
+of the matcher with the same compiler.
 
 The initial three-node version was `a1b3193e1`, before tuning against
 hand-written C. The six-node baseline is `11b5804aa`. To repeat that
@@ -84,7 +83,12 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
   searches all use the same half-open range and optional start and end
   outputs. `StringNext` either advances one character or requires that
   character to exhaust the input. Both predicates write only on success.
-  `StringSlice` materializes captures.
+  `StringSlice` materializes glob captures after the structural tests pass.
+  A mixed run checks its leading character or searches for its leading
+  literal, then tests the rest at that boundary. Unguarded searches commit
+  to the earliest complete run. A guard can reject a complete binding, so
+  it runs inside the search. Retry starts one code point after the start
+  of the innermost candidate, preserving overlapping matches.
 - The [C helpers](../../c_runtime/bosatsu_runtime.h) receive UTF-8 literals
   with byte lengths, constant modes and optional output pointers. Clang
   can specialize each call. A character is a tiny UTF-8 string. The next
@@ -117,7 +121,7 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
   beginning at its output cursor. This preserves the existing C optimization
   for folds whose only use of the tail is the next iteration. A `RequireEnd`
   test would impose an additional constraint and cannot use that rewrite.
-  In either mode, when the fold uses the character, the C backend reuses
+  When the fold uses the character, the C backend reuses
   the lead byte for ASCII and decodes a multibyte character from the
   original string. This also works across counting block boundaries.
 
@@ -338,7 +342,7 @@ python3 scripts/json_cursor_spike.py target/json-cursor --runs 12
 python3 scripts/json_cursor_spike.py target/json-cursor --reuse --sanitize
 ```
 
-To repeat the paired comparison, run the first command at checkpoint
+To compare against a saved cursor build, run the first command at checkpoint
 `edffed500` in a separate worktree. In a worktree with the new parser
 and the loop-carried enum change to `SplitProducts`, use the following
 command with the absolute path to the checkpoint output directory.
@@ -347,13 +351,12 @@ command with the absolute path to the checkpoint output directory.
 python3 scripts/json_cursor_spike.py target/json-cursor --compare "$CHECKPOINT_DIR" --runs 10
 ```
 
-This checks both saved binaries on the current corpus before timing all
-five processes. To measure just the parser edits, use the same command
+This checks the saved and current binaries on the same corpus before
+timing each of them alongside hand-written C. To measure just the parser edits, use the same command
 with the original compiler's enum handling.
 
 The [driver](../../core/.jvm/src/test/scala/dev/bosatsu/matchless/JsonCursorSpike.scala)
-typechecks the real parser and dependencies in fresh JVMs with
-`bosatsu.cursorSpike` off and on. The [runner](../../scripts/json_cursor_spike.py)
+typechecks the real parser and dependencies. The [runner](../../scripts/json_cursor_spike.py)
 verifies the source against the checked-in file and checks the lowering
 in the generated C. It saves the source, generated C, inputs and
 `samples.json`. Regenerate after changing the compiler or its dependencies.
@@ -491,7 +494,7 @@ reference moved with the generated code, so the C difference on that row
 is not evidence of a list optimization. Counts include mutable binders and
 write targets. A literal stored as an instruction field is not an AST node.
 
-For scale, here is the **default lowering → six nodes** from a single
+For scale, here is the **old lowering → six nodes** from a single
 driver run, including its own warmup and five measured batches.
 
 | Case | Structural nodes | C | Python | Value |
@@ -508,12 +511,12 @@ prepends `👋` to the miss. Inputs are reused and branch outcomes are
 predictable. This particularly favors early rejection and exaggerates its
 impact relative to general workloads. Tiny C timings include an indirect
 call and are sensitive to clock speed. The search order explains most of
-the gain over the default lowering.
+the gain over the old lowering.
 
 ## Coverage and limits
 
-The C checks and all 94 replay pairs passed under Clang undefined-behavior
-sanitization with the spike enabled.
+The native checks and all 109 replay pairs passed under Clang’s
+undefined-behavior sanitizer.
 The driver checks 286 Value results, 2,813 Python inputs, native examples,
 generated code shapes and EDN round trips. Cases include embedded NULs,
 short and heap strings, astral delimiters, overlapping retries and empty
@@ -521,16 +524,11 @@ captures. Native checks also cover the maximum cursor, aliased inputs,
 empty needles and unchanged destinations on failure. The ScalaCheck EDN
 and ordering suites generate all three nodes and all five modes. The
 [equivalence suite](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
-replays 19 boundary cases and 13 seeded ScalaCheck cases on all three
-backends. These expand to 100 pairs of functions per backend and flag
-setting, including the guard and branch variants. The separate [JSON
+replays 22 boundary cases and 13 seeded ScalaCheck cases on all three
+backends, including guard and branch variants. The separate [JSON
 benchmark](#json-parser) covers complete parses with the C backend.
 
-The spike covers unguarded literal runs with captures, one guarded delimiter
-between globs, a single character with an optional tail and lists with ignored
-splices between single literals. Other shapes use the existing matcher.
 The JVM checks an `indexOf` result against the upper bound and can inspect
 text past that bound. Guarded retries can still materialize a suffix on each
-attempt. General character runs, nested backtracking, cursor reuse across
-tokenizer iterations and shared dispatch across arms remain open. Keep the
-lowering opt-in while these workloads and external backends are evaluated.
+attempt. Cursor reuse across tokenizer iterations and shared dispatch
+across arms remain open.

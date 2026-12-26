@@ -5,14 +5,14 @@ import cats.Eval
 import dev.bosatsu.IorMethods.*
 import dev.bosatsu.pattern.StrPart
 import dev.bosatsu.{
-  CompileOptions, Identifier, LocationMap, Package, PackageMap, Par, Parser
+  CompileOptions, Identifier, Lit, LocationMap, Package, PackageMap, Par, Parser
 }
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.codegen.clang.{ClangGen, Code}
 import dev.bosatsu.codegen.python.PythonGen
 
 class CursorCodegenTest extends munit.FunSuite {
-  private def render(source: String, useCursors: Boolean): (String, String) = Par.noParallelism {
+  private def render(source: String): (String, String) = Par.noParallelism {
     val pack = Parser.unsafeParse(Package.parser, source)
     val pm = PackageMap.typeCheckParsed(
       NonEmptyList.one((("probe", LocationMap(source)), pack)),
@@ -20,9 +20,7 @@ class CursorCodegenTest extends munit.FunSuite {
       "<predef>",
       CompileOptions.Default
     ).strictToValidated.fold(errs => fail(errs.toList.mkString("\n")), identity)
-    def namespace[A](typed: PackageMap.Typed[A]) =
-      CompilationSource.packageMapWithLowering[A](new Lowering(useCursors)).namespace(typed)
-    val ns = namespace(pm)
+    val ns = CompilationSource.namespace(pm)
     val c = new ClangGen(ns)
       .renderMain(pack.name, Identifier.Name("main"), Code.Ident("run_main"))
       .fold(err => fail(err.toString), _.render(120))
@@ -30,8 +28,8 @@ class CursorCodegenTest extends munit.FunSuite {
     (c, python(())(pack.name)._2.render(120))
   }
 
-  test("the same package can use either lowering in a single compiler process") {
-    val (c, py) = render(CursorFixtures.source, useCursors = true)
+  test("the public compilation pipeline always generates cursor operations") {
+    val (c, py) = render(CursorFixtures.source)
     assert(c.contains("bsts_cursor_matches("))
     assert(c.contains("bsts_cursor_next("))
     assert(!c.contains("bsts_cursor_find("))
@@ -40,29 +38,53 @@ class CursorCodegenTest extends munit.FunSuite {
     assert(py.contains("""u"foo" in """))
     assert(py.contains(""".find(u"aa","""))
     assert(!py.contains(".partition("))
-    val (plainC, plainPy) = render(CursorFixtures.source, useCursors = false)
-    assert(!plainC.contains("bsts_cursor_"))
-    assertNotEquals(plainPy, py)
   }
 
-  test("the public matcher uses the configured lowering and reads the right capture") {
+  test("a single code point is read directly into its capture") {
     val result = StringMatcher(
       Local(Identifier.Name("s")),
       List(StrPart.IndexChar),
-      Vector(LocalAnonMut(7)),
-      0,
-      mustMatch = false,
+      List(LocalAnonMut(7)),
       None,
-      Eval.now(8L),
-      (),
-      (PackageMap.empty + PackageMap.predefCompiled).getDataRepr
+      Eval.now(8L)
     ).value
     assert(ExprTraversal.allLocalAnonMutIds(Always(result, Expr.UnitExpr)).contains(7L))
     val usesCursor = ExprTraversal.foldNodes(result, false) {
       case (_, StringNext(_, _, _, Some(LocalAnonMut(7L)), _)) => true
       case (found, _) => found
     }
-    assertEquals(usesCursor, StringMatcher.cursorSpike)
+    assert(usesCursor)
+  }
+
+  test("empty literal runs compact away and cannot separate adjacent globs") {
+    val input = Local(Identifier.Name("s"))
+    def compile(parts: List[StrPart]): BoolExpr[Unit] =
+      StringMatcher[Eval, Unit](input, parts, Nil, None, Eval.now(0L)).value
+
+    val empty = StrPart.LitStr("")
+    assertEquals(compile(List(empty)), EqualsLit(input, Lit.Str("")))
+    val _ = intercept[IllegalArgumentException] {
+      compile(List(StrPart.WildStr, empty, StrPart.WildStr))
+    }
+    val _ = intercept[IllegalArgumentException] {
+      compile(List(StrPart.IndexChar))
+    }
+  }
+
+  test("mixed runs and nested guarded retries scan the original string") {
+    val (c, py) = render("""package MixedSearch
+export main
+def main(s: String) -> String:
+  match s:
+    case "${left}$.{c}a${mid}b${right}" if (c, mid, right) matches (.'👋', "b", ""):
+      left
+    case _: "#"
+""")
+    assert(c.contains("bsts_cursor_next("), c)
+    assert(c.contains("bsts_cursor_find("), c)
+    assert(!c.contains("partition__String") && !c.contains("uncons__String"), c)
+    assert(py.contains(""".find(u"b","""), py)
+    assert(!py.contains(".partition(") && !py.contains(".rpartition("), py)
   }
 
   test("loop bodies, unanchored lists and overlapping guards use cursor operations") {
@@ -79,7 +101,7 @@ def split(s: String) -> String:
     case _: "#"
 def retry(s: String) -> Bool: s matches "${_}aa${right}" if right matches "b${_}"
 main = (count, segment, split, retry)
-""", useCursors = true)
+""")
     assert(c.contains("bsts_cursor_matches("), c)
     assert(c.contains("bsts_cursor_next("), c)
     assert(py.contains(""".find(u"aa","""), py)
@@ -96,7 +118,7 @@ def main(key: Option[Option[Int]], s: String) -> (String, String):
         case "prefix${tail}": ("prefix hit", tail)
         case "${a}=${b}": (a, b)
         case _: ("", "")
-""", useCursors = true)
+""")
     // Both searches must occur once, independent of which part of the
     // nested Option pattern failed.
     assertEquals(c.split("bsts_cursor_matches\\(", -1).length, 3, c)
@@ -111,7 +133,7 @@ def main(s: String) -> (String, String, String):
   match s:
     case "p${a}ab${b}c${d}z": (a, b, d)
     case _: ("", "", "")
-""", useCursors = true)
+""")
     assert(c.contains("BSTS_CURSOR_PREFIX"), c)
     assert(c.contains("BSTS_CURSOR_SUFFIX"), c)
     assertEquals(c.split("BSTS_CURSOR_ANYWHERE", -1).length, 3)

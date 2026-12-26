@@ -73,23 +73,24 @@ representation, including the same returned captures. Inspect the linked
 machine code for repeat scans, extra branches and allocations. A large
 speedup over the old lowering alone does not establish that we hit the goal.
 
-The [cursor spike](matchless-cursor-spike.md) exercises this design on eleven
+The [cursor benchmark](matchless-cursor-spike.md) exercises this design on eleven
 compiled fixtures. It includes the generated code checks, benchmark driver
 and the limits of the current coverage.
 
 ### 2.1 Share the search algorithm
 
-- [ ] Replace the separate segment planners in `StringMatcher` and
+- [x] Replace the separate segment planners in `StringMatcher` and
   `PatternCompiler` with a shared planner parameterized by the operations for
   each sequence. Keep literal runs intact for native string search. Let list
   items use the full pattern compiler, including nested patterns and unions.
-- [ ] Consume the anchored prefix first, then plan the remainder. Divide it
+- [x] Consume the anchored prefix first, then plan the remainder. Divide it
   into fixed-width runs separated by globs (`${...}` or `*...`). A run consumes
   a known number of code points or list elements, even when the encoded byte
   length varies. Anchor the final run at the end unless a trailing glob can
   absorb the rest. A lone remaining glob takes the entire suffix. For
-  strings, test an anchored final literal before searching the interior.
-  Bound earlier searches by its start so the runs cannot overlap. For
+  strings with literal runs, check the final literal before searching the
+  interior. Bound earlier searches by its start so the runs cannot overlap.
+  After a mixed run, test the suffix against the remaining input. For
   lists, consume the same runs in order on the way to the end.
 - [ ] Try each unanchored run at the earliest legal position. On a partial
   match or a retry, advance one element from the candidate **start** so
@@ -103,8 +104,10 @@ For example, match `"p${_}a${_}b"` and `[.'p', *_, .'a', *_, .'b']` against
 `p` followed by many `a`s. After consuming `p`, the first `a` leaves a suffix
 that cannot end in `b`. Trying every later `a` repeats the same failed search.
 Lists already stop after the first such failure in
-`searchFixedListWindowEarlyStop`. The default string lowering calls
-`buildStringSearchPlan` only at entry. The spike also plans after a prefix.
+`searchFixedListWindowEarlyStop`. String lowering always uses cursors.
+`StringMatcher` and `PatternCompiler` use `SequencePlan` after the prefix.
+When a continuation can reject a split, the search retries from the
+innermost glob outward. Otherwise it commits to each complete run once.
 
 - [ ] Preserve the first complete decomposition accepted by the continuation.
   Try glob lengths shortest first, varying the rightmost choice fastest.
@@ -204,7 +207,7 @@ No new public externals or compiler-only functions are needed.
 
 - [x] Track destination writes in effect analysis, traversal, binder renaming
   and inlining. Check each node in the EDN round-trip and ordering laws.
-- [x] Lower the three instructions in C, Python and Value for the spike. Use
+- [x] Lower the three instructions in C, Python and Value. Use
   literal widths known to the backend and read and advance in one step.
 - [x] Use a single C string view for a prefix, a suffix and at most one
   interior search when cursors are private and the subject is immutable.
@@ -226,9 +229,8 @@ No new public externals or compiler-only functions are needed.
 
 [SequencePatternLawsTest](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
 extends the [exhaustive split tests](../../core/src/test/scala/dev/bosatsu/EvaluationTest.scala).
-For every example the suite explicitly selects both lowerings in the
-same JVM. This lets the coverage job exercise the cursor optimizations
-while the compiler default stays unchanged. The
+The coverage job exercises the same cursor lowering in raw and optimized
+Matchless and checks both results against an independent oracle. The
 [replay instructions](matchless-cursor-spike.md#reproduce) also cover
 generated C and Python.
 
@@ -288,7 +290,7 @@ and allocations independently of the number of IR loops.
   arbitrary predicate can reject all `n(n-1)/2` pairs. Preserve the required
   calls while avoiding repeated work unrelated to the guard.
 - [x] Teach [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)
-  to recognize the cursor step alongside existing Predef calls in a two-argument fold.
+  to recognize a cursor step and its matching tail slice in a two-argument fold.
 - [ ] Carry the cursor across iterations when the subject is used only for matching and
   updated only to its own suffix. Check a three-argument tokenizer, early
   exit, reassignment, escaping suffixes and the optimized counting loop.
@@ -299,14 +301,14 @@ and allocations independently of the number of IR loops.
   `StringLoop.countWhen`. For exact strings, compare length buckets and
   shared prefix tests with the current linear chain.
 - [x] [Benchmark the complete JSON parser](matchless-cursor-spike.md#json-parser)
-  against hand-written C with the spike off and on. Measure time and GC
+  against hand-written C before and after introducing cursors. Measure time and GC
   allocation, including escape prefixes and four consecutive hex characters.
   Isolate the cost of `drop_ws` with a separate source copy.
 - [x] In [Bosatsu/Json](../../test_workspace/Bosatsu/Json.bosatsu), consume
   only leading JSON whitespace and count the input once for the document
   budget. Use structural recursion on string chunks and escapes. [Remeasure
-  the complete parser](matchless-cursor-spike.md#json-parser) with both
-  lowerings and compare complete trees against C.
+  the complete parser](matchless-cursor-spike.md#json-parser) and compare
+  complete trees against C.
 - [x] [Remove JSON transition wrappers](matchless-cursor-spike.md#parser-loop)
   with a single tail-recursive loop. Preserve stack safety and the final
   result's calling convention. The [combined measurements](matchless-cursor-spike.md#effect-of-the-loop-changes)

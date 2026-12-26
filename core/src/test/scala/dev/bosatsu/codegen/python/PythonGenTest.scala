@@ -18,7 +18,6 @@ import dev.bosatsu.{
   Predef,
   TestUtils
 }
-import dev.bosatsu.matchless.StringMatcher
 import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import org.scalacheck.Prop.forAll
@@ -657,20 +656,13 @@ main = foo_before_bar
         normalizeGeneratedTemps(extractPythonDef(fooBeforeBarCode, "foo_before_bar"))
 
       assertEquals("while ___v".r.findAllMatchIn(hasFoo).length, 0, hasFoo)
-      if (StringMatcher.cursorSpike) assert(hasFoo.contains("""u"foo" in """), hasFoo)
-      else assert(hasFoo.contains("""partition(u"foo")"""), hasFoo)
+      assert(hasFoo.contains("""u"foo" in """), hasFoo)
       assertEquals(deadPythonTemps(hasFoo), Set.empty, hasFoo)
 
-      if (StringMatcher.cursorSpike) {
-        assert(!fooBeforeBar.contains("while "), fooBeforeBar)
-        assert(fooBeforeBar.contains(""".endswith(u"bar")"""), fooBeforeBar)
-        assert(fooBeforeBar.contains(""".find(u"foo", 0,"""), fooBeforeBar)
-        assert(!fooBeforeBar.contains(".partition("), fooBeforeBar)
-      } else {
-        assertEquals("while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2, true, fooBeforeBar)
-        assert(fooBeforeBar.contains("""partition(u"foo")"""), fooBeforeBar)
-        assert(fooBeforeBar.contains("""partition(u"bar")"""), fooBeforeBar)
-      }
+      assert(!fooBeforeBar.contains("while "), fooBeforeBar)
+      assert(fooBeforeBar.contains(""".endswith(u"bar")"""), fooBeforeBar)
+      assert(fooBeforeBar.contains(""".find(u"foo", 0,"""), fooBeforeBar)
+      assert(!fooBeforeBar.contains(".partition("), fooBeforeBar)
       assertEquals(deadPythonTemps(fooBeforeBar), Set.empty, fooBeforeBar)
     }
   }

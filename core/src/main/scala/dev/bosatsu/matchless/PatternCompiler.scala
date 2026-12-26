@@ -65,8 +65,7 @@ private[matchless] object PatternCompiler {
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     from: B,
     variantOf: (PackageName, Constructor) => Option[DataRepr],
-    makeAnon: F[Long],
-    useCursors: Boolean
+    makeAnon: F[Long]
 ) {
   import PatternCompiler._
 
@@ -889,6 +888,29 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       }
     }
 
+  private def stringMatch(
+      arg: CheapExpr[B],
+      items: NonEmptyList[Pattern.StrPart],
+      guard: Option[CandidateGuard]
+  ): F[(List[LocalAnonMut], BoolExpr[B], List[(Bindable, Expr[B])])] = {
+    val names = items.toList.collect {
+      case Pattern.StrPart.NamedStr(n)  => n
+      case Pattern.StrPart.NamedChar(n) => n
+    }
+    val parts = items.toList.map {
+      case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
+      case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
+      case Pattern.StrPart.WildStr      => StrPart.WildStr
+      case Pattern.StrPart.WildChar     => StrPart.WildChar
+      case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
+    }
+    for {
+      binds <- names.traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
+      muts = binds.map(_._2)
+      test <- StringMatcher(arg, parts, muts, guard.map(_(binds)), makeAnon)
+    } yield (muts, test, binds)
+  }
+
   // return the check expression for the check we need to do, and the list of bindings
   // if must match is true, we know that the pattern must match, so we can potentially remove some checks
   private def doesMatch(
@@ -928,42 +950,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         strPat.simplify match {
           case Some(simpler) =>
             doesMatch(arg, simpler, mustMatch, rootInlined, candidateGuard)
-          case None          =>
-            val sbinds: List[Bindable] =
-              items.toList
-                .collect {
-                  // that each name is distinct
-                  // should be checked in the SourceConverter/TotalityChecking code
-                  case Pattern.StrPart.NamedStr(n)  => n
-                  case Pattern.StrPart.NamedChar(n) => n
-                }
-
-            val pat = items.toList.map {
-              case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
-              case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
-              case Pattern.StrPart.WildStr      => StrPart.WildStr
-              case Pattern.StrPart.WildChar     => StrPart.WildChar
-              case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
-            }
-
-            for {
-              binds <- sbinds.traverse { b =>
-                makeAnon.map(LocalAnonMut(_)).map((b, _))
-              }
-              ms = binds.map(_._2)
-              cond <- StringMatcher.lower(
-                useCursors,
-                arg,
-                pat,
-                ms.toIndexedSeq,
-                0,
-                mustMatch,
-                candidateGuard.map(_(binds)),
-                makeAnon,
-                from,
-                variantOf
-              )
-            } yield NonEmptyList.one((ms, cond, binds))
+          case None =>
+            stringMatch(arg, items, candidateGuard).map(NonEmptyList.one)
         }
       case lp @ Pattern.ListPat(_) =>
         Pattern.ListPat.toPositionalStruct(lp, emptyListCons, nonEmptyListCons) match {
@@ -982,7 +970,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     finish(exactTrailingListSearch(arg, glob, exactItems))
                   case None             =>
                     val plan = buildListSearchPlan(glob, item, rest)
-                    val direct = if (useCursors) literalCursors(arg, plan) else None
+                    val direct = literalCursors(arg, plan)
                     finish(direct.getOrElse(compilePureListSearchPlan(arg, plan)))
                 }
             }
@@ -1476,34 +1464,9 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           case Some(simpler) =>
             doesMatchK(arg, simpler, rootInlined, onMatch)
           case None =>
-            val names = items.toList.collect {
-              case Pattern.StrPart.NamedStr(n)  => n
-              case Pattern.StrPart.NamedChar(n) => n
+            stringMatch(arg, items, Some(onMatch)).map { case (muts, test, _) =>
+              LetMutBool(muts, test)
             }
-            val parts = items.toList.map {
-              case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
-              case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
-              case Pattern.StrPart.WildStr      => StrPart.WildStr
-              case Pattern.StrPart.WildChar     => StrPart.WildChar
-              case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
-            }
-            names
-              .traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
-              .flatMap { binds =>
-                val muts = binds.map(_._2)
-                StringMatcher.lower(
-                  useCursors,
-                  arg,
-                  parts,
-                  muts.toIndexedSeq,
-                  0,
-                  false,
-                  Some(onMatch(binds)),
-                  makeAnon,
-                  from,
-                  variantOf
-                ).map(LetMutBool(muts, _))
-              }
         }
       case lp @ Pattern.ListPat(_) =>
         Pattern.ListPat.toPositionalStruct(lp, emptyListCons, nonEmptyListCons) match {

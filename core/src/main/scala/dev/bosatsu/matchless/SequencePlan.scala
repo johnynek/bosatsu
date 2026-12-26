@@ -2,14 +2,15 @@ package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 
-/** An unguarded search after consuming its anchored prefix. Earlier runs
-  * commit to their first match. Only the last run can be end-anchored.
+/** A sequence search after consuming its anchored prefix. Only the last
+  * run can be end-anchored. Without a guard, earlier runs can commit to
+  * their first match. A guard can require retrying those same runs.
   */
 private[matchless] final case class SequencePlan[G, A](
     segments: NonEmptyList[SequencePlan.Segment[G, A]],
     trailingGlob: Option[G]
 ) {
-  /** Find each interior run once, in order. The anchored run has only one
+  /** Separate the interior runs from the suffix. The anchored run has only one
     * possible position. A string can test it up front, a list visits it last.
     */
   def runs: (List[SequencePlan.Segment[G, A]], Option[SequencePlan.Segment[G, A]]) =

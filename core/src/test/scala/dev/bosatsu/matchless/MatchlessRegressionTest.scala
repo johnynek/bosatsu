@@ -738,7 +738,7 @@ def branch_blowup(args: L) -> Nat:
       id += 1L
       id
     }
-    val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh, useCursors = false)
+    val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh)
     val result = compiler.lowerBooleanCompare(
       BuiltinCompareDomain.IntDomain,
       ml"!0",

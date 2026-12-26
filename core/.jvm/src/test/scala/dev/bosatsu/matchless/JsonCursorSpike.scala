@@ -6,7 +6,7 @@ import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap
 import dev.bosatsu.codegen.clang.{ClangGen, Code}
 import java.nio.file.{Files, Paths}
 
-/** Compile the checked-in JSON parser in a fresh JVM for each cursor mode. */
+/** Compile the checked-in JSON parser and its dependencies to C. */
 object JsonCursorSpike {
   def main(args: Array[String]): Unit = Par.noParallelism {
     val root = Paths.get(args(0)).resolve("test_workspace")
