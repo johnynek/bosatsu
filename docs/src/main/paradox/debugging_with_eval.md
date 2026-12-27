@@ -1,107 +1,104 @@
 # Debugging with `eval`
 
-`eval` is for inspecting values while iterating on Bosatsu code.
-
-It is intended for debugging and exploration (and future REPL-like workflows),
-not for machine parsing or stable serialization.
+Use `eval` to inspect a value and its type. For machine-readable output,
+see [Generating JSON](generating_json.html).
 
 ## Quick start
 
-1. Typecheck while iterating:
+In the [quickstart project](getting_started.html), run these commands
+from the project root.
 
 ```bash
-./bosatsuj check --name core_alpha
+./bosatsu eval --main MyLib/Delivery::quote
+./bosatsu eval --main MyLib/Delivery
 ```
 
-2. Evaluate a value:
+The first command selects the exported value `quote`. The second selects
+the package's final top-level value, `test`. Each command prints the
+selected value and its type.
 
-```bash
-./bosatsuj eval --name core_alpha --main Bosatsu/Char::delete_char
-```
-
-## Command reference
-
-```bash
-./bosatsuj eval [--repo_root <path>] [--name <lib_name>] [--cas_dir <path>] --main <valueIdent> [--color <color>]
-```
-
-Common flags:
-
-- `--name`: library name from `bosatsu_libs.json`
-- `--main`: package or `package::value` to evaluate
-- `--color`: output mode (`none`, `ansi`, `html`)
-
-Passing args to `--run`:
-
-- Use `--` to separate bosatsu CLI flags from program args.
-- This is required when a program arg starts with `-`.
-
-```bash
-./bosatsuj eval --name core_alpha --main MyLib/Foo --run -- --compact
+```text
+5: Bosatsu/Predef::Int
+Assertion { value: True, message: 'shipping costs 5' }: Bosatsu/Predef::Test
 ```
 
 ## Finding values to inspect
 
-Use `show` to discover exported values in a package:
+`eval` accepts only exported values and the package's **main value**.
+The main value is the final top-level value in source order. It can be
+private and can have any name.
+
+- `--main Pkg` selects the main value.
+- `--main Pkg::name` selects an exported value or the main value by name.
+  For example, `MyLib/Delivery::test` and `MyLib/Delivery` select the same
+  assertion.
+
+To inspect a private intermediate result, add a final binding such as
+`preview = fee(Pickup)` and evaluate the package. Remove the binding when
+you're done. For a list of public names, look at the package's `export`
+declaration. [`show`](debugging_with_show.html) can also display private
+helpers that are unavailable to `eval`.
+
+## Command reference
 
 ```bash
-./bosatsuj show --name core_alpha --package Bosatsu/Array --color none
+./bosatsu eval [--repo_root <path>] [--name <lib_name>] [--cas_dir <path>] --main <valueIdent> [--color <color>]
 ```
 
-Then pass a package or package value to `--main`.
+- `--name` selects a library from `bosatsu_libs.json`.
+- `--main` selects a package or a value as described above.
+- `--color` controls the output format (`none`, `ansi` or `html`).
 
 ## Examples from this repo
 
-All examples below were run from this repository root.
+The examples below use the Bosatsu compiler checkout. Run `sbt cli/assembly`
+first to build the compiler used by `./bosatsuj`.
 
-### 1) Small scalar-like value (`Char`)
+### Running a program
+
+Pass `--run` to execute a value of type `Bosatsu/Prog::Main`. This type
+is required only for execution. Use `--` to separate program arguments from
+compiler options, especially when an argument starts with `-`.
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::delete_char --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/FibBench --run -- 5
 ```
 
 ```text
-.'': Bosatsu/Predef::Char
+fib(5) = 8
 ```
 
-### 2) Function values
+### Function values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::char_to_Int --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Char::char_to_Int --color none
 ```
 
 ```text
 <fn arity=1>: Bosatsu/Predef::Char -> Bosatsu/Predef::Int
 ```
 
-`eval` shows function arity and type, not function body.
+`eval` shows the function's arity and type. Use `show` to inspect its body.
 
-### 3) External `Array` values
+### Opaque `Prog` values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array::a5 --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
 ```
 
 ```text
-[0, 1, 2, 3, 4]: Bosatsu/Array::Array[Bosatsu/Predef::Int]
-```
-
-### 4) `Prog` values (opaque)
-
-```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Prog::unit --color none
-```
-
-```text
-Prog(...): forall a: *, b: *. Bosatsu/Prog::Prog[a, b, ()]
+Prog(...): forall a: *. Bosatsu/Prog::Prog[a, ()]
 ```
 
 `Prog` is an external effectful representation, so eval prints an opaque form.
 
-### 5) Larger structured values
+### Larger structured values
+
+The final value in this package is named `workflow`. You can select it
+directly with the package name.
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci --color none
 ```
 
 Excerpt:
@@ -109,29 +106,27 @@ Excerpt:
 ```text
 Workflow {
     jobs: WorkflowJobs {
-            test: WorkflowJobsTest {
-                    runs-on: 'ubuntu-latest',
-                    steps: [Step { ... }, Step { ... }, ...],
+            typedAstCompatibility: WorkflowJobsTypedAstCompatibility {
                     ...
 ```
 
-You can also evaluate package mains that are large test structures:
+For large values such as the test suite at the end of `Bosatsu/Array`,
+pipe the output to a pager.
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Array --color none | less
 ```
 
 ## Common gotchas
 
 ### Constructors are not valid `--main` values
 
-This fails:
+The name after `::` must refer to a value. Passing a constructor such as
+`True` produces an error.
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Bool::True --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Bool::True --color none
 ```
-
-With:
 
 ```text
 Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value is required.
@@ -140,24 +135,9 @@ Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value
 ### Missing values are reported directly
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::missing --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Char::missing --color none
 ```
 
 ```text
 value Bosatsu/Char::missing not found
-```
-
-### Output format is for humans
-
-- It is intended for debugging readability.
-- It is not a stable parse/serialization format.
-- If you need JSON output for tooling, use `json`.
-
-### Large values can be noisy
-
-Use shell tools for workflow:
-
-```bash
-./bosatsuj eval ... --color none | less
-./bosatsuj eval ... --color none > /tmp/eval.txt
 ```

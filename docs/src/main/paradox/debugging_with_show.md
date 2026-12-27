@@ -246,3 +246,10 @@ When tail recursion is optimized, `show` exposes loop-like forms such as
 In that package, the source helper `list_len` is inlined into another compiled
 definition, and you can still see the loop-like lowered shape there. This is a
 practical way to confirm code that should compile to loops in backends.
+
+For package headers, compiled signatures and C emission, see
+[Compiler commands for build tools](build_tools.html).
+
+@@@ index
+* [Compiler commands for build tools](build_tools.md)
+@@@

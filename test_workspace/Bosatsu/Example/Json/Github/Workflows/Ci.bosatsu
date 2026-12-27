@@ -394,6 +394,7 @@ workflow =
             env: Set(sbt_remote_cache_env),
             run: Set(cat_lines([
               "sbt \"intdecideJVM/test; coreJVM/test; cli/test; doc; paradox\"",
+              "python3 scripts/check_docs.py",
               "",
             ])),
           },

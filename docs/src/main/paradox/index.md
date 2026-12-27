@@ -18,6 +18,12 @@
 * [Core Alpha API](generated/core_alpha/index.md)
 @@@
 
+**Development documentation.** This site follows `main` and includes
+[changes for core_alpha 10](core_alpha_10.html). To start with a released
+version, follow [Getting started](getting_started.html) for
+[Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releases/tag/v0.0.71)
+and `core_alpha` 9.0.2.
+
 Bosatsu (菩薩) is the transliteration in Japanese of the sanskrit bodhisattva.
 A bodhisattva is someone who can reach enlightenment but decides not to, to
 help others achieve that goal.  -- Wikipedia
