@@ -76,7 +76,7 @@ private[bosatsu] object LibraryInspection {
 
   private given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
-  private final case class DescriptorEntry(
+  private[bosatsu] final case class DescriptorEntry(
       visibility: LibraryDependencyVisibility,
       identity: LibraryIdentity,
       hashes: List[String],
@@ -128,7 +128,7 @@ private[bosatsu] object LibraryInspection {
       ))
     }
 
-  private def dependencyEntries(
+  private[bosatsu] def dependencyEntries(
       library: proto.Library,
       identity: LibraryIdentity
   ): Either[String, List[DescriptorEntry]] = {

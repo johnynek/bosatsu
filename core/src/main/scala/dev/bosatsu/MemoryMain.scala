@@ -519,6 +519,21 @@ object MemoryMain {
             }
           }
 
+      /** The file a `memory:` URI names, or the failure a test asked for by
+        * putting its name in any other URI.
+        */
+      def fetchBytes(uri: String): F[Either[PlatformIO.FetchFailure, Bytes]] =
+        if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
+          pathF(uri.stripPrefix(MemoryMain.memoryUriPrefix)).flatMap(readBytes).attempt.map {
+            _.leftMap { err =>
+              PlatformIO.FetchFailure.Network(
+                uri,
+                Option(err.getMessage).getOrElse(err.getClass.getName)
+              )
+            }
+          }
+        } else moduleIOMonad.pure(Left(simulatedFailure(uri)))
+
       def fetchHash[A](
           algo: Algo[A],
           hash: HashValue[A],
@@ -527,17 +542,9 @@ object MemoryMain {
       ): F[Either[PlatformIO.FetchHashFailure, Unit]] = {
         val expected = hash.toIdent(using algo)
         if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
-          pathF(uri.stripPrefix(MemoryMain.memoryUriPrefix)).flatMap(readBytes).attempt.flatMap {
-            case Left(err) =>
-              moduleIOMonad.pure(
-                Left(
-                  PlatformIO.FetchHashFailure.Network(
-                    uri,
-                    Option(err.getMessage).getOrElse(err.getClass.getName)
-                  )
-                )
-              )
-            case Right(bytes) =>
+          fetchBytes(uri).flatMap {
+            case Left(failure) => moduleIOMonad.pure(Left(failure.toHashFailure))
+            case Right(bytes)  =>
               val found = algo.hash(bytes)
               if (found.hex == hash.hex) writeBytes(path, bytes).as(Right(()))
               else
@@ -548,33 +555,25 @@ object MemoryMain {
                   )
                 )
           }
-        } else moduleIOMonad.pure(Left(simulatedFailure(algo, hash, path, uri)))
+        } else
+          moduleIOMonad.pure(
+            Left(
+              if (uri.contains("hash-mismatch"))
+                PlatformIO.FetchHashFailure.HashMismatch(
+                  uri,
+                  expected,
+                  s"${algo.name}:${"0" * hash.hex.length}"
+                )
+              else simulatedFailure(uri).toHashFailure
+            )
+          )
       }
 
-      private def simulatedFailure[A](
-          algo: Algo[A],
-          hash: HashValue[A],
-          path: Path,
-          uri: String
-      ): PlatformIO.FetchHashFailure = {
-        val expected = hash.toIdent(using algo)
-        if (uri.contains("hash-mismatch")) {
-          PlatformIO.FetchHashFailure.HashMismatch(
-            uri,
-            expected,
-            s"${algo.name}:${"0" * hash.hex.length}"
-          )
-        } else if (uri.contains("404")) {
-          PlatformIO.FetchHashFailure.HttpStatus(uri, "404 Not Found")
-        } else if (uri.contains("network")) {
-          PlatformIO.FetchHashFailure.Network(uri, "connection reset by peer")
-        } else {
-          PlatformIO.FetchHashFailure.Network(
-            uri,
-            s"fetchHash($algo, $hash, $path, $uri) not implemented yet."
-          )
-        }
-      }
+      private def simulatedFailure(uri: String): PlatformIO.FetchFailure =
+        if (uri.contains("404")) PlatformIO.FetchFailure.HttpStatus(uri, "404 Not Found")
+        else if (uri.contains("network"))
+          PlatformIO.FetchFailure.Network(uri, "connection reset by peer")
+        else PlatformIO.FetchFailure.Network(uri, s"fetching $uri is not implemented yet.")
 
       def unfoldDir(path: Path): F[Option[F[List[Path]]]] =
         StateT

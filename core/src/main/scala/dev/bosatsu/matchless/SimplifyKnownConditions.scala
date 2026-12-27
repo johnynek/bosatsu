@@ -10,6 +10,13 @@ import dev.bosatsu.{Lit, StackSafe}
 import cats.implicits._
 
 object SimplifyKnownConditions {
+  // A saturated constructor fixes the tag even when its arguments are
+  // computations. Only a full value can be substituted or projected.
+  private enum Known[+A] {
+    case Value(expr: Expr[A])
+    case TagOnly(cons: MakeEnum)
+  }
+
   // Evaluate selector-like tests against locally known pure values so inlining
   // can collapse branches such as `let x = False in if x then ... else ...`.
   def simplifyKnownConditions[A](
@@ -24,24 +31,18 @@ object SimplifyKnownConditions {
       topLevel: Option[Global[A]]
   ): Expr[A] = {
     case class KnownEnv(
-        bindables: Map[Bindable, Expr[A]],
-        anons: Map[Long, Expr[A]],
+        bindables: Map[Bindable, Known[A]],
+        anons: Map[Long, Known[A]],
         self: Option[(Bindable, Global[A])]
     ) {
       // Even an unknown initializer shadows a previous binding.
-      def bind(arg: Either[LocalAnon, Bindable], known: Option[Expr[A]]): KnownEnv =
+      def bind(arg: Either[LocalAnon, Bindable], known: Option[Known[A]]): KnownEnv =
         arg match {
           case Right(name) =>
-            val names = known match {
-              case Some(value) => bindables.updated(name, value)
-              case None        => bindables - name
-            }
+            val names = bindables.updatedWith(name)(_ => known)
             copy(bindables = names, self = self.filterNot(_._1 == name))
           case Left(LocalAnon(id)) =>
-            known match {
-              case Some(value) => copy(anons = anons.updated(id, value))
-              case None        => copy(anons = anons - id)
-            }
+            copy(anons = anons.updatedWith(id)(_ => known))
         }
     }
 
@@ -52,8 +53,10 @@ object SimplifyKnownConditions {
     // expand both children of Node(previous, previous) at every level.
     def knownValue(ex: Expr[A], env: KnownEnv): Option[Expr[A]] =
       ex match {
-        case Local(name)   => env.bindables.get(name)
-        case LocalAnon(id) => env.anons.get(id)
+        case Local(name) =>
+          env.bindables.get(name).collect { case Known.Value(v) => v }
+        case LocalAnon(id) =>
+          env.anons.get(id).collect { case Known.Value(v) => v }
         // Static operands were substituted when we visited the lambda.
         // Remaining slots belong to a specific closure instance.
         case lam: Lambda[A] if lam.recursiveName.isEmpty && lam.captures.isEmpty =>
@@ -91,10 +94,20 @@ object SimplifyKnownConditions {
 
     // A reference to the enclosing function can escape through an alias
     // before its local name is shadowed. Record the value at the binding.
-    def knownBinding(value: Expr[A], env: KnownEnv): Option[Expr[A]] =
+    def knownBinding(value: Expr[A], env: KnownEnv): Option[Known[A]] =
       (value, env.self) match {
-        case (Local(name), Some((rec, global))) if name == rec => Some(global)
-        case _ => knownValue(value, env)
+        case (Local(name), Some((rec, global))) if name == rec =>
+          Some(Known.Value(global))
+        case (Local(name), _)   => env.bindables.get(name)
+        case (LocalAnon(id), _) => env.anons.get(id)
+        case _ =>
+          knownValue(value, env).map(Known.Value(_)).orElse {
+            value match {
+              case App(cons: MakeEnum, args) if args.length == cons.arity =>
+                Some(Known.TagOnly(cons))
+              case _ => None
+            }
+          }
       }
 
     // Keep shared constructor applications in the analysis. Substituting a
@@ -115,9 +128,11 @@ object SimplifyKnownConditions {
             famArities.lift(cons.variant).contains(cons.arity)
         )(cons.variant)
 
-      knownValue(ex, env).flatMap {
-        case cons @ MakeEnum(_, 0, _) => tag(cons)
-        case App(cons: MakeEnum, args) if args.length == cons.arity => tag(cons)
+      knownBinding(ex, env).flatMap {
+        case Known.TagOnly(cons)                   => tag(cons)
+        case Known.Value(cons @ MakeEnum(_, 0, _)) => tag(cons)
+        case Known.Value(App(cons: MakeEnum, args)) if args.length == cons.arity =>
+          tag(cons)
         case _ => None
       }
     }
@@ -284,7 +299,7 @@ object SimplifyKnownConditions {
     // recursive name or an argument shadows one of them in the body.
     def inlineStaticCaptures(fn: Lambda[A], env: KnownEnv): Lambda[A] = {
       def resolve(c: Capture): Option[StaticAtom[A]] =
-        knownBinding(c, env).collect { case v: StaticAtom[A] => v }
+        knownBinding(c, env).collect { case Known.Value(v: StaticAtom[A]) => v }
 
       if (!fn.captures.exists(c => resolve(c).isDefined)) fn
       else
