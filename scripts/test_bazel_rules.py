@@ -133,6 +133,8 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
     its tag pins it by BLAKE3, and with another core library in the lock
     it and `@bosatsu_deps//:core` fail. Invalid dep, lock and library tags
     are rejected.
+    The delivery tutorial publishes a small library on loopback and checks
+    that its standalone and Bazel consumers render the same receipt.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -143,7 +145,9 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from functools import partial
 import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
@@ -155,6 +159,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 
 REPO = Path(__file__).resolve().parent.parent
 RULES = REPO / "rules_bosatsu"
@@ -1888,6 +1893,67 @@ LOCKED_KEYS = ["common_1", "left_1", "legacy_1", "lock_dep_1", "lock_user_1", "p
                "public_child_1", "right_1", "shared_1", "shared_2"]
 
 
+def delivery_tutorial(bazel: Bazel, toolchain_tags: str, candidate: Path) -> None:
+    """Serve a fresh release only on loopback. Both consumers must agree on its price."""
+    example = REPO / "docs" / "examples" / "delivery"
+    bazel.online = True
+    layout = {part: example / "shop" / part for part in ("src", "app")}
+    ws = bazel.workspace("delivery", toolchain_tags, layout=layout, c_toolchain=True)
+    shop = ws.root
+    shutil.copy2(example / "shop" / "BUILD.bazel", shop)
+    library = shop.parent / "library"
+    shutil.copytree(example / "library" / "src", library / "src")
+
+    def cli(root: Path, *args: str) -> str:
+        return subprocess.run(
+            ["java", "-jar", str(candidate), *args, "--repo_root", str(root)],
+            cwd=root, stdout=subprocess.PIPE, text=True, check=True,
+        ).stdout
+
+    for root, name in [(library, "mylib"), (shop, "shop")]:
+        cli(root, "init", "--name", name, "--repo_uri", f"https://example.com/{name}.git",
+            "--src_root", "src", "--version", "0.1.0")
+    config = library / "src" / "mylib_conf.json"
+    contents = json.loads(config.read_text())
+    contents["exported_packages"] = ["MyLib/Delivery"]
+    config.write_text(json.dumps(contents))
+    out = library / "dist"
+    publish = ["publish", "--git_sha", "a" * 40, "--uri-base", "https://example.invalid/releases/v0.1.0/"]
+    before = config.read_bytes()
+    cli(library, *publish, "--dry-run", "--outdir", str(library / "check"))
+    check(config.read_bytes() == before, "publish --dry-run advanced the release history")
+    cli(library, *publish, "--outdir", str(out))
+    previous = json.loads(config.read_text())["previous"]
+    asset = "mylib-v0.1.0.bosatsu_lib"
+    check((library / "check" / asset).read_bytes() == (out / asset).read_bytes(), "dry-run release differs")
+    check(previous["uris"] == [f"https://example.invalid/releases/v0.1.0/{asset}"], "unexpected release URI")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(out))) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            cli(shop, "deps", "add", "--dep", "mylib", "--version", "0.1.0",
+                "--hash", previous["hashes"][0], "--uri", f"{origin}/{asset}")
+            receipt = json.loads(cli(shop, "json", "write", "--main", "Shop/Checkout::receipt"))
+            check(receipt == {"shipping": 5}, f"unexpected standalone receipt: {receipt}")
+
+            # Use the harness's checkout and hermetic C toolchain, with the tutorial's actual import tags.
+            module = (example / "shop" / "MODULE.bazel").read_text()
+            imports = module[module.index("imports = use_extension"):]
+            ws.set_tags(toolchain_tags + imports.replace("http://127.0.0.1:8765", origin))
+            ws.run("run", PIN)
+            ws.run("run", PIN, "--", "--check")
+            ws.build("//:receipt")
+            check(json.loads((shop / "bazel-bin/receipt.json").read_text()) == receipt, "Bazel receipt differs")
+            ws.test("//:checkout_test")
+            ws.run("run", "//:shop", expect=("Shipping costs 5",))
+        finally:
+            server.shutdown()
+            thread.join()
+    print("ok: standalone and Bazel consumers of the delivery tutorial library agree")
+
+
 def lock_store(bazel: Bazel) -> Path:
     """A `tool lock` store that holds each fixture release under its BLAKE3, as an earlier pin leaves it.
 
@@ -2516,6 +2582,8 @@ def main() -> None:
         import_cases(bazel, checkout)
         bazel.shutdown()
         lock_cases(bazel, checkout, candidate, candidate_sha256)
+        bazel.shutdown()
+        delivery_tutorial(bazel, checkout, candidate)
         bazel.shutdown()
         gazelle_cases(bazel, checkout, candidate)
         bazel.shutdown()

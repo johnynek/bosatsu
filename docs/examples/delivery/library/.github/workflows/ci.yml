@@ -1,0 +1,28 @@
+name: Library
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned CLI and runtime
+        run: |
+          echo native > .bosatsu_platform
+          ./bosatsu --fetch
+      - name: Check, test and validate the release
+        run: |
+          ./bosatsu fetch
+          ./bosatsu check
+          ./bosatsu test
+          ./bosatsu doc --exclude_private_packages --outdir dist/api
+          ./bosatsu publish --dry-run --outdir dist/check
+          git diff --exit-code -- src/mylib_conf.json

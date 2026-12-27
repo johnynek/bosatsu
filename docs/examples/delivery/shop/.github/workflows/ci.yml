@@ -1,0 +1,36 @@
+name: Bazel
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: sbt/setup-sbt@v1
+      - name: Build the development toolchain
+        run: bash prepare.sh
+      - name: Install Bazelisk
+        run: |
+          curl -fLsS -o "$RUNNER_TEMP/bazel" \
+            https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  $RUNNER_TEMP/bazel" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bazel"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify pins and build the shop
+        run: |
+          bazel run @bosatsu_deps//:pin -- --check
+          bazel build //:receipt //:shop
+          bazel test //:checkout_test --test_output=errors
+          jq -e '.shipping == 5' bazel-bin/receipt.json

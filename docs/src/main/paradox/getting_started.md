@@ -104,7 +104,9 @@ Commit the launcher, `.bosatsu_version`, `.gitignore`, `bosatsu_libs.json`
 and `src/`. On another machine, choose a platform in `.bosatsu_platform`
 and run `./bosatsu --fetch` before testing.
 
-- [Build a project](projects.html) with the standalone CLI or Bazel, or
+- [Turn the delivery example into a library](library.html), then use it
+  with the [standalone CLI](dependencies.html) or [Bazel](bazel.html).
+- [Set up GitHub Actions and publish a release](publishing.html) or
   [explore the language](learn.html) through short examples.
 - Run `./bosatsu --help` to explore project commands and
   `./bosatsu init --help` for initialization options such as `--repo_root`.

@@ -33,8 +33,11 @@ in `fee`. Add `case Express: 10` to finish the change.
 
 - [Generate JSON or YAML](https://johnynek.github.io/bosatsu/generating_json.html)
   from typed values, including a GitHub Actions workflow.
-- [Create a library](https://johnynek.github.io/bosatsu/getting_started.html#create-a-library)
-  with the standalone CLI or [use Bazel](rules_bosatsu/README.md).
+- [Build a library](https://johnynek.github.io/bosatsu/library.html),
+  [use it in a second project](https://johnynek.github.io/bosatsu/dependencies.html)
+  and [publish it on GitHub](https://johnynek.github.io/bosatsu/publishing.html).
+- [Build with Bazel](https://johnynek.github.io/bosatsu/bazel.html) to lock
+  dependencies, run native tests and compile a command-line program.
 - [Write a command-line tool](https://johnynek.github.io/bosatsu/language_guide.html#purity-effects-and-prog)
   by separating pure functions from I/O. See [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu).
 

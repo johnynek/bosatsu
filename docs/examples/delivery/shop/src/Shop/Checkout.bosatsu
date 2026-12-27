@@ -1,0 +1,11 @@
+package Shop/Checkout
+
+from MyLib/Delivery import Shipping, fee
+
+export (Quote(), receipt)
+
+struct Quote(shipping: Int)
+
+cost = fee(Shipping)
+receipt = Quote(cost)
+test = Assertion(cost.eq_Int(5), "shipping costs 5")

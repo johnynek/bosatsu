@@ -1,0 +1,16 @@
+package MyLib/Delivery
+
+from MyLib/Rates import shipping_fee
+
+export (Delivery(), fee, quote)
+
+enum Delivery: Pickup, Shipping
+
+def fee(delivery: Delivery) -> Int:
+  match delivery:
+    case Pickup: 0
+    case Shipping: shipping_fee
+
+quote = fee(Shipping)
+
+test = Assertion(quote.eq_Int(5), "shipping costs 5")

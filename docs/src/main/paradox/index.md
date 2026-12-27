@@ -42,8 +42,8 @@ flags the missing case in `fee` even though the call still asks for
 
 - **Configuration.** Define a GitHub Actions workflow with typed records,
   then [generate JSON or YAML](generating_json.html).
-- **Libraries.** Choose which functions and constructors to
-  [export from a package](language_guide.html#packages). See how
+- **Libraries.** [Build and distribute the delivery library](projects.html)
+  with the standalone CLI or [use Bazel](bazel.html). See how
   [Zafu](https://github.com/johnynek/zafu/tree/main/src/Zafu) organizes
   collections, parsers and command-line tools.
 - **Command-line tools.** Describe I/O with [`Prog`](language_guide.html#purity-effects-and-prog)
