@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+
+<head>
+<title>Compiler commands for build tools · Bosatsu Documentation</title>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/build_tools.html"/>
+<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
+<script type="text/javascript" src="js/page.js"></script>
+<script type="text/javascript" src="js/warnOldVersion.js"></script>
+<script type="text/javascript" src="js/groups.js"></script>
+<script type="text/javascript" src="js/snippets.js"></script>
+<link rel="stylesheet" type="text/css" href="lib/foundation/dist/foundation.min.css"/>
+<link rel="stylesheet" type="text/css" href="css/page.css"/>
+
+<!--
+<link rel="shortcut icon" href="images/favicon.ico" />
+-->
+</head>
+
+<body>
+<div class="off-canvas-wrapper">
+<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
+
+<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
+<nav class="off-canvas-nav">
+<div class="nav-home">
+<a href="index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+Development (main)
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
+  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="off-canvas-content" data-off-canvas-content>
+
+<header class="site-header expanded row">
+<div class="small-12 column">
+<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
+H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
+C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
+</a>
+<div class="title"><a href="index.html">Bosatsu Documentation</a></div>
+
+<!--
+<a href="https://www.example.com" class="logo show-for-medium">logo</a>
+-->
+</div>
+</header>
+
+<div class="expanded row">
+
+<div class="medium-3 large-2 show-for-medium column">
+<nav class="site-nav">
+<div class="nav-home">
+<a href="index.html" >
+<span class="home-icon">⌂</span>Bosatsu Documentation
+</a>
+<div class="version-number">
+Development (main)
+</div>
+</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
+  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+  <li><a href="language_guide.html" class="page">Language Guide</a></li>
+  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+</ul>
+</div>
+
+</nav>
+</div>
+
+<div class="small-12 medium-9 large-10 column">
+<section class="site-content">
+
+<span id="version-warning"></span>
+
+<div class="page-header row">
+<div class="medium-12 show-for-medium column">
+<div class="nav-breadcrumbs">
+<ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="debugging_with_show.html">Inspecting Compiled Output with <code>show</code></a></li>
+  <li>Compiler commands for build tools</li>
+</ul>
+</div>
+</div>
+</div>
+
+<div class="page-content row">
+<div class="small-12 large-9 column" id="docs">
+<h1><a href="#compiler-commands-for-build-tools" name="compiler-commands-for-build-tools" class="anchor"><span class="anchor-link"></span></a>Compiler commands for build tools</h1>
+<p>Use <code>./bosatsu tool</code> when a build system manages individual source files, package groups and their dependencies. For a project managed by Bosatsu, use the <a href="getting_started.html">top-level commands</a> instead.</p>
+<p>These examples describe the development compiler. In a Bosatsu checkout, run <code>sbt cli/assembly</code> and use <code>./bosatsuj</code> in place of <code>./bosatsu</code>.</p>
+<h2><a href="#read-package-headers-for-a-build" name="read-package-headers-for-a-build" class="anchor"><span class="anchor-link"></span></a>Read package headers for a build</h2>
+<p><code>tool headers</code> reads explicit source files using the Bosatsu header parser. It can scan sources whose imports have not been built yet. A body can still be under edit when you run it.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu tool headers --src src/Api.bosatsu --src src/Types.bosatsu --out gen/headers.json
+</code></pre>
+<p>The JSON object has <code>schema_version: 1</code> and a <code>packages</code> array ordered by source path. Each entry records the path, declared package name, imports and explicit exposures. For example, <code>from Demo/Types import Token as Item</code> produces this entry.</p>
+<pre class="prettyprint"><code class="language-json">{&quot;package&quot;:&quot;Demo/Types&quot;,&quot;names&quot;:[{&quot;original&quot;:&quot;Token&quot;,&quot;local&quot;:&quot;Item&quot;}]}
+</code></pre>
+<p>Paths supplied relative to the working directory stay relative. Reordering <code>--src</code> arguments or changing only a body preserves the output bytes. A scan reports missing files and header parse errors with their paths and exits with a failure status. On the JVM a failed scan preserves an existing index.</p>
+<p>On local rebuilds the JVM file commands follow output symlinks, including a link whose target will be created by the first build. A readable artifact keeps its timestamp when the generated bytes match. Before replacing a file, the runner checks its access controls. It reports an error for a POSIX policy it cannot reproduce, such as an extended macOS ACL or a Linux security label. It can replace a write-only artifact and restore it if publishing a later output fails.</p>
+<h2><a href="#compile-a-package-group" name="compile-a-package-group" class="anchor"><span class="anchor-link"></span></a>Compile a package group</h2>
+<p>Build a group in one invocation. Pass its signature to a downstream group.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu tool compile-packages --src src/Types.bosatsu --src src/Api.bosatsu \
+  --packages-out gen/api.bosatsu_package --sig-out gen/api.bosatsig
+./bosatsu tool compile-packages --src app/Main.bosatsu \
+  --direct-interface gen/api.bosatsig \
+  --error-unused-interfaces \
+  --packages-out gen/main.bosatsu_package --sig-out gen/main.bosatsig
+</code></pre>
+<p>Both outputs are required. The implementation contains just the listed packages, including their private test entries. The compiler supplies Predef implicitly. Use a <code>--direct-interface</code> for each provider required by imports and their public exposures. A multi-package signature can contain other roots whose dependencies are unavailable. The compiler decodes only the roots this group needs. A private body or opaque field edit can change the implementation while preserving the signature bytes.</p>
+<p><code>--error-unused-interfaces</code> fails if a declared signature supplies none of the packages the group needs. For example, if the API exposes a type from a second provider, pass both signatures. A provider used only inside the API’s implementation can be omitted. Build tools can add <code>--interface-labels FILE</code> to include target labels in missing, ambiguous and unused dependency errors.</p>
+<h2><a href="#emit-c-for-tests-from-compiled-groups" name="emit-c-for-tests-from-compiled-groups" class="anchor"><span class="anchor-link"></span></a>Emit C for tests from compiled groups</h2>
+<p>To run tests defined inside a compiled group, list the group and its reachable implementation bundles in a runtime manifest. For a group using only Predef’s native bindings, <code>gen/runtime.json</code> can contain the following JSON.</p>
+<pre class="prettyprint"><code class="language-json">{
+  &quot;schema_version&quot;: 1,
+  &quot;kind&quot;: &quot;local&quot;,
+  &quot;packages&quot;: [&quot;gen/api.bosatsu_package&quot;, &quot;gen/main.bosatsu_package&quot;],
+  &quot;externals&quot;: []
+}
+</code></pre>
+<pre class="prettyprint"><code class="language-sh">./bosatsu tool emit-c --runtime-manifest gen/runtime.json \
+  --test-packages gen/main.bosatsu_package --out gen/test_runner.c
+</code></pre>
+<p>Paths are relative to the working directory. The test runner includes the suites in the selected file and can use helpers from any listed dependency. Emission fails if the selected group contains no tests. Compile and link the C file with the matching Bosatsu runtime and any native dependencies. The compiler does not need a local C runtime installation to emit C.</p>
+<h2><a href="#native-compiler-options" name="native-compiler-options" class="anchor"><span class="anchor-link"></span></a>Native compiler options</h2>
+<p>To override compile or link flags for one invocation, use repeatable <code>--cc_flag</code> and <code>--cc_lib</code> options, for example <code>./bosatsu test --cc_flag=-O0 --cc_lib=-lm</code>.</p>
+<p>The C backend uses native 64-bit counters when it can prove the loop&rsquo;s integer operations stay in range. To compare the generated code with ordinary <code>Int</code> arithmetic, pass <code>--disable-int-loops</code> to <code>build</code>, <code>test</code>, <code>tool transpile … c</code> or <code>tool emit-c</code>. The flag applies to one invocation.</p>
+<div class="source-github">
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/build_tools.md">here</a>.
+</div>
+
+<div class="nav-next">
+<p><strong>Next:</strong> <a href="transpile_python.html">Compiling to Python</a></p>
+</div>
+</div>
+<div class="large-3 show-for-large column" data-sticky-container>
+<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
+<div class="page-nav">
+<div class="nav-title">On this page:</div>
+<div class="nav-toc">
+<ul>
+  <li><a href="build_tools.html#compiler-commands-for-build-tools" class="header">Compiler commands for build tools</a></li>
+</ul>
+</div>
+</div>
+</nav>
+</div>
+</div>
+
+</section>
+</div>
+
+</div>
+
+<footer class="site-footer">
+
+<section class="site-footer-nav">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 medium-4 large-3 text-center column">
+<div class="nav-links">
+<ul>
+<!-- <li><a href="https://www.example.com/products/">Products</a> -->
+</ul>
+</div>
+</div>
+
+</div>
+</div>
+</div>
+</section>
+
+<section class="site-footer-base">
+<div class="expanded row">
+<div class="small-12 large-offset-2 large-10 column">
+<div class="row site-footer-content">
+
+<div class="small-12 text-center large-9 column">
+
+<!--
+<div class="copyright">
+<span class="text">&copy; 2026</span>
+<a href="https://www.example.com" class="logo">logo</a>
+</div>
+-->
+</div>
+
+</div>
+</div>
+</div>
+</section>
+</footer>
+
+</div>
+</div>
+</div>
+</body>
+
+<script type="text/javascript" src="lib/foundation/dist/foundation.min.js"></script>
+<script type="text/javascript">jQuery(document).foundation();</script>
+<script type="text/javascript" src="js/magellan.js"></script>
+
+<style type="text/css">@import "lib/prettify/prettify.css";</style>
+<script type="text/javascript" src="lib/prettify/prettify.js"></script>
+<script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
+<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
+
+
+</html>

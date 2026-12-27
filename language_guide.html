@@ -5,8 +5,8 @@
 <title>Language Guide · Bosatsu Documentation</title>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<meta name="description" content='paradox docs'/>
-<link rel="canonical" href="https://github.com/johnynek/bosatsulanguage_guide.html"/>
+<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_guide.html"/>
 <link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
 <script type="text/javascript" src="js/page.js"></script>
@@ -32,14 +32,14 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="active page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -83,14 +83,14 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="active page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -896,7 +896,7 @@ external type Array[a: +*]
 <p>to repeat <code>n</code> times the fn unless we find a b and build a function of the same type that loops more times. By repeatedly applying this function: <code>repeat(1000, repeat(1000, ... repeat(1000, fn)...</code> we can make an exponentially large number of attempts. So we could easily build a function that would take <code>2^128</code> attempts which would take longer than the life of the sun to complete. Is this meaningfully different from an infinite loop?</p>
 <p>Our view is that the first goal is a sound type system we can trust. Totality is one important tool for that goal: it helps ensure evaluation produces values of the declared type instead of getting stuck in partial behavior. Termination by itself is not a performance guarantee, since terminating programs can still be exponentially expensive. Therefore, the only possible runtime failure for well-typed pure Bosatsu code is exhausting memory, which is a risk in virtually every programming language.</p>
 <div class="source-github">
-The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/language_guide.md">here</a>.
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_guide.md">here</a>.
 </div>
 
 <div class="nav-next">
@@ -976,7 +976,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9cdd22b5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
 
 
 </html>

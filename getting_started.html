@@ -2,11 +2,11 @@
 <html class="no-js" lang="en">
 
 <head>
-<title>Getting started (new repo) · Bosatsu Documentation</title>
+<title>Getting started · Bosatsu Documentation</title>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<meta name="description" content='paradox docs'/>
-<link rel="canonical" href="https://github.com/johnynek/bosatsugetting_started.html"/>
+<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/getting_started.html"/>
 <link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
 <script type="text/javascript" src="js/page.js"></script>
@@ -32,14 +32,14 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="active page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="active page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -83,14 +83,14 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="active page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="active page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -119,7 +119,7 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="nav-breadcrumbs">
 <ul>
   <li><a href="index.html">Bosatsu Documentation</a></li>
-  <li>Getting started (new repo)</li>
+  <li>Getting started</li>
 </ul>
 </div>
 </div>
@@ -127,140 +127,70 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
-<h1><a href="#getting-started-new-repo-" name="getting-started-new-repo-" class="anchor"><span class="anchor-link"></span></a>Getting started (new repo)</h1>
-<p>This guide shows how to start a brand new Bosatsu repository using the <code>bosatsu</code> launcher script and a pinned CLI release. It assumes you have <code>git</code> and <code>curl</code> installed. For the CLI runtime, pick one of:</p>
-<ul>
-  <li><code>native</code> (recommended on macOS/Linux)</li>
-  <li><code>java</code> (requires a JVM)</li>
-  <li><code>node</code> (requires Node.js)</li>
-</ul>
-<h2><a href="#1-create-a-new-git-repo" name="1-create-a-new-git-repo" class="anchor"><span class="anchor-link"></span></a>1) Create a new git repo</h2>
+<h1><a href="#getting-started" name="getting-started" class="anchor"><span class="anchor-link"></span></a>Getting started</h1>
+<p>Create a small library that calculates a delivery fee, evaluate a value and run a test. You can also try the code in the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> without installing anything.</p>
+<p>This guide uses <a href="https://github.com/johnynek/bosatsu/releases/tag/v0.0.71">Bosatsu 0.0.71</a>, which ships with <code>core_alpha</code> 9.0.2. The example only needs the built-in <code>Bosatsu/Predef</code> package.</p>
+<h2><a href="#set-up-a-repository" name="set-up-a-repository" class="anchor"><span class="anchor-link"></span></a>Set up a repository</h2>
+<p>On macOS with Apple silicon or Linux on x86-64, install Bash, Git, curl, tar, a C compiler, Make, CMake and Python 3. These commands use the native compiler. For the JVM or Node.js, replace <code>native</code> with <code>java</code> (JDK 17 or later) or <code>node</code> (Node.js). All three options use a C toolchain for tests.</p>
 <pre class="prettyprint"><code class="language-sh">mkdir my-bosatsu-project
 cd my-bosatsu-project
 git init
-</code></pre>
-<h2><a href="#2-add-the-bosatsu-launcher" name="2-add-the-bosatsu-launcher" class="anchor"><span class="anchor-link"></span></a>2) Add the <code>bosatsu</code> launcher</h2>
-<p>Download the launcher script and make it executable:</p>
-<pre class="prettyprint"><code class="language-sh">curl -L -o bosatsu https://raw.githubusercontent.com/johnynek/bosatsu/main/bosatsu
+echo &#39;0.0.71&#39; &gt; .bosatsu_version
+echo &#39;native&#39; &gt; .bosatsu_platform
+printf &#39;%s\n&#39; .bosatsu_platform .bosatsuc/ &gt;&gt; .gitignore
+curl -fLsS -o bosatsu https://github.com/johnynek/bosatsu/releases/download/v0.0.71/bosatsu
 chmod +x bosatsu
+./bosatsu --fetch
 </code></pre>
-<h2><a href="#3-find-the-latest-release-version" name="3-find-the-latest-release-version" class="anchor"><span class="anchor-link"></span></a>3) Find the latest release version</h2>
-<p>Open the latest release page and note the version:</p>
-<pre><code>https://github.com/johnynek/bosatsu/releases/latest/
-</code></pre>
-<p>Example of a direct asset URL from a release:</p>
-<pre><code>https://github.com/johnynek/bosatsu/releases/download/v0.0.25/bosatsu
-</code></pre>
-<p>(The exact asset filename varies by platform; the launcher handles this for you.)</p>
-<h2><a href="#4-pin-the-bosatsu-release-version" name="4-pin-the-bosatsu-release-version" class="anchor"><span class="anchor-link"></span></a>4) Pin the Bosatsu release version</h2>
-<p>Create <code>.bosatsu_version</code> with the latest Bosatsu release tag (without the leading <code>v</code>). For example, if the latest release is <code>v0.0.25</code>, write <code>0.0.25</code>:</p>
-<pre class="prettyprint"><code class="language-sh">echo &#39;0.0.25&#39; &gt; .bosatsu_version
-</code></pre>
-<h2><a href="#5-choose-a-platform-per-machine-" name="5-choose-a-platform-per-machine-" class="anchor"><span class="anchor-link"></span></a>5) Choose a platform (per-machine)</h2>
-<p>Create <code>.bosatsu_platform</code> with one of <code>native</code>, <code>java</code>, or <code>node</code>. Start with <code>native</code> on macOS/Linux.</p>
-<pre class="prettyprint"><code class="language-sh">echo &#39;native&#39; &gt; .bosatsu_platform
-</code></pre>
-<p>If you are on Windows, use <code>java</code> or <code>node</code> instead of <code>native</code>.</p>
-<h2><a href="#6-ignore-per-machine-cache-files" name="6-ignore-per-machine-cache-files" class="anchor"><span class="anchor-link"></span></a>6) Ignore per-machine/cache files</h2>
-<p>You generally want <code>.bosatsu_platform</code> to be per-machine, and the download cache should stay out of git. Add both to <code>.gitignore</code>:</p>
-<pre class="prettyprint"><code class="language-sh">cat &gt;&gt; .gitignore &lt;&lt;&#39;EOF&#39;
-.bosatsu_platform
-.bosatsuc/
-EOF
-</code></pre>
-<p>Commit <code>.bosatsu_version</code> so everyone uses the same CLI release.</p>
-<h2><a href="#7-fetch-the-cli" name="7-fetch-the-cli" class="anchor"><span class="anchor-link"></span></a>7) Fetch the CLI</h2>
-<p>Download the release artifact for your platform:</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu --fetch
-</code></pre>
-<p>This will download into <code>.bosatsuc/cli/&lt;version&gt;/</code> based on the value in <code>.bosatsu_version</code> and your chosen platform.</p>
-<h2><a href="#8-install-the-c-runtime" name="8-install-the-c-runtime" class="anchor"><span class="anchor-link"></span></a>8) Install the C runtime</h2>
-<pre class="prettyprint"><code class="language-sh">./bosatsu c-runtime install
-</code></pre>
-<p>The runtime install picks up your compiler toolchain and flags from standard variables:</p>
-<ul>
-  <li><code>CC</code></li>
-  <li><code>CFLAGS</code></li>
-  <li><code>CPPFLAGS</code></li>
-  <li><code>LDFLAGS</code></li>
-  <li><code>LIBS</code></li>
-</ul>
-<p>On Linux/macOS, Boehm GC flags are discovered with <code>pkg-config bdw-gc</code> when available, with common-path fallbacks.</p>
-<p>Use <code>--profile debug</code> for debug-friendly runtime builds (<code>release</code> is the default profile):</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu c-runtime install --profile debug
-</code></pre>
-<h2><a href="#9-initialize-a-library-config" name="9-initialize-a-library-config" class="anchor"><span class="anchor-link"></span></a>9) Initialize a library config</h2>
-<p>Pick a source root for your Bosatsu packages (e.g. <code>src</code>) and initialize the library config:</p>
-<pre class="prettyprint"><code class="language-sh">mkdir -p src
+<p>The launcher reads the compiler version from <code>.bosatsu_version</code> and the platform from <code>.bosatsu_platform</code>. Running <code>./bosatsu --fetch</code> by itself downloads the compiler and installs the matching C runtime under <code>.bosatsuc/</code>. The first build may take a few minutes.</p>
+<p>Later, use <code>./bosatsu fetch</code> without the dashes to fetch library dependencies.</p>
+<h2><a href="#create-a-library" name="create-a-library" class="anchor"><span class="anchor-link"></span></a>Create a library</h2>
+<p>Use the example repository URL for local work or substitute your own. The library version is independent of the compiler version.</p>
+<pre class="prettyprint"><code class="language-sh">mkdir -p src/MyLib
 ./bosatsu init \
   --name mylib \
-  --repo_uri &lt;your repo URL&gt; \
+  --repo_uri https://example.com/my-bosatsu-project.git \
   --src_root src \
   --version 0.1.0
 </code></pre>
-<p>Notes:</p>
+<p><code>init</code> finds the repository root through Git. It adds the library name and source directory to <code>bosatsu_libs.json</code> and writes the library configuration to <code>src/mylib_conf.json</code>.</p>
+<h2><a href="#write-a-function-and-a-test" name="write-a-function-and-a-test" class="anchor"><span class="anchor-link"></span></a>Write a function and a test</h2>
+<p>Save this as <code>src/MyLib/Delivery.bosatsu</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package MyLib/Delivery
+
+export (Delivery(), fee, quote)
+
+enum Delivery: Pickup, Shipping
+
+def fee(delivery: Delivery) -&gt; Int:
+  match delivery:
+    case Pickup: 0
+    case Shipping: 5
+
+quote = fee(Shipping)
+
+test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)
+</code></pre>
+<p><code>Delivery()</code> exports the type and both constructors. The package also exports the function <code>fee</code> and the value <code>quote</code>. The final value, <code>test</code>, checks the shipping fee.</p>
+<h2><a href="#check-evaluate-and-test" name="check-evaluate-and-test" class="anchor"><span class="anchor-link"></span></a>Check, evaluate and test</h2>
+<p>Run these commands from the project root.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu check
+./bosatsu eval --main MyLib/Delivery::quote
+./bosatsu test
+</code></pre>
+<p><code>check</code> succeeds quietly. <code>eval</code> prints <code>5: Bosatsu/Predef::Int</code>, and <code>test</code> reports one passing test.</p>
+<p>You can <a href="debugging_with_eval.html">evaluate</a> an exported value such as <code>quote</code> or the package&rsquo;s final top-level value. Try <code>./bosatsu eval --main MyLib/Delivery</code> to inspect <code>test</code> without exporting it.</p>
+<p>Try adding <code>Express</code> to the enum and run <code>./bosatsu check</code> again. The compiler reports <code>non-total match, missing: Express</code>. Add <code>case Express: 10</code> alongside the other cases and rerun the tests.</p>
+<h2><a href="#next-steps" name="next-steps" class="anchor"><span class="anchor-link"></span></a>Next steps</h2>
+<p>Commit the launcher, <code>.bosatsu_version</code>, <code>.gitignore</code>, <code>bosatsu_libs.json</code> and <code>src/</code>. On another machine, choose a platform in <code>.bosatsu_platform</code> and run <code>./bosatsu --fetch</code> before testing.</p>
 <ul>
-  <li><code>init</code> searches for a <code>.git</code> entry to find the repo root. This works for  standard checkouts and git worktrees. If you need to override that, add  <code>--repo_root &lt;path&gt;</code>.</li>
-  <li>It writes <code>bosatsu_libs.json</code> in the repo root and <code>src/mylib_conf.json</code> in the  source root you selected.</li>
+  <li>Continue with <a href="writing_bosatsu_5_minutes.html">Writing Bosatsu in 5 minutes</a>  or the <a href="language_guide.html">Language Guide</a>.</li>
+  <li>Run <code>./bosatsu --help</code> to explore project commands and  <code>./bosatsu init --help</code> for initialization options such as <code>--repo_root</code>.</li>
+  <li>For a debug runtime, use <code>./bosatsu c-runtime install --profile debug</code>.  The installer honors <code>CC</code>, <code>CFLAGS</code>, <code>CPPFLAGS</code>, <code>LDFLAGS</code> and <code>LIBS</code>.</li>
+  <li>For build system integration, see <a href="build_tools.html">Compiler commands for build tools</a>.</li>
 </ul>
-<h2><a href="#10-add-code" name="10-add-code" class="anchor"><span class="anchor-link"></span></a>10) Add code</h2>
-<p>Put your <code>.bosatsu</code> files under <code>src/</code>. For example, create <code>src/MyLib/Hello.bosatsu</code> with a type, a function, and a test:</p>
-<pre class="prettyprint"><code class="language-bosatsu">package MyLib/Hello
-
-enum Mood: Happy, Sad
-
-def greet(m: Mood) -&gt; String:
-  match m:
-    case Happy: &quot;hello&quot;
-    case Sad: &quot;cheer up&quot;
-
-test = Assertion(greet(Happy) matches &quot;hello&quot;, &quot;greet Happy&quot;)
-</code></pre>
-<p>Use <code>./bosatsu --help</code> to explore the available commands. The default repo and library workflows now live at the top level, for example: <code>./bosatsu check</code>, <code>./bosatsu test</code>, and <code>./bosatsu eval</code>. Use <code>./bosatsu tool ...</code> for the lower-level file-based compiler commands such as <code>./bosatsu tool transpile</code>.</p>
-<h3><a href="#read-package-headers-for-a-build" name="read-package-headers-for-a-build" class="anchor"><span class="anchor-link"></span></a>Read package headers for a build</h3>
-<p><code>tool headers</code> reads explicit source files using the Bosatsu header parser. It can scan sources whose imports have not been built yet. A body can still be under edit when you run it.</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu tool headers --src src/Api.bosatsu --src src/Types.bosatsu --out gen/headers.json
-</code></pre>
-<p>The JSON object has <code>schema_version: 1</code> and a <code>packages</code> array ordered by source path. Each entry records the path, declared package name, imports and explicit exposures. For example, <code>from Demo/Types import Token as Item</code> produces this entry.</p>
-<pre class="prettyprint"><code class="language-json">{&quot;package&quot;:&quot;Demo/Types&quot;,&quot;names&quot;:[{&quot;original&quot;:&quot;Token&quot;,&quot;local&quot;:&quot;Item&quot;}]}
-</code></pre>
-<p>Paths supplied relative to the working directory stay relative. Reordering <code>--src</code> arguments or changing only a body preserves the output bytes. A scan reports missing files and header parse errors with their paths and exits with a failure status. On the JVM a failed scan preserves an existing index.</p>
-<p>On local rebuilds the JVM file commands follow output symlinks, including a link whose target will be created by the first build. A readable artifact keeps its timestamp when the generated bytes match. Before replacing a file, the runner checks its access controls. It reports an error for a POSIX policy it cannot reproduce, such as an extended macOS ACL or a Linux security label. It can replace a write-only artifact and restore it if publishing a later output fails.</p>
-<h3><a href="#compile-a-package-group" name="compile-a-package-group" class="anchor"><span class="anchor-link"></span></a>Compile a package group</h3>
-<p>Build a group in one invocation. Pass its signature to a downstream group.</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu tool compile-packages --src src/Types.bosatsu --src src/Api.bosatsu \
-  --packages-out gen/api.bosatsu_package --sig-out gen/api.bosatsig
-./bosatsu tool compile-packages --src app/Main.bosatsu \
-  --direct-interface gen/api.bosatsig \
-  --error-unused-interfaces \
-  --packages-out gen/main.bosatsu_package --sig-out gen/main.bosatsig
-</code></pre>
-<p>Both outputs are required. The implementation contains just the listed packages, including their private test entries. The compiler supplies Predef implicitly. Use a <code>--direct-interface</code> for each provider required by imports and their public exposures. A multi-package signature can contain other roots whose dependencies are unavailable. The compiler decodes only the roots this group needs. A private body or opaque field edit can change the implementation while preserving the signature bytes.</p>
-<p><code>--error-unused-interfaces</code> fails if a declared signature supplies none of the packages the group needs. For example, if the API exposes a type from a second provider, pass both signatures. A provider used only inside the API’s implementation can be omitted. Build tools can add <code>--interface-labels FILE</code> to include target labels in missing, ambiguous and unused dependency errors.</p>
-<h3><a href="#emit-c-for-tests-from-compiled-groups" name="emit-c-for-tests-from-compiled-groups" class="anchor"><span class="anchor-link"></span></a>Emit C for tests from compiled groups</h3>
-<p>To run tests defined inside a compiled group, list the group and its reachable implementation bundles in a runtime manifest. For a group using only Predef’s native bindings, <code>gen/runtime.json</code> can contain the following JSON.</p>
-<pre class="prettyprint"><code class="language-json">{
-  &quot;schema_version&quot;: 1,
-  &quot;kind&quot;: &quot;local&quot;,
-  &quot;packages&quot;: [&quot;gen/api.bosatsu_package&quot;, &quot;gen/main.bosatsu_package&quot;],
-  &quot;externals&quot;: []
-}
-</code></pre>
-<pre class="prettyprint"><code class="language-sh">./bosatsu tool emit-c --runtime-manifest gen/runtime.json \
-  --test-packages gen/main.bosatsu_package --out gen/test_runner.c
-</code></pre>
-<p>Paths are relative to the working directory. The test runner includes the suites in the selected file and can use helpers from any listed dependency. Emission fails if the selected group contains no tests. Compile and link the C file with the matching Bosatsu runtime and any native dependencies. The compiler does not need a local C runtime installation to emit C.</p>
-<h2><a href="#11-run-tests" name="11-run-tests" class="anchor"><span class="anchor-link"></span></a>11) Run tests</h2>
-<p>From the repo root:</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu test
-</code></pre>
-<p>To override compile/link flags for a single invocation, use repeatable flags:</p>
-<pre class="prettyprint"><code class="language-sh">./bosatsu test --cc_flag=-O0 --cc_lib=-lm
-./bosatsu build --main_pack MyLib/Hello --exe_out app --cc_flag=-O0
-</code></pre>
-<p>The C backend uses native 64-bit counters when it can prove the loop&rsquo;s integer operations stay in range. To compare the generated code with ordinary <code>Int</code> arithmetic, pass <code>--disable-int-loops</code> to <code>build</code>, <code>test</code>, <code>tool transpile … c</code> or <code>tool emit-c</code>. The flag applies to one invocation.</p>
 <div class="source-github">
-The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/getting_started.md">here</a>.
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/getting_started.md">here</a>.
 </div>
 
 <div class="nav-next">
@@ -273,7 +203,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <div class="nav-title">On this page:</div>
 <div class="nav-toc">
 <ul>
-  <li><a href="getting_started.html#getting-started-new-repo-" class="header">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html#getting-started" class="header">Getting started</a></li>
 </ul>
 </div>
 </div>
@@ -340,7 +270,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9cdd22b5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
 
 
 </html>

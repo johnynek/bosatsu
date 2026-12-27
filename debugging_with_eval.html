@@ -5,8 +5,8 @@
 <title>Debugging with eval · Bosatsu Documentation</title>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<meta name="description" content='paradox docs'/>
-<link rel="canonical" href="https://github.com/johnynek/bosatsudebugging_with_eval.html"/>
+<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/debugging_with_eval.html"/>
 <link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
 <script type="text/javascript" src="js/page.js"></script>
@@ -32,14 +32,14 @@
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -83,14 +83,14 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <span class="home-icon">⌂</span>Bosatsu Documentation
 </a>
 <div class="version-number">
-0.0.0+1-9cdd22b5*
+Development (main)
 </div>
 </div>
 <div class="nav-toc">
 <ul>
   <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
   <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started (new repo)</a></li>
+  <li><a href="getting_started.html" class="page">Getting started</a></li>
   <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
   <li><a href="language_guide.html" class="page">Language Guide</a></li>
   <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -128,104 +128,78 @@ C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.
 <div class="page-content row">
 <div class="small-12 large-9 column" id="docs">
 <h1><a href="#debugging-with-eval" name="debugging-with-eval" class="anchor"><span class="anchor-link"></span></a>Debugging with <code>eval</code></h1>
-<p><code>eval</code> is for inspecting values while iterating on Bosatsu code.</p>
-<p>It is intended for debugging and exploration (and future REPL-like workflows), not for machine parsing or stable serialization.</p>
+<p>Use <code>eval</code> to inspect a value and its type. For machine-readable output, see <a href="generating_json.html">Generating JSON</a>.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick start</h2>
-<ol>
-  <li>Typecheck while iterating:</li>
-</ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj check --name core_alpha
+<p>In the <a href="getting_started.html">quickstart project</a>, run these commands from the project root.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsu eval --main MyLib/Delivery::quote
+./bosatsu eval --main MyLib/Delivery
 </code></pre>
-<ol>
-  <li>Evaluate a value:</li>
-</ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Char::delete_char
-</code></pre>
-<h2><a href="#command-reference" name="command-reference" class="anchor"><span class="anchor-link"></span></a>Command reference</h2>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] [--cas_dir &lt;path&gt;] --main &lt;valueIdent&gt; [--color &lt;color&gt;]
-</code></pre>
-<p>Common flags:</p>
-<ul>
-  <li><code>--name</code>: library name from <code>bosatsu_libs.json</code></li>
-  <li><code>--main</code>: package or <code>package::value</code> to evaluate</li>
-  <li><code>--color</code>: output mode (<code>none</code>, <code>ansi</code>, <code>html</code>)</li>
-</ul>
-<p>Passing args to <code>--run</code>:</p>
-<ul>
-  <li>Use <code>--</code> to separate bosatsu CLI flags from program args.</li>
-  <li>This is required when a program arg starts with <code>-</code>.</li>
-</ul>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main MyLib/Foo --run -- --compact
+<p>The first command selects the exported value <code>quote</code>. The second selects the package&rsquo;s final top-level value, <code>test</code>. Each command prints the selected value and its type.</p>
+<pre class="prettyprint"><code class="nocode">5: Bosatsu/Predef::Int
+Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::Test
 </code></pre>
 <h2><a href="#finding-values-to-inspect" name="finding-values-to-inspect" class="anchor"><span class="anchor-link"></span></a>Finding values to inspect</h2>
-<p>Use <code>show</code> to discover exported values in a package:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --package Bosatsu/Array --color none
+<p><code>eval</code> accepts only exported values and the package&rsquo;s <strong>main value</strong>. The main value is the final top-level value in source order. It can be private and can have any name.</p>
+<ul>
+  <li><code>--main Pkg</code> selects the main value.</li>
+  <li><code>--main Pkg::name</code> selects an exported value or the main value by name.  For example, <code>MyLib/Delivery::test</code> and <code>MyLib/Delivery</code> select the same  assertion.</li>
+</ul>
+<p>To inspect a private intermediate result, add a final binding such as <code>preview = fee(Pickup)</code> and evaluate the package. Remove the binding when you&rsquo;re done. For a list of public names, look at the package&rsquo;s <code>export</code> declaration. <a href="debugging_with_show.html"><code>show</code></a> can also display private helpers that are unavailable to <code>eval</code>.</p>
+<h2><a href="#command-reference" name="command-reference" class="anchor"><span class="anchor-link"></span></a>Command reference</h2>
+<pre class="prettyprint"><code class="language-bash">./bosatsu eval [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] [--cas_dir &lt;path&gt;] --main &lt;valueIdent&gt; [--color &lt;color&gt;]
 </code></pre>
-<p>Then pass a package or package value to <code>--main</code>.</p>
+<ul>
+  <li><code>--name</code> selects a library from <code>bosatsu_libs.json</code>.</li>
+  <li><code>--main</code> selects a package or a value as described above.</li>
+  <li><code>--color</code> controls the output format (<code>none</code>, <code>ansi</code> or <code>html</code>).</li>
+</ul>
 <h2><a href="#examples-from-this-repo" name="examples-from-this-repo" class="anchor"><span class="anchor-link"></span></a>Examples from this repo</h2>
-<p>All examples below were run from this repository root.</p>
-<h3><a href="#1-small-scalar-like-value-char-" name="1-small-scalar-like-value-char-" class="anchor"><span class="anchor-link"></span></a>1) Small scalar-like value (<code>Char</code>)</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::delete_char --color none
+<p>The examples below use the Bosatsu compiler checkout. Run <code>sbt cli/assembly</code> first to build the compiler used by <code>./bosatsuj</code>.</p>
+<h3><a href="#running-a-program" name="running-a-program" class="anchor"><span class="anchor-link"></span></a>Running a program</h3>
+<p>Pass <code>--run</code> to execute a value of type <code>Bosatsu/Prog::Main</code>. This type is required only for execution. Use <code>--</code> to separate program arguments from compiler options, especially when an argument starts with <code>-</code>.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/FibBench --run -- 5
 </code></pre>
-<pre class="prettyprint"><code class="nocode">.&#39;&#39;: Bosatsu/Predef::Char
+<pre class="prettyprint"><code class="nocode">fib(5) = 8
 </code></pre>
-<h3><a href="#2-function-values" name="2-function-values" class="anchor"><span class="anchor-link"></span></a>2) Function values</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::char_to_Int --color none
+<h3><a href="#function-values" name="function-values" class="anchor"><span class="anchor-link"></span></a>Function values</h3>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Char::char_to_Int --color none
 </code></pre>
 <pre class="prettyprint"><code class="nocode">&lt;fn arity=1&gt;: Bosatsu/Predef::Char -&gt; Bosatsu/Predef::Int
 </code></pre>
-<p><code>eval</code> shows function arity and type, not function body.</p>
-<h3><a href="#3-external-array-values" name="3-external-array-values" class="anchor"><span class="anchor-link"></span></a>3) External <code>Array</code> values</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array::a5 --color none
+<p><code>eval</code> shows the function&rsquo;s arity and type. Use <code>show</code> to inspect its body.</p>
+<h3><a href="#opaque-prog-values" name="opaque-prog-values" class="anchor"><span class="anchor-link"></span></a>Opaque <code>Prog</code> values</h3>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
 </code></pre>
-<pre class="prettyprint"><code class="nocode">[0, 1, 2, 3, 4]: Bosatsu/Array::Array[Bosatsu/Predef::Int]
-</code></pre>
-<h3><a href="#4-prog-values-opaque-" name="4-prog-values-opaque-" class="anchor"><span class="anchor-link"></span></a>4) <code>Prog</code> values (opaque)</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Prog::unit --color none
-</code></pre>
-<pre class="prettyprint"><code class="nocode">Prog(...): forall a: *, b: *. Bosatsu/Prog::Prog[a, b, ()]
+<pre class="prettyprint"><code class="nocode">Prog(...): forall a: *. Bosatsu/Prog::Prog[a, ()]
 </code></pre>
 <p><code>Prog</code> is an external effectful representation, so eval prints an opaque form.</p>
-<h3><a href="#5-larger-structured-values" name="5-larger-structured-values" class="anchor"><span class="anchor-link"></span></a>5) Larger structured values</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --color none
+<h3><a href="#larger-structured-values" name="larger-structured-values" class="anchor"><span class="anchor-link"></span></a>Larger structured values</h3>
+<p>The final value in this package is named <code>workflow</code>. You can select it directly with the package name.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci --color none
 </code></pre>
 <p>Excerpt:</p>
 <pre class="prettyprint"><code class="nocode">Workflow {
     jobs: WorkflowJobs {
-            test: WorkflowJobsTest {
-                    runs-on: &#39;ubuntu-latest&#39;,
-                    steps: [Step { ... }, Step { ... }, ...],
+            typedAstCompatibility: WorkflowJobsTypedAstCompatibility {
                     ...
 </code></pre>
-<p>You can also evaluate package mains that are large test structures:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array --color none
+<p>For large values such as the test suite at the end of <code>Bosatsu/Array</code>, pipe the output to a pager.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Array --color none | less
 </code></pre>
 <h2><a href="#common-gotchas" name="common-gotchas" class="anchor"><span class="anchor-link"></span></a>Common gotchas</h2>
 <h3><a href="#constructors-are-not-valid-main-values" name="constructors-are-not-valid-main-values" class="anchor"><span class="anchor-link"></span></a>Constructors are not valid <code>--main</code> values</h3>
-<p>This fails:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Bool::True --color none
+<p>The name after <code>::</code> must refer to a value. Passing a constructor such as <code>True</code> produces an error.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Bool::True --color none
 </code></pre>
-<p>With:</p>
 <pre class="prettyprint"><code class="nocode">Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value is required.
 </code></pre>
 <h3><a href="#missing-values-are-reported-directly" name="missing-values-are-reported-directly" class="anchor"><span class="anchor-link"></span></a>Missing values are reported directly</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::missing --color none
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Char::missing --color none
 </code></pre>
 <pre class="prettyprint"><code class="nocode">value Bosatsu/Char::missing not found
 </code></pre>
-<h3><a href="#output-format-is-for-humans" name="output-format-is-for-humans" class="anchor"><span class="anchor-link"></span></a>Output format is for humans</h3>
-<ul>
-  <li>It is intended for debugging readability.</li>
-  <li>It is not a stable parse/serialization format.</li>
-  <li>If you need JSON output for tooling, use <code>json</code>.</li>
-</ul>
-<h3><a href="#large-values-can-be-noisy" name="large-values-can-be-noisy" class="anchor"><span class="anchor-link"></span></a>Large values can be noisy</h3>
-<p>Use shell tools for workflow:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval ... --color none | less
-./bosatsuj eval ... --color none &gt; /tmp/eval.txt
-</code></pre>
 <div class="source-github">
-The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/master/docs/src/main/paradox/debugging_with_eval.md">here</a>.
+The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/debugging_with_eval.md">here</a>.
 </div>
 
 <div class="nav-next">
@@ -305,7 +279,7 @@ The source code for this page can be found <a href="https://github.com/johnynek/
 <script type="text/javascript" src="lib/prettify/prettify.js"></script>
 <script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
 <script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-9cdd22b5-SNAPSHOT', 'https://github.com/johnynek/bosatsu')});</script>
+<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
 
 
 </html>
