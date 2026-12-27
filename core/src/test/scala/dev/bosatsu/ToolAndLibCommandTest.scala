@@ -9544,12 +9544,12 @@ main = 0
       )
     }
 
-    runWithState(tool ::: pack, state) match {
-      case Right((_, out)) =>
-        fail(s"expected --previous_uri to need --previous_lib, got: $out")
-      case Left(err) =>
-        val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("--previous_uri needs --previous_lib"), msg)
+    // The locations are parsed only with the library they describe, so this
+    // is refused before anything runs.
+    module.run(tool ::: pack) match {
+      case Right(_)   => fail("expected --previous_uri to need --previous_lib")
+      case Left(help) =>
+        assertEquals(help.errors, List("Missing expected flag --previous_lib!"))
     }
   }
 

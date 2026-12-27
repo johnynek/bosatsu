@@ -139,21 +139,23 @@ object AssembleCommand {
           help = "private dependency library (.bosatsu_lib)"
         )
         .orEmpty
-    val prevLibOpt =
-      Opts
-        .option[Path](
+    // The previous library and the places it can be fetched from. The
+    // locations are parsed only together with the library they describe, so
+    // --previous_uri without --previous_lib does not parse.
+    val previousOpt: Opts[Option[(Path, List[String])]] =
+      (
+        Opts.option[Path](
           "previous_lib",
           help = "previous version of this library (.bosatsu_lib)"
-        )
-        .orNone
-    val prevUrisOpt =
-      Opts
-        .options[String](
-          "previous_uri",
-          help =
-            "URI where the previous version can be fetched, recorded in this library's history (repeatable, needs --previous_lib)"
-        )
-        .orEmpty
+        ),
+        Opts
+          .options[String](
+            "previous_uri",
+            help =
+              "URI where the previous version can be fetched, recorded in this library's history (repeatable, needs --previous_lib)"
+          )
+          .orEmpty
+      ).tupled.orNone
     val defaultMainOpt =
       Opts
         .option[PackageName](
@@ -189,8 +191,7 @@ object AssembleCommand {
       privatePackOpt,
       pubDepsOpt,
       privDepsOpt,
-      prevLibOpt,
-      prevUrisOpt,
+      previousOpt,
       defaultMainOpt,
       docBaseUrlOpt,
       outputOpt
@@ -211,24 +212,12 @@ object AssembleCommand {
             privatePacks,
             pubDepPaths,
             privDepPaths,
-            prevLibPath,
-            prevUris,
+            previousArg,
             defaultMain,
             docBaseUrl,
             outputPath
         ) =>
           for {
-            _ <-
-              if (prevUris.nonEmpty && prevLibPath.isEmpty)
-                moduleIOMonad.raiseError[Unit](
-                  CliException(
-                    "--previous_uri needs --previous_lib",
-                    Doc.text(
-                      "--previous_uri records where the library given by --previous_lib can be fetched."
-                    )
-                  )
-                )
-              else moduleIOMonad.unit
             packs <- readPackages(packagePaths)
             pubDepsWithPath <- pubDepPaths.traverse { path =>
               for {
@@ -252,7 +241,9 @@ object AssembleCommand {
               "private",
               privDepsWithPath
             )
-            previous <- prevLibPath.traverse(readLibrary(_))
+            previous <- previousArg.traverse { case (path, _) =>
+              readLibrary(path)
+            }
             out <- outputPath match {
               case Some(path) => moduleIOMonad.pure(path)
               case None       =>
@@ -301,7 +292,7 @@ object AssembleCommand {
                 hashes = LibraryDigests.idents(
                   Hashed(prev.hashValue, prev.protoLib)
                 ),
-                uris = prevUris.distinct
+                uris = previousArg.toList.flatMap(_._2).distinct
               )
             }
             conf = LibConfig(

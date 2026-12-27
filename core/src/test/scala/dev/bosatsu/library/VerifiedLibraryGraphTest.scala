@@ -966,6 +966,45 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("a stand-in error names the releases that conflict") {
+    val name = Name("lib")
+    val recorded = (name, Version(1, 0, 0))
+    val first = (name, Version(1, 1, 0))
+    val second = (name, Version(1, 2, 0))
+    def releases(entries: (LibraryIdentity, List[Version])*): DeclaredReleases =
+      DeclaredReleases.of(entries.toList).fold(error => fail(error.message), identity)
+
+    val beside = StandInError.RecordedBesideStandIns(recorded, NonEmptyList.one(first))
+    assertEquals(
+      releases(recorded -> Nil, first -> List(recorded._2)).resolve(recorded),
+      Left(beside)
+    )
+    assertEquals(
+      beside.message,
+      "lib 1.0.0 is declared and lib 1.1.0 is declared as standing in for it: keep one of them"
+    )
+
+    val several = StandInError.SeveralStandIns(recorded, NonEmptyList.of(first, second))
+    val both = releases(first -> List(recorded._2), second -> List(recorded._2))
+    assertEquals(both.resolve(recorded), Left(several))
+    assertEquals(
+      several.message,
+      "lib 1.1.0 and lib 1.2.0 are each declared as standing in for lib 1.0.0"
+    )
+    // With the recorded release declared too, all three are named.
+    assertEquals(
+      both.withDeclared(List(recorded)).resolve(recorded).left.map(_.message),
+      Left(
+        "lib 1.0.0 is declared and lib 1.1.0 and lib 1.2.0 are declared as standing in for it: keep one of them"
+      )
+    )
+
+    assertEquals(
+      StandInError.CannotStandIn(name, recorded._2, first._2).message,
+      "lib 1.0.0 cannot stand in for 1.1.0: a release stands in only for older releases of its major version"
+    )
+  }
+
   property("only a newer release of the same major version can stand in") {
     val versions = for {
       standIn <- VersionGenerator.versionGen
@@ -978,8 +1017,12 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
       val allowed =
         standIn.major == recorded.major && Ordering[Version].gt(standIn, recorded)
       val releases = DeclaredReleases.of(List((name, standIn) -> List(recorded)))
-      assertEquals(DeclaredReleases.standInProblem(standIn, recorded).isEmpty, allowed)
-      assertEquals(releases.isRight, allowed)
+      val refusal = StandInError.CannotStandIn(name, standIn, recorded)
+      assertEquals(
+        DeclaredReleases.checkStandIn(name, standIn, recorded),
+        Either.cond(allowed, (), refusal)
+      )
+      assertEquals(releases.left.toOption, Option.when(!allowed)(refusal))
       releases.foreach { declared =>
         assertEquals(declared.resolve((name, recorded)), Right((name, standIn)))
         // A release answers the edges that record it.

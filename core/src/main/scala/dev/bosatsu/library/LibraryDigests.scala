@@ -5,6 +5,62 @@ import cats.syntax.all._
 import dev.bosatsu.Bytes
 import dev.bosatsu.hashing.{Algo, HashValue, Hashed}
 
+/** Why the digests of a library could not be taken, or why an artifact is not
+  * the one its declared hashes pin. `path` names the artifact in the message.
+  */
+private[bosatsu] enum LibraryDigestError derives CanEqual {
+
+  /** Encoding the library again does not give the hash it was read with, so
+    * the bytes of its artifact are not known.
+    */
+  case NotArtifactBytes(
+      readWith: Algo.WithAlgo[HashValue],
+      encoded: Algo.WithAlgo[HashValue]
+  )
+
+  /** No hash is declared for the artifact. */
+  case NoPins(path: String)
+
+  /** Hashes are declared, but none of a kind that is checked. */
+  case NoSupportedPins(path: String)
+
+  /** A declared hash names a kind that is checked and is not a hash of it. */
+  case MalformedPin(path: String, kind: LibraryDigests.PinKind, raw: String)
+
+  /** The artifact's digest of `kind` is not the declared one. */
+  case PinMismatch(
+      path: String,
+      kind: LibraryDigests.PinKind,
+      expectedHex: String,
+      actualHex: String
+  )
+
+  /** A pin of `kind` cannot be compared, because the artifact's digest of that
+    * kind is not known.
+    */
+  case UncheckedPin(
+      path: String,
+      kind: LibraryDigests.PinKind,
+      why: LibraryDigestError
+  )
+
+  def message: String =
+    this match {
+      case NotArtifactBytes(readWith, encoded) =>
+        s"encoding the library again gives ${encoded.toIdent}, not its ${readWith.toIdent}"
+      case NoPins(path) =>
+        s"no expected hashes were supplied for $path"
+      case NoSupportedPins(path) =>
+        s"no supported expected hashes were supplied for $path"
+      case MalformedPin(path, kind, raw) =>
+        s"malformed ${kind.name} hash '$raw' for $path"
+      case PinMismatch(path, kind, expectedHex, actualHex) =>
+        s"${kind.name} pin mismatch for $path: expected $expectedHex, actual $actualHex"
+      case UncheckedPin(path, kind, why) =>
+        s"cannot check the ${kind.name} pin for $path: ${why.message}"
+    }
+}
+
 /** Both digests of one library artifact, taken over the same bytes.
   *
   * A descriptor may pin an artifact by BLAKE3, by SHA-256 or by both. A link
@@ -26,7 +82,7 @@ final private[bosatsu] case class LibraryDigests(
 private[bosatsu] object LibraryDigests {
 
   /** The kinds of pin that are checked. */
-  private enum PinKind(val name: String) derives CanEqual {
+  enum PinKind(val name: String) derives CanEqual {
     case Blake3 extends PinKind(Algo.blake3Algo.name)
     case Sha256 extends PinKind(Algo.sha256Algo.name)
   }
@@ -46,13 +102,16 @@ private[bosatsu] object LibraryDigests {
     */
   def artifactBytes[A](
       lib: Hashed[A, proto.Library]
-  )(using algo: Algo[A]): Either[String, Bytes] = {
+  )(using algo: Algo[A]): Either[LibraryDigestError, Bytes] = {
     val bytes = Bytes.fromMessage(lib.arg)
-    val again = algo.hash(bytes)
-    if (again.hex == lib.hash.hex) Right(bytes)
+    val encoded = algo.hash(bytes)
+    if (encoded.hex == lib.hash.hex) Right(bytes)
     else
       Left(
-        s"encoding the library again gives ${again.toIdent}, not its ${lib.hash.toIdent}"
+        LibraryDigestError.NotArtifactBytes(
+          readWith = Algo.WithAlgo(algo, lib.hash),
+          encoded = Algo.WithAlgo(algo, encoded)
+        )
       )
   }
 
@@ -61,7 +120,7 @@ private[bosatsu] object LibraryDigests {
     */
   def ofLibrary[A: Algo](
       lib: Hashed[A, proto.Library]
-  ): Either[String, LibraryDigests] =
+  ): Either[LibraryDigestError, LibraryDigests] =
     artifactBytes(lib).map(ofBytes)
 
   /** The hashes to record in a new link to `lib`: both digests when they can be
@@ -73,7 +132,7 @@ private[bosatsu] object LibraryDigests {
   /** As [[idents]], for a caller that has already asked [[ofLibrary]]. */
   def idents[A: Algo](
       lib: Hashed[A, proto.Library],
-      digests: Either[String, LibraryDigests]
+      digests: Either[LibraryDigestError, LibraryDigests]
   ): List[String] =
     digests.fold(_ => lib.hash.toIdent :: Nil, _.idents)
 
@@ -81,14 +140,16 @@ private[bosatsu] object LibraryDigests {
     * checked. A pin that names a checked kind must be well formed.
     */
   private def supportedPin(
+      path: String,
       raw: String
-  ): Either[String, Option[(PinKind, String)]] =
+  ): Either[LibraryDigestError, Option[(PinKind, String)]] =
     PinKind.values
       .find(kind => raw.startsWith(s"${kind.name}:") || raw == kind.name)
       .traverse { kind =>
         Algo.parseIdent.parseAll(raw) match {
           case Right(parsed) => Right(kind -> parsed.value.hex)
-          case Left(_)       => Left(s"malformed ${kind.name} hash '$raw'")
+          case Left(_)       =>
+            Left(LibraryDigestError.MalformedPin(path, kind, raw))
         }
       }
 
@@ -99,38 +160,35 @@ private[bosatsu] object LibraryDigests {
   private def checkPinsWith(
       path: String,
       expectedHashes: List[String]
-  )(actual: PinKind => Either[String, String]): Either[String, Unit] = {
-    val parsed = expectedHashes
-      .traverse(supportedPin)
-      .leftMap(error => s"$error for $path")
-    parsed.flatMap { all =>
+  )(
+      actual: PinKind => Either[LibraryDigestError, String]
+  ): Either[LibraryDigestError, Unit] =
+    expectedHashes.traverse(supportedPin(path, _)).flatMap { all =>
       val supported = all.flatten
-      if (expectedHashes.isEmpty)
-        Left(s"no expected hashes were supplied for $path")
+      if (expectedHashes.isEmpty) Left(LibraryDigestError.NoPins(path))
       else if (supported.isEmpty)
-        Left(s"no supported expected hashes were supplied for $path")
+        Left(LibraryDigestError.NoSupportedPins(path))
       else {
         supported.traverse_ { case (kind, expected) =>
           actual(kind)
-            .leftMap(why => s"cannot check the ${kind.name} pin for $path: $why")
+            .leftMap(LibraryDigestError.UncheckedPin(path, kind, _))
             .flatMap { found =>
               Either.cond(
                 expected == found,
                 (),
-                s"${kind.name} pin mismatch for $path: expected $expected, actual $found"
+                LibraryDigestError.PinMismatch(path, kind, expected, found)
               )
             }
         }
       }
     }
-  }
 
   def checkPins(
       path: String,
       expectedHashes: List[String],
       blake3: HashValue[Algo.Blake3],
       sha256: HashValue[Algo.Sha256]
-  ): Either[String, Unit] = {
+  ): Either[LibraryDigestError, Unit] = {
     val digests = LibraryDigests(blake3, sha256)
     checkPinsWith(path, expectedHashes)(kind => Right(digests.hex(kind)))
   }
@@ -144,7 +202,7 @@ private[bosatsu] object LibraryDigests {
       path: String,
       expectedHashes: List[String],
       lib: Hashed[A, proto.Library]
-  ): Either[String, Unit] = {
+  ): Either[LibraryDigestError, Unit] = {
     // Taking the digests encodes and hashes the whole library, so it waits
     // for a pin that needs them.
     lazy val digests = ofLibrary(lib)
@@ -156,16 +214,16 @@ private[bosatsu] object LibraryDigests {
       path: String,
       expectedHashes: List[String],
       lib: Hashed[A, proto.Library],
-      digests: Either[String, LibraryDigests]
-  ): Either[String, Unit] =
+      digests: Either[LibraryDigestError, LibraryDigests]
+  ): Either[LibraryDigestError, Unit] =
     checkLibraryPins(path, expectedHashes, lib, digests)
 
   private def checkLibraryPins[A](
       path: String,
       expectedHashes: List[String],
       lib: Hashed[A, proto.Library],
-      digests: => Either[String, LibraryDigests]
-  )(using algo: Algo[A]): Either[String, Unit] =
+      digests: => Either[LibraryDigestError, LibraryDigests]
+  )(using algo: Algo[A]): Either[LibraryDigestError, Unit] =
     checkPinsWith(path, expectedHashes) { kind =>
       if (kind.name == algo.name) Right(lib.hash.hex)
       else digests.map(_.hex(kind))

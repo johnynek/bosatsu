@@ -122,7 +122,7 @@ class LibraryInspectionTest extends munit.ScalaCheckSuite {
     )
     val releases = readContext(standingInFor("""["1.0.0"]"""))
       .fold(error => fail(error.getMessage), identity)
-      .releases.fold(fail(_), identity)
+      .releases.fold(error => fail(error.message), identity)
     val parser = Name("parser")
     assertEquals(
       releases.resolve((parser, Version.unsafe("1.0.0"))),

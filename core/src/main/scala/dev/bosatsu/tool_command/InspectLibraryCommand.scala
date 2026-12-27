@@ -186,7 +186,7 @@ object InspectLibraryCommand {
                     // such rather than as an incomplete dependency context.
                     _ <- declared.traverse_ { dependencies =>
                       moduleIOMonad.fromEither(
-                        context.releases.flatMap { releases =>
+                        context.releases.leftMap(_.message).flatMap { releases =>
                           LibraryInspection.checkDeclaredDependencies(
                             snapshot,
                             releases,

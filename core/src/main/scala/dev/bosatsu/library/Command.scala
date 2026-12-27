@@ -3152,7 +3152,7 @@ object Command {
         cached: Hashed[Algo.Blake3, proto.Library],
         hashValue: Algo.WithAlgo[HashValue],
         path: P
-    ): F[Either[String, DownloadRes]] =
+    ): F[Either[LibraryDigestError, DownloadRes]] =
       LibraryDigests.artifactBytes(cached) match {
         case Left(why)    => moduleIOMonad.pure(Left(why))
         case Right(bytes) =>
@@ -3207,7 +3207,7 @@ object Command {
       def download(
           hashValue: Algo.WithAlgo[HashValue],
           path: P,
-          unusedCopy: Option[String]
+          unusedCopy: Option[LibraryDigestError]
       ): F[DownloadRes] = {
         uris
           .foldM((List.empty[PlatformIO.FetchHashFailure], false)) {
@@ -3244,7 +3244,7 @@ object Command {
                   )
               val detailDoc = unusedCopy.fold(failuresDoc) { why =>
                 failuresDoc + Doc.line + Doc.line + Doc.text(
-                  s"a copy cached under another hash was not used: $why"
+                  s"a copy cached under another hash was not used: ${why.message}"
                 )
               }
               Left(

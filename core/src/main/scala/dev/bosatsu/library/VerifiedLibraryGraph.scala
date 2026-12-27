@@ -65,20 +65,14 @@ private[bosatsu] final class DeclaredReleases private (
   /** The release that answers an edge recording `recorded`. An edge nothing
     * answers resolves to `recorded` itself, which the caller finds missing.
     */
-  def resolve(recorded: LibraryIdentity): Either[String, LibraryIdentity] =
+  def resolve(recorded: LibraryIdentity): Either[StandInError, LibraryIdentity] =
     (declared(recorded), standIns.get(recorded).fold(List.empty[LibraryIdentity])(_.toList)) match {
-      case (_, Nil)            => Right(recorded)
-      case (false, one :: Nil) => Right(one)
-      case (true, some)        =>
-        Left(
-          s"${libraryIdentityText(recorded)} is declared and ${listed(some)} declared as " +
-            "standing in for it: keep one of them"
-        )
-      case (false, many) =>
-        Left(
-          s"${many.map(libraryIdentityText).mkString(" and ")} are each declared as standing in " +
-            s"for ${libraryIdentityText(recorded)}"
-        )
+      case (_, Nil)             => Right(recorded)
+      case (false, one :: Nil)  => Right(one)
+      case (true, one :: more)  =>
+        Left(StandInError.RecordedBesideStandIns(recorded, NonEmptyList(one, more)))
+      case (false, one :: more) =>
+        Left(StandInError.SeveralStandIns(recorded, NonEmptyList(one, more)))
     }
 
   /** What to add to a report that nothing answers an edge recording
@@ -102,40 +96,75 @@ private[bosatsu] object DeclaredReleases {
   private given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
   /** "a 1.0.0 is" or "a 1.0.0 and a 1.1.0 are". */
-  private def listed(identities: List[LibraryIdentity]): String =
+  private[library] def listed(identities: List[LibraryIdentity]): String =
     identities.map(libraryIdentityText).mkString(" and ") +
       (if (identities.lengthCompare(1) == 0) " is" else " are")
 
   val empty: DeclaredReleases =
     new DeclaredReleases(SortedSet.empty, SortedMap.empty)
 
-  /** Why `standIn` cannot stand in for `recorded`, if it cannot. */
-  def standInProblem(standIn: Version, recorded: Version): Option[String] =
-    if (Version.versionCompatiblePartialOrder.gt(standIn, recorded)) None
-    else
-      Some(
-        s"${standIn.render} cannot stand in for ${recorded.render}: a release " +
-          "stands in only for older releases of its major version"
-      )
+  /** A release stands in only for older releases of its major version. */
+  def checkStandIn(
+      name: Name,
+      standIn: Version,
+      recorded: Version
+  ): Either[StandInError, Unit] =
+    Either.cond(
+      Version.versionCompatiblePartialOrder.gt(standIn, recorded),
+      (),
+      StandInError.CannotStandIn(name, standIn, recorded)
+    )
 
   /** Each declared release with the versions it says it stands in for. */
   def of(
       entries: Iterable[(LibraryIdentity, List[Version])]
-  ): Either[String, DeclaredReleases] =
+  ): Either[StandInError, DeclaredReleases] =
     entries.toList.foldLeftM(empty) { case (releases, (standIn, versions)) =>
       versions
         .foldLeftM(releases.standIns) { (standIns, recorded) =>
           val key = (standIn._1, recorded)
-          standInProblem(standIn._2, recorded)
-            .map(problem => s"${standIn._1.name} $problem")
-            .toLeft(
-              standIns.updated(
-                key,
-                standIns.getOrElse(key, SortedSet.empty[LibraryIdentity]) + standIn
-              )
+          checkStandIn(standIn._1, standIn._2, recorded).as(
+            standIns.updated(
+              key,
+              standIns.getOrElse(key, SortedSet.empty[LibraryIdentity]) + standIn
             )
+          )
         }
         .map(new DeclaredReleases(releases.declared + standIn, _))
+    }
+}
+
+/** Why a declaration of stand-in releases is refused, or why it gives no single
+  * answer for an edge recording `recorded`.
+  */
+private[bosatsu] enum StandInError derives CanEqual {
+
+  /** `standIn` is not a newer release of the major version of `recorded`. */
+  case CannotStandIn(name: Name, standIn: Version, recorded: Version)
+
+  /** `recorded` is declared, and so are releases standing in for it. */
+  case RecordedBesideStandIns(
+      recorded: LibraryIdentity,
+      standIns: NonEmptyList[LibraryIdentity]
+  )
+
+  /** More than one release is declared as standing in for `recorded`. */
+  case SeveralStandIns(
+      recorded: LibraryIdentity,
+      standIns: NonEmptyList[LibraryIdentity]
+  )
+
+  def message: String =
+    this match {
+      case CannotStandIn(name, standIn, recorded) =>
+        s"${name.name} ${standIn.render} cannot stand in for ${recorded.render}: a release " +
+          "stands in only for older releases of its major version"
+      case RecordedBesideStandIns(recorded, standIns) =>
+        s"${libraryIdentityText(recorded)} is declared and " +
+          s"${DeclaredReleases.listed(standIns.toList)} declared as standing in for it: keep one of them"
+      case SeveralStandIns(recorded, standIns) =>
+        s"${standIns.map(libraryIdentityText).toList.mkString(" and ")} are each declared as " +
+          s"standing in for ${libraryIdentityText(recorded)}"
     }
 }
 
@@ -194,7 +223,9 @@ private[bosatsu] object VerifiedLibrarySnapshot {
       blake3: HashValue[Algo.Blake3],
       sha256: HashValue[Algo.Sha256]
   ): Either[String, Unit] =
-    LibraryDigests.checkPins(path, expectedHashes, blake3, sha256)
+    LibraryDigests
+      .checkPins(path, expectedHashes, blake3, sha256)
+      .leftMap(_.message)
 
   /** Read once, authenticate and parse the same private byte snapshot. */
   def verify[F[_], Path](
@@ -699,7 +730,7 @@ private[bosatsu] object VerifiedLibraryGraph {
     }
 
     F.fromEither(
-      context.releases.leftMap(CliException.Basic(_))
+      context.releases.leftMap(error => CliException.Basic(error.message))
     ).map(_.withDeclared(rootIdentities)).flatMap { releases =>
       rootIdentities.traverse { identity =>
         loadAliases(identity, List(identity), rootSnapshots.getOrElse(identity, Nil))
@@ -766,7 +797,7 @@ private[bosatsu] object VerifiedLibraryGraph {
                   F.fromEither(
                     releases.resolve(recorded).leftMap { error =>
                       CliException.Basic(
-                        s"$error for " + edgeText(
+                        s"${error.message} for " + edgeText(
                           current,
                           descriptor.visibility,
                           recorded,

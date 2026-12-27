@@ -13,6 +13,7 @@ import dev.bosatsu.library.{
   LibraryDependencyVisibility,
   LibraryIdentity,
   Name,
+  StandInError,
   VerifiedLibraryGraph,
   VerifiedLibrarySnapshot,
   Version,
@@ -45,7 +46,7 @@ private[bosatsu] object LibraryInspection {
 
   final case class DependencyContext[Path](libraries: List[DeclaredLibraryFile[Path]]) {
     /** Which declared release answers each recorded dependency edge. */
-    def releases: Either[String, DeclaredReleases] =
+    def releases: Either[StandInError, DeclaredReleases] =
       DeclaredReleases.of(
         libraries.map(library => (library.name, library.version) -> library.standsInFor)
       )
@@ -241,7 +242,7 @@ private[bosatsu] object LibraryInspection {
     VerifiedLibraryGraph.directDependencies(root).flatMap { recordedEdges =>
       recordedEdges.traverse { case (visibility, recorded) =>
         releases.resolve(recorded).bimap(
-          error => s"$error for a dependency of $rootText",
+          error => s"${error.message} for a dependency of $rootText",
           target => (visibility, recorded, target)
         )
       }
@@ -513,8 +514,8 @@ private[bosatsu] object LibraryInspection {
           using Json.Reader.listReader(using Version.versionReader)
         ).map(_.getOrElse(Nil))
         _ <- standsInFor.traverse_ { older =>
-          DeclaredReleases.standInProblem(version, older).toLeft(()).leftMap { problem =>
-            (s"${name.name} $problem", from.j, from.path.key("stands_in_for"))
+          DeclaredReleases.checkStandIn(name, version, older).leftMap { error =>
+            (error.message, from.j, from.path.key("stands_in_for"))
           }
         }
       } yield RawLibraryFile(name, version, path, hashes, standsInFor)

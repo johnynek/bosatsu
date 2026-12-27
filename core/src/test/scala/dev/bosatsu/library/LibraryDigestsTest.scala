@@ -3,6 +3,7 @@ package dev.bosatsu.library
 import _root_.bosatsu.{TypedAst => proto}
 import dev.bosatsu.Bytes
 import dev.bosatsu.hashing.{Algo, HashValue, Hashed}
+import dev.bosatsu.library.LibraryDigests.PinKind
 
 class LibraryDigestsTest extends munit.FunSuite {
   private val lib = proto.Library(
@@ -31,19 +32,21 @@ class LibraryDigestsTest extends munit.FunSuite {
     )
   }
 
+  // why the digests of `unproven` cannot be taken
+  private val notArtifactBytes = LibraryDigestError.NotArtifactBytes(
+    readWith = Algo.WithAlgo(unproven.hash),
+    encoded = Algo.WithAlgo(blake3)
+  )
+
   test("no digest is taken when the hash is not the hash of the encoding") {
-    assert(LibraryDigests.ofLibrary(unproven).isLeft)
+    assertEquals(LibraryDigests.ofLibrary(unproven), Left(notArtifactBytes))
+    assertEquals(LibraryDigests.artifactBytes(unproven), Left(notArtifactBytes))
     assertEquals(LibraryDigests.idents(unproven), List(s"blake3:$wrong"))
   }
 
   test("a library is accepted by either hash, and every pin given must hold") {
-    def check(pins: String*): Either[String, Unit] =
+    def check(pins: String*): Either[LibraryDigestError, Unit] =
       LibraryDigests.checkPins("demo", pins.toList, read)
-    def refused(expected: String, pins: String*): Unit =
-      check(pins*) match {
-        case Right(_)  => fail(s"expected $pins to be refused")
-        case Left(why) => assert(why.contains(expected), why)
-      }
 
     assertEquals(check(blake3.toIdent), Right(()))
     assertEquals(check(sha256.toIdent), Right(()))
@@ -51,11 +54,34 @@ class LibraryDigestsTest extends munit.FunSuite {
     // a pin of a kind that is not checked does not count either way
     assertEquals(check(sha256.toIdent, "other:123"), Right(()))
 
-    refused("sha256 pin mismatch", blake3.toIdent, s"sha256:$wrong")
-    refused("blake3 pin mismatch", s"blake3:$wrong", sha256.toIdent)
-    refused("no expected hashes")
-    refused("no supported expected hashes", "other:123")
-    refused("malformed sha256 hash", blake3.toIdent, "sha256:abc")
+    assertEquals(
+      check(blake3.toIdent, s"sha256:$wrong"),
+      Left(
+        LibraryDigestError.PinMismatch("demo", PinKind.Sha256, wrong, sha256.hex)
+      )
+    )
+    assertEquals(
+      check(s"blake3:$wrong", sha256.toIdent),
+      Left(
+        LibraryDigestError.PinMismatch("demo", PinKind.Blake3, wrong, blake3.hex)
+      )
+    )
+    assertEquals(check(), Left(LibraryDigestError.NoPins("demo")))
+    assertEquals(
+      check("other:123"),
+      Left(LibraryDigestError.NoSupportedPins("demo"))
+    )
+    assertEquals(
+      check(blake3.toIdent, "sha256:abc"),
+      Left(LibraryDigestError.MalformedPin("demo", PinKind.Sha256, "sha256:abc"))
+    )
+    // the same check on digests that are already at hand
+    assertEquals(
+      LibraryDigests.checkPins("demo", List(s"sha256:$wrong"), blake3, sha256),
+      Left(
+        LibraryDigestError.PinMismatch("demo", PinKind.Sha256, wrong, sha256.hex)
+      )
+    )
   }
 
   test(
@@ -65,10 +91,31 @@ class LibraryDigestsTest extends munit.FunSuite {
       LibraryDigests.checkPins("demo", List(s"blake3:$wrong"), unproven),
       Right(())
     )
-    LibraryDigests.checkPins("demo", List(sha256.toIdent), unproven) match {
-      case Right(_)  => fail("a pin that cannot be checked must not pass")
-      case Left(why) =>
-        assert(why.contains("cannot check the sha256 pin"), why)
+    assertEquals(
+      LibraryDigests.checkPins("demo", List(sha256.toIdent), unproven),
+      Left(
+        LibraryDigestError.UncheckedPin("demo", PinKind.Sha256, notArtifactBytes)
+      )
+    )
+  }
+
+  test("each error says what was wrong with which artifact") {
+    val messages = List[(LibraryDigestError, String)](
+      notArtifactBytes ->
+        s"encoding the library again gives ${blake3.toIdent}, not its blake3:$wrong",
+      LibraryDigestError.NoPins("demo") ->
+        "no expected hashes were supplied for demo",
+      LibraryDigestError.NoSupportedPins("demo") ->
+        "no supported expected hashes were supplied for demo",
+      LibraryDigestError.MalformedPin("demo", PinKind.Sha256, "sha256:abc") ->
+        "malformed sha256 hash 'sha256:abc' for demo",
+      LibraryDigestError.PinMismatch("demo", PinKind.Blake3, wrong, blake3.hex) ->
+        s"blake3 pin mismatch for demo: expected $wrong, actual ${blake3.hex}",
+      LibraryDigestError.UncheckedPin("demo", PinKind.Sha256, notArtifactBytes) ->
+        s"cannot check the sha256 pin for demo: encoding the library again gives ${blake3.toIdent}, not its blake3:$wrong"
+    )
+    messages.foreach { case (error, message) =>
+      assertEquals(error.message, message)
     }
   }
 }

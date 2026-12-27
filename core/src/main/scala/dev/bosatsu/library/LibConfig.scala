@@ -155,7 +155,7 @@ case class LibConfig(
               case Left(why) =>
                 inv(
                   Error.InvalidPreviousLib(
-                    show"declared hashes ${desc.hashes.toList} in config don't match binary previous=${dec.hashValue.toIdent}: $why",
+                    show"declared hashes ${desc.hashes.toList} in config don't match binary previous=${dec.hashValue.toIdent}: ${why.message}",
                     dec.protoLib
                   )
                 )
@@ -280,7 +280,7 @@ case class LibConfig(
               case Left(why) =>
                 inv(
                   Error.DepHashMismatch(
-                    show"$note: $why",
+                    show"$note: ${why.message}",
                     dep,
                     deps.head.hash,
                     deps.head.arg
