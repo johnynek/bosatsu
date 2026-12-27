@@ -158,6 +158,17 @@ class MatchlessPlanningPublicApiTest extends munit.FunSuite {
     assertEquals(ExprTraversal.usedSlots(nested, 2), Set(1))
   }
 
+  test("an external backend can split enum projections independently of product planning") {
+    val expr = ml"""
+      (let [e (enum 1 [0 2] (f x) (g x))]
+        [(get-enum e 1 1 [0 2]) (get-enum e 1 0 [0 2]) (get-enum e 1 1 [0 2])])
+    """
+    assertEquals(
+      SplitEnumProjections(expr),
+      ml"(let [%0 (f x) %1 (g x)] [%1 %0 %1])"
+    )
+  }
+
   test("an external backend can plan optimized definitions from a compilation namespace") {
     val source = """package Demo
 export (pair, count, down)

@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
-import cats.implicits._
 import dev.bosatsu.Identifier.Bindable
 
 /** Rewrites closure slots at a lambda boundary. Static substitution happens
@@ -100,64 +99,22 @@ private[matchless] object ClosureSlots {
         case _              => c
       }
 
-    def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] =
-      e match {
+    val substitution = new ExprTraversal.Rewrite[A] {
+      override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = e match {
         case slot: ClosureSlot => Eval.now(capture(slot))
-        case ge: GetEnumElement[A] =>
-          Eval.defer(cheap(ge.arg)).map(arg => ge.copy(arg = arg))
-        case gs: GetStructElement[A] =>
-          Eval.defer(cheap(gs.arg)).map(arg => gs.copy(arg = arg))
-        case _: Atom[A] | LocalAnonMut(_) => Eval.now(e)
+        case _                 => super.cheap(e)
       }
 
-    def expr(e: Expr[A]): Eval[Expr[A]] = Eval.defer {
-      e match {
-        case value: CheapExpr[A] => cheap(value)
-        case fn @ Lambda(captures, rec, args, inner) =>
-          // Only the captures use the parent's indices. If any become
-          // static, rebuild the child's own slot mapping for its body.
-          if (captures.isEmpty) Eval.now(fn)
-          else buildWithStaticSubstitution(captures.map(capture), rec, args, inner)
-        case App(fn, args) =>
-          // Reducing here could introduce a binder that shadows a caller
-          // argument before betaInline substitutes it.
-          (expr(fn), args.traverse(expr)).mapN(App(_, _))
-        case Let(arg, value, in) =>
-          (expr(value), expr(in)).mapN(Let(arg, _, _))
-        case LetMut(name, in) => expr(in).map(LetMut(name, _))
-        case If(cond, yes, no) =>
-          (bool(cond), expr(yes), expr(no)).mapN(If(_, _, _))
-        case SwitchVariant(on, fam, cases, default) =>
-          val arms = cases.traverse { case (tag, branch) =>
-            expr(branch).map(tag -> _)
-          }
-          (cheap(on), arms, default.traverse(expr)).mapN(SwitchVariant(_, fam, _, _))
-        case Always(cond, next) => (bool(cond), expr(next)).mapN(Always(_, _))
-        case WhileExpr(cond, effect, result) =>
-          (bool(cond), expr(effect)).mapN(WhileExpr(_, _, result))
-        case v: StringSlice[A] => v.traverseInputs(cheap)
-        case PrevNat(of) => expr(of).map(PrevNat(_))
-        case _: ConsExpr => Eval.now(e)
-      }
+      override protected def lambda(fn: Lambda[A]): Eval[Lambda[A]] =
+        // Only the captures use the parent's indices. If any become
+        // static, rebuild the child's own slot mapping for its body.
+        if (fn.captures.isEmpty) Eval.now(fn)
+        else
+          buildWithStaticSubstitution(
+            fn.captures.map(capture), fn.recursiveName, fn.args, fn.body
+          )
     }
 
-    def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer {
-      b match {
-        case Compare(domain, left, rel, right) =>
-          (cheap(left), cheap(right)).mapN(Compare(domain, _, rel, _))
-        case EqualsNat(arg, nat) => cheap(arg).map(EqualsNat(_, nat))
-        case And(left, right)    => (bool(left), bool(right)).mapN(And(_, _))
-        case CheckVariantSet(arg, expect, size, fam) =>
-          cheap(arg).map(CheckVariantSet(_, expect, size, fam))
-        case v: StringTest[A] => v.traverseInputs(cheap)
-        case SetMut(target, value) => expr(value).map(SetMut(target, _))
-        case LetBool(arg, value, in) =>
-          (expr(value), bool(in)).mapN(LetBool(arg, _, _))
-        case LetMutBool(name, in) => bool(in).map(LetMutBool(name, _))
-        case TrueConst            => Eval.now(TrueConst)
-      }
-    }
-
-    expr(body)
+    substitution.expr(body)
   }
 }

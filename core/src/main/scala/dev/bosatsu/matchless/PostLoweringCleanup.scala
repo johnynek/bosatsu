@@ -41,7 +41,7 @@ object PostLoweringCleanup {
 
     val simplified =
       simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase, topLevel)
-    SplitProducts.splitProjections(simplified)
+    SplitEnumProjections(simplified)
   }
 
   def postLoweringCleanup[A: Order](

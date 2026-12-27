@@ -245,11 +245,13 @@ The following APIs are public in `dev.bosatsu.matchless`. The
 [external backend tests](../../core/src/test/scala/example/backend/MatchlessPlanningPublicApiTest.scala)
 exercise them from a separate Scala package.
 
-- Shared cleanup already splits a direct enum constructor when all remaining
-  reads project fields of that variant. It binds the fields once in constructor
-  order, so all backends benefit when a known tag test folds away.
-  Run `SplitProducts.plan` once per top-level definition and emit its `expr`
-  for further product and enum splitting, including loop-carried values.
+- Shared cleanup runs `SplitEnumProjections` after folding known tag tests.
+  If all remaining reads project fields of the constructed variant, it
+  replaces the box with immutable bindings in constructor order.
+- Run `SplitProducts.plan` once per top-level definition and emit its `expr`.
+  It first runs `SplitEnumProjections` again because the last cleanup round
+  can expose a nested constructor. It then splits products and enums that
+  still need tag tests, including loop-carried values.
   Backends that return unboxed fields across calls can also use `result`
   and `directCalls`.
 - Match `StringLoop(fold)` on expressions and use `StringLoop.countWhen`

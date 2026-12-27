@@ -202,6 +202,39 @@ class SplitProductsTest extends munit.FunSuite {
     }
   }
 
+  test("final planning splits the nested constructor exposed by the last cleanup round") {
+    // Each round replaces one layer of projections with a new let. Exercise
+    // both compilation paths, with and without the second cleanup phase.
+    def nested(depth: Int): Expr[Unit] = {
+      val value = (1 to depth).foldLeft(ml"(f x)") { (v, _) =>
+        ml"(enum 1 [0 1] $v)"
+      }
+      val read = (1 to depth).foldLeft(ml"e") { (v, _) =>
+        ml"(get-enum $v 1 0 [0 1])"
+      }
+      ml"(fn [f x] (let [e $value] $read))"
+    }
+    def cleanup(e: Expr[Unit], phase: CleanupPhase): Expr[Unit] =
+      PostLoweringCleanup.postLoweringCleanup(e, LocalPassOptions.Default, phase)
+
+    val local = cleanup(nested(5), CleanupPhase.Local)
+    val inlined = cleanup(
+      cleanup(nested(9), CleanupPhase.Local),
+      CleanupPhase.AfterGlobalInlining
+    )
+    List(local, inlined).foreach { cleaned =>
+      assertEquals(
+        RefreshAnonBinders.refreshAnonBindersFrom(cleaned, 0L),
+        ml"(fn [f x] (let [%0 (enum 1 [0 1] (f x))] $payload))"
+      )
+      val planned = SplitProducts.plan(cleaned).expr
+      assertEquals(
+        RefreshAnonBinders.refreshAnonBindersFrom(planned, 0L),
+        ml"(fn [f x] (let [%0 (f x)] %0))"
+      )
+    }
+  }
+
   test("fresh payload bindings cannot shadow anonymous locals at either end of Long") {
     val expr = ml"""
       (let [%9223372036854775806 1
@@ -642,6 +675,15 @@ class SplitProductsTest extends munit.FunSuite {
       },
       2
     )
+  }
+
+  test("projection-only splitting is stack safe under a deep application spine") {
+    val body = (1 to 20000).foldLeft[Expr[Unit]](payload)((acc, _) => ml"(a 1 $acc)")
+    val split = SplitEnumProjections(ml"(let [%0 (enum 1 [0 1] (f x))] $body)")
+    assert(!ExprTraversal.existsValue(split, enterBodies = true) {
+      case MakeEnum(_, _, _) | GetEnumElement(_, _, _, _, _) => true
+      case _ => false
+    })
   }
 
   test("deeply nested product exits are stack safe") {
