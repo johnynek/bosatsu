@@ -175,7 +175,7 @@ private[bosatsu] object RenderJsonCommand {
 
     for {
       evaluation <- MixedCompilationSource.jsonValue(mixed, scope, pack, name, display)
-        .leftMap(err => error(err.message))
+        .leftMap(err => error(err.messageFor("tool render-json", "tool show")))
       (value, tpe, codec) = evaluation
       result <- mode match {
         case Mode.Write() =>

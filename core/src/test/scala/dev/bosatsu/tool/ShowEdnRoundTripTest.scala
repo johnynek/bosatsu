@@ -284,7 +284,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
     val request =
       ShowSupport.Request(
         selection = ShowSelection.Request(Nil, Nil, Nil),
-        ir = Output.ShowIr.Matchless,
+        mode = ShowSupport.Mode.Ir(Output.ShowIr.Matchless),
         compileOptions = CompileOptions.Default,
         matchlessPassOptions = PassOptions.Default,
         packageNamesOnly = false,

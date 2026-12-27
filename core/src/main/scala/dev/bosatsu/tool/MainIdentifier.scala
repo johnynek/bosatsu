@@ -15,6 +15,9 @@ sealed trait MainIdentifier[Path] {
 }
 
 object MainIdentifier {
+  val help: String =
+    "package for its final value, or package::name for an export, selected test or final value"
+
   final case class FromPackage[Path](
       mainPackage: PackageName,
       value: Option[Bindable]

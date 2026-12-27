@@ -211,6 +211,7 @@ object Package {
 
   sealed trait TestDiscoveryError {
     def packageName: PackageName
+    def message: String
   }
 
   object TestDiscoveryError {
@@ -218,7 +219,12 @@ object Package {
         packageName: PackageName,
         progTest: Identifier.Bindable,
         plainTestsAfter: NonEmptyList[Identifier.Bindable]
-    ) extends TestDiscoveryError
+    ) extends TestDiscoveryError {
+      def message: String = {
+        val names = plainTestsAfter.toList.map(_.sourceCodeRepr).mkString(", ")
+        s"${packageName.asString}: found top-level Test value(s) after ProgTest ${progTest.sourceCodeRepr}: $names"
+      }
+    }
   }
 
   private def testEntryForLet[A](
@@ -316,6 +322,23 @@ object Package {
       tp: Typed[A]
   ): Option[(Identifier.Bindable, RecursionKind, TypedExpr[A])] =
     tp.lets.lastOption
+
+  def exportedValues(
+      exports: List[ExportedName[Referant[Kind.Arg]]]
+  ): Map[Identifier.Bindable, Type] =
+    exports.iterator.collect {
+      case ExportedName.Binding(name, Referant.Value(tpe)) => name -> tpe
+    }.toMap
+
+  /** Names that can be selected independently of inlining and dead code
+    * elimination. Failed test discovery adds no private test target, but
+    * doesn't prevent evaluating exports or the final value.
+    */
+  def stableValues[A](tp: Typed[A]): Map[Identifier.Bindable, Type] = {
+    val main = mainValue(tp).map { case (name, _, expr) => name -> expr.getType }
+    val test = testEntry(tp).toOption.flatten.map(e => e.bindable -> e.expr.getType)
+    exportedValues(tp.exports) ++ main ++ test
+  }
 
   /** Discard any top level values that are not referenced, exported, the final
     * test value, or the final expression

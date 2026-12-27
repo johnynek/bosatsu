@@ -93,6 +93,16 @@ case class LibraryEvaluation[K] private (
       rootScope
     }
 
+  private def externalValue(
+      scope: K,
+      pn: PackageName,
+      name: Bindable,
+      tpe: Type
+  ): Option[Eval[Value]] =
+    scopedExternals
+      .fold(externals.toMap.get((pn, name)))(_(scope, pn, name))
+      .map(ext => Eval.later(ext.call(tpe)))
+
   private def externalEnv(
       scope: K,
       pack: Package.Typed[Any]
@@ -106,18 +116,12 @@ case class LibraryEvaluation[K] private (
           sys.error(s"from ${pack.name} import unknown external def: $n")
         // $COVERAGE-ON$
       }
-      val external = scopedExternals.fold(externals.toMap.get((pack.name, n)))(_(scope, pack.name, n))
-      external match {
-        case Some(ext) => (n, Eval.later(ext.call(tpe)))
-        case None if scopedExternals.nonEmpty =>
-          (n, Eval.later(throw CliException.Basic(
-            s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
-          )))
-        case None =>
-          // $COVERAGE-OFF$
-          sys.error(s"from ${pack.name} no External for external def: $n")
-        // $COVERAGE-ON$
+      val value = externalValue(scope, pack.name, n, tpe).getOrElse {
+        Eval.later(throw CliException.Basic(
+          s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
+        ))
       }
+      n -> value
     }.toMap
   }
 
@@ -252,23 +256,35 @@ case class LibraryEvaluation[K] private (
       pack <- packageInScope(scope, pn).toRight(
         LookupError.PackageUnavailableInScope(pn, renderScope(scope))
       )
-      (_, _, te) <- pack.lets
-        .findLast(_._1 == name)
+      targets = Package.stableValues(pack)
+      tpe <- targets
+        .get(name)
         .toRight(
           LookupError.ValueNotFound(
             pn,
             name,
+            if (pack.externalDefs.contains(name)) LookupError.Unavailable.External
+            else
+              pack.lets.findLast(_._1 == name) match {
+                case Some((_, _, expr)) => LookupError.Unavailable.Private(expr.getType)
+                case None               => LookupError.Unavailable.Missing
+              },
             // The file renderer reports the lookup error directly. The
             // interactive suggestions use its legacy, unqualified codec.
-            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack) else Nil
+            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack, targets)
+            else Nil
           )
         )
-      value <- evaluate(scope, pn)
-        .get(name)
-        .toRight(
-          LookupError.ValueNotEvaluatable(pn, name)
-        )
-    } yield (scope, value, te.getType)
+      // A directly selected external needs a host implementation. Report
+      // missing support at lookup time, before the output forces the value.
+      value <-
+        if (pack.externalDefs.contains(name))
+          externalValue(scope, pn, name, tpe)
+            .toRight(LookupError.MissingExternal(pn, name))
+        else
+          evaluate(scope, pn).get(name)
+            .toRight(LookupError.ValueNotEvaluatable(pn, name))
+    } yield (scope, value, tpe)
 
   def evaluateName(
       pn: PackageName,
@@ -344,14 +360,18 @@ case class LibraryEvaluation[K] private (
 
   private def validJsonValueNames(
       scope: K,
-      pack: Package.Typed[Any]
+      pack: Package.Typed[Any],
+      targets: Map[Bindable, Type]
   ): List[Bindable] = {
     val v2j = valueToJsonFor(scope)
-    pack.lets.iterator
-      .collect { case (bindable, _, te) if v2j.supported(te.getType).isRight =>
+    val unsupported = pack.externalDefs.iterator
+      .filterNot(name => externals.toMap.contains((pack.name, name)))
+      .toSet
+    targets.iterator
+      .collect { case (bindable, tpe)
+          if !unsupported(bindable) && v2j.supported(tpe).isRight =>
         bindable
       }
-      .toSet
       .toList
       .sorted
   }
@@ -445,6 +465,11 @@ case class LibraryEvaluation[K] private (
 object LibraryEvaluation {
   sealed trait LookupError {
     def message: String
+    final def messageFor(command: String, showCommand: String): String =
+      this match {
+        case missing: LookupError.ValueNotFound => missing.explain(command, showCommand)
+        case _                                 => message
+      }
     final def toException: Exception =
       new Exception(message)
   }
@@ -463,13 +488,45 @@ object LibraryEvaluation {
       def message: String =
         s"found no main expression in package ${pn.asString}"
     }
+    enum Unavailable derives CanEqual {
+      case Missing, External
+      case Private(tpe: Type)
+    }
     final case class ValueNotFound(
         pn: PackageName,
         name: Bindable,
+        reason: Unavailable,
         validJsonValues: List[Bindable]
     ) extends LookupError {
+      def message: String = explain("eval", "show")
+
+      def explain(command: String, showCommand: String): String = {
+        val local = name.sourceCodeRepr
+        val target = s"${pn.asString}::$local"
+        val hint = s"Export $local or make it the final top-level value in ${pn.asString}."
+        val problem = reason match {
+          case Unavailable.Missing =>
+            s"value $target not found among stable values for $command.\n" +
+              s"Check the spelling. If $local is a private helper, optimization may have removed it.\n$hint"
+          case Unavailable.External =>
+            s"external $target is private. Export $local to select it with $command."
+          case Unavailable.Private(tpe) =>
+            val guidance =
+              if (tpe.sameAs(Type.ProgTestType))
+                s"$hint\nTo select $local as the package test, place it after all other Test and ProgTest values."
+              else if (tpe.sameAs(Type.TestType))
+                // Moving a plain Test to the end would break discovery if
+                // the package also defines a ProgTest.
+                s"Export $local to select it directly. The last Test is also selectable when the package has no ProgTest."
+              else hint
+            s"value $target is private and is not a stable value for $command.\n$guidance"
+        }
+        s"$problem\nList exports, test and main with '$showCommand --summary --package ${pn.asString}'."
+      }
+    }
+    final case class MissingExternal(pn: PackageName, name: Bindable) extends LookupError {
       def message: String =
-        s"value ${pn.asString}::${name.sourceCodeRepr} not found"
+        s"no evaluator implementation for external ${pn.asString}::${name.sourceCodeRepr}"
     }
     final case class ValueNotEvaluatable(
         pn: PackageName,

@@ -235,6 +235,11 @@ toolchain registration. A group or a verified import can supply the selected
 binding. Each target writes `<name>.json` in its Bazel package's output
 directory and can be used as a file dependency.
 
+For a compiled group, `main` names an exported value, the selected test or
+the final top-level value in the package. For a verified import, select
+an exported binding. Use `tool show --summary --json --include FILE` on
+a compiled group to discover its entry points and signatures.
+
 ```starlark
 load("@rules_bosatsu//:defs.bzl", "bosatsu_json")
 

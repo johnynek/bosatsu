@@ -38,7 +38,12 @@ Common flags:
 - `--yaml`: emit YAML output (default remains JSON)
 - `--output`: write JSON/YAML to a file instead of stdout
 
-When `--yaml` is not set, `json` still emits JSON exactly as before.
+On the development compiler, `json` and `tool json` use the same
+[stable values](debugging_with_eval.html) as `eval`. A package selects
+its final value. A qualified name selects an export, the selected test
+or the final value. Use [`show --summary`](debugging_with_show.html) to
+find these names and their types. The selected value still needs to
+support the requested JSON operation.
 
 ## Encoding shape
 

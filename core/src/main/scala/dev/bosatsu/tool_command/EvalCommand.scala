@@ -78,13 +78,11 @@ object EvalCommand {
       )
       (mainPackageName, value) <- mainPackage.getMain(names)(platformIO)
       ev = LibraryEvaluation.fromPackageMap(packs, Predef.evalExternals)
-      (eval, tpe) <- moduleIOMonad.fromEither {
+      (_, eval, tpe) <- moduleIOMonad.fromEither {
         (value match {
-          case None        => ev.evaluateMainValue(mainPackageName)
-          case Some(ident) => ev.evaluateNameValue(mainPackageName, ident)
-        }).leftMap { ex =>
-          CliException.Basic(Option(ex.getMessage).getOrElse(ex.toString))
-        }
+          case None        => ev.evaluateMainEither(mainPackageName)
+          case Some(ident) => ev.evaluateNameEither(mainPackageName, ident)
+        }).leftMap(err => CliException.Basic(err.messageFor(s"tool $commandName", "tool show")))
       }
       memoizedEval = eval.memoize
       toDocFn = ev.valueToDoc.toDoc(tpe)

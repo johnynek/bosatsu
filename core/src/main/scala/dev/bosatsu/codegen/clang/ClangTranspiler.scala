@@ -663,20 +663,6 @@ case object ClangTranspiler extends Transpiler {
   private def isTestValueType(tpe: Type): Boolean =
     tpe.sameAs(Type.TestType) || tpe.sameAs(Type.ProgTestType)
 
-  private def testDiscoveryErrMsg(
-      err: Package.TestDiscoveryError
-  ): String =
-    err match {
-      case Package.TestDiscoveryError.PlainTestAfterProgTest(
-            packageName,
-            progTest,
-            plainTestsAfter
-          ) =>
-        val plainTestStr =
-          plainTestsAfter.toList.map(_.sourceCodeRepr).mkString(", ")
-        s"${packageName.asString}: found top-level Test value(s) after ProgTest ${progTest.sourceCodeRepr}: $plainTestStr"
-    }
-
   case class NoTestsFound(packs: List[PackageName], regex: NonEmptyList[String])
       extends Exception(show"no tests found in $packs with regex $regex")
       with CliException {
@@ -753,7 +739,7 @@ case object ClangTranspiler extends Transpiler {
           .intercalate(
             Doc.line,
             errors.toList.map { case (_, err) =>
-              Doc.text(testDiscoveryErrMsg(err))
+              Doc.text(err.message)
             }
           )
           .nested(2)).grouped)

@@ -66,6 +66,26 @@ second provider, pass both signatures. A provider used only inside the API’s
 implementation can be omitted. Build tools can add `--interface-labels FILE`
 to include target labels in missing, ambiguous and unused dependency errors.
 
+## Discover values and entry points
+
+Use `tool show --summary` with explicit sources, compiled packages or
+interfaces. Each of these examples writes [version 1 summary JSON](debugging_with_show.html)
+without library or repository discovery.
+
+```sh
+./bosatsu tool show --input src/Types.bosatsu --input src/Api.bosatsu \
+  --summary --json --output gen/source.json
+./bosatsu tool show --include gen/api.bosatsu_package \
+  --summary --json --output gen/compiled.json
+./bosatsu tool show --interface gen/api.bosatsig \
+  --summary --json --output gen/exports.json
+```
+
+Pass dependency libraries with `--pub_dep` or `--priv_dep` and repeat
+`--package` to restrict the output. A signature alone supplies export types.
+Use the implementation bundle to discover private tests and main values.
+Omit `--json` for a compact text listing.
+
 ## Emit C for tests from compiled groups
 
 To run tests defined inside a compiled group, list the group and its reachable
