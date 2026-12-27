@@ -50,6 +50,9 @@ static inline BValue call_fn{size}(BValue fn, {arg_params}) {{
 # The payload is always an array. Separately named members cannot be
 # indexed as one array, even when the compiler places them back-to-back.
 def payload_impl(size, tagged):
+  # Let LTO decide which constructors to inline. Keeping alloc_struct2 out
+  # of line helped some Fannkuch inputs but broke even across the Zafu suite.
+  # See docs/design/c-runtime-inlining.md for the measurements at 7dfbae842.
   if tagged:
     name = f"alloc_enum{size}"
     params = "ENUM_TAG tag, " + bvalue_params(size)
