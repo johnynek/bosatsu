@@ -7,22 +7,22 @@ import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.{PackageName, StackSafe}
 import scala.collection.mutable
 
-/** Scalar replacement on final Matchless bodies, after inlining. The local
-  * rewrite needs no special representation in the backend. For calls the
-  * backend supplies the known callees and implements the return convention.
+/** Scalar replacement for Matchless. Shared cleanup can split direct enum
+  * constructors once their tag tests have folded. Final backend planning
+  * also handles products, loops and the callee's return convention.
   */
 object SplitProducts {
   type Binding = Either[LocalAnon, Bindable]
   private type Ref = Local | LocalAnon | LocalAnonMut
 
-  private def ref(name: Binding): Local | LocalAnon =
+  private[matchless] def ref(name: Binding): Local | LocalAnon =
     name.fold(identity, Local(_))
 
   // Unit has no fields and newtypes are erased. Each additional field can
   // cost a loop slot, a temporary for simultaneous updates and a word copied
   // on return if the worker isn't inlined. Start with the eight-word budget
   // suggested in #2710. Wider products are valid and stay boxed for now.
-  private val MaxFields = 8
+  private[matchless] val MaxFields = 8
   private def supported(size: Int): Boolean = size >= 2 && size <= MaxFields
 
   // Follow only the result of each branch. Conditions, arguments and let
@@ -201,8 +201,9 @@ object SplitProducts {
   /** Plan one complete top-level definition after inlining and cleanup.
     *
     * `Plan.expr` is equivalent to the input and can be emitted on its own.
-    * It replaces projection-only local products with field bindings and
-    * nonescaping enums with a tag and payload slots. For loop arguments,
+    * It replaces projection-only products and direct enum constructors
+    * with field bindings. Nonescaping enums that still need a tag use
+    * a tag and shared payload slots. For loop arguments,
     * the replacement includes the temporaries that stage simultaneous
     * updates. Calls and the function's calling convention stay unchanged.
     *
@@ -213,7 +214,11 @@ object SplitProducts {
     * each selected call and its projections together with the corresponding
     * callee's worker. All other calls keep the ordinary entry point.
     */
-  def plan[A](expr: Expr[A]): Plan[A] = {
+  def plan[A](expr: Expr[A]): Plan[A] =
+    // The bounded cleanup rounds can expose one more nested constructor.
+    planProducts(SplitEnumProjections(expr))
+
+  private def planProducts[A](expr: Expr[A]): Plan[A] = {
     // Each copy constrains both ends to use the same representation. A
     // repeated binder (including shadowing) rules out its entire group.
     class Uses {
@@ -265,12 +270,12 @@ object SplitProducts {
     val matches = mutable.Map.empty[Ref, EnumMatch[A]]
     val loopResults = mutable.Map.empty[LocalAnonMut, EnumMatch[A]]
     var payloadReads = List.empty[(Ref, Int, Ref)]
-    var next = 0L
+    var largestId = -1L
     def use(id: Ref): Uses =
       uses.getOrElseUpdate(id, {
         id match {
-          case LocalAnon(n)    => next = next.max(n + 1)
-          case LocalAnonMut(n) => next = next.max(n + 1)
+          case LocalAnon(n)    => largestId = largestId.max(n)
+          case LocalAnonMut(n) => largestId = largestId.max(n)
           case Local(_)        => ()
         }
         new Uses
@@ -409,6 +414,7 @@ object SplitProducts {
       }
       isolated(u) && candidate.local(u.whole) && privateResult && candidate.fresh
     }
+
     // Resolve the deferred writes before considering any alias group.
     // If the enum escapes, its payload must come from the original box.
     payloadReads.foreach { case (src, variant, id) =>
@@ -487,7 +493,7 @@ object SplitProducts {
     val layouts = enums.iterator.map { case (id, m) => id -> m.layout(sizes) }.toMap
     val body =
       if (sizes.isEmpty && layouts.isEmpty) expr
-      else rewrite(expr, sizes, layouts, carried.result(), next)
+      else rewrite(expr, sizes, layouts, carried.result(), largestId + 1)
     new Plan(body, calls.result())
   }
 
@@ -498,12 +504,7 @@ object SplitProducts {
       carried: Map[Ref, List[Int]],
       first: Long
   ): Expr[A] = {
-    var next = first
-    def fresh(): Long = {
-      val n = next
-      next += 1
-      n
-    }
+    val fresh = RefreshAnonBinders.freshIds(expr, first)
     // Allocate names on demand in traversal order, independent of hash order.
     val immutable = mutable.Map.empty[Ref, List[LocalAnon]]
     val slots = mutable.Map.empty[LocalAnonMut, List[LocalAnonMut]]

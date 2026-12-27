@@ -24,6 +24,21 @@ object RefreshAnonBinders {
   private[matchless] def maxLocalAnonMutId[A](expr: Expr[A]): Long =
     allLocalAnonMutIds(expr).foldLeft(-1L)(_ max _)
 
+  // C uses one namespace for immutable locals and mutable slots. Normally
+  // first is above every ID in the tree. Only look for occupied negative IDs
+  // if a decoded input forces the counter to wrap past Long.MaxValue.
+  private[matchless] def freshIds[A](expr: Expr[A], first: Long): () => Long = {
+    lazy val used = allLocalAnonIds(expr) ++ allLocalAnonMutIds(expr)
+    var next = first
+    () => {
+      if (next < 0L)
+        while (used(next)) next += 1
+      val id = next
+      next += 1
+      id
+    }
+  }
+
   def refreshAnonBinders[A](expr: Expr[A]): Expr[A] =
     refreshAnonBindersFrom(
       expr,
