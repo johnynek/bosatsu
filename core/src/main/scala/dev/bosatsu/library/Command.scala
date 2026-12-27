@@ -2936,13 +2936,8 @@ object Command {
         hashValue <- Algo.parseIdent.parseAll(hash).toOption.toList
       } yield hashValue
 
-    def hashPath(withAlgo: Algo.WithAlgo[HashValue]): P = {
-      val algoName = withAlgo.algo.name
-      val hex1 = withAlgo.value.hex.take(2)
-      val hex2 = withAlgo.value.hex.drop(2)
-
-      platformIO.resolve(casDir, algoName :: hex1 :: hex2 :: Nil)
-    }
+    def hashPath(withAlgo: Algo.WithAlgo[HashValue]): P =
+      CasPath.of(platformIO, casDir, withAlgo)
 
     def casPaths(
         dep: proto.LibDependency

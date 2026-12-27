@@ -116,6 +116,23 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
 13. bosatsu_json renders source groups, verified imports and mixed graphs.
     A single worker JVM renders multiple outputs, agrees with sandboxed
     actions and recovers from malformed inputs without stale results.
+14. A bosatsu_imports lock, under the same checkout toolchain. Three dep
+    tags want Parser, lock_user 1.0.0 and lock_dep 1.1.0 from the mirror.
+    With no lock the wanted targets fail and name the pin command.
+    `bazel run @bosatsu_deps//:pin` writes one release for each name and
+    major version reached, with Parser's edges and both releases of shared,
+    and selects lock_dep 1.1.0 where lock_user recorded 1.0.0. The graph
+    builds from the lock's URIs and SHA-256s, lock_user evaluates against
+    the stand-in, and only wanted libraries have a target. A second pin
+    writes the same bytes and `--check` accepts them. A changed dep tag or
+    a toolchain without a core library makes the lock stale until the next
+    pin; a file that misses its tag's hash is not locked; a file that is
+    not a lock is not replaced until it is deleted. The candidate jar then
+    publishes lock_app against the checkout's core library: its lock entry
+    has an edge to the lock's core, it evaluates against the toolchain's,
+    its tag pins it by BLAKE3, and with another core library in the lock
+    it and `@bosatsu_deps//:core` fail. Invalid dep, lock and library tags
+    are rejected.
 
 Pass the candidate deploy jar with --jar. The candidate must differ from the
 catalog jar and embed no runtime archive digest, as a plain `sbt cli/assembly`
@@ -149,6 +166,7 @@ NATIVE_LAYOUT = {"app": FIXTURE, "native": RULES / "tests" / "native"}
 NATIVE_TESTS_LAYOUT = {"suites": RULES / "tests" / "suites", "programs": RULES / "tests" / "programs"}
 JSON_LAYOUT = {"config": RULES / "tests" / "json"}
 IMPORTS_LAYOUT = {"imports": RULES / "tests" / "imports"}
+LOCKED_LAYOUT = {"locked": RULES / "tests" / "locked"}
 INSPECT_FIXTURES = REPO / "test_workspace" / "inspect_library"
 # The core source a release of this checkout pins in its manifest.
 CORE_PROG_SOURCE = REPO / "test_workspace" / "Prog.bosatsu"
@@ -1859,6 +1877,277 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     print("ok: after bazel fetch, the program builds and runs without the network or the mirror")
 
 
+# The releases a lock adds to the mirror. lock_user recorded lock_dep 1.0.0,
+# which the history of lock_dep 1.1.0 names as the release before it.
+LOCK_FIXTURES = ("lock_dep-v1.0.0", "lock_dep-v1.1.0", "lock_user-v1.0.0")
+LOCK_LABEL = "//locked:bosatsu_lock.json"
+PIN = "@bosatsu_deps//:pin"
+LOCK_REPO = IMPORT_REPO + "bosatsu_deps"
+# Every name and major version the wanted fixtures reach.
+LOCKED_KEYS = ["common_1", "left_1", "legacy_1", "lock_dep_1", "lock_user_1", "parser_1", "private_child_1",
+               "public_child_1", "right_1", "shared_1", "shared_2"]
+
+
+def lock_store(bazel: Bazel) -> Path:
+    """A `tool lock` store that holds each fixture release under its BLAKE3, as an earlier pin leaves it.
+
+    The fixtures' edges name https://example.invalid, so the tool can read a
+    release that is not wanted only from its store.
+    """
+    store = bazel.work / "lock-store"
+    if store.exists():
+        shutil.rmtree(store)
+    for context in ("parser-context.json", "lock-context.json"):
+        for entry in json.loads((INSPECT_FIXTURES / context).read_text())["libraries"]:
+            digest = next(pin.removeprefix("blake3:") for pin in entry["hashes"] if pin.startswith("blake3:"))
+            kept = store / "blake3" / digest[:2] / digest[2:]
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / entry["path"], kept)
+    return store
+
+
+def wanted_library(mirror: Path, stem: str, **pins: str) -> dict:
+    """The attributes of one bosatsu_imports.dep tag over a mirrored file."""
+    library, version = stem.rsplit("-v", 1)
+    return {"name": library, "version": version, "uris": [(mirror / f"{stem}.bosatsu_lib").as_uri()], **pins}
+
+
+def lock_tags(deps: list[dict], lock: bool = True) -> str:
+    calls = "".join(starlark_call("imports.dep", **attrs) for attrs in deps)
+    return ('imports = use_extension("@rules_bosatsu//:extensions.bzl", "bosatsu_imports")\n' +
+            (starlark_call("imports.lock", file=LOCK_LABEL) if lock else "") + calls +
+            'use_repo(imports, "bosatsu_deps")\n')
+
+
+LOCK_APP_SOURCE = """\
+package Lock/App
+
+from Bosatsu/Json import parse_Json
+
+export fields
+
+fields = match parse_Json("{\\"number\\":1.5,\\"enabled\\":true}"):
+  case Some(_): 2
+  case None: 0
+"""
+
+
+def core_dependent(bazel: Bazel, candidate: Path) -> Path:
+    """Publishes lock_app 1.0.0, which uses the checkout's core library privately.
+
+    checkout_toolchain published that core from a copy of the checkout: the
+    copy's store holds it, and the copy's config records it as the release
+    the next one follows. Nothing is fetched.
+    """
+    toolchain = bazel.work / "checkout-toolchain" / "repo"
+    core = json.loads((toolchain / "test_workspace" / "core_alpha_conf.json").read_text())["previous"]
+    store = toolchain / ".bosatsuc" / "cas"
+    app = bazel.work / "lock-app"
+    if app.exists():
+        remove_tree(app)
+    (app / "src" / "Lock").mkdir(parents=True)
+
+    def bosatsu(*args: str) -> None:
+        done = subprocess.run(["java", "-jar", str(candidate), *args], capture_output=True, text=True)
+        check(done.returncode == 0, f"bosatsu {' '.join(args)} failed:\n{done.stdout}{done.stderr}")
+
+    bosatsu("init", "--name", "lock_app", "--repo_uri", "https://example.invalid/lock_app.git",
+            "--src_root", "src", "--version", "1.0.0", "--repo_root", str(app))
+    bosatsu("deps", "add", "--repo_root", str(app), "--cas_dir", str(store), "--dep", "core_alpha",
+            "--version", core["version"], *[flag for pin in core["hashes"] for flag in ("--hash", pin)],
+            "--uri", core["uris"][0], "--private", "--no-fetch")
+    config = app / "src" / "lock_app_conf.json"
+    config.write_text(json.dumps(dict(json.loads(config.read_text()), exported_packages=["Lock/App"])))
+    (app / "src" / "Lock" / "App.bosatsu").write_text(LOCK_APP_SOURCE)
+    bosatsu("publish", "--repo_root", str(app), "--cas_dir", str(store), "--outdir", str(app / "out"),
+            "--git_sha", "0" * 40, "--uri-base", "https://example.invalid/", "--no_cache")
+    return app / "out" / "lock_app-v1.0.0.bosatsu_lib"
+
+
+def lock_cases(bazel: Bazel, toolchain_tags: str, candidate: Path, candidate_sha256: str) -> None:
+    """Locks the mirrored Parser graph and a stand-in with bosatsu_imports.lock and dep."""
+    bazel.online = True
+    mirror = import_mirror(bazel)
+    for stem in LOCK_FIXTURES:
+        shutil.copy2(INSPECT_FIXTURES / f"{stem}.bosatsu_lib", mirror)
+    store = lock_store(bazel)
+    parser_file = mirror / "parser-v1.0.0.bosatsu_lib"
+    deps = [
+        wanted_library(mirror, "parser-v1.0.0"),
+        wanted_library(mirror, "lock_user-v1.0.0"),
+        wanted_library(mirror, "lock_dep-v1.1.0", sha256=sha256(mirror / "lock_dep-v1.1.0.bosatsu_lib")),
+    ]
+    ws = bazel.workspace("locked", toolchain_tags + lock_tags(deps), layout=LOCKED_LAYOUT)
+    lock_file = ws.root / "locked" / "bosatsu_lock.json"
+    pin = ("run", PIN, "--", "--cas_dir", str(store))
+    targets = ("//locked:parser_json", "//locked:user_json")
+    # A release that is not wanted has only its example.invalid URI in the
+    # lock, and Bazel finds a file of that name and SHA-256 in the mirror.
+    distdir = f"--distdir={mirror}"
+    repin = f"run `bazel run {PIN}` to write the lock"
+
+    ws.build(*targets, distdir, ok=False, expect=(f"{LOCK_LABEL} does not exist; {repin}",))
+    ws.run(*pin, "--check", ok=False, expect=("is not the lock of the wanted libraries",))
+    check(not lock_file.exists(), "pin --check wrote a lock")
+    ws.run(*pin)
+    written = lock_file.read_bytes()
+    lock = json.loads(written)
+    libraries = lock["libraries"]
+    check(sorted(libraries) == LOCKED_KEYS, f"the lock selects {sorted(libraries)}")
+    # A wanted release is where its tag says. Any other is where the edges
+    # that record it say.
+    asked = {f"{attrs['name']}_{attrs['version'].split('.')[0]}": attrs["uris"] for attrs in deps}
+    for key, entry in libraries.items():
+        file = f"{entry['name']}-v{entry['version']}.bosatsu_lib"
+        check(entry["sha256"] == sha256(mirror / file), f"the lock pins {key} to {entry['sha256']}")
+        check(entry["uris"] == asked.get(key, [f"https://example.invalid/{file}"]),
+              f"the lock locates {key} at {entry['uris']}")
+    parser = libraries["parser_1"]
+    check(parser["exports"] == ["common_1", "legacy_1", "public_child_1"] and
+          parser["deps"] == ["left_1", "private_child_1", "right_1"],
+          f"the lock records Parser as {parser}")
+    check(libraries["lock_dep_1"]["version"] == "1.1.0" and
+          libraries["lock_dep_1"]["stands_in_for"] == [{"version": "1.0.0", "evidence": "history"}] and
+          libraries["lock_user_1"]["deps"] == ["lock_dep_1"],
+          f"the lock does not select lock_dep 1.1.0 for lock_user: {libraries['lock_dep_1']}, "
+          f"{libraries['lock_user_1']}")
+    check(lock["wanted"]["parser_1"]["hashes"] == [] and lock["core"]["name"] == "core_alpha",
+          f"the lock records the wanted Parser as {lock['wanted']['parser_1']} and the core as {lock.get('core')}")
+    print("ok: with no lock the wanted targets name the pin command; the pin selects one release for each "
+          "name and major version Parser reaches, and lock_dep 1.1.0 where lock_user recorded 1.0.0")
+
+    ws.build(*targets, distdir)
+    out = ws.root / "bazel-bin" / "locked"
+    check(json.loads((out / "parser_json.json").read_bytes()) == [40, 40, 1, 2],
+          "the locked Parser failed to evaluate its private-version diamond")
+    check(json.loads((out / "user_json.json").read_bytes()) == [10, 2],
+          "lock_user did not run against lock_dep 1.1.0")
+    contexts = {key: [path.read_text() for path in
+                      ws.root.glob(f"bazel-bin/external/{LOCK_REPO}__{key}/lib.dependency_context.json")]
+                for key in ("lock_user_1", "parser_1")}
+    check(len(contexts["lock_user_1"]) == 1 and '"stands_in_for":["1.0.0"]' in contexts["lock_user_1"][0],
+          f"lock_user's dependency context does not say what lock_dep stands in for: {contexts['lock_user_1']}")
+    check(len(contexts["parser_1"]) == 1 and "stands_in_for" not in contexts["parser_1"][0],
+          f"Parser's dependency context names a stand-in: {contexts['parser_1']}")
+    ws.run("query", "kind(alias, @bosatsu_deps//:all)")
+    aliases = sorted(label.rsplit(":", 1)[1] for label in ws.stdout.split())
+    check(aliases == ["lock_dep_1", "lock_user_1", "parser_1"], f"@bosatsu_deps offers {aliases}")
+    ws.build("//locked:core_json")
+    check(json.loads((out / "core_json.json").read_bytes()) == {"number": 1.5, "enabled": True},
+          "the lock's core library does not parse and render JSON")
+    module_lock = ws.root / "MODULE.bazel.lock"
+    check(module_lock.exists() and "bosatsu_imports" not in module_lock.read_text(),
+          "MODULE.bazel.lock is missing or records the bosatsu_imports extension")
+    print("ok: the locked graph builds from the lock's URIs and SHA-256s, lock_user runs against the stand-in, "
+          "and only wanted libraries have a target")
+
+    ws.run(*pin)
+    check(lock_file.read_bytes() == written, "a second pin wrote other bytes")
+    ws.run(*pin, "--check", expect=("is up to date",))
+    parser_sha256 = sha256(parser_file)
+    pinned = [dict(deps[0], sha256=parser_sha256)] + deps[1:]
+    ws.set_tags(toolchain_tags + lock_tags(pinned))
+    ws.build(*targets, distdir, ok=False, expect=(
+        f"{LOCK_LABEL} was made for other bosatsu_imports.dep tags (changed: parser_1); {repin}",))
+    ws.run(*pin, "--check", ok=False, expect=("is not the lock of the wanted libraries",))
+    ws.run(*pin)
+    repinned = lock_file.read_bytes()
+    check(json.loads(repinned)["wanted"]["parser_1"]["hashes"] == [f"sha256:{parser_sha256}"] and
+          json.loads(repinned)["libraries"] == libraries,
+          "pinning Parser's hash changed more than the lock's copy of the tag")
+    ws.build(*targets, distdir)
+    ws.set_tags(toolchain_tags + lock_tags([dict(deps[0], sha256=hashlib.sha256(b"not parser").hexdigest())] + deps[1:]))
+    ws.run(*pin, ok=False, expect=("parser 1.0.0",))
+    check(lock_file.read_bytes() == repinned, "a failed pin changed the lock")
+    ws.set_tags(toolchain_tags + lock_tags(pinned))
+    print("ok: a second pin writes the same bytes, a changed dep tag makes the lock stale until the next pin, "
+          "and a file that misses its tag's hash is not locked")
+
+    lock_file.write_text("<<<<<<< not a lock\n")
+    ws.build(*targets, distdir, ok=False, expect=(
+        f"{LOCK_LABEL} is not a lock that `tool lock` wrote: delete it, then run `bazel run {PIN}`",))
+    ws.run(*pin, ok=False, expect=("is not a lock this command wrote; delete it to lock afresh",))
+    lock_file.unlink()
+    ws.run(*pin)
+    check(lock_file.read_bytes() == repinned, "a pin with no lock to read wrote another lock")
+    print("ok: a file that is not a lock is not replaced until it is deleted")
+
+    # A release that depends on the core library: its edge is the lock's
+    # core, which the toolchain supplies and nothing downloads.
+    shutil.copy2(core_dependent(bazel, candidate), mirror)
+    with_app = pinned + [wanted_library(mirror, "lock_app-v1.0.0")]
+    ws.set_tags(toolchain_tags + lock_tags(with_app))
+    ws.run(*pin)
+    app_lock = json.loads(lock_file.read_bytes())
+    app_entry = app_lock["libraries"]["lock_app_1"]
+    check(app_entry["deps"] == [app_lock["core"]["key"]] and app_entry["exports"] == [] and
+          sorted(app_lock["libraries"]) == sorted(LOCKED_KEYS + ["lock_app_1"]),
+          f"the lock does not record lock_app's edge to the core {app_lock['core']}: {app_entry}")
+    # The lock found the BLAKE3; the tag may pin by it.
+    with_app = pinned + [wanted_library(mirror, "lock_app-v1.0.0", blake3=app_entry["blake3"])]
+    ws.set_tags(toolchain_tags + lock_tags(with_app))
+    ws.build("//locked:app_json", distdir, ok=False, expect=(
+        f"{LOCK_LABEL} was made for other bosatsu_imports.dep tags (changed: lock_app_1); {repin}",))
+    ws.run(*pin)
+    with_core = lock_file.read_bytes()
+    check(json.loads(with_core)["wanted"]["lock_app_1"]["hashes"] == [f"blake3:{app_entry['blake3']}"] and
+          json.loads(with_core)["libraries"] == app_lock["libraries"],
+          "pinning lock_app by BLAKE3 changed more than the lock's copy of the tag")
+    ws.build("//locked:app_json", *targets, distdir)
+    check(json.loads((out / "app_json.json").read_bytes()) == 2,
+          "lock_app did not evaluate against the toolchain's core library")
+    app_context = [path.read_text() for path in
+                   ws.root.glob(f"bazel-bin/external/{LOCK_REPO}__lock_app_1/lib.dependency_context.json")]
+    check(len(app_context) == 1 and f'"name":"{app_lock["core"]["name"]}"' in app_context[0],
+          f"lock_app's dependency context does not hold the core library: {app_context}")
+    print("ok: a locked release that depends on the core library builds against the toolchain's, "
+          "and a dep tag may pin by BLAKE3")
+
+    other_core = json.loads(with_core)
+    other_core["core"]["sha256"] = hashlib.sha256(b"another core").hexdigest()
+    lock_file.write_text(json.dumps(other_core))
+    another = (f"{LOCK_LABEL} was made with the core library core_alpha", f"run `bazel run {PIN}` to lock again")
+    ws.build("//locked:core_json", ok=False, expect=another)
+    ws.build("//locked:app_json", distdir, ok=False, expect=another)
+    ws.run(*pin)
+    check(lock_file.read_bytes() == with_core, "the pin did not restore the toolchain's core library")
+    ws.set_tags(toolchain_tags + lock_tags(pinned))
+    ws.run(*pin)
+    check(lock_file.read_bytes() == repinned, "the lock without lock_app is not the lock that was there before it")
+    ws.set_tags(tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256) + lock_tags(pinned))
+    ws.build(*targets, distdir, ok=False, expect=(
+        f"{LOCK_LABEL} was made with a toolchain core library, and the toolchain now has none; {repin}",))
+    ws.run(*pin)
+    check("core" not in json.loads(lock_file.read_bytes()), "a toolchain with no core library locked one")
+    ws.build(*targets, distdir)
+    print("ok: a lock made with another core library, or for a toolchain with one, is stale")
+
+    for tags, message in [
+        (lock_tags(pinned, lock=False), '"parser": dep tags need a bosatsu_imports.lock tag'),
+        (lock_tags(pinned + [wanted_library(mirror, "lock_dep-v1.0.0")]),
+         '"lock_dep": versions 1.1.0 and 1.0.0 are both wanted'),
+        (lock_tags([dict(pinned[0], sha256="sha256:" + parser_sha256)] + pinned[1:]),
+         '"parser": sha256 must be 64 lowercase hexadecimal digits'),
+        (lock_tags([dict(pinned[0], name="the parser")] + pinned[1:]),
+         '"the parser": the name must be nonempty and hold only letters, digits'),
+        (lock_tags([dict(pinned[0], version="one")] + pinned[1:]),
+         '"parser": version must start with a major version number'),
+    ]:
+        ws.set_tags(toolchain_tags + tags)
+        ws.build("--nobuild", "//locked:parser_json", ok=False, expect=("bosatsu_imports.dep " + message,))
+    second_lock = lock_tags(pinned).replace(
+        "use_repo(", starlark_call("imports.lock", file="//locked:other_lock.json") + "use_repo(")
+    ws.set_tags(toolchain_tags + second_lock)
+    ws.build("--nobuild", "//locked:parser_json", ok=False, expect=(
+        "bosatsu_imports.lock: the root module declares 2 lock tags; one lock holds every dep tag",))
+    taken = starlark_call("imports.library", name="bosatsu_deps", version="1.0.0", sha256=parser_sha256,
+                          uris=[parser_file.as_uri()])
+    ws.set_tags(toolchain_tags + lock_tags(pinned).replace("use_repo(", taken + "use_repo("))
+    ws.build("--nobuild", "//locked:parser_json", ok=False, expect=(
+        "the name belongs to the lock's repositories; pick another",))
+    print("ok: invalid bosatsu_imports dep, lock and library tags are rejected")
+
+
 GAZELLE = REPO / "rules_bosatsu_gazelle"
 HEADER_FIXTURES = GAZELLE / "headers" / "testdata"
 GAZELLE_FIXTURE = RULES / "tests" / "gazelle"
@@ -2225,6 +2514,8 @@ def main() -> None:
         binary_cases(bazel, checkout)
         bazel.shutdown()
         import_cases(bazel, checkout)
+        bazel.shutdown()
+        lock_cases(bazel, checkout, candidate, candidate_sha256)
         bazel.shutdown()
         gazelle_cases(bazel, checkout, candidate)
         bazel.shutdown()

@@ -3,16 +3,29 @@ package dev.bosatsu
 import _root_.bosatsu.{TypedAst => proto}
 import cats.{Eq, Hash}
 import cats.collections.HashMap
+import cats.data.NonEmptyList
 import cats.effect.{IO, Resource}
 import cats.implicits._
 import cats.effect.unsafe.implicits.global
 import dev.bosatsu.hashing.{Algo, HashValue}
-import dev.bosatsu.library.{Command, Version}
+import dev.bosatsu.library.{
+  Command,
+  LibraryDigests,
+  LibraryLock,
+  LibraryLocker,
+  LockKey,
+  Name,
+  Version,
+  WantedLibrary
+}
+import com.sun.net.httpserver.HttpServer
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, File, InputStream, PrintStream}
+import java.net.{InetAddress, InetSocketAddress}
 import java.nio.file.{Files, Path, Paths}
 import java.util.Comparator
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
+import scala.collection.immutable.SortedMap
 
 class IOPlatformIOTest extends munit.ScalaCheckSuite {
   private val genRegion: Gen[Region] =
@@ -219,6 +232,167 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         // the copy is then a cache hit of its own
         again <- cas.fetchIfNeeded(dep)
         _ = assertEquals(again.values.toList, unchanged)
+      } yield ()
+      check.unsafeRunSync()
+    }
+  }
+
+  /** Serve `files` by path on this machine, and `/moved` as a redirect to
+    * `/dep.bosatsu_lib`; any other path is not found.
+    */
+  private def withHttpServer[A](files: List[(String, Bytes)])(fn: String => IO[A]): IO[A] =
+    Resource.make(IO.blocking {
+      val server = HttpServer.create(
+        new InetSocketAddress(InetAddress.getLoopbackAddress, 0),
+        0
+      )
+      server.createContext(
+        "/",
+        exchange => {
+          val requested = exchange.getRequestURI.getPath
+          files.collectFirst { case (path, bytes) if path == requested => bytes } match {
+            case Some(bytes) =>
+              exchange.sendResponseHeaders(200, bytes.length.toLong)
+              exchange.getResponseBody.write(bytes.copyToArray)
+            case None if requested == "/moved" =>
+              exchange.getResponseHeaders.add("Location", "/dep.bosatsu_lib")
+              exchange.sendResponseHeaders(302, -1L)
+            case None =>
+              exchange.sendResponseHeaders(404, -1L)
+          }
+          exchange.close()
+        }
+      )
+      server.start()
+      server
+    })(server => IO.blocking(server.stop(0)))
+      .use(server => fn(s"http://127.0.0.1:${server.getAddress.getPort}"))
+
+  private val lockDep = proto.Library(
+    name = "dep",
+    descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto)))
+  )
+  private val lockDepBytes = Bytes.fromMessage(lockDep)
+  private val lockDepDigests = LibraryDigests.ofBytes(lockDepBytes)
+
+  test("downloads with and without a known hash follow redirects and report each failure") {
+    withTempDir { dir =>
+      val check = withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
+        val kept = dir.resolve("kept").resolve("dep.bosatsu_lib")
+        val wrong = dir.resolve("wrong.bosatsu_lib")
+        val sha256 = lockDepDigests.sha256
+        for {
+          direct <- IOPlatformIO.fetchBytes(s"$base/dep.bosatsu_lib")
+          _ = assert(direct.exists(_.sameBytes(lockDepBytes)), direct)
+          moved <- IOPlatformIO.fetchBytes(s"$base/moved")
+          _ = assert(moved.exists(_.sameBytes(lockDepBytes)), moved)
+          missing <- IOPlatformIO.fetchBytes(s"$base/missing")
+          _ = assertEquals(
+            missing.left.map(Some(_)),
+            Left(Some(PlatformIO.FetchFailure.HttpStatus(s"$base/missing", "404 Not Found")))
+          )
+          malformed <- IOPlatformIO.fetchBytes("http://[not a uri")
+          _ = assert(
+            malformed.left.exists {
+              case PlatformIO.FetchFailure.Network(uri, _) => uri == "http://[not a uri"
+              case _                                       => false
+            },
+            malformed
+          )
+          // Nothing listens on a port this machine just gave back.
+          closed <- withHttpServer(Nil)(IO.pure)
+          refused <- IOPlatformIO.fetchBytes(s"$closed/dep.bosatsu_lib")
+          _ = assert(
+            refused.left.exists {
+              case PlatformIO.FetchFailure.Network(_, _) => true
+              case _                                     => false
+            },
+            refused
+          )
+
+          stored <- IOPlatformIO.fetchHash(Algo.sha256Algo, sha256, kept, s"$base/moved")
+          _ = assertEquals(stored, Right(()))
+          onDisk <- IOPlatformIO.readBytes(kept)
+          _ = assert(onDisk.sameBytes(lockDepBytes))
+          other = HashValue[Algo.Sha256]("0" * 64)
+          mismatch <- IOPlatformIO.fetchHash(Algo.sha256Algo, other, wrong, s"$base/dep.bosatsu_lib")
+          _ = assertEquals(
+            mismatch,
+            Left(
+              PlatformIO.FetchHashFailure.HashMismatch(
+                s"$base/dep.bosatsu_lib",
+                other.toIdent,
+                sha256.toIdent
+              )
+            )
+          )
+          absent <- IOPlatformIO.fetchHash(Algo.sha256Algo, sha256, wrong, s"$base/missing")
+          _ = assertEquals(
+            absent,
+            Left(PlatformIO.FetchHashFailure.HttpStatus(s"$base/missing", "404 Not Found"))
+          )
+          wrongExists <- IOPlatformIO.fileExists(wrong)
+          _ = assert(!wrongExists)
+        } yield ()
+      }
+      check.unsafeRunSync()
+    }
+  }
+
+  test("a lock is made from file and http URIs, and again from its store alone") {
+    withTempDir { dir =>
+      def userLibrary(depUri: String): proto.Library =
+        proto.Library(
+          name = "user",
+          descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto))),
+          privateDependencies = List(
+            proto.LibDependency(
+              "dep",
+              Some(
+                proto.LibDescriptor(Some(Version(1, 0, 0).toProto), lockDepDigests.idents, List(depUri))
+              )
+            )
+          )
+        )
+      val userFile = dir.resolve("local dir").resolve("user.bosatsu_lib")
+      val wanted = WantedLibrary(
+        Name("user"),
+        Version(1, 0, 0),
+        NonEmptyList.one(userFile.toUri.toString),
+        Nil
+      )
+      def request(previous: Option[LibraryLock]) =
+        LibraryLocker.Request(
+          SortedMap(wanted.key -> wanted),
+          None,
+          previous,
+          dir.resolve("cas")
+        )
+
+      val check = for {
+        made <- withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
+          val user = userLibrary(s"$base/dep.bosatsu_lib")
+          IOPlatformIO.writeFileSetAtomic(List(userFile -> Bytes.fromMessage(user))) *>
+            LibraryLocker.lock(IOPlatformIO, request(None)).map(_ -> user)
+        }
+        (lock, user) = made
+        _ = assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "user_1"))
+        _ = assertEquals(lock.libraries(LockKey(Name("dep"), 1L)).digests, lockDepDigests)
+        _ = assertEquals(
+          lock.libraries(wanted.key).digests,
+          LibraryDigests.ofBytes(Bytes.fromMessage(user))
+        )
+        _ = assertEquals(lock.libraries(wanted.key).uris, List(userFile.toUri.toString))
+        // The server is gone and so is the file: the store and the old lock
+        // are enough, and give the same bytes.
+        _ <- IO.blocking(Files.delete(userFile))
+        again <- LibraryLocker.lock(IOPlatformIO, request(Some(lock)))
+        _ = assertEquals(again.render, lock.render)
+        cold <- LibraryLocker.lock(IOPlatformIO, request(None)).attempt
+        _ = assert(
+          cold.left.exists(_.getMessage.startsWith("cannot read user 1.0.0, which is wanted:")),
+          cold
+        )
       } yield ()
       check.unsafeRunSync()
     }

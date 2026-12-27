@@ -1,6 +1,7 @@
 package dev.bosatsu.library
 
 import _root_.bosatsu.{TypedAst => proto}
+import cats.data.NonEmptyList
 import cats.syntax.all._
 import dev.bosatsu.Bytes
 import dev.bosatsu.hashing.{Algo, HashValue, Hashed}
@@ -70,7 +71,14 @@ final private[bosatsu] case class LibraryDigests(
     blake3: HashValue[Algo.Blake3],
     sha256: HashValue[Algo.Sha256]
 ) {
-  def idents: List[String] = List(blake3.toIdent, sha256.toIdent)
+  /** Both digests as pins: BLAKE3, then SHA-256. */
+  def hashes: NonEmptyList[Algo.WithAlgo[HashValue]] =
+    NonEmptyList.of[Algo.WithAlgo[HashValue]](
+      Algo.WithAlgo(Algo.blake3Algo, blake3),
+      Algo.WithAlgo(Algo.sha256Algo, sha256)
+    )
+
+  def idents: List[String] = hashes.toList.map(_.toIdent)
 
   private def hex(kind: LibraryDigests.PinKind): String =
     kind match {

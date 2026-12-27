@@ -61,21 +61,38 @@ def display_label(label):
         return str(label)
     return "//{}:{}".format(label.package, label.name)
 
-def library_context_entry(library, name, version, sha256):
+def library_context_entry(library, name, version, sha256, stands_in_for):
     """The `tool inspect-library` dependency-context entry for one library file.
 
     The entry pins the file by its SHA-256. A library reached along several
     paths yields the same struct, so depsets of entries hold it once.
+
+    `stands_in_for` lists the older versions of the same major version whose
+    recorded edges this release answers. They are sorted, so the entry and
+    the context file written from it do not depend on the order a caller
+    listed them in.
     """
-    return struct(library = library, name = name, version = version, sha256 = sha256)
+    return struct(
+        library = library,
+        name = name,
+        sha256 = sha256,
+        stands_in_for = tuple(sorted(stands_in_for)),
+        version = version,
+    )
 
 def _json_library(entry):
-    return json.encode({
+    fields = {
         "hashes": ["sha256:" + entry.sha256],
         "name": entry.name,
         "path": entry.library.path,
         "version": entry.version,
-    })
+    }
+
+    # Left out when empty, so a build with no stand-ins writes the same bytes
+    # as before and a compiler that predates the field still reads them.
+    if entry.stands_in_for:
+        fields["stands_in_for"] = list(entry.stands_in_for)
+    return json.encode(fields)
 
 def library_identity(name, version):
     """The JSON identity of a library, as `tool emit-c` reads `library_roots`."""

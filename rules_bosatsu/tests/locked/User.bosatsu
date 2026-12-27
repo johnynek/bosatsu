@@ -1,0 +1,8 @@
+package Demo/Locked
+
+from Lock/Dep import second
+from Lock/User import total
+
+export rendered
+
+rendered = (total, second)

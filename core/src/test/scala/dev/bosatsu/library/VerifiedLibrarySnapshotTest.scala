@@ -31,6 +31,7 @@ class VerifiedLibrarySnapshotTest extends munit.ScalaCheckSuite {
       readPackages,
       readLibrary,
       fetchHash,
+      fetchBytes,
       fsDataType,
       pendingOutputPath,
       withTempDirectoryIn,
