@@ -73,9 +73,9 @@ quote = fee(Shipping)
 test = Assertion(quote.eq_Int(5), "shipping costs 5")
 ```
 
-`Delivery()` exports the type and both constructors. Exporting `quote`
-makes it available to evaluate by name. The final value, `test`, checks
-the shipping fee.
+`Delivery()` exports the type and both constructors. The package also
+exports the function `fee` and the value `quote`. The final value, `test`,
+checks the shipping fee.
 
 ## Check, evaluate and test
 
@@ -89,6 +89,10 @@ Run these commands from the project root.
 
 `check` succeeds quietly. `eval` prints `5: Bosatsu/Predef::Int`, and
 `test` reports one passing test.
+
+You can [evaluate](debugging_with_eval.html) an exported value such as
+`quote` or the package's final top-level value. Try
+`./bosatsu eval --main MyLib/Delivery` to inspect `test` without exporting it.
 
 Try adding `Express` to the enum and run `./bosatsu check` again. The
 compiler reports `non-total match, missing: Express`. Add
