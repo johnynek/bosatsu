@@ -194,9 +194,9 @@ private[bosatsu] object LibraryLocker {
       edges: List[LibraryInspection.DescriptorEntry],
       file: Path
   ) {
-    def toLockRelease: LockRelease = {
+    def toLockRelease: LockRelease[Release[Path]] = {
       val (deps, exports) = edges.partition(_.visibility == LibraryDependencyVisibility.Private)
-      LockRelease(identity, exports.map(_.identity), deps.map(_.identity))
+      LockRelease(identity, exports.map(_.identity), deps.map(_.identity), this)
     }
   }
 
@@ -403,14 +403,6 @@ private[bosatsu] object LibraryLocker {
             .map(release => (read.updated(need.identity, release), release))
       }
 
-    /** A release the crawl read. Selection names only releases it was given. */
-    private def held(read: Read, identity: LibraryIdentity): Step[Release[Path]] =
-      lift(
-        read.get(identity).toRight(
-          LockError.Selection(LockResolveError.UnreadRelease(identity, None))
-        )
-      )
-
     private def edgeNeed(of: LibraryIdentity, edge: LibraryInspection.DescriptorEntry): Need =
       Need(edge.identity, PinSource.Edge(of), NonEmptyList.fromList(edge.hashes), edge.uris)
 
@@ -434,12 +426,14 @@ private[bosatsu] object LibraryLocker {
           }
       }
 
-    /** Follow the history of `standIn` back to `recorded`, one release at a
-      * time. Each step goes to the oldest release the current one links to
-      * that is not older than `recorded`, and is read by the link's hashes.
+    /** Follow the history of `standIn` back to `built`, the release that
+      * dependents were built against, one release at a time. Each step goes
+      * to the oldest release the current one links to that is not older
+      * than `built`, and is read by the link's hashes.
       */
-    private def prove(read: Read, standIn: Release[Path], recorded: Version): Step[Read] = {
+    private def prove(read: Read, standIn: Release[Path], built: Release[Path]): Step[Read] = {
       val name = standIn.identity._1
+      val recorded = built.identity._2
 
       def step(state: (Read, Release[Path])): Step[Either[(Read, Release[Path]), Read]] = {
         val (done, at) = state
@@ -454,15 +448,13 @@ private[bosatsu] object LibraryLocker {
               case Some(pins) if Ordering[Version].equiv(version, recorded) =>
                 // The walk has arrived: the link must name the release that
                 // the dependents were built against.
-                held(done, (name, recorded)).flatMap { release =>
-                  lift(
-                    checkPins(libraryIdentityText(release.identity), pins, release.digests)
-                      .bimap(
-                        LockError.HistoryDisagrees(standIn.identity, recorded, at.identity, _),
-                        _ => Right(done)
-                      )
-                  )
-                }
+                lift(
+                  checkPins(libraryIdentityText(built.identity), pins, built.digests)
+                    .bimap(
+                      LockError.HistoryDisagrees(standIn.identity, recorded, at.identity, _),
+                      _ => Right(done)
+                    )
+                )
               case Some(pins) =>
                 obtain(
                   done,
@@ -541,45 +533,46 @@ private[bosatsu] object LibraryLocker {
         // Each replaced version needs its proof. Releases read on the way
         // are kept, so two walks through one history share their reads.
         _ <- selected.foldM(read) { (done, release) =>
-          release.standsInFor.toList.foldM(done) { (soFar, recorded) =>
-            held(soFar, release.identity).flatMap(prove(soFar, _, recorded))
-          }
+          release.standsInFor.values.toList.foldM(done)(prove(_, release.held, _))
         }
-        standIns = (release: SelectedRelease) =>
-          release.standsInFor.toList.map(LockStandIn(_, StandInEvidence.History))
-        libraries <- resolution.libraries.toList.traverse { case (key, release) =>
-          held(read, release.identity).flatMap { library =>
+        standIns = (release: SelectedRelease[Release[Path]]) =>
+          release.standsInFor.keys.toList.map(LockStandIn(_, StandInEvidence.History))
+        libraries <- lift(
+          resolution.libraries.toList.traverse { case (key, release) =>
             // The wanted URIs first, as given, then the others in order.
             val wantedUris = request.wanted.get(key).toList.flatMap(_.uris.toList)
             val named = wantedUris :::
               (uris.getOrElse(release.identity, Nil).to(SortedSet) -- wantedUris).toList
-            lift(
-              Either.cond(
-                named.nonEmpty,
-                key -> ((
-                  library,
-                  LockedLibrary(
-                    release.identity._1,
-                    release.identity._2,
-                    library.digests,
-                    named,
-                    release.exports.toList,
-                    release.deps.toList,
-                    standIns(release)
-                  )
-                )),
-                LockError.NoUris(release.identity)
-              )
+            Either.cond(
+              named.nonEmpty,
+              key -> ((
+                release.held,
+                LockedLibrary(
+                  release.identity._1,
+                  release.identity._2,
+                  release.held.digests,
+                  named,
+                  release.exports.toList,
+                  release.deps.toList,
+                  standIns(release)
+                )
+              )),
+              LockError.NoUris(release.identity)
             )
           }
-        }
-        lockedCore = (core, resolution.core).mapN { (held, release) =>
-          LockedCore(held.identity._1, held.identity._2, held.digests, standIns(release))
+        )
+        lockedCore = resolution.core.map { release =>
+          LockedCore(
+            release.identity._1,
+            release.identity._2,
+            release.held.digests,
+            standIns(release)
+          )
         }
         _ <- NonEmptyList.fromList(roots).traverse_ { wantedRoots =>
             checkBuild(
               wantedRoots,
-              (core.toList.map(held => held -> lockedCore.toList.flatMap(_.standsInFor)) :::
+              (resolution.core.toList.map(release => release.held -> standIns(release)) :::
                 libraries.map { case (_, (held, locked)) => held -> locked.standsInFor }).map {
                 case (held, standsInFor) =>
                   LibraryInspection.DeclaredLibraryFile(

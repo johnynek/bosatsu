@@ -769,6 +769,18 @@ class LibraryLockerTest extends munit.FunSuite {
       Left("output deps.json refers to runtime input deps.json")
     )
 
+    // What the locker refuses is the command's error, and nothing is written.
+    val tooOld = remote(dep10, dep101, dep11, needs11).withFile(
+      path("deps.json"),
+      MemoryMain.FileContent.Str(
+        LibraryLock.wantedListJson(List(dep10.wanted(pinned = true), needs11.wanted(pinned = true))).render
+      )
+    ).get
+    assertEquals(
+      runTool(tooOld, args*).map(_._1.get(path("out/deps.lock.json"))),
+      Left("dep 1.0.0 is wanted, but other 1.0.0 needs dep 1.1.0: change the wanted version to 1.1.0")
+    )
+
     // The core file comes from the toolchain.
     val app = onCore(core100)
     val withCore = remote(core100, core101, app).withFile(

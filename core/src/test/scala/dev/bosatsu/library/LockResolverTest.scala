@@ -12,14 +12,19 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
   private def key(name: String, major: Long): LockKey = LockKey(Name(name), major)
 
+  /** What these tests hold for a release is its identity, so they can tell
+    * whose is handed back.
+    */
+  private type Held = LibraryIdentity
+
   private def release(
       identity: LibraryIdentity,
       exports: List[LibraryIdentity],
       deps: List[LibraryIdentity]
-  ): (LibraryIdentity, LockRelease) =
-    identity -> LockRelease(identity, exports, deps)
+  ): (LibraryIdentity, LockRelease[Held]) =
+    identity -> LockRelease(identity, exports, deps, identity)
 
-  private def leaf(identity: LibraryIdentity): (LibraryIdentity, LockRelease) =
+  private def leaf(identity: LibraryIdentity): (LibraryIdentity, LockRelease[Held]) =
     release(identity, Nil, Nil)
 
   private def wanted(identities: LibraryIdentity*): SortedMap[LockKey, Version] =
@@ -27,19 +32,19 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
   private def resolve(
       want: SortedMap[LockKey, Version],
-      releases: (LibraryIdentity, LockRelease)*
-  ): Either[LockResolveError, LockResolution] =
+      releases: (LibraryIdentity, LockRelease[Held])*
+  ): Either[LockResolveError, LockResolution[Held]] =
     LockResolver.resolve(want, None, releases.to(SortedMap))
 
-  private def versions(resolution: LockResolution): Map[String, String] =
+  private def versions(resolution: LockResolution[Held]): Map[String, String] =
     resolution.libraries.iterator.map { case (lockKey, selected) =>
       lockKey.text -> selected.identity._2.render
     }.toMap
 
-  private def standIns(resolution: LockResolution): Map[String, List[String]] =
+  private def standIns(resolution: LockResolution[Held]): Map[String, List[String]] =
     resolution.libraries.iterator.collect {
       case (lockKey, selected) if selected.standsInFor.nonEmpty =>
-        lockKey.text -> selected.standsInFor.toList.map(_.render)
+        lockKey.text -> selected.standsInFor.keys.toList.map(_.render)
     }.toMap
 
   test("a key is the name with the major version") {
@@ -65,6 +70,13 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       Map("user_1" -> "1.0.0", "other_1" -> "1.0.0", "dep_1" -> "1.1.0")
     )
     assertEquals(standIns(resolution), Map("dep_1" -> List("1.0.0")))
+    // Each release comes back with what the caller holds for it, and so does
+    // the release it replaces.
+    assertEquals(resolution.libraries(key("dep", 1)).held, id("dep", "1.1.0"))
+    assertEquals(
+      resolution.libraries(key("dep", 1)).standsInFor.toList,
+      List(Version.unsafe("1.0.0") -> id("dep", "1.0.0"))
+    )
     assertEquals(resolution.libraries(key("user", 1)).exports, SortedSet(key("dep", 1)))
     assertEquals(resolution.libraries(key("user", 1)).deps, SortedSet.empty[LockKey])
     assertEquals(resolution.libraries(key("other", 1)).exports, SortedSet.empty[LockKey])
@@ -241,8 +253,8 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
   private def withCore(
       want: SortedMap[LockKey, Version],
-      releases: (LibraryIdentity, LockRelease)*
-  ): Either[LockResolveError, LockResolution] =
+      releases: (LibraryIdentity, LockRelease[Held])*
+  ): Either[LockResolveError, LockResolution[Held]] =
     LockResolver.resolve(want, Some(core), releases.to(SortedMap))
 
   test("the core is the toolchain's, whatever version the libraries were built against") {
@@ -256,8 +268,8 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
     assertEquals(versions(resolution), Map("user_1" -> "1.0.0", "other_1" -> "1.0.0"))
     assertEquals(
-      resolution.core.map(selected => (selected.identity, selected.standsInFor.toList.map(_.render))),
-      Some((core, List("10.0.0")))
+      resolution.core.map(selected => (selected.identity, selected.held, selected.standsInFor.toList)),
+      Some((core, core, List(Version.unsafe("10.0.0") -> id("core_alpha", "10.0.0"))))
     )
     assertEquals(resolution.libraries(key("user", 1)).deps, SortedSet(key("core_alpha", 10)))
 
@@ -351,12 +363,12 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     minor <- List(0, 1, 2)
   } yield Version(major, minor, 0)
 
-  private val genGraph: Gen[SortedMap[LibraryIdentity, LockRelease]] = {
+  private val genGraph: Gen[SortedMap[LibraryIdentity, LockRelease[Held]]] = {
     val all = for {
       index <- names.indices.toList
       version <- versionsOf
     } yield (index, version)
-    all.foldLeft(Gen.const(SortedMap.empty[LibraryIdentity, LockRelease])) {
+    all.foldLeft(Gen.const(SortedMap.empty[LibraryIdentity, LockRelease[Held]])) {
       case (genSoFar, (index, version)) =>
         val later = for {
           name <- names.drop(index + 1).toList
@@ -374,12 +386,12 @@ class LockResolverTest extends munit.ScalaCheckSuite {
           // One edge for each name, as a published library has.
           val oneEach = picked.groupBy(_._1.name).values.map(_.head).toList.sorted
           val (exports, deps) = oneEach.splitAt(split.min(oneEach.size))
-          soFar.updated(identity, LockRelease(identity, exports, deps))
+          soFar.updated(identity, LockRelease(identity, exports, deps, identity))
         }
     }
   }
 
-  private val genRequest: Gen[(SortedMap[LockKey, Version], SortedMap[LibraryIdentity, LockRelease])] =
+  private val genRequest: Gen[(SortedMap[LockKey, Version], SortedMap[LibraryIdentity, LockRelease[Held]])] =
     for {
       graph <- genGraph
       count <- Gen.choose(1, 4)
@@ -412,15 +424,16 @@ class LockResolverTest extends munit.ScalaCheckSuite {
           }
           selected.foreach { case (lockKey, release) =>
             assertEquals(LockKey.of(release.identity), lockKey)
+            assertEquals(release.held, release.identity)
             // Every edge it recorded is answered, by a release that is not older.
             graph(release.identity).edges.foreach { recorded =>
               val answer = selected(LockKey.of(recorded)).identity._2
               assert(Ordering[Version].gteq(answer, recorded._2))
               if (Ordering[Version].gt(answer, recorded._2))
-                assert(selected(LockKey.of(recorded)).standsInFor(recorded._2))
+                assertEquals(selected(LockKey.of(recorded)).standsInFor.get(recorded._2), Some(recorded))
             }
             // A stand-in is newer than, and of the major of, what it replaces.
-            release.standsInFor.foreach { older =>
+            release.standsInFor.keys.foreach { older =>
               assert(DeclaredReleases.checkStandIn(lockKey.name, release.identity._2, older).isRight)
             }
           }
@@ -440,7 +453,11 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     Prop.forAll(genRequest) { case (want, graph) =>
       val stranger = id("zz_unrelated", "1.0.0")
       assertEquals(
-        LockResolver.resolve(want, None, graph.updated(stranger, LockRelease(stranger, Nil, graph.keys.toList))),
+        LockResolver.resolve(
+          want,
+          None,
+          graph.updated(stranger, LockRelease(stranger, Nil, graph.keys.toList, stranger))
+        ),
         LockResolver.resolve(want, None, graph)
       )
     }
