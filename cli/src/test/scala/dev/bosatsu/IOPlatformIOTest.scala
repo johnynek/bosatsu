@@ -375,7 +375,8 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
           IOPlatformIO.writeFileSetAtomic(List(userFile -> Bytes.fromMessage(user))) *>
             LibraryLocker.lock(IOPlatformIO, request(None)).map(_ -> user)
         }
-        (lock, user) = made
+        (result, user) = made
+        lock = result.fold(error => fail(error.message), identity)
         _ = assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "user_1"))
         _ = assertEquals(lock.libraries(LockKey(Name("dep"), 1L)).digests, lockDepDigests)
         _ = assertEquals(
@@ -387,10 +388,10 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         // are enough, and give the same bytes.
         _ <- IO.blocking(Files.delete(userFile))
         again <- LibraryLocker.lock(IOPlatformIO, request(Some(lock)))
-        _ = assertEquals(again.render, lock.render)
-        cold <- LibraryLocker.lock(IOPlatformIO, request(None)).attempt
+        _ = assertEquals(again.map(_.render), Right(lock.render))
+        cold <- LibraryLocker.lock(IOPlatformIO, request(None))
         _ = assert(
-          cold.left.exists(_.getMessage.startsWith("cannot read user 1.0.0, which is wanted:")),
+          cold.left.exists(_.message.startsWith("cannot read user 1.0.0, which is wanted:")),
           cold
         )
       } yield ()

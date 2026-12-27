@@ -24,6 +24,7 @@ import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
 import scala.scalajs.js
 import scala.scalajs.js.annotation.JSImport
+import scala.scalajs.js.typedarray.Uint8Array
 import _root_.bosatsu.{TypedAst => proto}
 
 @js.native
@@ -47,15 +48,48 @@ private object DocumentChmod extends js.Function2[String, Int, js.Promise[Unit]]
 }
 
 @js.native
+private trait NodeHttpRequest extends js.Object {
+  val url: String = js.native
+}
+
+@js.native
+private trait NodeHttpResponse extends js.Object {
+  def writeHead(status: Int): js.Any = js.native
+  def writeHead(status: Int, headers: js.Dictionary[String]): js.Any = js.native
+  def end(): js.Any = js.native
+  def end(body: Uint8Array): js.Any = js.native
+}
+
+@js.native
+private trait NodeHttpAddress extends js.Object {
+  val port: Int = js.native
+}
+
+@js.native
+private trait NodeHttpServer extends js.Object {
+  def listen(port: Int, host: String, listening: js.Function0[Unit]): js.Any = js.native
+  def address(): NodeHttpAddress = js.native
+  def closeAllConnections(): Unit = js.native
+  def close(closed: js.Function0[Unit]): js.Any = js.native
+}
+
+@js.native
 @JSImport("http", "createServer")
-private object NodeCreateServer extends js.Function1[js.Function2[js.Dynamic, js.Dynamic, Unit], js.Dynamic] {
-  def apply(handler: js.Function2[js.Dynamic, js.Dynamic, Unit]): js.Dynamic = js.native
+private object NodeCreateServer
+    extends js.Function1[js.Function2[NodeHttpRequest, NodeHttpResponse, Unit], NodeHttpServer] {
+  def apply(handler: js.Function2[NodeHttpRequest, NodeHttpResponse, Unit]): NodeHttpServer =
+    js.native
+}
+
+@js.native
+private trait NodeFileUrl extends js.Object {
+  val href: String = js.native
 }
 
 @js.native
 @JSImport("url", "pathToFileURL")
-private object NodePathToFileUrl extends js.Function1[String, js.Dynamic] {
-  def apply(path: String): js.Dynamic = js.native
+private object NodePathToFileUrl extends js.Function1[String, NodeFileUrl] {
+  def apply(path: String): NodeFileUrl = js.native
 }
 
 class Fs2PlatformIOTest extends FunSuite {
@@ -64,18 +98,18 @@ class Fs2PlatformIOTest extends FunSuite {
     */
   private def withHttpServer[A](files: List[(String, Bytes)])(fn: String => IO[A]): IO[A] =
     Resource.make(
-      IO.async_[js.Dynamic] { done =>
+      IO.async_[NodeHttpServer] { done =>
         val server = NodeCreateServer { (request, response) =>
-          val requested = request.url.asInstanceOf[String]
+          val requested = request.url
           files.collectFirst { case (path, bytes) if path == requested => bytes } match {
             case Some(bytes) =>
-              val body = new js.typedarray.Uint8Array(
+              val body = new Uint8Array(
                 js.Array(bytes.copyToArray.toIndexedSeq.map(byte => (byte & 0xff).toShort)*)
               )
               val _ = response.writeHead(200)
               val _ = response.end(body)
             case None if requested == "/moved" =>
-              val _ = response.writeHead(302, js.Dynamic.literal(Location = "/dep.bosatsu_lib"))
+              val _ = response.writeHead(302, js.Dictionary("Location" -> "/dep.bosatsu_lib"))
               val _ = response.end()
             case None =>
               val _ = response.writeHead(404)
@@ -87,10 +121,10 @@ class Fs2PlatformIOTest extends FunSuite {
       }
     ) { server =>
       IO.async_[Unit] { done =>
-        val _ = server.closeAllConnections()
+        server.closeAllConnections()
         val _ = server.close((() => done(Right(()))): js.Function0[Unit])
       }
-    }.use(server => fn(s"http://127.0.0.1:${server.address().port.asInstanceOf[Int]}"))
+    }.use(server => fn(s"http://127.0.0.1:${server.address().port}"))
 
   private val lockDep = proto.Library(
     name = "dep",
@@ -178,7 +212,7 @@ class Fs2PlatformIOTest extends FunSuite {
           )
         )
       val userFile = dir / "local dir" / "user.bosatsu_lib"
-      val userUri = NodePathToFileUrl(userFile.toString).href.asInstanceOf[String]
+      val userUri = NodePathToFileUrl(userFile.toString).href
       val wanted = WantedLibrary(
         Name("user"),
         Version(1, 0, 0),
@@ -199,7 +233,8 @@ class Fs2PlatformIOTest extends FunSuite {
           Fs2PlatformIO.writeFileSetAtomic(List(userFile -> Bytes.fromMessage(user))) *>
             LibraryLocker.lock(Fs2PlatformIO, request(None)).map(_ -> user)
         }
-        (lock, user) = made
+        (result, user) = made
+        lock = result.fold(error => fail(error.message), identity)
         _ = assert(userUri.contains("local%20dir"), userUri)
         _ = assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "user_1"))
         _ = assertEquals(lock.libraries(LockKey(Name("dep"), 1L)).digests, lockDepDigests)
@@ -212,10 +247,10 @@ class Fs2PlatformIOTest extends FunSuite {
         // are enough, and give the same bytes.
         _ <- Files.forIO.delete(userFile)
         again <- LibraryLocker.lock(Fs2PlatformIO, request(Some(lock)))
-        _ = assertEquals(again.render, lock.render)
-        cold <- LibraryLocker.lock(Fs2PlatformIO, request(None)).attempt
+        _ = assertEquals(again.map(_.render), Right(lock.render))
+        cold <- LibraryLocker.lock(Fs2PlatformIO, request(None))
         _ = assert(
-          cold.left.exists(_.getMessage.startsWith("cannot read user 1.0.0, which is wanted:")),
+          cold.left.exists(_.message.startsWith("cannot read user 1.0.0, which is wanted:")),
           cold
         )
       } yield ()

@@ -15,10 +15,8 @@ hand-written `bosatsu_import`.
 
 load(":actions.bzl", "bosatsu_compiler")
 load(":providers.bzl", "BosatsuLibraryInfo", "library_context_entry")
+load(":repositories.bzl", "LOCK_HUB", "PIN", "WANTED_FILE")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
-
-# The command a stale or missing lock asks for.
-PIN = "bazel run @bosatsu_deps//:pin"
 
 _TOOLCHAIN_CORE = "@bosatsu_toolchains//:core"
 
@@ -76,7 +74,7 @@ def _bosatsu_lock_pin_impl(ctx):
                 "export {}={}\n".format(name, _sh_quote(value))
                 for name, value in sorted(compiler.env.items())
             ]),
-            needs_run = _sh_quote("@bosatsu_deps//:pin writes the lock into the workspace, so start it with `{}`".format(PIN)),
+            needs_run = _sh_quote("@{}//:pin writes the lock into the workspace, so start it with `{}`".format(LOCK_HUB, PIN)),
             needs_runfiles = "no runfiles directory beside $0",
         ),
         is_executable = True,
@@ -172,7 +170,7 @@ this one through `stands_in_for`.
 )
 
 def _bosatsu_stale_lock_impl(ctx):
-    fail("@bosatsu_deps//:{}: {}".format(ctx.label.name, ctx.attr.reason))
+    fail("@{}//:{}: {}".format(LOCK_HUB, ctx.label.name, ctx.attr.reason))
 
 bosatsu_stale_lock = rule(
     implementation = _bosatsu_stale_lock_impl,
@@ -198,7 +196,7 @@ def bosatsu_lock_hub_targets(*, core, has_core, libraries, lock, lock_path, stal
         name = "pin",
         core = _TOOLCHAIN_CORE if has_core else None,
         lock_path = lock_path,
-        wanted = "wanted.json",
+        wanted = WANTED_FILE,
         visibility = _PUBLIC,
     )
 

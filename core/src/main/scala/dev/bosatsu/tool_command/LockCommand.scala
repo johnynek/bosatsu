@@ -4,7 +4,7 @@ import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{Bytes, PlatformIO}
 import dev.bosatsu.library.{LibraryLock, LibraryLocker}
-import dev.bosatsu.tool.{BuildManifest, CliException, Output}
+import dev.bosatsu.tool.{BuildManifest, CliException, ExitCode, Output}
 import org.typelevel.paiges.Doc
 
 /** Select one release for each library name and major version that the wanted
@@ -58,7 +58,8 @@ object LockCommand {
                     .adaptError { case error =>
                       CliException.Basic(
                         show"$lockPath is not a lock this command wrote; delete it to lock " +
-                          show"afresh: ${error.getMessage}"
+                          show"afresh: ${error.getMessage}",
+                        ExitCode.Error
                       )
                     }
                 else moduleIOMonad.pure(None)
@@ -66,7 +67,10 @@ object LockCommand {
                 platform,
                 LibraryLocker.Request(wanted, corePath, previous, store)
               )
-            } yield Bytes.fromUTF8String(result.render)
+              selected <- moduleIOMonad.fromEither(
+                result.leftMap[Throwable](error => CliException.Basic(error.message, ExitCode.Error))
+              )
+            } yield Bytes.fromUTF8String(selected.render)
 
           val made = casPath.fold(platform.withTempPrefix("lock")(locked))(locked)
           lockMode match {
@@ -86,7 +90,8 @@ object LockCommand {
                   case _ =>
                     moduleIOMonad.raiseError[Output[Path]](
                       CliException.Basic(
-                        show"$lockPath is not the lock of the wanted libraries: lock again"
+                        show"$lockPath is not the lock of the wanted libraries: lock again",
+                        ExitCode.Error
                       )
                     )
                 }

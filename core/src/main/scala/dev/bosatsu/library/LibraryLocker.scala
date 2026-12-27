@@ -1,12 +1,13 @@
 package dev.bosatsu.library
 
 import _root_.bosatsu.{TypedAst => proto}
-import cats.data.NonEmptyList
+import cats.Monad
+import cats.data.{EitherT, NonEmptyList}
 import cats.syntax.all._
 import dev.bosatsu.{Bytes, PlatformIO}
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.Algo
-import dev.bosatsu.tool.{CliException, LibraryInspection}
+import dev.bosatsu.tool.LibraryInspection
 import java.net.URI
 import scala.collection.immutable.{SortedMap, SortedSet}
 import scala.util.Try
@@ -261,10 +262,13 @@ private[bosatsu] object LibraryLocker {
   private def failureText(error: Throwable): String =
     Option(error.getMessage).getOrElse(error.toString)
 
+  /** The lock, or why none can be made. A failure of the platform itself,
+    * such as a store that cannot be written, is raised in `F`.
+    */
   def lock[F[_], Path](
       platform: PlatformIO[F, Path],
       request: Request[Path]
-  ): F[LibraryLock] = new Locker(platform, request).lock
+  ): F[Either[LockError, LibraryLock]] = new Locker(platform, request).lock.value
 
   private final class Locker[F[_], Path](
       platform: PlatformIO[F, Path],
@@ -274,11 +278,16 @@ private[bosatsu] object LibraryLocker {
 
     private type Read = SortedMap[LibraryIdentity, Release[Path]]
 
-    private def fail[A](error: LockError): F[A] =
-      moduleIOMonad.raiseError(CliException.Basic(error.message))
+    /** A step of making the lock, which stops at the first reason it cannot
+      * be made.
+      */
+    private type Step[A] = EitherT[F, LockError, A]
 
-    private def lift[A](result: Either[LockError, A]): F[A] =
-      result.fold(fail, moduleIOMonad.pure)
+    private def fail[A](error: LockError): Step[A] =
+      EitherT.leftT[F, A](error)
+
+    private def lift[A](result: Either[LockError, A]): Step[A] =
+      EitherT.fromEither[F](result)
 
     /** The hashes the lock being replaced holds for each release. */
     private val previousPins: SortedMap[LibraryIdentity, NonEmptyList[String]] =
@@ -356,7 +365,7 @@ private[bosatsu] object LibraryLocker {
       }
 
     /** The first URI that gives the release, kept in the store. */
-    private def fromUris(need: Need): F[Release[Path]] =
+    private def fromUris(need: Need): Step[Release[Path]] = EitherT(
       need.uris.foldM[F, Either[List[(String, ReadFailure)], Release[Path]]](Left(Nil)) {
         case (done @ Right(_), _) => moduleIOMonad.pure(done)
         case (Left(failed), uri)  =>
@@ -371,16 +380,15 @@ private[bosatsu] object LibraryLocker {
                   .as(Right(Release(need.identity, digests, library, edges, files.head)))
             }
           }
-      }.flatMap {
-        case Right(release) => moduleIOMonad.pure(release)
-        case Left(failed)   =>
-          fail(LockError.NotRead(need.identity, need.source, failed.reverse))
+      }.map {
+        _.leftMap[LockError](failed => LockError.NotRead(need.identity, need.source, failed.reverse))
       }
+    )
 
     /** The release `need` asks for. One that was already read is checked
       * against the pins of this need.
       */
-    private def obtain(read: Read, need: Need): F[(Read, Release[Path])] =
+    private def obtain(read: Read, need: Need): Step[(Read, Release[Path])] =
       read.get(need.identity) match {
         case Some(release) =>
           lift(
@@ -390,13 +398,13 @@ private[bosatsu] object LibraryLocker {
             }
           ).as((read, release))
         case None =>
-          fromStore(need)
-            .flatMap(_.fold(fromUris(need))(moduleIOMonad.pure))
+          EitherT.liftF[F, LockError, Option[Release[Path]]](fromStore(need))
+            .flatMap(_.fold(fromUris(need))(EitherT.pure[F, LockError](_)))
             .map(release => (read.updated(need.identity, release), release))
       }
 
     /** A release the crawl read. Selection names only releases it was given. */
-    private def held(read: Read, identity: LibraryIdentity): F[Release[Path]] =
+    private def held(read: Read, identity: LibraryIdentity): Step[Release[Path]] =
       lift(
         read.get(identity).toRight(
           LockError.Selection(LockResolveError.UnreadRelease(identity, None))
@@ -410,9 +418,9 @@ private[bosatsu] object LibraryLocker {
     private type Uris = SortedMap[LibraryIdentity, List[String]]
 
     /** Read every release the needs reach through recorded edges. */
-    private def crawl(read: Read, needs: List[Need]): F[(Read, Uris)] =
-      moduleIOMonad.tailRecM((read, SortedMap.empty: Uris, needs)) {
-        case (done, uris, Nil)          => moduleIOMonad.pure(Right((done, uris)))
+    private def crawl(read: Read, needs: List[Need]): Step[(Read, Uris)] =
+      Monad[Step].tailRecM[(Read, Uris, List[Need]), (Read, Uris)]((read, SortedMap.empty, needs)) {
+        case (done, uris, Nil)          => EitherT.pure[F, LockError](Right((done, uris)))
         case (done, uris, need :: rest) =>
           obtain(done, need).map { case (next, release) =>
             val more =
@@ -430,10 +438,10 @@ private[bosatsu] object LibraryLocker {
       * time. Each step goes to the oldest release the current one links to
       * that is not older than `recorded`, and is read by the link's hashes.
       */
-    private def prove(read: Read, standIn: Release[Path], recorded: Version): F[Read] = {
+    private def prove(read: Read, standIn: Release[Path], recorded: Version): Step[Read] = {
       val name = standIn.identity._1
 
-      def step(state: (Read, Release[Path])): F[Either[(Read, Release[Path]), Read]] = {
+      def step(state: (Read, Release[Path])): Step[Either[(Read, Release[Path]), Read]] = {
         val (done, at) = state
         val steps = LibraryLocker.historySteps(at.library, at.identity._2, recorded)
         steps.headOption match {
@@ -469,24 +477,22 @@ private[bosatsu] object LibraryLocker {
         }
       }
 
-      moduleIOMonad.tailRecM((read, standIn))(step)
+      Monad[Step].tailRecM((read, standIn))(step)
     }
 
-    private def readCore(file: Path): F[Release[Path]] =
-      platform.readBytes(file).attempt.flatMap { result =>
-        val path = platform.pathToString(file)
-        lift(
-          result
-            .leftMap(error => ReadFailure.Unreadable(LibraryLocker.failureText(error)))
-            .flatMap(bytes => LibraryLocker.parse(bytes).map(bytes -> _))
-            .bimap(
-              LockError.BadCore(path, _),
-              { case (bytes, (identity, library, edges)) =>
-                Release(identity, LibraryDigests.ofBytes(bytes), library, edges, file)
-              }
-            )
-        )
+    private def readCore(file: Path): Step[Release[Path]] = EitherT(
+      platform.readBytes(file).attempt.map { result =>
+        result
+          .leftMap(error => ReadFailure.Unreadable(LibraryLocker.failureText(error)))
+          .flatMap(bytes => LibraryLocker.parse(bytes).map(bytes -> _))
+          .bimap(
+            LockError.BadCore(platform.pathToString(file), _),
+            { case (bytes, (identity, library, edges)) =>
+              Release(identity, LibraryDigests.ofBytes(bytes), library, edges, file)
+            }
+          )
       }
+    )
 
     /** Run what a build runs over the selected releases, so that a lock is
       * one a build accepts.
@@ -494,16 +500,19 @@ private[bosatsu] object LibraryLocker {
     private def checkBuild(
         roots: NonEmptyList[LibraryIdentity],
         files: List[LibraryInspection.DeclaredLibraryFile[Path]]
-    ): F[Unit] = {
+    ): Step[Unit] = {
       given CanPromise[F] = platform.canPromiseF
-      VerifiedLibraryGraph
-        .verifyDeclaredRoots(platform, roots, LibraryInspection.DependencyContext(files))
-        .flatMap(DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(_))
-        .void
-        .handleErrorWith(error => fail(LockError.Refused(LibraryLocker.failureText(error))))
+      EitherT(
+        VerifiedLibraryGraph
+          .verifyDeclaredRoots(platform, roots, LibraryInspection.DependencyContext(files))
+          .flatMap(DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(_))
+          .void
+          .attempt
+          .map(_.leftMap[LockError](error => LockError.Refused(LibraryLocker.failureText(error))))
+      )
     }
 
-    def lock: F[LibraryLock] =
+    def lock: Step[LibraryLock] =
       for {
         core <- request.core.traverse(readCore)
         roots = request.wanted.valuesIterator.map(_.identity).toList

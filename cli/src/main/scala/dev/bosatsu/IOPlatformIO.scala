@@ -17,7 +17,11 @@ import java.io.{
   InputStream,
   PrintStream
 }
-import org.http4s.Response
+import org.http4s.{Method, ProductId, Request, Response, Uri}
+import org.http4s.client.Client
+import org.http4s.client.middleware.FollowRedirect
+import org.http4s.ember.client.EmberClientBuilder
+import org.http4s.headers.`User-Agent`
 import org.typelevel.paiges.Doc
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Hashed, HashValue, Algo}
@@ -345,13 +349,9 @@ class IOPlatformIO(val buildInfo: CompilerBuildInfo)
   private def httpGet[R, A](uri: String, held: Resource[IO, R])(
       use: (R, Response[IO]) => IO[A]
   ): IO[Either[PlatformIO.FetchFailure, A]] = {
-    import org.http4s.{Method, ProductId, Request, Uri}
-    import org.http4s.client.middleware.FollowRedirect
-    import org.http4s.ember.client.EmberClientBuilder
-    import org.http4s.headers.`User-Agent`
     import PlatformIO.FetchFailure
 
-    val clientResource: Resource[IO, org.http4s.client.Client[IO]] =
+    val clientResource: Resource[IO, Client[IO]] =
       EmberClientBuilder
         .default[IO]
         .withMaxResponseHeaderSize(64 * 1024)

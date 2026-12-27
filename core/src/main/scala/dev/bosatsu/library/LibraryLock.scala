@@ -23,12 +23,7 @@ private[bosatsu] object LockKey {
   def of(identity: LibraryIdentity): LockKey =
     LockKey(identity._1, identity._2.major)
 
-  given Ordering[LockKey] = new Ordering[LockKey] {
-    def compare(left: LockKey, right: LockKey): Int = {
-      val byName = left.name.name.compareTo(right.name.name)
-      if (byName != 0) byName else Ordering[Long].compare(left.major, right.major)
-    }
-  }
+  given Ordering[LockKey] = Ordering.by((key: LockKey) => (key.name, key.major))
 }
 
 /** A release somebody asked for by name: where it is and, when they pinned
@@ -170,11 +165,9 @@ private[bosatsu] object LibraryLock {
 
   private def hexReader[A](using algo: Algo[A]): Json.Reader[HashValue[A]] =
     Json.Reader[String].mapEither(s"${algo.name} hex digest") { text =>
-      Either.cond(
-        text.length == algo.hexLen && text.forall(char => Character.digit(char, 16) >= 0 && !char.isUpper),
-        HashValue[A](text),
+      Algo.parseHashHex(algo).parseAll(text).leftMap { _ =>
         s"expected ${algo.hexLen} lowercase hex digits"
-      )
+      }
     }
 
   private val stringList: Json.Reader[List[String]] =

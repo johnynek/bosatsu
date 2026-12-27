@@ -120,7 +120,9 @@ load("//private:manifest.bzl", "check_sha256", "is_sha256_hex")
 load(
     "//private:repositories.bzl",
     "COMPILER_FILE",
+    "LOCK_HUB",
     "MANIFEST_FILE",
+    "PIN",
     "bosatsu_c_runtime_repository",
     "bosatsu_compiler_repository",
     "bosatsu_core_repository",
@@ -315,11 +317,8 @@ _dep = tag_class(
     },
 )
 
-_LOCK_HUB = "bosatsu_deps"
-
 # What a missing or out-of-date lock asks for.
-_PIN = "bazel run @{}//:pin".format(_LOCK_HUB)
-_PIN_WRITES = "run `{}` to write the lock".format(_PIN)
+_PIN_WRITES = "run `{}` to write the lock".format(PIN)
 
 # The characters of a lock key that can be part of a repository name.
 _REPOSITORY_CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
@@ -332,7 +331,7 @@ def _locked_repository(key):
     for character in key.elems():
         if character not in _REPOSITORY_CHARACTERS:
             return None
-    return "{}__{}".format(_LOCK_HUB, key)
+    return "{}__{}".format(LOCK_HUB, key)
 
 def _wanted_libraries(tags):
     """The dep tags by lock key, each as `tool lock` reads and records it."""
@@ -396,7 +395,7 @@ def _read_lock(content, wanted, lock):
       lock key to the attributes of its repository, and `core`, the lock's
       core library entry or None.
     """
-    not_a_lock = struct(stale = "{} is not a lock that `tool lock` wrote: delete it, then run `{}`".format(lock, _PIN))
+    not_a_lock = struct(stale = "{} is not a lock that `tool lock` wrote: delete it, then run `{}`".format(lock, PIN))
     if content == None:
         return struct(stale = "{} does not exist; {}".format(lock, _PIN_WRITES))
     decoded = json.decode(content, default = None)
@@ -443,7 +442,7 @@ def _read_lock(content, wanted, lock):
 def _locked_edges(keys, releases):
     """The labels behind a release's edges; a key that is no release is the lock's core library."""
     return [
-        "@{}//:lib".format(releases[key].repository) if key in releases else "@{}//:core".format(_LOCK_HUB)
+        "@{}//:lib".format(releases[key].repository) if key in releases else "@{}//:core".format(LOCK_HUB)
         for key in keys
     ]
 
@@ -465,9 +464,9 @@ def _locked_imports(mctx, names):
         fail("bosatsu_imports.lock: the root module declares {} lock tags; one lock holds every dep tag".format(len(locks)))
     label = locks[0].file
     if label.repo_name:
-        fail("bosatsu_imports.lock: file must be in the root module, where `bazel run @{}//:pin` writes it, got {}".format(_LOCK_HUB, label))
+        fail("bosatsu_imports.lock: file must be in the root module, where `{}` writes it, got {}".format(PIN, label))
     for name in names:
-        if name == _LOCK_HUB or name.startswith(_LOCK_HUB + "__"):
+        if name == LOCK_HUB or name.startswith(LOCK_HUB + "__"):
             _import_fail(name, "the name belongs to the lock's repositories; pick another")
     lock = "//{}:{}".format(label.package, label.name)
     wanted = _wanted_libraries(deps)
@@ -497,7 +496,7 @@ def _locked_imports(mctx, names):
                 "version": found.core["version"],
             })
     bosatsu_lock_hub(
-        name = _LOCK_HUB,
+        name = LOCK_HUB,
         core_json = core_json,
         libraries = {} if found.stale else {key: "@{}//:lib".format(found.releases[key].repository) for key in wanted},
         lock = lock,
@@ -535,7 +534,7 @@ def _bosatsu_imports_impl(mctx):
 
     direct = list(names.keys())
     if _locked_imports(mctx, names):
-        direct.append(_LOCK_HUB)
+        direct.append(LOCK_HUB)
 
     # Every repository follows from the tags and the lock file alone, so
     # MODULE.bazel.lock records nothing. The root module names each library

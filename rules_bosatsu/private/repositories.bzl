@@ -472,6 +472,10 @@ bosatsu_import_repository = repository_rule(
     },
 )
 
+# The repository of the wanted libraries, the command that writes its lock,
+# and the file in it that holds the dep tags as `tool lock --deps` reads them.
+LOCK_HUB = "bosatsu_deps"
+PIN = "bazel run @{}//:pin".format(LOCK_HUB)
 WANTED_FILE = "wanted.json"
 
 _LOCK_HUB_BUILD = """\

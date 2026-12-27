@@ -7,7 +7,11 @@ import cats.effect.{IO, Resource}
 import cats.effect.kernel.Deferred
 import fs2.io.file.{FileKey as FsKey, Files, NoSuchFileException, Path}
 import com.monovore.decline.Argument
-import org.http4s.Response
+import org.http4s.{Method, ProductId, Request, Response, Uri}
+import org.http4s.client.Client
+import org.http4s.client.middleware.FollowRedirect
+import org.http4s.ember.client.EmberClientBuilder
+import org.http4s.headers.`User-Agent`
 import org.typelevel.paiges.Doc
 import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Algo, Hashed, HashValue}
@@ -343,13 +347,10 @@ class Fs2PlatformIO private[dev] (
   private def httpGet[R, A](uri: String, held: Resource[IO, R])(
       use: (R, Response[IO]) => IO[A]
   ): IO[Either[PlatformIO.FetchFailure, A]] = {
-    import org.http4s.{Method, ProductId, Request, Uri}
-    import org.http4s.client.middleware.FollowRedirect
-    import org.http4s.headers.`User-Agent`
     import PlatformIO.FetchFailure
 
-    val clientResource: Resource[IO, org.http4s.client.Client[IO]] =
-      org.http4s.ember.client.EmberClientBuilder
+    val clientResource: Resource[IO, Client[IO]] =
+      EmberClientBuilder
         .default[IO]
         .withMaxResponseHeaderSize(64 * 1024)
         .build
