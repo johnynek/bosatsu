@@ -1,11 +1,11 @@
 package dev.bosatsu
 
-import cats.{Eval, Foldable, Order, StackSafeMonad}
+import cats.{Eval, Foldable, Id, Order, StackSafeMonad}
 import cats.data.{NonEmptyChain, NonEmptyList, Validated, ValidatedNec}
 import cats.implicits._
 import dev.bosatsu.pattern.NameMap
 import dev.bosatsu.rankn.{ConstructorFn, DefinedType, Type, TypeEnv}
-import dev.bosatsu.smt.{IntDecide, SExpr, SmtCommand, SmtExpr, SmtLibRender, SmtScriptScope, SmtSort, SmtToSExpr}
+import dev.bosatsu.smt.{BinaryBoolTable, IntDecide, SExpr, SmtCommand, SmtExpr, SmtLibRender, SmtScriptScope, SmtSort, SmtToSExpr}
 import scala.collection.mutable
 
 import Identifier.Bindable
@@ -68,13 +68,7 @@ object TypedExprRecursionCheck {
     val top0 =
       Impl.TopLevel(
         types,
-        Eval.now(
-          Impl.SmtBranchState.empty(
-            types.totalityCheck,
-            Impl.topLevelLowerableAliases(pack, lets),
-            Impl.topLevelPredefAliases(pack, lets)
-          )
-        ),
+        Eval.now(Impl.SmtBranchState.forPackage(types.totalityCheck, pack, lets)),
         Map.empty
       )
     // Every let is checked, and the errors of all of them are reported. A
@@ -114,8 +108,8 @@ object TypedExprRecursionCheck {
 
   /** A def body lowered to SMT. The arguments are bound to the SMT terms in
     * `intArgs`, `boolArgs` and `comparisonArgs`. `pathFacts` are the facts
-    * about the symbols: the -1, 0, 1 domain of each Comparison symbol,
-    * including the arguments'.
+    * about the symbols, including the -1, 0, 1 domain of Comparisons
+    * and definitions of shared helper results.
     */
   private[bosatsu] final case class LoweredDefBody(
       intArgs: Map[Bindable, SmtExpr.IntExpr],
@@ -128,7 +122,7 @@ object TypedExprRecursionCheck {
   /** Test hook: lower the body of the top level def `name` in `lets` the way
     * the recursion check lowers an expression in a recur branch of that def,
     * starting from one SMT symbol per argument. `term` is None when the body
-    * is not an Int, Bool or Comparison or does not lower.
+    * is not an Int, Bool or Comparison.
     */
   private[bosatsu] def lowerDefBodyForTest(
       pack: PackageName,
@@ -257,7 +251,8 @@ object TypedExprRecursionCheck {
 
     case class TopLevelAlias(
         params: NonEmptyList[Bindable],
-        body: TypedExpr[Declaration]
+        body: TypedExpr[Declaration],
+        boolOp: Eval[Option[BoolOp]]
     )
 
     private val comparisonType: Type =
@@ -279,10 +274,37 @@ object TypedExprRecursionCheck {
     private val evalTypeConst =
       Type.Const.Defined(evalPackageName, ReservedPackage.Eval.typeName("Eval"))
 
+    // As in TypedExprNormalization, source tags don't distinguish values.
+    // The same expression can have different values in two scopes, though.
+    // Include the binding of every free name, even for non-SMT types like
+    // lists and functions. A pattern key describes only whether it matches,
+    // never the values of the names it binds.
+    case class OpaqueKey(
+        nodes: List[TypedExpr[Unit]],
+        pattern: Option[TypedPattern],
+        bindings: Map[Bindable, Int],
+        sort: SmtSort
+    )
+
+    // Local to one expansion. A later branch should see the original
+    // conjuncts again, even if the fallthrough check used this helper.
+    case class HelperExpansion(
+        depth: Int,
+        remaining: Int,
+        values: Map[OpaqueKey, SmtExpr.BoolExpr]
+    )
+    private val emptyExpansion = HelperExpansion(0, 4096, Map.empty)
+
     case class SmtBranchState(
         intBindings: Map[Bindable, SmtExpr.IntExpr],
         boolBindings: Map[Bindable, SmtExpr.BoolExpr],
         comparisonBindings: Map[Bindable, SmtExpr.IntExpr],
+        boolFunctions: Map[Bindable, BoolOp],
+        bindingIds: Map[Bindable, Int],
+        nextBindingId: Int,
+        opaqueSymbols: Map[OpaqueKey, String],
+        helperRefs: Map[OpaqueKey, SmtExpr.BoolExpr],
+        expansion: HelperExpansion,
         declarations: Map[String, SmtSort],
         pathFacts: Vector[SmtExpr.BoolExpr],
         freshId: Int,
@@ -315,6 +337,10 @@ object TypedExprRecursionCheck {
       def addPathFact(expr: SmtExpr.BoolExpr): SmtBranchState =
         copy(pathFacts = pathFacts :+ expr)
 
+      // Enter a binder. All names bound together can use the same id
+      // because their names are also part of the key. Leaving a scope
+      // restores the old ids but never rolls back the counter: symbols
+      // made inside that scope can still occur in terms and path facts.
       def removeBindings(names: Iterable[Bindable]): SmtBranchState = {
         val removeSet = names.toSet
         if (removeSet.isEmpty) this
@@ -322,14 +348,17 @@ object TypedExprRecursionCheck {
           copy(
             intBindings = intBindings -- removeSet,
             boolBindings = boolBindings -- removeSet,
-            comparisonBindings = comparisonBindings -- removeSet
+            comparisonBindings = comparisonBindings -- removeSet,
+            boolFunctions = boolFunctions -- removeSet,
+            bindingIds = bindingIds ++ removeSet.iterator.map(_ -> nextBindingId),
+            nextBindingId = nextBindingId + 1
           )
       }
 
       // `names` go out of scope: they get back the bindings they have in
       // `outer`. Symbols declared and facts added since stay. That is sound
-      // because the only facts lowering adds are the domains of fresh
-      // Comparison symbols, which hold in any scope.
+      // because lowering only adds domains for fresh Comparison symbols
+      // and definitions of fresh symbols, which hold in any scope.
       def restoreBindings(
           names: Iterable[Bindable],
           outer: SmtBranchState
@@ -347,28 +376,39 @@ object TypedExprRecursionCheck {
         copy(
           intBindings = restore(intBindings, outer.intBindings),
           boolBindings = restore(boolBindings, outer.boolBindings),
-          comparisonBindings = restore(comparisonBindings, outer.comparisonBindings)
+          comparisonBindings = restore(comparisonBindings, outer.comparisonBindings),
+          boolFunctions = restore(boolFunctions, outer.boolFunctions),
+          bindingIds = restore(bindingIds, outer.bindingIds)
         )
       }
     }
     object SmtBranchState {
-      // no bindings and no facts
-      def empty(
+      def forPackage(
           totalityCheck: TotalityCheck,
-          topLevelLowerableAliases: TopLevelLowerableAliases,
-          topLevelPredefAliases: TopLevelPredefAliases
-      ): SmtBranchState =
-        SmtBranchState(
+          pack: PackageName,
+          lets: List[(Bindable, RecursionKind, TypedExpr[Declaration])]
+      ): SmtBranchState = {
+        // Nonrecursive helpers can call earlier helpers in the package.
+        // Compute each truth table on first use with no caller bindings.
+        lazy val initial: SmtBranchState = SmtBranchState(
           Map.empty,
           Map.empty,
           Map.empty,
+          Map.empty,
+          Map.empty,
+          1,
+          Map.empty,
+          Map.empty,
+          emptyExpansion,
           Map.empty,
           Vector.empty,
           0,
-          topLevelLowerableAliases,
-          topLevelPredefAliases,
+          topLevelLowerableAliases(pack, lets, initial),
+          topLevelPredefAliases(pack, lets),
           totalityCheck
         )
+        initial
+      }
     }
 
     // We keep wrapper scope tracking explicit so each recursive call-site is
@@ -1848,9 +1888,15 @@ object TypedExprRecursionCheck {
       case Add, Sub, Mul, Div, Mod
     }
 
-    // The Predef functions with a Bool result that lower to SMT
+    // The functions with a Bool result that lower to SMT
     enum BoolOp derives CanEqual {
-      case EqInt, And, Or, Not, Xor, Implies
+      case EqInt, Not
+      case Binary(table: BinaryBoolTable)
+      case Defined(
+          params: NonEmptyList[Bindable],
+          body: TypedExpr[Declaration],
+          captures: Map[Bindable, Int]
+      )
     }
 
     // A Predef function that lowers to SMT, by the sort of its result
@@ -1871,11 +1917,11 @@ object TypedExprRecursionCheck {
         PredefName.value("mod_Int") -> PredefOp.IntResult(IntOp.Mod),
         PredefNames.cmp_Int -> PredefOp.CmpInt,
         PredefNames.eq_Int -> PredefOp.BoolResult(BoolOp.EqInt),
-        PredefName.value("and") -> PredefOp.BoolResult(BoolOp.And),
-        PredefName.value("or") -> PredefOp.BoolResult(BoolOp.Or),
+        PredefName.value("and") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.and)),
+        PredefName.value("or") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.or)),
         PredefName.value("not") -> PredefOp.BoolResult(BoolOp.Not),
-        PredefName.value("xor") -> PredefOp.BoolResult(BoolOp.Xor),
-        PredefName.value("implies") -> PredefOp.BoolResult(BoolOp.Implies)
+        PredefName.value("xor") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.xor)),
+        PredefName.value("implies") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.implies))
       )
 
     // The constructors of Predef's Comparison, with the Int each one is
@@ -1902,6 +1948,37 @@ object TypedExprRecursionCheck {
         case _                  => None
       }
 
+    // A closed binary truth table is a fast path. For other helpers the
+    // body can still imply a bound, even if some of its inputs are opaque.
+    private def resolvedBoolOp(
+        fn: TypedExpr[Declaration],
+        state: SmtBranchState
+    ): Option[BoolOp] =
+      stripExprWrappers(fn) match {
+        case TypedExpr.Local(name, _, _) => state.boolFunctions.get(name)
+        case lam @ TypedExpr.AnnotatedLambda(params, body, _) if isBoolType(body.getType) =>
+          val table = params match {
+            case NonEmptyList((a, ta), (b, tb) :: Nil) if isBoolType(ta) && isBoolType(tb) =>
+              val scoped = state.removeBindings(List(a, b))
+              val (x, st1) = freshSymbol(scoped, "a", SmtSort.BoolS)
+              val (y, st2) = freshSymbol(st1, "b", SmtSort.BoolS)
+              val inner = st2.withBoolBinding(a, SmtExpr.Var(x)).withBoolBinding(b, SmtExpr.Var(y))
+              val (term, _) = lowerBoolValue(body, inner)
+              BinaryBoolTable.fromExpr(x, y, simplifyBoolExpr(term))
+            case _ => None
+          }
+          table.map(BoolOp.Binary(_)).orElse {
+            lam.freeVarsDup.distinct.traverse { name =>
+              state.bindingIds.get(name).map(name -> _)
+            }.map(ids => BoolOp.Defined(params.map(_._1), body, ids.toMap))
+          }
+        case TypedExpr.Global(pack, name: Bindable, _, _) =>
+          resolvedPredefOp(fn, state)
+            .collect { case PredefOp.BoolResult(op) => op }
+            .orElse(state.topLevelLowerableAliases.get((pack, name)).flatMap(_.boolOp.value))
+        case _ => None
+      }
+
     private def resolvedPredefOp(
         fn: TypedExpr[Declaration],
         state: SmtBranchState
@@ -1916,6 +1993,15 @@ object TypedExprRecursionCheck {
           }
         }
 
+    private def inlineBody(
+        params: NonEmptyList[Bindable],
+        body: TypedExpr[Declaration],
+        args: NonEmptyList[TypedExpr[Declaration]]
+    ): Option[TypedExpr[Declaration]] =
+      Option.when(params.length == args.length) {
+        TypedExpr.substituteAll(params.iterator.zip(args.iterator).toMap, body)
+      }
+
     private def inlinedTopLevelAliasApp(
         fn: TypedExpr[Declaration],
         args: NonEmptyList[TypedExpr[Declaration]],
@@ -1924,10 +2010,7 @@ object TypedExprRecursionCheck {
       stripExprWrappers(fn) match {
         case TypedExpr.Global(pack, nm: Bindable, _, _) =>
           state.topLevelLowerableAliases.get((pack, nm)).flatMap { alias =>
-            if (alias.params.length == args.length) {
-              val substitutions = alias.params.iterator.zip(args.iterator).toMap
-              Some(TypedExpr.substituteAll(substitutions, alias.body))
-            } else None
+            inlineBody(alias.params, alias.body, args)
           }
         case _ =>
           None
@@ -1967,6 +2050,89 @@ object TypedExprRecursionCheck {
           None
       }
 
+    // TypedExpr caches its hash, but equality descends the tree. Use the
+    // tree directly for small keys and a flat postorder for larger ones.
+    // Each node records its arity and the positions of all its children,
+    // so the child expressions can be replaced by holes after recording
+    // them. This keeps repeated large list arguments comparable on a small stack.
+    private val directKeySize = 16
+    private val childHole = Identifier.synthetic("child")
+
+    private def opaqueKey(
+        arg: TypedExpr[Declaration],
+        pattern: Option[TypedPattern],
+        sort: SmtSort,
+        state: SmtBranchState
+    ): OpaqueKey = {
+      var remaining = directKeySize
+      val flatten = TypedExpr.existsIn(arg) { _ =>
+        remaining -= 1
+        remaining < 0
+      }
+      val untagged = arg.void
+      val nodes =
+        if (!flatten) untagged :: Nil
+        else {
+          val parts = List.newBuilder[TypedExpr[Unit]]
+          val _ = untagged.traverseUp[Id] { node =>
+            parts += node
+            TypedExpr.Local(childHole, node.getType, ())
+          }
+          parts.result()
+        }
+      // Avoid a recursive free-variable walk over a deep argument. An
+      // extra name bound inside it can only prevent sharing across scopes.
+      val names =
+        if (!flatten) arg.freeVarsDup.iterator
+        else nodes.iterator.collect { case TypedExpr.Local(name, _, _) => name }
+      val bindings = names.flatMap { name =>
+        state.bindingIds.get(name).map(name -> _)
+      }.toMap
+      OpaqueKey(nodes, pattern, bindings, sort)
+    }
+
+    // An unsupported operand still has a value. Give it a symbol, just as
+    // a let binding would, so the enclosing expression keeps its meaning
+    // both when true and when false. In particular, and(bound, unknown)
+    // implies bound, but its negation need not imply anything about bound.
+    private def opaqueValue[S <: SmtSort](
+        arg: TypedExpr[Declaration],
+        pattern: Option[TypedPattern],
+        sort: S,
+        state: SmtBranchState
+    ): (SmtExpr[S], SmtBranchState) = {
+      val key = opaqueKey(arg, pattern, sort, state)
+      state.opaqueSymbols.get(key) match {
+        case Some(sym) => (SmtExpr.Var[S](sym), state)
+        case None      =>
+          val (sym, st) = freshSymbol(state, "unknown", sort)
+          val st1 = st.copy(opaqueSymbols = st.opaqueSymbols.updated(key, sym))
+          (SmtExpr.Var[S](sym), st1)
+      }
+    }
+
+    private def lowerIntValue(
+        expr: TypedExpr[Declaration],
+        state: SmtBranchState
+    ): (SmtExpr.IntExpr, SmtBranchState) =
+      lowerIntExpr(expr, state) match {
+        case (Some(term), st) => (term, st)
+        case (None, st)       => opaqueValue(expr, None, SmtSort.IntS, st)
+      }
+
+    private def lowerComparisonValue(
+        expr: TypedExpr[Declaration],
+        state: SmtBranchState
+    ): (SmtExpr.IntExpr, SmtBranchState) =
+      lowerComparisonExpr(expr, state) match {
+        case (Some(term), st) => (term, st)
+        case (None, st)       =>
+          val (term, st1) = opaqueValue(expr, None, SmtSort.IntS, st)
+          // Each symbol needs its domain only once.
+          if (st1.freshId == st.freshId) (term, st1)
+          else (term, st1.addPathFact(comparisonInDomain(term)))
+      }
+
     private def lowerBinaryInt[A](
         args: NonEmptyList[TypedExpr[Declaration]],
         state: SmtBranchState
@@ -1975,9 +2141,9 @@ object TypedExprRecursionCheck {
     ): (Option[A], SmtBranchState) =
       args match {
         case NonEmptyList(left, right :: Nil) =>
-          val (leftExpr, state1) = lowerIntExpr(left, state)
-          val (rightExpr, state2) = lowerIntExpr(right, state1)
-          ((leftExpr, rightExpr).mapN(fn), state2)
+          val (leftExpr, state1) = lowerIntValue(left, state)
+          val (rightExpr, state2) = lowerIntValue(right, state1)
+          (Some(fn(leftExpr, rightExpr)), state2)
         case _ =>
           (None, state)
       }
@@ -1990,23 +2156,23 @@ object TypedExprRecursionCheck {
     ): (Option[A], SmtBranchState) =
       args match {
         case NonEmptyList(arg, Nil) =>
-          val (argExpr, state1) = lowerBoolExpr(arg, state)
-          (argExpr.map(fn), state1)
+          val (argExpr, state1) = lowerBoolValue(arg, state)
+          (Some(fn(argExpr)), state1)
         case _ =>
           (None, state)
       }
 
-    private def lowerBinaryBool[A](
+    private def lowerBinaryBool(
         args: NonEmptyList[TypedExpr[Declaration]],
         state: SmtBranchState
     )(
-        fn: (SmtExpr.BoolExpr, SmtExpr.BoolExpr) => A
-    ): (Option[A], SmtBranchState) =
+        fn: (SmtExpr.BoolExpr, SmtExpr.BoolExpr) => SmtExpr.BoolExpr
+    ): (Option[SmtExpr.BoolExpr], SmtBranchState) =
       args match {
         case NonEmptyList(left, right :: Nil) =>
-          val (leftExpr, state1) = lowerBoolExpr(left, state)
-          val (rightExpr, state2) = lowerBoolExpr(right, state1)
-          ((leftExpr, rightExpr).mapN(fn), state2)
+          val (leftExpr, state1) = lowerBoolValue(left, state)
+          val (rightExpr, state2) = lowerBoolValue(right, state1)
+          (Some(simplifyBoolExpr(fn(leftExpr, rightExpr))), state2)
         case _ =>
           (None, state)
       }
@@ -2021,15 +2187,16 @@ object TypedExprRecursionCheck {
         lower: (
             TypedExpr[Declaration],
             SmtBranchState
-        ) => (Option[A], SmtBranchState)
-    ): (Option[A], SmtBranchState) = {
+        ) => (A, SmtBranchState)
+    ): (A, SmtBranchState) = {
       val state1 =
         if (rec.isRecursive) {
-          // the value is in the scope of name
+          // The value is in the scope of name. Do not register a recursive
+          // function as a body to inline at its own calls.
           val state0 = state.removeBindings(name :: Nil)
-          bindLetName(
-            name,
-            valueExpr,
+          bindNameGroupsTo(
+            (NonEmptyList.one(name), valueExpr) :: Nil,
+            name :: Nil,
             bindSymbolForType(name, valueExpr.getType, state0)
           )
         } else {
@@ -2094,51 +2261,16 @@ object TypedExprRecursionCheck {
           }
         case TypedExpr.Let(name, valueExpr, inExpr, rec, _) =>
           lowerWithLetBinding(name, valueExpr, inExpr, rec, state)(lowerComparisonExpr)
-        case TypedExpr.Match(arg, branches, _) if isLowerableMatchScrutinee(arg.getType) =>
-          lowerFromMatches(arg, branches, state)(lowerComparisonExpr)
+        case TypedExpr.Match(arg, branches, _) =>
+          lowerFromMatches(arg, branches, state)(lowerComparisonValue)
         case other =>
           val lit = comparisonLiteralValue(other).map(SmtExpr.IntConst(_))
           (lit, state)
       }
 
-    private def canUseFinalBranchAsFallback(
-        branch: TypedExpr.Branch[Declaration],
-        condOpt: Option[SmtExpr.BoolExpr]
-    ): Boolean =
-      // Totality makes the final branch the default fallback arm. If we
-      // cannot lower its condition, only use that fallback when the pattern
-      // binds no names. This is only conservative: names a pattern binds that
-      // do not lower get fresh symbols.
-      condOpt.nonEmpty || branch.allBindings.isEmpty
-
-    private def lowerIntIfExpr(
-        arg: TypedExpr[Declaration],
-        branches: NonEmptyList[TypedExpr.Branch[Declaration]],
-        state: SmtBranchState
-    ): (Option[SmtExpr.IntExpr], SmtBranchState) =
-      branches.toList match {
-        case trueBranch :: falseBranch :: Nil
-            if trueBranch.guard.isEmpty &&
-              falseBranch.guard.isEmpty &&
-              (trueBranch.pattern == Pattern.PositionalStruct(
-                (PackageName.PredefName, PredefNames.True),
-                Nil
-              )) &&
-              (falseBranch.pattern == Pattern.PositionalStruct(
-                (PackageName.PredefName, PredefNames.False),
-                Nil
-              )) =>
-          val (condOpt, state1) = lowerBoolExpr(arg, state)
-          val (thenOpt, state2) = lowerIntExpr(trueBranch.expr, state1)
-          val (elseOpt, state3) = lowerIntExpr(falseBranch.expr, state2)
-          ((condOpt, thenOpt, elseOpt).mapN(SmtExpr.Ite(_, _, _)), state3)
-        case _ =>
-          (None, state)
-      }
-
-    // Lower a match to an ite chain over the branch hit conditions. Nested ites
-    // already give first-match order, so a branch's condition is its own hit
-    // condition. Totality makes the final branch the default arm.
+    // Branch hits include both the pattern and the guard. A test we
+    // can't interpret is still a Bool, so an ite can keep both arms. The
+    // nested ites give first-match order and totality gives the last arm.
     private def lowerFromMatches[S <: SmtSort](
         argExpr: TypedExpr[Declaration],
         branches: NonEmptyList[TypedExpr.Branch[Declaration]],
@@ -2147,56 +2279,54 @@ object TypedExprRecursionCheck {
         lowerBody: (
             TypedExpr[Declaration],
             SmtBranchState
-        ) => (Option[SmtExpr[S]], SmtBranchState)
+        ) => (SmtExpr[S], SmtBranchState)
     ): (Option[SmtExpr[S]], SmtBranchState) = {
-      // Wrap the ite chain built so far in the remaining branches, from the
-      // last one back, stopping at the first branch that does not lower.
-      @annotation.tailrec
-      def loop(
-          rest: List[TypedExpr.Branch[Declaration]],
-          elseExpr: SmtExpr[S],
-          st: SmtBranchState
-      ): (Option[SmtExpr[S]], SmtBranchState) =
-        rest match {
-          case Nil            => (Some(elseExpr), st)
-          case branch :: tail =>
-            val (condOpt, valueOpt, st1) =
-              lowerBranch(argExpr, branch, st)(lowerBody)
-            (condOpt, valueOpt) match {
-              case (Some(cond), Some(value)) =>
-                loop(tail, SmtExpr.Ite(cond, value, elseExpr), st1)
-              case _ =>
-                (None, st1)
-            }
-        }
-
       val reversed = branches.reverse
       val last = reversed.head
-      val (lastCondOpt, lastOpt, state1) =
-        lowerBranch(argExpr, last, state)(lowerBody)
-      lastOpt match {
-        case Some(lastExpr) if canUseFinalBranchAsFallback(last, lastCondOpt) =>
-          loop(reversed.tail, lastExpr, state1)
-        case _ =>
-          (None, state1)
+      val lastState =
+        if (last.allBindings.isEmpty) state
+        else lowerBranchHitCondition(argExpr, last, state)._2
+      val (fallback, state1) = lowerBody(last.expr, lastState)
+      val initial = state1.restoreBindings(last.allBindings, state)
+      def arm(branch: TypedExpr.Branch[Declaration], st: SmtBranchState) = {
+        val (hit, st1) = lowerBranchHitCondition(argExpr, branch, st)
+        val (body, st2) = lowerBody(branch.expr, st1)
+        (st2.restoreBindings(branch.allBindings, st), (hit, body))
       }
-    }
 
-    // The hit condition and the lowered body of one branch.
-    private def lowerBranch[A](
-        argExpr: TypedExpr[Declaration],
-        branch: TypedExpr.Branch[Declaration],
-        state: SmtBranchState
-    )(
-        lowerBody: (
-            TypedExpr[Declaration],
-            SmtBranchState
-        ) => (Option[A], SmtBranchState)
-    ): (Option[SmtExpr.BoolExpr], Option[A], SmtBranchState) = {
-      val (condOpt, state1) = lowerBranchHitCondition(argExpr, branch, state)
-      val (bodyOpt, state2) = lowerBody(branch.expr, state1)
-      // the other branches are outside the scope of this branch's names
-      (condOpt, bodyOpt, state2.restoreBindings(branch.allBindings, state))
+      // Keep short matches linear. For wide matches the solver, simplifier
+      // and evaluator would all recurse through the entire chain of ites.
+      // A hit anywhere in the first half selects its first matching arm.
+      // Only inside that half may its last arm be used as a fallback.
+      val blockSize = 16
+      if (reversed.tail.lengthCompare(blockSize) < 0) {
+        val (result, end) = reversed.tail.foldLeft((fallback, initial)) {
+          case ((rest, st), branch) =>
+            val (next, (hit, body)) = arm(branch, st)
+            (SmtExpr.Ite(hit, body, rest), next)
+        }
+        (Some(result), end)
+      } else {
+        val (end, rev) = reversed.tail.mapAccumulate(initial)((st, branch) => arm(branch, st))
+        val arms = rev.reverseIterator.toVector
+        // [lo, hi) followed by default. The recursion depth is logarithmic.
+        def select(lo: Int, hi: Int, default: SmtExpr[S]): SmtExpr[S] =
+          if (hi - lo < blockSize)
+            (lo until hi).reverseIterator.foldLeft(default) { (rest, i) =>
+              val (hit, body) = arms(i)
+              SmtExpr.Ite(hit, body, rest)
+            }
+          else {
+            val mid = lo + (hi - lo) / 2
+            val anyLeft = mkOr(Vector.tabulate(mid - lo)(i => arms(lo + i)._1))
+            SmtExpr.Ite(
+              anyLeft,
+              select(lo, mid - 1, arms(mid - 1)._2),
+              select(mid, hi, default)
+            )
+          }
+        (Some(select(0, arms.size, fallback)), end)
+      }
     }
 
     private def lowerIntExpr(
@@ -2240,12 +2370,8 @@ object TypedExprRecursionCheck {
                 case None          => (None, state)
               }
           }
-        case TypedExpr.Match(arg, branches, _) if isBoolType(arg.getType) =>
-          val loweredIf @ (ifOpt, state1) = lowerIntIfExpr(arg, branches, state)
-          if (ifOpt.nonEmpty) loweredIf
-          else lowerFromMatches(arg, branches, state1)(lowerIntExpr)
         case TypedExpr.Match(arg, branches, _) =>
-          lowerFromMatches(arg, branches, state)(lowerIntExpr)
+          lowerFromMatches(arg, branches, state)(lowerIntValue)
         case TypedExpr.Let(name, valueExpr, inExpr, rec, _) =>
           lowerWithLetBinding(name, valueExpr, inExpr, rec, state)(lowerIntExpr)
         case _ =>
@@ -2256,7 +2382,7 @@ object TypedExprRecursionCheck {
         argExpr: TypedExpr[Declaration],
         cmp: ComparisonCtor,
         state: SmtBranchState
-    ): (Option[SmtExpr.BoolExpr], SmtBranchState) = {
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
       val (cmpPair, state1) = lowerCmpIntArgs(argExpr, state)
       val direct =
         cmpPair.map { case (left, right) =>
@@ -2268,13 +2394,10 @@ object TypedExprRecursionCheck {
         }
 
       direct match {
-        case Some(expr) => (Some(expr), state1)
+        case Some(expr) => (expr, state1)
         case None       =>
-          val (cmpExpr, state2) = lowerComparisonExpr(argExpr, state)
-          val asEq = cmpExpr.map { term =>
-            SmtExpr.EqInt(term, SmtExpr.IntConst(cmp.value))
-          }
-          (asEq, state2)
+          val (term, state2) = lowerComparisonValue(argExpr, state)
+          (SmtExpr.EqInt(term, SmtExpr.IntConst(cmp.value)), state2)
       }
     }
 
@@ -2286,92 +2409,59 @@ object TypedExprRecursionCheck {
 
     private def lowerPatternCondition(
         argExpr: TypedExpr[Declaration],
-        pattern: Pattern[(PackageName, Identifier.Constructor), Type],
+        pattern: TypedPattern,
         state: SmtBranchState
-    ): (Option[SmtExpr.BoolExpr], SmtBranchState) =
-      // Lower a branch pattern into a boolean condition over the scrutinee.
-      // The resulting expression is used as a path fact when proving recursion
-      // obligations inside that branch.
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
+      def opaque = opaqueValue(argExpr, Some(pattern), SmtSort.BoolS, state)
+
       pattern match {
-        case Pattern.WildCard =>
-          (Some(SmtExpr.BoolConst.True), state)
-        case Pattern.Var(_) =>
+        case Pattern.WildCard | Pattern.Var(_) =>
           // Pattern variable bindings are handled in bindPatternNames.
-          (Some(SmtExpr.BoolConst.True), state)
+          (SmtExpr.BoolConst.True, state)
         case Pattern.Named(_, inner) =>
           lowerPatternCondition(argExpr, inner, state)
         case Pattern.Annotation(inner, _) =>
           lowerPatternCondition(argExpr, inner, state)
         case Pattern.Union(head, rest) =>
-          val (bools, state1, ok) = (head :: rest.toList).foldLeft(
-            (List.empty[SmtExpr.BoolExpr], state, true)
-          ) { case ((acc, st, ok), pat) =>
-            val (condOpt, st1) = lowerPatternCondition(argExpr, pat, st)
-            condOpt match {
-              case Some(cond) => (cond :: acc, st1, ok)
-              case None       => (acc, st1, false)
-            }
+          val (st, tests) = (head :: rest.toList).mapAccumulate(state) { (s, pat) =>
+            lowerPatternCondition(argExpr, pat, s).swap
           }
-          val bools1 =
-            if (ok) Some(mkOr(bools.reverse.toVector))
-            else None
-          (bools1, state1)
+          (mkOr(tests.toVector), st)
         case Pattern.Literal(Lit.Integer(value)) =>
-          val (argInt, state1) = lowerIntExpr(argExpr, state)
-          (
-            argInt.map(SmtExpr.EqInt(_, SmtExpr.IntConst(value))),
-            state1
-          )
+          val (argInt, state1) = lowerIntValue(argExpr, state)
+          (SmtExpr.EqInt(argInt, SmtExpr.IntConst(value)), state1)
         case Pattern.Literal(_) =>
-          (None, state)
+          opaque
         case Pattern.PositionalStruct((pack, cons), params)
             if (pack == PackageName.PredefName) && params.isEmpty =>
           cons.asString match {
             case "True" | "False" =>
-              val (argBool, state1) = lowerBoolExpr(argExpr, state)
-              val cond = argBool.map { b =>
-                if (cons.asString == "True") b else SmtExpr.Not(b)
-              }
-              (cond, state1)
+              val (b, state1) = lowerBoolValue(argExpr, state)
+              (if (cons.asString == "True") b else SmtExpr.Not(b), state1)
             case _ =>
               comparisonCtors.get(cons) match {
                 case Some(cmp) => comparisonGoalFromPattern(argExpr, cmp, state)
-                case None      => (None, state)
+                case None      => opaque
               }
           }
         case ps @ Pattern.PositionalStruct(_, _)
             if patternIsIrrefutable(ps, state) =>
-          (Some(SmtExpr.BoolConst.True), state)
+          (SmtExpr.BoolConst.True, state)
         case Pattern.PositionalStruct(_, _) =>
-          // A constructor application, such as the tuple `(i, j)` a tuple
-          // recur target matches, matches a pattern of the same
-          // constructor exactly when each argument matches its part. If a
-          // part does not lower, neither does the whole pattern, since its
-          // negation is a branch's miss.
-          @annotation.tailrec
-          def loop(
-              parts: List[(TypedPattern, TypedExpr[Declaration])],
-              acc: List[SmtExpr.BoolExpr],
-              st: SmtBranchState
-          ): (Option[SmtExpr.BoolExpr], SmtBranchState) =
-            parts match {
-              case Nil                     =>
-                (Some(simplifyBoolExpr(mkAnd(acc.reverse.toVector))), st)
-              case (part, partArg) :: rest =>
-                val (condOpt, st1) = lowerPatternCondition(partArg, part, st)
-                condOpt match {
-                  case Some(cond) => loop(rest, cond :: acc, st1)
-                  case None       => (None, st1)
-                }
-            }
-
+          // A hit requires every part. A miss can be due to any part,
+          // including a test represented only by a symbol.
           sameCtorParts(argExpr, pattern) match {
-            case Some(parts) => loop(parts, Nil, state)
-            case None        => (None, state)
+            case Some(parts) =>
+              val (st, tests) = parts.mapAccumulate(state) { case (s, (part, arg)) =>
+                lowerPatternCondition(arg, part, s).swap
+              }
+              (simplifyBoolExpr(mkAnd(tests.toVector)), st)
+            case None => opaque
           }
         case Pattern.ListPat(_) | Pattern.StrPat(_) =>
-          (None, state)
+          opaque
       }
+    }
 
     // Each part of a struct `pattern` with the argument it matches, when
     // `argExpr` applies the pattern's constructor to one argument per part.
@@ -2391,61 +2481,121 @@ object TypedExprRecursionCheck {
           None
       }
 
-    private def lowerBoolExpr(
+    // A helper can use an argument more than once. Re-expanding an inner
+    // call at every occurrence can double both the lowering work and the
+    // formula size per level. Keep the first use inline (so conjunctions
+    // still split), then name a repeated compound result with one equality.
+    // The symbol is fresh and defined only in terms of earlier symbols.
+    private def lowerBoolHelper(
+        call: TypedExpr[Declaration],
+        expanded: => Option[TypedExpr[Declaration]],
+        state: SmtBranchState
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
+      val outer = state.expansion
+      def opaque = opaqueValue(call, None, SmtSort.BoolS, state)
+      if (outer.depth == 0)
+        expanded match {
+          case Some(body) =>
+            val (term, st) = lowerBoolValue(body, state.copy(expansion = outer.copy(depth = 1)))
+            (term, st.copy(expansion = emptyExpansion))
+          case None => opaque
+        }
+      else {
+        val key = opaqueKey(call, None, SmtSort.BoolS, state)
+        def remember(term: SmtExpr.BoolExpr, st: SmtBranchState) = {
+          val values = st.expansion.values.updated(key, term)
+          (term, st.copy(expansion = st.expansion.copy(depth = outer.depth, values = values)))
+        }
+
+        outer.values.get(key) match {
+          case Some(term @ (SmtExpr.BoolConst(_) | SmtExpr.Var(_))) => (term, state)
+          case Some(term) =>
+            // The definition survives with the path facts. Reuse it when
+            // lowering the same scrutinee for fallthrough and branch entry.
+            state.helperRefs.get(key) match {
+              case Some(ref) => remember(ref, state)
+              case None =>
+                val (name, st) = freshSymbol(state, "helper", SmtSort.BoolS)
+                val ref = SmtExpr.Var[SmtSort.BoolSort](name)
+                val named = st.copy(helperRefs = st.helperRefs.updated(key, ref))
+                remember(ref, named.addPathFact(SmtExpr.EqBool(ref, term)))
+            }
+          case None =>
+            // Distinct calls can also grow exponentially, e.g. forwarding
+            // and(x, x) to the next helper at each step. Bound both nesting
+            // and the total size of substituted bodies. Leaving just this
+            // call opaque preserves independent facts from its context.
+            var remaining = outer.remaining
+            def fits(body: TypedExpr[Declaration]) =
+              !TypedExpr.existsIn(body) { _ =>
+                remaining -= 1
+                remaining < 0
+              }
+            if (outer.depth >= 32 || remaining <= 0) opaque
+            else expanded match {
+              case Some(body) if fits(body) =>
+                val inner = outer.copy(depth = outer.depth + 1, remaining = remaining)
+                val (term, st) = lowerBoolValue(body, state.copy(expansion = inner))
+                remember(term, st)
+              case _ => opaque
+            }
+        }
+      }
+    }
+
+    private def lowerBoolValue(
         expr: TypedExpr[Declaration],
         state: SmtBranchState
-    ): (Option[SmtExpr.BoolExpr], SmtBranchState) =
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
+      def orOpaque(
+          lowered: (Option[SmtExpr.BoolExpr], SmtBranchState)
+      ): (SmtExpr.BoolExpr, SmtBranchState) =
+        lowered match {
+          case (Some(term), st) => (term, st)
+          case (None, st)       => opaqueValue(expr, None, SmtSort.BoolS, st)
+        }
+
       stripExprWrappers(expr) match {
         case TypedExpr.Local(name, tpe, _) if isBoolType(tpe) =>
-          val (boolExpr, state1) = ensureBoolLocal(name, state)
-          (Some(boolExpr), state1)
+          ensureBoolLocal(name, state)
         case TypedExpr.App(fn, args, _, _) =>
-          resolvedPredefOp(fn, state) match {
-            case Some(PredefOp.BoolResult(op)) =>
-              op match {
-                case BoolOp.EqInt =>
-                  lowerBinaryInt(args, state)(SmtExpr.EqInt(_, _))
-                case BoolOp.And =>
-                  lowerBinaryBool(args, state)((left, right) =>
-                    simplifyBoolExpr(mkAnd(Vector(left, right)))
-                  )
-                case BoolOp.Or =>
-                  lowerBinaryBool(args, state)((left, right) =>
-                    simplifyBoolExpr(mkOr(Vector(left, right)))
-                  )
-                case BoolOp.Not =>
-                  lowerUnaryBool(args, state)(arg =>
-                    simplifyBoolExpr(SmtExpr.Not(arg))
-                  )
-                case BoolOp.Xor =>
-                  lowerBinaryBool(args, state)((left, right) =>
-                    simplifyBoolExpr(
-                      mkOr(
-                        Vector(
-                          mkAnd(Vector(left, SmtExpr.Not(right))),
-                          mkAnd(Vector(SmtExpr.Not(left), right))
-                        )
-                      )
-                    )
-                  )
-                case BoolOp.Implies =>
-                  lowerBinaryBool(args, state)((left, right) =>
-                    simplifyBoolExpr(mkOr(Vector(SmtExpr.Not(left), right)))
-                  )
-              }
-            case _ =>
+          resolvedBoolOp(fn, state) match {
+            case Some(BoolOp.EqInt) =>
+              orOpaque(lowerBinaryInt(args, state)(SmtExpr.EqInt(_, _)))
+            case Some(BoolOp.Binary(table)) =>
+              orOpaque(lowerBinaryBool(args, state)(table.apply))
+            case Some(BoolOp.Not) =>
+              orOpaque(lowerUnaryBool(args, state)(arg => simplifyBoolExpr(SmtExpr.Not(arg))))
+            // Substitution protects the arguments from binders in the
+            // body. The body's own free names must also still denote
+            // the values captured at the definition.
+            case Some(BoolOp.Defined(params, body, captures)) =>
+              if (!captures.forall { case (n, id) => state.bindingIds.get(n).contains(id) })
+                opaqueValue(expr, None, SmtSort.BoolS, state)
+              else if (forwardedFunction(params.toList, body).isDefined)
+                // A direct alias neither duplicates arguments nor grows the
+                // tree. Follow it in tail position without spending budget.
+                inlineBody(params, body, args) match {
+                  case Some(inlined) => lowerBoolValue(inlined, state)
+                  case None          => opaqueValue(expr, None, SmtSort.BoolS, state)
+                }
+              else lowerBoolHelper(expr, inlineBody(params, body, args), state)
+            case None =>
+              // Give an unknown operand its symbol after expanding helpers,
+              // so that check(n) = p(n) shares the symbol of a direct p(n).
               inlinedTopLevelAliasApp(fn, args, state) match {
-                case Some(inlined) => lowerBoolExpr(inlined, state)
-                case None          => (None, state)
+                case Some(inlined) => lowerBoolValue(inlined, state)
+                case None          => opaqueValue(expr, None, SmtSort.BoolS, state)
               }
           }
         case TypedExpr.Match(arg, branches, _) =>
-          lowerFromMatches(arg, branches, state)(lowerBoolExpr)
+          orOpaque(lowerFromMatches(arg, branches, state)(lowerBoolValue))
         case TypedExpr.Let(name, valueExpr, inExpr, rec, _) =>
-          lowerWithLetBinding(name, valueExpr, inExpr, rec, state)(lowerBoolExpr)
+          lowerWithLetBinding(name, valueExpr, inExpr, rec, state)(lowerBoolValue)
         case other =>
-          (boolLiteralValue(other).map(SmtExpr.BoolConst(_)), state)
+          orOpaque((boolLiteralValue(other).map(SmtExpr.BoolConst(_)), state))
       }
+    }
 
     private def bindPatternNames(
         argExpr: TypedExpr[Declaration],
@@ -2507,55 +2657,38 @@ object TypedExprRecursionCheck {
         state: SmtBranchState
     ): SmtBranchState = {
       // the scrutinee is outside the scope of the names the pattern binds
-      val (patCondOpt, state1) = lowerPatternCondition(argExpr, pattern, state)
-      val state2 = patCondOpt match {
-        case Some(SmtExpr.BoolConst.True) => state1
-        case Some(cond)                    => state1.addPathFact(simplifyBoolExpr(cond))
-        case None                          => state1
-      }
-      bindPatternNames(argExpr, pattern, state2)
+      val (pat, state1) = lowerPatternCondition(argExpr, pattern, state)
+      bindPatternNames(argExpr, pattern, addPathFactIfNonTrivial(pat, state1))
     }
 
     private def addGuardPathFact(
         guard: TypedExpr[Declaration],
         state: SmtBranchState
     ): SmtBranchState = {
-      val (guardOpt, state1) = lowerBoolExpr(guard, state)
-      guardOpt match {
-        case Some(SmtExpr.BoolConst.True) => state1
-        case Some(cond)                    => state1.addPathFact(simplifyBoolExpr(cond))
-        case None                          => state1
-      }
+      val (cond, state1) = lowerBoolValue(guard, state)
+      addPathFactIfNonTrivial(cond, state1)
     }
 
     private def lowerBranchGuardCondition(
         guardNode: Option[TypedExpr.BranchGuard[Declaration]],
         state: SmtBranchState
-    ): (Option[SmtExpr.BoolExpr], SmtBranchState) =
+    ): (SmtExpr.BoolExpr, SmtBranchState) =
       guardNode match {
         case Some(TypedExpr.BoolGuard(guardExpr)) =>
-          lowerBoolExpr(guardExpr, state)
+          lowerBoolValue(guardExpr, state)
         case Some(TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
-          // as for a branch, the pattern matches argExpr outside the scope of
-          // the names it binds
-          val (patCondOpt, state1) = lowerPatternCondition(argExpr, pattern, state)
+          // As for a branch, the pattern matches argExpr outside the scope
+          // of the names it binds.
+          val (pat, state1) = lowerPatternCondition(argExpr, pattern, state)
           val state2 = bindPatternNames(argExpr, pattern, state1)
-          val (innerGuardOpt, state3) =
-            guardOpt match {
-              case Some(innerGuard) =>
-                lowerBoolExpr(innerGuard, state2)
-              case None             =>
-                (Some(SmtExpr.BoolConst.True), state2)
-            }
-
-          (
-            (patCondOpt, innerGuardOpt).mapN((pat, guard) =>
-              simplifyBoolExpr(mkAnd(Vector(pat, guard)))
-            ),
-            state3
-          )
+          guardOpt match {
+            case Some(innerGuard) =>
+              val (guard, state3) = lowerBoolValue(innerGuard, state2)
+              (simplifyBoolExpr(mkAnd(Vector(pat, guard))), state3)
+            case None => (pat, state2)
+          }
         case None =>
-          (Some(SmtExpr.BoolConst.True), state)
+          (SmtExpr.BoolConst.True, state)
       }
 
     private def addBranchGuardFacts(
@@ -2575,33 +2708,37 @@ object TypedExprRecursionCheck {
     private def addPathFactIfNonTrivial(
         fact: SmtExpr.BoolExpr,
         state: SmtBranchState
-    ): SmtBranchState =
-      simplifyBoolExpr(fact) match {
-        case SmtExpr.BoolConst.True => state
-        case other                  => state.addPathFact(other)
-      }
+    ): SmtBranchState = {
+      // Split only required conjuncts. In particular, a negated And stays
+      // intact: falling through does not tell us which operand failed.
+      @annotation.tailrec
+      def add(todo: List[SmtExpr.BoolExpr], st: SmtBranchState): SmtBranchState =
+        todo match {
+          case Nil                              => st
+          case SmtExpr.BoolConst(true) :: rest => add(rest, st)
+          case SmtExpr.And(args) :: rest        => add(args.toList ::: rest, st)
+          case head :: rest                     => add(rest, st.addPathFact(head))
+        }
+      add(simplifyBoolExpr(fact) :: Nil, state)
+    }
 
     private def lowerBranchHitCondition(
         argExpr: TypedExpr[Declaration],
         branch: TypedExpr.Branch[Declaration],
         state: SmtBranchState
-    ): (Option[SmtExpr.BoolExpr], SmtBranchState) = {
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
       // The pattern matches the scrutinee in the scope outside the branch,
       // and the guard sees the names the pattern binds.
-      val (patOpt, state1) = lowerPatternCondition(argExpr, branch.pattern, state)
+      val (pat, state1) = lowerPatternCondition(argExpr, branch.pattern, state)
       val state2 = bindPatternNames(argExpr, branch.pattern, state1)
-      val (guardOpt, state3) = lowerBranchGuardCondition(branch.guardNode, state2)
-      (
-        (patOpt, guardOpt).mapN((pat, guard) =>
-          simplifyBoolExpr(mkAnd(Vector(pat, guard)))
-        ),
-        state3
-      )
+      val (guard, state3) = lowerBranchGuardCondition(branch.guardNode, state2)
+      (simplifyBoolExpr(mkAnd(Vector(pat, guard))), state3)
     }
 
-    // `start` is the state every branch of the match starts from.
+    // One conjunction of earlier misses per branch, and the state every
+    // branch starts from.
     private case class FallthroughFacts(
-        facts: NonEmptyList[(TypedExpr.Branch[Declaration], SmtExpr.BoolExpr)],
+        facts: NonEmptyList[SmtExpr.BoolExpr],
         start: SmtBranchState
     )
 
@@ -2634,37 +2771,6 @@ object TypedExprRecursionCheck {
       loop(argExpr :: Nil, state)
     }
 
-    // `branchState` with the bindings of `base`, and the bindings it gave
-    // outer names that had none in `base`. Those are the names its lowering
-    // read from outside the branch and bound to fresh symbols: lowering
-    // drops the names an inner let or match binds, and the branch's own
-    // names, which may shadow outer ones, are left out. A fresh Comparison
-    // symbol keeps its domain.
-    private def keepOuterReads(
-        base: SmtBranchState,
-        branchState: SmtBranchState,
-        branchNames: Set[Bindable]
-    ): SmtBranchState = {
-      def outerReads[V](
-          before: Map[Bindable, V],
-          after: Map[Bindable, V]
-      ): Map[Bindable, V] =
-        after.filter { case (name, _) =>
-          !before.contains(name) && !branchNames(name)
-        }
-      val newComparisons =
-        outerReads(base.comparisonBindings, branchState.comparisonBindings)
-      branchState.copy(
-        intBindings = base.intBindings ++
-          outerReads(base.intBindings, branchState.intBindings),
-        boolBindings = base.boolBindings ++
-          outerReads(base.boolBindings, branchState.boolBindings),
-        comparisonBindings = base.comparisonBindings ++ newComparisons,
-        pathFacts =
-          base.pathFacts ++ newComparisons.valuesIterator.map(comparisonInDomain)
-      )
-    }
-
     // An outer name a branch's scrutinee or guard reads has one value in
     // every branch, unless the branch binds the name. So the binding the
     // first read gives it is kept for the later branches and for the
@@ -2676,31 +2782,25 @@ object TypedExprRecursionCheck {
         branches: NonEmptyList[TypedExpr.Branch[Declaration]],
         initialState: SmtBranchState
     ): FallthroughFacts = {
-      // This returns one fallthrough fact per branch, in the same order
-      // and size as `branches`.
-      val init: (
-          List[(TypedExpr.Branch[Declaration], SmtExpr.BoolExpr)],
-          SmtExpr.BoolExpr,
-          SmtBranchState
-      ) =
-        (Nil, SmtExpr.BoolConst.True, bindScrutineeReads(argExpr, initialState))
-
-      val (revFacts, _, start) =
-        branches.toList.foldLeft(init) {
-          case ((acc, priorMiss, base), branch) =>
-            val (hitOpt, state1) = lowerBranchHitCondition(argExpr, branch, base)
-            val nextMiss = hitOpt match {
-              case Some(hit) =>
-                simplifyBoolExpr(mkAnd(Vector(priorMiss, SmtExpr.Not(hit))))
-              case None      =>
-                priorMiss
-            }
-            // the branch's own bindings and facts do not reach the others
-            val base1 = keepOuterReads(base, state1, branch.allBindings.toSet)
-            ((branch, priorMiss) :: acc, nextMiss, base1)
-        }
-
-      FallthroughFacts(NonEmptyList.fromListUnsafe(revFacts.reverse), start)
+      // Keep a flat, shared prefix. Building and simplifying a nested
+      // and(previous, miss) at each step takes quadratic space and work,
+      // and can overflow the stack on a long match of opaque patterns.
+      val init = (Vector.empty[SmtExpr.BoolExpr], bindScrutineeReads(argExpr, initialState))
+      val ((_, start), facts) = branches.mapAccumulate(init) {
+        case ((prior, base), branch) =>
+          val (hit, state1) = lowerBranchHitCondition(argExpr, branch, base)
+          val next = hit match {
+            case SmtExpr.BoolConst(true)  => Vector(SmtExpr.BoolConst.False)
+            case SmtExpr.BoolConst(false) => prior
+            case SmtExpr.Not(miss)        => prior :+ miss
+            case other                    => prior :+ SmtExpr.Not(other)
+          }
+          // Keep reads of outer values and the domains of new Comparison
+          // symbols. The branch's own bindings end here.
+          val base1 = state1.restoreBindings(branch.allBindings, base)
+          ((next, base1), mkAnd(prior))
+      }
+      FallthroughFacts(facts, start)
     }
 
     private def patternSubsumes(
@@ -2731,15 +2831,6 @@ object TypedExprRecursionCheck {
         }
         .distinct
     }
-
-    private def availableBranchNames(
-        currentPattern: TypedPattern,
-        state: SmtBranchState
-    ): Set[Bindable] =
-      state.intBindings.keySet ++
-        state.boolBindings.keySet ++
-        state.comparisonBindings.keySet ++
-        currentPattern.names
 
     // An arm count past which subsumed-guard facts are not worth the
     // cartesian product of nested unions.
@@ -2831,8 +2922,7 @@ object TypedExprRecursionCheck {
     // That the guard held, if `arm` bound its pattern's names: the guard with
     // those names renamed to the current pattern's names that bind the same
     // values, lowered in `state`. Whole-value aliases give several renames
-    // that are all true at once, so any that lowers will do. None when none
-    // lowers.
+    // that are all true at once. None when none can be aligned safely.
     private def subsumedArmGuardHeld(
         guardExpr: TypedExpr[Declaration],
         arm: TypedPattern,
@@ -2847,12 +2937,11 @@ object TypedExprRecursionCheck {
           .foldLeft((List.empty[SmtExpr.BoolExpr], state)) {
             case ((held, st0), alignedGuardExpr) =>
               val guardFree = alignedGuardExpr.freeVarsDup.toSet
-              if (
-                guardFree.subsetOf(availableBranchNames(currentPattern, st0)) &&
-                !guardFree.exists(searchBound)
-              ) {
-                val (guardOpt, stNext) = lowerBoolExpr(alignedGuardExpr, st0)
-                (guardOpt.fold(held)(simplifyBoolExpr(_) :: held), stNext)
+              // A List or function used in an opaque operand is in scope
+              // just as an Int is, even though it has no SMT term itself.
+              if (guardFree.forall(st0.bindingIds.contains) && !guardFree.exists(searchBound)) {
+                val (cond, stNext) = lowerBoolValue(alignedGuardExpr, st0)
+                (simplifyBoolExpr(cond) :: held, stNext)
               } else (held, st0)
           }
       NonEmptyList
@@ -2900,30 +2989,6 @@ object TypedExprRecursionCheck {
         }
     }
 
-    private def addSubsumedGuardFallthroughFacts(
-        priorBranches: List[TypedExpr.Branch[Declaration]],
-        currentPattern: TypedPattern,
-        outer: SmtBranchState,
-        state: SmtBranchState
-    ): SmtBranchState =
-      // If a previous branch pattern fully covers the current pattern, falling
-      // through implies that prior guard was false.
-      priorBranches.foldLeft(state) { (st, priorBranch) =>
-        priorBranch.guard match {
-          case Some(guardExpr)
-              if patternSubsumes(priorBranch.pattern, currentPattern, st) =>
-            subsumedGuardFact(
-              guardExpr,
-              priorBranch.pattern,
-              currentPattern,
-              outer,
-              st
-            ).fold(st) { case (fact, st1) => addPathFactIfNonTrivial(fact, st1) }
-          case _ =>
-            st
-        }
-      }
-
     // The SMT state on entry to each branch of `match argExpr` from `state`,
     // before the branch's guard: the pattern's facts and bindings, the names
     // `bindAliases` binds for the branch at that index, then that the earlier
@@ -2937,23 +3002,34 @@ object TypedExprRecursionCheck {
     ): NonEmptyList[SmtBranchState] = {
       val analyzed = matchFallthroughFacts(argExpr, branches, state)
       val start = analyzed.start
-      val priorBranches = analyzed.facts.toList.map(_._1)
-      analyzed.facts.zipWithIndex.map {
-        case ((branch, fallthroughFact), idx) =>
+      val noGuards = Vector.empty[(TypedPattern, TypedExpr[Declaration])]
+      branches.zip(analyzed.facts).zipWithIndex.mapAccumulate(noGuards) {
+        case (priorGuards, ((branch, fallthroughFact), idx)) =>
           val withPattern =
             bindAliases(
               idx,
               addPatternFactsAndBindings(argExpr, branch.pattern, start)
             )
-          val withSubsumed =
-            addSubsumedGuardFallthroughFacts(
-              priorBranches.take(idx),
-              branch.pattern,
-              start,
-              withPattern
-            )
-          addPathFactIfNonTrivial(fallthroughFact, withSubsumed)
-      }
+          // Only earlier guards can give an additional fact. If their
+          // pattern covers this one, falling through means the guard failed.
+          val withSubsumed = priorGuards.foldLeft(withPattern) {
+            case (st, (pat, guard)) =>
+              if (patternSubsumes(pat, branch.pattern, st))
+                subsumedGuardFact(guard, pat, branch.pattern, start, st)
+                  .fold(st) { case (fact, st1) => addPathFactIfNonTrivial(fact, st1) }
+              else st
+          }
+          val nextGuards = branch.guard match {
+            case Some(guard) => priorGuards :+ (branch.pattern, guard)
+            case None        => priorGuards
+          }
+          // Each hit was simplified before it joined the prefix.
+          val entry = fallthroughFact match {
+            case SmtExpr.BoolConst.True => withSubsumed
+            case other                  => withSubsumed.addPathFact(other)
+          }
+          (nextGuards, entry)
+      }._2
     }
 
     private def buildPathCondition(state: SmtBranchState): SmtExpr.BoolExpr =
@@ -2994,6 +3070,9 @@ object TypedExprRecursionCheck {
           )
       }
 
+      // A disjunction can imply a bound without identifying the arm taken.
+      // Keep such facts whole: the goal must hold for every assignment of
+      // the unknown operands consistent with the path.
       IntDecide.implies(goal, state.pathFacts, IntDecide.DefaultWorkLimit) match {
         case IntDecide.Result.Proved          => ProofOutcome.Proved
         case IntDecide.Result.Refuted(model)  => failed(Some(renderModel(model)), None)
@@ -3038,24 +3117,6 @@ object TypedExprRecursionCheck {
       }
     }
 
-    // the entry state of the top level def `name`
-    private def topLevelDefEntryState(
-        name: Bindable,
-        typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
-        totalityCheck: TotalityCheck,
-        topLevelLowerableAliases: TopLevelLowerableAliases,
-        topLevelPredefAliases: TopLevelPredefAliases
-    ): SmtBranchState =
-      defEntry(
-        name,
-        typedArgs,
-        SmtBranchState.empty(
-          totalityCheck,
-          topLevelLowerableAliases,
-          topLevelPredefAliases
-        )
-      )._1
-
     def lowerDefBodyForTest(
         currentPackage: PackageName,
         fullTypeEnv: TypeEnv[Kind.Arg],
@@ -3066,13 +3127,8 @@ object TypedExprRecursionCheck {
         .collectFirst { case (n, _, expr) if n == name => expr }
         .flatMap(collectArgGroupsAndBody)
         .map { case (typedArgs, body) =>
-          val state0 = topLevelDefEntryState(
-            name,
-            typedArgs,
-            TotalityCheck(fullTypeEnv),
-            topLevelLowerableAliases(currentPackage, lets),
-            topLevelPredefAliases(currentPackage, lets)
-          )
+          val initial = SmtBranchState.forPackage(TotalityCheck(fullTypeEnv), currentPackage, lets)
+          val state0 = defEntry(name, typedArgs, initial)._1
           val (term, state1) = lowerTerm(body, state0)
 
           LoweredDefBody(
@@ -3094,13 +3150,8 @@ object TypedExprRecursionCheck {
         .collectFirst { case (n, _, expr) if n == name => expr }
         .flatMap(collectArgGroupsAndBody)
         .map { case (typedArgs, body) =>
-          val state0 = topLevelDefEntryState(
-            name,
-            typedArgs,
-            TotalityCheck(fullTypeEnv),
-            topLevelLowerableAliases(currentPackage, lets),
-            topLevelPredefAliases(currentPackage, lets)
-          )
+          val initial = SmtBranchState.forPackage(TotalityCheck(fullTypeEnv), currentPackage, lets)
+          val state0 = defEntry(name, typedArgs, initial)._1
 
           // Mirrors how checkExpr threads the SMT state into a let's body and
           // a match branch's body. A work list keeps deep bodies off the stack.
@@ -3143,58 +3194,49 @@ object TypedExprRecursionCheck {
         name: Bindable,
         expr: TypedExpr[Declaration],
         state: SmtBranchState
-    ): SmtBranchState =
-      bindNameGroupsTo((NonEmptyList.one(name), expr) :: Nil, name :: Nil, state)
+    ): SmtBranchState = {
+      val bound = bindNameGroupsTo((NonEmptyList.one(name), expr) :: Nil, name :: Nil, state)
+      resolvedBoolOp(expr, state) match {
+        case Some(op) => bound.copy(boolFunctions = bound.boolFunctions.updated(name, op))
+        case _ => bound
+      }
+    }
 
-    // Bind each group's names to the value of its expression. Every
-    // expression is lowered in `state`, so outside the scope of the names
-    // and `shadowed`. Those names then lose any outer binding, so a group
-    // whose expression does not lower gets one fresh symbol rather than an
-    // outer binding its names shadow.
+    // Lower every expression before removing the outer bindings its group
+    // shadows. All the names for a value get the same term, including when
+    // it is an opaque symbol.
     private def bindNameGroupsTo(
         groups: List[(NonEmptyList[Bindable], TypedExpr[Declaration])],
         shadowed: List[Bindable],
         state: SmtBranchState
     ): SmtBranchState = {
-      val (loweredRev, state1) =
-        groups.foldLeft(
-          (
-            List.empty[(NonEmptyList[Bindable], Type, Option[LoweredTerm])],
-            state
-          )
-        ) { case ((acc, st), (names, expr)) =>
-          val (term, st1) = lowerTerm(expr, st)
-          ((names, expr.getType, term) :: acc, st1)
-        }
-
+      val (state1, lowered) = groups.mapAccumulate(state) { case (st, (names, expr)) =>
+        val (term, st1) = lowerTerm(expr, st)
+        (st1, (names, term))
+      }
       val removed = groups.flatMap { case (names, _) => names.toList } ::: shadowed
-      loweredRev.reverse.foldLeft(state1.removeBindings(removed)) {
-        case (st, (names, tpe, term)) =>
-          val (value, st1) =
-            term match {
-              case Some(_) => (term, st)
-              case None    => freshTerm(names.head, tpe, st)
-            }
-          value.fold(st1)(v => names.foldLeft(st1)(_.withTermBinding(_, v)))
+      lowered.foldLeft(state1.removeBindings(removed)) {
+        case (st, (names, term)) =>
+          term.fold(st)(v => names.foldLeft(st)(_.withTermBinding(_, v)))
       }
     }
 
-    // `expr` lowered to a term of its sort, if the sort has SMT terms and
-    // the expression lowers.
+    // Every value of an SMT sort has a term, even when nothing is known
+    // about it beyond its type.
     private def lowerTerm(
         expr: TypedExpr[Declaration],
         state: SmtBranchState
     ): (Option[LoweredTerm], SmtBranchState) = {
       val tpe = expr.getType
       if (isIntType(tpe)) {
-        val (t, st) = lowerIntExpr(expr, state)
-        (t.map(LoweredTerm.IntTerm(_)), st)
+        val (t, st) = lowerIntValue(expr, state)
+        (Some(LoweredTerm.IntTerm(t)), st)
       } else if (isBoolType(tpe)) {
-        val (t, st) = lowerBoolExpr(expr, state)
-        (t.map(LoweredTerm.BoolTerm(_)), st)
+        val (t, st) = lowerBoolValue(expr, state)
+        (Some(LoweredTerm.BoolTerm(t)), st)
       } else if (isComparisonType(tpe)) {
-        val (t, st) = lowerComparisonExpr(expr, state)
-        (t.map(LoweredTerm.ComparisonTerm(_)), st)
+        val (t, st) = lowerComparisonValue(expr, state)
+        (Some(LoweredTerm.ComparisonTerm(t)), st)
       } else (None, state)
     }
 
@@ -4387,7 +4429,13 @@ object TypedExprRecursionCheck {
         region: Region
     ): (Option[SmtExpr.IntExpr], SmtBranchState, Option[RecursionCheck.Error]) = {
       val (argOpt, state1) = lowerIntExpr(arg, state)
-      argOpt match {
+      // A guard can have constrained an otherwise opaque argument.
+      // Keep the unsupported-argument diagnostic if we know nothing about it.
+      argOpt.orElse {
+        state1.opaqueSymbols
+          .get(opaqueKey(arg, None, SmtSort.IntS, state1))
+          .map(SmtExpr.Var[SmtSort.IntSort](_))
+      } match {
         case Some(intExpr) =>
           (Some(intExpr), state1, None)
         case None          =>
@@ -4947,14 +4995,6 @@ object TypedExprRecursionCheck {
 
     private def filterNames[A](newNames: Iterable[Bindable])(in: St[A]): St[A] =
       withFrameProofs(in)(_.proofs.map(_.without(newNames)))
-
-    // Check `in` with `newNames` bound to values nothing is known about: the
-    // proofs and the SMT state drop what they knew about the outer names
-    // with the same spelling.
-    private def withShadowingNames[A](newNames: List[Bindable])(in: St[A]): St[A] = {
-      val withProofs = filterNames(newNames)(in)
-      withTemporarySmtState(withProofs)(_.removeBindings(newNames))
-    }
 
     private def withTemporaryExprBindingProofs[A](
         name: Bindable,
@@ -5548,9 +5588,12 @@ object TypedExprRecursionCheck {
             // of its own, which starts from the SMT state here (see
             // defEntry).
             val inCheck = withLocals(arg :: Nil)(
-              withShadowingNames(arg :: Nil)(
-                checkExpr(currentPackage, in, wrappers)
-              )
+              withTemporarySmtState(
+                filterNames(arg :: Nil)(checkExpr(currentPackage, in, wrappers))
+              ) { st =>
+                if (rec.isRecursive) st.removeBindings(arg :: Nil)
+                else bindLetName(arg, ex, st)
+              }
             )
             getSt.flatMap { state =>
               val summary =
@@ -5857,6 +5900,22 @@ object TypedExprRecursionCheck {
       loop(expr, Nil)
     }
 
+    private def forwardedFunction(
+        params: List[Bindable],
+        body: TypedExpr[Declaration]
+    ): Option[TypedExpr[Declaration]] =
+      stripExprWrappers(body) match {
+        case TypedExpr.App(fn, args, _, _) if args.length == params.length =>
+          val forwards = params.iterator.zip(args.iterator).forall { case (name, arg) =>
+            localNameOf(arg).contains(name)
+          }
+          stripExprWrappers(fn) match {
+            case TypedExpr.Global(_, _, _, _) if forwards => Some(fn)
+            case _ => None
+          }
+        case _ => None
+      }
+
     private def directPredefAliasTarget(
         expr: TypedExpr[Declaration]
     ): Option[PredefOp] =
@@ -5864,46 +5923,41 @@ object TypedExprRecursionCheck {
         .orElse {
           collectArgGroupsAndBody(expr).flatMap { case (argGroups, body) =>
             val argNames = argGroups.iterator.flatMap(_.iterator.map(_._1)).toList
-            stripExprWrappers(body) match {
-              case TypedExpr.App(fn, args, _, _) if args.length == argNames.length =>
-                val forwardsArgs =
-                  argNames.iterator.zip(args.iterator).forall {
-                    case (argName, argExpr) =>
-                      localNameOf(argExpr).contains(argName)
-                  }
-                if (forwardsArgs) lowerablePredefOp(fn)
-                else None
-              case _ =>
-                None
-            }
+            forwardedFunction(argNames, body).flatMap(lowerablePredefOp)
           }
         }
 
-    private def directLowerableAlias(
-        expr: TypedExpr[Declaration]
-    ): Option[TopLevelAlias] =
-      collectArgGroupsAndBody(expr).flatMap { case (argGroups, body) =>
-        argGroups.toList match {
-          case params :: Nil =>
-            Some(TopLevelAlias(params.map(_._1), body))
-          case _             =>
-            None
-        }
-      }
-
-    def topLevelLowerableAliases(
+    private def topLevelLowerableAliases(
         currentPackage: PackageName,
-        lets: List[(Bindable, RecursionKind, TypedExpr[Declaration])]
+        lets: List[(Bindable, RecursionKind, TypedExpr[Declaration])],
+        initial: => SmtBranchState
     ): TopLevelLowerableAliases =
       lets.iterator.flatMap { case (name, rec, expr) =>
         if (rec.isRecursive) None
         else
-          directLowerableAlias(expr).map { alias =>
-            ((currentPackage, name), alias)
+          collectArgGroupsAndBody(expr).collect {
+            case (NonEmptyList(params, Nil), body) =>
+              // Classifying a binary helper lowers its body. Resolve all
+              // dependencies through Eval first, including calls through
+              // helpers of other types. Then lowering sees memoized results
+              // instead of nesting .value down the call chain.
+              val op = Eval.defer {
+                val ready = body.globals.iterator.foldLeft(Eval.Unit) {
+                  case (prev, (pack, nm: Bindable)) if pack == currentPackage =>
+                    initial.topLevelLowerableAliases.get((pack, nm)) match {
+                      // Eval.void can skip evaluation. Force the dependency.
+                      case Some(dep) => prev.flatMap(_ => dep.boolOp.map(_ => ()))
+                      case None      => prev
+                    }
+                  case (prev, _) => prev
+                }
+                ready.map(_ => resolvedBoolOp(expr, initial))
+              }.memoize
+              ((currentPackage, name), TopLevelAlias(params.map(_._1), body, op))
           }
       }.toMap
 
-    def topLevelPredefAliases(
+    private def topLevelPredefAliases(
         currentPackage: PackageName,
         lets: List[(Bindable, RecursionKind, TypedExpr[Declaration])]
     ): TopLevelPredefAliases =
