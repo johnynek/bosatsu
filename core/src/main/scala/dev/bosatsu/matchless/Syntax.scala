@@ -428,6 +428,7 @@ object Syntax {
       case m: LocalAnonMut              => cell(m)
       case ClosureSlot(i)               => '{ ClosureSlot(${ Q(i) }) }
       case Literal(l)                   => '{ Literal(${ literal(l) }) }
+      case CursorZero                   => '{ CursorZero }
       case LitInt64(n)                  => '{ LitInt64(${ Q(n) }) }
       case GetStructElement(x, i, size) =>
         '{ GetStructElement(${ cheap(x) }, ${ Q(i) }, ${ Q(size) }) }
@@ -453,6 +454,7 @@ object Syntax {
         '{ MakeEnum(${ Q(tag) }, ${ Q(n) }, ${ Q(fam) }) }
       case ZeroNat      => '{ ZeroNat }
       case SuccNat      => '{ SuccNat }
+      case StringSlice(s, i, end) => '{ StringSlice(${cheap(s)}, ${cheap(i)}, ${option(end.map(cheap))}) }
       case PrevNat(x)   => '{ PrevNat(${ expr(x) }) }
       case App(f, args) => '{ App(${ expr(f) }, ${ nel(args.map(expr)) }) }
       case Lambda(captures, rec, params, body) =>
@@ -513,6 +515,20 @@ object Syntax {
           )
         }
       case And(l, r)               => '{ And(${ bool(l) }, ${ bool(r) }) }
+      case StringNext(mode, s, i, ch, end) =>
+        val step = mode match {
+          case StringNextMode.Advance    => '{ StringNextMode.Advance }
+          case StringNextMode.RequireEnd => '{ StringNextMode.RequireEnd }
+        }
+        '{ StringNext($step, ${cheap(s)}, ${cheap(i)}, ${option(ch.map(cell))}, ${option(end.map(cell))}) }
+      case StringFind(mode, s, i, limit, lit, start, end) =>
+        val anchor = mode match {
+          case StringFindMode.Prefix   => '{ StringFindMode.Prefix }
+          case StringFindMode.Suffix   => '{ StringFindMode.Suffix }
+          case StringFindMode.Anywhere => '{ StringFindMode.Anywhere }
+        }
+        '{ StringFind($anchor, ${cheap(s)}, ${cheap(i)}, ${option(limit.map(cheap))}, ${Q(lit)},
+            ${option(start.map(cell))}, ${option(end.map(cell))}) }
       case SetMut(m, x)            => '{ SetMut(${ cell(m) }, ${ expr(x) }) }
       case LetBool(b, value, body) =>
         '{ LetBool(${ binder(b) }, ${ expr(value) }, ${ bool(body) }) }

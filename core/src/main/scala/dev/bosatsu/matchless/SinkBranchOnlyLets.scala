@@ -75,6 +75,7 @@ object SinkBranchOnlyLets {
       boolExpr match {
         case And(left, right) =>
           And(loopBool(left), loopBool(right))
+        case v: StringTest[A] => v
         case SetMut(target, value) =>
           SetMut(target, loopExpr(value))
         case LetBool(arg, value, in) =>
@@ -113,10 +114,11 @@ object SinkBranchOnlyLets {
           )
         case Always(cond, thenExpr) =>
           Always(loopBool(cond), loopExpr(thenExpr))
+        case v: StringSlice[A] => v
         case PrevNat(of) =>
           PrevNat(loopExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex

@@ -28,16 +28,21 @@ object ExprTraversal {
     case Structure, Values, Evaluation
   }
 
-  private[matchless] def existsValue[A](expr: ExprOrBool[A], enterBodies: Boolean)(
+  /** Search for a value read, skipping mutable binders and destinations.
+    * Always visit captures. Enter nested lambda bodies only when requested.
+    */
+  def existsValue[A](expr: ExprOrBool[A], enterBodies: Boolean)(
       test: ExprOrBool[A] => Boolean
   ): Boolean = {
     val mode = if (enterBodies) Walk.Values else Walk.Evaluation
     walk(expr, false, mode)(found => !found)((_, node) => test(node))
   }
 
-  // A nested lambda reads our slots in its capture list. Its body
-  // uses its own indices, so stop at the same boundary as evaluation.
-  private[matchless] def usedSlots[A](body: Expr[A], count: Int): Set[Int] =
+  /** Indices of the enclosing lambda's first count slots read by body.
+    * A nested lambda reads outer slots in its captures, then uses its own
+    * slot numbering in its body.
+    */
+  def usedSlots[A](body: Expr[A], count: Int): Set[Int] =
     walk(body, Set.empty[Int], Walk.Evaluation)(_.size < count) {
       case (used, ClosureSlot(i)) if i >= 0 && i < count => used + i
       case (used, _) => used
@@ -71,6 +76,10 @@ object ExprTraversal {
               loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
+            case s: StringSlice[A] => loop(s.inputs ::: tail, acc)
+            case s: StringTest[A] =>
+              val rest = if (mode == Walk.Structure) s.outputs ::: tail else tail
+              loop(s.inputs ::: rest, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
             case GetEnumElement(arg, _, _, _, _) =>
@@ -92,7 +101,7 @@ object ExprTraversal {
             case LetMutBool(name, in) =>
               loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+                LocalAnonMut(_) | Literal(_) | LitInt64(_) | _: CursorZero.type | MakeEnum(_, _, _) |
                 MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
                 _: TrueConst.type =>
               loop(tail, acc)

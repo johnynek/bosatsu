@@ -135,6 +135,8 @@ object ParamDemand {
                   LoopState(thenExpr, branchOnly, false, insideLambda, false, shadowed) ::
                   tail
               )
+            case s: StringSlice[A] =>
+              loop(s.inputs.map(x => LoopState(x, branchOnly, false, insideLambda, true, shadowed)) ::: tail)
             case PrevNat(of) =>
               loop(
                 LoopState(of, branchOnly, false, insideLambda, false, shadowed) :: tail
@@ -163,6 +165,8 @@ object ParamDemand {
               )
             case CheckVariantSet(arg, _, _, _) =>
               loop(LoopState(arg, branchOnly, false, insideLambda, true, shadowed) :: tail)
+            case s: StringTest[A] =>
+              loop(s.inputs.map(x => LoopState(x, branchOnly, false, insideLambda, true, shadowed)) ::: tail)
             case SetMut(_, value) =>
               loop(
                 LoopState(value, branchOnly, false, insideLambda, false, shadowed) :: tail
@@ -183,7 +187,7 @@ object ParamDemand {
                 LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed) :: tail
               )
             case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
+                Literal(_) | LitInt64(_) | _: CursorZero.type | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
                 _: ZeroNat.type | _: TrueConst.type =>
               loop(tail)
           }

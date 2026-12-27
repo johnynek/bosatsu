@@ -2,7 +2,7 @@ package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
 import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
-import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop}
+import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop, StringWindow}
 import ProductValues.Worker
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
@@ -966,6 +966,24 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   }
               }(newLocalName)
             }
+          case StringWindow.HeadTail(step, rest) =>
+            cursorTest(step, None, Some(rest))
+          case StringWindow(plan) =>
+            def ptr(dest: Option[LocalAnonMut]): T[Code.Expression] =
+              dest.traverse(m => getAnon(m.ident)).map(_.fold[Code.Expression](Code.IntLiteral.Zero)(_.addr))
+            (ptr(plan.before), ptr(plan.after)).flatMapN { (before, after) =>
+              cursorArgs(plan.owner, Nil) { xs =>
+                val call = RuntimeIdent("bsts_cursor_matches")(
+                  xs.head,
+                  Code.StrLiteral(plan.prefix), utf8Width(plan.prefix),
+                  Code.StrLiteral(plan.middle), utf8Width(plan.middle),
+                  Code.StrLiteral(plan.suffix), utf8Width(plan.suffix),
+                  before, after
+                )
+                cursorResult(call, plan.before.isDefined || plan.after.isDefined, None)
+              }
+            }
+          case t: StringTest[K] => cursorTest(t, None, None)
           case SetMut(LocalAnonMut(idx), expr) =>
             for {
               name <- getAnon(idx)
@@ -1000,6 +1018,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           result: Code.ValueLike
       ): T[Code.ValueLike] =
         boolExpr match {
+          case t: StringTest[K] => cursorTest(t, Some(result), None)
           case TrueConst | CheckVariantSet(_, _, _, _) | Compare(_, _, _, _) | EqualsNat(_, _) =>
             // these only read: see hasSideEffect
             pv(result)
@@ -1186,7 +1205,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def lowerArgument(arg: Expr[K]): T[CallArgument] = {
         val canDelay = arg match {
-          case Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) |
+          case Literal(_) | LitInt64(_) | CursorZero | Local(_) | LocalAnon(_) |
               ClosureSlot(_) | MakeEnum(_, 0, _) | MakeStruct(0) | ZeroNat =>
             true
           case _ => false
@@ -1365,6 +1384,72 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         }._2
       }
 
+      def cursorArgs(owner: CheapExpr[K], positions: List[CheapExpr[K]])(
+          build: List[Code.Expression] => T[Code.ValueLike]
+      ): T[Code.ValueLike] =
+        NonEmptyList(owner, positions).traverse(innerToValue).flatMap { vs =>
+          Code.ValueLike.buildArgsM(vs)(build)(newLocalName)
+        }
+
+      def cursorValue(v: StringSlice[K]): T[Code.ValueLike] =
+        cursorArgs(v.str, v.positions) { xs =>
+          pv(v match {
+            case StringSlice(_, _, None) =>
+              RuntimeIdent("bsts_string_substring_tail")(xs.head, xs(1))
+            case StringSlice(_, _, Some(_)) =>
+              RuntimeIdent("bsts_string_substring")(xs.head, xs(1), xs(2))
+          })
+        }
+
+      def utf8Width(lit: String): Code.IntLiteral =
+        Code.IntLiteral(lit.getBytes(StandardCharsets.UTF_8).length)
+
+      def cursorTest(
+          test: StringTest[K],
+          known: Option[Code.ValueLike],
+          tail: Option[LocalAnonMut]
+      ): T[Code.ValueLike] = {
+        (test.outputs ++ tail).traverse(m => getAnon(m.ident).map(m -> _)).flatMap { bindings =>
+          val byCell = bindings.toMap
+          def ptr(out: Option[LocalAnonMut]): Code.Expression =
+            out.fold[Code.Expression](Code.IntLiteral.Zero)(m => byCell(m).addr)
+          cursorArgs(test.str, test.positions) { xs =>
+            val s = xs.head
+            val i = xs(1)
+            val call = test match {
+              case StringFind(mode, _, _, limit, lit, at, end) =>
+                val anchor = mode match {
+                  case StringFindMode.Prefix   => RuntimeIdent("BSTS_CURSOR_PREFIX")
+                  case StringFindMode.Suffix   => RuntimeIdent("BSTS_CURSOR_SUFFIX")
+                  case StringFindMode.Anywhere => RuntimeIdent("BSTS_CURSOR_ANYWHERE")
+                }
+                val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => xs(2))
+                RuntimeIdent("bsts_cursor_find")(anchor, s, i, stop, Code.StrLiteral(lit), utf8Width(lit), ptr(at), ptr(end))
+              case StringNext(mode, _, _, ch, end) =>
+                val exact = Code.IntLiteral(if (mode == StringNextMode.RequireEnd) 1 else 0)
+                RuntimeIdent("bsts_cursor_next")(s, i, exact, ptr(ch), ptr(end), ptr(tail))
+            }
+            cursorResult(call, bindings.nonEmpty, known)
+          }
+        }
+      }
+
+      // Effectful calls must occur in statements. C expression
+      // simplification is allowed to discard pure predicates.
+      def cursorResult(
+          call: Code.Expression,
+          writes: Boolean,
+          known: Option[Code.ValueLike]
+      ): T[Code.ValueLike] =
+        if (!writes) pv(known.getOrElse(call))
+        else known match {
+          case Some(result) => pv(call.stmt +: result)
+          case None =>
+            newLocalName("matched").map { matched =>
+              Code.DeclareVar(Nil, Code.TypeIdent.Bool, matched, Some(call)) +: matched
+            }
+        }
+
       def innerApp(app: App[K]): T[Code.ValueLike] =
         app match {
           case binary @ App(_, NonEmptyList(_, _ :: Nil)) =>
@@ -1507,7 +1592,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 for {
                   id <- getBinding(c)
                   stmt <- update
-                  char = RuntimeIdent("bsts_string_char_at")(owner, offset)
+                  // We already loaded the lead byte. For ASCII it is the
+                  // complete code point, even at a counting block boundary.
+                  char = Code.Ternary(
+                    byte :< IntLiteral(128),
+                    RuntimeIdent("bsts_char_from_code_point")(byte),
+                    RuntimeIdent("bsts_string_char_at")(owner, offset)
+                  )
                 } yield DeclareVar(Nil, TypeIdent.BValue, id, Some(char)) + stmt
               }
           }
@@ -1630,6 +1721,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             pv(slotsArgName.bracket(Code.IntLiteral(BigInt(idx))))
           case LocalAnon(ident)              => boxed(anonIdent(ident))
           case LocalAnonMut(ident)           => boxed(anonIdent(ident))
+          case StringWindow.ExactChar(test) =>
+            innerToValue(If(test, Expr.TrueExpr, Expr.FalseExpr))
           case StringLoop(fold) => stringLoop(fold)
           case block @ LetMut(LocalAnonMut(m), span) =>
             intPlan(block).flatMap {
@@ -1645,6 +1738,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
           case Literal(lit)                 => literal(lit)
           case LitInt64(value)              => pv(int64LiteralExpr(value))
+          case CursorZero                   => pv(Code.IntLiteral.Zero)
           case If(cond, thenExpr, elseExpr) =>
             (boolToValue(cond), innerToValue(thenExpr), innerToValue(elseExpr))
               .flatMapN { (c, thenC, elseC) =>
@@ -1782,6 +1876,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 applyArgs(SuccNat, NonEmptyList.one(Local(arg)))
               )
             )
+          case v: StringSlice[K] => cursorValue(v)
           case PrevNat(of) =>
             innerToValue(of).flatMap { argVL =>
               Code.ValueLike.applyArgs(
@@ -2026,24 +2121,10 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             val empty: BindState = BindState(0, Nil)
           }
 
-          // Only cache dispatch for values already bound on entry. A tail
-          // call can overwrite a loop parameter, and a local can shadow an
-          // outer name. Conservatively exclude both throughout the loop.
           case class LoopCalls(
-              excluded: Set[Expr[Nothing]],
-              initialized: Set[LocalAnonMut],
+              stable: Expr[K] => Boolean,
               calls: VectorMap[Code.Expression, Code.Ident]
-          ) {
-            def stable(fn: Expr[K]): Boolean = fn match {
-              case m: LocalAnonMut => initialized(m) && !excluded(m)
-              case name: Local => !excluded(name)
-              case anon: LocalAnon => !excluded(anon)
-              // An indirect global callee may require a cached lookup.
-              // Prepare it once, just as we do for a closure slot.
-              case ClosureSlot(_) | Global(_, _, _) => true
-              case _ => false
-            }
-          }
+          )
 
           case class State(
               allValues: AllValues,
@@ -2389,15 +2470,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               loop: Expr[K],
               initialized: Set[LocalAnonMut]
           )(body: T[Code.Statement]): T[Code.Statement] = {
-            val excluded = ExprTraversal.foldNodes(loop, Set.empty[Expr[Nothing]]) {
-              case (acc, Let(name, _, _))     => acc + name.fold(identity, Local(_))
-              case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
-              case (acc, LetMut(m, _))        => acc + m
-              case (acc, LetMutBool(m, _))    => acc + m
-              case (acc, SetMut(m, _))        => acc + m
-              case (acc, _)                   => acc
-            }
-            val current = LoopCalls(excluded, initialized, VectorMap.empty)
+            val stable = ExprAnalysis.stableLoopCallees(loop, initialized)
+            val current = LoopCalls(stable, VectorMap.empty)
             for {
               outer <- update(s => (s.copy(loopCalls = Some(current)), s.loopCalls))
               stmt <- body

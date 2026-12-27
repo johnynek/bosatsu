@@ -528,7 +528,11 @@ main = foo_before_bar
         assert(hasFoo.contains("foo"), hasFoo)
         assertEquals(deadCTemps(hasFoo), Set.empty, hasFoo)
 
-        assertEquals("while \\(".r.findAllMatchIn(fooBeforeBar).length, 2, fooBeforeBar)
+        assert(!fooBeforeBar.contains("while ("), fooBeforeBar)
+        assert(hasFoo.contains("bsts_cursor_matches("), hasFoo)
+        assert(fooBeforeBar.contains("bsts_cursor_matches("), fooBeforeBar)
+        assert(!fooBeforeBar.contains("bsts_cursor_find("), fooBeforeBar)
+        assert(!fooBeforeBar.contains("substring"), fooBeforeBar)
         assert(fooBeforeBar.contains("foo"), fooBeforeBar)
         assert(fooBeforeBar.contains("bar"), fooBeforeBar)
         assertEquals(deadCTemps(fooBeforeBar), Set.empty, fooBeforeBar)
@@ -537,6 +541,58 @@ main = foo_before_bar
       case (_, Left(err)) =>
         fail(err.toString)
     }
+  }
+
+  test("a cursor step known to succeed still advances once before slicing") {
+    val main = ml"""
+      (fn [s]
+        (let-mut [!0 !1]
+          (do (set! !0 str/zero)
+              (set! !1 s)
+              (while (str/next? :advance s !0 nil nil)
+                (do (assert (str/next? :advance s !0 nil !0))
+                    (set! !1 (str/slice s !0 nil)) nil))
+              !1)))
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assert(!code.contains("bsts_cursor_index("), code)
+    assert(!code.contains("bsts_integer_from_int(0)"), code)
+    val step = code.linesIterator.filter(_.trim.startsWith("bsts_cursor_next(")).toList
+    assertEquals(step.size, 1, code)
+    assert(step.head.contains("&"), code)
+    assert(code.indexOf(step.head) < code.indexOf("bsts_string_substring_tail("), code)
+  }
+
+  test("a literal window can fuse private cursors and publish both slices") {
+    val split = ml"""
+      (fn [s] (let-mut [!0 !1]
+        (if (let-mut [!2 !3]
+              (and (str/find? :anywhere s str/zero nil "👋" !2 !3)
+                   (set! !0 (str/slice s str/zero !2))
+                   (set! !1 (str/slice s !3 nil))))
+            [!0 !1] ["" ""])))
+    """
+    val code = renderMatchlessMain(split, Map.empty)
+    assert(code.contains("bsts_cursor_matches("), code)
+    assert(!code.contains("bsts_cursor_find("), code)
+    assert(!code.contains("bsts_string_substring"), code)
+  }
+
+  test("only an exact character equality can become whole-string equality") {
+    val exact = ml"""
+      (fn [s] (let-mut [!0]
+        (if (str/next? :require-end s str/zero !0 nil)
+            (let [c !0] (if (= c (char "👋")) true false)) false)))
+    """
+    val advance = ml"""
+      (fn [s] (let-mut [!0]
+        (if (str/next? :advance s str/zero !0 nil)
+            (let [c !0] (if (= c (char "👋")) true false)) false)))
+    """
+    val code = renderMatchlessMain(exact, Map.empty)
+    assert(code.contains("bsts_string_equals("), code)
+    assert(!code.contains("bsts_cursor_next("), code)
+    assert(renderMatchlessMain(advance, Map.empty).contains("bsts_cursor_next("))
   }
 
   private def staticUnaryFunctions(code: String): Map[String, String] =
@@ -1678,15 +1734,11 @@ main = (last_char, chars)
       lastChar
     )
 
-    // Saving the suffix requires a real String. uncons_String returns an
-    // Option, which is known here to be Some.
+    // Saving the suffix requires a real String.
     val chars = extractCFunction(rendered, "_l_chars(BValue")
-    assert(
-      "BValue (bsts_c_a_\\d+) = bsts_glob_Bosatsu_l_Predef_l_uncons__String\\(bsts_c_a_\\d+\\);\\s+BValue bsts_c_a_\\d+ = get_tagless_index\\(\\1, 0\\);".r
-        .findFirstIn(chars)
-        .nonEmpty,
-      chars
-    )
+    assert(chars.contains("bsts_cursor_next("), chars)
+    assert(chars.contains("bsts_string_substring_tail("), chars)
+    assert(!chars.contains("= bsts_cursor_next("), chars)
     assert(!chars.contains("bsts_is_tagless_boxed"), chars)
   }
 
@@ -1775,12 +1827,14 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(offset.indexOf("bsts_integer_add(") > offset.lastIndexOf("while ("), offset)
 
     val dots = cursor("dots")
+    assert(dots.contains("bsts_char_from_code_point((unsigned char)"), dots)
     assert(dots.contains("bsts_string_char_at("), dots)
     assert(dots.contains("bsts_integer_from_uint64("), dots)
     assert(!dots.contains("_l_add("), dots)
     assert(!dots.contains("bsts_integer_add("), dots)
 
     val collect = cursor("collect")
+    assert(collect.contains("bsts_char_from_code_point((unsigned char)"), collect)
     assert(collect.contains("bsts_string_char_at("), collect)
     assert(!collect.contains("bsts_integer_from_uint64("), collect)
 
@@ -1793,11 +1847,13 @@ main = (offset, dots, collect, observed, suffixes, stride, prefix)
     assert(!stride.contains("bsts_integer_from_uint64("), stride)
 
     val prefix = extractCFunction(code, "_l_prefix(BValue")
-    assert(prefix.contains("uncons__String("), prefix)
+    assert(prefix.contains("bsts_cursor_next("), prefix)
+    assert(prefix.contains("bsts_string_substring_tail("), prefix)
     assert(!prefix.contains("bsts_string_view_ref("), prefix)
 
     val suffixes = extractCFunction(code, "_l_suffixes(BValue")
-    assert(suffixes.contains("tail__or__empty__String("), suffixes)
+    assert(suffixes.contains("bsts_cursor_next("), suffixes)
+    assert(suffixes.contains("bsts_string_substring_tail("), suffixes)
     assert(!suffixes.contains("bsts_string_view_ref("), suffixes)
   }
 

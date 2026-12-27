@@ -434,10 +434,17 @@ object Code {
         args: NonEmptyList[ValueLike]
     )(build: List[Expression] => Expression)(
         newLocalName: String => F[Code.Ident]
+    ): F[ValueLike] =
+      buildArgsM(args)(es => Monad[F].pure[ValueLike](build(es)))(newLocalName)
+
+    private[clang] def buildArgsM[F[_]: Monad](
+        args: NonEmptyList[ValueLike]
+    )(build: List[Expression] => F[ValueLike])(
+        newLocalName: String => F[Code.Ident]
     ): F[ValueLike] = {
       def loop(rest: List[ValueLike], acc: List[Expression]): F[ValueLike] =
         rest match {
-          case Nil    => Monad[F].pure[ValueLike](build(acc.reverse))
+          case Nil    => build(acc.reverse)
           case h :: t => h.onExpr(e => loop(t, e :: acc))(newLocalName)
         }
 

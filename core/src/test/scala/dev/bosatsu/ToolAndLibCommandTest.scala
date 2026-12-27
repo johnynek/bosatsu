@@ -1004,67 +1004,18 @@ class ToolAndLibCommandTest extends FunSuite {
     }.getOrElse(fail(s"missing Matchless def $packName::$bindableName"))
   }
 
-  private def containsGlobalExpr(
-      expr: matchless.Expr[?],
+  private def containsGlobalExpr[A](
+      expr: matchless.Expr[A],
       packName: String,
       bindableName: String
   ): Boolean = {
     val targetPack = packageName(packName)
     val targetName = Identifier.Name(bindableName)
 
-    def loopExpr(ex: matchless.Expr[?]): Boolean =
-      ex match {
-        case matchless.Global(_, `targetPack`, `targetName`) =>
-          true
-        case matchless.Lambda(captures, _, _, body) =>
-          captures.exists(loopExpr) || loopExpr(body)
-        case matchless.WhileExpr(cond, effectExpr, _) =>
-          loopBool(cond) || loopExpr(effectExpr)
-        case matchless.App(fn, args) =>
-          loopExpr(fn) || args.exists(loopExpr)
-        case matchless.Let(_, value, in) =>
-          loopExpr(value) || loopExpr(in)
-        case matchless.LetMut(_, in) =>
-          loopExpr(in)
-        case matchless.If(cond, thenExpr, elseExpr) =>
-          loopBool(cond) || loopExpr(thenExpr) || loopExpr(elseExpr)
-        case matchless.SwitchVariant(on, _, cases, default) =>
-          loopExpr(on) || cases.exists { case (_, branch) =>
-            loopExpr(branch)
-          } || default.exists(loopExpr)
-        case matchless.Always(cond, thenExpr) =>
-          loopBool(cond) || loopExpr(thenExpr)
-        case matchless.PrevNat(of) =>
-          loopExpr(of)
-        case ge: matchless.GetEnumElement[?] =>
-          loopExpr(ge.arg)
-        case gs: matchless.GetStructElement[?] =>
-          loopExpr(gs.arg)
-        case _ =>
-          false
-      }
-
-    def loopBool(ex: matchless.BoolExpr[?]): Boolean =
-      ex match {
-        case matchless.Compare(_, left, _, right) =>
-          loopExpr(left) || loopExpr(right)
-        case matchless.EqualsNat(arg, _) =>
-          loopExpr(arg)
-        case matchless.And(left, right) =>
-          loopBool(left) || loopBool(right)
-        case matchless.CheckVariantSet(arg, _, _, _) =>
-          loopExpr(arg)
-        case matchless.SetMut(_, value) =>
-          loopExpr(value)
-        case matchless.LetBool(_, value, in) =>
-          loopExpr(value) || loopBool(in)
-        case matchless.LetMutBool(_, in) =>
-          loopBool(in)
-        case matchless.TrueConst =>
-          false
-      }
-
-    loopExpr(expr)
+    matchless.ExprTraversal.foldNodesWhile(expr, false)(found => !found) {
+      case (_, matchless.Global(_, `targetPack`, `targetName`)) => true
+      case (found, _) => found
+    }
   }
 
   private def showJsonPackageNames(json: Json): List[String] =

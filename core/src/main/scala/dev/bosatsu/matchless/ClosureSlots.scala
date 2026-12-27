@@ -135,6 +135,7 @@ private[matchless] object ClosureSlots {
         case Always(cond, next) => (bool(cond), expr(next)).mapN(Always(_, _))
         case WhileExpr(cond, effect, result) =>
           (bool(cond), expr(effect)).mapN(WhileExpr(_, _, result))
+        case v: StringSlice[A] => v.traverseInputs(cheap)
         case PrevNat(of) => expr(of).map(PrevNat(_))
         case _: ConsExpr => Eval.now(e)
       }
@@ -148,6 +149,7 @@ private[matchless] object ClosureSlots {
         case And(left, right)    => (bool(left), bool(right)).mapN(And(_, _))
         case CheckVariantSet(arg, expect, size, fam) =>
           cheap(arg).map(CheckVariantSet(_, expect, size, fam))
+        case v: StringTest[A] => v.traverseInputs(cheap)
         case SetMut(target, value) => expr(value).map(SetMut(target, _))
         case LetBool(arg, value, in) =>
           (expr(value), bool(in)).mapN(LetBool(arg, _, _))

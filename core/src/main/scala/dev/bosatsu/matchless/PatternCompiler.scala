@@ -271,15 +271,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         }
     }
 
-  private case class ListSearchSegment(
-      glob: Pattern.ListPart.Glob,
-      items: NonEmptyList[Pat]
-  )
-
-  private case class ListSearchPlan(
-      segments: NonEmptyList[ListSearchSegment],
-      trailingGlob: Option[Pattern.ListPart.Glob]
-  )
+  private type ListSearchSegment = SequencePlan.Segment[Pattern.ListPart.Glob, Pat]
+  private type ListSearchPlan = SequencePlan[Pattern.ListPart.Glob, Pat]
 
   private case class SearchLoopState(runMut: LocalAnonMut, resMut: LocalAnonMut)
 
@@ -290,41 +283,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
   // always has at least two exact segments.
   private def buildListSearchPlan(
       glob: Pattern.ListPart.Glob,
-      right: NonEmptyList[Pattern.ListPart[Pat]]
-  ): ListSearchPlan = {
-    var currentGlob: Pattern.ListPart.Glob = glob
-    var currentItemsRev: List[Pat] = Nil
-    var segmentsRev: List[ListSearchSegment] = Nil
-
-    right.toList.foreach {
-      case Pattern.ListPart.Item(p) =>
-        currentItemsRev = p :: currentItemsRev
-      case nextGlob: Pattern.ListPart.Glob =>
-        val currentItems =
-          NonEmptyList.fromList(currentItemsRev.reverse).getOrElse {
-            throw new IllegalStateException(
-              s"expected exact items before trailing glob in list search pattern: $right"
-            )
-          }
-        segmentsRev = ListSearchSegment(currentGlob, currentItems) :: segmentsRev
-        currentGlob = nextGlob
-        currentItemsRev = Nil
+      item: Pat,
+      rest: List[Pattern.ListPart[Pat]]
+  ): ListSearchPlan =
+    SequencePlan.build(glob, item, rest) {
+      case Pattern.ListPart.Item(p) => Right(p)
+      case g: Pattern.ListPart.Glob => Left(g)
     }
-
-    val trailingGlob =
-      NonEmptyList.fromList(currentItemsRev.reverse) match {
-        case Some(lastItems) =>
-          segmentsRev = ListSearchSegment(currentGlob, lastItems) :: segmentsRev
-          None
-        case None            =>
-          Some(currentGlob)
-      }
-
-    ListSearchPlan(
-      NonEmptyList.fromListUnsafe(segmentsRev.reverse),
-      trailingGlob
-    )
-  }
 
   private def exactTrailingItems(
       right: NonEmptyList[Pattern.ListPart[Pat]]
@@ -778,6 +743,53 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
     }
   }
 
+  // A single literal between ignored splices needs only the remaining list.
+  // A one-item suffix can stop at the last cell without a separate lead cursor.
+  private def literalCursors(arg: CheapExpr[B], plan: ListSearchPlan): Option[F[UnionMatch]] = {
+    import Pattern.ListPart.WildList
+    def literal(run: ListSearchSegment): Option[Lit] = run match {
+      case SequencePlan.Segment(WildList, NonEmptyList(Pattern.Literal(lit), Nil)) =>
+        Some(lit)
+      case _ => None
+    }
+
+    val (middle, last) = plan.runs
+    for {
+      _ <- Option.when(plan.trailingGlob.forall(_ == WildList))(())
+      runs <- middle.traverse(literal)
+      suffix <- last.traverse(literal)
+    } yield makeAnon.flatMap { id =>
+      val cursor = LocalAnonMut(id)
+      val advance = setAll(List((cursor, ListExpr.tail(cursor))), UnitExpr)
+      def scan(test: BoolExpr[B])(next: LocalAnon => BoolExpr[B]): F[BoolExpr[B]] =
+        makeAnon.map { tmp =>
+          val pos = LocalAnon(tmp)
+          LetBool(Left(pos), WhileExpr(test, advance, cursor), next(pos))
+        }
+
+      val end: F[BoolExpr[B]] = suffix match {
+        case None => Monad[F].pure(TrueConst)
+        case Some(lit) =>
+          // Enter with a nonempty cursor. Advancing preserves that invariant.
+          scan(ListExpr.notNil(ListExpr.tail(cursor))) { pos =>
+            Compare.literal(ListExpr.head(pos), CompareRel.Eq, lit)
+          }.map(ListExpr.notNil(cursor) && _)
+      }
+      end.flatMap { finish =>
+        runs.reverse.foldM(finish) { (next, lit) =>
+          val retry = Compare.literal(ListExpr.head(cursor), CompareRel.Ne, lit)
+          scan(ListExpr.notNil(cursor) && retry) { pos =>
+            val resume = next match {
+              case TrueConst => TrueConst
+              case _ => SetMut(cursor, ListExpr.tail(pos)) && next
+            }
+            ListExpr.notNil(pos) && resume
+          }
+        }
+      }.map(body => NonEmptyList.one((List(cursor), SetMut(cursor, arg) && body, Nil)))
+    }
+  }
+
   private def compilePureListSearchPlan(
       arg: CheapExpr[B],
       plan: ListSearchPlan
@@ -789,7 +801,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         compileLeadingListSearchSegment(
           arg,
           segment,
-          ListSearchPlan(NonEmptyList(next, tail), plan.trailingGlob)
+          SequencePlan(NonEmptyList(next, tail), plan.trailingGlob)
         )
     })
 
@@ -876,6 +888,29 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
       }
     }
 
+  private def stringMatch(
+      arg: CheapExpr[B],
+      items: NonEmptyList[Pattern.StrPart],
+      guard: Option[CandidateGuard]
+  ): F[(List[LocalAnonMut], BoolExpr[B], List[(Bindable, Expr[B])])] = {
+    val names = items.toList.collect {
+      case Pattern.StrPart.NamedStr(n)  => n
+      case Pattern.StrPart.NamedChar(n) => n
+    }
+    val parts = items.toList.map {
+      case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
+      case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
+      case Pattern.StrPart.WildStr      => StrPart.WildStr
+      case Pattern.StrPart.WildChar     => StrPart.WildChar
+      case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
+    }
+    for {
+      binds <- names.traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
+      muts = binds.map(_._2)
+      test <- StringMatcher(arg, parts, muts, guard.map(_(binds)), makeAnon)
+    } yield (muts, test, binds)
+  }
+
   // return the check expression for the check we need to do, and the list of bindings
   // if must match is true, we know that the pattern must match, so we can potentially remove some checks
   private def doesMatch(
@@ -915,41 +950,8 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
         strPat.simplify match {
           case Some(simpler) =>
             doesMatch(arg, simpler, mustMatch, rootInlined, candidateGuard)
-          case None          =>
-            val sbinds: List[Bindable] =
-              items.toList
-                .collect {
-                  // that each name is distinct
-                  // should be checked in the SourceConverter/TotalityChecking code
-                  case Pattern.StrPart.NamedStr(n)  => n
-                  case Pattern.StrPart.NamedChar(n) => n
-                }
-
-            val pat = items.toList.map {
-              case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
-              case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
-              case Pattern.StrPart.WildStr      => StrPart.WildStr
-              case Pattern.StrPart.WildChar     => StrPart.WildChar
-              case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
-            }
-
-            for {
-              binds <- sbinds.traverse { b =>
-                makeAnon.map(LocalAnonMut(_)).map((b, _))
-              }
-              ms = binds.map(_._2)
-              cond <- StringMatcher(
-                arg,
-                pat,
-                ms.toIndexedSeq,
-                0,
-                mustMatch,
-                candidateGuard.map(_(binds)),
-                makeAnon,
-                from,
-                variantOf
-              )
-            } yield NonEmptyList.one((ms, cond, binds))
+          case None =>
+            stringMatch(arg, items, candidateGuard).map(NonEmptyList.one)
         }
       case lp @ Pattern.ListPat(_) =>
         Pattern.ListPat.toPositionalStruct(lp, emptyListCons, nonEmptyListCons) match {
@@ -957,7 +959,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             // rootInlined = None: list patterns match enum constructors, not root structs.
             doesMatch(arg, p, mustMatch, None, candidateGuard)
           case Left(
-                (glob, right @ NonEmptyList(Pattern.ListPart.Item(_), _))
+                (glob, right @ NonEmptyList(Pattern.ListPart.Item(item), rest))
               ) =>
             exactMiddleItems(right) match {
               case Some((middleItems, rightGlob)) =>
@@ -967,7 +969,9 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   case Some(exactItems) =>
                     finish(exactTrailingListSearch(arg, glob, exactItems))
                   case None             =>
-                    finish(compilePureListSearchPlan(arg, buildListSearchPlan(glob, right)))
+                    val plan = buildListSearchPlan(glob, item, rest)
+                    val direct = literalCursors(arg, plan)
+                    finish(direct.getOrElse(compilePureListSearchPlan(arg, plan)))
                 }
             }
           case Left(
@@ -1460,33 +1464,9 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           case Some(simpler) =>
             doesMatchK(arg, simpler, rootInlined, onMatch)
           case None =>
-            val names = items.toList.collect {
-              case Pattern.StrPart.NamedStr(n)  => n
-              case Pattern.StrPart.NamedChar(n) => n
+            stringMatch(arg, items, Some(onMatch)).map { case (muts, test, _) =>
+              LetMutBool(muts, test)
             }
-            val parts = items.toList.map {
-              case Pattern.StrPart.NamedStr(_)  => StrPart.IndexStr
-              case Pattern.StrPart.NamedChar(_) => StrPart.IndexChar
-              case Pattern.StrPart.WildStr      => StrPart.WildStr
-              case Pattern.StrPart.WildChar     => StrPart.WildChar
-              case Pattern.StrPart.LitStr(s)    => StrPart.LitStr(s)
-            }
-            names
-              .traverse(n => makeAnon.map(id => (n, LocalAnonMut(id))))
-              .flatMap { binds =>
-                val muts = binds.map(_._2)
-                StringMatcher(
-                  arg,
-                  parts,
-                  muts.toIndexedSeq,
-                  0,
-                  false,
-                  Some(onMatch(binds)),
-                  makeAnon,
-                  from,
-                  variantOf
-                ).map(LetMutBool(muts, _))
-              }
         }
       case lp @ Pattern.ListPat(_) =>
         Pattern.ListPat.toPositionalStruct(lp, emptyListCons, nonEmptyListCons) match {
@@ -2945,6 +2925,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
             .sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
+        case v: StringSlice[B] => 1 + v.inputs.size
         case PrevNat(of) =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
@@ -2962,6 +2943,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
           1 + loopBool(left) + loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           1 + loopExpr(expr)
+        case v: StringTest[B] => 1 + v.inputs.size
         case SetMut(_, expr) =>
           1 + loopExpr(expr)
         case LetBool(_, value, in) =>

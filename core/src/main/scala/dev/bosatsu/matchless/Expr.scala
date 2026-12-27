@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import cats.Order
+import cats.{Applicative, Id, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
@@ -36,6 +36,8 @@ object Expr {
       case ZeroNat                => 19
       case SuccNat                => 20
       case _: PrevNat[?]          => 21
+      case _: StringSlice[A]      => 22
+      case CursorZero             => 23
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -224,11 +226,14 @@ object Expr {
         case (MakeStruct(arityL), MakeStruct(arityR)) =>
           java.lang.Integer.compare(arityL, arityR)
 
-        case (ZeroNat, ZeroNat) =>
+        case (CursorZero, CursorZero) | (ZeroNat, ZeroNat) =>
           0
 
         case (SuccNat, SuccNat) =>
           0
+
+        case (l: StringSlice[A], r: StringSlice[A]) =>
+          Order[List[Expr[A]]].compare(l.inputs, r.inputs)
 
         case (PrevNat(ofL), PrevNat(ofR)) =>
           compareExpr(ofL, ofR)
@@ -335,6 +340,7 @@ object Expr {
         case Always(cond, thenExpr) =>
           if (BoolExpr.referencesBindable(cond, target)) true
           else loopExpr(thenExpr)
+        case s: StringSlice[A] => loopExprList(s.inputs)
         case PrevNat(of) =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
@@ -412,6 +418,7 @@ object Expr {
         case Always(cond, thenExpr) =>
           if (BoolExpr.referencesLocalAnon(cond, target)) true
           else loopExpr(thenExpr)
+        case s: StringSlice[A] => loopExprList(s.inputs)
         case PrevNat(of) =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
@@ -496,6 +503,7 @@ object Expr {
       case _ =>
         ExprTraversal.existsValue(expr, enterBodies = false) {
           case SetMut(_, _) | WhileExpr(_, _, _) => true
+          case s: StringTest[A] => s.outputs.nonEmpty
           case _                                  => false
         }
     }
@@ -536,7 +544,7 @@ sealed trait CheapExpr[+A] extends Expr[A]
   * {{{
   * Atom[A]       = Capture | StaticAtom[A]
   * Capture       = Local | LocalAnon | ClosureSlot
-  * StaticAtom[A] = Global[A] | Literal | LitInt64
+  * StaticAtom[A] = Global[A] | Literal | LitInt64 | CursorZero
   * }}}
   *
   * A projection may depend on a guard and a mutable read may change, so
@@ -735,6 +743,8 @@ object BoolExpr {
       case TrueConst                   => 5
       case LetBool(_, _, _)            => 6
       case LetMutBool(_, _)            => 7
+      case _: StringFind[A]             => 8
+      case _: StringNext[A]             => 9
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -805,6 +815,17 @@ object BoolExpr {
             }
           }
 
+        case (l: StringTest[A], r: StringTest[A]) =>
+          type Key = (Int, Int, List[Expr[A]], String, Option[LocalAnonMut], Option[LocalAnonMut])
+          def key(t: StringTest[A]): Key =
+            t match {
+              case StringFind(mode, _, _, _, lit, at, end) =>
+                (boolTag(t), mode.ordinal, t.inputs, lit, at, end)
+              case StringNext(mode, _, _, ch, end) =>
+                (boolTag(t), mode.ordinal, t.inputs, "", ch, end)
+            }
+          Order[Key].compare(key(l), key(r))
+
         case (SetMut(targetL, exprL), SetMut(targetR, exprR)) =>
           val c1 = Order[LocalAnonMut].compare(targetL, targetR)
           if (c1 != 0) c1
@@ -849,6 +870,7 @@ object BoolExpr {
           else loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesBindable(expr, target)
+        case s: StringTest[A] => s.inputs.exists(Expr.referencesBindable(_, target))
         case SetMut(_, value) =>
           Expr.referencesBindable(value, target)
         case LetBool(arg, value, in) =>
@@ -884,6 +906,7 @@ object BoolExpr {
           else loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesLocalAnon(expr, target)
+        case s: StringTest[A] => s.inputs.exists(Expr.referencesLocalAnon(_, target))
         case SetMut(_, value) =>
           Expr.referencesLocalAnon(value, target)
         case LetBool(arg, value, in) =>
@@ -1183,5 +1206,133 @@ case object SuccNat extends ConsExpr {
 // the tagged word in C. The operand can be an arbitrary computation, so
 // bind the result once when a CheapExpr is required.
 case class PrevNat[+A](of: Expr[A]) extends Expr[A]
+
+/** The initial cursor of any string. Cursors are opaque. The only ways
+  * to obtain a cursor are CursorZero and the position outputs of a
+  * successful StringFind or StringNext. An output is a code point boundary
+  * in that same subject. It can be copied and passed to string operations,
+  * but it cannot be inspected, compared or used in arithmetic.
+  *
+  * Each backend chooses its own representation. Neither an integer zero
+  * nor any other numeric literal is a cursor.
+  */
+case object CursorZero extends StaticAtom[Nothing]
+
+private[matchless] object StringCursor {
+  // A reference or projection may carry a cursor. As with other Matchless
+  // operands, lowering must ensure it actually has the required type.
+  def isOperand[A](value: CheapExpr[A]): Boolean = value match {
+    case Literal(_) | LitInt64(_) => false
+    case CursorZero | _: Capture | LocalAnonMut(_) | Global(_, _, _) |
+        GetStructElement(_, _, _) | GetEnumElement(_, _, _, _, _) => true
+  }
+}
+
+/** Slice between two ordered cursors of str. A missing upper boundary
+  * denotes the subject's end. See [[CursorZero]] for the cursor invariant.
+  */
+final case class StringSlice[+A](
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    end: Option[CheapExpr[A]]
+) extends Expr[A] {
+  Require(StringCursor.isOperand(start) && end.forall(StringCursor.isOperand))
+
+  def inputs: List[CheapExpr[A]] = str :: positions
+
+  /** Cursor inputs in evaluation order, excluding the subject. */
+  def positions: List[CheapExpr[A]] = start :: end.toList
+
+  def traverseInputs[F[_]: Applicative, B](
+      f: CheapExpr[A] => F[CheapExpr[B]]
+  ): F[StringSlice[B]] =
+    (f(str), f(start), end.traverse(f)).mapN(StringSlice(_, _, _))
+
+  def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringSlice[B] =
+    traverseInputs[Id, B](f)
+}
+
+/** Read all operands before writing any destination. Only write on success.
+  * Two requested results must use distinct cells. None skips the write.
+  * All cursor operands and results obey the [[CursorZero]] invariant.
+  */
+sealed abstract class StringTest[+A] extends BoolExpr[A] {
+  def str: CheapExpr[A]
+  def start: CheapExpr[A]
+  def end: Option[LocalAnonMut]
+
+  final def inputs: List[CheapExpr[A]] = str :: positions
+
+  /** Cursor inputs in evaluation order, excluding the subject. */
+  final def positions: List[CheapExpr[A]] = this match {
+    case find: StringFind[A] => start :: find.limit.toList
+    case _: StringNext[A]    => start :: Nil
+  }
+
+  final def outputs: List[LocalAnonMut] = this match {
+    case find: StringFind[A] => find.at.toList ::: end.toList
+    case next: StringNext[A] => next.char.toList ::: end.toList
+  }
+
+  final def traverseInputs[F[_]: Applicative, B](
+      f: CheapExpr[A] => F[CheapExpr[B]]
+  ): F[StringTest[B]] = traverseInputs(f, identity)
+
+  final def traverseInputs[F[_]: Applicative, B](
+      f: CheapExpr[A] => F[CheapExpr[B]],
+      rename: LocalAnonMut => LocalAnonMut
+  ): F[StringTest[B]] = this match {
+    case StringFind(mode, s, i, limit, lit, at, end) =>
+      (f(s), f(i), limit.traverse(f)).mapN(
+        StringFind(mode, _, _, _, lit, at.map(rename), end.map(rename))
+      )
+    case StringNext(mode, s, i, ch, end) =>
+      (f(s), f(i)).mapN(StringNext(mode, _, _, ch.map(rename), end.map(rename)))
+  }
+
+  final def mapInputs[B](f: CheapExpr[A] => CheapExpr[B]): StringTest[B] =
+    mapInputs(f, identity)
+
+  final def mapInputs[B](
+      f: CheapExpr[A] => CheapExpr[B],
+      rename: LocalAnonMut => LocalAnonMut
+  ): StringTest[B] = traverseInputs[Id, B](f, rename)
+}
+
+enum StringFindMode derives CanEqual {
+  case Prefix, Suffix, Anywhere
+}
+
+/** Match a literal within [start, limit), optionally saving both boundaries.
+  * Prefix anchors at start, Suffix at limit, Anywhere takes the first match.
+  */
+final case class StringFind[+A](
+    mode: StringFindMode,
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    limit: Option[CheapExpr[A]],
+    literal: String,
+    at: Option[LocalAnonMut],
+    end: Option[LocalAnonMut]
+) extends StringTest[A] {
+  Require(StringCursor.isOperand(start) && limit.forall(StringCursor.isOperand))
+  Require(at.isEmpty || at != end)
+}
+
+enum StringNextMode derives CanEqual {
+  case Advance, RequireEnd
+}
+
+/** Read one code point. RequireEnd also checks that it is the final one. */
+final case class StringNext[+A](
+    mode: StringNextMode,
+    str: CheapExpr[A],
+    start: CheapExpr[A],
+    char: Option[LocalAnonMut],
+    end: Option[LocalAnonMut]
+) extends StringTest[A] {
+  Require(StringCursor.isOperand(start))
+  Require(char.isEmpty || char != end)
+}
 
 type ExprOrBool[A] = Expr[A] | BoolExpr[A]

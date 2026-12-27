@@ -7,7 +7,6 @@ from Bosatsu/Char import (
   int_to_Char,
   is_ascii_control,
   is_ascii_digit,
-  is_ascii_hex,
   string_to_Char_List,
   to_digit,
 )
@@ -44,9 +43,6 @@ enum Nullable[a]:
 
 andb = and
 
-def operator &(left: Bool, right: Bool) -> Bool:
-  andb(left, right)
-
 def lte_Int(left: Int, right: Int) -> Bool:
   cmp_Int(left, right) matches (LT | EQ)
 
@@ -56,28 +52,23 @@ def gte_Int(left: Int, right: Int) -> Bool:
 def in_range_Int(item: Int, low: Int, high: Int) -> Bool:
   andb(gte_Int(item, low), lte_Int(item, high))
 
+# Only consume leading JSON whitespace. Rebuilding the remaining input
+# at every token makes even a compact array quadratic.
 def drop_ws(s: String) -> String:
-  def trim_chars(chars: List[Char]) -> String:
-    loop chars:
-      case [.' ', *tail]:
-        trim_chars(tail)
-      case [.'\n', *tail]:
-        trim_chars(tail)
-      case [.'\t', *tail]:
-        trim_chars(tail)
-      case [.'\r', *tail]:
-        trim_chars(tail)
-      case _:
-        char_List_to_String(chars)
-
-  trim_chars(string_to_Char_List(s))
+  loop s:
+    case " ${tail}" | "\t${tail}" | "\n${tail}" | "\r${tail}":
+      drop_ws(tail)
+    case _:
+      s
 
 def take_digits(s: String, rev_digits: List[String]) -> (String, String):
   loop s:
     case "$.{c}${tail}" if is_ascii_digit(c):
       take_digits(tail, [char_to_String(c), *rev_digits])
     case _:
-      (s, concat_String(rev_digits.reverse()))
+      match rev_digits:
+        case [one]: (s, one)
+        case _: (s, concat_String(rev_digits.reverse()))
 
 def parse_exp_part(rest: String, token_so_far: String, int_if_no_exp: Bool) -> Option[(String, String, Bool)]:
   match rest:
@@ -111,15 +102,15 @@ def parse_number_token(s: String) -> Option[(String, String, Bool)]:
     case "0${tail}":
       Some((tail, "0"))
     case "$.{c}${tail}" if is_ascii_digit(c):
-      (after_digits, more_digits) = take_digits(tail, [])
-      digits = concat_String([char_to_String(c), more_digits])
-      Some((after_digits, digits))
+      Some(take_digits(tail, [char_to_String(c)]))
     case _:
       None
 
   parsed_int <- int_part.if_Some()
   (after_int, int_digits) = parsed_int
-  signed_int = concat_String([sign_prefix, int_digits])
+  signed_int = match sign_prefix:
+    case "": int_digits
+    case _: concat_String([sign_prefix, int_digits])
   match after_int:
     case ".${tail}":
       (after_frac, frac_digits) = take_digits(tail, [])
@@ -163,76 +154,97 @@ def hex4_to_Int(h1: Char, h2: Char, h3: Char, h4: Char) -> Option[Int]:
     case _:
       None
 
-def parse_unicode_escape(tail_after_u: String) -> Option[(String, String)]:
-  match tail_after_u:
-    case "$.{h1}$.{h2}$.{h3}$.{h4}${tail}" if is_ascii_hex(h1) & is_ascii_hex(h2) & is_ascii_hex(h3) & is_ascii_hex(h4):
-      code_unit_opt = hex4_to_Int(h1, h2, h3, h4)
-      code_unit <- code_unit_opt.if_Some()
-      if is_high_surrogate(code_unit):
-        match tail:
-          case "\\u$.{l1}$.{l2}$.{l3}$.{l4}${tail2}" if is_ascii_hex(l1) & is_ascii_hex(l2) & is_ascii_hex(l3) & is_ascii_hex(l4):
-            low_opt = hex4_to_Int(l1, l2, l3, l4)
-            low_unit <- low_opt.if_Some()
-            if is_low_surrogate(low_unit):
-              code_point = 65536.add(code_unit.sub(high_surrogate_start).mul(1024)).add(low_unit.sub(low_surrogate_start))
-              ch <- int_to_Char(code_point).if_Some()
-              Some((tail2, char_to_String(ch)))
-            else:
-              None
-          case _:
-            None
-      elif is_low_surrogate(code_unit):
-        None
+def surrogate_pair(high: Int, l1: Char, l2: Char, l3: Char, l4: Char) -> Option[Char]:
+  low <- hex4_to_Int(l1, l2, l3, l4).if_Some()
+  if is_low_surrogate(low):
+    code_point = 65536.add(high.sub(high_surrogate_start).mul(1024)).add(low.sub(low_surrogate_start))
+    int_to_Char(code_point)
+  else:
+    None
+
+def has_control(s: String) -> Bool:
+  def loop(rest: String, found: Bool) -> Bool:
+    loop rest:
+      case "":
+        found
+      case "$.{ch}${tail}":
+        loop(tail, or(found, is_ascii_control(ch)))
+  loop(s, False)
+
+enum StringChunk:
+  EndString(text: String)
+  EscapedQuote(parts: List[String])
+  InvalidString
+
+# The caller has already split at the next quote. A trailing unpaired
+# backslash escapes that quote. Every other escape must end in this chunk.
+def decode_chunk(s: String, rev_parts: List[String]) -> StringChunk:
+  loop s:
+    case "${text}\\${escape}":
+      if has_control(text):
+        InvalidString
       else:
-        ch <- int_to_Char(code_unit).if_Some()
-        Some((tail, char_to_String(ch)))
+        parts = match text:
+          case "": rev_parts
+          case _: [text, *rev_parts]
+        match escape:
+          case "":
+            EscapedQuote(["\"", *parts])
+          case "\\${tail}":
+            decode_chunk(tail, ["\\", *parts])
+          case "/${tail}":
+            decode_chunk(tail, ["/", *parts])
+          case "b${tail}":
+            decode_chunk(tail, ["\b", *parts])
+          case "f${tail}":
+            decode_chunk(tail, ["\f", *parts])
+          case "n${tail}":
+            decode_chunk(tail, ["\n", *parts])
+          case "r${tail}":
+            decode_chunk(tail, ["\r", *parts])
+          case "t${tail}":
+            decode_chunk(tail, ["\t", *parts])
+          case "u$.{h1}$.{h2}$.{h3}$.{h4}${tail}":
+            match hex4_to_Int(h1, h2, h3, h4):
+              case Some(high) if is_high_surrogate(high):
+                match tail:
+                  case "\\u$.{l1}$.{l2}$.{l3}$.{l4}${rest}":
+                    match surrogate_pair(high, l1, l2, l3, l4):
+                      case Some(ch):
+                        decode_chunk(rest, [char_to_String(ch), *parts])
+                      case None:
+                        InvalidString
+                  case _:
+                    InvalidString
+              case Some(unit):
+                # int_to_Char also rejects an unpaired low surrogate.
+                match int_to_Char(unit):
+                  case Some(ch):
+                    decode_chunk(tail, [char_to_String(ch), *parts])
+                  case None:
+                    InvalidString
+              case None:
+                InvalidString
+          case _:
+            InvalidString
     case _:
-      None
+      if has_control(s):
+        InvalidString
+      else:
+        match rev_parts:
+          case []: EndString(s)
+          case _: EndString(concat_String([s, *rev_parts].reverse()))
 
-def parse_string_tail_with_budget(budget: Int, s: String, rev_parts: List[String]) -> Option[(String, String)]:
-  recur budget:
-    if cmp_Int(budget, 0) matches (LT | EQ):
-      None
-    else:
-      match s:
-        case "":
+def parse_string_contents(s: String, rev_parts: List[String]) -> Option[(String, String)]:
+  loop s:
+    case "${chunk}\"${tail}":
+      match decode_chunk(chunk, rev_parts):
+        case EndString(text):
+          Some((tail, text))
+        case EscapedQuote(parts):
+          parse_string_contents(tail, parts)
+        case InvalidString:
           None
-        case "\"${tail}":
-          Some((tail, concat_String(rev_parts.reverse())))
-        case "\\\"${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\"", *rev_parts])
-        case "\\\\${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\\", *rev_parts])
-        case "\\/${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["/", *rev_parts])
-        case "\\b${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\b", *rev_parts])
-        case "\\f${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\f", *rev_parts])
-        case "\\n${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\n", *rev_parts])
-        case "\\r${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\r", *rev_parts])
-        case "\\t${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, ["\t", *rev_parts])
-        case "\\u${tail}":
-          parsed <- parse_unicode_escape(tail).if_Some()
-          (tail1, value) = parsed
-          parse_string_tail_with_budget(budget.sub(1), tail1, [value, *rev_parts])
-        case "\\":
-          None
-        case "\\${_}":
-          None
-        case "$.{ch}${_}" if is_ascii_control(ch):
-          None
-        case "$.{ch}${tail}":
-          parse_string_tail_with_budget(budget.sub(1), tail, [char_to_String(ch), *rev_parts])
-
-def parse_string(s: String) -> Option[(String, String)]:
-  match s:
-    case "\"${tail}":
-      budget = length_String(tail).add(1)
-      parse_string_tail_with_budget(budget, tail, [])
     case _:
       None
 
@@ -249,7 +261,12 @@ def to_json_string_or_nonfinite_float(s: String) -> Json:
       JString(s)
 
 def parse_object_key_start(s: String) -> Option[(String, String)]:
-  parsed_key <- parse_string(drop_ws(s)).if_Some()
+  key_start = match s:
+    case "\"${tail}":
+      parse_string_contents(tail, [])
+    case _:
+      None
+  parsed_key <- key_start.if_Some()
   (after_key_raw, key) = parsed_key
   after_key = drop_ws(after_key_raw)
   match after_key:
@@ -258,120 +275,94 @@ def parse_object_key_start(s: String) -> Option[(String, String)]:
     case _:
       None
 
-enum ParseFrame:
-  TopFrame
-  ArrFrame(rev_items: List[Json])
-  ObjFrame(key: String, rev_items: List[(String, Json)])
-
-enum ParseMode:
-  ParseValueMode(input: String, stack: List[ParseFrame])
-  ReturnMode(input: String, value: Json, stack: List[ParseFrame])
-
-enum ParseStep:
-  ParseContinue(next_mode: ParseMode)
-  ParseDone(result: Option[(String, Json)])
-
-def parse_value(input: String, stack: List[ParseFrame]) -> ParseStep:
-  rest = drop_ws(input)
-  match rest:
-    case "null${tail}":
-      ParseContinue(ReturnMode(tail, JNull, stack))
-    case "true${tail}":
-      ParseContinue(ReturnMode(tail, JBool(True), stack))
-    case "false${tail}":
-      ParseContinue(ReturnMode(tail, JBool(False), stack))
-    case "\"${_}":
-      match parse_string(rest):
-        case Some((tail, str)):
-          ParseContinue(ReturnMode(tail, to_json_string_or_nonfinite_float(str), stack))
-        case None:
-          ParseDone(None)
-    case "[${tail}":
-      after_open = drop_ws(tail)
-      match after_open:
-        case "]${tail1}":
-          ParseContinue(ReturnMode(tail1, JArray([]), stack))
-        case _:
-          ParseContinue(ParseValueMode(after_open, [ArrFrame([]), *stack]))
-    case "{${tail}":
-      after_open = drop_ws(tail)
-      match after_open:
-        case "}${tail1}":
-          ParseContinue(ReturnMode(tail1, JObject([]), stack))
-        case _:
-          match parse_object_key_start(after_open):
-            case Some((after_colon, key)):
-              ParseContinue(ParseValueMode(after_colon, [ObjFrame(key, []), *stack]))
-            case None:
-              ParseDone(None)
-    case _:
-      match parse_number(rest):
-        case Some((tail, number_json)):
-          ParseContinue(ReturnMode(tail, number_json, stack))
-        case None:
-          ParseDone(None)
-
-def parse_return(input: String, value: Json, stack: List[ParseFrame]) -> ParseStep:
-  match stack:
-    case []:
-      ParseDone(Some((input, value)))
-    case [TopFrame]:
-      ParseDone(Some((input, value)))
-    case [TopFrame, *_]:
-      ParseDone(None)
-    case [ArrFrame(rev_items), *stack_tail]:
-      updated_items = [value, *rev_items]
-      after = drop_ws(input)
-      match after:
-        case ",${tail}":
-          ParseContinue(ParseValueMode(tail, [ArrFrame(updated_items), *stack_tail]))
-        case "]${tail}":
-          ParseContinue(ReturnMode(tail, JArray(updated_items.reverse()), stack_tail))
-        case _:
-          ParseDone(None)
-    case [ObjFrame(key, rev_items), *stack_tail]:
-      updated_items = [(key, value), *rev_items]
-      after = drop_ws(input)
-      match after:
-        case ",${tail}":
-          match parse_object_key_start(tail):
-            case Some((after_colon, next_key)):
-              ParseContinue(ParseValueMode(after_colon, [ObjFrame(next_key, updated_items), *stack_tail]))
-            case None:
-              ParseDone(None)
-        case "}${tail}":
-          ParseContinue(ReturnMode(tail, JObject(updated_items.reverse()), stack_tail))
-        case _:
-          ParseDone(None)
-
-def parse_mode_with_budget(budget: Int, mode: ParseMode) -> Option[(String, Json)]:
-  loop budget:
-    if cmp_Int(budget, 0) matches (LT | EQ):
-      None
-    else:
-      step = match mode:
-        case ParseValueMode(input, stack):
-          parse_value(input, stack)
-        case ReturnMode(input, value, stack):
-          parse_return(input, value, stack)
-
-      match step:
-        case ParseContinue(next_mode):
-          parse_mode_with_budget(budget.sub(1), next_mode)
-        case ParseDone(result):
-          result
+enum ParseStack:
+  Root
+  ArrFrame(rev_items: List[Json], outer: ParseStack)
+  ObjFrame(key: String, rev_items: List[(String, Json)], outer: ParseStack)
 
 def parse_Json(s: String) -> Option[Json]:
-  len = length_String(s)
-  # Each parser transition consumes input or closes one pending frame; 8*len + 32
-  # is a conservative upper bound for valid/invalid JSON in this parser state machine.
-  budget = len.mul(8).add(32)
-  parsed <- parse_mode_with_budget(budget, ParseValueMode(s, [TopFrame])).if_Some()
-  (rest, value) = parsed
-  if drop_ws(rest) matches "":
-    Some(value)
-  else:
-      None
+  # None requests a value. Some(value) attaches a completed value to
+  # the innermost container, or finishes the document at an empty stack.
+  def loop(
+    budget: Int,
+    input: String,
+    stack: ParseStack,
+    pending: Option[Json],
+  ) -> Option[Json]:
+    loop budget:
+      if cmp_Int(budget, 0) matches (LT | EQ):
+        None
+      else:
+        next = budget.sub(1)
+        rest = drop_ws(input)
+        match pending:
+          case None:
+            match rest:
+              case "null${tail}":
+                loop(next, tail, stack, Some(JNull))
+              case "true${tail}":
+                loop(next, tail, stack, Some(JBool(True)))
+              case "false${tail}":
+                loop(next, tail, stack, Some(JBool(False)))
+              case "\"${after_quote}":
+                match parse_string_contents(after_quote, []):
+                  case Some((tail, str)):
+                    loop(next, tail, stack, Some(to_json_string_or_nonfinite_float(str)))
+                  case None:
+                    None
+              case "[${tail}":
+                match drop_ws(tail):
+                  case "]${after}":
+                    loop(next, after, stack, Some(JArray([])))
+                  case items:
+                    loop(next, items, ArrFrame([], stack), None)
+              case "{${tail}":
+                match drop_ws(tail):
+                  case "}${after}":
+                    loop(next, after, stack, Some(JObject([])))
+                  case entries:
+                    match parse_object_key_start(entries):
+                      case Some((after_colon, key)):
+                        loop(next, after_colon, ObjFrame(key, [], stack), None)
+                      case None:
+                        None
+              case _:
+                match parse_number(rest):
+                  case Some((tail, number)):
+                    loop(next, tail, stack, Some(number))
+                  case None:
+                    None
+          case Some(value):
+            match stack:
+              case Root:
+                if rest matches "": Some(value)
+                else: None
+              case ArrFrame(rev_items, outer):
+                items = [value, *rev_items]
+                match rest:
+                  case ",${tail}":
+                    loop(next, tail, ArrFrame(items, outer), None)
+                  case "]${tail}":
+                    loop(next, tail, outer, Some(JArray(items.reverse())))
+                  case _:
+                    None
+              case ObjFrame(key, rev_items, outer):
+                entries = [(key, value), *rev_items]
+                match rest:
+                  case ",${tail}":
+                    match parse_object_key_start(drop_ws(tail)):
+                      case Some((after_colon, next_key)):
+                        loop(next, after_colon, ObjFrame(next_key, entries, outer), None)
+                      case None:
+                        None
+                  case "}${tail}":
+                    loop(next, tail, outer, Some(JObject(entries.reverse())))
+                  case _:
+                    None
+
+  # Every continuing step consumes at least one code point. One final
+  # step checks for trailing whitespace after the top-level value.
+  loop(length_String(s).add(1), s, Root, None)
 
 def to_hex_digit(d: Int) -> String:
   match from_digit(d, 16):
@@ -782,6 +773,10 @@ tests = TestSuite("Bosatsu/Json parse+render", [
   Assertion(parses_to_json("42", JInt(42)), "parse int"),
   Assertion(parses_to_json("-7", JInt(-7)), "parse negative int"),
   Assertion(parses_to_json("3.14", JFloat(3.14)), "parse float decimal"),
+  Assertion(parses_to_json(
+    "[0,-0,10,-12,0.1,-0.25,1E+3,1.25e-2]",
+    JArray([JInt(0), JInt(0), JInt(10), JInt(-12), JFloat(0.1), JFloat(-0.25), JFloat(1000.0), JFloat(0.0125)])
+  ), "preserve integer, decimal and exponent tokens"),
   Assertion(parses_to_json("1e3", JFloat(1000.0)), "parse float exponent"),
   Assertion(parses_to_json("\"hello\"", JString("hello")), "parse string"),
   Assertion(parses_to_json("\"a\\\"b\"", JString("a\"b")), "parse escaped quote"),
@@ -797,6 +792,20 @@ tests = TestSuite("Bosatsu/Json parse+render", [
     JObject([("a", JInt(1)), ("b", JArray([JBool(True), JNull]))])
   ), "parse nested object"),
   Assertion(parse_Json(" \n\t [ ] \r ") matches Some(JArray([])), "parse with surrounding whitespace"),
+  Assertion(parses_to_json(
+    "\r{\n\" a \" \t:\r \" b \", \n \"c\" : [\ttrue \r, null ]\t} \n",
+    JObject([(" a ", JString(" b ")), ("c", JArray([JBool(True), JNull]))])
+  ), "trim only JSON whitespace between tokens"),
+  Assertion(parse_Json("[\f0]") matches None, "form feed is not JSON whitespace"),
+  Assertion(parses_to_json(
+    "{\"x\\\"y\":\"a\\\"b\\\\c\\uD834\\uDD1E\\ud83d\\udc4b\\\\\"}",
+    JObject([("x\"y", JString("a\"b\\c𝄞👋\\"))])
+  ), "escaped quotes, adjacent surrogate pairs and final escaped backslash"),
+  Assertion(parse_Json("\"x\\\"") matches None, "escaped quote does not end a string"),
+  Assertion(parse_Json("\"\\u123\"") matches None, "reject a truncated escape"),
+  Assertion(parse_Json("\"\\uD83D\\uDC4\"") matches None, "reject a truncated low surrogate"),
+  Assertion(parse_Json("\"\\uD83D\\u0041\"") matches None, "high surrogate requires a low surrogate"),
+  Assertion(parse_Json("\"a\\\"b\nc\"") matches None, "check controls after escaped quotes"),
   Assertion(parse_Json("truex") matches None, "reject trailing junk"),
   Assertion(parse_Json("[1 2]") matches None, "reject missing comma"),
   Assertion(parse_Json("{\"a\" 1}") matches None, "reject missing colon"),

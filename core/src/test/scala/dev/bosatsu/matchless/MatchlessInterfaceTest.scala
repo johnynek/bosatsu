@@ -65,6 +65,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
           default.exists(containsGlobal(_, pack, name))
       case Matchless.Always(cond, thenExpr) =>
         containsGlobal(cond, pack, name) || containsGlobal(thenExpr, pack, name)
+      case v: Matchless.StringSlice[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
       case Matchless.PrevNat(of) =>
         containsGlobal(of, pack, name)
       case ge: Matchless.GetEnumElement[?] =>
@@ -89,6 +90,7 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
       case Matchless.CheckVariantSet(arg, _, _, _) =>
         containsGlobal(arg, pack, name)
+      case v: Matchless.StringTest[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
       case Matchless.SetMut(_, value) =>
         containsGlobal(value, pack, name)
       case Matchless.LetBool(_, value, in) =>

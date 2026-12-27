@@ -2,7 +2,7 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, PackageName, Par, Value}
+import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 import java.math.BigInteger
@@ -29,6 +29,26 @@ class FoldConstantsTest extends FunSuite {
     Par.noParallelism {
       GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
     }.apply(())(pack).toMap.apply(result)
+  }
+
+  test("pruning an inlined selector can bring the caller back under the inline limit") {
+    val limit = InlineBenefitModel.MaxCallWeightBudget
+    val large = (0 until limit / 2).foldLeft[Expr[Unit]](ml"x") { (arg, _) =>
+      ml"(Test/unknown $arg)"
+    }
+    val select = ml"(fn [ignored] (enum 1 [0 0 0]))"
+    val middle = ml"""
+      (fn [x]
+        (let [tag_value (Test/select x)]
+          (case (tag tag_value [0 0 0]) 0 $large 1 x 2 0)))
+    """
+    val before = PostLoweringCleanup.postLoweringCleanup(
+      middle, LocalPassOptions.Default, CleanupPhase.Local
+    )
+    assert(ExprAnalysis.exprWeight(before) > limit)
+    val defs = List(Identifier.Name("middle") -> middle, Identifier.Name("select") -> select)
+    // Only the post-inline summary of middle is small enough to publish.
+    assertEquals(optimize(ml"(Test/middle 42)", defs), ml"42")
   }
 
   test("publish a folded value before rewriting its callers in either package") {

@@ -37,6 +37,10 @@ object ToValue {
   }
 
   private object Impl {
+    // Only the interpreter sees these UTF-16 offsets. Keep cursors in
+    // ordinary cells distinct from Bosatsu integers, just like scratch slots.
+    private final case class Cursor(offset: Int)
+    private val cursorZero = ExternalValue(Cursor(0))
 
     private val zeroNat: Value = Value.VInt.Zero
     private val succNat: Value =
@@ -150,9 +154,15 @@ object ToValue {
       def let(b: Bindable, v: Value): Scope =
         copy(locals = locals.updated(b, v))
 
-      def letMuts(idxs: Iterator[Long]): Scope = {
-        val mut1 = muts ++ idxs.map(l => (l, new Cell))
-        copy(muts = mut1)
+      // The binding ids are fixed at compilation. Only allocate the cells per call.
+      def letMuts(idxs: Array[Long]): Scope = {
+        var next = muts
+        var i = 0
+        while (i < idxs.length) {
+          next = next.updated(idxs(i), new Cell)
+          i += 1
+        }
+        copy(muts = next)
       }
       def letMut(idx: Long): Scope =
         copy(muts = muts.updated(idx, new Cell))
@@ -312,9 +322,124 @@ object ToValue {
             }
         }
 
+      // Compile each operation once. Scans call String's UTF-16 primitives
+      // directly, without an argument list or a partition object per attempt.
+      private def stringAt(e: Expr[F]): Scope => String = {
+        val v = loop(e).toFn
+        s => v(s) match {
+          case ExternalValue(str: String) => str
+          case other => sys.error(s"expected string, got $other")
+        }
+      }
+
+      private def offset(e: Expr[F]): Scope => Int = e match {
+        case CursorZero => _ => 0
+        case _ =>
+          val v = loop(e).toFn
+          s => v(s) match {
+            case ExternalValue(Cursor(i)) => i
+            case other => sys.error(s"expected position, got $other")
+          }
+      }
+
+      import CursorBlock.Slots
+      private type Step = (Scope, Array[Int]) => Boolean
+
+      private def cursorRead(e: CheapExpr[F], slots: Slots): (Scope, Array[Int]) => Int =
+        e match {
+          case m: LocalAnonMut if slots.contains(m) =>
+            val i = slots(m)
+            (_, scratch) => scratch(i)
+          case CursorZero => (_, _) => 0
+          case _ =>
+            val get = offset(e)
+            (scope, _) => get(scope)
+        }
+
+      private def stringTest(test: StringTest[F], slots: Slots): Step = {
+        val subject = stringAt(test.str)
+        val start = cursorRead(test.start, slots)
+        def writer(out: Option[LocalAnonMut]): (Scope, Array[Int], Int) => Unit =
+          out match {
+            case None => (_, _, _) => ()
+            case Some(m) if slots.contains(m) =>
+              val idx = slots(m)
+              (_, scratch, pos) => scratch(idx) = pos
+            case Some(m) => (s, _, pos) => s.updateMut(m.ident, ExternalValue(Cursor(pos)))
+          }
+
+        test match {
+          case StringFind(mode, _, _, limit, lit, at, end) =>
+            val bound = limit.map(cursorRead(_, slots))
+            val writeStart = writer(at)
+            val writeEnd = writer(end)
+            (s, scratch) => {
+              val str = subject(s)
+              val i = start(s, scratch)
+              val last = bound.fold(str.length)(_(s, scratch)) - lit.length
+              val pos =
+                if (i > last) -1
+                else mode match {
+                  case StringFindMode.Prefix => if (str.startsWith(lit, i)) i else -1
+                  case StringFindMode.Suffix => if (str.startsWith(lit, last)) last else -1
+                  case StringFindMode.Anywhere => str.indexOf(lit, i)
+                }
+              val hit = pos >= 0 && pos <= last
+              if (hit) {
+                writeStart(s, scratch, pos)
+                writeEnd(s, scratch, pos + lit.length)
+              }
+              hit
+            }
+          case StringNext(mode, _, _, ch, end) =>
+            val write = writer(end)
+            val exact = mode == StringNextMode.RequireEnd
+            (s, scratch) => {
+              val str = subject(s)
+              val i = start(s, scratch)
+              if (i >= str.length) false
+              else {
+                val j = i + Character.charCount(str.codePointAt(i))
+                val hit = !exact || j == str.length
+                if (hit) {
+                  ch.foreach(m => s.updateMut(m.ident, Str(str.substring(i, j))))
+                  write(s, scratch, j)
+                }
+                hit
+              }
+            }
+        }
+      }
+
+      private def cursorBlock(plan: CursorBlock.Plan[F]): Scoped[Boolean] = {
+        val program = plan.steps.iterator.map[Step] {
+          case CursorBlock.Step.Test(t, slots) => stringTest(t, slots)
+          case CursorBlock.Step.Slice(m, slice, slots) =>
+            val subject = stringAt(slice.str)
+            val i = cursorRead(slice.start, slots)
+            val j = slice.end.map(cursorRead(_, slots))
+            (s, scratch) => {
+              val text = subject(s)
+              val result = text.substring(i(s, scratch), j.fold(text.length)(_(s, scratch)))
+              s.updateMut(m.ident, Str(result))
+              true
+            }
+        }.toArray
+        val size = plan.slotCount
+        Dynamic { scope =>
+          val scratch = new Array[Int](size)
+          var i = 0
+          while (i < program.length && program(i)(scope, scratch)) i += 1
+          i == program.length
+        }
+      }
+
       // evaluating boolExpr can mutate an existing value in muts
       private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
         ix match {
+          case t: StringTest[F] =>
+            val test = stringTest(t, Map.empty)
+            Dynamic(s => test(s, Array.emptyIntArray))
           case Compare(domain, left, rel, right) =>
             Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
               compareValues(domain, lhs, rel, rhs)
@@ -353,10 +478,14 @@ object ToValue {
             bind(localOrBind, loop(value), boolExpr(in))
           case lm @ LetMutBool(_, _) =>
             val (anonMuts, in) = lm.flatten
-            val inF = boolExpr(in)
-            Dynamic { (scope: Scope) =>
-              val scope1 = scope.letMuts(anonMuts.iterator.map(_.ident))
-              inF(scope1)
+            val compiled = in match {
+              case And(_: StringTest[F], _) => CursorBlock.plan(lm).map(cursorBlock)
+              case _ => None
+            }
+            compiled.getOrElse {
+              val ids = anonMuts.iterator.map(_.ident).toArray
+              val inF = boolExpr(in)
+              Dynamic(scope => inF(scope.letMuts(ids)))
             }
         }
 
@@ -474,6 +603,14 @@ object ToValue {
               }(_.get())
             }
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
+          case StringSlice(str, start, end) =>
+            val subject = stringAt(str)
+            val i = offset(start)
+            val j = end.map(offset)
+            Dynamic { s =>
+              val text = subject(s)
+              Str(text.substring(i(s), j.fold(text.length)(_(s))))
+            }
           case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
             compileAppSpine(app)
           case App(expr, args)  =>
@@ -492,6 +629,7 @@ object ToValue {
             bind(localOrBind, loop(value), loop(in))
           case lm @ LetMut(_, _) =>
             val (anonMuts, in) = lm.flatten
+            val ids = anonMuts.iterator.map(_.ident).toArray
             val inF = loop(in)
             Dynamic { (scope: Scope) =>
               // we make sure there is
@@ -499,11 +637,12 @@ object ToValue {
               // strange in tests,
               // for an optimization we could
               // avoid this
-              val scope1 = scope.letMuts(anonMuts.iterator.map(_.ident))
+              val scope1 = scope.letMuts(ids)
               inF(scope1)
             }
           case Literal(lit) =>
             Static(Value.fromLit(lit))
+          case CursorZero => Static(cursorZero)
           case LitInt64(value) =>
             Static(ExternalValue(PredefImpl.Int64Value(value)))
           case If(cond, thenExpr, elseExpr) =>

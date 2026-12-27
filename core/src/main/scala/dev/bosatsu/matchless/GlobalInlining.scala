@@ -258,6 +258,7 @@ object GlobalInlining {
               loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
+            case v: StringSlice[A] => loop(v.inputs ::: tail, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
             case Global(from, pkg, name) =>
@@ -274,6 +275,7 @@ object GlobalInlining {
               loop(left :: right :: tail, acc)
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
+            case v: StringTest[A] => loop(v.inputs ::: tail, acc)
             case SetMut(_, value) =>
               loop(value :: tail, acc)
             case LetBool(_, value, in) =>
@@ -281,7 +283,7 @@ object GlobalInlining {
             case LetMutBool(_, in) =>
               loop(in :: tail, acc)
             case Local(_) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | LitInt64(_) |
+                LocalAnonMut(_) | Literal(_) | LitInt64(_) | _: CursorZero.type |
                 MakeEnum(_, _, _) | MakeStruct(_) |
                 _: SuccNat.type | _: ZeroNat.type |
                 _: TrueConst.type =>
@@ -333,7 +335,7 @@ object GlobalInlining {
               case _ =>
                 None
             }
-        case lit @ (Literal(_) | LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
           Some(lit)
         case enumExpr @ MakeEnum(_, 0, _) =>
           Some(enumExpr)
@@ -447,6 +449,7 @@ object GlobalInlining {
           )
         case Always(cond, thenExpr) =>
           Always(loopBool(cond), loop(thenExpr))
+        case v: StringSlice[K] => v.mapInputs(loopCheap)
         case PrevNat(of) =>
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
@@ -462,7 +465,7 @@ object GlobalInlining {
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
         case Local(_) | ClosureSlot(_) |
             LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) | MakeEnum(_, _, _) |
+            Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) |
             MakeStruct(_) | SuccNat | ZeroNat =>
           ex
       }
@@ -488,7 +491,7 @@ object GlobalInlining {
           foldKnownCheap(GetStructElement(loopCheap(arg), index, size))
         case Local(_) | ClosureSlot(_) |
             LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) =>
+            Literal(_) | LitInt64(_) | CursorZero =>
           ex
       }
 
@@ -513,6 +516,7 @@ object GlobalInlining {
           And(loopBool(left), loopBool(right))
         case CheckVariantSet(arg, expect, size, famArities) =>
           CheckVariantSet(loopCheap(arg), expect, size, famArities)
+        case v: StringTest[K] => v.mapInputs(loopCheap)
         case SetMut(target, value) =>
           SetMut(target, loop(value))
         case LetBool(arg, value, in) =>
@@ -684,7 +688,7 @@ object GlobalInlining {
         case head :: tail =>
           head match {
             case Literal(_) |
-                LitInt64(_) |
+                LitInt64(_) | CursorZero |
                 MakeEnum(_, 0, _) |
                 MakeStruct(0) |
                 ZeroNat |
@@ -773,7 +777,7 @@ object GlobalInlining {
   ): Option[InlineSummary[K]] = {
     def knownValue(ex: Expr[K]): Option[Expr[K]] =
       ex match {
-        case lit @ (Literal(_) | LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
           Some(lit)
         case global @ Global(_, _, _) =>
           Some(global)
@@ -859,6 +863,7 @@ object GlobalInlining {
             default.fold(Set.empty[Long])(loopExpr(_, boundMuts))
         case Always(cond, thenExpr) =>
           loopBool(cond, boundMuts) ++ loopExpr(thenExpr, boundMuts)
+        case v: StringSlice[A] => v.inputs.iterator.flatMap(loopExpr(_, boundMuts)).toSet
         case PrevNat(of) =>
           loopExpr(of, boundMuts)
         case LocalAnonMut(id) =>
@@ -884,6 +889,7 @@ object GlobalInlining {
           loopBool(left, boundMuts) ++ loopBool(right, boundMuts)
         case CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, boundMuts)
+        case v: StringTest[A] => (v.inputs ::: v.outputs).iterator.flatMap(loopExpr(_, boundMuts)).toSet
         case SetMut(target, value) =>
           val targetIds =
             if (boundMuts(target.ident)) Set.empty else Set(target.ident)

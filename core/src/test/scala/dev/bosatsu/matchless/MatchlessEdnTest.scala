@@ -79,6 +79,14 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   private def value(s: String): Expr[Unit] = read(parseExpr[Unit](s))
   private def testOf(s: String): BoolExpr[Unit] = read(parseBool[Unit](s))
 
+  test("a cursor constant cannot be abbreviated as a predicate reference") {
+    // The structural codec also round trips untyped trees.
+    val tree = Expr.isTrueExpr(CursorZero)
+    assertEquals(predicate.render(tree, 80), "(true? str/zero)")
+    exact(testOf("(true? str/zero)"), tree)
+    assert(parseBool[Unit]("str/zero").isLeft)
+  }
+
   test("a surrounding parser owns its closing delimiter") {
     import cats.parse.{Parser as P}
     List(('(', ')'), ('[', ']'), ('{', '}')).foreach { case (open, close) =>
