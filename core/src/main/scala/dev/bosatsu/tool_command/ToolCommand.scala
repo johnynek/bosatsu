@@ -22,6 +22,7 @@ object ToolCommand {
         ValidateGraphCommand.opts(platformIO) ::
         VerifyToolchainCommand.opts(platformIO) ::
         InspectLibraryCommand.opts(platformIO) ::
+        LockCommand.opts(platformIO) ::
         EmitCCommand.opts(platformIO) ::
         RenderJsonCommand.opts(platformIO) ::
         TestCommand.opts(platformIO, commonOpts) ::

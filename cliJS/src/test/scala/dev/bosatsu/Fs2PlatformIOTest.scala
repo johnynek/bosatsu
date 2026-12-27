@@ -1,18 +1,30 @@
 package dev.bosatsu
 
-import cats.effect.{Deferred, Fiber, IO, Outcome, Ref}
+import cats.data.NonEmptyList
+import cats.effect.{Deferred, Fiber, IO, Outcome, Ref, Resource}
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all._
 import dev.bosatsu.hashing.{Algo, HashValue}
-import dev.bosatsu.library.{Command, Version}
+import dev.bosatsu.library.{
+  Command,
+  LibraryDigests,
+  LibraryLock,
+  LibraryLocker,
+  LockKey,
+  Name,
+  Version,
+  WantedLibrary
+}
 import dev.bosatsu.tool.{ExitCode, Output}
 import fs2.io.file.{Files, Path}
 import munit.FunSuite
 import org.typelevel.paiges.Doc
 import java.io.IOException
+import scala.collection.immutable.SortedMap
 import scala.concurrent.duration.DurationInt
 import scala.scalajs.js
 import scala.scalajs.js.annotation.JSImport
+import scala.scalajs.js.typedarray.Uint8Array
 import _root_.bosatsu.{TypedAst => proto}
 
 @js.native
@@ -35,7 +47,216 @@ private object DocumentChmod extends js.Function2[String, Int, js.Promise[Unit]]
   def apply(path: String, mode: Int): js.Promise[Unit] = js.native
 }
 
+@js.native
+private trait NodeHttpRequest extends js.Object {
+  val url: String = js.native
+}
+
+@js.native
+private trait NodeHttpResponse extends js.Object {
+  def writeHead(status: Int): js.Any = js.native
+  def writeHead(status: Int, headers: js.Dictionary[String]): js.Any = js.native
+  def end(): js.Any = js.native
+  def end(body: Uint8Array): js.Any = js.native
+}
+
+@js.native
+private trait NodeHttpAddress extends js.Object {
+  val port: Int = js.native
+}
+
+@js.native
+private trait NodeHttpServer extends js.Object {
+  def listen(port: Int, host: String, listening: js.Function0[Unit]): js.Any = js.native
+  def address(): NodeHttpAddress = js.native
+  def closeAllConnections(): Unit = js.native
+  def close(closed: js.Function0[Unit]): js.Any = js.native
+}
+
+@js.native
+@JSImport("http", "createServer")
+private object NodeCreateServer
+    extends js.Function1[js.Function2[NodeHttpRequest, NodeHttpResponse, Unit], NodeHttpServer] {
+  def apply(handler: js.Function2[NodeHttpRequest, NodeHttpResponse, Unit]): NodeHttpServer =
+    js.native
+}
+
+@js.native
+private trait NodeFileUrl extends js.Object {
+  val href: String = js.native
+}
+
+@js.native
+@JSImport("url", "pathToFileURL")
+private object NodePathToFileUrl extends js.Function1[String, NodeFileUrl] {
+  def apply(path: String): NodeFileUrl = js.native
+}
+
 class Fs2PlatformIOTest extends FunSuite {
+  /** Serve `files` by path on this machine, and `/moved` as a redirect to
+    * `/dep.bosatsu_lib`; any other path is not found.
+    */
+  private def withHttpServer[A](files: List[(String, Bytes)])(fn: String => IO[A]): IO[A] =
+    Resource.make(
+      IO.async_[NodeHttpServer] { done =>
+        val server = NodeCreateServer { (request, response) =>
+          val requested = request.url
+          files.collectFirst { case (path, bytes) if path == requested => bytes } match {
+            case Some(bytes) =>
+              val body = new Uint8Array(
+                js.Array(bytes.copyToArray.toIndexedSeq.map(byte => (byte & 0xff).toShort)*)
+              )
+              val _ = response.writeHead(200)
+              val _ = response.end(body)
+            case None if requested == "/moved" =>
+              val _ = response.writeHead(302, js.Dictionary("Location" -> "/dep.bosatsu_lib"))
+              val _ = response.end()
+            case None =>
+              val _ = response.writeHead(404)
+              val _ = response.end()
+          }
+          ()
+        }
+        val _ = server.listen(0, "127.0.0.1", (() => done(Right(server))): js.Function0[Unit])
+      }
+    ) { server =>
+      IO.async_[Unit] { done =>
+        server.closeAllConnections()
+        val _ = server.close((() => done(Right(()))): js.Function0[Unit])
+      }
+    }.use(server => fn(s"http://127.0.0.1:${server.address().port}"))
+
+  private val lockDep = proto.Library(
+    name = "dep",
+    descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto)))
+  )
+  private val lockDepBytes = Bytes.fromMessage(lockDep)
+  private val lockDepDigests = LibraryDigests.ofBytes(lockDepBytes)
+
+  test("downloads with and without a known hash follow redirects and report each failure") {
+    Files.forIO.tempDirectory.use { dir =>
+      withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
+        val kept = dir / "kept" / "dep.bosatsu_lib"
+        val wrong = dir / "wrong.bosatsu_lib"
+        val sha256 = lockDepDigests.sha256
+        for {
+          direct <- Fs2PlatformIO.fetchBytes(s"$base/dep.bosatsu_lib")
+          _ = assert(direct.exists(_.sameBytes(lockDepBytes)), direct)
+          moved <- Fs2PlatformIO.fetchBytes(s"$base/moved")
+          _ = assert(moved.exists(_.sameBytes(lockDepBytes)), moved)
+          missing <- Fs2PlatformIO.fetchBytes(s"$base/missing")
+          _ = assertEquals(
+            missing.left.map(Some(_)),
+            Left(Some(PlatformIO.FetchFailure.HttpStatus(s"$base/missing", "404 Not Found")))
+          )
+          malformed <- Fs2PlatformIO.fetchBytes("http://[not a uri")
+          _ = assert(
+            malformed.left.exists {
+              case PlatformIO.FetchFailure.Network(uri, _) => uri == "http://[not a uri"
+              case _                                       => false
+            },
+            malformed
+          )
+          // Nothing listens on a port this machine just gave back.
+          closed <- withHttpServer(Nil)(IO.pure)
+          refused <- Fs2PlatformIO.fetchBytes(s"$closed/dep.bosatsu_lib")
+          _ = assert(
+            refused.left.exists {
+              case PlatformIO.FetchFailure.Network(_, _) => true
+              case _                                     => false
+            },
+            refused
+          )
+
+          stored <- Fs2PlatformIO.fetchHash(Algo.sha256Algo, sha256, kept, s"$base/moved")
+          _ = assertEquals(stored, Right(()))
+          onDisk <- Fs2PlatformIO.readBytes(kept)
+          _ = assert(onDisk.sameBytes(lockDepBytes))
+          other = HashValue[Algo.Sha256]("0" * 64)
+          mismatch <- Fs2PlatformIO.fetchHash(Algo.sha256Algo, other, wrong, s"$base/dep.bosatsu_lib")
+          _ = assertEquals(
+            mismatch,
+            Left(
+              PlatformIO.FetchHashFailure.HashMismatch(
+                s"$base/dep.bosatsu_lib",
+                other.toIdent,
+                sha256.toIdent
+              )
+            )
+          )
+          absent <- Fs2PlatformIO.fetchHash(Algo.sha256Algo, sha256, wrong, s"$base/missing")
+          _ = assertEquals(
+            absent,
+            Left(PlatformIO.FetchHashFailure.HttpStatus(s"$base/missing", "404 Not Found"))
+          )
+          wrongExists <- Fs2PlatformIO.fileExists(wrong)
+          _ = assert(!wrongExists)
+        } yield ()
+      }
+    }.unsafeToFuture()
+  }
+
+  test("a lock is made from file and http URIs, and again from its store alone") {
+    Files.forIO.tempDirectory.use { dir =>
+      def userLibrary(depUri: String): proto.Library =
+        proto.Library(
+          name = "user",
+          descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto))),
+          privateDependencies = List(
+            proto.LibDependency(
+              "dep",
+              Some(
+                proto.LibDescriptor(Some(Version(1, 0, 0).toProto), lockDepDigests.idents, List(depUri))
+              )
+            )
+          )
+        )
+      val userFile = dir / "local dir" / "user.bosatsu_lib"
+      val userUri = NodePathToFileUrl(userFile.toString).href
+      val wanted = WantedLibrary(
+        Name("user"),
+        Version(1, 0, 0),
+        NonEmptyList.one(userUri),
+        Nil
+      )
+      def request(previous: Option[LibraryLock]) =
+        LibraryLocker.Request(
+          SortedMap(wanted.key -> wanted),
+          None,
+          previous,
+          dir / "cas"
+        )
+
+      for {
+        made <- withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
+          val user = userLibrary(s"$base/dep.bosatsu_lib")
+          Fs2PlatformIO.writeFileSetAtomic(List(userFile -> Bytes.fromMessage(user))) *>
+            LibraryLocker.lock(Fs2PlatformIO, request(None)).map(_ -> user)
+        }
+        (result, user) = made
+        lock = result.fold(error => fail(error.message), identity)
+        _ = assert(userUri.contains("local%20dir"), userUri)
+        _ = assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "user_1"))
+        _ = assertEquals(lock.libraries(LockKey(Name("dep"), 1L)).digests, lockDepDigests)
+        _ = assertEquals(
+          lock.libraries(wanted.key).digests,
+          LibraryDigests.ofBytes(Bytes.fromMessage(user))
+        )
+        _ = assertEquals(lock.libraries(wanted.key).uris, List(userUri))
+        // The server is gone and so is the file: the store and the old lock
+        // are enough, and give the same bytes.
+        _ <- Files.forIO.delete(userFile)
+        again <- LibraryLocker.lock(Fs2PlatformIO, request(Some(lock)))
+        _ = assertEquals(again.map(_.render), Right(lock.render))
+        cold <- LibraryLocker.lock(Fs2PlatformIO, request(None))
+        _ = assert(
+          cold.left.exists(_.message.startsWith("cannot read user 1.0.0, which is wanted:")),
+          cold
+        )
+      } yield ()
+    }.unsafeToFuture()
+  }
+
   test("Scala.js package readers keep scoped requirements at the bundle boundary") {
     val local = proto.Packages(
       packages = List(proto.Package(strings = List("Demo"), packageName = 1)),

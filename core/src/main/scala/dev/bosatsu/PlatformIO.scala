@@ -125,6 +125,12 @@ trait PlatformIO[F[_], Path] {
       uri: String
   ): F[Either[PlatformIO.FetchHashFailure, Unit]]
 
+  /** Download an object whose hash is not known yet. Nothing is written and
+    * nothing vouches for the bytes: the caller hashes them and decides whether
+    * to trust what it got.
+    */
+  def fetchBytes(uri: String): F[Either[PlatformIO.FetchFailure, Bytes]]
+
   def fsDataType(p: Path): F[Option[PlatformIO.FSDataType]]
 
   /** Filesystem identity after following links. Equal keys identify the same
@@ -257,6 +263,19 @@ trait PlatformIO[F[_], Path] {
 }
 
 object PlatformIO {
+
+  /** Why a download gave no bytes. */
+  enum FetchFailure derives CanEqual {
+    case HttpStatus(uri: String, status: String)
+    case Network(uri: String, message: String)
+
+    def toHashFailure: FetchHashFailure =
+      this match {
+        case HttpStatus(uri, status) => FetchHashFailure.HttpStatus(uri, status)
+        case Network(uri, message)   => FetchHashFailure.Network(uri, message)
+      }
+  }
+
   enum FetchHashFailure derives CanEqual {
     case HttpStatus(uri: String, status: String)
     case HashMismatch(uri: String, expected: String, found: String)
