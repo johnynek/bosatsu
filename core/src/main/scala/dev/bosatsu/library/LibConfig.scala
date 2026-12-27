@@ -89,13 +89,10 @@ case class LibConfig(
       deps.iterator.map(dep => dep.name.name -> dep.toHashed).toMap
 
     def edge(dep: proto.LibDependency): proto.LibDependency =
-      (artifacts.get(dep.name), dep.desc) match {
-        case (Some(lib), Some(desc)) =>
-          val hashes =
-            (LibraryDigests.idents(lib) ::: desc.hashes.toList).distinct
-          dep.copy(desc = Some(desc.copy(hashes = hashes)))
-        case _ => dep
-      }
+      dep.copy(desc = dep.desc.map { desc =>
+        val taken = artifacts.get(dep.name).toList.flatMap(LibraryDigests.idents(_))
+        desc.copy(hashes = (taken ::: desc.hashes.toList).distinct)
+      })
 
     copy(
       public_deps = public_deps.map(edge),

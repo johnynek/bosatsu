@@ -698,6 +698,10 @@ field.
   lacks fails only when it is looked up, and a name whose type changed is
   linked as it is, so the program is no longer well typed
   (`VerifiedLibraryGraphTest` pins both).
+- **Cycles.** An edge that pins its target cannot be part of a cycle, because
+  the pin is the hash of bytes that existed first. A stand-in is not pinned by
+  the edge it answers, so a stand-in that depends on its own dependent closes
+  one. The graph is then refused with the dependency-cycle error.
 - **Everything downstream uses the answering release.** The verified graph,
   decoding, the exposure projection, scoped compilation and C emission see the
   stand-in as the edge's target, and emitted C names carry its version.

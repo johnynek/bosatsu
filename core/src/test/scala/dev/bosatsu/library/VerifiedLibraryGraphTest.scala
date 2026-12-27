@@ -966,6 +966,89 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
     }
   }
 
+  test("a stand-in that depends on its own dependent is refused as a cycle") {
+    // stand_user records stand_dep 1.0.0. A release that stand_user pins cannot
+    // depend on stand_user: the pin is the hash of bytes that came first. The
+    // edge does not pin a stand-in, so only a stand-in can close a cycle.
+    val userEdge = proto.LibDependency(
+      name = "stand_user",
+      desc = Some(
+        proto.LibDescriptor(
+          version = Some(standVersion10.toProto),
+          hashes = pins(standUser._3)
+        )
+      )
+    )
+    val cyclicDep =
+      replaceLibrary(standDep11, standDep11._2.addPrivateDependencies(userEdge))
+    val error = message(
+      verifyDeclared(
+        NonEmptyList.one(standUser),
+        List(declare(standUser), declareStandIn(cyclicDep, List(standVersion10))),
+        List(standUser, cyclicDep)
+      )
+    )
+    assert(
+      error.contains(
+        "dependency cycle prevents ordering stand_dep 1.1.0, stand_user 1.0.0"
+      ),
+      error
+    )
+  }
+
+  test("a conflict on an unused transitive public edge names that visibility") {
+    val recorded = standUser._2.publicDependencies.toList
+    val user = replaceLibrary(
+      standUser,
+      standUser._2
+        .withPublicDependencies(Nil)
+        .withUnusedTransitivePublicDependencies(recorded)
+    )
+    val error = message(
+      verifyDeclared(
+        NonEmptyList.one(user),
+        List(
+          declare(user),
+          declare(standDep10),
+          declareStandIn(standDep11, List(standVersion10))
+        ),
+        List(user, standDep10, standDep11)
+      )
+    )
+    assert(
+      error.contains(
+        "for edge stand_user 1.0.0 -UnusedTransitivePublic-> stand_dep 1.0.0"
+      ),
+      error
+    )
+  }
+
+  test("a dependency recorded more than once has its edges in a fixed order") {
+    val List(blake3, sha256) = pins(standDep10._3)
+    val recorded = standUser._2.publicDependencies.head
+    def edge(hashes: List[String], uris: List[String]): proto.LibDependency =
+      recorded.copy(desc = recorded.desc.map(_.copy(hashes = hashes, uris = uris)))
+    // By the hashes an edge gives, then by its locations.
+    val ordered = List(
+      List(blake3) -> List("https://a.example/stand_dep"),
+      List(blake3) -> List("https://b.example/stand_dep"),
+      List(sha256) -> Nil
+    )
+    val user = replaceLibrary(
+      standUser,
+      standUser._2.withPublicDependencies(ordered.reverse.map(edge.tupled))
+    )
+    val graph = verifyDeclared(
+      NonEmptyList.one(user),
+      List(declare(user), declare(standDep10)),
+      List(user, standDep10)
+    ).fold(error => fail(error.getMessage), identity)
+    assertEquals(
+      graph.edges.map(edge => edge.expectedHashes -> edge.mirrorUris),
+      ordered
+    )
+  }
+
   test("a stand-in error names the releases that conflict") {
     val name = Name("lib")
     val recorded = (name, Version(1, 0, 0))

@@ -9041,17 +9041,21 @@ main = 0
     assertNoFile(after, sha256Path)
   }
 
-  test("fetch downloads a library once for all its hashes, unless a cached copy serves") {
-    // out/dep.bosatsu_lib stands for the remote artifact, dep 0.0.1
+  /** `dep` 0.0.1 declared with both hashes, fetched into a cache directory
+    * that holds nothing yet. out/dep.bosatsu_lib in `state` stands for the
+    * remote artifact.
+    */
+  private class ColdCacheFetch {
     val (state, depLib) = stateWithConfiguredCachedDep("main = 1\n", "dep", "0.0.1")
       .fold(err => fail(err.getMessage), identity)
     val List(blake3, sha256) = fileHashes(depLib)
-    val artifact = MemoryMain.FileContent.Bytes(Bytes.fromMessage(depLib.arg))
-    val remote = s"${MemoryMain.memoryUriPrefix}out/dep.bosatsu_lib"
-    // a cache directory that holds nothing yet
-    val casDir = Chain("cold", "cas")
-    val cas = new Command.Cas(casDir, MemoryMain.memoryPlatformIO[ErrorOr])
-    def dep(uris: List[String]): proto.LibDependency =
+    val artifact: MemoryMain.FileContent =
+      MemoryMain.FileContent.Bytes(Bytes.fromMessage(depLib.arg))
+    val remote: String = s"${MemoryMain.memoryUriPrefix}out/dep.bosatsu_lib"
+    val casDir: Chain[String] = Chain("cold", "cas")
+    private val cas = new Command.Cas(casDir, MemoryMain.memoryPlatformIO[ErrorOr])
+
+    private def dep(uris: List[String]): proto.LibDependency =
       proto.LibDependency(
         name = "dep",
         desc = Some(
@@ -9062,6 +9066,8 @@ main = 0
           )
         )
       )
+
+    /** The state after fetching from `uris`, and the result for each hash. */
     def fetch(
         from: MemoryMain.State,
         uris: List[String]
@@ -9070,22 +9076,30 @@ main = 0
         cas.fetchIfNeeded(dep(uris)).run(from).fold(err => fail(err.getMessage), identity)
       (after, results.iterator.map { case (hash, res) => (hash.toIdent, res) }.toMap)
     }
+
     def failure(res: Either[Throwable, Boolean]): String =
       res match {
         case Left(err: CliException) => err.errDoc.render(200)
         case Left(err)               => err.getMessage
         case Right(downloaded)       => fail(s"expected a failure, got downloaded=$downloaded")
       }
+
+    /** `state` with `content` already in the cache under `ident`. */
     def cached(ident: String, content: MemoryMain.FileContent): MemoryMain.State =
       state
         .withFile(casPath(casDir, ident), content)
         .getOrElse(fail(s"could not put $ident in the cache"))
+  }
+
+  test("fetch downloads a library once for all its hashes, unless a cached copy serves") {
+    val cold = new ColdCacheFetch
+    import cold.{artifact, blake3, cached, casDir, depLib, failure, fetch, remote, sha256, state}
 
     // Cold cache: the first hash downloads, the second is filed from it.
-    val (cold, coldResults) = fetch(state, List(remote))
+    val (fetched, coldResults) = fetch(state, List(remote))
     assertEquals(coldResults, Map(blake3 -> Right(true), sha256 -> Right(false)))
     List(blake3, sha256).foreach { ident =>
-      assertEquals(cold.get(casPath(casDir, ident)), Some(Right(artifact)), ident)
+      assertEquals(fetched.get(casPath(casDir, ident)), Some(Right(artifact)), ident)
     }
 
     // A cached copy whose bytes cannot be vouched for is not filed under the
@@ -9116,6 +9130,42 @@ main = 0
       assert(failure(refusedResults(ident)).contains(ident), ident)
       assertNoFile(refused, casPath(casDir, ident))
     }
+  }
+
+  test("fetch tries each location in turn and reports the ones that fail") {
+    val cold = new ColdCacheFetch
+    import cold.{artifact, blake3, casDir, failure, fetch, remote, sha256, state}
+    val missing = s"${MemoryMain.memoryUriPrefix}out/missing.bosatsu_lib"
+    val unreachable = "https://example.com/dep.bosatsu_lib"
+
+    // The locations before the one that serves fail quietly, and the one
+    // after it is not asked.
+    val (fetched, results) = fetch(state, List(missing, unreachable, remote, missing))
+    assertEquals(results, Map(blake3 -> Right(true), sha256 -> Right(false)))
+    assertEquals(fetched.get(casPath(casDir, blake3)), Some(Right(artifact)))
+
+    // When none serves, each is reported, in the order tried.
+    val (_, noneServes) = fetch(state, List(missing, unreachable))
+    List(blake3, sha256).foreach { ident =>
+      val why = failure(noneServes(ident))
+      val first = why.indexOf(show"uri=$missing")
+      val second = why.indexOf(show"uri=$unreachable")
+      assert(first >= 0 && second > first, why)
+      assert(why.contains("reason=network error"), why)
+    }
+
+    // A download that cannot be written is a failure of that location, and
+    // only of the hash it was for. Here a file is where the BLAKE3 directory
+    // of the cache has to be.
+    val blocked = state
+      .withFile(casDir :+ Algo.blake3Algo.name, MemoryMain.FileContent.Str("in the way"))
+      .getOrElse(fail("could not block the cache directory"))
+    val (afterBlocked, blockedResults) = fetch(blocked, List(remote))
+    val why = failure(blockedResults(blake3))
+    assert(why.contains(show"uri=$remote"), why)
+    assert(why.contains("reason=network error"), why)
+    assertEquals(blockedResults.get(sha256), Some(Right(true)))
+    assertEquals(afterBlocked.get(casPath(casDir, sha256)), Some(Right(artifact)))
   }
 
   test("fetch reports hash mismatch with expected and found hashes") {
@@ -9584,15 +9634,15 @@ main = 0
       .getOrElse(fail("could not add the dependency to the cache"))
     val conf = readJsonFile[LibConfig](state, confPath)
 
-    def check(pins: List[String]) = {
+    // the repo with its dependency pinned by these hashes
+    def pinnedBy(pins: List[String]): MemoryMain.State = {
       val pinned = conf.copy(private_deps =
         conf.privateDeps.map(dep => dep.copy(desc = dep.desc.map(_.copy(hashes = pins))))
       )
-      runWithState(
-        List("check", "--repo_root", "repo"),
-        writeStringFile(state, confPath, renderJson(pinned))
-      )
+      writeStringFile(state, confPath, renderJson(pinned))
     }
+    def check(pins: List[String]) =
+      runWithState(List("check", "--repo_root", "repo"), pinnedBy(pins))
 
     List(List(blake3), List(sha256), List(blake3, sha256)).foreach { pins =>
       check(pins).fold(err => fail(s"$pins: ${err.getMessage}"), _ => ())
@@ -9610,6 +9660,18 @@ main = 0
           assert(msg.contains(expected), msg)
       }
     }
+
+    // However the config pins it, the edge of the assembled library gives
+    // both hashes of the dependency it was built against.
+    val (published, _) = runWithState(
+      List("publish", "--repo_root", "repo", "--outdir", "out", "--git_sha", "deadbeef"),
+      pinnedBy(List(sha256))
+    ).fold(err => fail(err.getMessage), identity)
+    assertEquals(
+      readLibraryFile(published, Chain("out", "mylib-v0.0.1.bosatsu_lib")).arg
+        .privateDependencies.toList.flatMap(_.desc).flatMap(_.hashes),
+      List(blake3, sha256)
+    )
   }
 
   test("build without --main_pack reports missing main") {
