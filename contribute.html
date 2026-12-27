@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contribute · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/contribute.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="active page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="contribute.html#contribute" class="header">Contribute</a>
+  <ul>
+    <li><a href="contribute.html#work-from-a-checkout" class="header">Work from a checkout</a></li>
+    <li><a href="contribute.html#improve-these-docs" class="header">Improve these docs</a></li>
+    <li><a href="contribute.html#releases-and-automation" class="header">Releases and automation</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li>Contribute</li>
+</ul></nav>
+<article>
+<h1><a href="#contribute" name="contribute" class="anchor"><span class="anchor-link"></span></a>Contribute</h1>
+<p><a href="https://github.com/johnynek/bosatsu/issues">Open an issue</a> to ask about a use case, suggest a change or report a bug. For a compiler problem, include the smallest package that reproduces it, the compiler version, the command you ran and what you expected.</p>
+<h2><a href="#work-from-a-checkout" name="work-from-a-checkout" class="anchor"><span class="anchor-link"></span></a>Work from a checkout</h2>
+<p>With JDK 17 and sbt installed, run these commands from the root of a <a href="https://github.com/johnynek/bosatsu">Bosatsu checkout</a>.</p>
+<pre class="prettyprint"><code class="language-sh">sbt cli/assembly
+./bosatsuj --help
+</code></pre>
+<p><code>./bosatsuj</code> runs the compiler you just built. Use it for examples that refer to this repository&rsquo;s <code>test_workspace</code>. A project&rsquo;s <code>./bosatsu</code> launcher uses the release selected by that project.</p>
+<p>Read the <a href="design.html">design philosophy</a> and <a href="https://github.com/johnynek/bosatsu/blob/main/coding_style.md">Scala coding guidelines</a>. The <a href="design-docs/index.html">design docs</a> explain individual compiler decisions. Use <a href="debugging_with_show.html"><code>show</code></a> to inspect their effect on compiled code. Run <code>scripts/test_basic.sh</code> for the JVM CLI and core tests. See <a href="https://app.codecov.io/gh/johnynek/bosatsu">Codecov</a> for coverage reports.</p>
+<h2><a href="#improve-these-docs" name="improve-these-docs" class="anchor"><span class="anchor-link"></span></a>Improve these docs</h2>
+<p>Edit the Markdown in <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox">docs/src/main/paradox</a>. To add a page, link it from the parent section&rsquo;s <code>@@@ index</code> block. The build generates the Core API from the library sources.</p>
+<pre class="prettyprint"><code class="language-sh">sbt docs/paradox
+python3 scripts/check_docs.py
+</code></pre>
+<p>Open <code>docs/target/paradox/site/main/index.html</code> to preview the result.</p>
+<h2><a href="#releases-and-automation" name="releases-and-automation" class="anchor"><span class="anchor-link"></span></a>Releases and automation</h2>
+<p>Follow the <a href="https://github.com/johnynek/bosatsu/blob/main/release.md">release instructions</a> for versioning and tagging.</p>
+<p><a href="https://github.com/johnynek/bosatsu/blob/main/.mergexo.toml">MergeXO policy</a> selects <a href="https://github.com/johnynek/bosatsu/blob/main/scripts/container_setup.sh">the container setup script</a>. MergeXO captures the standalone script before checkout and runs it as root inside a disposable worker container. <strong>Do not run it on your workstation.</strong> It installs Temurin 17 and the sbt launcher from pinned, checksum-verified archives. The project selects sbt&rsquo;s version in <code>project/build.properties</code>. The test command remains <code>scripts/test_basic.sh</code>.</p>
+<p>The service controls the worker backend, credentials and permissions. Enabling containers requires a service configuration change and restart. Later policy or setup changes apply to newly captured work. A host-native service rejects overlays containing setup scripts and retains its startup baseline.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/contribute.md">Page source</a>
+<span>Next <a href="design.html">Bosatsu Design Philosophy and Goals</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

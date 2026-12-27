@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build projects · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/projects.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="active page">Build projects</a>
+  <ul>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="projects.html#build-projects" class="header">Build projects</a>
+  <ul>
+    <li><a href="projects.html#use-the-standalone-cli" class="header">Use the standalone CLI</a></li>
+    <li><a href="projects.html#use-bazel" class="header">Use Bazel</a></li>
+    <li><a href="projects.html#integrate-another-build-system" class="header">Integrate another build system</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li>Build projects</li>
+</ul></nav>
+<article>
+<h1><a href="#build-projects" name="build-projects" class="anchor"><span class="anchor-link"></span></a>Build projects</h1>
+<p>For a new project, the Bosatsu CLI can manage libraries and dependencies. If your repository already uses Bazel, you can keep its build graph and declare Bosatsu targets alongside the rest of your code.</p>
+<h2><a href="#use-the-standalone-cli" name="use-the-standalone-cli" class="anchor"><span class="anchor-link"></span></a>Use the standalone CLI</h2>
+<p><a href="getting_started.html">Create and test a library</a> with the launcher in your repository. In the quickstart, <code>.bosatsu_version</code> selects the compiler version and <code>src/mylib_conf.json</code> sets the library&rsquo;s own version.</p>
+<p>Two choices determine what another library can use. The package&rsquo;s <a href="language_guide.html#packages"><code>export</code> declaration</a> names its public types and values. The library&rsquo;s <code>exported_packages</code> lists which packages to share. See <a href="https://github.com/johnynek/zafu/blob/main/src/zafu_conf.json">Zafu&rsquo;s library configuration</a> for an example with several packages.</p>
+<h2><a href="#use-bazel" name="use-bazel" class="anchor"><span class="anchor-link"></span></a>Use Bazel</h2>
+<p>Follow the <a href="https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md">Bazel rules</a> to select a toolchain and group source files with <code>bosatsu_packages</code>. The <a href="https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md#using-published-libraries">published library instructions</a> cover explicit imports and pinning dependencies with a lockfile. <a href="https://github.com/johnynek/bosatsu/tree/main/rules_bosatsu_gazelle">Gazelle</a> can generate BUILD files for local packages.</p>
+<p>The rules on <code>main</code> require a compiler newer than the quickstart&rsquo;s 0.0.71 for <code>bosatsu_test</code> and <code>bosatsu_binary</code>. Check the toolchain requirements before copying a build.</p>
+<h2><a href="#integrate-another-build-system" name="integrate-another-build-system" class="anchor"><span class="anchor-link"></span></a>Integrate another build system</h2>
+<p>Use the <a href="build_tools.html">compiler commands for build tools</a> to read package headers, compile a group of files and pass its interface to a downstream group. These commands take explicit inputs so your build system can decide what to rebuild.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/projects.md">Page source</a>
+<span>Next <a href="build_tools.html">Compiler commands for build tools</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

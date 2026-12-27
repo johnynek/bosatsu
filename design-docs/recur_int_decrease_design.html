@@ -1,133 +1,125 @@
-<!DOCTYPE html>
-<html class="no-js" lang="en">
-
+<!doctype html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>recur Type-Directed Decrease Design · Bosatsu Documentation</title>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
-<link rel="canonical" href="https://johnynek.github.io/bosatsu/design-docs/recur_int_decrease_design.html"/>
-<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
-<script type="text/javascript" src="../lib/jquery/jquery.min.js"></script>
-<script type="text/javascript" src="../js/page.js"></script>
-<script type="text/javascript" src="../js/warnOldVersion.js"></script>
-<script type="text/javascript" src="../js/groups.js"></script>
-<script type="text/javascript" src="../js/snippets.js"></script>
-<link rel="stylesheet" type="text/css" href="../lib/foundation/dist/foundation.min.css"/>
-<link rel="stylesheet" type="text/css" href="../css/page.css"/>
-
-<!--
-<link rel="shortcut icon" href="../images/favicon.ico" />
--->
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/design-docs/recur_int_decrease_design.html">
+<link rel="stylesheet" href="../css/bosatsu.css">
+<script defer src="../lib/prettify/prettify.js"></script>
+<script defer src="../lib/prettify/lang-scala.js"></script>
+<script defer src="../js/bosatsu.js"></script>
 </head>
-
 <body>
-<div class="off-canvas-wrapper">
-<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
-
-<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
-<nav class="off-canvas-nav">
-<div class="nav-home">
-<a href="../index.html" >
-<span class="home-icon">⌂</span>Bosatsu Documentation
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="../index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
 </a>
-<div class="version-number">
-Development (main)
-</div>
-</div>
-<div class="nav-toc">
-<ul>
-  <li><a href="../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
-  <li><a href="../design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="../getting_started.html" class="page">Getting started</a></li>
-  <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-  <li><a href="../language_guide.html" class="page">Language Guide</a></li>
-  <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
-  <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
-  <li><a href="../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
-  <li><a href="../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
-  <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
-  <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-  <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
-  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
-  <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
-  <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
-</ul>
-</div>
-
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="../generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
 </nav>
-</div>
-
-<div class="off-canvas-content" data-off-canvas-content>
-
-<header class="site-header expanded row">
-<div class="small-12 column">
-<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
-H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
-C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
-</a>
-<div class="title"><a href="../index.html">Bosatsu Documentation</a></div>
-
-<!--
-<a href="https://www.example.com" class="logo show-for-medium">logo</a>
--->
 </div>
 </header>
-
-<div class="expanded row">
-
-<div class="medium-3 large-2 show-for-medium column">
-<nav class="site-nav">
-<div class="nav-home">
-<a href="../index.html" >
-<span class="home-icon">⌂</span>Bosatsu Documentation
-</a>
-<div class="version-number">
-Development (main)
-</div>
-</div>
-<div class="nav-toc">
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
 <ul>
-  <li><a href="../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
-  <li><a href="../design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="../getting_started.html" class="page">Getting started</a></li>
-  <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-  <li><a href="../language_guide.html" class="page">Language Guide</a></li>
-  <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
-  <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
-  <li><a href="../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
-  <li><a href="../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
-  <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
-  <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-  <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
-  <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
-  <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
-  <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+  <li><a href="../start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="../getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="../learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="../projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="../build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="../guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="../generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="../transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="../reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="../contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../design-docs/recur_int_decrease_design.html" class="active page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
 </ul>
-</div>
-
+</details>
 </nav>
-</div>
-
-<div class="small-12 medium-9 large-10 column">
-<section class="site-content">
-
-<span id="version-warning"></span>
-
-<div class="page-header row">
-<div class="medium-12 show-for-medium column">
-<div class="nav-breadcrumbs">
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
 <ul>
+  <li><a href="../design-docs/recur_int_decrease_design.html#recur-type-directed-decrease-design" class="header"><code>recur</code> Type-Directed Decrease Design</a>
+  <ul>
+    <li><a href="../design-docs/recur_int_decrease_design.html#goal" class="header">Goal</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#non-goals" class="header">Non-goals</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#why-this-change" class="header">Why this change</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#language-surface" class="header">Language Surface</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#type-directed-strategy-model" class="header">Type-Directed Strategy Model</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#phase-1-int-strategy" class="header">Phase 1: <code>Int</code> Strategy</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#example" class="header">Example</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#where-the-path-condition-comes-from" class="header">Where the Path Condition Comes From</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#deciding-the-obligations" class="header">Deciding the Obligations</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#compiler-placement" class="header">Compiler Placement</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#error-reporting" class="header">Error Reporting</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#future-direction-enums-not-phase-1-" class="header">Future Direction: Enums (Not Phase 1)</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#test-plan" class="header">Test Plan</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
   <li><a href="../index.html">Bosatsu Documentation</a></li>
+  <li><a href="../contribute.html">Contribute</a></li>
   <li><a href="../design-docs/index.html">Design Docs</a></li>
   <li><code>recur</code> Type-Directed Decrease Design</li>
-</ul>
-</div>
-</div>
-</div>
-
-<div class="page-content row">
-<div class="small-12 large-9 column" id="docs">
+</ul></nav>
+<article>
 <h1><a href="#recur-type-directed-decrease-design" name="recur-type-directed-decrease-design" class="anchor"><span class="anchor-link"></span></a><code>recur</code> Type-Directed Decrease Design</h1>
 <p>Status: proposed<br/>Date: 2026-02-28</p>
 <h2><a href="#goal" name="goal" class="anchor"><span class="anchor-link"></span></a>Goal</h2>
@@ -217,88 +209,11 @@ Development (main)
   <li>Structural recursion regression: existing ADT recursion behavior unchanged.</li>
   <li>Decision procedure policy: reaching the work limit, or depending on terms  outside linear integer arithmetic, remains a conservative error.</li>
 </ol>
-<div class="source-github">
-The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/design-docs/recur_int_decrease_design.md">here</a>.
-</div>
-
-<div class="nav-next">
-<p><strong>Next:</strong> <a href="../getting_started.html">Getting started</a></p>
-</div>
-</div>
-<div class="large-3 show-for-large column" data-sticky-container>
-<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
-<div class="page-nav">
-<div class="nav-title">On this page:</div>
-<div class="nav-toc">
-<ul>
-  <li><a href="../design-docs/recur_int_decrease_design.html#recur-type-directed-decrease-design" class="header"><code>recur</code> Type-Directed Decrease Design</a></li>
-</ul>
-</div>
-</div>
-</nav>
-</div>
-</div>
-
-</section>
-</div>
-
-</div>
-
-<footer class="site-footer">
-
-<section class="site-footer-nav">
-<div class="expanded row">
-<div class="small-12 large-offset-2 large-10 column">
-<div class="row site-footer-content">
-
-<div class="small-12 medium-4 large-3 text-center column">
-<div class="nav-links">
-<ul>
-<!-- <li><a href="https://www.example.com/products/">Products</a> -->
-</ul>
-</div>
-</div>
-
-</div>
-</div>
-</div>
-</section>
-
-<section class="site-footer-base">
-<div class="expanded row">
-<div class="small-12 large-offset-2 large-10 column">
-<div class="row site-footer-content">
-
-<div class="small-12 text-center large-9 column">
-
-<!--
-<div class="copyright">
-<span class="text">&copy; 2026</span>
-<a href="https://www.example.com" class="logo">logo</a>
-</div>
--->
-</div>
-
-</div>
-</div>
-</div>
-</section>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/design-docs/recur_int_decrease_design.md">Page source</a>
 </footer>
-
-</div>
-</div>
+</main>
 </div>
 </body>
-
-<script type="text/javascript" src="../lib/foundation/dist/foundation.min.js"></script>
-<script type="text/javascript">jQuery(document).foundation();</script>
-<script type="text/javascript" src="../js/magellan.js"></script>
-
-<style type="text/css">@import "../lib/prettify/prettify.css";</style>
-<script type="text/javascript" src="../lib/prettify/prettify.js"></script>
-<script type="text/javascript" src="../lib/prettify/lang-scala.js"></script>
-<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
-
-
 </html>

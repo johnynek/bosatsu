@@ -1,132 +1,112 @@
-<!DOCTYPE html>
-<html class="no-js" lang="en">
-
+<!doctype html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Language Guide · Bosatsu Documentation</title>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<meta name="description" content='Learn Bosatsu, build a project and browse the language and core library reference.'/>
-<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_guide.html"/>
-<link href="https://fonts.googleapis.com/css?family=Roboto:100normal,100italic,300normal,300italic,400normal,400italic,500normal,500italic,700normal,700italic,900normal,900italicc" rel="stylesheet" type="text/css"/>
-<script type="text/javascript" src="lib/jquery/jquery.min.js"></script>
-<script type="text/javascript" src="js/page.js"></script>
-<script type="text/javascript" src="js/warnOldVersion.js"></script>
-<script type="text/javascript" src="js/groups.js"></script>
-<script type="text/javascript" src="js/snippets.js"></script>
-<link rel="stylesheet" type="text/css" href="lib/foundation/dist/foundation.min.css"/>
-<link rel="stylesheet" type="text/css" href="css/page.css"/>
-
-<!--
-<link rel="shortcut icon" href="images/favicon.ico" />
--->
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_guide.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
 </head>
-
 <body>
-<div class="off-canvas-wrapper">
-<div class="off-canvas-wrapper-inner" data-off-canvas-wrapper>
-
-<div class="off-canvas position-left" id="off-canvas-menu" data-off-canvas>
-<nav class="off-canvas-nav">
-<div class="nav-home">
-<a href="index.html" >
-<span class="home-icon">⌂</span>Bosatsu Documentation
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
 </a>
-<div class="version-number">
-Development (main)
-</div>
-</div>
-<div class="nav-toc">
-<ul>
-  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
-  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started</a></li>
-  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-  <li><a href="language_guide.html" class="active page">Language Guide</a></li>
-  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
-  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
-  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
-  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
-  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
-  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
-  <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
-  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
-  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
-</ul>
-</div>
-
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
 </nav>
-</div>
-
-<div class="off-canvas-content" data-off-canvas-content>
-
-<header class="site-header expanded row">
-<div class="small-12 column">
-<a href="#" class="off-canvas-toggle hide-for-medium" data-toggle="off-canvas-menu"><svg class="svg-icon svg-icon-menu" version="1.1" id="Menu" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 20 20" enable-background="new 0 0 20 20" xml:space="preserve"> <path class="svg-icon-menu-path" fill="#53CDEC" d="M16.4,9H3.6C3.048,9,3,9.447,3,10c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,9.447,16.952,9,16.4,9z M16.4,13
-H3.6C3.048,13,3,13.447,3,14c0,0.553,0.048,1,0.6,1H16.4c0.552,0,0.6-0.447,0.6-1C17,13.447,16.952,13,16.4,13z M3.6,7H16.4
-C16.952,7,17,6.553,17,6c0-0.553-0.048-1-0.6-1H3.6C3.048,5,3,5.447,3,6C3,6.553,3.048,7,3.6,7z"/></svg>
-</a>
-<div class="title"><a href="index.html">Bosatsu Documentation</a></div>
-
-<!--
-<a href="https://www.example.com" class="logo show-for-medium">logo</a>
--->
 </div>
 </header>
-
-<div class="expanded row">
-
-<div class="medium-3 large-2 show-for-medium column">
-<nav class="site-nav">
-<div class="nav-home">
-<a href="index.html" >
-<span class="home-icon">⌂</span>Bosatsu Documentation
-</a>
-<div class="version-number">
-Development (main)
-</div>
-</div>
-<div class="nav-toc">
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
 <ul>
-  <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
-  <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
-  <li><a href="getting_started.html" class="page">Getting started</a></li>
-  <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-  <li><a href="language_guide.html" class="active page">Language Guide</a></li>
-  <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
-  <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
-  <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
-  <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
-  <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
-  <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-  <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
-  <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
-  <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
-  <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="active page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
 </ul>
-</div>
-
+</details>
 </nav>
-</div>
-
-<div class="small-12 medium-9 large-10 column">
-<section class="site-content">
-
-<span id="version-warning"></span>
-
-<div class="page-header row">
-<div class="medium-12 show-for-medium column">
-<div class="nav-breadcrumbs">
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
 <ul>
-  <li><a href="index.html">Bosatsu Documentation</a></li>
-  <li>Language Guide</li>
+  <li><a href="language_guide.html#language-guide" class="header">Language Guide</a>
+  <ul>
+    <li><a href="language_guide.html#what-means" class="header">What &ldquo;simple&rdquo; means</a></li>
+    <li><a href="language_guide.html#quick-start-5-minutes-" class="header">Quick start (5 minutes)</a></li>
+    <li><a href="language_guide.html#source-files-and-packages" class="header">Source files and packages</a></li>
+    <li><a href="language_guide.html#literals" class="header">Literals</a></li>
+    <li><a href="language_guide.html#bindings" class="header">Bindings</a></li>
+    <li><a href="language_guide.html#functions" class="header">Functions</a></li>
+    <li><a href="language_guide.html#loops-with-recur-and-loop-" class="header">Loops (with <code>recur</code> and <code>loop</code>)</a></li>
+    <li><a href="language_guide.html#pattern-matching" class="header">Pattern Matching</a></li>
+    <li><a href="language_guide.html#custom-data-types" class="header">Custom Data Types</a></li>
+    <li><a href="language_guide.html#types" class="header">Types</a></li>
+    <li><a href="language_guide.html#the-bosatsu-predef" class="header">The Bosatsu Predef</a></li>
+    <li><a href="language_guide.html#packages" class="header">Packages</a></li>
+    <li><a href="language_guide.html#value-usage-requirements" class="header">Value usage requirements</a></li>
+    <li><a href="language_guide.html#type-check-only-todo" class="header">Type-check-only <code>todo</code></a></li>
+    <li><a href="language_guide.html#testing" class="header">Testing</a></li>
+    <li><a href="language_guide.html#purity-effects-and-prog" class="header">Purity, Effects, and <code>Prog</code></a></li>
+    <li><a href="language_guide.html#external-types-functions-and-values" class="header">External types, functions, and values</a></li>
+    <li><a href="language_guide.html#note-on-totality" class="header">Note on Totality</a></li>
+  </ul></li>
 </ul>
-</div>
-</div>
-</div>
-
-<div class="page-content row">
-<div class="small-12 large-9 column" id="docs">
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li>Language Guide</li>
+</ul></nav>
+<article>
 <h1><a href="#language-guide" name="language-guide" class="anchor"><span class="anchor-link"></span></a>Language Guide</h1>
 <p>This guide is a quick tour of Bosatsu syntax. For installation and running code, see <a href="getting_started.html">Getting started</a>.</p>
 <h2><a href="#what-means" name="what-means" class="anchor"><span class="anchor-link"></span></a>What &ldquo;simple&rdquo; means</h2>
@@ -888,95 +868,19 @@ external type Array[a: +*]
 <p>External defs are only supported in libraries implemented inside the compiler repo. The functions must be implemented in the C runtime, and there is currently no provision for providing external implementations from outside the compiler repo. This restriction is intentional to preserve totality, and we do not expect to lift it any time soon.</p>
 <p>Because these externals are trusted code, each external def included with the compiler is reviewed and tested carefully to avoid breaking sound typing. This is the central safety goal: if a program typechecks, running it should not produce a value that violates its type.</p>
 <p>In the future, we may consider an explicit unsafe boundary (similar in spirit to Rust <code>unsafe</code>) where external defs and calls are marked and that annotation is propagated through callers. That would make the safety/power trade-off explicit. Our bias is strongly toward safety; if you want maximum unrestricted power, this is likely not the right language.</p>
-<h1><a href="#note-on-totality" name="note-on-totality" class="anchor"><span class="anchor-link"></span></a>Note on Totality</h1>
+<h2><a href="#note-on-totality" name="note-on-totality" class="anchor"><span class="anchor-link"></span></a>Note on Totality</h2>
 <p>Totality is an interesting property that limits a language from being turing complete, however, it is not obvious if that is much of a practical limit. People often criticize fully general languages for configuration, but it is not clear that non-termination or partial functions are the problems.</p>
 <p>One can easily argue that total languages are still too big. For instance imagine a function with type <code>a -&gt; Either[a, b]</code> which takes an <code>a</code> and either returns a final <code>b</code> value or the next step <code>a</code> that we should call again. If we have a non-total language we could repeatedly call the function when we have left to build <code>a -&gt; b</code>. In a total language, we could build a</p>
 <pre><code>def repeat(n: Int, fn: a -&gt; Either[a, b]) -&gt; (a -&gt; Either[a, b])
 </code></pre>
 <p>to repeat <code>n</code> times the fn unless we find a b and build a function of the same type that loops more times. By repeatedly applying this function: <code>repeat(1000, repeat(1000, ... repeat(1000, fn)...</code> we can make an exponentially large number of attempts. So we could easily build a function that would take <code>2^128</code> attempts which would take longer than the life of the sun to complete. Is this meaningfully different from an infinite loop?</p>
 <p>Our view is that the first goal is a sound type system we can trust. Totality is one important tool for that goal: it helps ensure evaluation produces values of the declared type instead of getting stuck in partial behavior. Termination by itself is not a performance guarantee, since terminating programs can still be exponentially expensive. Therefore, the only possible runtime failure for well-typed pure Bosatsu code is exhausting memory, which is a risk in virtually every programming language.</p>
-<div class="source-github">
-The source code for this page can be found <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_guide.md">here</a>.
-</div>
-
-<div class="nav-next">
-<p><strong>Next:</strong> <a href="naming_conventions.html">Naming Bosatsu APIs</a></p>
-</div>
-</div>
-<div class="large-3 show-for-large column" data-sticky-container>
-<nav class="sidebar sticky" data-sticky data-anchor="docs" data-sticky-on="large">
-<div class="page-nav">
-<div class="nav-title">On this page:</div>
-<div class="nav-toc">
-<ul>
-  <li><a href="language_guide.html#language-guide" class="header">Language Guide</a></li>
-</ul>
-</div>
-</div>
-</nav>
-</div>
-</div>
-
-</section>
-</div>
-
-</div>
-
-<footer class="site-footer">
-
-<section class="site-footer-nav">
-<div class="expanded row">
-<div class="small-12 large-offset-2 large-10 column">
-<div class="row site-footer-content">
-
-<div class="small-12 medium-4 large-3 text-center column">
-<div class="nav-links">
-<ul>
-<!-- <li><a href="https://www.example.com/products/">Products</a> -->
-</ul>
-</div>
-</div>
-
-</div>
-</div>
-</div>
-</section>
-
-<section class="site-footer-base">
-<div class="expanded row">
-<div class="small-12 large-offset-2 large-10 column">
-<div class="row site-footer-content">
-
-<div class="small-12 text-center large-9 column">
-
-<!--
-<div class="copyright">
-<span class="text">&copy; 2026</span>
-<a href="https://www.example.com" class="logo">logo</a>
-</div>
--->
-</div>
-
-</div>
-</div>
-</div>
-</section>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_guide.md">Page source</a>
+<span>Next <a href="naming_conventions.html">Naming Bosatsu APIs</a></span>
 </footer>
-
-</div>
-</div>
+</main>
 </div>
 </body>
-
-<script type="text/javascript" src="lib/foundation/dist/foundation.min.js"></script>
-<script type="text/javascript">jQuery(document).foundation();</script>
-<script type="text/javascript" src="js/magellan.js"></script>
-
-<style type="text/css">@import "lib/prettify/prettify.css";</style>
-<script type="text/javascript" src="lib/prettify/prettify.js"></script>
-<script type="text/javascript" src="lib/prettify/lang-scala.js"></script>
-<script type="text/javascript">jQuery(function(){window.prettyPrint && prettyPrint()});</script>
-<script type="text/javascript">jQuery(function(jq){initOldVersionWarnings(jq, '0.0.0+1-d51c5a05-SNAPSHOT', 'https://johnynek.github.io/bosatsu/')});</script>
-
-
 </html>
