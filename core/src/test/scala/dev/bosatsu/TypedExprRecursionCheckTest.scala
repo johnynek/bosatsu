@@ -1503,6 +1503,311 @@ def ok(i: Int) -> Int:
 """)
   }
 
+  test("Int recursion keeps the bound in a tuple loop guard") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop (n, xs):
+    case (_, []) if cmp_Int(n, 0) matches GT: run(n.sub(1), [])
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound with a named list test") {
+    allowedPackages("""package Repro/Named
+export run
+
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      empty = xs matches []
+      if and(cmp_Int(n, 0) matches GT, empty): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the bound with an inline list test") {
+    allowedPackages("""package Repro/Inline
+export run
+
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      if and(cmp_Int(n, 0) matches GT, xs matches []): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the bound with an inline predicate on the left") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _ if and(p(n), cmp_Int(n, 0) matches GT): run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound when an or with an inline test misses") {
+    allowed("""#
+def run(n: Int, s: String) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches LT | EQ, s matches ""): n
+    case _: run(n.sub(1), s)
+""")
+  }
+
+  test("Int recursion keeps inline tests in fallthrough guards with renamed binders") {
+    // Both list patterns match. The guard on k must have failed, so
+    // n > step. The other operand reads a List from the outer scope.
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _:
+      match xs:
+        case [k, *_] if or(cmp_Int(n, k) matches LT | EQ, ys matches []): n
+        case [step, *_] if cmp_Int(step, 0) matches GT: run(n.sub(step), xs, ys)
+        case _: n
+""")
+  }
+
+  test("Int recursion checks both decrements under an inline list test") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 1) matches GT:
+      next = if xs matches []: n.sub(1)
+             else: n.sub(2)
+      run(next, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion uses all known conjuncts around an inline test") {
+    // n > k and k > 0 are both needed for the step.
+    allowed("""#
+both = and
+
+def run(n: Int, k: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if both(
+      cmp_Int(n, k) matches GT,
+      both(xs matches [_, *_], cmp_Int(k, 0) matches GT)
+    ): run(n.sub(k), k, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion uses both bounds of a locally defined conjunction") {
+    allowed("""#
+def run(n: Int, k: Int, xs: List[Int]) -> Int:
+  def both(a: Bool, b: Bool) -> Bool:
+    match (a, b):
+      case (True, True): True
+      case _: False
+
+  loop n:
+    case _ if both(cmp_Int(n, k) matches GT, both(xs matches [], cmp_Int(k, 0) matches GT)):
+      run(n.sub(k), k, xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion recognizes a rewritten inline conjunction and its alias") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      both = (a, b) -> not(or(not(a), not(b)))
+      check = both
+      if check(xs matches [], cmp_Int(n, 0) matches GT): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion cannot assume an inline helper ignores captured values") {
+    // At flag = True this guard is always true, even for n <= 0.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  def both(a: Bool, b: Bool) -> Bool:
+    if flag: True
+    else: and(a, b)
+
+  loop n:
+    case _ if both(cmp_Int(n, 0) matches GT, True): bad(n.sub(1), flag)
+    case _: n
+""")
+  }
+
+  test("Int recursion drops a local conjunction when its name is rebound") {
+    // At n = 0 and flag = True the inner disjunction can still be true.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  both = and
+  loop n:
+    case _ if both(flag, flag):
+      both = (a, b) -> or(a, b)
+      if both(cmp_Int(n, 0) matches GT, flag): bad(n.sub(1), flag)
+      else: n
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound in a Boolean match with an opaque arm") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      check = p(n) if cmp_Int(n, 0) matches GT else False
+      if check: run(n.sub(1), p)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps a bound in a tuple with an inline list pattern") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _:
+      if (cmp_Int(n, 0), xs) matches (GT, []): run(n.sub(1), xs)
+      else: n
+""")
+  }
+
+  test("Int recursion keeps the same test when used twice inline") {
+    allowed("""#
+def run(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, xs matches []):
+      if xs matches []: n
+      else: run(n.sub(1), xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion cannot infer which operand made an and false or an or true") {
+    // At n = 0 and xs = [1] the and is false. At n = 0 and xs = [] the
+    // or is true. Neither branch proves n > 0.
+    disallowed("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if and(cmp_Int(n, 0) matches LT | EQ, xs matches []): n
+    case _: bad(n.sub(1), xs)
+""")
+    disallowed("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, xs matches []): bad(n.sub(1), xs)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps unrelated inline tests independent") {
+    // bad(0, [], [1]) counts down forever.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _ if and(xs matches [], not(ys matches [])): bad(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion does not reuse a test after a name it reads is rebound") {
+    // The first xs is empty and the second is not.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int]) -> Int:
+  loop n:
+    case _ if xs matches []:
+      xs = [1]
+      if xs matches []: n
+      else: bad(n.sub(1), [])
+    case _: n
+""")
+    // With p = x -> eq_Int(x, 0) and k = 0, the earlier guard fails
+    // and the later guard succeeds. They read different k's.
+    intObligationFails("bad")("""#
+def bad(n: Int, k: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      match 1:
+        case k if p(k): n
+        case _ if p(k): bad(n.sub(1), k, p)
+        case _: n
+""")
+  }
+
+  test("Int recursion keeps the bound through a repeated predicate call") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _ if and(p(n), implies(p(n), cmp_Int(n, 0) matches GT)):
+      run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps inline tests of sibling pattern bindings independent") {
+    // With p = x -> eq_Int(x, 1), the first k is 0 and the second is 1.
+    // Sharing p(k) would make the recursive call look unreachable.
+    intObligationFails("bad")("""#
+def bad(n: Int, p: Int -> Bool) -> Int:
+  loop n:
+    case _:
+      match (0, 1):
+        case (k, _) if p(k): n
+        case (_, k) if p(k): bad(n.sub(1), p)
+        case _: n
+""")
+  }
+
+  test("Int recursion can use a guard on the very expression passed to the call") {
+    allowed("""#
+def run(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if and(cmp_Int(f(n), 0) matches EQ | GT, cmp_Int(f(n), n) matches LT):
+      run(f(n), f)
+    case _: n
+""")
+    // The bound on f(n) says nothing about g(n).
+    intObligationFails("bad")("""#
+def bad(n: Int, f: Int -> Int, g: Int -> Int) -> Int:
+  loop n:
+    case _ if and(cmp_Int(f(n), 0) matches EQ | GT, cmp_Int(f(n), n) matches LT):
+      bad(g(n), f, g)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps comparison results of matches on lists") {
+    allowed("""#
+def run(n: Int, xs: List[Int], f: Int -> Comparison) -> Int:
+  loop n:
+    case _:
+      c = match xs:
+        case []: cmp_Int(n, 0)
+        case _: f(n)
+      if and(c matches GT, xs matches []): run(n.sub(1), xs, f)
+      else: n
+""")
+  }
+
+  test("Int recursion checks opaque arms only where they can be taken") {
+    allowed("""#
+def run(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT:
+      next = f(n) if eq_Int(n, 0) else n.sub(1)
+      run(next, f)
+    case _: n
+""")
+    intObligationFails("bad")("""#
+def bad(n: Int, f: Int -> Int) -> Int:
+  loop n:
+    case _ if cmp_Int(n, 0) matches GT:
+      next = f(n) if eq_Int(n, 1) else n.sub(1)
+      bad(next, f)
+    case _: n
+""")
+  }
+
   test("Int recursion lowers predef and/or/not aliases into SMT guard facts") {
     allowed("""#
 both = and
@@ -3556,7 +3861,7 @@ def bad(i: Int, j: Int) -> Int:
 """)
   }
 
-  test("a tuple pattern with a part that does not lower gives no miss") {
+  test("a tuple pattern can miss even when its Int part matches") {
     // bad(0, [1]) -> bad(0, [1]) -> ...: (0, [1]) misses (0, []) though
     // i is 0
     disallowed("""#
@@ -4885,6 +5190,31 @@ def count(n: Int) -> Int:
 """)
     }
   )
+
+  Platform.onJvm(
+    test("Int recursion shares a large inline predicate argument on a small stack") {
+      val items = List.fill(largeListSize)("1").mkString(", ")
+      recursionCheckOnSmallStack(s"""#
+def count(n: Int, p: List[Int] -> Bool) -> Int:
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, p([$items])):
+      if p([$items]): n
+      else: count(n.sub(1), p)
+    case _: n
+""")
+    }
+  )
+
+  test("Int recursion distinguishes inline predicates that differ deep inside a list") {
+    val items = List.fill(largeListSize)("1").mkString(", ")
+    // p can test the last item for equality with 0.
+    intObligationFails("bad")(s"""#
+def bad(n: Int, p: List[Int] -> Bool) -> Int:
+  loop n:
+    case _ if and(p([$items, 0]), not(p([$items, 1]))): bad(n.sub(1), p)
+    case _: n
+""")
+  }
 
   Platform.onJvm(
     test("a long chain of lets before a recur match does not overflow the stack") {

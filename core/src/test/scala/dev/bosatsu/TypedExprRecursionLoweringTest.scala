@@ -2,7 +2,7 @@ package dev.bosatsu
 
 import cats.data.{Ior, NonEmptyList}
 import dev.bosatsu.rankn.TypeEnv
-import dev.bosatsu.smt.{LinearBoundsGens, SmtExpr, SmtSort}
+import dev.bosatsu.smt.{IntDecide, LinearBoundsGens, SmtExpr, SmtSort}
 import org.scalacheck.{Gen, Prop, Shrink}
 import org.scalacheck.Prop.forAll
 import org.scalacheck.rng.Seed
@@ -19,9 +19,9 @@ import TypedExprRecursionCheck.{LeafPathFacts, LoweredDefBody, LoweredTerm}
   *
   * These properties generate well-typed Bosatsu expressions over a few
   * arguments, using the constructs the lowering understands, typecheck them,
-  * lower them with the real lowering, and check that every term the lowering
-  * returns evaluates, with SMT-LIB semantics, to what Bosatsu's evaluator
-  * computes.
+  * lower them with the real lowering, and check that closed terms evaluate
+  * to what Bosatsu computes. When terms contain fresh symbols, check that
+  * the solver cannot rule out the actual result.
   *
   * The check also assumes path facts on the way to a recursive call: that a
   * branch's pattern and guard matched, and that the earlier branches did not.
@@ -147,17 +147,17 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
       lowered: LoweredDefBody,
       run: Args => Value,
       argss: List[Args]
-  ): Either[String, List[String]] = {
+  ): Either[(LoweredTerm, Set[String]), List[String]] = {
     val syms =
       ArgSymbols(lowered.intArgs, lowered.boolArgs, lowered.comparisonArgs)
     val argSyms = syms.all
 
     lowered.term match {
-      case None       => Right(Nil)
+      case None       => Right(List("expected a term for an Int, Bool or Comparison"))
       case Some(term) =>
         val used = termVars(term) ++ lowered.pathFacts.flatMap(vars(_))
         if (!used.subsetOf(argSyms))
-          Left(s"open term, free: ${(used -- argSyms).toList.sorted.mkString(", ")}")
+          Left((term, used -- argSyms))
         else
           Right(argss.flatMap { args =>
             val actual = run(args)
@@ -196,12 +196,24 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
             Prop.falsified :| s"no target def:\n$source"
           case Some(lowered) =>
             mismatches(lowered, run, argss) match {
-              case Left(_) =>
-                // A fresh symbol stands for a value that did not lower, so
-                // the term only has to agree for some value of it, which
-                // this does not search for. The coverage test below checks
-                // that most terms are closed.
-                Prop.passed
+              case Left((term, _)) =>
+                // Some assignment of the fresh symbols must give Bosatsu's
+                // answer. In particular, sharing a symbol between unrelated
+                // values can rule out the actual answer.
+                val syms = ArgSymbols(lowered.intArgs, lowered.boolArgs, lowered.comparisonArgs)
+                val bad = argss.filter { args =>
+                  val expected = expectedValue(term, run(args))
+                  val agrees = term match {
+                    case LoweredTerm.BoolTerm(e) =>
+                      if (expected == 1) e else SmtExpr.Not(e)
+                    case LoweredTerm.IntTerm(e) =>
+                      SmtExpr.EqInt(e, SmtExpr.IntConst(expected))
+                    case LoweredTerm.ComparisonTerm(e) =>
+                      SmtExpr.EqInt(e, SmtExpr.IntConst(expected))
+                  }
+                  syms.impossible(args, lowered.pathFacts :+ agrees)
+                }
+                Prop(bad.isEmpty) :| s"source:\n$source\nterm: $term\nimpossible results at $bad"
               case Right(Nil) =>
                 Prop.passed
               case Right(bad) =>
@@ -253,8 +265,6 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
   }
 
   // Every way the path facts at the leaf Bosatsu returns are false on argss.
-  // Facts over symbols other than the arguments are about values that did
-  // not lower, which this does not search for.
   private def falsePathFacts(
       facts: LeafPathFacts,
       run: Args => Value,
@@ -269,7 +279,10 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
               List(s"$args: Bosatsu returns leaf $leaf, which the walk did not reach")
             case Some(pathFacts) =>
               val closed = pathFacts.filter(vars(_).subsetOf(syms.all))
-              byZeroChoices.zipWithIndex.flatMap { case (bz, bzIdx) =>
+              val impossible =
+                closed.size != pathFacts.size && syms.impossible(args, pathFacts)
+              if (impossible) List(s"$args: leaf $leaf: inconsistent path facts: $pathFacts")
+              else byZeroChoices.zipWithIndex.flatMap { case (bz, bzIdx) =>
                 val env = syms.env(args, bz)
                 closed.filterNot(evalBool(_, env)).map { f =>
                   s"$args byZero#$bzIdx: leaf $leaf: path fact is false: $f"
@@ -337,8 +350,8 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
           val lowered = lowerTarget(c).getOrElse(fail("no target def"))
           assert(lowered.term.nonEmpty, "expected a term")
           mismatches(lowered, runTarget(c), gridArgs) match {
-            case Left(open) =>
-              assert(!closed, s"expected a term over the arguments, got an $open")
+            case Left((_, free)) =>
+              assert(!closed, s"expected a term over the arguments, got free symbols $free")
             case Right(bad) =>
               assert(closed, s"expected a fresh symbol, got ${lowered.term}")
               assertEquals(bad, Nil)
@@ -350,6 +363,28 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
 def opaque(a: Int)(b: Int) -> Int:
   add(b, a)
 """
+
+  // Enumerate all 16 functions. The grid exercises all four inputs to
+  // each helper, including the projections and the constant functions.
+  (0 until 16).foreach { table =>
+    def value(bit: Int): String = if ((table & (1 << bit)) == 0) "False" else "True"
+    regression(
+      s"local binary Bool function with truth table $table",
+      s"""
+def target(x: Int, y: Int, z: Int, p: Bool, q: Comparison) -> Bool:
+  def combine(a: Bool, b: Bool) -> Bool:
+    if a:
+      if b: ${value(3)}
+      else: ${value(2)}
+    else:
+      if b: ${value(1)}
+      else: ${value(0)}
+
+  combine(p, eq_Int(x, y))
+""",
+      closed = true
+    )
+  }
 
   // Small cases of the bugs the property found. Each lowered to a term over
   // the arguments with a different value.
@@ -618,6 +653,50 @@ def target(x: Int, y: Int, z: Int, p: Bool, q: Comparison) -> Int:
     }
   }
 
+  test("a true local conjunction adds each fact, a miss keeps the alternatives") {
+    val source = """
+def together(x: Bool, y: Bool) -> Bool:
+  not(or(not(x), not(y)))
+
+def target(a: Bool, b: Bool, c: Bool) -> Int:
+  def both(x: Bool, y: Bool) -> Bool:
+    if x: y
+    else: False
+
+  check = together
+  match both(a, check(b, c)):
+    case True: 0
+    case _: 1
+"""
+    compile(source) match {
+      case Left(err) => fail(err)
+      case Right(c) =>
+        val facts = leafPathFacts(c).getOrElse(fail("no target def"))
+        val args = Vector("a", "b", "c").map(n => facts.boolArgs(Identifier.Name(n)))
+        assertEquals(facts.leaves(BigInt(0)), args)
+        val missed = SmtExpr.Not(SmtExpr.And(args.head, SmtExpr.And(args(1), args(2))))
+        assertEquals(facts.leaves(BigInt(1)), Vector[SmtExpr.BoolExpr](missed))
+    }
+  }
+
+  test("a wide match keeps the earlier opaque misses in one flat conjunction") {
+    val size = 128
+    val cases = (0 until size).map(i => s"""    case "s$i": $i""").mkString("\n")
+    val source = s"""
+def target(s: String) -> Int:
+  match s:
+$cases
+    case _: $size
+"""
+    compile(source) match {
+      case Left(err) => fail(err)
+      case Right(c) =>
+        val facts = leafPathFacts(c).getOrElse(fail("no target def"))
+        val misses = facts.leaves(BigInt(size)).collect { case SmtExpr.And(args) => args.size }
+        assertEquals(misses, Vector(size))
+    }
+  }
+
   test("the generated programs usually lower to closed terms") {
     val params = Gen.Parameters.default.withSize(100)
     val seed = Seed(42L)
@@ -718,6 +797,20 @@ object TypedExprRecursionLoweringTest {
   // The SMT symbols bound to the target's arguments x, y, z, p and q
   final case class ArgSymbols(x: String, y: String, z: String, p: String, q: String) {
     def all: Set[String] = Set(x, y, z, p, q)
+
+    // Fix only the arguments. The same decision procedure as the recursion
+    // check must never prove a concrete execution impossible.
+    def impossible(args: Args, facts: Vector[BoolExpr]): Boolean = {
+      val inputs = Vector(
+        EqInt(Var(x), IntConst(args.x)),
+        EqInt(Var(y), IntConst(args.y)),
+        EqInt(Var(z), IntConst(args.z)),
+        EqBool(Var(p), BoolConst(args.p)),
+        EqInt(Var(q), IntConst(BigInt(args.q)))
+      )
+      IntDecide.implies(BoolConst.False, inputs ++ facts, IntDecide.DefaultWorkLimit) ==
+        IntDecide.Result.Proved
+    }
 
     def env(args: Args, byZero: BigInt => BigInt): Env =
       Env(
