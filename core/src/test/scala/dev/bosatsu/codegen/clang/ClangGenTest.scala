@@ -1224,16 +1224,22 @@ main = pick
           (let [p (get-enum opt 1 0 [0 1])] (get-struct p 1 2))
           0))
     """
-    List(some, tagged, pair).foreach { body =>
-      val main = matchless.SimplifyKnownConditions.simplifyKnownConditions(
-        ml"(fn [f x] $body)",
-        matchless.CleanupPhase.AfterGlobalInlining
-      )
+    def check(main: matchless.Expr[Unit]): Unit = {
       val fn = extractCFunction(renderMatchlessMain(main, Map.empty), "_l_main(BValue")
       assertEquals("call_fn1\\(".r.findAllIn(fn).length, 1, fn)
       assert(!fn.contains("alloc_"), fn)
       assert(!fn.contains("get_"), fn)
       assert(!fn.contains("if (") && !fn.contains("switch ("), fn)
+    }
+    val phase = matchless.CleanupPhase.AfterGlobalInlining
+    List(some, tagged, pair).foreach { body =>
+      val main = ml"(fn [f x] $body)"
+      check(matchless.SimplifyKnownConditions.simplifyKnownConditions(main, phase))
+      check(matchless.PostLoweringCleanup.postLoweringCleanup(
+        main,
+        matchless.LocalPassOptions.Default,
+        phase
+      ))
     }
   }
 

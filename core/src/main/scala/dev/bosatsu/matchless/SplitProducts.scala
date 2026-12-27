@@ -7,9 +7,9 @@ import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.{PackageName, StackSafe}
 import scala.collection.mutable
 
-/** Scalar replacement on final Matchless bodies, after inlining. The local
-  * rewrite needs no special representation in the backend. For calls the
-  * backend supplies the known callees and implements the return convention.
+/** Scalar replacement for Matchless. Shared cleanup can split direct enum
+  * constructors once their tag tests have folded. Final backend planning
+  * also handles products, loops and the callee's return convention.
   */
 object SplitProducts {
   type Binding = Either[LocalAnon, Bindable]
@@ -60,6 +60,7 @@ object SplitProducts {
   }
 
   private final class EnumMatch[A](
+      val name: Binding,
       family: List[Int],
       rhs: Expr[A],
       direct: Option[MakeEnum],
@@ -98,10 +99,12 @@ object SplitProducts {
       )
         projections += 1
 
+    def projectionOnly: Boolean = direct.isDefined
+
     // Only a surviving match accounts for a tag read. A discarded result
     // can still have fields whose evaluation must be preserved.
     def local(whole: Int): Boolean =
-      whole == projections + (if (direct.isDefined) 0 else 1)
+      whole == projections + (if (projectionOnly) 0 else 1)
 
     // For Some((x, y)), let the product analysis decide whether the
     // pair itself can split. Require one projection of the payload and
@@ -133,7 +136,7 @@ object SplitProducts {
         product.fold(width)(p => width.max(p._2)),
         product.map(_._1),
         result,
-        direct.isDefined
+        projectionOnly
       )
     }
   }
@@ -230,7 +233,20 @@ object SplitProducts {
     * each selected call and its projections together with the corresponding
     * callee's worker. All other calls keep the ordinary entry point.
     */
-  def plan[A](expr: Expr[A]): Plan[A] = {
+  def plan[A](expr: Expr[A]): Plan[A] =
+    new Analysis(expr).plan
+
+  // Most cleanup rounds have no direct enum bindings. Avoid collecting
+  // use counts and copy groups for those trees.
+  private[matchless] def splitProjections[A](expr: Expr[A]): Expr[A] = {
+    val candidate = ExprTraversal.existsValue(expr, enterBodies = true) {
+      case Let(_, App(_: MakeEnum, _), _) | LetBool(_, App(_: MakeEnum, _), _) => true
+      case _ => false
+    }
+    if (candidate) new Analysis(expr).splitProjections else expr
+  }
+
+  private final class Analysis[A](expr: Expr[A]) {
     // Each copy constrains both ends to use the same representation. A
     // repeated binder (including shadowing) rules out its entire group.
     class Uses {
@@ -362,7 +378,7 @@ object SplitProducts {
           case WhileExpr(_, _, slot) if !use(slot).declared => Some(slot)
           case _                                           => None
         }
-        val candidate = new EnumMatch(fam, value, direct, result)
+        val candidate = new EnumMatch(name, fam, value, direct, result)
         matches.update(id, candidate)
         result.foreach(slot => loopResults.update(slot, candidate))
       }
@@ -429,86 +445,108 @@ object SplitProducts {
       }
       isolated(u) && candidate.local(u.whole) && privateResult && candidate.fresh
     }
-    // Resolve the deferred writes before considering any alias group.
-    // If the enum escapes, its payload must come from the original box.
-    payloadReads.foreach { case (src, variant, id) =>
-      val dest = uses(id)
-      enums.get(src).flatMap(_.product(variant, id)) match {
-        case Some(n) =>
-          dest.expect(n)
-          dest.constructed = true
-        case None => dest.boxed = true
-      }
-    }
 
-    val seen = mutable.Set.empty[Ref]
-    def component(root: Ref): List[Ref] = {
-      var pending = root :: Nil
-      var group = List.empty[Ref]
-      while (pending.nonEmpty) {
-        val id = pending.head
-        pending = pending.tail
-        if (seen.add(id)) {
-          group = id :: group
-          pending = uses(id).copies ::: pending
-        }
-      }
-      group
-    }
-
-    val split = Map.newBuilder[Ref, Int]
-    val calls = Map.newBuilder[Binding, Call[A]]
-    uses.foreach { case (id, u) =>
-      if (u.declared && !u.rebound && !u.boxed && u.whole == 0) {
-        if (u.constructed && !seen(id)) {
-          val group = component(id)
-          def compatible(other: Ref): Boolean = {
-            val v = uses(other)
-            v.declared && !v.rebound && !v.boxed && v.whole == 0 && v.call.isEmpty &&
-              (v.size == 0 || v.size == u.size) &&
-              v.scope.forall { case (value, in) => canSink(value, in) }
-          }
-          if (group.forall(compatible) && group.exists(uses(_).projected))
-            group.foreach(k => split += k -> u.size)
-        }
-        // Only direct, projection-only let bindings use the worker ABI.
-        if (u.projected && u.copies.isEmpty)
-          u.call.foreach { case (name, fn, arity) =>
-            calls += name -> Call(fn, arity, u.size)
-          }
-      }
-    }
-    // Use the existing simultaneous product updates for loop state. The
-    // first field is the tag, followed by the widest variant's payload.
-    val carried = Map.newBuilder[Ref, List[Int]]
-    uses.foreach {
-      case (slot: LocalAnonMut, u) if u.enumReads > 0 && !seen(slot) =>
-        val group = component(slot)
-        val width = u.family.maxOption.getOrElse(0)
-        def compatible(id: Ref): Boolean = {
-          val v = uses(id)
-          v.declared && !v.rebound && v.canSplitEnum && !v.projected &&
-            v.whole == v.enumReads && (v.family.isEmpty || v.family == u.family)
-        }
-        if (
-          supported(width + 1) && group.forall(compatible) &&
-          group.exists(uses(_).allocates)
-        ) {
-          val tags = u.family.map(_ => 0)
-          group.foreach { id =>
-            split += id -> (width + 1)
-            carried += id -> tags
-          }
-        }
-      case _ => ()
-    }
-
-    val sizes = split.result()
-    val layouts = enums.iterator.map { case (id, m) => id -> m.layout(sizes) }.toMap
-    val body =
+    private def replace(
+        sizes: Map[Ref, Int],
+        layouts: Map[Ref, EnumLayout],
+        carried: Map[Ref, List[Int]]
+    ): Expr[A] =
       if (sizes.isEmpty && layouts.isEmpty) expr
-      else rewrite(expr, sizes, layouts, carried.result(), largestId + 1, uses.contains)
-    new Plan(body, calls.result())
+      else rewrite(expr, sizes, layouts, carried, largestId + 1, uses.contains)
+
+    // Only introduce immutable field bindings here. The next cleanup round
+    // can simplify their uses before the function is considered for inlining.
+    def splitProjections: Expr[A] = {
+      // Unlike a complete top-level definition, a cleanup input can have a
+      // free use of the same name, even in the constructor's own arguments.
+      def eligible(m: EnumMatch[A]): Boolean =
+        m.projectionOnly && StackSafe.onStackOverflow(!Expr.usesBinding(expr, m.name))(false)
+
+      val layouts = enums.iterator.collect {
+        case (id, m) if eligible(m) => id -> m.layout(Map.empty)
+      }.toMap
+      replace(Map.empty, layouts, Map.empty)
+    }
+
+    def plan: Plan[A] = {
+      // Resolve the deferred writes before considering any alias group.
+      // If the enum escapes, its payload must come from the original box.
+      payloadReads.foreach { case (src, variant, id) =>
+        val dest = uses(id)
+        enums.get(src).flatMap(_.product(variant, id)) match {
+          case Some(n) =>
+            dest.expect(n)
+            dest.constructed = true
+          case None => dest.boxed = true
+        }
+      }
+
+      val seen = mutable.Set.empty[Ref]
+      def component(root: Ref): List[Ref] = {
+        var pending = root :: Nil
+        var group = List.empty[Ref]
+        while (pending.nonEmpty) {
+          val id = pending.head
+          pending = pending.tail
+          if (seen.add(id)) {
+            group = id :: group
+            pending = uses(id).copies ::: pending
+          }
+        }
+        group
+      }
+
+      val split = Map.newBuilder[Ref, Int]
+      val calls = Map.newBuilder[Binding, Call[A]]
+      uses.foreach { case (id, u) =>
+        if (u.declared && !u.rebound && !u.boxed && u.whole == 0) {
+          if (u.constructed && !seen(id)) {
+            val group = component(id)
+            def compatible(other: Ref): Boolean = {
+              val v = uses(other)
+              v.declared && !v.rebound && !v.boxed && v.whole == 0 && v.call.isEmpty &&
+                (v.size == 0 || v.size == u.size) &&
+                v.scope.forall { case (value, in) => canSink(value, in) }
+            }
+            if (group.forall(compatible) && group.exists(uses(_).projected))
+              group.foreach(k => split += k -> u.size)
+          }
+          // Only direct, projection-only let bindings use the worker ABI.
+          if (u.projected && u.copies.isEmpty)
+            u.call.foreach { case (name, fn, arity) =>
+              calls += name -> Call(fn, arity, u.size)
+            }
+        }
+      }
+      // Use the existing simultaneous product updates for loop state. The
+      // first field is the tag, followed by the widest variant's payload.
+      val carried = Map.newBuilder[Ref, List[Int]]
+      uses.foreach {
+        case (slot: LocalAnonMut, u) if u.enumReads > 0 && !seen(slot) =>
+          val group = component(slot)
+          val width = u.family.maxOption.getOrElse(0)
+          def compatible(id: Ref): Boolean = {
+            val v = uses(id)
+            v.declared && !v.rebound && v.canSplitEnum && !v.projected &&
+              v.whole == v.enumReads && (v.family.isEmpty || v.family == u.family)
+          }
+          if (
+            supported(width + 1) && group.forall(compatible) &&
+            group.exists(uses(_).allocates)
+          ) {
+            val tags = u.family.map(_ => 0)
+            group.foreach { id =>
+              split += id -> (width + 1)
+              carried += id -> tags
+            }
+          }
+        case _ => ()
+      }
+
+      val sizes = split.result()
+      val layouts = enums.iterator.map { case (id, m) => id -> m.layout(sizes) }.toMap
+      new Plan(replace(sizes, layouts, carried.result()), calls.result())
+    }
   }
 
   private def rewrite[A](

@@ -2293,6 +2293,47 @@ main = (cmp_guard, enum_guard)
     }
   }
 
+  test("postLoweringCleanup shares the computed payload after folding the outer tag") {
+    val read = ml"(get-enum bi 0 0 [1 1])"
+    val expr = ml"""
+      (let [bi (enum 0 [1 1] (sub y x))]
+        (if (variant? bi 0 [1 1])
+          (if (variant? $read 0 [0 1]) 0 (next $read))
+          2))
+    """
+    val expected = ml"""
+      (let [%0 (sub y x)]
+        (if (variant? %0 0 [0 1]) 0 (next %0)))
+    """
+    CleanupPhase.values.foreach { phase =>
+      val cleaned = postLoweringCleanup(expr, LocalPassOptions.Default, phase)
+      assertExpr(RefreshAnonBinders.refreshAnonBindersFrom(cleaned, 0L), expected)
+    }
+  }
+
+  test("postLoweringCleanup splits a computed enum field in a boolean let") {
+    val cond = mlBool"""
+      (let [opt (enum 1 [0 1] (f x))]
+        (int/= (get-enum opt 1 0 [0 1]) 1))
+    """
+    val expected = mlBool"(let [%0 (f x)] (int/= %0 1))"
+    val cleaned = postLoweringCleanup(
+      ml"(if $cond 2 3)",
+      LocalPassOptions.Default,
+      CleanupPhase.Local
+    )
+    assertExpr(
+      RefreshAnonBinders.refreshAnonBindersFrom(cleaned, 0L),
+      ml"(if $expected 2 3)"
+    )
+  }
+
+  test("postLoweringCleanup keeps a free projection distinct from a shadowing let") {
+    val read = ml"(get-enum opt 1 0 [0 1])"
+    val expr = ml"(let [opt (enum 1 [0 1] (f $read))] (g $read))"
+    assertExpr(postLoweringCleanup(expr, LocalPassOptions.Default, CleanupPhase.Local), expr)
+  }
+
   test("known tags survive aliases, including boolean lets and switch defaults") {
     def check(body: Expr[Unit]): Unit = {
       val expr = ml"(let-mut [!1] (do (set! !1 3) $body))"

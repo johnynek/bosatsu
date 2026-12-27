@@ -39,7 +39,9 @@ object PostLoweringCleanup {
     val branchSunk =
       sinkBranchOnlyLets(reused)
 
-    simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase, topLevel)
+    val simplified =
+      simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase, topLevel)
+    SplitProducts.splitProjections(simplified)
   }
 
   def postLoweringCleanup[A: Order](
