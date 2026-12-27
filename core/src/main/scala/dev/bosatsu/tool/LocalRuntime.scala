@@ -152,7 +152,10 @@ private[bosatsu] object LocalRuntime {
             selected.libraryName,
             selected.version,
             corePath,
-            List(s"sha256:${selected.sha256.hex}")
+            List(s"sha256:${selected.sha256.hex}"),
+            // What the core stands in for comes from the caller's own entry
+            // for it: declarations of one release are combined.
+            Nil
           ))
       }.getOrElse(dependencyContext)
       scopeMaps <- mixed.scopeMaps.toList.traverse { case (bundlePath, input) =>

@@ -3,8 +3,8 @@ package dev.bosatsu
 import cats.effect.{Deferred, Fiber, IO, Outcome, Ref}
 import cats.effect.unsafe.implicits.global
 import cats.syntax.all._
-import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.Version
+import dev.bosatsu.hashing.{Algo, HashValue}
+import dev.bosatsu.library.{Command, Version}
 import dev.bosatsu.tool.{ExitCode, Output}
 import fs2.io.file.{Files, Path}
 import munit.FunSuite
@@ -79,6 +79,41 @@ class Fs2PlatformIOTest extends FunSuite {
         rejected <- Fs2PlatformIO.readPackages(List(path)).attempt
         msg = rejected.swap.toOption.getOrElse(fail("accepted an imported scoped bundle")).getMessage
         _ = assert(msg.contains("unavailable imported provider context"), msg)
+      } yield ()
+    }.unsafeToFuture()
+  }
+
+  test("a cached library is filed under its other hash in a cache directory that does not exist yet") {
+    val version = Some(Version(1, 0, 0).toProto)
+    val lib = proto.Library(
+      name = "dep",
+      descriptor = Some(proto.LibDescriptor(version = version))
+    )
+    val bytes = Bytes.fromMessage(lib)
+    val blake3 = Algo.WithAlgo[HashValue, Algo.Blake3](Algo.hash[Algo.Blake3](bytes))
+    val sha256 = Algo.WithAlgo[HashValue, Algo.Sha256](Algo.hash[Algo.Sha256](bytes))
+    val dep = proto.LibDependency(
+      name = "dep",
+      desc = Some(
+        proto.LibDescriptor(
+          version = version,
+          hashes = List(blake3.toIdent, sha256.toIdent)
+        )
+      )
+    )
+    Files.forIO.tempDirectory.use { dir =>
+      val cas = new Command.Cas(dir / "cas", Fs2PlatformIO)
+      val unchanged = List(Right(false), Right(false))
+      for {
+        // in the cache under its BLAKE3 only: there is no sha256 directory
+        _ <- Fs2PlatformIO.writeFileSetAtomic(List(cas.hashPath(blake3) -> bytes))
+        filed <- cas.fetchIfNeeded(dep)
+        _ = assertEquals(filed.values.toList, unchanged)
+        copy <- Fs2PlatformIO.readBytes(cas.hashPath(sha256))
+        _ = assert(copy.sameBytes(bytes))
+        // the copy is then a cache hit of its own
+        again <- cas.fetchIfNeeded(dep)
+        _ = assertEquals(again.values.toList, unchanged)
       } yield ()
     }.unsafeToFuture()
   }

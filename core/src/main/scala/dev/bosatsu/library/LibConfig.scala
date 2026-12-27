@@ -66,7 +66,7 @@ case class LibConfig(
   ): ValidatedNec[Error, proto.Library] =
     validate(previous, packs, deps, publicDepClosureLibs, prevPublicDepLibs)
       .andThen { vr =>
-        unvalidatedAssemble(
+        withDepDigests(deps).unvalidatedAssemble(
           previous,
           vcsIdent,
           packs,
@@ -76,6 +76,29 @@ case class LibConfig(
           case Left(err) => Validated.invalidNec(Error.ProtoError(err): Error)
         }
       }
+
+  /** This config with each dependency edge giving both hashes of the artifact
+    * it was checked against, ahead of anything else the edge declares.
+    */
+  private def withDepDigests(
+      deps: List[DecodedLibrary[Algo.Blake3]]
+  ): LibConfig = {
+    // Validation has run: a dependency name has one edge and one artifact,
+    // and the artifact matches every hash its edge already gives.
+    val artifacts =
+      deps.iterator.map(dep => dep.name.name -> dep.toHashed).toMap
+
+    def edge(dep: proto.LibDependency): proto.LibDependency =
+      dep.copy(desc = dep.desc.map { desc =>
+        val taken = artifacts.get(dep.name).toList.flatMap(LibraryDigests.idents(_))
+        desc.copy(hashes = (taken ::: desc.hashes.toList).distinct)
+      })
+
+    copy(
+      public_deps = public_deps.map(edge),
+      private_deps = private_deps.map(edge)
+    )
+  }
 
   // Validates that the maximum version in history < nextVersion
   def validatePreviousHist(
@@ -118,16 +141,21 @@ case class LibConfig(
           val decV = dec.protoLib.version
           val expectedV = desc.version.map(Version.fromProto(_))
           if (decV === expectedV) {
-            val hashIdent = dec.hashValue.toIdent
-            if (desc.hashes.exists(_ == hashIdent)) {
-              Validated.unit
-            } else {
-              inv(
-                Error.InvalidPreviousLib(
-                  show"declared hashes ${desc.hashes} in config doesn't match binary previous=${hashIdent}",
-                  dec.protoLib
+            // the config may pin the previous release by either hash, and
+            // every pin it gives has to hold
+            LibraryDigests.checkPins(
+              "the previous library",
+              desc.hashes.toList,
+              Hashed(dec.hashValue, dec.protoLib)
+            ) match {
+              case Right(_)  => Validated.unit
+              case Left(why) =>
+                inv(
+                  Error.InvalidPreviousLib(
+                    show"declared hashes ${desc.hashes.toList} in config don't match binary previous=${dec.hashValue.toIdent}: ${why.message}",
+                    dec.protoLib
+                  )
                 )
-              )
             }
           } else {
             // the previous version doesn't match
@@ -238,18 +266,23 @@ case class LibConfig(
           case None =>
             inv(Error.MissingDep(note = note, dep = dep))
           case Some(deps) =>
-            val hash = deps.head.hash.toIdent
-            if (dep.desc.exists(_.hashes.exists(_ == hash))) Validated.unit
-            else {
-              // the hash doesn't match
-              inv(
-                Error.DepHashMismatch(
-                  note,
-                  dep,
-                  deps.head.hash,
-                  deps.head.arg
+            // a dependency may be pinned by either hash, and every pin given
+            // has to hold
+            LibraryDigests.checkPins(
+              show"dependency ${dep.name}",
+              dep.desc.toList.flatMap(_.hashes),
+              deps.head
+            ) match {
+              case Right(_)  => Validated.unit
+              case Left(why) =>
+                inv(
+                  Error.DepHashMismatch(
+                    show"$note: ${why.message}",
+                    dep,
+                    deps.head.hash,
+                    deps.head.arg
+                  )
                 )
-              )
             }
         }
 
@@ -604,6 +637,34 @@ case class LibConfig(
       validatePreviousHist(previous) *>
       validateDeps(deps)
 
+  /** The history link from the next release back to `prev`. The hashes are
+    * the BLAKE3 and SHA-256 of its bytes, so a reader can check with either.
+    * The locations are the ones the config declares for that same release, so
+    * a reader holding only the next release can fetch this one.
+    */
+  private def previousLink(
+      prev: PreviousLibrary[Algo.Blake3]
+  ): proto.LibDescriptor = {
+    val lib = Hashed(prev.hashValue, prev.protoLib)
+    // Taken once: they encode and hash the whole library.
+    val digests = LibraryDigests.ofLibrary(lib)
+    val uris = previous.toList
+      .filter { desc =>
+        (desc.version.map(Version.fromProto(_)) === Some(prev.version)) &&
+        LibraryDigests
+          .checkPins("the previous library", desc.hashes.toList, lib, digests)
+          .isRight
+      }
+      .flatMap(_.uris)
+      .distinct
+
+    proto.LibDescriptor(
+      version = Some(prev.version.toProto),
+      hashes = LibraryDigests.idents(lib, digests),
+      uris = uris
+    )
+  }
+
   // just build the library without any validations
   def unvalidatedAssemble[A: HasRegion](
       previous: Option[PreviousLibrary[Algo.Blake3]],
@@ -619,13 +680,9 @@ case class LibConfig(
     val thisHistory = previous match {
       case None      => proto.LibHistory()
       case Some(dec) =>
-        val desc = proto.LibDescriptor(
-          version = Some(dec.version.toProto),
-          hashes = List(dec.hashValue.toIdent)
-        )
         val p = dec.protoLib
         val prevHistory = p.history.getOrElse(proto.LibHistory())
-        prevHistory.nextHistory(desc, nextVersion)
+        prevHistory.nextHistory(previousLink(dec), nextVersion)
     }
 
     val sortPack = packs.sortBy(_.name)
@@ -1217,95 +1274,49 @@ object LibConfig {
         prevDesc: proto.LibDescriptor,
         nextVersion: Version
     ): proto.LibHistory = {
-      val prevOptV = prevDesc.version
       val prevVersion =
-        prevOptV.map(Version.fromProto(_)).getOrElse(Version.zero)
+        prevDesc.version.map(Version.fromProto(_)).getOrElse(Version.zero)
       Require(
         Ordering[Version].lt(prevVersion, nextVersion),
         s"invalid version ordering: $prevVersion not < $nextVersion"
       )
 
-      given cats.Eq[proto.Version] = cats.Eq.fromUniversalEquals
-
-      def sameVersion(
-          left: Option[proto.Version],
-          right: Option[proto.Version]
-      ): Boolean =
-        (left, right) match {
-          case (Some(l), Some(r)) => l === r
-          case (None, None)       => true
-          case _                  => false
-        }
-
+      // The named slots are the links. A bump at one level replaces that
+      // level's slot with the previous release and clears the slots below it;
+      // the slots above keep pointing at the release their line was started
+      // from. The previous release is therefore always in a slot, so following
+      // slots reaches every ancestor. `others` only holds a link the slots do
+      // not already hold.
       if (prevVersion.major == nextVersion.major) {
         if (prevVersion.minor == nextVersion.minor) {
           if (prevVersion.patch == nextVersion.patch) {
-            // must be pre-release
-            val all = allDescriptors.filterNot { desc =>
-              (!sameVersion(desc.version, prevOptV)) &&
-              (!sameVersion(
-                desc.version,
-                history.previousMajor.flatMap(_.version)
-              )) &&
-              (!sameVersion(
-                desc.version,
-                history.previousMinor.flatMap(_.version)
-              )) &&
-              (!sameVersion(
-                desc.version,
-                history.previousPrerelease.flatMap(_.version)
-              ))
-            }
+            // must be pre-release. The one before prevDesc stays a single
+            // hop away.
             proto.LibHistory(
               previousMajor = history.previousMajor,
               previousMinor = history.previousMinor,
               previousPatch = history.previousPatch,
               previousPrerelease = Some(prevDesc),
-              others = all.sortBy(_.version.map(Version.fromProto(_)))
+              others = history.previousPrerelease.toList
             )
           } else {
             // we are bumping patch
-            val all = allDescriptors.filterNot { desc =>
-              (!sameVersion(desc.version, prevOptV)) &&
-              (!sameVersion(
-                desc.version,
-                history.previousMajor.flatMap(_.version)
-              )) &&
-              (!sameVersion(
-                desc.version,
-                history.previousMinor.flatMap(_.version)
-              ))
-            }
             proto.LibHistory(
               previousMajor = history.previousMajor,
               previousMinor = history.previousMinor,
-              previousPatch = Some(prevDesc),
-              others = all.sortBy(_.version.map(Version.fromProto(_)))
+              previousPatch = Some(prevDesc)
             )
           }
         } else {
           // we are bumping minor
-          val all = allDescriptors.filterNot { desc =>
-            (!sameVersion(desc.version, prevOptV)) &&
-            (!sameVersion(
-              desc.version,
-              history.previousMajor.flatMap(_.version)
-            ))
-          }
           proto.LibHistory(
             previousMajor = history.previousMajor,
-            previousMinor = Some(prevDesc),
-            others = all.sortBy(_.version.map(Version.fromProto(_)))
+            previousMinor = Some(prevDesc)
           )
         }
       } else {
         // we are bumping major versions
-        val all =
-          allDescriptors.filter(desc => sameVersion(desc.version, prevOptV))
-        proto.LibHistory(
-          previousMajor = Some(prevDesc),
-          others = all.sortBy(_.version.map(Version.fromProto(_)))
-        )
+        proto.LibHistory(previousMajor = Some(prevDesc))
       }
     }
   }

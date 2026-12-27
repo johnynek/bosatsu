@@ -43,6 +43,12 @@ class MemoryMain[G[_]](
 object MemoryMain {
   type StateF[G[_]] = [A] =>> StateT[G, State, A]
 
+  /** A URI with this prefix names a file of the memory state, by its path,
+    * that stands for a remote artifact: `fetchHash` downloads from it. Any
+    * other URI fails, as there is no network here.
+    */
+  val memoryUriPrefix: String = "memory:"
+
   sealed abstract class FileContent
   object FileContent {
     case class Str(str: String) extends FileContent
@@ -497,6 +503,15 @@ object MemoryMain {
             files.get(path) match {
               case Some(Right(MemoryMain.FileContent.Lib(lib))) =>
                 moduleIOMonad.pure(lib)
+              case Some(Right(MemoryMain.FileContent.Bytes(bytes))) =>
+                // A library written as bytes, as a file-set write leaves it,
+                // reads back the way it does from disk.
+                moduleIOMonad.catchNonFatal(
+                  Hashed(
+                    Algo.hash[Algo.Blake3](bytes),
+                    proto.Library.parseFrom(bytes.unsafeReadOnlyView)
+                  )
+                )
               case other =>
                 moduleIOMonad.raiseError[Hashed[Algo.Blake3, proto.Library]](
                   new Exception(s"expect Library content, found: $other")
@@ -511,24 +526,54 @@ object MemoryMain {
           uri: String
       ): F[Either[PlatformIO.FetchHashFailure, Unit]] = {
         val expected = hash.toIdent(using algo)
-        val failure =
-          if (uri.contains("hash-mismatch")) {
-            PlatformIO.FetchHashFailure.HashMismatch(
-              uri,
-              expected,
-              s"${algo.name}:${"0" * hash.hex.length}"
-            )
-          } else if (uri.contains("404")) {
-            PlatformIO.FetchHashFailure.HttpStatus(uri, "404 Not Found")
-          } else if (uri.contains("network")) {
-            PlatformIO.FetchHashFailure.Network(uri, "connection reset by peer")
-          } else {
-            PlatformIO.FetchHashFailure.Network(
-              uri,
-              s"fetchHash($algo, $hash, $path, $uri) not implemented yet."
-            )
+        if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
+          pathF(uri.stripPrefix(MemoryMain.memoryUriPrefix)).flatMap(readBytes).attempt.flatMap {
+            case Left(err) =>
+              moduleIOMonad.pure(
+                Left(
+                  PlatformIO.FetchHashFailure.Network(
+                    uri,
+                    Option(err.getMessage).getOrElse(err.getClass.getName)
+                  )
+                )
+              )
+            case Right(bytes) =>
+              val found = algo.hash(bytes)
+              if (found.hex == hash.hex) writeBytes(path, bytes).as(Right(()))
+              else
+                moduleIOMonad.pure(
+                  Left(
+                    PlatformIO.FetchHashFailure
+                      .HashMismatch(uri, expected, found.toIdent(using algo))
+                  )
+                )
           }
-        moduleIOMonad.pure(Left(failure))
+        } else moduleIOMonad.pure(Left(simulatedFailure(algo, hash, path, uri)))
+      }
+
+      private def simulatedFailure[A](
+          algo: Algo[A],
+          hash: HashValue[A],
+          path: Path,
+          uri: String
+      ): PlatformIO.FetchHashFailure = {
+        val expected = hash.toIdent(using algo)
+        if (uri.contains("hash-mismatch")) {
+          PlatformIO.FetchHashFailure.HashMismatch(
+            uri,
+            expected,
+            s"${algo.name}:${"0" * hash.hex.length}"
+          )
+        } else if (uri.contains("404")) {
+          PlatformIO.FetchHashFailure.HttpStatus(uri, "404 Not Found")
+        } else if (uri.contains("network")) {
+          PlatformIO.FetchHashFailure.Network(uri, "connection reset by peer")
+        } else {
+          PlatformIO.FetchHashFailure.Network(
+            uri,
+            s"fetchHash($algo, $hash, $path, $uri) not implemented yet."
+          )
+        }
       }
 
       def unfoldDir(path: Path): F[Option[F[List[Path]]]] =

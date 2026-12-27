@@ -178,19 +178,24 @@ object InspectLibraryCommand {
                     signaturePath.toList ::: exposuresPath.toList ::: membershipPath.toList :::
                       implementationPath.toList ::: descriptorPath.toList
                   for {
+                    // The context says which release answers each edge, so it
+                    // is read first. Reading it opens no dependency file.
+                    context <- LibraryInspection.readDependencyContext(platform, contextFile)
                     // Check the declared edges before reading any dependency
                     // file, so a missing or misclassified edge is reported as
                     // such rather than as an incomplete dependency context.
                     _ <- declared.traverse_ { dependencies =>
                       moduleIOMonad.fromEither(
-                        LibraryInspection.checkDeclaredDependencies(
-                          snapshot,
-                          dependencies.publicDependencies,
-                          dependencies.privateDependencies
-                        ).leftMap(CliException.Basic(_))
+                        context.releases.leftMap(_.message).flatMap { releases =>
+                          LibraryInspection.checkDeclaredDependencies(
+                            snapshot,
+                            releases,
+                            dependencies.publicDependencies,
+                            dependencies.privateDependencies
+                          )
+                        }.leftMap(CliException.Basic(_))
                       )
                     }
-                    context <- LibraryInspection.readDependencyContext(platform, contextFile)
                     graph <- VerifiedLibraryGraph.verify(platform, snapshot, context)
                     decoded <- DecodedLibraryWithDeps.decodeVerifiedGraphWithLibraries(graph)
                     (rootDecoded, libraries) = decoded

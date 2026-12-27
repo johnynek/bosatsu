@@ -354,7 +354,8 @@ class LibraryInspectionProjectionTest extends munit.FunSuite {
         libraryIdentity._1,
         libraryIdentity._2,
         path(rootFixture._1),
-        rootFixture._4
+        rootFixture._4,
+        Nil
       ) :: context.libraries
     )
     val scopeMapJson = Json.JObject(List(

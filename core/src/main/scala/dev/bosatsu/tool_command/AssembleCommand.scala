@@ -4,8 +4,16 @@ import _root_.bosatsu.{TypedAst => proto}
 import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{PackageName, PlatformIO}
-import dev.bosatsu.hashing.Algo
-import dev.bosatsu.library.{DecodedLibrary, LibConfig, Library, Name, PreviousLibrary, Version}
+import dev.bosatsu.hashing.{Algo, Hashed}
+import dev.bosatsu.library.{
+  DecodedLibrary,
+  LibConfig,
+  Library,
+  LibraryDigests,
+  Name,
+  PreviousLibrary,
+  Version
+}
 import dev.bosatsu.library.LibConfig.PackageFilter
 import dev.bosatsu.tool.{CliException, Output}
 import org.typelevel.paiges.Doc
@@ -131,13 +139,23 @@ object AssembleCommand {
           help = "private dependency library (.bosatsu_lib)"
         )
         .orEmpty
-    val prevLibOpt =
-      Opts
-        .option[Path](
+    // The previous library and the places it can be fetched from. The
+    // locations are parsed only together with the library they describe, so
+    // --previous_uri without --previous_lib does not parse.
+    val previousOpt: Opts[Option[(Path, List[String])]] =
+      (
+        Opts.option[Path](
           "previous_lib",
           help = "previous version of this library (.bosatsu_lib)"
-        )
-        .orNone
+        ),
+        Opts
+          .options[String](
+            "previous_uri",
+            help =
+              "URI where the previous version can be fetched, recorded in this library's history (repeatable, needs --previous_lib)"
+          )
+          .orEmpty
+      ).tupled.orNone
     val defaultMainOpt =
       Opts
         .option[PackageName](
@@ -173,7 +191,7 @@ object AssembleCommand {
       privatePackOpt,
       pubDepsOpt,
       privDepsOpt,
-      prevLibOpt,
+      previousOpt,
       defaultMainOpt,
       docBaseUrlOpt,
       outputOpt
@@ -194,7 +212,7 @@ object AssembleCommand {
             privatePacks,
             pubDepPaths,
             privDepPaths,
-            prevLibPath,
+            previousArg,
             defaultMain,
             docBaseUrl,
             outputPath
@@ -223,7 +241,9 @@ object AssembleCommand {
               "private",
               privDepsWithPath
             )
-            previous <- prevLibPath.traverse(readLibrary(_))
+            previous <- previousArg.traverse { case (path, _) =>
+              readLibrary(path)
+            }
             out <- outputPath match {
               case Some(path) => moduleIOMonad.pure(path)
               case None       =>
@@ -269,7 +289,10 @@ object AssembleCommand {
             prevDesc = prevLib.map { prev =>
               proto.LibDescriptor(
                 version = Some(prev.version.toProto),
-                hashes = prev.hashValue.toIdent :: Nil
+                hashes = LibraryDigests.idents(
+                  Hashed(prev.hashValue, prev.protoLib)
+                ),
+                uris = previousArg.toList.flatMap(_._2).distinct
               )
             }
             conf = LibConfig(

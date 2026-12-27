@@ -146,10 +146,17 @@ object Version {
       else Parser.failWith(s"$str would overflow Long")
     }
 
-  private val dot: Parser[Unit] = Parser.char('.')
-  private val nonDigit = alpha | Parser.char('-').as('-')
-  private val identChar = digit | nonDigit
-  private val identChars = identChar.rep.string
+  // PreRelease and Build are needed to initialize Version, so their own
+  // initializers must not need Version: with a cycle, a thread that starts at
+  // one end reads a parser that is still null, and two threads that start at
+  // opposite ends deadlock. What all three share lives here instead.
+  private object Tokens {
+    val dot: Parser[Unit] = Parser.char('.')
+    val nonDigit = alpha | Parser.char('-').as('-')
+    val identChar = digit | nonDigit
+    val identChars = identChar.rep.string
+  }
+  import Tokens.{dot, nonDigit, identChars}
 
   object PreRelease {
 

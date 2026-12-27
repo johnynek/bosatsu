@@ -394,6 +394,83 @@ private[bosatsu] object LibraryInspectionFixtures {
 
   private val nativeLibraries: List[Built] = List(nativeApiV1, nativeApiV2)
 
+  // Releases for stand-in tests, kept in memory only. `stand_dep` 1.1.0 adds
+  // an export to 1.0.0 and changes the value of `first`, so a test can tell
+  // which release a dependent ran against. `stand_user` was built against
+  // 1.0.0, `stand_top` against `stand_user`, and `stand_other` against 1.1.0.
+  private lazy val standDepV10 = build(
+    "stand_dep",
+    Version(1, 0, 0),
+    """package Stand/Dep
+      |export first
+      |first = 1
+      |""".stripMargin
+  )
+
+  private lazy val standDepV11 = build(
+    "stand_dep",
+    Version(1, 1, 0),
+    """package Stand/Dep
+      |export first, second
+      |first = 10
+      |second = 2
+      |""".stripMargin
+  )
+
+  // Two releases that claim the 1.x line without keeping its API: one drops
+  // `first`, the other changes its type. Declaring either as a stand-in for
+  // 1.0.0 is a false claim, which nothing checks when the graph is verified.
+  private lazy val standDepWithoutFirst = build(
+    "stand_dep",
+    Version(1, 2, 0),
+    """package Stand/Dep
+      |export second
+      |second = 2
+      |""".stripMargin
+  )
+
+  private lazy val standDepRetyped = build(
+    "stand_dep",
+    Version(1, 3, 0),
+    """package Stand/Dep
+      |export first
+      |first = "ten"
+      |""".stripMargin
+  )
+
+  private lazy val standUser = build(
+    "stand_user",
+    version1,
+    """package Stand/User
+      |from Stand/Dep import first
+      |export total
+      |total = first
+      |""".stripMargin,
+    public = List(standDepV10)
+  )
+
+  private lazy val standTop = build(
+    "stand_top",
+    version1,
+    """package Stand/Top
+      |from Stand/User import total
+      |export top
+      |top = total
+      |""".stripMargin,
+    privateDeps = List(standUser)
+  )
+
+  private lazy val standOther = build(
+    "stand_other",
+    version1,
+    """package Stand/Other
+      |from Stand/Dep import second
+      |export other
+      |other = second
+      |""".stripMargin,
+    privateDeps = List(standDepV11)
+  )
+
   private lazy val libraries: List[Built] =
     parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries :::
       mixedScopeArtifacts
@@ -435,15 +512,47 @@ private[bosatsu] object LibraryInspectionFixtures {
     )
   }
 
+  private def parsed(library: Built): (String, proto.Library, Array[Byte], List[String]) =
+    (
+      library.path,
+      library.protoLib,
+      library.bytes,
+      List(s"blake3:${library.blake3}", s"sha256:${library.sha256}")
+    )
+
   lazy val parsedLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
-    libraries.map { library =>
-      (
-        library.path,
-        library.protoLib,
-        library.bytes,
-        List(s"blake3:${library.blake3}", s"sha256:${library.sha256}")
+    libraries.map(parsed)
+
+  private lazy val standInReleases: List[Built] =
+    List(
+      standDepV10,
+      standDepV11,
+      standDepWithoutFirst,
+      standDepRetyped,
+      standUser,
+      standTop,
+      standOther
+    )
+
+  /** One of the stand-in releases: `stand_dep` 1.0.0 and 1.1.0, `stand_user`
+    * (records a public edge to `stand_dep` 1.0.0), `stand_top` (privately
+    * depends on `stand_user`) and `stand_other` (records `stand_dep` 1.1.0).
+    * `stand_dep` 1.2.0 and 1.3.0 do not keep the API of 1.0.0: the first has
+    * no `first`, the second gives it another type. Their paths name no
+    * checked-in file.
+    */
+  def standIn(
+      name: String,
+      version: Version
+  ): (String, proto.Library, Array[Byte], List[String]) =
+    standInReleases
+      .find { built =>
+        built.name.name == name && Ordering[Version].equiv(built.version, version)
+      }
+      .map(parsed)
+      .getOrElse(
+        throw new NoSuchElementException(s"no stand-in fixture $name ${version.render}")
       )
-    }
 
   def write(): Unit =
     generatedFiles.foreach { file =>

@@ -3,10 +3,11 @@ package dev.bosatsu.library
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, NonEmptyList}
 import cats.syntax.all._
-import dev.bosatsu.{Bytes, MemoryMain, PackageName, PlatformIO}
+import dev.bosatsu.{Bytes, Identifier, MemoryMain, PackageName, Par, PlatformIO, Predef, Value}
 import dev.bosatsu.hashing.Algo
 import dev.bosatsu.tool.{LibraryInspection, ToolchainManifest}
 import scala.collection.mutable
+import scala.util.Try
 import org.scalacheck.{Gen, Prop}
 
 class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
@@ -95,7 +96,8 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
           Name(library.name),
           Library.getVersion(library).get,
           path(file),
-          hashes
+          hashes,
+          Nil
         )
       } ::: extra
     )
@@ -531,7 +533,8 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
       Name("common"),
       Version(1, 0, 0),
       path(aliasPath),
-      common._4
+      common._4,
+      Nil
     )
     val baseContext = fixtures.filterNot(_._1 == rootFixture._1)
     val equalContext = context(baseContext, List(alias))
@@ -710,6 +713,420 @@ class VerifiedLibraryGraphTest extends munit.ScalaCheckSuite {
             s"${edge.expectedHashes.mkString(",")}:${edge.witnessPath.map(_._1.name).mkString("/")}"
         }
       canonical(first) == canonical(second)
+    }
+  }
+
+  // Stand-ins: `stand_user` records `stand_dep` 1.0.0 and `stand_other`
+  // records 1.1.0; see LibraryInspectionFixtures.standIn.
+  private val standVersion10 = Version(1, 0, 0)
+  private val standVersion11 = Version(1, 1, 0)
+
+  private def standIn(name: String, version: Version): Fixture =
+    LibraryInspectionFixtures.standIn(name, version)
+
+  private val standDep10 = standIn("stand_dep", standVersion10)
+  private val standDep11 = standIn("stand_dep", standVersion11)
+  private val standUser = standIn("stand_user", standVersion10)
+  private val standTop = standIn("stand_top", standVersion10)
+  private val standOther = standIn("stand_other", standVersion10)
+
+  private def idOf(fixture: Fixture): LibraryIdentity =
+    (Name(fixture._2.name), Library.getVersion(fixture._2).get)
+
+  private def declareStandIn(
+      fixture: Fixture,
+      standsInFor: List[Version]
+  ): LibraryInspection.DeclaredLibraryFile[Path] =
+    LibraryInspection.DeclaredLibraryFile(
+      idOf(fixture)._1,
+      idOf(fixture)._2,
+      path(fixture._1),
+      fixture._4,
+      standsInFor
+    )
+
+  private def declare(fixture: Fixture): LibraryInspection.DeclaredLibraryFile[Path] =
+    declareStandIn(fixture, Nil)
+
+  /** Verify from declared roots, with only `files` present to be read. */
+  private def verifyDeclared(
+      roots: NonEmptyList[Fixture],
+      declared: List[LibraryInspection.DeclaredLibraryFile[Path]],
+      files: List[Fixture]
+  ): ErrorOr[VerifiedLibraryGraph[Path]] =
+    VerifiedLibraryGraph
+      .verifyDeclaredRoots(
+        platform,
+        roots.map(idOf),
+        LibraryInspection.DependencyContext(declared)
+      )
+      .runA(state(files.map(file => file._1 -> file._3)))
+
+  test("a declared newer release answers the edges that record an older one of its major version") {
+    // 1.0.0 is neither declared nor present: only the stand-in is read.
+    val files = List(standTop, standUser, standDep11)
+    val graph = verifyDeclared(
+      NonEmptyList.one(standTop),
+      List(declare(standTop), declare(standUser), declareStandIn(standDep11, List(standVersion10))),
+      files
+    ).fold(error => fail(error.getMessage), identity)
+
+    assertEquals(
+      graph.identities,
+      List(idOf(standDep11), idOf(standTop), idOf(standUser))
+    )
+    val edge = graph.dependencyEdges(idOf(standUser)) match {
+      case one :: Nil => one
+      case other      => fail(s"expected one edge, found $other")
+    }
+    assertEquals(edge.targetIdentity, idOf(standDep11))
+    assertEquals(edge.recordedIdentity, idOf(standDep10))
+    assert(edge.isStandIn)
+    // The edge keeps what the library recorded about the older release.
+    assertEquals(
+      edge.expectedHashes,
+      standUser._2.publicDependencies.toList.flatMap(_.desc).flatMap(_.hashes)
+    )
+    assert(standDep10._4.contains(edge.expectedHashes.head), edge.expectedHashes)
+    assertEquals(
+      edge.witnessPath,
+      List(idOf(standTop), idOf(standUser), idOf(standDep11))
+    )
+    assertEquals(graph.dependencyEdges(idOf(standTop)).map(_.isStandIn), List(false))
+
+    // The dependent decodes against the stand-in and runs its code.
+    val decoded = DecodedLibraryWithDeps
+      .decodeVerifiedGraph[MemoryMain.StateF[ErrorOr]](graph)
+      .runA(state(files.map(file => file._1 -> file._3)))
+      .fold(error => fail(error.getMessage), identity)
+    val user = decoded.deps(idOf(standUser))
+    assertEquals(user.deps.keys.toList, List(idOf(standDep11)))
+    val top = Par.noParallelism {
+      LibraryEvaluation(decoded, Predef.jvmExternals)
+        .evaluateNameValue(PackageName.parts("Stand", "Top"), Identifier.Name("top"))
+        .fold(error => fail(error.getMessage), _._1.value)
+    }
+    // `first` is 1 in the recorded release and 10 in the stand-in.
+    assertEquals(top, Value.VInt(10))
+  }
+
+  test("an edge that records the stand-in itself still has its pins checked") {
+    val declared =
+      List(declare(standUser), declare(standOther), declareStandIn(standDep11, List(standVersion10)))
+    val roots = NonEmptyList.of(standUser, standOther)
+    val graph = verifyDeclared(roots, declared, List(standUser, standOther, standDep11))
+      .fold(error => fail(error.getMessage), identity)
+    // One release answers both edges.
+    assertEquals(
+      graph.identities,
+      List(idOf(standDep11), idOf(standOther), idOf(standUser))
+    )
+    assertEquals(
+      graph.edges.map(edge => (edge.referringIdentity._1.name, edge.isStandIn)),
+      List("stand_other" -> false, "stand_user" -> true)
+    )
+
+    val wrongPins = replaceLibrary(
+      standOther,
+      standOther._2.copy(privateDependencies =
+        standOther._2.privateDependencies.map(dependencyHashes(_, standUser._3))
+      )
+    )
+    val failure = message(
+      verifyDeclared(
+        NonEmptyList.of(standUser, wrongPins),
+        List(declare(standUser), declare(wrongPins), declareStandIn(standDep11, List(standVersion10))),
+        List(standUser, wrongPins, standDep11)
+      )
+    )
+    assert(failure.contains("pin mismatch"), failure)
+    assert(failure.contains("stand_other 1.0.0 -Private-> stand_dep 1.1.0"), failure)
+  }
+
+  test("several declarations of one release combine what they stand in for") {
+    // C emission adds the toolchain core as a declaration of its own, beside
+    // whatever the context file says about that release.
+    val graph = verifyDeclared(
+      NonEmptyList.one(standUser),
+      List(
+        declare(standUser),
+        declare(standDep11),
+        declareStandIn(standDep11, List(standVersion10)),
+        declare(standDep11)
+      ),
+      List(standUser, standDep11)
+    ).fold(error => fail(error.getMessage), identity)
+    assertEquals(
+      graph.edges.map(edge => (edge.targetIdentity, edge.recordedIdentity)),
+      List(idOf(standDep11) -> idOf(standDep10))
+    )
+  }
+
+  test("a stand-in must be declared as one, be the only answer, and match its own pins") {
+    val roots = NonEmptyList.one(standUser)
+    def refused(declared: List[LibraryInspection.DeclaredLibraryFile[Path]]): String =
+      message(
+        verifyDeclared(
+          roots,
+          declare(standUser) :: declared,
+          List(standUser, standDep10, standDep11)
+        )
+      )
+
+    // A newer release answers nothing unless it says so.
+    val undeclared = refused(List(declare(standDep11)))
+    assert(undeclared.contains("missing declared file for stand_dep 1.0.0"), undeclared)
+    assert(
+      undeclared.contains("stand_dep 1.1.0 is declared, but not as standing in for 1.0.0"),
+      undeclared
+    )
+
+    // The recorded release and a stand-in for it cannot both be declared.
+    val both = refused(List(declare(standDep10), declareStandIn(standDep11, List(standVersion10))))
+    assert(
+      both.contains(
+        "stand_dep 1.0.0 is declared and stand_dep 1.1.0 is declared as standing in for it"
+      ),
+      both
+    )
+    assert(both.contains("for edge stand_user 1.0.0 -Public-> stand_dep 1.0.0"), both)
+
+    // Nor can two releases stand in for the same one.
+    val later = declareStandIn(standDep11, List(standVersion10))
+      .copy(version = Version(1, 2, 0), path = path("absent.bosatsu_lib"))
+    val two = refused(List(declareStandIn(standDep11, List(standVersion10)), later))
+    assert(
+      two.contains(
+        "stand_dep 1.1.0 and stand_dep 1.2.0 are each declared as standing in for stand_dep 1.0.0"
+      ),
+      two
+    )
+
+    // Only an older release of the same major version can be stood in for.
+    List(Version(2, 0, 0), Version(0, 9, 0), standVersion11, Version(1, 1, 1)).foreach { bad =>
+      val failure = refused(List(declareStandIn(standDep11, List(bad))))
+      assert(
+        failure.contains(s"stand_dep 1.1.0 cannot stand in for ${bad.render}"),
+        failure
+      )
+    }
+
+    // A stand-in for another library does not apply.
+    val otherName = declareStandIn(standDep11, List(standVersion10)).copy(name = Name("stand_other_dep"))
+    assert(
+      refused(List(otherName)).contains("missing declared file for stand_dep 1.0.0")
+    )
+
+    // The stand-in's bytes are checked against the pins declared for it.
+    val wrongBytes = refused(
+      List(declareStandIn(standDep11, List(standVersion10)).copy(hashes = standUser._4))
+    )
+    assert(wrongBytes.contains("pin mismatch"), wrongBytes)
+    assert(wrongBytes.contains("stand_dep-v1.1.0"), wrongBytes)
+  }
+
+  test("a stand-in that does not keep the recorded API is not detected here") {
+    // `stand_user` was compiled against `stand_dep` 1.0.0, where `first` is
+    // an Int. Whoever declares a stand-in vouches that it keeps that API:
+    // verification and decoding take the claim as given. These two releases
+    // do not keep it, and this is what a false claim then does.
+    def topWith(version: Version): Either[Throwable, Value] = {
+      val falseClaim = standIn("stand_dep", version)
+      val files = List(standTop, standUser, falseClaim)
+      val graph = verifyDeclared(
+        NonEmptyList.one(standTop),
+        List(
+          declare(standTop),
+          declare(standUser),
+          declareStandIn(falseClaim, List(standVersion10))
+        ),
+        files
+      ).fold(error => fail(error.getMessage), identity)
+      val decoded = DecodedLibraryWithDeps
+        .decodeVerifiedGraph[MemoryMain.StateF[ErrorOr]](graph)
+        .runA(state(files.map(file => file._1 -> file._3)))
+        .fold(error => fail(error.getMessage), identity)
+      Try(
+        Par.noParallelism {
+          LibraryEvaluation(decoded, Predef.jvmExternals)
+            .evaluateNameValue(PackageName.parts("Stand", "Top"), Identifier.Name("top"))
+            .map(_._1.value)
+        }
+      ).toEither.flatMap(identity)
+    }
+
+    // 1.2.0 has no `first`: the dependent fails when the name is looked up.
+    assert(topWith(Version(1, 2, 0)).isLeft)
+    // 1.3.0 has `first` as a String: the dependent links it, and a value
+    // typed Int is a string.
+    topWith(Version(1, 3, 0)) match {
+      case Right(Value.Str(text)) => assertEquals(text, "ten")
+      case Right(_)               => fail("expected the stand-in's string")
+      case Left(error)            => fail(error.getMessage)
+    }
+  }
+
+  test("a stand-in that depends on its own dependent is refused as a cycle") {
+    // stand_user records stand_dep 1.0.0. A release that stand_user pins cannot
+    // depend on stand_user: the pin is the hash of bytes that came first. The
+    // edge does not pin a stand-in, so only a stand-in can close a cycle.
+    val userEdge = proto.LibDependency(
+      name = "stand_user",
+      desc = Some(
+        proto.LibDescriptor(
+          version = Some(standVersion10.toProto),
+          hashes = pins(standUser._3)
+        )
+      )
+    )
+    val cyclicDep =
+      replaceLibrary(standDep11, standDep11._2.addPrivateDependencies(userEdge))
+    val error = message(
+      verifyDeclared(
+        NonEmptyList.one(standUser),
+        List(declare(standUser), declareStandIn(cyclicDep, List(standVersion10))),
+        List(standUser, cyclicDep)
+      )
+    )
+    assert(
+      error.contains(
+        "dependency cycle prevents ordering stand_dep 1.1.0, stand_user 1.0.0"
+      ),
+      error
+    )
+  }
+
+  test("a conflict on an unused transitive public edge names that visibility") {
+    val recorded = standUser._2.publicDependencies.toList
+    val user = replaceLibrary(
+      standUser,
+      standUser._2
+        .withPublicDependencies(Nil)
+        .withUnusedTransitivePublicDependencies(recorded)
+    )
+    val error = message(
+      verifyDeclared(
+        NonEmptyList.one(user),
+        List(
+          declare(user),
+          declare(standDep10),
+          declareStandIn(standDep11, List(standVersion10))
+        ),
+        List(user, standDep10, standDep11)
+      )
+    )
+    assert(
+      error.contains(
+        "for edge stand_user 1.0.0 -UnusedTransitivePublic-> stand_dep 1.0.0"
+      ),
+      error
+    )
+  }
+
+  test("a dependency recorded more than once has its edges in a fixed order") {
+    val List(blake3, sha256) = pins(standDep10._3)
+    val recorded = standUser._2.publicDependencies.head
+    def edge(hashes: List[String], uris: List[String]): proto.LibDependency =
+      recorded.copy(desc = recorded.desc.map(_.copy(hashes = hashes, uris = uris)))
+    // By the hashes an edge gives, then by its locations.
+    val ordered = List(
+      List(blake3) -> List("https://a.example/stand_dep"),
+      List(blake3) -> List("https://b.example/stand_dep"),
+      List(sha256) -> Nil
+    )
+    val user = replaceLibrary(
+      standUser,
+      standUser._2.withPublicDependencies(ordered.reverse.map(edge.tupled))
+    )
+    val graph = verifyDeclared(
+      NonEmptyList.one(user),
+      List(declare(user), declare(standDep10)),
+      List(user, standDep10)
+    ).fold(error => fail(error.getMessage), identity)
+    assertEquals(
+      graph.edges.map(edge => edge.expectedHashes -> edge.mirrorUris),
+      ordered
+    )
+  }
+
+  test("a stand-in error names the releases that conflict") {
+    val name = Name("lib")
+    val recorded = (name, Version(1, 0, 0))
+    val first = (name, Version(1, 1, 0))
+    val second = (name, Version(1, 2, 0))
+    def releases(entries: (LibraryIdentity, List[Version])*): DeclaredReleases =
+      DeclaredReleases.of(entries.toList).fold(error => fail(error.message), identity)
+
+    val beside = StandInError.RecordedBesideStandIns(recorded, NonEmptyList.one(first))
+    assertEquals(
+      releases(recorded -> Nil, first -> List(recorded._2)).resolve(recorded),
+      Left(beside)
+    )
+    assertEquals(
+      beside.message,
+      "lib 1.0.0 is declared and lib 1.1.0 is declared as standing in for it: keep one of them"
+    )
+
+    val several = StandInError.SeveralStandIns(recorded, NonEmptyList.of(first, second))
+    val both = releases(first -> List(recorded._2), second -> List(recorded._2))
+    assertEquals(both.resolve(recorded), Left(several))
+    assertEquals(
+      several.message,
+      "lib 1.1.0 and lib 1.2.0 are each declared as standing in for lib 1.0.0"
+    )
+    // With the recorded release declared too, all three are named.
+    assertEquals(
+      both.withDeclared(List(recorded)).resolve(recorded).left.map(_.message),
+      Left(
+        "lib 1.0.0 is declared and lib 1.1.0 and lib 1.2.0 are declared as standing in for it: keep one of them"
+      )
+    )
+
+    assertEquals(
+      StandInError.CannotStandIn(name, recorded._2, first._2).message,
+      "lib 1.0.0 cannot stand in for 1.1.0: a release stands in only for older releases of its major version"
+    )
+  }
+
+  property("only a newer release of the same major version can stand in") {
+    val versions = for {
+      standIn <- VersionGenerator.versionGen
+      other <- VersionGenerator.versionGen
+      recorded <- Gen.oneOf(other, other.copy(major = standIn.major), standIn)
+    } yield (standIn, recorded)
+
+    Prop.forAll(versions) { case (standIn, recorded) =>
+      val name = Name("lib")
+      val allowed =
+        standIn.major == recorded.major && Ordering[Version].gt(standIn, recorded)
+      val releases = DeclaredReleases.of(List((name, standIn) -> List(recorded)))
+      val refusal = StandInError.CannotStandIn(name, standIn, recorded)
+      assertEquals(
+        DeclaredReleases.checkStandIn(name, standIn, recorded),
+        Either.cond(allowed, (), refusal)
+      )
+      assertEquals(releases.left.toOption, Option.when(!allowed)(refusal))
+      releases.foreach { declared =>
+        assertEquals(declared.resolve((name, recorded)), Right((name, standIn)))
+        // A release answers the edges that record it.
+        assertEquals(declared.resolve((name, standIn)), Right((name, standIn)))
+        // An edge nothing answers is left as recorded, without a hint
+        // unless a newer release of its major version is declared.
+        val unknown = (Name("other"), recorded)
+        assertEquals(declared.resolve(unknown), Right(unknown))
+        assertEquals(declared.missingHint(unknown), "")
+      }
+      assertEquals(
+        DeclaredReleases.empty.withDeclared(List((name, standIn))).missingHint((name, recorded)).nonEmpty,
+        allowed
+      )
+      // No hint for a release that is itself declared.
+      assertEquals(
+        DeclaredReleases.empty
+          .withDeclared(List((name, standIn), (name, recorded)))
+          .missingHint((name, recorded)),
+        ""
+      )
     }
   }
 }
