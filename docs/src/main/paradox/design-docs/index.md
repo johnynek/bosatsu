@@ -42,5 +42,5 @@ This section collects implementation design documents for Bosatsu.
 
 ## Notes
 
-1. This page is the canonical index for design docs.
-2. Top-level documentation keeps only this single `Design Docs` entry so individual design docs do not clutter the main root sidebar list.
+These documents record design decisions and proposals. For current language
+behavior, see the [Language Guide](../language_guide.html).

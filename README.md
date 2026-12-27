@@ -1,88 +1,51 @@
-# The Bosatsu Programming Language
-![Codecov](https://img.shields.io/codecov/c/github/johnynek/bosatsu.svg?style=flat-square)
+# Bosatsu
 
-Bosatsu (菩薩) is the transliteration in Japanese of the sanskrit bodhisattva.
-A bodhisattva is someone who can reach enlightenment but decides not to, to
-help others achieve that goal.  -- Wikipedia
+Bosatsu is a statically typed functional language for configuration, libraries
+and command-line tools. It combines Python's indentation with immutable data,
+exhaustive pattern matching and compile-time checks for termination.
 
-Bosatsu is a simple, non-turing complete language designed for configuration, queries and scripting. It
-borrows from [Python](https://www.python.org/), [Haskell](https://www.haskell.org/),
-[Dhall](https://hackage.haskell.org/package/dhall) and [Rust](https://www.rust-lang.org/en-US/).
+[Try Bosatsu](https://johnynek.github.io/bosatsu/compiler/) ·
+[Get started](https://johnynek.github.io/bosatsu/getting_started.html) ·
+[Language guide](https://johnynek.github.io/bosatsu/language_guide.html) ·
+[Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html)
 
-Bosatsu aims to keep logic flow literal in the source even when the compiler is
-doing sophisticated checking. A reader should be able to see the package
-interface at the top of the file, where each non-predef name comes from, and
-how control flows through the program directly from the syntax. Bosatsu is
-stricter about names than about type annotations: dependencies stay explicit,
-while most types can be inferred unless the source literally names a foreign
-type.
+## What happens when a requirement changes?
 
-Correctness comes from a sound total language with explicit effects and
-private-by-default package boundaries. Simplicity comes from local reasoning,
-not from minimizing keystrokes at all costs.
+Suppose a shop offers pickup and shipping. Paste this into the
+[browser compiler](https://johnynek.github.io/bosatsu/compiler/) and click **evaluate**.
 
-Please see the [documentation site](https://johnynek.github.io/bosatsu/)
-and the [Getting started guide](docs/src/main/paradox/getting_started.md)
-or try basic expressions using this [in-browser Bosatsu compiler](https://johnynek.github.io/bosatsu/compiler/).
+```bosatsu
+enum Delivery: Pickup, Shipping
 
-## An example of Bosatsu
-Here is a working Bosatsu program to solve the first [Project Euler](https://projecteuler.net/) problem:
+def fee(delivery: Delivery) -> Int:
+  match delivery:
+    case Pickup: 0
+    case Shipping: 5
+
+quote = fee(Shipping)
 ```
-package Euler/One
 
-# see:
-# https://projecteuler.net/problem=1
-# Find the sum of all the multiples of 3 or 5 below 1000.
+The result is `5`. Now add `Express` to the enum. Even though the example
+still asks for ordinary shipping, the compiler points out the missing case
+in `fee`. Add `case Express: 10` to finish the change.
 
-operator == = eq_Int
-operator % = mod_Int
+## Build with Bosatsu
 
-def operator ||(x, y):
-  True if x else y
+- [Generate JSON or YAML](https://johnynek.github.io/bosatsu/generating_json.html)
+  from typed values, including a GitHub Actions workflow.
+- [Create a library](https://johnynek.github.io/bosatsu/getting_started.html#create-a-library)
+  with the standalone CLI or [use Bazel](rules_bosatsu/README.md).
+- [Write a command-line tool](https://johnynek.github.io/bosatsu/language_guide.html#purity-effects-and-prog)
+  by separating pure functions from I/O. See [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu).
 
-def keep(i):
-  (i % 3 == 0) || (i % 5 == 0)
-
-def sum(as): as.foldl_List(0, add)
-
-# here is the python version:
-# >>> sum(i for i in xrange(1000) if keep_fn(i))
-# 233168
-#
-# bosatsu version here
-computed = sum([i for i in range(1000) if keep(i)])
-
-test = Assertion(computed == 233168, "expected 233168")
-```
+The [documentation](https://johnynek.github.io/bosatsu/) follows `main`
+and covers `core_alpha` 10. The quickstart uses
+[Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releases/tag/v0.0.71)
+with `core_alpha` 9.0.2.
 
 ## Contributing
-Please feel free to file an issue to discuss making a change to Bosatsu or
-to ask a question about how Bosatsu might be useful for a use-case that is
-interesting to you.
 
-## Tree-sitter + Neovim
-Bosatsu has an in-repo Tree-sitter grammar at
-`syntax/tree-sitter-bosatsu`.
-
-For local parser workflows and Neovim setup (`:TSInstall bosatsu`,
-`:TSUpdate bosatsu`), see:
-`syntax/tree-sitter-bosatsu/README.md`.
-
-## Release
-See [release.md](release.md) for the release workflow and tagging steps.
-
-## MergeXO container setup
-
-`.mergexo.toml` holds repository-owned policy and selects
-`scripts/container_setup.sh`. MergeXO captures that standalone script before
-checkout and runs it as root inside each disposable worker container. Do not run
-it on your workstation. The setup installs the CI JDK (Temurin 17); downloaded
-tool archives are version- and checksum-pinned.
-
-The service still owns the worker backend, credentials and permissions. Enabling
-containers requires a service configuration change and restart; later repo
-policy or setup changes are picked up for newly captured work. A host-native
-service rejects setup-bearing overlays and retains its startup baseline.
-
-The required test command remains `scripts/test_basic.sh`. The setup also installs
-the sbt launcher; the project selects its sbt version in `project/build.properties`.
+[Open an issue](https://github.com/johnynek/bosatsu/issues) to ask a question
+or propose a change. See [Contribute](https://johnynek.github.io/bosatsu/contribute.html)
+for build, test and release instructions, and the
+[Tree-sitter README](syntax/tree-sitter-bosatsu/README.md) for Neovim setup.

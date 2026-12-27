@@ -91,3 +91,8 @@ The three biggest differences are:
 
 Bosatsu also adds features common in functional languages: algebraic data types
 and exhaustive pattern matching.
+
+## About the name
+
+Bosatsu (菩薩) is the Japanese word for a bodhisattva, someone who seeks
+enlightenment for the benefit of others.
