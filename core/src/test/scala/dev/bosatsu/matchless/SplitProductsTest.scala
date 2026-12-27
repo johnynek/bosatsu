@@ -151,6 +151,75 @@ class SplitProductsTest extends munit.FunSuite {
     split
   }
 
+  test("a folded match evaluates fields once in order, even for repeated and unused fields") {
+    val value = ml"(enum 1 [0 3] (do (set! !1 1) 3) !1 (do (set! !1 2) 4))"
+    val first = ml"(get-enum e 1 0 [0 3])"
+    val second = ml"(get-enum e 1 1 [0 3])"
+    val reads = ml"""
+      (if (and (int/= $second 1) (int/= $first 3) (int/= $first 3)) !1 0)
+    """
+    val expr = ml"""
+      (let-mut [!1]
+        (do (set! !1 0)
+          (let [e $value] (if (variant? e 1 [0 3]) $reads 0))))
+    """
+    val folded = SimplifyKnownConditions.simplifyKnownConditions(expr, CleanupPhase.Local)
+    assertEquals(folded, ml"(let-mut [!1] (do (set! !1 0) (let [e $value] $reads)))")
+    val split = checkEnum(folded, 2)
+    assertEquals(
+      ExprTraversal.foldNodes(split, 0) {
+        case (n, SetMut(_, _)) => n + 1
+        case (n, _)            => n
+      },
+      3
+    )
+  }
+
+  test("a folded tag with no remaining reads still evaluates its payload") {
+    val expr = ml"""
+      (let-mut [!1]
+        (do (set! !1 0)
+          (let [%0 (enum 1 [0 1] (do (set! !1 1) 2))]
+            (if (variant? %0 0 [0 1]) 0 !1))))
+    """
+    val folded = SimplifyKnownConditions.simplifyKnownConditions(expr, CleanupPhase.Local)
+    checkEnum(folded, 1)
+  }
+
+  test("projection-only lets split nested pairs and boolean bindings without tag slots") {
+    val fresh = ml"(enum 1 [0 1] [0 1])"
+    val read = ml"(let [p $payload] (get-struct p 1 2))"
+    val expr = ml"(let [%0 $fresh] $read)"
+    val split = checkEnum(expr, 1)
+    checkValue(expr, Value.VInt(1))
+    val cond = mlBool"(let [%0 (enum 1 [0 1] 1)] (int/= $payload 1))"
+    val boolSplit = checkEnum(ml"(if $cond 1 0)", 1)
+    List(split, boolSplit).foreach { body =>
+      assert(!ExprTraversal.foldNodes(body, false) {
+        case (_, MakeEnum(_, _, _) | LetMut(_, _) | LetMutBool(_, _)) => true
+        case (acc, _) => acc
+      })
+    }
+  }
+
+  test("without a match every read must project the constructed variant") {
+    val fresh = ml"(enum 1 [1 1] 1)"
+    val read = ml"(get-enum %0 1 0 [1 1])"
+    List(
+      ml"(get-enum %0 0 0 [1 1])",
+      ml"(get-enum %0 1 1 [1 1])",
+      ml"(get-enum %0 1 0 2 [1 1])",
+      payload,
+      ml"[$read %0]",
+      ml"(fn [x] {:captures [%0]} slot-0)",
+      ml"(let [a %0] (get-enum a 1 0 [1 1]))",
+      ml"(let [%0 $fresh] $read)"
+    ).foreach { body =>
+      val expr = ml"(let [%0 $fresh] $body)"
+      assertEquals(SplitProducts.plan(expr).expr, expr)
+    }
+  }
+
   test("a local match splits Some and a projected pair through aliases") {
     val read = ml"(let [a $payload b a] (get-struct b 1 2))"
     val yes = ml"(let [%3 1] (enum 1 [0 1] [0 %3]))"

@@ -1207,6 +1207,36 @@ main = pick
     assert(!code.contains("bsts_prepare_call("), code)
   }
 
+  test("folding a known tag leaves no box, projection or duplicate call in C") {
+    // The immediate match used to be the only way to split these enums.
+    // Exercise the handoff from cleanup to the backend with a dynamic field.
+    val some = ml"""
+      (let [opt (enum 1 [0 1] (f x))]
+        (if (variant? opt 1 [0 1]) (get-enum opt 1 0 [0 1]) 0))
+    """
+    val tagged = ml"""
+      (let [e (enum 0 [1 1 0] (f x))]
+        (case (tag e [1 1 0]) 0 (get-enum e 0 0 [1 1 0]) 1 0 2 1))
+    """
+    val pair = ml"""
+      (let [opt (enum 1 [0 1] [x (f x)])]
+        (if (variant? opt 1 [0 1])
+          (let [p (get-enum opt 1 0 [0 1])] (get-struct p 1 2))
+          0))
+    """
+    List(some, tagged, pair).foreach { body =>
+      val main = matchless.SimplifyKnownConditions.simplifyKnownConditions(
+        ml"(fn [f x] $body)",
+        matchless.CleanupPhase.AfterGlobalInlining
+      )
+      val fn = extractCFunction(renderMatchlessMain(main, Map.empty), "_l_main(BValue")
+      assertEquals("call_fn1\\(".r.findAllIn(fn).length, 1, fn)
+      assert(!fn.contains("alloc_"), fn)
+      assert(!fn.contains("get_"), fn)
+      assert(!fn.contains("if (") && !fn.contains("switch ("), fn)
+    }
+  }
+
   test("C keeps a nonescaping Option loop argument in tag and payload locals") {
     val code = renderedC(List("""
 package Pending

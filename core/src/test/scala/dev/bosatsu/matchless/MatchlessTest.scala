@@ -2283,15 +2283,62 @@ main = (cmp_guard, enum_guard)
     check(ml"(enum 1 [0 0 1])", inSet, ml"1")
   }
 
+  test("a computed payload fixes the outer tag but leaves the inner test and call intact") {
+    val value = ml"(enum 0 [1 1] (sub y x))"
+    val read = ml"(get-enum bi 0 0 [1 1])"
+    val inner = ml"(if (variant? $read 0 [0 1]) 0 (next $read))"
+    val expr = ml"(let [bi $value] (if (variant? bi 0 [1 1]) $inner 2))"
+    CleanupPhase.values.foreach { phase =>
+      assertExpr(simplifyKnownConditions(expr, phase), ml"(let [bi $value] $inner)")
+    }
+  }
+
+  test("known tags survive aliases, including boolean lets and switch defaults") {
+    def check(body: Expr[Unit]): Unit = {
+      val expr = ml"(let-mut [!1] (do (set! !1 3) $body))"
+      val folded = simplifyKnownConditions(expr, CleanupPhase.Local)
+      assertExpr(folded, ml"(let-mut [!1] (do (set! !1 3) 1))")
+      assertEquals(evalExpr(folded), evalExpr(expr))
+    }
+
+    val value = ml"(enum 2 [0 0 1] !1)"
+    val other = ml"(enum 0 [0 0 1])"
+    val selected = ml"(case (tag b [0 0 1]) 0 0 2 1 2)"
+    val defaulted = ml"(case (tag b [0 0 1]) 0 0 1 2 1)"
+    val excluded = ml"(if (variant-set? b [0 1] [0 0 1]) 0 1)"
+    List(selected, defaulted, excluded).foreach { body =>
+      check(ml"(let [a $value %0 a b %0 a $other %0 $other] $body)")
+    }
+    val cond = mlBool"(let [%0 $value a %0] (variant? a 2 [0 0 1]))"
+    check(ml"(if $cond 1 0)")
+  }
+
+  test("an unknown binding shadows a known tag and lambda parameters start fresh") {
+    val value = ml"(enum 1 [0 1] (f x))"
+    val test = ml"(if (variant? a 1 [0 1]) 1 0)"
+    val named = ml"(let [a unknown] $test)"
+    val anon = ml"(let [%0 unknown] (if (variant? %0 1 [0 1]) 1 0))"
+    val fn = ml"(fn [a] $test)"
+    List(named, anon, fn).foreach { body =>
+      val expr = ml"(let [a $value %0 a] $body)"
+      assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), body)
+    }
+  }
+
   test("SimplifyKnownConditions leaves inconsistent enum metadata alone") {
     List(
       ml"(enum 0 [0 2])",         // different family
       ml"(make-enum 1 0 [0 1])", // wrong arity for tag 1
-      ml"(make-enum 2 0 [0 1])"  // tag outside the family
+      ml"(make-enum 2 0 [0 1])", // tag outside the family
+      ml"(enum 1 [1 1] x)",      // computed payload, different family
+      ml"((make-enum 1 2 [0 1]) x y)", // inconsistent constructor
+      ml"((make-enum 1 [0 1]) x y)"    // too many arguments
     ).foreach { value =>
       val expr = ml"(let [%0 $value] (if (variant? %0 0 [0 1]) 1 0))"
       assertExpr(simplifyKnownConditions(expr, CleanupPhase.Local), expr)
     }
+    val partial = ml"(let [p ((make-enum 1 [0 2]) x)] (if (variant? p 1 [0 2]) 1 0))"
+    assertExpr(simplifyKnownConditions(partial, CleanupPhase.Local), partial)
   }
 
   test("list and option helpers agree with inferred and explicit enum layouts") {
