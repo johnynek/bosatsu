@@ -61,11 +61,21 @@ class SyntaxTest extends munit.FunSuite {
     exact(tryMlBool("(variant-set? x [1 2] [0 2 2])").get, test)
   }
 
+  test("str/zero is the only cursor literal") {
+    exact(ml"str/zero", CursorZero)
+    checkExpr("str/zero")
+    checkExpr("(let-mut [!0] (do (set! !0 str/zero) (str/slice s !0 nil)))")
+    assert(tryMl("(str/slice s 0 nil)").isFailure)
+    assert(tryMl("(str/slice s str/zero 1)").isFailure)
+    assert(tryMlBool("(str/next? :advance s (i64 0) nil nil)").isFailure)
+    assert(tryMlBool("""(str/find? :prefix s str/zero 0 "x" nil nil)""").isFailure)
+  }
+
   test("cursor modes, bounds and output cells agree with the runtime reader") {
     checkExpr("(str/slice s !0 !1)")
     checkBool("(str/next? :advance s !0 !1 !0)")
-    checkBool("(str/next? :require-end s 0 nil !1)")
-    checkBool("""(str/find? :prefix s 0 nil "👋" !0 !1)""")
+    checkBool("(str/next? :require-end s str/zero nil !1)")
+    checkBool("""(str/find? :prefix s str/zero nil "👋" !0 !1)""")
     checkBool("""(str/find? :suffix s !0 !1 "z" !0 nil)""")
     checkBool("""(str/find? :anywhere s !0 !1 "x" nil !1)""")
   }

@@ -99,8 +99,8 @@ class IntLoopTest extends munit.FunSuite {
       val body = untilZero(next(decrement, call))
       plan(loop(one, zero, body)).isDefined
     }
-    assert(accepts(fn, ml"""(if (str/next? :advance "a" 0 nil nil) 1 0)"""))
-    assert(!accepts(fn, ml"""(if (str/next? :advance "a" 0 nil !2) 1 0)"""))
+    assert(accepts(fn, ml"""(if (str/next? :advance "a" str/zero nil nil) 1 0)"""))
+    assert(!accepts(fn, ml"""(if (str/next? :advance "a" str/zero nil !2) 1 0)"""))
     assert(accepts(fn, one))
     assert(!accepts(ml"(do (set! !2 0) $fn)", one))
     assert(!accepts(fn, ml"(let-mut [!6] 1)"))

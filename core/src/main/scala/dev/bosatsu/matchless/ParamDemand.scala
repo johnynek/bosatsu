@@ -187,7 +187,7 @@ object ParamDemand {
                 LoopState(in, branchOnly, false, insideLambda, cheapContext, shadowed) :: tail
               )
             case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-                Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
+                Literal(_) | LitInt64(_) | _: CursorZero.type | MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
                 _: ZeroNat.type | _: TrueConst.type =>
               loop(tail)
           }

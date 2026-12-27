@@ -306,9 +306,15 @@ final private[matchless] class MatchlessDecoder[A] private (
   private def call(f: Edn, xs: List[Edn], e: Edn): Eval[Expr[A]] =
     (at("callee").expr(f), args(xs)).mapN((fn, vs) => App(fn, nonEmpty(vs, e)))
 
+  private def cursor(e: Edn): Eval[CheapExpr[A]] =
+    cheap(e).map { value =>
+      if (StringCursor.isOperand(value)) value
+      else fail("str/zero or a cursor reference", e)
+    }
+
   private def limit(e: Edn): Eval[Option[CheapExpr[A]]] = e match {
     case _: ENil.type => Eval.now(None)
-    case _ => at("str.limit").cheap(e).map(Some(_))
+    case _ => at("str.limit").cursor(e).map(Some(_))
   }
 
   private def output(e: Edn): Option[LocalAnonMut] = e match {
@@ -332,6 +338,7 @@ final private[matchless] class MatchlessDecoder[A] private (
         }
       case _: ENil.type        => Eval.now(UnitExpr)
       case EBool(v)            => Eval.now(if (v) TrueExpr else FalseExpr)
+      case ESymbol("str/zero") => Eval.now(CursorZero)
       case ESymbol("nat/zero") => Eval.now(ZeroNat)
       case ESymbol("nat/succ") => Eval.now(SuccNat)
       case ESymbol(s)
@@ -351,7 +358,7 @@ final private[matchless] class MatchlessDecoder[A] private (
       case EList(ESymbol("at") :: idx :: g :: Nil) if indexed =>
         Eval.now(global(g, int(idx)))
       case EList(ESymbol("str/slice") :: s :: i :: end :: Nil) =>
-        (at("str/slice.str").cheap(s), at("str/slice.start").cheap(i), limit(end))
+        (at("str/slice.str").cheap(s), at("str/slice.start").cursor(i), limit(end))
           .mapN(StringSlice(_, _, _))
       case EList(ESymbol("nat/prev") :: x :: Nil) =>
         at("nat/prev").expr(x).map(PrevNat(_))
@@ -439,6 +446,7 @@ final private[matchless] class MatchlessDecoder[A] private (
           case b: BoolExpr[A] => Eval.now(b)
           case _: Expr[A]     => fail("a BoolExpr splice", e)
         }
+      case ESymbol("str/zero") => fail("a predicate", e)
       case EBool(true) => Eval.now(TrueConst)
       case ESymbol(s)  => Eval.now(isTrueExpr(reference(e, s)))
       case EList(ESymbol("let") :: bs :: body :: Nil) =>
@@ -470,7 +478,7 @@ final private[matchless] class MatchlessDecoder[A] private (
           case _ => fail(":prefix, :suffix or :anywhere", anchor)
         }
         val (start, end) = outputs(e, a, b)
-        (at("str/find?.str").cheap(s), at("str/find?.start").cheap(i), limit(stop))
+        (at("str/find?.str").cheap(s), at("str/find?.start").cursor(i), limit(stop))
           .mapN(StringFind(mode, _, _, _, lit, start, end))
       case EList(ESymbol("str/next?") :: step :: s :: i :: a :: b :: Nil) =>
         val mode = step match {
@@ -479,7 +487,7 @@ final private[matchless] class MatchlessDecoder[A] private (
           case _ => fail(":advance or :require-end", step)
         }
         val (ch, end) = outputs(e, a, b)
-        (at("str/next?.str").cheap(s), at("str/next?.start").cheap(i))
+        (at("str/next?.str").cheap(s), at("str/next?.start").cursor(i))
           .mapN(StringNext(mode, _, _, ch, end))
       case EList(ESymbol("set!") :: m :: x :: Nil) =>
         at("set!.value").expr(x).map(SetMut(cell(m), _))
@@ -496,7 +504,7 @@ final private[matchless] class MatchlessDecoder[A] private (
         (at(s"$op.left").cheap(x), at(s"$op.right").cheap(y)).mapN { (l, r) =>
           val domain = BuiltinCompareDomain.byNamespace.getOrElse(
             op.take(pos),
-            fail("int, i64, f64, str, char or cursor comparison", e)
+            fail("int, i64, f64, str or char comparison", e)
           )
           Compare(domain, l, rel, r)
         }

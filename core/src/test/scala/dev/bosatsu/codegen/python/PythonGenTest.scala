@@ -760,12 +760,13 @@ main = before_astral
     val fn = ml"""
       (fn [s]
         (let-mut [!0 !1]
-          (do (set! !0 0)
+          (do (set! !0 str/zero)
               (if (str/next? :advance s !0 !0 !1)
                   [!0 (str/slice s !1 nil)]
                   nil))))
     """
     val code = renderPredicate(PackageName.parts("Test", "AliasedPosition"), fn)
+    assert(!code.contains("_BosatsuInt64"), code)
     assert(code.linesIterator.exists(line => line.contains(",") && line.contains(" = ") &&
       line.contains("[") && line.contains("+ 1")), code)
   }

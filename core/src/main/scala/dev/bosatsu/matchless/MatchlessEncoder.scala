@@ -180,6 +180,7 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         Eval.now(form("enum", number(v), numbers(fam)))
       case MakeEnum(v, n, fam) =>
         Eval.now(enumForm("make-enum", n, fam, fam.lift(v))(number(v)))
+      case CursorZero                     => Eval.now(ESymbol("str/zero"))
       case ZeroNat                        => Eval.now(ESymbol("nat/zero"))
       case SuccNat                        => Eval.now(ESymbol("nat/succ"))
       case StringSlice(s, i, end) =>
@@ -292,11 +293,11 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         expr(c).map(form(if (nat.isZero) "nat/zero?" else "nat/succ?", _))
       case CheckVariantSet(c, NonEmptyList(tag @ (0 | 1), Nil), None, 0 :: 0 :: Nil) =>
         expr(c).map { value =>
-          // Numeric and character literals are also EDN symbols, but only
-          // references may stand alone as a predicate.
+          // Only references may stand alone as a predicate. Some constants
+          // (including str/zero) are also EDN symbols.
           (tag, c, value) match {
-            case (1, Literal(_), _)   => form("true?", value)
-            case (1, _, ref: ESymbol) => ref
+            case (1, (_: Capture) | LocalAnonMut(_) | Global(_, _, _), ref: ESymbol) =>
+              ref
             case _ => form(if (tag == 1) "true?" else "false?", value)
           }
         }

@@ -60,7 +60,7 @@ object SimplifyKnownConditions {
           Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
-        case lit @ (Literal(_) | LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
           Some(lit)
         case cons: ConsExpr if cons.arity == 0 =>
           Some(cons)
@@ -188,7 +188,7 @@ object SimplifyKnownConditions {
             env
           )
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) =>
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero =>
           ex
       }
 
@@ -446,7 +446,7 @@ object SimplifyKnownConditions {
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
           knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
           ex
       }

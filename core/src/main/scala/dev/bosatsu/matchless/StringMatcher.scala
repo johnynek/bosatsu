@@ -43,7 +43,6 @@ object StringMatcher {
     require(!cells.hasNext, "unused string pattern captures")
 
     val monad = Monad[F]
-    val zero = Compare.intZero
     val newMut = makeAnon.map(LocalAnonMut(_))
     def dest(needed: Boolean): F[Dest] =
       if (needed) newMut.map(Some(_)) else monad.pure(None)
@@ -214,12 +213,12 @@ object StringMatcher {
     def withPrefix(needEnd: Boolean)(
         body: CheapExpr[A] => F[BoolExpr[A]]
     ): F[BoolExpr[A]] = prefix match {
-      case None => body(zero)
+      case None => body(CursorZero)
       case Some(items) =>
         for {
           pos <- dest(needEnd)
-          test <- exact(items, zero, pos, terminal = false)
-          more <- body(pos.getOrElse(zero))
+          test <- exact(items, CursorZero, pos, terminal = false)
+          more <- body(pos.getOrElse(CursorZero))
         } yield LetMutBool(pos.toList, test && more)
     }
 
@@ -228,7 +227,7 @@ object StringMatcher {
         case Nil =>
           val test = prefix match {
             case None => monad.pure[BoolExpr[A]](EqualsLit(arg, Lit.Str("")))
-            case Some(items) => exact(items, zero, None, terminal = true)
+            case Some(items) => exact(items, CursorZero, None, terminal = true)
           }
           test.map(_ && guard.getOrElse(TrueConst))
         case Left(glob) :: Nil =>

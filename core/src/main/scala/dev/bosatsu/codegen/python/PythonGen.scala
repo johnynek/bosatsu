@@ -4365,6 +4365,7 @@ object PythonGen {
             // there is no need to
             loop(in, slotName, inlineSlots)
           case Literal(lit)         => Env.pure(Code.litToExpr(lit))
+          case CursorZero          => Env.pure(Code.fromInt(0))
           case LitInt64(value)      =>
             boxInt64(Code.PyInt(java.math.BigInteger.valueOf(value)))
           case ifExpr @ If(_, _, _) =>

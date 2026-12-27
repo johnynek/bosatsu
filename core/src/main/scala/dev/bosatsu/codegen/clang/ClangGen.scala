@@ -1205,7 +1205,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def lowerArgument(arg: Expr[K]): T[CallArgument] = {
         val canDelay = arg match {
-          case Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) |
+          case Literal(_) | LitInt64(_) | CursorZero | Local(_) | LocalAnon(_) |
               ClosureSlot(_) | MakeEnum(_, 0, _) | MakeStruct(0) | ZeroNat =>
             true
           case _ => false
@@ -1391,16 +1391,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
           Code.ValueLike.buildArgsM(vs)(build)(newLocalName)
         }
 
-      def cursorIndex(value: Code.Expression): Code.Expression =
-        RuntimeIdent("bsts_cursor_index")(value)
-
       def cursorValue(v: StringSlice[K]): T[Code.ValueLike] =
         cursorArgs(v.str, v.start :: v.end.toList) { xs =>
           pv(v match {
             case StringSlice(_, _, None) =>
-              RuntimeIdent("bsts_string_substring_tail")(xs.head, cursorIndex(xs(1)))
+              RuntimeIdent("bsts_string_substring_tail")(xs.head, xs(1))
             case StringSlice(_, _, Some(_)) =>
-              RuntimeIdent("bsts_string_substring")(xs.head, cursorIndex(xs(1)), cursorIndex(xs(2)))
+              RuntimeIdent("bsts_string_substring")(xs.head, xs(1), xs(2))
           })
         }
 
@@ -1418,7 +1415,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             out.fold[Code.Expression](Code.IntLiteral.Zero)(m => byCell(m).addr)
           cursorArgs(test.str, test.positions) { xs =>
             val s = xs.head
-            val i = cursorIndex(xs(1))
+            val i = xs(1)
             val call = test match {
               case StringFind(mode, _, _, limit, lit, at, end) =>
                 val anchor = mode match {
@@ -1426,7 +1423,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   case StringFindMode.Suffix   => RuntimeIdent("BSTS_CURSOR_SUFFIX")
                   case StringFindMode.Anywhere => RuntimeIdent("BSTS_CURSOR_ANYWHERE")
                 }
-                val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => cursorIndex(xs(2)))
+                val stop = limit.fold[Code.Expression](RuntimeIdent("SIZE_MAX"))(_ => xs(2))
                 RuntimeIdent("bsts_cursor_find")(anchor, s, i, stop, Code.StrLiteral(lit), utf8Width(lit), ptr(at), ptr(end))
               case StringNext(mode, _, _, ch, end) =>
                 val exact = Code.IntLiteral(if (mode == StringNextMode.RequireEnd) 1 else 0)
@@ -1741,6 +1738,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
           case Literal(lit)                 => literal(lit)
           case LitInt64(value)              => pv(int64LiteralExpr(value))
+          case CursorZero                   => pv(Code.IntLiteral.Zero)
           case If(cond, thenExpr, elseExpr) =>
             (boolToValue(cond), innerToValue(thenExpr), innerToValue(elseExpr))
               .flatMapN { (c, thenC, elseC) =>

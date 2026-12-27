@@ -130,6 +130,7 @@ def run(directory, generate, native_runs):
     for form in ("find? :prefix", "find? :suffix", "find? :anywhere",
                  "next? :advance", "next? :require-end", "slice"):
         assert "(str/" + form + " " in edn, form
+    assert "str/zero" in edn
     assert "cursor/=" not in edn and "(str/end " not in edn
     assert "Bosatsu.Compiler.StringCursor" not in edn
     assert "partition__String" not in body

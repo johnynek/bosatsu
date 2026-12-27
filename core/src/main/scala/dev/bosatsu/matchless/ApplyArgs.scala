@@ -102,7 +102,7 @@ object ApplyArgs {
           case gs: GetStructElement[?] =>
             gs.copy(arg = loopCheap(gs.arg, env))
           case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
+              Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
               ZeroNat =>
             ex
         }
@@ -446,7 +446,7 @@ object ApplyArgs {
           case gs: GetStructElement[?] =>
             val (arg1, st1) = loopCheap(gs.arg, env, st)
             (gs.copy(arg = arg1), st1)
-          case Global(_, _, _) | ClosureSlot(_) | Literal(_) | LitInt64(_) =>
+          case Global(_, _, _) | ClosureSlot(_) | Literal(_) | LitInt64(_) | CursorZero =>
             (ex, st)
         }
 

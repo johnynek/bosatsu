@@ -145,7 +145,7 @@ object ExprAnalysis {
         case gs: GetStructElement[?] =>
           loopCheap(gs.arg, acc)
         case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Literal(_) |
-            LitInt64(_) |
+            LitInt64(_) | CursorZero |
             MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
           acc
       }

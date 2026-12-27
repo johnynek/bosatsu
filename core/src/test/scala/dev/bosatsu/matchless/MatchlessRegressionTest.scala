@@ -263,7 +263,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) |
+            Matchless.LitInt64(_) | Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
             Matchless.ZeroNat | Matchless.SuccNat =>
           0
@@ -284,7 +284,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           Nil
       }
 
@@ -401,7 +401,7 @@ main = (count, keep)
                   (do (set! !0 false) (set! !1 !3) nil)
                   (let-mut [!4]
                     (do (assert (let-mut [!5]
-                            (and (str/next? :advance !2 0 nil !5)
+                            (and (str/next? :advance !2 str/zero nil !5)
                                  (set! !4 $slice))))
                       (let [tail !4 %6 tail %7 (Bosatsu.Predef/add !3 1)]
                         (do (set! !2 %6) (set! !3 %7) nil))))))
@@ -410,7 +410,7 @@ main = (count, keep)
       StringLoop.unapply(loop)
     }
     assert(fold(ml"(str/slice !2 !5 nil)").isDefined)
-    assertEquals(fold(ml"(str/slice !2 0 nil)"), None)
+    assertEquals(fold(ml"(str/slice !2 str/zero nil)"), None)
   }
 
   test("string fold count analysis is stack safe and rejects hidden reads and writes") {
@@ -426,8 +426,8 @@ main = (count, keep)
     assert(canCount(mlBool"true"))
     assert(!canCount(mlBool"(= $n 0)"))
     assert(!canCount(mlBool"(set! !2 1)"))
-    assert(canCount(mlBool"""(str/next? :advance "x" 0 nil nil)"""))
-    assert(!canCount(mlBool"""(str/next? :advance "x" 0 !2 nil)"""))
+    assert(canCount(mlBool"""(str/next? :advance "x" str/zero nil nil)"""))
+    assert(!canCount(mlBool"""(str/next? :advance "x" str/zero !2 nil)"""))
   }
 
   test("matrix match does not duplicate large terminal fallback") {
@@ -508,9 +508,9 @@ def branch_blowup(args: L) -> Nat:
     List(inlined, applied).foreach { expr =>
       val program = ml"""
         (let [s "a👋"]
-          (let-mut [!0] (do (set! !0 0) [$expr !0])))
+          (let-mut [!0] (do (set! !0 str/zero) [$expr (str/slice s !0 nil)])))
       """
-      assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.VInt(0)))
+      assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("a👋")))
     }
     val name = Identifier.Name("stop")
     val slice = ml"(str/slice s %7 stop)"
@@ -523,7 +523,7 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("private cursor programs compile and execute long conjunctions without recursion") {
-    val step = mlBool"""(str/find? :prefix "abc" 0 nil "a" nil !1)"""
+    val step = mlBool"""(str/find? :prefix "abc" str/zero nil "a" nil !1)"""
     val last = mlBool"""(str/find? :suffix "abc" !1 nil "bc" nil nil)"""
     val checks = (0 until 20000).foldLeft[BoolExpr[Unit]](last) { (rest, _) =>
       mlBool"(and $step $rest)"
@@ -535,13 +535,13 @@ def branch_blowup(args: L) -> Nat:
   test("private character and ordinary mutable cells use the general evaluator") {
     val ch = ml"""
       (if (let-mut [!0]
-            (and (str/next? :advance "👋" 0 !0 nil)
+            (and (str/next? :advance "👋" str/zero !0 nil)
                  (= !0 (char "👋"))))
         1 0)
     """
     val value = ml"""
       (if (let-mut [!0]
-            (and (str/next? :advance "👋" 0 nil nil)
+            (and (str/next? :advance "👋" str/zero nil nil)
                  (set! !0 3)
                  (int/= !0 3)))
         1 0)
@@ -555,8 +555,8 @@ def branch_blowup(args: L) -> Nat:
       (let [s "ab"]
         (let-mut [!0]
           (if (let-mut [!1]
-                (and (str/next? :advance s 0 nil !1)
-                     (let-mut [!1] (str/find? :prefix s 0 nil "ab" nil !1))
+                (and (str/next? :advance s str/zero nil !1)
+                     (let-mut [!1] (str/find? :prefix s str/zero nil "ab" nil !1))
                      (set! !0 (str/slice s !1 nil))))
               !0 "")))
     """
@@ -568,22 +568,23 @@ def branch_blowup(args: L) -> Nat:
       val error = intercept[RuntimeException](evaluateClosed(expr))
       assert(error.getMessage.contains(message), error.getMessage)
     }
-    check(ml"(str/slice 1 0 nil)", "expected string")
-    check(ml"""(str/slice "abc" "x" nil)""", "expected position")
+    check(ml"(str/slice 1 str/zero nil)", "expected string")
+    check(ml"""(let [i "x"] (str/slice "abc" i nil))""", "expected position")
+    check(ml"""(let [i 0] (str/slice "abc" i nil))""", "expected position")
   }
 
   test("cursor failures preserve every output and short-circuit later writes") {
     val misses = List(
-      mlBool"""(str/find? :prefix "ab" 0 nil "b" nil !0)""",
-      mlBool"""(and (str/find? :prefix "ab" 0 nil "a" nil !2) (str/find? :suffix "ab" !2 nil "ab" !1 nil))""",
-      mlBool"""(and (str/find? :prefix "a👋b" 0 nil "a" nil !2) (str/find? :anywhere "a👋b" 0 !2 "a👋" !0 !1))""",
-      mlBool"""(and (str/find? :prefix "a👋b" 0 nil "a" nil !2)
-                    (str/find? :prefix "a👋b" 0 !2 "a👋" !0 !1))""",
-      mlBool"""(and (str/find? :prefix "a👋b" 0 nil "a" nil !2)
-                    (str/find? :suffix "a👋b" !2 0 "" !0 !1))""",
-      mlBool"""(str/next? :advance "" 0 !0 !1)""",
-      mlBool"""(str/next? :require-end "" 0 !0 !1)""",
-      mlBool"""(str/next? :require-end "👋x" 0 !0 !1)"""
+      mlBool"""(str/find? :prefix "ab" str/zero nil "b" nil !0)""",
+      mlBool"""(and (str/find? :prefix "ab" str/zero nil "a" nil !2) (str/find? :suffix "ab" !2 nil "ab" !1 nil))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2) (str/find? :anywhere "a👋b" str/zero !2 "a👋" !0 !1))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2)
+                    (str/find? :prefix "a👋b" str/zero !2 "a👋" !0 !1))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2)
+                    (str/find? :suffix "a👋b" !2 str/zero "" !0 !1))""",
+      mlBool"""(str/next? :advance "" str/zero !0 !1)""",
+      mlBool"""(str/next? :require-end "" str/zero !0 !1)""",
+      mlBool"""(str/next? :require-end "👋x" str/zero !0 !1)"""
     )
     misses.foreach { miss =>
       val program = ml"""
@@ -599,7 +600,7 @@ def branch_blowup(args: L) -> Nat:
     val program = ml"""
       (let [s "a👋b"]
         (let-mut [!0 !1 !2 !3]
-          (if (and (str/find? :prefix s 0 nil "a" nil !0)
+          (if (and (str/find? :prefix s str/zero nil "a" nil !0)
                    (str/find? :suffix s !0 nil "b" !1 !3)
                    (str/find? :anywhere s !0 !1 "👋" !0 !1)
                    (str/next? :advance s !0 !2 !0))
@@ -610,9 +611,9 @@ def branch_blowup(args: L) -> Nat:
     val empty = ml"""
       (let [s "👋"]
         (let-mut [!0 !1]
-          (if (and (str/next? :require-end s 0 nil !0)
+          (if (and (str/next? :require-end s str/zero nil !0)
                    (str/find? :anywhere s !0 !0 "" !0 !1))
-              [(str/slice s 0 !0) (str/slice s !1 nil)] nil)))
+              [(str/slice s str/zero !0) (str/slice s !1 nil)] nil)))
     """
     assertEquals(evaluateClosed(empty), Value.Tuple(Value.Str("👋"), Value.Str("")))
   }
@@ -621,12 +622,12 @@ def branch_blowup(args: L) -> Nat:
     val program = ml"""
       (let [s "a👋b"]
         (let-mut [!0 !1 !2 !3]
-          (if (and (str/find? :prefix s 0 nil "a" nil !0)
+          (if (and (str/find? :prefix s str/zero nil "a" nil !0)
                    (str/find? :suffix s !0 nil "b" !1 nil)
                    (str/find? :prefix s !0 !1 "👋" !2 !3)
-                   (str/find? :suffix s 0 !3 "👋" !3 !0)
+                   (str/find? :suffix s str/zero !3 "👋" !3 !0)
                    (str/next? :require-end s !0 !1 !0))
-            [(str/slice s !2 !0) (str/slice s 0 !3) !1]
+            [(str/slice s !2 !0) (str/slice s str/zero !3) !1]
             nil)))
     """
     assertEquals(evaluateClosed(program),
@@ -639,7 +640,7 @@ def branch_blowup(args: L) -> Nat:
         (let-mut [!0]
           (do (set! !0 "#")
               (if (let-mut [!1 !2]
-                    (and (str/find? :prefix s 0 nil "a" nil !1)
+                    (and (str/find? :prefix s str/zero nil "a" nil !1)
                          (str/next? :advance s !1 nil !1)
                          (str/find? :suffix s !1 nil "b" !2 nil)
                          (set! !0 (str/slice s !1 !2))
@@ -658,17 +659,17 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("string output cells are writes, optional, and distinct") {
-    val writes = mlBool"""(str/find? :anywhere s 0 nil "x" !0 nil)"""
+    val writes = mlBool"""(str/find? :anywhere s str/zero nil "x" !0 nil)"""
     val reads = mlBool"""(str/find? :anywhere s !0 nil "x" nil nil)"""
     assert(Expr.hasSideEffect(writes))
     assert(!Expr.readsMutable(ml"(when $writes nil)"))
     assert(!Expr.hasSideEffect(reads))
     assert(Expr.readsMutable(ml"(when $reads nil)"))
-    assert(Syntax.tryMlBool("""(str/find? :anywhere s 0 nil "x" !0 !0)""").isFailure)
-    assert(Syntax.tryMlBool("(str/next? :advance s 0 !1 !1)").isFailure)
-    assert(Syntax.tryMlBool("(str/find? :prefix s 0 nil x nil nil)").isFailure)
-    assert(Syntax.tryMlBool("""(str/find? :unknown s 0 nil "x" nil nil)""").isFailure)
-    assert(Syntax.tryMlBool("(str/next? :unknown s 0 nil nil)").isFailure)
+    assert(Syntax.tryMlBool("""(str/find? :anywhere s str/zero nil "x" !0 !0)""").isFailure)
+    assert(Syntax.tryMlBool("(str/next? :advance s str/zero !1 !1)").isFailure)
+    assert(Syntax.tryMlBool("(str/find? :prefix s str/zero nil x nil nil)").isFailure)
+    assert(Syntax.tryMlBool("""(str/find? :unknown s str/zero nil "x" nil nil)""").isFailure)
+    assert(Syntax.tryMlBool("(str/next? :unknown s str/zero nil nil)").isFailure)
     assert(Syntax.tryMlBool("(cursor/= !0 !1)").isFailure)
   }
 

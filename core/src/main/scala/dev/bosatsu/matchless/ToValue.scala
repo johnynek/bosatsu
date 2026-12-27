@@ -37,6 +37,10 @@ object ToValue {
   }
 
   private object Impl {
+    // Only the interpreter sees these UTF-16 offsets. Keep cursors in
+    // ordinary cells distinct from Bosatsu integers, just like scratch slots.
+    private final case class Cursor(offset: Int)
+    private val cursorZero = ExternalValue(Cursor(0))
 
     private val zeroNat: Value = Value.VInt.Zero
     private val succNat: Value =
@@ -329,11 +333,11 @@ object ToValue {
       }
 
       private def offset(e: Expr[F]): Scope => Int = e match {
-        case Compare.intZero => _ => 0
+        case CursorZero => _ => 0
         case _ =>
           val v = loop(e).toFn
           s => v(s) match {
-            case ExternalValue(BInt(n)) => n.toBigInteger.intValue
+            case ExternalValue(Cursor(i)) => i
             case other => sys.error(s"expected position, got $other")
           }
       }
@@ -350,7 +354,7 @@ object ToValue {
           case m: LocalAnonMut if slots.contains(m) =>
             val i = slots(m)
             (_, scratch) => scratch(i)
-          case Compare.intZero => (_, _) => 0
+          case CursorZero => (_, _) => 0
           case _ =>
             val get = offset(e)
             (scope, _) => get(scope)
@@ -365,7 +369,7 @@ object ToValue {
             case Some(m) if slots.contains(m) =>
               val idx = slots(m)
               (_, scratch, pos) => scratch(idx) = pos
-            case Some(m) => (s, _, pos) => s.updateMut(m.ident, VInt(pos))
+            case Some(m) => (s, _, pos) => s.updateMut(m.ident, ExternalValue(Cursor(pos)))
           }
 
         test match {
@@ -675,6 +679,7 @@ object ToValue {
             }
           case Literal(lit) =>
             Static(Value.fromLit(lit))
+          case CursorZero => Static(cursorZero)
           case LitInt64(value) =>
             Static(ExternalValue(PredefImpl.Int64Value(value)))
           case If(cond, thenExpr, elseExpr) =>

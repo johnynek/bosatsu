@@ -167,7 +167,7 @@ object RefreshAnonBinders {
           val (arg1, st1) = loopCheap(gs.arg, env, st)
           (gs.copy(arg = arg1), st1)
         case Global(_, _, _) | Local(_) | ClosureSlot(_) | Literal(_) |
-            LitInt64(_) =>
+            LitInt64(_) | CursorZero =>
           (ex, st)
       }
 

@@ -1,9 +1,14 @@
 # Matchless string cursors
 
 The [three string instructions](matchless-optimization-tasks.md#string-instructions)
-are `StringFind`, `StringNext` and `StringSlice`. They preserve the bounded
-search and retry order of the six-node spike. An exact character match now
-checks the end as part of the step. Its benchmark function shrinks from
+are `StringFind`, `StringNext` and `StringSlice`. The sole cursor constant,
+`CursorZero` (`str/zero`), represents the start of any string. All other
+cursors come from successful searches or character steps on that string.
+Matchless treats them as opaque. C can keep raw byte offsets in a `BValue`
+while Value and Python use their own native indices.
+
+The instructions preserve the bounded search and retry order of the
+six-node spike. An exact character match checks the end as part of the step. Its benchmark function shrinks from
 27 to 17 Matchless nodes. No public externals or intermediate `Option`
 values are needed.
 
@@ -132,7 +137,7 @@ before looking for `a`. A missing `b` rules out every split. The final
 ```clojure
 (fn [s]
   (if (let-mut [!26]
-        (and (str/find? :prefix s 0 nil "p" nil !26)
+        (and (str/find? :prefix s str/zero nil "p" nil !26)
              (let-mut [!27]
                (and (str/find? :suffix s !26 nil "b" !27 nil)
                     (str/find? :anywhere s !26 !27 "a" nil nil)))))
@@ -154,7 +159,7 @@ the continuation. If the trailing capture is private and unread, cleanup
 drops its assignment. The two guarded predicates in the probe each shrink
 from 76 Matchless nodes to seven. Other guards can still require retries.
 
-For `"$.{c}"`, the test is `(str/next? :require-end s 0 !0 nil)`.
+For `"$.{c}"`, the test is `(str/next? :require-end s str/zero !0 nil)`.
 The C helper compares the leading UTF-8 width with the available bytes
 before packing the character. Python checks `len(s) == 1` before indexing.
 Value checks the UTF-16 width of the first code point. No backend needs a
@@ -520,9 +525,9 @@ undefined-behavior sanitizer.
 The driver checks 286 Value results, 2,813 Python inputs, native examples,
 generated code shapes and EDN round trips. Cases include embedded NULs,
 short and heap strings, astral delimiters, overlapping retries and empty
-captures. Native checks also cover the maximum cursor, aliased inputs,
+captures. Native checks also cover raw byte offsets, aliased inputs,
 empty needles and unchanged destinations on failure. The ScalaCheck EDN
-and ordering suites generate all three nodes and all five modes. The
+and ordering suites generate the cursor constant, all three operations and all five modes. The
 [equivalence suite](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)
 replays 22 boundary cases and 13 seeded ScalaCheck cases on all three
 backends, including guard and branch variants. The separate [JSON

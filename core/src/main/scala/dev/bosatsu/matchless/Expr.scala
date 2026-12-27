@@ -37,6 +37,7 @@ object Expr {
       case SuccNat                => 20
       case _: PrevNat[?]          => 21
       case _: StringSlice[A]      => 22
+      case CursorZero             => 23
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -225,7 +226,7 @@ object Expr {
         case (MakeStruct(arityL), MakeStruct(arityR)) =>
           java.lang.Integer.compare(arityL, arityR)
 
-        case (ZeroNat, ZeroNat) =>
+        case (CursorZero, CursorZero) | (ZeroNat, ZeroNat) =>
           0
 
         case (SuccNat, SuccNat) =>
@@ -543,7 +544,7 @@ sealed trait CheapExpr[+A] extends Expr[A]
   * {{{
   * Atom[A]       = Capture | StaticAtom[A]
   * Capture       = Local | LocalAnon | ClosureSlot
-  * StaticAtom[A] = Global[A] | Literal | LitInt64
+  * StaticAtom[A] = Global[A] | Literal | LitInt64 | CursorZero
   * }}}
   *
   * A projection may depend on a guard and a mutable read may change, so
@@ -1206,14 +1207,37 @@ case object SuccNat extends ConsExpr {
 // bind the result once when a CheapExpr is required.
 case class PrevNat[+A](of: Expr[A]) extends Expr[A]
 
-/** Positions denote code point boundaries in one subject. Only zero is a
-  * portable constant. A missing upper boundary denotes the subject's end.
+/** The initial cursor of any string. Cursors are opaque. The only ways
+  * to obtain a cursor are CursorZero and the position outputs of a
+  * successful StringFind or StringNext. An output is a code point boundary
+  * in that same subject. It can be copied and passed to string operations,
+  * but it cannot be inspected, compared or used in arithmetic.
+  *
+  * Each backend chooses its own representation. Neither an integer zero
+  * nor any other numeric literal is a cursor.
+  */
+case object CursorZero extends StaticAtom[Nothing]
+
+private[matchless] object StringCursor {
+  // A reference or projection may carry a cursor. As with other Matchless
+  // operands, lowering must ensure it actually has the required type.
+  def isOperand[A](value: CheapExpr[A]): Boolean = value match {
+    case Literal(_) | LitInt64(_) => false
+    case CursorZero | _: Capture | LocalAnonMut(_) | Global(_, _, _) |
+        GetStructElement(_, _, _) | GetEnumElement(_, _, _, _, _) => true
+  }
+}
+
+/** Slice between two ordered cursors of str. A missing upper boundary
+  * denotes the subject's end. See [[CursorZero]] for the cursor invariant.
   */
 final case class StringSlice[+A](
     str: CheapExpr[A],
     start: CheapExpr[A],
     end: Option[CheapExpr[A]]
 ) extends Expr[A] {
+  Require(StringCursor.isOperand(start) && end.forall(StringCursor.isOperand))
+
   def inputs: List[CheapExpr[A]] = str :: start :: end.toList
 
   def traverseInputs[F[_]: Applicative, B](
@@ -1227,6 +1251,7 @@ final case class StringSlice[+A](
 
 /** Read all operands before writing any destination. Only write on success.
   * Two requested results must use distinct cells. None skips the write.
+  * All cursor operands and results obey the [[CursorZero]] invariant.
   */
 sealed abstract class StringTest[+A] extends BoolExpr[A] {
   def str: CheapExpr[A]
@@ -1286,6 +1311,7 @@ final case class StringFind[+A](
     at: Option[LocalAnonMut],
     end: Option[LocalAnonMut]
 ) extends StringTest[A] {
+  Require(StringCursor.isOperand(start) && limit.forall(StringCursor.isOperand))
   Require(at.isEmpty || at != end)
 }
 
@@ -1301,6 +1327,7 @@ final case class StringNext[+A](
     char: Option[LocalAnonMut],
     end: Option[LocalAnonMut]
 ) extends StringTest[A] {
+  Require(StringCursor.isOperand(start))
   Require(char.isEmpty || char != end)
 }
 

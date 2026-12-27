@@ -547,7 +547,7 @@ main = foo_before_bar
     val main = ml"""
       (fn [s]
         (let-mut [!0 !1]
-          (do (set! !0 0)
+          (do (set! !0 str/zero)
               (set! !1 s)
               (while (str/next? :advance s !0 nil nil)
                 (do (assert (str/next? :advance s !0 nil !0))
@@ -555,6 +555,8 @@ main = foo_before_bar
               !1)))
     """
     val code = renderMatchlessMain(main, Map.empty)
+    assert(!code.contains("bsts_cursor_index("), code)
+    assert(!code.contains("bsts_integer_from_int(0)"), code)
     val step = code.linesIterator.filter(_.trim.startsWith("bsts_cursor_next(")).toList
     assertEquals(step.size, 1, code)
     assert(step.head.contains("&"), code)
@@ -565,8 +567,8 @@ main = foo_before_bar
     val split = ml"""
       (fn [s] (let-mut [!0 !1]
         (if (let-mut [!2 !3]
-              (and (str/find? :anywhere s 0 nil "👋" !2 !3)
-                   (set! !0 (str/slice s 0 !2))
+              (and (str/find? :anywhere s str/zero nil "👋" !2 !3)
+                   (set! !0 (str/slice s str/zero !2))
                    (set! !1 (str/slice s !3 nil))))
             [!0 !1] ["" ""])))
     """
@@ -577,7 +579,7 @@ main = foo_before_bar
 
     val window = mlBool"""
       (let-mut [!0]
-        (and (str/find? :prefix s 0 nil "p" nil !0)
+        (and (str/find? :prefix s str/zero nil "p" nil !0)
           (let-mut [!1]
             (and (str/find? :suffix s !0 nil "b" !1 nil)
                  (str/find? :anywhere s !0 !1 "a" nil nil)))))
@@ -590,21 +592,21 @@ main = foo_before_bar
 
   test("window fusion preserves owners, bounds, scope and visible writes") {
     val fallback = List(
-      mlBool"""(let-mut [!0] (and (str/find? :prefix s 0 nil "x" nil !0)
+      mlBool"""(let-mut [!0] (and (str/find? :prefix s str/zero nil "x" nil !0)
                                    (str/find? :anywhere t !0 nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :suffix s 0 nil "x" !0 nil)
-                                   (str/find? :anywhere s 0 nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :prefix s 0 nil "x" nil !1)
+      mlBool"""(let-mut [!0] (and (str/find? :suffix s str/zero nil "x" !0 nil)
+                                   (str/find? :anywhere s str/zero nil "y" nil nil)))""",
+      mlBool"""(let-mut [!0] (and (str/find? :prefix s str/zero nil "x" nil !1)
                                    (str/find? :suffix s !1 nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :anywhere s 0 nil "x" nil !0)
+      mlBool"""(let-mut [!0] (and (str/find? :anywhere s str/zero nil "x" nil !0)
                                    (set! !0 (str/slice s !0 nil))))""",
-      mlBool"""(let-mut [!0 !1] (and (str/find? :anywhere s 0 nil "=" !0 !1)
-                                      (set! !2 (str/slice s 0 !0))
+      mlBool"""(let-mut [!0 !1] (and (str/find? :anywhere s str/zero nil "=" !0 !1)
+                                      (set! !2 (str/slice s str/zero !0))
                                       (set! !3 (str/slice s !0 nil))))"""
     )
     fallback.foreach(test => assertEquals(StringWindow.unapply(test), None))
     val exact = mlBool"""
-      (let-mut [!0] (and (str/next? :require-end s 0 !1 !0)
+      (let-mut [!0] (and (str/next? :require-end s str/zero !1 !0)
                          (set! !2 (str/slice s !0 nil))))
     """
     assertEquals(StringWindow.HeadTail.unapply(exact), None)
@@ -613,12 +615,12 @@ main = foo_before_bar
   test("only an exact character equality can become whole-string equality") {
     val exact = ml"""
       (fn [s] (let-mut [!0]
-        (if (str/next? :require-end s 0 !0 nil)
+        (if (str/next? :require-end s str/zero !0 nil)
             (let [c !0] (if (= c (char "👋")) true false)) false)))
     """
     val advance = ml"""
       (fn [s] (let-mut [!0]
-        (if (str/next? :advance s 0 !0 nil)
+        (if (str/next? :advance s str/zero !0 nil)
             (let [c !0] (if (= c (char "👋")) true false)) false)))
     """
     val code = renderMatchlessMain(exact, Map.empty)

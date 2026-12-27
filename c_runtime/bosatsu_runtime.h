@@ -48,6 +48,7 @@
  *     Larger values are pointers to a sign and magnitude.
  *   - Nat-like enums (zero, succ(n)): the small integer encoding.
  *   - Int64 and Float64: the raw 64 bits.
+ *   - Matchless string cursors: raw size_t byte offsets in their subject.
  *   - Char: the code point's UTF-8 bytes, packed into an immediate.
  *   - Array: a pointer to a BSTS_Array.
  *   - String and Bytes: either an immediate holding up to 5 bytes or a
@@ -671,19 +672,12 @@ BValue bsts_integer_mod(BValue l, BValue r);
 // Integer -> uint64, taking low 64 bits in two's complement for negatives.
 uint64_t bsts_integer_to_low_uint64(BValue bint);
 
-// Matchless cursors are boundaries in one owner. Keep the owner in scope
-// while using its view, including for inline strings. All arguments are
-// evaluated before the first output is written. A miss writes nothing.
-// Encode the full unsigned 63-bit range in a BValue. Zero coincides with
-// Int zero. Other offsets are opaque outside these helpers and slicing.
-static inline BValue bsts_cursor_position(size_t i) {
-  return ((BValue)i << 1) | (BValue)1;
-}
-
-static inline size_t bsts_cursor_index(BValue i) {
-  return i >> 1;
-}
-
+// Matchless cursors are opaque. Only CursorZero and successful string
+// operations produce positions. Each backend chooses its representation.
+// Here CursorZero is the raw word 0 and every other cursor is a UTF-8
+// boundary in the same owner. A size_t fits directly in a BValue.
+// Keep the owner in scope while using its view, including for inline
+// strings. Read all inputs before writing outputs. A miss writes nothing.
 typedef enum {
   BSTS_CURSOR_PREFIX,
   BSTS_CURSOR_SUFFIX,
@@ -770,8 +764,8 @@ static inline _Bool bsts_cursor_find(BSTS_Cursor_Anchor anchor, BValue owner,
     if (!p) return 0;
     from = (size_t)(p - v.bytes);
   }
-  if (start) *start = bsts_cursor_position(from);
-  if (after) *after = bsts_cursor_position(from + n);
+  if (start) *start = (BValue)from;
+  if (after) *after = (BValue)(from + n);
   return 1;
 }
 
@@ -803,7 +797,7 @@ static inline _Bool bsts_cursor_next(BValue owner, size_t at, _Bool require_end,
     width = 4;
     if (ch) *ch = bsts_tiny_string_from_bytes(4, p);
   }
-  if (end) *end = bsts_cursor_position(at + width);
+  if (end) *end = (BValue)(at + width);
   if (tail) *tail = bsts_string_from_utf8_bytes_static(left - width, p + width);
   return 1;
 }

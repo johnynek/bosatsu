@@ -104,13 +104,17 @@ static void check_outputs(void) {
     // Even one code point may be behind a pointer.
     static const BSTS_String wave = BSTS_STATIC_STRING_INIT(4, "👋");
     assert(GENERATED(one)(BSTS_VALUE_FROM_PTR(&wave)));
-    BValue x = bsts_cursor_position(7), y = bsts_cursor_position(8);
-    BValue tail = bsts_cursor_position(9);
+    BValue x = 7, y = 8;
+    BValue tail = 9;
     assert(!bsts_cursor_next(s, 6, 0, &x, NULL, &tail));
-    assert(bsts_cursor_index(tail) == 9);
-    assert(bsts_cursor_position(0) == bsts_integer_from_int(0));
-    assert(bsts_cursor_index(bsts_cursor_position(BSTS_STRING_MAX_LEN)) == BSTS_STRING_MAX_LEN);
-    assert(bsts_cursor_position(BSTS_STRING_MAX_LEN) > bsts_cursor_position(BSTS_STRING_MAX_LEN - 1));
+    assert(tail == 9);
+    // The first step advances from raw offset 0 to raw offset 1.
+    // Neither value may be decoded as a tagged Bosatsu Int.
+    BValue pos = 0;
+    assert(bsts_cursor_next(s, pos, 0, NULL, &pos, NULL) && pos == 1);
+    assert(bsts_cursor_next(s, pos, 0, NULL, &pos, NULL) && pos == 5);
+    assert(bsts_cursor_next(s, pos, 1, NULL, &pos, NULL) && pos == 6);
+    assert(!bsts_cursor_next(s, BSTS_STRING_MAX_LEN, 0, NULL, &pos, NULL) && pos == 6);
     assert(!bsts_cursor_find(BSTS_CURSOR_PREFIX, s, 0, SIZE_MAX, "b", 1, &x, &y));
     assert(!bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 1, SIZE_MAX, "a👋b", 6, &x, &y));
     assert(!bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 1, 5, "b", 1, &x, &y));
@@ -118,26 +122,26 @@ static void check_outputs(void) {
     assert(!bsts_cursor_next(s, 1, 1, &x, &y, NULL)); // one more character follows
     assert(!bsts_cursor_matches(s, "a", 1, "👋", 4, "👋b", 5, &x, &y));
     assert(!bsts_cursor_matches(s, "a", 1, "x", 1, "b", 1, &x, &y));
-    assert(bsts_cursor_index(x) == 7 && bsts_cursor_index(y) == 8);
+    assert(x == 7 && y == 8);
     assert(bsts_cursor_matches(s, "", 0, "👋", 4, "", 0, &x, &y));
     assert(x == bsts_char_from_code_point('a') && y == bsts_char_from_code_point('b'));
     assert(bsts_cursor_next(s, 1, 0, NULL, NULL, &tail) && tail == y);
     assert(bsts_cursor_matches(s, "a", 1, "", 0, "b", 1, NULL, &y));
     assert(y == bsts_char_from_code_point(0x1f44b));
     assert(bsts_cursor_find(BSTS_CURSOR_PREFIX, s, 1, 5, "👋", 4, &x, &y));
-    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
+    assert(x == 1 && y == 5);
     assert(bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 0, 5, "👋", 4, &x, &y));
-    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
+    assert(x == 1 && y == 5);
     assert(bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 1, 5, "👋", 4, &x, &y));
-    assert(bsts_cursor_index(x) == 1 && bsts_cursor_index(y) == 5);
-    assert(bsts_cursor_next(s, bsts_cursor_index(x), 0, &y, &x, NULL));
-    assert(y == bsts_char_from_code_point(0x1f44b) && bsts_cursor_index(x) == 5);
-    assert(bsts_cursor_next(s, bsts_cursor_index(x), 1, &y, &x, NULL));
-    assert(y == bsts_char_from_code_point('b') && bsts_cursor_index(x) == 6);
+    assert(x == 1 && y == 5);
+    assert(bsts_cursor_next(s, x, 0, &y, &x, NULL));
+    assert(y == bsts_char_from_code_point(0x1f44b) && x == 5);
+    assert(bsts_cursor_next(s, x, 1, &y, &x, NULL));
+    assert(y == bsts_char_from_code_point('b') && x == 6);
     assert(bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 6, 6, "", 0, &x, &y));
-    assert(bsts_cursor_index(x) == 6 && x == y);
+    assert(x == 6 && x == y);
     assert(bsts_cursor_find(BSTS_CURSOR_SUFFIX, s, 0, 5, "", 0, &x, &y));
-    assert(bsts_cursor_index(x) == 5 && x == y);
+    assert(x == 5 && x == y);
     assert(!bsts_cursor_find(BSTS_CURSOR_ANYWHERE, s, 6, 5, "", 0, &x, &y));
 }
 

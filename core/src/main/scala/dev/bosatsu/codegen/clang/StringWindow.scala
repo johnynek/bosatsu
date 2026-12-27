@@ -56,19 +56,19 @@ private[clang] object StringWindow {
     }
 
     test match {
-      case StringFind(Prefix, owner: Capture, Compare.intZero, None, p, None, None) =>
+      case StringFind(Prefix, owner: Capture, CursorZero, None, p, None, None) =>
         Some(Plan(owner, p, "", "", None, None))
       case LetMutBool(start, And(
-            StringFind(Prefix, owner: Capture, Compare.intZero, None, p, None, Some(out)),
+            StringFind(Prefix, owner: Capture, CursorZero, None, p, None, Some(out)),
             rest
           )) if start == out =>
         tail(owner, p, start, rest)
       case LetMutBool(_, LetMutBool(_, And(StringFind(Anywhere, owner: Capture, _, _, _, _, _), _))) =>
-        tail(owner, "", Compare.intZero, test)
+        tail(owner, "", CursorZero, test)
       case LetMutBool(_, And(StringFind(_, owner: Capture, _, _, _, _, _), _)) =>
-        tail(owner, "", Compare.intZero, test)
+        tail(owner, "", CursorZero, test)
       case StringFind(_, owner: Capture, _, _, _, _, _) =>
-        tail(owner, "", Compare.intZero, test)
+        tail(owner, "", CursorZero, test)
       case _ => None
     }
   }
@@ -77,7 +77,7 @@ private[clang] object StringWindow {
     def unapply[A](test: BoolExpr[A]): Option[(StringNext[A], LocalAnonMut)] =
       test match {
         case LetMutBool(end, And(
-              step @ StringNext(StringNextMode.Advance, owner: Capture, Compare.intZero, ch, Some(out)),
+              step @ StringNext(StringNextMode.Advance, owner: Capture, CursorZero, ch, Some(out)),
               SetMut(rest, StringSlice(s, from, None))
             )) if end == out && end == from && owner == s && end != rest &&
               !ch.contains(end) && !ch.contains(rest) =>
@@ -95,7 +95,7 @@ private[clang] object StringWindow {
     def unapply[A](expr: Expr[A]): Option[Compare[Nothing]] =
       expr match {
         case LetMut(cell, If(
-              StringNext(StringNextMode.RequireEnd, owner: Capture, Compare.intZero, Some(out), None),
+              StringNext(StringNextMode.RequireEnd, owner: Capture, CursorZero, Some(out), None),
               Let(Right(name), read: LocalAnonMut, If(
                 Compare(BuiltinCompareDomain.CharDomain, Local(arg), CompareRel.Eq, Literal(Lit.Chr(ch))),
                 TrueExpr, FalseExpr)),

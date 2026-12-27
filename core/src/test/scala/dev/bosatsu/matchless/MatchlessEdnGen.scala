@@ -81,7 +81,8 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     captureRoots ::: List(
       "Global" -> global,
       "Literal" -> lit.map(Literal(_)),
-      "LitInt64" -> id.map(LitInt64(_))
+      "LitInt64" -> id.map(LitInt64(_)),
+      "CursorZero" -> Gen.const(CursorZero)
     )
 
   private def cheapRoots(depth: Int): List[(String, Gen[CheapExpr[A]])] = {
@@ -105,6 +106,12 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
       )
     }
   }
+
+  private def cursor(depth: Int): Gen[CheapExpr[A]] =
+    pick(cheapRoots(depth)).map {
+      case Literal(_) | LitInt64(_) => CursorZero
+      case ref                     => ref
+    }
 
   private val constructors: List[(String, Gen[Expr[A]])] = List(
     "MakeStruct" -> Gen.oneOf(0, 2, 3).map(MakeStruct(_)),
@@ -162,8 +169,8 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
         )),
         "StringSlice" -> (for {
           s <- c
-          i <- c
-          end <- Gen.option(c)
+          i <- cursor(depth)
+          end <- Gen.option(cursor(depth))
         } yield StringSlice(s, i, end)),
         "PrevNat" -> e.map(PrevNat(_))
       )
@@ -178,15 +185,15 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
       "StringFind" -> (for {
         mode <- Gen.oneOf(StringFindMode.values.toList)
         s <- c
-        i <- c
-        limit <- Gen.option(c)
+        i <- cursor(depth)
+        limit <- Gen.option(cursor(depth))
         lit <- text
         (a, b) <- outputs
       } yield StringFind(mode, s, i, limit, lit, a, b)),
       "StringNext" -> (for {
         mode <- Gen.oneOf(StringNextMode.values.toList)
         s <- c
-        i <- c
+        i <- cursor(depth)
         (a, b) <- outputs
       } yield StringNext(mode, s, i, a, b)),
       "TrueConst" -> Gen.const(TrueConst),

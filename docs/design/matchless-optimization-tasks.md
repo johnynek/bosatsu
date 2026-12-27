@@ -3,9 +3,9 @@
 Plan string and list searches once in the compiler. Lower the plan through
 [StringMatcher](../../core/src/main/scala/dev/bosatsu/matchless/StringMatcher.scala)
 and [PatternCompiler](../../core/src/main/scala/dev/bosatsu/matchless/PatternCompiler.scala)
-to three string instructions and existing control flow. Backends specialize scans, slices and
-dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
-`SetMut`, and the current loop exit protocol.
+to `CursorZero`, three string operations and existing control flow. Backends
+specialize scans, slices and dispatch. Preserve the evaluation order of `And`,
+the effects of `Always` and `SetMut`, and the current loop exit protocol.
 
 ## 1. Correctness
 
@@ -61,7 +61,8 @@ dispatch. Preserve the evaluation order of `And`, the effects of `Always` and
 Use one compile-time algorithm to choose which positions to try, in what order,
 and when to stop. A string cursor is a position in the original string. A list
 cursor is the remaining list. List matching keeps the existing AST. String
-matching uses two `BoolExpr` tests and one `Expr` operation.
+matching uses a `CursorZero` constant, two `BoolExpr` tests and a slice
+expression.
 The planner disappears during lowering. Generated code should contain direct
 tests and loops with only the state the pattern needs. Track both the size
 of the Matchless tree and the work in the generated code. A smaller tree
@@ -123,7 +124,7 @@ innermost glob outward. Otherwise it commits to each complete run once.
 
 | Operation | `String` | `List[A]` |
 | --- | --- | --- |
-| Start and save | Start at zero and save offsets | Start at the list and save tails |
+| Start and save | Start at `CursorZero` and save cursors | Start at the list and save tails |
 | Test exhaustion | Compare with the end position | Test for the empty constructor |
 | Read and advance | Decode one code point and advance to its end | Project head and tail after the nonempty test |
 | Find a run | Search for its leading literal when present | Slide a fixed window over successive tails |
@@ -143,13 +144,14 @@ innermost glob outward. Otherwise it commits to each complete run once.
 
 #### String instructions
 
-Use three nodes in [Expr.scala](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
+Use one constant and three string operations in [Expr.scala](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
 The subject and input cursors are `CheapExpr` operands. Modes and literal
 needles are compile-time constants. A missing upper boundary denotes the
 end of the subject. The output cells are optional.
 
 | Node | Kind | Result | Outputs, in order |
 |---|---|---|---|
+| `CursorZero` | `StaticAtom` | Initial cursor of any string | — |
 | `StringFind(mode, s, start, limit, literal, at, end)` | `BoolExpr` | A literal matches within `[start, limit)` | Start and end of match |
 | `StringNext(mode, s, start, char, end)` | `BoolExpr` | One code point matches at `start` | Character and following boundary |
 | `StringSlice(s, start, end)` | `Expr` | String spanning `[start, end)` | — |
@@ -164,7 +166,7 @@ Skip empty runs in the planner so every retry advances.
 `RequireEnd` requires exactly one. Both fail at the end. The latter checks
 the decoded character's width against the remaining input **before**
 publishing either output. For example, `"$.{c}"` lowers to one
-`(str/next? :require-end s 0 !0 nil)`. This removes the temporary cursor,
+`(str/next? :require-end s str/zero !0 nil)`. This removes the temporary cursor,
 end lookup and comparison. Calling a typed `String -> Option[Char]`
 external here would require eliminating a `Some` allocation on success.
 
@@ -186,8 +188,8 @@ first equals sign and writes the two captures into outer cells.
 
 ```clojure
 (let-mut [!2 !3]
-  (and (str/find? :anywhere s 0 nil "=" !2 !3)
-       (set! !0 (str/slice s 0 !2))
+  (and (str/find? :anywhere s str/zero nil "=" !2 !3)
+       (set! !0 (str/slice s str/zero !2))
        (set! !1 (str/slice s !3 nil))))
 ```
 
@@ -195,14 +197,19 @@ The [EDN syntax](matchless-edn.md#predicates) uses `nil` for an omitted bound
 or destination. A slice may be empty and requires ordered boundaries.
 Empty captures remain distinguishable from a failed test.
 
-Keep cursors opaque to source programs. Lowering starts at zero and obtains
-all other boundaries from successful tests on the same subject. Bounds
-checks happen inside the two predicates, so Matchless needs no cursor
-comparison domain. C stores an unsigned byte offset shifted left one bit
-with the low bit set. This covers all 63 bits of `BSTS_STRING_MAX_LEN`
-and shares the encoding of integer zero. The JVM uses UTF-16 indices and
-Python uses code point indices. Converting each result to a code point
-offset by counting from the start could make a linear traversal quadratic.
+Cursors are opaque in Matchless. Only `CursorZero` (EDN `str/zero`) and
+the position outputs of successful `StringFind` and `StringNext` operations
+produce cursors. A cursor may be copied, saved in a cell and used again
+on the same subject. Matchless never inspects its bits, compares it or
+does arithmetic on it. In particular, integer zero cannot seed a scan.
+A loop initializes its cursor with `SetMut(from, CursorZero)`.
+
+Each backend is free to choose any representation that preserves these
+boundaries. C currently uses raw UTF-8 byte offsets. A `size_t` fits
+directly in a `BValue`, so scanning and slicing need no tagging or decoding.
+Value uses UTF-16 indices and Python uses code point indices. Converting
+each result to a code point offset by counting from the start could make
+a linear traversal quadratic.
 No new public externals or compiler-only functions are needed.
 
 - [x] Track destination writes in effect analysis, traversal, binder renaming

@@ -161,7 +161,7 @@ object StringLoop {
       case LetMutBool(
             pos,
             And(
-              StringNext(StringNextMode.Advance, `rest`, Compare.intZero, `char`, Some(out)),
+              StringNext(StringNextMode.Advance, `rest`, CursorZero, `char`, Some(out)),
               SetMut(`tail`, StringSlice(`rest`, start: LocalAnonMut, None))
             )
           ) =>

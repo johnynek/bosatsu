@@ -428,6 +428,7 @@ object Syntax {
       case m: LocalAnonMut              => cell(m)
       case ClosureSlot(i)               => '{ ClosureSlot(${ Q(i) }) }
       case Literal(l)                   => '{ Literal(${ literal(l) }) }
+      case CursorZero                   => '{ CursorZero }
       case LitInt64(n)                  => '{ LitInt64(${ Q(n) }) }
       case GetStructElement(x, i, size) =>
         '{ GetStructElement(${ cheap(x) }, ${ Q(i) }, ${ Q(size) }) }

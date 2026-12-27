@@ -414,7 +414,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.MakeEnum(_, _, _) |
+            Matchless.LitInt64(_) | Matchless.CursorZero | Matchless.MakeEnum(_, _, _) |
             Matchless.MakeStruct(_) | Matchless.ZeroNat | Matchless.SuccNat =>
           false
         case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr)
@@ -762,7 +762,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           ()
       }
     }
@@ -962,7 +962,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           withinWhileExpr(gs.arg)
         case Matchless.Local(_) | Matchless.Global(_, _, _) | Matchless.ClosureSlot(_) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) |
+            Matchless.LitInt64(_) | Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) | Matchless.ZeroNat |
             Matchless.SuccNat =>
           0
@@ -1040,7 +1040,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           findWhiles(gs.arg)
         case Matchless.Local(_) | Matchless.Global(_, _, _) | Matchless.ClosureSlot(_) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) |
+            Matchless.LitInt64(_) | Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) | Matchless.ZeroNat |
             Matchless.SuccNat =>
           0
@@ -1082,7 +1082,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           0
       }
 
@@ -1156,7 +1156,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           false
       }
 
@@ -1258,7 +1258,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           0
       }
 
@@ -1650,7 +1650,7 @@ main = select
           case Matchless.Local(_) | Matchless.Global(_, _, _) |
               Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
               Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-              Matchless.LitInt64(_) =>
+              Matchless.LitInt64(_) | Matchless.CursorZero =>
             0
         }
 
@@ -2949,7 +2949,7 @@ main = (cmp_guard, enum_guard)
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           false
       }
 
@@ -4199,17 +4199,17 @@ def guarded(s):
   test("a private trailing literal write disappears only if the search does not use its cell") {
     val dead = ml"""
       (if (let-mut [!0]
-            (and (str/find? :suffix s 0 nil "aa" nil nil) (set! !0 "")))
+            (and (str/find? :suffix s str/zero nil "aa" nil nil) (set! !0 "")))
           true false)
     """
     val live = ml"""
       (if (let-mut [!0]
-            (and (str/find? :suffix s 0 nil "aa" !0 nil) (set! !0 "")))
+            (and (str/find? :suffix s str/zero nil "aa" !0 nil) (set! !0 "")))
           true false)
     """
     assertEquals(
       simplifyKnownConditions(dead, CleanupPhase.Local),
-      ml"""(if (str/find? :suffix s 0 nil "aa" nil nil) true false)"""
+      ml"""(if (str/find? :suffix s str/zero nil "aa" nil nil) true false)"""
     )
     assertEquals(simplifyKnownConditions(live, CleanupPhase.Local), live)
   }
@@ -4315,7 +4315,7 @@ def segment_with_literal(s):
     val got = TestUtils.checkMatchless(source) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
       val prefixes = ExprTraversal.foldNodes(byName(Identifier.Name("escape")), Set.empty[String]) {
-        case (acc, StringFind(StringFindMode.Prefix, _, Compare.intZero, None, lit, _, _)) =>
+        case (acc, StringFind(StringFindMode.Prefix, _, CursorZero, None, lit, _, _)) =>
           acc + lit
         case (_, other: StringFind[Unit]) => fail(s"unexpected search: $other")
         case (acc, _) => acc
