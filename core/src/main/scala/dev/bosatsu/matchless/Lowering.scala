@@ -251,6 +251,7 @@ object Lowering {
         e: BoolExpr[B]
     ): BoolExpr[B] =
       e match {
+        case v: StringTest[B] => v.mapInputs(substituteLocalsCheap(m, _))
         case SetMut(mut, e) => SetMut(mut, substituteLocals(m, e))
         case And(b1, b2)    =>
           And(substituteLocalsBool(m, b1), substituteLocalsBool(m, b2))
@@ -318,6 +319,7 @@ object Lowering {
             case _        => m
           }
           Let(n, substituteLocals(m, v), substituteLocals(m1, in))
+        case v: StringSlice[B] => v.mapInputs(substituteLocalsCheap(m, _))
         case PrevNat(n)          => PrevNat(substituteLocals(m, n))
         case Lambda(c, r, as, b) =>
           // Captures are evaluated at lambda creation site, so they see the
@@ -347,7 +349,7 @@ object Lowering {
         case gs: GetStructElement[?] =>
           gs.copy(arg = substituteLocalsCheap(m, gs.arg))
         case ClosureSlot(_) | Global(_, _, _) | LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) =>
+            Literal(_) | LitInt64(_) | CursorZero =>
           e
       }
 
@@ -436,8 +438,8 @@ object Lowering {
           // the rest cannot have a call in tail position
           case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) | Global(_, _, _) | Lambda(_, _, _, _) |
-              Literal(_) | LitInt64(_) | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
-              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | SuccNat |
+              Literal(_) | LitInt64(_) | CursorZero | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
+              MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | StringSlice(_, _, _) | SuccNat |
               WhileExpr(_, _, _) | ZeroNat =>
             None
         }

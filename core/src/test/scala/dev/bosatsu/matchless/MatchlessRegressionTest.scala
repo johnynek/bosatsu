@@ -158,6 +158,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         countBoolWhileExprs(cond) + countWhileExprs(t) + countWhileExprs(f)
       case Matchless.Always(cond, thenExpr) =>
         countBoolWhileExprs(cond) + countWhileExprs(thenExpr)
+      case v: Matchless.StringSlice[Unit] => v.inputs.map(countWhileExprs).sum
       case Matchless.PrevNat(of) =>
         countWhileExprs(of)
       case _ =>
@@ -174,6 +175,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         countBoolWhileExprs(left) + countBoolWhileExprs(right)
       case Matchless.CheckVariantSet(expr, _, _, _) =>
         countWhileExprs(expr)
+      case v: Matchless.StringTest[Unit] => v.inputs.map(countWhileExprs).sum
       case Matchless.SetMut(_, expr) =>
         countWhileExprs(expr)
       case Matchless.LetBool(_, value, in) =>
@@ -198,6 +200,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
           loopBool(left, activeRecNames) + loopBool(right, activeRecNames)
         case Matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, activeRecNames)
+        case v: Matchless.StringTest[Unit] => v.inputs.map(loopExpr(_, activeRecNames)).sum
         case Matchless.SetMut(_, expr) =>
           loopExpr(expr, activeRecNames)
         case Matchless.LetBool(_, value, in) =>
@@ -250,6 +253,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
           }.sum + default.fold(0)(loopExpr(_, activeRecNames))
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond, activeRecNames) + loopExpr(thenExpr, activeRecNames)
+        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr(_, activeRecNames)).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of, activeRecNames)
         case Matchless.GetEnumElement(arg, _, _, _, _) =>
@@ -259,7 +263,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) |
+            Matchless.LitInt64(_) | Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
             Matchless.ZeroNat | Matchless.SuccNat =>
           0
@@ -280,7 +284,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) =>
+            Matchless.LitInt64(_) | Matchless.CursorZero =>
           Nil
       }
 
@@ -295,6 +299,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
             loopBool(left) ++ loopBool(right)
           case Matchless.CheckVariantSet(expr, _, _, _) =>
             loopCheap(expr)
+          case v: Matchless.StringTest[Unit] => v.inputs.flatMap(loopExpr)
           case Matchless.SetMut(_, expr) =>
             loopExpr(expr)
           case Matchless.LetBool(_, value, in) =>
@@ -328,6 +333,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
           } ++ default.toList.flatMap(loopExpr)
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) ++ loopExpr(thenExpr)
+        case v: Matchless.StringSlice[Unit] => v.inputs.flatMap(loopExpr)
         case Matchless.PrevNat(of) =>
           loopExpr(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
@@ -385,6 +391,28 @@ main = (count, keep)
     }
   }
 
+  test("a string fold must consume exactly the tail produced by its step") {
+    def fold(slice: Expr[Unit]) = {
+      val loop = ml"""
+        (let-mut [!0 !1 !2 !3]
+          (do (set! !2 s) (set! !3 0) (set! !0 true)
+              (while !0
+                (if (= !2 "")
+                  (do (set! !0 false) (set! !1 !3) nil)
+                  (let-mut [!4]
+                    (do (assert (let-mut [!5]
+                            (and (str/next? :advance !2 str/zero nil !5)
+                                 (set! !4 $slice))))
+                      (let [tail !4 %6 tail %7 (Bosatsu.Predef/add !3 1)]
+                        (do (set! !2 %6) (set! !3 %7) nil))))))
+              !1))
+      """
+      StringLoop.unapply(loop)
+    }
+    assert(fold(ml"(str/slice !2 !5 nil)").isDefined)
+    assertEquals(fold(ml"(str/slice !2 str/zero nil)"), None)
+  }
+
   test("string fold count analysis is stack safe and rejects hidden reads and writes") {
     val n = Matchless.LocalAnonMut(1L)
     val inc = ml"(Bosatsu.Predef/add $n 1)"
@@ -398,6 +426,8 @@ main = (count, keep)
     assert(canCount(mlBool"true"))
     assert(!canCount(mlBool"(= $n 0)"))
     assert(!canCount(mlBool"(set! !2 1)"))
+    assert(canCount(mlBool"""(str/next? :advance "x" str/zero nil nil)"""))
+    assert(!canCount(mlBool"""(str/next? :advance "x" str/zero !2 nil)"""))
   }
 
   test("matrix match does not duplicate large terminal fallback") {
@@ -463,6 +493,185 @@ def branch_blowup(args: L) -> Nat:
 
   private def evaluateClosed(expr: Expr[Unit]): Value =
     ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+
+  test("cursor substitutions preserve closure slots, parameter references and fresh outputs") {
+    val fn = ml"""
+      (fn [start] {:captures [s]}
+        (let-mut [!0]
+          (if (str/find? :prefix slot-0 start nil "a" nil !0)
+              (str/slice slot-0 !0 nil)
+              "")))
+    """
+    val args = NonEmptyList.one(ml"!0")
+    val inlined = ApplyArgs.inlineApplyArgs(fn, args)
+    val applied = ApplyArgs.applyArgs(fn, args)
+    List(inlined, applied).foreach { expr =>
+      val program = ml"""
+        (let [s "a👋"]
+          (let-mut [!0] (do (set! !0 str/zero) [$expr (str/slice s !0 nil)])))
+      """
+      assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("a👋")))
+    }
+    val name = Identifier.Name("stop")
+    val slice = ml"(str/slice s %7 stop)"
+    val find = mlBool"""(str/find? :anywhere s %7 stop "a" nil nil)"""
+    assert(Expr.referencesBindable(slice, name))
+    assert(Expr.referencesLocalAnon(slice, 7L))
+    assert(BoolExpr.referencesBindable(find, name))
+    assert(BoolExpr.referencesLocalAnon(find, 7L))
+    assertEquals(ExprAnalysis.allNames(ml"(if $find $slice nil)"), Set[Identifier.Bindable](Identifier.Name("s"), name))
+  }
+
+  test("private cursor programs compile and execute long conjunctions without recursion") {
+    val step = mlBool"""(str/find? :prefix "abc" str/zero nil "a" nil !1)"""
+    val last = mlBool"""(str/find? :suffix "abc" !1 nil "bc" nil nil)"""
+    val checks = (0 until 20000).foldLeft[BoolExpr[Unit]](last) { (rest, _) =>
+      mlBool"(and $step $rest)"
+    }
+    val program = ml"(if (let-mut [!1] $checks) 1 0)"
+    assertEquals(evaluateClosed(program), Value.VInt(1))
+  }
+
+  test("private character and ordinary mutable cells use the general evaluator") {
+    val ch = ml"""
+      (if (let-mut [!0]
+            (and (str/next? :advance "👋" str/zero !0 nil)
+                 (= !0 (char "👋"))))
+        1 0)
+    """
+    val value = ml"""
+      (if (let-mut [!0]
+            (and (str/next? :advance "👋" str/zero nil nil)
+                 (set! !0 3)
+                 (int/= !0 3)))
+        1 0)
+    """
+    assertEquals(evaluateClosed(ch), Value.VInt(1))
+    assertEquals(evaluateClosed(value), Value.VInt(1))
+  }
+
+  test("private cursor slots respect nested mutable scopes") {
+    val expr = ml"""
+      (let [s "ab"]
+        (let-mut [!0]
+          (if (let-mut [!1]
+                (and (str/next? :advance s str/zero nil !1)
+                     (let-mut [!1] (str/find? :prefix s str/zero nil "ab" nil !1))
+                     (set! !0 (str/slice s !1 nil))))
+              !0 "")))
+    """
+    assertEquals(evaluateClosed(expr), Value.Str("b"))
+  }
+
+  test("ill-typed cursor inputs in raw Matchless have descriptive interpreter errors") {
+    def check(expr: Expr[Unit], message: String): Unit = {
+      val error = intercept[RuntimeException](evaluateClosed(expr))
+      assert(error.getMessage.contains(message), error.getMessage)
+    }
+    check(ml"(str/slice 1 str/zero nil)", "expected string")
+    check(ml"""(let [i "x"] (str/slice "abc" i nil))""", "expected position")
+    check(ml"""(let [i 0] (str/slice "abc" i nil))""", "expected position")
+  }
+
+  test("cursor failures preserve every output and short-circuit later writes") {
+    val misses = List(
+      mlBool"""(str/find? :prefix "ab" str/zero nil "b" nil !0)""",
+      mlBool"""(and (str/find? :prefix "ab" str/zero nil "a" nil !2) (str/find? :suffix "ab" !2 nil "ab" !1 nil))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2) (str/find? :anywhere "a👋b" str/zero !2 "a👋" !0 !1))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2)
+                    (str/find? :prefix "a👋b" str/zero !2 "a👋" !0 !1))""",
+      mlBool"""(and (str/find? :prefix "a👋b" str/zero nil "a" nil !2)
+                    (str/find? :suffix "a👋b" !2 str/zero "" !0 !1))""",
+      mlBool"""(str/next? :advance "" str/zero !0 !1)""",
+      mlBool"""(str/next? :require-end "" str/zero !0 !1)""",
+      mlBool"""(str/next? :require-end "👋x" str/zero !0 !1)"""
+    )
+    misses.foreach { miss =>
+      val program = ml"""
+        (let-mut [!0 !1 !2]
+          (do (set! !0 7) (set! !1 8)
+              (if (and $miss (set! !0 9)) nil [!0 !1])))
+      """
+      assertEquals(evaluateClosed(program), Value.Tuple(Value.VInt(7), Value.VInt(8)))
+    }
+  }
+
+  test("cursor reads precede writes and captures preserve code point boundaries") {
+    val program = ml"""
+      (let [s "a👋b"]
+        (let-mut [!0 !1 !2 !3]
+          (if (and (str/find? :prefix s str/zero nil "a" nil !0)
+                   (str/find? :suffix s !0 nil "b" !1 !3)
+                   (str/find? :anywhere s !0 !1 "👋" !0 !1)
+                   (str/next? :advance s !0 !2 !0))
+            [!2 (str/slice s !0 !3) (str/slice s !1 nil)]
+            nil)))
+    """
+    assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("b"), Value.Str("b")))
+    val empty = ml"""
+      (let [s "👋"]
+        (let-mut [!0 !1]
+          (if (and (str/next? :require-end s str/zero nil !0)
+                   (str/find? :anywhere s !0 !0 "" !0 !1))
+              [(str/slice s str/zero !0) (str/slice s !1 nil)] nil)))
+    """
+    assertEquals(evaluateClosed(empty), Value.Tuple(Value.Str("👋"), Value.Str("")))
+  }
+
+  test("anchored searches honor both bounds and exact steps can start inside a string") {
+    val program = ml"""
+      (let [s "a👋b"]
+        (let-mut [!0 !1 !2 !3]
+          (if (and (str/find? :prefix s str/zero nil "a" nil !0)
+                   (str/find? :suffix s !0 nil "b" !1 nil)
+                   (str/find? :prefix s !0 !1 "👋" !2 !3)
+                   (str/find? :suffix s str/zero !3 "👋" !3 !0)
+                   (str/next? :require-end s !0 !1 !0))
+            [(str/slice s !2 !0) (str/slice s str/zero !3) !1]
+            nil)))
+    """
+    assertEquals(evaluateClosed(program),
+      Value.Tuple(Value.Str("👋b"), Value.Str("a"), Value.Str("b")))
+  }
+
+  test("private cursor slots can advance in place and preserve a capture on failure") {
+    val fn = ml"""
+      (fn [s]
+        (let-mut [!0]
+          (do (set! !0 "#")
+              (if (let-mut [!1 !2]
+                    (and (str/find? :prefix s str/zero nil "a" nil !1)
+                         (str/next? :advance s !1 nil !1)
+                         (str/find? :suffix s !1 nil "b" !2 nil)
+                         (set! !0 (str/slice s !1 !2))
+                         (str/find? :anywhere s !1 !2 "=" nil nil)))
+                  [true !0]
+                  [false !0]))))
+    """
+    val run = evaluateClosed(fn).asFn
+    def check(s: String, hit: Boolean, capture: String): Unit =
+      assertEquals(run(NonEmptyList.one(Value.Str(s))),
+        Value.Tuple(evaluateClosed(if (hit) ml"true" else ml"false"), Value.Str(capture)))
+    check("a👋x=yb", true, "x=y")
+    check("a", false, "#")
+    check("a👋xb", false, "x")
+    check("ab", false, "#")
+  }
+
+  test("string output cells are writes, optional, and distinct") {
+    val writes = mlBool"""(str/find? :anywhere s str/zero nil "x" !0 nil)"""
+    val reads = mlBool"""(str/find? :anywhere s !0 nil "x" nil nil)"""
+    assert(Expr.hasSideEffect(writes))
+    assert(!Expr.readsMutable(ml"(when $writes nil)"))
+    assert(!Expr.hasSideEffect(reads))
+    assert(Expr.readsMutable(ml"(when $reads nil)"))
+    assert(Syntax.tryMlBool("""(str/find? :anywhere s str/zero nil "x" !0 !0)""").isFailure)
+    assert(Syntax.tryMlBool("(str/next? :advance s str/zero !1 !1)").isFailure)
+    assert(Syntax.tryMlBool("(str/find? :prefix s str/zero nil x nil nil)").isFailure)
+    assert(Syntax.tryMlBool("""(str/find? :unknown s str/zero nil "x" nil nil)""").isFailure)
+    assert(Syntax.tryMlBool("(str/next? :unknown s str/zero nil nil)").isFailure)
+    assert(Syntax.tryMlBool("(cursor/= !0 !1)").isFailure)
+  }
 
   test("stability is stack safe and distinguishes cell binders, targets and reads") {
     val cell = LocalAnonMut(0L)

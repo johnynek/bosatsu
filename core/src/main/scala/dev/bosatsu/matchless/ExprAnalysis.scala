@@ -44,6 +44,7 @@ object ExprAnalysis {
             .sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
+        case s: StringSlice[A] => 1 + s.inputs.size
         case PrevNat(of) =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
@@ -61,6 +62,7 @@ object ExprAnalysis {
           1 + loopBool(left) + loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           1 + loopExpr(expr)
+        case s: StringTest[A] => 1 + s.inputs.size
         case SetMut(_, value) =>
           1 + loopExpr(value)
         case LetBool(_, value, in) =>
@@ -90,6 +92,35 @@ object ExprAnalysis {
       case _ =>
         false
     }
+
+  /** Find callees whose dispatch can be prepared once on entry to a loop.
+    * Pass only mutable cells known to be initialized before the loop. Use
+    * the resulting predicate for calls in this loop, outside nested lambda
+    * bodies. Their parameters and closure slots have their own scope.
+    */
+  def stableLoopCallees[A](
+      loop: Expr[A],
+      initialized: Set[LocalAnonMut]
+  ): Expr[A] => Boolean = {
+    // Exclude any binding shadowed or written anywhere in the loop.
+    val excluded = ExprTraversal.foldNodes(loop, Set.empty[Expr[Nothing]]) {
+      case (acc, Let(name, _, _))     => acc + name.fold(identity, Local(_))
+      case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
+      case (acc, LetMut(m, _))        => acc + m
+      case (acc, LetMutBool(m, _))    => acc + m
+      case (acc, t: StringTest[A])    => acc ++ t.outputs
+      case (acc, SetMut(m, _))        => acc + m
+      case (acc, _)                   => acc
+    }
+
+    (fn: Expr[A]) => fn match {
+      case m: LocalAnonMut => initialized(m) && !excluded(m)
+      case name: Local     => !excluded(name)
+      case anon: LocalAnon => !excluded(anon)
+      case ClosureSlot(_) | Global(_, _, _) => true
+      case _ => false
+    }
+  }
 
   def allNames[A](expr: Expr[A]): Set[Bindable] = {
     def loopExpr(ex: Expr[A], acc: Set[Bindable]): Set[Bindable] =
@@ -131,6 +162,7 @@ object ExprAnalysis {
           }
         case Always(cond, thenExpr) =>
           loopExpr(thenExpr, loopBool(cond, acc))
+        case s: StringSlice[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
         case PrevNat(of) =>
           loopExpr(of, acc)
         case Local(name) =>
@@ -142,7 +174,7 @@ object ExprAnalysis {
         case gs: GetStructElement[?] =>
           loopCheap(gs.arg, acc)
         case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Literal(_) |
-            LitInt64(_) |
+            LitInt64(_) | CursorZero |
             MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
           acc
       }
@@ -160,6 +192,7 @@ object ExprAnalysis {
           loopBool(right, loopBool(left, acc))
         case CheckVariantSet(expr, _, _, _) =>
           loopCheap(expr, acc)
+        case s: StringTest[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
         case SetMut(_, value) =>
           loopExpr(value, acc)
         case TrueConst =>

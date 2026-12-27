@@ -164,6 +164,7 @@ object IntLoop {
       visitCall: Expr[A] => Unit
   ): Boolean =
     foldNodesWhile(e, true)(identity) {
+      case (_, t: StringTest[A]) if t.outputs.nonEmpty => false
       case (_, SetMut(_, _) | LetMut(_, _) | LetMutBool(_, _) | WhileExpr(_, _, _)) => false
       case (_, m: LocalAnonMut) => !hidden(m)
       case (ok, App(fn, _)) =>
@@ -336,7 +337,7 @@ object IntLoop {
       // No guard can succeed for an out-of-range literal.
       val seeds = init.init.flatMap {
         case (m, e @ Literal(_)) => literal(e).map(n => m -> Some(n))
-        case (_, LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_)) => None
+        case (_, LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_)) => None
         case (m, _) => Some(m -> None)
       }
       if (back.isEmpty || used.isEmpty) None

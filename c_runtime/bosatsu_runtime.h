@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 // Bump this number AND ClangGen.runtimeAbi whenever older generated C or
 // compiled externals could misinterpret a value or call the wrong interface.
@@ -47,6 +48,7 @@
  *     Larger values are pointers to a sign and magnitude.
  *   - Nat-like enums (zero, succ(n)): the small integer encoding.
  *   - Int64 and Float64: the raw 64 bits.
+ *   - Matchless string cursors: raw size_t byte offsets in their subject.
  *   - Char: the code point's UTF-8 bytes, packed into an immediate.
  *   - Array: a pointer to a BSTS_Array.
  *   - String and Bytes: either an immediate holding up to 5 bytes or a
@@ -669,6 +671,137 @@ BValue bsts_integer_div(BValue l, BValue r);
 BValue bsts_integer_mod(BValue l, BValue r);
 // Integer -> uint64, taking low 64 bits in two's complement for negatives.
 uint64_t bsts_integer_to_low_uint64(BValue bint);
+
+// Matchless cursors are opaque. Only CursorZero and successful string
+// operations produce positions. Each backend chooses its representation.
+// Here CursorZero is the raw word 0 and every other cursor is a UTF-8
+// boundary in the same owner. A size_t fits directly in a BValue.
+// Keep the owner in scope while using its view, including for inline
+// strings. Read all inputs before writing outputs. A miss writes nothing.
+typedef enum {
+  BSTS_CURSOR_PREFIX,
+  BSTS_CURSOR_SUFFIX,
+  BSTS_CURSOR_ANYWHERE
+} BSTS_Cursor_Anchor;
+
+// Search a non-empty UTF-8 literal in a window of at least n bytes.
+// The first byte can only match at a code point boundary.
+static inline const char *bsts_cursor_search(const char *bytes, size_t len,
+                                             const char *lit, size_t n) {
+  if (n == 1) return memchr(bytes, (unsigned char)lit[0], len);
+  // A short delimiter often occurs immediately after the prefix. Compare
+  // a word inline before entering the library search for later matches.
+  size_t count = len - n + 1;
+  if (n == 2) {
+    if (!memcmp(bytes, lit, 2)) return bytes;
+    ++bytes;
+    --count;
+  }
+  while (count) {
+    const char *p = memchr(bytes, (unsigned char)lit[0], count);
+    if (!p || !memcmp(p + 1, lit + 1, n - 1)) return p;
+    count -= (size_t)(p - bytes) + 1;
+    bytes = p + 1;
+  }
+  return NULL;
+}
+
+// A literal search with optional anchors. All three lengths are constant
+// UTF-8 byte counts (each fits in a signed 32-bit Int). No cursor escapes,
+// so take a single view and check the total width once.
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((always_inline))
+#endif
+static inline _Bool bsts_cursor_matches(BValue owner,
+                                        const char *prefix, size_t left,
+                                        const char *middle, size_t n,
+                                        const char *suffix, size_t right,
+                                        BValue *before, BValue *after) {
+  const size_t min_len = left + n + right;
+  BSTS_String_View v;
+  if (min_len > BSTS_TINY_STRING_MAX_LEN) {
+    // A hit must be a nonempty heap string. No inline buffer or empty
+    // string fallback is needed on this path.
+    if (BSTS_UNLIKELY(bsts_is_immediate(owner))) return 0;
+    const BSTS_String *str = BSTS_CONST_PTR(BSTS_String, owner);
+    if (BSTS_UNLIKELY(str->len < min_len)) return 0;
+    v.bytes = str->bytes;
+    v.len = str->len;
+  } else {
+    v = bsts_string_view_ref(&owner);
+    if (BSTS_UNLIKELY(v.len < min_len)) return 0;
+  }
+  const size_t stop = v.len - right;
+  if (left && memcmp(v.bytes, prefix, left)) return 0;
+  if (right && memcmp(v.bytes + stop, suffix, right)) return 0;
+  const char *p = v.bytes + left;
+  if (n) {
+    p = bsts_cursor_search(p, stop - left, middle, n);
+    if (!p) return 0;
+  }
+  // Both boundaries are known UTF-8 boundaries. As in substring, a
+  // slice of an immediate is always small enough to be copied.
+  const size_t i = (size_t)(p - v.bytes);
+  if (before) *before = bsts_string_from_utf8_bytes_static(i - left, v.bytes + left);
+  if (after) *after = bsts_string_from_utf8_bytes_static(stop - i - n, p + n);
+  return 1;
+}
+
+// The generator always supplies a constant anchor. Bounds and success-only
+// writes are shared across all three searches. SIZE_MAX means subject end.
+static inline _Bool bsts_cursor_find(BSTS_Cursor_Anchor anchor, BValue owner,
+                                     size_t from, size_t end, const char *lit,
+                                     size_t n, BValue *start, BValue *after) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (end == SIZE_MAX) end = v.len;
+  if (end > v.len || from > end || n > end - from) return 0;
+  const size_t limit = end - n;
+  if (anchor == BSTS_CURSOR_SUFFIX) from = limit;
+  if (n && anchor != BSTS_CURSOR_ANYWHERE) {
+    if (memcmp(v.bytes + from, lit, n)) return 0;
+  } else if (n) {
+    const char *p = bsts_cursor_search(v.bytes + from, end - from, lit, n);
+    if (!p) return 0;
+    from = (size_t)(p - v.bytes);
+  }
+  if (start) *start = (BValue)from;
+  if (after) *after = (BValue)(from + n);
+  return 1;
+}
+
+static inline _Bool bsts_cursor_next(BValue owner, size_t at, _Bool require_end,
+                                     BValue *ch, BValue *end, BValue *tail) {
+  BSTS_String_View v = bsts_string_view_ref(&owner);
+  if (at >= v.len) return 0;
+  // A Char is precisely the tiny string of these UTF-8 bytes.
+  const char *p = v.bytes + at;
+  const unsigned char c = (unsigned char)*p;
+  const size_t left = v.len - at;
+  // Keep each load at a constant width, with its bounds check on the
+  // same branch. Packing never reads past the last byte of the subject.
+  size_t width;
+  if (c < 0x80) {
+    if (require_end && left != 1) return 0;
+    width = 1;
+    if (ch) *ch = bsts_tiny_string_from_bytes(1, p);
+  } else if (c < 0xe0) {
+    if (left < 2 || (require_end && left != 2)) return 0;
+    width = 2;
+    if (ch) *ch = bsts_tiny_string_from_bytes(2, p);
+  } else if (c < 0xf0) {
+    if (left < 3 || (require_end && left != 3)) return 0;
+    width = 3;
+    if (ch) *ch = bsts_tiny_string_from_bytes(3, p);
+  } else {
+    if (left < 4 || (require_end && left != 4)) return 0;
+    width = 4;
+    if (ch) *ch = bsts_tiny_string_from_bytes(4, p);
+  }
+  if (end) *end = (BValue)(at + width);
+  if (tail) *tail = bsts_string_from_utf8_bytes_static(left - width, p + width);
+  return 1;
+}
+
 // Integer -> Float64 using round-to-nearest, ties-to-even semantics.
 double bsts_integer_to_double(BValue bint);
 // Integral finite Float64 -> Integer.

@@ -34,6 +34,11 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
   )
   private val anon = id.map(LocalAnon(_))
   private val cell = id.map(LocalAnonMut(_))
+  private val text = Gen.oneOf("", "x", "👋", "a\u0000b", "a\n\"")
+  private val outputs = for {
+    a <- Gen.option(cell)
+    b <- Gen.option(cell)
+  } yield (a, b.filterNot(a.contains))
   private val binder: Gen[Either[LocalAnon, Bindable]] =
     Gen.oneOf(name.map(Right(_)), anon.map(Left(_)))
 
@@ -76,7 +81,8 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     captureRoots ::: List(
       "Global" -> global,
       "Literal" -> lit.map(Literal(_)),
-      "LitInt64" -> id.map(LitInt64(_))
+      "LitInt64" -> id.map(LitInt64(_)),
+      "CursorZero" -> Gen.const(CursorZero)
     )
 
   private def cheapRoots(depth: Int): List[(String, Gen[CheapExpr[A]])] = {
@@ -100,6 +106,12 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
       )
     }
   }
+
+  private def cursor(depth: Int): Gen[CheapExpr[A]] =
+    pick(cheapRoots(depth)).map {
+      case Literal(_) | LitInt64(_) => CursorZero
+      case ref                     => ref
+    }
 
   private val constructors: List[(String, Gen[Expr[A]])] = List(
     "MakeStruct" -> Gen.oneOf(0, 2, 3).map(MakeStruct(_)),
@@ -155,6 +167,11 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
           NonEmptyList.of(2 -> first, 0 -> second),
           default
         )),
+        "StringSlice" -> (for {
+          s <- c
+          i <- cursor(depth)
+          end <- Gen.option(cursor(depth))
+        } yield StringSlice(s, i, end)),
         "PrevNat" -> e.map(PrevNat(_))
       )
     }
@@ -165,6 +182,20 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     val rel = Gen.oneOf(CompareRel.values.toList)
     val two = for { l <- c; op <- rel; r <- c } yield (l, op, r)
     val tests: List[(String, Gen[BoolExpr[A]])] = List(
+      "StringFind" -> (for {
+        mode <- Gen.oneOf(StringFindMode.values.toList)
+        s <- c
+        i <- cursor(depth)
+        limit <- Gen.option(cursor(depth))
+        lit <- text
+        (a, b) <- outputs
+      } yield StringFind(mode, s, i, limit, lit, a, b)),
+      "StringNext" -> (for {
+        mode <- Gen.oneOf(StringNextMode.values.toList)
+        s <- c
+        i <- cursor(depth)
+        (a, b) <- outputs
+      } yield StringNext(mode, s, i, a, b)),
       "TrueConst" -> Gen.const(TrueConst),
       "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare.literal(
         x,

@@ -60,7 +60,7 @@ object SimplifyKnownConditions {
           Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
-        case lit @ (Literal(_) | LitInt64(_)) =>
+        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
           Some(lit)
         case cons: ConsExpr if cons.arity == 0 =>
           Some(cons)
@@ -161,6 +161,7 @@ object SimplifyKnownConditions {
           boolValue(in, env.bind(arg, knownBinding(value, env)))
         case TrueConst =>
           Some(true)
+        case _: StringTest[A] => None
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
@@ -187,7 +188,7 @@ object SimplifyKnownConditions {
             env
           )
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) =>
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero =>
           ex
       }
 
@@ -219,6 +220,7 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
+        case v: StringTest[A] => v.mapInputs(recurExprCheap(_, env))
         case SetMut(target, value) =>
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
@@ -229,7 +231,14 @@ object SimplifyKnownConditions {
             in1
           else LetBool(arg, value1, in1)
         case LetMutBool(name, in) =>
-          LetMutBool(name, recurBool(in, env))
+          recurBool(in, env) match {
+            // A literal guard can fix the trailing capture. When the
+            // private capture is only assigned, keep just the search.
+            case And(test: StringTest[A], SetMut(`name`, Literal(_)))
+                if !test.outputs.contains(name) && !test.inputs.exists(Expr.readsMutable) =>
+              test
+            case span => LetMutBool(name, span)
+          }
         case TrueConst =>
           TrueConst
       }
@@ -421,6 +430,7 @@ object SimplifyKnownConditions {
             recurExpr(thenExpr, env)
           else
             Always(cond1, recurExpr(thenExpr, env))
+        case v: StringSlice[A] => v.mapInputs(recurExprCheap(_, env))
         case PrevNat(of) =>
           PrevNat(recurExpr(of, env))
         case GetEnumElement(arg, variant, index, size, famArities) =>
@@ -436,7 +446,7 @@ object SimplifyKnownConditions {
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
           knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
           ex
       }

@@ -59,6 +59,7 @@ private[matchless] object MatchlessTreeDiff {
         case LocalAnonMut(a) => matches { case LocalAnonMut(b) => a == b }
         case ClosureSlot(a) => matches { case ClosureSlot(b) => a == b }
         case Literal(a) => matches { case Literal(b) => Lit.eqLit.eqv(a, b) }
+        case _: CursorZero.type => matches { case _: CursorZero.type => true }
         case LitInt64(a) => matches { case LitInt64(b) => a == b }
         case MakeStruct(a) => matches { case MakeStruct(b) => a == b }
         case MakeEnum(t, a, f) => matches { case MakeEnum(u, b, g) =>
@@ -66,6 +67,18 @@ private[matchless] object MatchlessTreeDiff {
         }
         case _: ZeroNat.type => matches { case _: ZeroNat.type => true }
         case _: SuccNat.type => matches { case _: SuccNat.type => true }
+        case StringSlice(a, i, j) => matches { case StringSlice(b, k, l) =>
+          children("slice", a :: i :: j.toList, b :: k :: l.toList)
+        }
+        case StringNext(mode, a, i, ch, end) => matches {
+          case StringNext(m, b, j, c, next) =>
+            mode == m && ch == c && end == next && children("next", List(a, i), List(b, j))
+        }
+        case StringFind(mode, a, i, j, lit, at, end) => matches {
+          case StringFind(m, b, k, l, other, x, y) =>
+            mode == m && lit == other && at == x && end == y &&
+              children("find", a :: i :: j.toList, b :: k :: l.toList)
+        }
         case PrevNat(a) => matches { case PrevNat(b) =>
           child("prev", a, b)
           true

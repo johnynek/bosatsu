@@ -253,6 +253,8 @@ This also lets optimizer tests represent inconsistent metadata such as
 | `(cond b1 e1 b2 e2 :else e3)` | `If(b1, e1, If(b2, e2, e3))` |
 | `(case (tag c fam) 0 e1 1 e2 fallback)` | `SwitchVariant` with an optional trailing default |
 | `(get-struct c index size)`, `(get-enum c tag index fam)` | `GetStructElement` and `GetEnumElement`. Keep the full family vector because the backend uses it to determine the enum layout. |
+| `str/zero` | `CursorZero`, the start of any string |
+| `(str/slice s start end)` | `StringSlice` over a half-open range, with `nil` for the subject end |
 | `(do (set! !0 e) body)` | `Always(SetMut(!0, e), body)` |
 | `(do (assert b) body)` | `Always(b, body)` for any predicate |
 | `(do (while b effect) !0)` | `WhileExpr(b, effect, !0)` |
@@ -345,8 +347,27 @@ The tests of `if`, `when`, `when-not`, `cond` and `while`, the argument of
 | `(true? c)`, `(false? c)` | `CheckVariantSet.one(c, tag, List(0, 0))` for tag 1 and 0 respectively |
 | `(variant? c tag fam)` | `CheckVariantSet.one(c, tag, fam)` |
 | `(variant-set? c [tag ...] fam)` | `CheckVariantSet` with a nonempty tag vector, including singletons |
+| `(str/find? :prefix s i limit "lit" !0 !1)` | `StringFind` anchored at `i`, writing start and end |
+| `(str/find? :suffix s i limit "lit" !0 !1)` | `StringFind` anchored at `limit`, writing start and end |
+| `(str/find? :anywhere s i limit "lit" !0 !1)` | `StringFind` at the first occurrence in `[i, limit)`, writing start and end |
+| `(str/next? :advance s i !0 !1)` | `StringNext`, writing the character at `i` and next cursor |
+| `(str/next? :require-end s i !0 !1)` | `StringNext` requiring exactly one remaining code point, with the same outputs |
 | `(set! !0 e)` | `SetMut`, which returns true |
 | `(let [x e1 y e2] b)`, `(let-mut [!0 !1] b)` | Sequential `LetBool` and `LetMutBool` nodes with a predicate body |
+
+[String cursors](matchless-optimization-tasks.md#string-instructions) are opaque.
+The only cursor literal is `str/zero`. A successful `str/find?` or `str/next?`
+can also produce cursors for its subject. Use those results only with the
+same string. Each backend chooses its own representation. Neither `0` nor
+`(i64 0)` is a cursor. A retry loop can initialize its cell with
+`(set! !0 str/zero)` and then advance it with `(str/next? :advance s !0 nil !0)`.
+
+`nil` in a destination position discards that output. A `nil` limit means the
+end of the subject. Tests write only on success. Two destinations must be
+distinct. All three search modes require the literal to fit inside the
+supplied range. For example, `(str/find? :anywhere s str/zero nil "foo" nil nil)`
+tests containment without keeping either boundary. Subjects and positions
+are cheap operands. Modes are keyword literals and needles are EDN strings.
 
 In predicate position a bare reference such as `flag`, `%0`, `!0`, `slot-0` or
 `Test/ready` abbreviates `(true? ref)`. This tests the Bosatsu True variant.

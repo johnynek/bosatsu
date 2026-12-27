@@ -111,7 +111,7 @@ object TestComparisonsDirectly {
     // its own.
     def stable(operand: Expr[A], boundAgain: Boolean): Option[CheapExpr[A]] =
       operand match {
-        case constant @ (Literal(_) | LitInt64(_) | Global(_, _, _)) =>
+        case constant @ (Literal(_) | LitInt64(_) | CursorZero | Global(_, _, _)) =>
           Some(constant)
         case local @ (Local(_) | LocalAnon(_)) if !boundAgain =>
           Some(local)
@@ -304,6 +304,9 @@ object TestComparisonsDirectly {
           val plannedLeft = planBool(left, comparisons)
           val plannedRight = planBool(right, comparisons)
           env => And(plannedLeft(env), plannedRight(env))
+        case v: StringTest[A] =>
+          v.inputs.foreach(readsIn)
+          _ => v
         case SetMut(target, value) =>
           val plannedValue = planExpr(value, comparisons)
           env => SetMut(target, plannedValue(env))
@@ -447,11 +450,14 @@ object TestComparisonsDirectly {
           val plannedCond = planBool(cond, comparisons)
           val plannedThen = planExpr(thenExpr, comparisons)
           env => Always(plannedCond(env), plannedThen(env))
+        case v: StringSlice[A] =>
+          v.inputs.foreach(readsIn)
+          _ => v
         case PrevNat(of) =>
           val plannedOf = planExpr(of, comparisons)
           env => PrevNat(plannedOf(env))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           readsIn(ex)

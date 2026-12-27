@@ -656,12 +656,13 @@ main = foo_before_bar
         normalizeGeneratedTemps(extractPythonDef(fooBeforeBarCode, "foo_before_bar"))
 
       assertEquals("while ___v".r.findAllMatchIn(hasFoo).length, 0, hasFoo)
-      assert(hasFoo.contains("""partition(u"foo")"""), hasFoo)
+      assert(hasFoo.contains("""u"foo" in """), hasFoo)
       assertEquals(deadPythonTemps(hasFoo), Set.empty, hasFoo)
 
-      assertEquals("while ___v".r.findAllMatchIn(fooBeforeBar).length >= 2, true, fooBeforeBar)
-      assert(fooBeforeBar.contains("""partition(u"foo")"""), fooBeforeBar)
-      assert(fooBeforeBar.contains("""partition(u"bar")"""), fooBeforeBar)
+      assert(!fooBeforeBar.contains("while "), fooBeforeBar)
+      assert(fooBeforeBar.contains(""".endswith(u"bar")"""), fooBeforeBar)
+      assert(fooBeforeBar.contains(""".find(u"foo", 0,"""), fooBeforeBar)
+      assert(!fooBeforeBar.contains(".partition("), fooBeforeBar)
       assertEquals(deadPythonTemps(fooBeforeBar), Set.empty, fooBeforeBar)
     }
   }
@@ -743,6 +744,34 @@ main = before_astral
           :else 0))
     """
     val pn = PackageName.parts("Test", "GuardCoverage")
+    val code = renderPredicate(pn, mainExpr)
+    assert(code.contains("< 2"), code)
+    assert(code.contains("not"), code)
+    assert(code.contains("< 3"), code)
+    assert(code.contains("== 1"), code)
+    assert(code.contains("== 3"), code)
+    assert(code.contains("!= 1"), code)
+    assert(code.contains("!= 3"), code)
+    assert(code.contains(" or "), code)
+    assert(code.contains(" and "), code)
+  }
+
+  test("cursor writes use the original position when a character replaces it") {
+    val fn = ml"""
+      (fn [s]
+        (let-mut [!0 !1]
+          (do (set! !0 str/zero)
+              (if (str/next? :advance s !0 !0 !1)
+                  [!0 (str/slice s !1 nil)]
+                  nil))))
+    """
+    val code = renderPredicate(PackageName.parts("Test", "AliasedPosition"), fn)
+    assert(!code.contains("_BosatsuInt64"), code)
+    assert(code.linesIterator.exists(line => line.contains(",") && line.contains(" = ") &&
+      line.contains("[") && line.contains("+ 1")), code)
+  }
+
+  private def renderPredicate(pn: PackageName, mainExpr: matchless.Expr[Unit]): String = {
     val ns: CompilationNamespace[Unit] = new CompilationNamespace[Unit] {
       implicit val keyOrder: Ordering[Unit] = new Ordering[Unit] {
         def compare(x: Unit, y: Unit): Int = 0
@@ -791,17 +820,7 @@ main = before_astral
     Par.withEC {
       val rendered = PythonGen.renderAll(ns, Map.empty, Map.empty)
       val doc = rendered(())(pn)._2
-      val code = doc.render(120)
-
-      assert(code.contains("< 2"), code)
-      assert(code.contains("not"), code)
-      assert(code.contains("< 3"), code)
-      assert(code.contains("== 1"), code)
-      assert(code.contains("== 3"), code)
-      assert(code.contains("!= 1"), code)
-      assert(code.contains("!= 3"), code)
-      assert(code.contains(" or "), code)
-      assert(code.contains(" and "), code)
+      doc.render(120)
     }
   }
 
