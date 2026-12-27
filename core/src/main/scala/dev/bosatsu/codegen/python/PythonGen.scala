@@ -2,7 +2,7 @@ package dev.bosatsu.codegen.python
 
 import dev.bosatsu.matchless.Expr.{flattenApp2, isIdentity}
 import dev.bosatsu.matchless
-import cats.Monad
+import cats.{Monad, Order}
 import cats.data.{NonEmptyList, State}
 import cats.parse.{Parser => P}
 import dev.bosatsu.{
@@ -4382,7 +4382,8 @@ object PythonGen {
               Env.ifElse(ifs, elseV)
             }.flatten
           case switch @ SwitchVariant(_, _, _, _) =>
-            loop(switch.toIfElse, slotName, inlineSlots)
+            val order = Order.fromOrdering(using ns.keyOrder)
+            loop(switch.toIfElse(using order), slotName, inlineSlots)
 
           case Always.SetChain(setmuts, result) =>
             (

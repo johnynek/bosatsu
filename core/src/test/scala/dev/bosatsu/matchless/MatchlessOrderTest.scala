@@ -20,6 +20,7 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     property(s"Expr order is lawful and agrees with equality for $kind") {
       forAll(gen, gen, gen) { (a, b, c) =>
         OrderingLaws.forOrderWithEq(a, b, c)(exprEq)
+        assertEquals(MatchlessTreeDiff.eqv(a, b), exprEq.eqv(a, b))
       }
     }
   }
@@ -28,6 +29,7 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     property(s"BoolExpr order is lawful and agrees with equality for $kind") {
       forAll(gen, gen, gen) { (a, b, c) =>
         OrderingLaws.forOrderWithEq(a, b, c)(boolEq)
+        assertEquals(MatchlessTreeDiff.eqv(a, b), boolEq.eqv(a, b))
       }
     }
   }
@@ -101,6 +103,15 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     assert(order.lt(tagless, tagged))
     assert(order.gt(tagged, tagless))
     assert(!order.eqv(tagless, tagged))
+  }
+
+  test("branch equality uses binding identity while round trips preserve spelling") {
+    val plain = ml"Test/x"
+    val quoted = ml"""(global "Test" (backtick "x"))"""
+    assert(MatchlessTreeDiff.eqv(plain, quoted))
+    assert(MatchlessTreeDiff(plain, quoted).nonEmpty)
+    assert(!MatchlessTreeDiff.eqv(plain, ml"Other/x"))
+    assert(!MatchlessTreeDiff.eqv(plain, ml"Test/y"))
   }
 
   test("the supplied origin order determines equality inside projections") {
