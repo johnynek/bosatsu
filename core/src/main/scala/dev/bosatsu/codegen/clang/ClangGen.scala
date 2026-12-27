@@ -2,7 +2,7 @@ package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
 import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
-import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop}
+import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop, StringWindow}
 import ProductValues.Worker
 import dev.bosatsu.matchless
 import cats.{Eval, Functor, Monad, Order, Show, Traverse}
@@ -1392,7 +1392,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         }
 
       def cursorValue(v: StringSlice[K]): T[Code.ValueLike] =
-        cursorArgs(v.str, v.start :: v.end.toList) { xs =>
+        cursorArgs(v.str, v.positions) { xs =>
           pv(v match {
             case StringSlice(_, _, None) =>
               RuntimeIdent("bsts_string_substring_tail")(xs.head, xs(1))
@@ -2121,24 +2121,10 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             val empty: BindState = BindState(0, Nil)
           }
 
-          // Only cache dispatch for values already bound on entry. A tail
-          // call can overwrite a loop parameter, and a local can shadow an
-          // outer name. Conservatively exclude both throughout the loop.
           case class LoopCalls(
-              excluded: Set[Expr[Nothing]],
-              initialized: Set[LocalAnonMut],
+              stable: Expr[K] => Boolean,
               calls: VectorMap[Code.Expression, Code.Ident]
-          ) {
-            def stable(fn: Expr[K]): Boolean = fn match {
-              case m: LocalAnonMut => initialized(m) && !excluded(m)
-              case name: Local => !excluded(name)
-              case anon: LocalAnon => !excluded(anon)
-              // An indirect global callee may require a cached lookup.
-              // Prepare it once, just as we do for a closure slot.
-              case ClosureSlot(_) | Global(_, _, _) => true
-              case _ => false
-            }
-          }
+          )
 
           case class State(
               allValues: AllValues,
@@ -2484,16 +2470,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               loop: Expr[K],
               initialized: Set[LocalAnonMut]
           )(body: T[Code.Statement]): T[Code.Statement] = {
-            val excluded = ExprTraversal.foldNodes(loop, Set.empty[Expr[Nothing]]) {
-              case (acc, Let(name, _, _))     => acc + name.fold(identity, Local(_))
-              case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
-              case (acc, LetMut(m, _))        => acc + m
-              case (acc, LetMutBool(m, _))    => acc + m
-              case (acc, t: StringTest[K]) => acc ++ t.outputs
-              case (acc, SetMut(m, _))        => acc + m
-              case (acc, _)                   => acc
-            }
-            val current = LoopCalls(excluded, initialized, VectorMap.empty)
+            val stable = ExprAnalysis.stableLoopCallees(loop, initialized)
+            val current = LoopCalls(stable, VectorMap.empty)
             for {
               outer <- update(s => (s.copy(loopCalls = Some(current)), s.loopCalls))
               stmt <- body

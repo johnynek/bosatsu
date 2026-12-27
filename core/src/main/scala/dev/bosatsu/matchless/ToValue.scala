@@ -342,11 +342,7 @@ object ToValue {
           }
       }
 
-      // A straight-line search often has several private cursor cells.
-      // Give them dense indices at compile time and one scratch array per
-      // evaluation. A character, capture, or escaping cursor still uses
-      // the ordinary Scope. Never share scratch space between invocations.
-      private type Slots = Map[LocalAnonMut, Int]
+      import CursorBlock.Slots
       private type Step = (Scope, Array[Int]) => Boolean
 
       private def cursorRead(e: CheapExpr[F], slots: Slots): (Scope, Array[Int]) => Int =
@@ -415,60 +411,27 @@ object ToValue {
         }
       }
 
-      private def cursorBlock(root: LetMutBool[F]): Option[Scoped[Boolean]] = {
-        // Only direct cursor inputs may refer to a private cell. Reject
-        // projections, shadowing and any non-cursor use of these cells.
-        def simple(e: CheapExpr[F]): Boolean = e match {
-          case LocalAnonMut(_) => true
-          case _               => !Expr.readsMutable(e)
-        }
-        def operation(b: BoolExpr[F], slots: Slots): Option[Step] = b match {
-          case StringNext(_, _, _, Some(ch), _) if slots.contains(ch) => None
-          case t: StringTest[F] if !Expr.readsMutable(t.str) && t.positions.forall(simple) =>
-            Some(stringTest(t, slots))
-          case SetMut(m, StringSlice(str, start, end))
-              if !slots.contains(m) && !Expr.readsMutable(str) && simple(start) && end.forall(simple) =>
-            val subject = stringAt(str)
-            val i = cursorRead(start, slots)
-            val j = end.map(cursorRead(_, slots))
-            Some { (s, scratch) =>
+      private def cursorBlock(plan: CursorBlock.Plan[F]): Scoped[Boolean] = {
+        val program = plan.steps.iterator.map[Step] {
+          case CursorBlock.Step.Test(t, slots) => stringTest(t, slots)
+          case CursorBlock.Step.Slice(m, slice, slots) =>
+            val subject = stringAt(slice.str)
+            val i = cursorRead(slice.start, slots)
+            val j = slice.end.map(cursorRead(_, slots))
+            (s, scratch) => {
               val text = subject(s)
               val result = text.substring(i(s, scratch), j.fold(text.length)(_(s, scratch)))
               s.updateMut(m.ident, Str(result))
               true
             }
-          case _ => None
+        }.toArray
+        val size = plan.slotCount
+        Dynamic { scope =>
+          val scratch = new Array[Int](size)
+          var i = 0
+          while (i < program.length && program(i)(scope, scratch)) i += 1
+          i == program.length
         }
-
-        // Flatten the conjunction once. Each pending subtree retains its
-        // lexical environment. Neither compiling nor executing a long
-        // sequence of cursor tests needs a recursive call per step.
-        val steps = Array.newBuilder[Step]
-        @annotation.tailrec
-        def compile(todo: List[(BoolExpr[F], Slots)], size: Int): Option[Scoped[Boolean]] =
-          todo match {
-            case Nil =>
-              val program = steps.result()
-              Some(Dynamic { scope =>
-                val scratch = new Array[Int](size)
-                var i = 0
-                while (i < program.length && program(i)(scope, scratch)) i += 1
-                i == program.length
-              })
-            case (LetMutBool(cell, body), slots) :: rest =>
-              if (slots.contains(cell)) None
-              else compile((body, slots.updated(cell, size)) :: rest, size + 1)
-            case (And(left, right), slots) :: rest =>
-              compile((left, slots) :: (right, slots) :: rest, size)
-            case (test, slots) :: rest =>
-              operation(test, slots) match {
-                case None => None
-                case Some(step) =>
-                  steps += step
-                  compile(rest, size)
-              }
-          }
-        compile(List((root, Map.empty)), 0)
       }
 
       // evaluating boolExpr can mutate an existing value in muts
@@ -516,7 +479,7 @@ object ToValue {
           case lm @ LetMutBool(_, _) =>
             val (anonMuts, in) = lm.flatten
             val compiled = in match {
-              case And(_: StringTest[F], _) => cursorBlock(lm)
+              case And(_: StringTest[F], _) => CursorBlock.plan(lm).map(cursorBlock)
               case _ => None
             }
             compiled.getOrElse {

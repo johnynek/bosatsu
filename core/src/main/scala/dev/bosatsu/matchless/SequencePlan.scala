@@ -6,7 +6,7 @@ import cats.data.NonEmptyList
   * run can be end-anchored. Without a guard, earlier runs can commit to
   * their first match. A guard can require retrying those same runs.
   */
-private[matchless] final case class SequencePlan[G, A](
+final case class SequencePlan[G, A](
     segments: NonEmptyList[SequencePlan.Segment[G, A]],
     trailingGlob: Option[G]
 ) {
@@ -18,11 +18,15 @@ private[matchless] final case class SequencePlan[G, A](
     else (segments.init, Some(segments.last))
 }
 
-private[matchless] object SequencePlan {
+object SequencePlan {
+  /** A glob and the nonempty run of required items that follows it. */
   final case class Segment[G, A](glob: G, items: NonEmptyList[A])
 
-  // The first item proves that there is a run. Each subsequent glob
-  // either starts another run or remains the trailing capture.
+  /** Build the search after the anchored prefix. Supply the first glob and
+    * the first required item separately. For the remaining pattern, return
+    * Left for a glob and Right for a required item. As in the string and
+    * list lowerings, the input must have no adjacent globs.
+    */
   def build[P, G, A](first: G, item: A, rest: List[P])(
       split: P => Either[G, A]
   ): SequencePlan[G, A] = {

@@ -232,6 +232,43 @@ No new public externals or compiler-only functions are needed.
   guard reads, then any remaining live captures on success. Reuse values
   across the guard and body when the binding is unchanged.
 
+#### Using the plans in an external backend
+
+Start with `dev.bosatsu.codegen.CompilationSource.namespace(packages).compiled`
+for a typed package map. This runs pattern lowering, local cleanup and global
+inlining. The string and list lowerings share
+[SequencePlan](../../core/src/main/scala/dev/bosatsu/matchless/SequencePlan.scala).
+A backend consuming Matchless receives the resulting control flow. Use
+`SequencePlan.build` directly when working with patterns before lowering.
+
+The following APIs are public in `dev.bosatsu.matchless`. The
+[external backend tests](../../core/src/test/scala/example/backend/MatchlessPlanningPublicApiTest.scala)
+exercise them from a separate Scala package.
+
+- Run `SplitProducts.plan` once per top-level definition. Emit its `expr` to
+  get local product and enum splitting. A backend that can return unboxed
+  fields across calls can also use `result` and `directCalls`.
+- Match `StringLoop(fold)` on expressions and use `StringLoop.countWhen`
+  for counts. `IntLoop.plan` identifies loops with signed 64-bit range proofs.
+  Respect its entry guard and share the remaining proof budget across loops.
+  `ExprAnalysis.stableLoopCallees` identifies calls whose dispatch can be
+  prepared before a loop.
+- Match `StringWindow(plan)` on predicates to fuse a bounded literal search.
+  `StringWindow.HeadTail` recognizes a character step followed by a tail
+  slice. `StringWindow.ExactChar` recognizes an expression that can compare
+  the whole string with a literal.
+- `CursorBlock.plan` assigns temporary cursors to local slots. Each step
+  carries its own mapping from mutable cells to slots. Stop on the first
+  failed test and preserve writes from earlier steps.
+- Use `ExprTraversal.foldNodes` for structural walks, including mutable
+  binders and destinations. Use `existsValue` to look for reads and
+  `usedSlots` to identify the closure slots a lambda body needs.
+- When a plan is unavailable, emit the original operations. Use `positions`
+  on tests and slices for cursor operands, or `inputs` to include the subject.
+  Read inputs before writing any `StringTest.outputs`. For example, a
+  JavaScript backend can keep UTF-16 indices, advance by two code units
+  for a supplementary code point and slice at the saved indices.
+
 ### 2.3 Check equivalent patterns with ScalaCheck
 
 [SequencePatternLawsTest](../../core/src/test/scala/dev/bosatsu/matchless/SequencePatternLawsTest.scala)

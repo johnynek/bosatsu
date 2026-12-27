@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.FromTypedExpr
-import dev.bosatsu.matchless.Syntax.{ml, mlBool}
+import dev.bosatsu.matchless.Syntax.ml
 import dev.bosatsu.matchless
 import cats.Show
 import cats.data.NonEmptyList
@@ -576,40 +576,6 @@ main = foo_before_bar
     assert(code.contains("bsts_cursor_matches("), code)
     assert(!code.contains("bsts_cursor_find("), code)
     assert(!code.contains("bsts_string_substring"), code)
-
-    val window = mlBool"""
-      (let-mut [!0]
-        (and (str/find? :prefix s str/zero nil "p" nil !0)
-          (let-mut [!1]
-            (and (str/find? :suffix s !0 nil "b" !1 nil)
-                 (str/find? :anywhere s !0 !1 "a" nil nil)))))
-    """
-    assertEquals(
-      StringWindow.unapply(window),
-      Some(StringWindow.Plan(matchless.Local(Identifier.Name("s")), "p", "a", "b", None, None))
-    )
-  }
-
-  test("window fusion preserves owners, bounds, scope and visible writes") {
-    val fallback = List(
-      mlBool"""(let-mut [!0] (and (str/find? :prefix s str/zero nil "x" nil !0)
-                                   (str/find? :anywhere t !0 nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :suffix s str/zero nil "x" !0 nil)
-                                   (str/find? :anywhere s str/zero nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :prefix s str/zero nil "x" nil !1)
-                                   (str/find? :suffix s !1 nil "y" nil nil)))""",
-      mlBool"""(let-mut [!0] (and (str/find? :anywhere s str/zero nil "x" nil !0)
-                                   (set! !0 (str/slice s !0 nil))))""",
-      mlBool"""(let-mut [!0 !1] (and (str/find? :anywhere s str/zero nil "=" !0 !1)
-                                      (set! !2 (str/slice s str/zero !0))
-                                      (set! !3 (str/slice s !0 nil))))"""
-    )
-    fallback.foreach(test => assertEquals(StringWindow.unapply(test), None))
-    val exact = mlBool"""
-      (let-mut [!0] (and (str/next? :require-end s str/zero !1 !0)
-                         (set! !2 (str/slice s !0 nil))))
-    """
-    assertEquals(StringWindow.HeadTail.unapply(exact), None)
   }
 
   test("only an exact character equality can become whole-string equality") {

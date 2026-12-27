@@ -19,6 +19,9 @@ including guarded and capturing patterns. The
 [JSON benchmark](#json-parser) measures the complete parser. Its performance
 is still far from the target even though the individual patterns are close.
 
+The [backend guide](matchless-optimization-tasks.md#using-the-plans-in-an-external-backend)
+describes how to reuse these optimizations outside this repository.
+
 ## Reproduce
 
 From the repository root, with sbt, Python 3, Clang with LTO, and
@@ -62,7 +65,7 @@ index into the corresponding list in `laws.bosatsu`.
 To include the Matchless, evaluation and backend suites, run
 
 ```sh
-sbt 'coreJVM/testOnly dev.bosatsu.matchless.* dev.bosatsu.EvaluationTest dev.bosatsu.codegen.clang.ClangGenTest dev.bosatsu.codegen.python.PythonGenTest'
+sbt 'coreJVM/testOnly example.backend.* dev.bosatsu.matchless.* dev.bosatsu.EvaluationTest dev.bosatsu.codegen.clang.ClangGenTest dev.bosatsu.codegen.python.PythonGenTest'
 ```
 
 The tables comparing cursor and pre-cursor builds below are historical.
@@ -102,7 +105,7 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
   Prefix and suffix make no calls. The exact character predicate takes a
   direct equality path on tiny strings and supports heap strings too.
   Cursors fit in an unsigned 63-bit offset.
-- [StringWindow](../../core/src/main/scala/dev/bosatsu/codegen/clang/StringWindow.scala)
+- [StringWindow](../../core/src/main/scala/dev/bosatsu/matchless/StringWindow.scala)
   recognizes a common sequence of searches on one immutable subject.
   A single C helper tests the combined minimum width, checks the anchors,
   then searches the bounded interior. It can publish either the final
@@ -117,8 +120,9 @@ before timing. The earlier synthetic-call spike is at `d1a92e14c`.
 - [Value](../../core/src/main/scala/dev/bosatsu/matchless/ToValue.scala)
   calls native UTF-16 operations. Allocating normal mutable cells for every
   temporary position made the first implementation slower. For straight-line
-  searches the interpreter assigns private cursor slots at compile time and
-  uses one small integer array per evaluation. Captured values and escaping
+  searches [CursorBlock](../../core/src/main/scala/dev/bosatsu/matchless/CursorBlock.scala)
+  assigns private cursor slots at compile time. The interpreter uses one
+  small integer array per evaluation. Captured values and escaping
   positions still use ordinary cells. Unsupported shapes use the ordinary
   interpreter. No mutable scratch storage is shared between calls.
 - [StringLoop](../../core/src/main/scala/dev/bosatsu/matchless/StringLoop.scala)

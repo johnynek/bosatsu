@@ -93,6 +93,35 @@ object ExprAnalysis {
         false
     }
 
+  /** Find callees whose dispatch can be prepared once on entry to a loop.
+    * Pass only mutable cells known to be initialized before the loop. Use
+    * the resulting predicate for calls in this loop, outside nested lambda
+    * bodies. Their parameters and closure slots have their own scope.
+    */
+  def stableLoopCallees[A](
+      loop: Expr[A],
+      initialized: Set[LocalAnonMut]
+  ): Expr[A] => Boolean = {
+    // Exclude any binding shadowed or written anywhere in the loop.
+    val excluded = ExprTraversal.foldNodes(loop, Set.empty[Expr[Nothing]]) {
+      case (acc, Let(name, _, _))     => acc + name.fold(identity, Local(_))
+      case (acc, LetBool(name, _, _)) => acc + name.fold(identity, Local(_))
+      case (acc, LetMut(m, _))        => acc + m
+      case (acc, LetMutBool(m, _))    => acc + m
+      case (acc, t: StringTest[A])    => acc ++ t.outputs
+      case (acc, SetMut(m, _))        => acc + m
+      case (acc, _)                   => acc
+    }
+
+    (fn: Expr[A]) => fn match {
+      case m: LocalAnonMut => initialized(m) && !excluded(m)
+      case name: Local     => !excluded(name)
+      case anon: LocalAnon => !excluded(anon)
+      case ClosureSlot(_) | Global(_, _, _) => true
+      case _ => false
+    }
+  }
+
   def allNames[A](expr: Expr[A]): Set[Bindable] = {
     def loopExpr(ex: Expr[A], acc: Set[Bindable]): Set[Bindable] =
       ex match {

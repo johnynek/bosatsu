@@ -1238,7 +1238,10 @@ final case class StringSlice[+A](
 ) extends Expr[A] {
   Require(StringCursor.isOperand(start) && end.forall(StringCursor.isOperand))
 
-  def inputs: List[CheapExpr[A]] = str :: start :: end.toList
+  def inputs: List[CheapExpr[A]] = str :: positions
+
+  /** Cursor inputs in evaluation order, excluding the subject. */
+  def positions: List[CheapExpr[A]] = start :: end.toList
 
   def traverseInputs[F[_]: Applicative, B](
       f: CheapExpr[A] => F[CheapExpr[B]]
@@ -1260,7 +1263,8 @@ sealed abstract class StringTest[+A] extends BoolExpr[A] {
 
   final def inputs: List[CheapExpr[A]] = str :: positions
 
-  private[bosatsu] final def positions: List[CheapExpr[A]] = this match {
+  /** Cursor inputs in evaluation order, excluding the subject. */
+  final def positions: List[CheapExpr[A]] = this match {
     case find: StringFind[A] => start :: find.limit.toList
     case _: StringNext[A]    => start :: Nil
   }

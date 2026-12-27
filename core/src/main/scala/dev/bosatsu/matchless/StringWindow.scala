@@ -1,13 +1,18 @@
-package dev.bosatsu.codegen.clang
+package dev.bosatsu.matchless
 
-import dev.bosatsu.matchless._
 import StringFindMode.{Anywhere, Prefix, Suffix}
 
 /** A literal window with optional anchors and at most one interior search.
   * Only the final slices can escape. Each cursor must be private to the
   * predicate, and each read must use the same immutable subject.
   */
-private[clang] object StringWindow {
+object StringWindow {
+  /** Match prefix and suffix at opposite ends of owner without overlap.
+    * Find the first middle entirely between them. An empty middle matches
+    * at the end of prefix. On success, write the two gaps on either side
+    * of middle to the requested cells, excluding the anchors and middle.
+    * On failure, leave both cells untouched.
+    */
   final case class Plan(
       owner: Capture,
       prefix: String,
@@ -73,6 +78,9 @@ private[clang] object StringWindow {
     }
   }
 
+  /** Read the first code point and store the remaining string on success.
+    * The returned step omits the private cursor consumed by the slice.
+    */
   object HeadTail {
     def unapply[A](test: BoolExpr[A]): Option[(StringNext[A], LocalAnonMut)] =
       test match {
@@ -86,8 +94,9 @@ private[clang] object StringWindow {
       }
   }
 
-  // A whole-string character capture tested only for literal equality
-  // can compare the original string, including when it lives on the heap.
+  /** Replace a whole-string character capture used only for literal
+    * equality with a comparison of the original string.
+    */
   object ExactChar {
     import dev.bosatsu.Lit
     import Expr.{FalseExpr, TrueExpr}
