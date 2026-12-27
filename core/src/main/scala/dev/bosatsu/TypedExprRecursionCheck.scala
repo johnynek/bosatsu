@@ -108,8 +108,8 @@ object TypedExprRecursionCheck {
 
   /** A def body lowered to SMT. The arguments are bound to the SMT terms in
     * `intArgs`, `boolArgs` and `comparisonArgs`. `pathFacts` are the facts
-    * about the symbols: the -1, 0, 1 domain of each Comparison symbol,
-    * including the arguments'.
+    * about the symbols, including the -1, 0, 1 domain of Comparisons
+    * and definitions of shared helper results.
     */
   private[bosatsu] final case class LoweredDefBody(
       intArgs: Map[Bindable, SmtExpr.IntExpr],
@@ -286,6 +286,15 @@ object TypedExprRecursionCheck {
         sort: SmtSort
     )
 
+    // Local to one expansion. A later branch should see the original
+    // conjuncts again, even if the fallthrough check used this helper.
+    case class HelperExpansion(
+        depth: Int,
+        remaining: Int,
+        values: Map[OpaqueKey, SmtExpr.BoolExpr]
+    )
+    private val emptyExpansion = HelperExpansion(0, 4096, Map.empty)
+
     case class SmtBranchState(
         intBindings: Map[Bindable, SmtExpr.IntExpr],
         boolBindings: Map[Bindable, SmtExpr.BoolExpr],
@@ -294,6 +303,8 @@ object TypedExprRecursionCheck {
         bindingIds: Map[Bindable, Int],
         nextBindingId: Int,
         opaqueSymbols: Map[OpaqueKey, String],
+        helperRefs: Map[OpaqueKey, SmtExpr.BoolExpr],
+        expansion: HelperExpansion,
         declarations: Map[String, SmtSort],
         pathFacts: Vector[SmtExpr.BoolExpr],
         freshId: Int,
@@ -346,8 +357,8 @@ object TypedExprRecursionCheck {
 
       // `names` go out of scope: they get back the bindings they have in
       // `outer`. Symbols declared and facts added since stay. That is sound
-      // because the only facts lowering adds are the domains of fresh
-      // Comparison symbols, which hold in any scope.
+      // because lowering only adds domains for fresh Comparison symbols
+      // and definitions of fresh symbols, which hold in any scope.
       def restoreBindings(
           names: Iterable[Bindable],
           outer: SmtBranchState
@@ -387,6 +398,8 @@ object TypedExprRecursionCheck {
           Map.empty,
           1,
           Map.empty,
+          Map.empty,
+          emptyExpansion,
           Map.empty,
           Vector.empty,
           0,
@@ -2274,14 +2287,46 @@ object TypedExprRecursionCheck {
         if (last.allBindings.isEmpty) state
         else lowerBranchHitCondition(argExpr, last, state)._2
       val (fallback, state1) = lowerBody(last.expr, lastState)
-      val init = (fallback, state1.restoreBindings(last.allBindings, state))
-      val (result, end) = reversed.tail.foldLeft(init) {
-        case ((rest, st), branch) =>
-          val (hit, st1) = lowerBranchHitCondition(argExpr, branch, st)
-          val (body, st2) = lowerBody(branch.expr, st1)
-          (SmtExpr.Ite(hit, body, rest), st2.restoreBindings(branch.allBindings, st))
+      val initial = state1.restoreBindings(last.allBindings, state)
+      def arm(branch: TypedExpr.Branch[Declaration], st: SmtBranchState) = {
+        val (hit, st1) = lowerBranchHitCondition(argExpr, branch, st)
+        val (body, st2) = lowerBody(branch.expr, st1)
+        (st2.restoreBindings(branch.allBindings, st), (hit, body))
       }
-      (Some(result), end)
+
+      // Keep short matches linear. For wide matches the solver, simplifier
+      // and evaluator would all recurse through the entire chain of ites.
+      // A hit anywhere in the first half selects its first matching arm.
+      // Only inside that half may its last arm be used as a fallback.
+      val blockSize = 16
+      if (reversed.tail.lengthCompare(blockSize) < 0) {
+        val (result, end) = reversed.tail.foldLeft((fallback, initial)) {
+          case ((rest, st), branch) =>
+            val (next, (hit, body)) = arm(branch, st)
+            (SmtExpr.Ite(hit, body, rest), next)
+        }
+        (Some(result), end)
+      } else {
+        val (end, rev) = reversed.tail.mapAccumulate(initial)((st, branch) => arm(branch, st))
+        val arms = rev.reverseIterator.toVector
+        // [lo, hi) followed by default. The recursion depth is logarithmic.
+        def select(lo: Int, hi: Int, default: SmtExpr[S]): SmtExpr[S] =
+          if (hi - lo < blockSize)
+            (lo until hi).reverseIterator.foldLeft(default) { (rest, i) =>
+              val (hit, body) = arms(i)
+              SmtExpr.Ite(hit, body, rest)
+            }
+          else {
+            val mid = lo + (hi - lo) / 2
+            val anyLeft = mkOr(Vector.tabulate(mid - lo)(i => arms(lo + i)._1))
+            SmtExpr.Ite(
+              anyLeft,
+              select(lo, mid - 1, arms(mid - 1)._2),
+              select(mid, hi, default)
+            )
+          }
+        (Some(select(0, arms.size, fallback)), end)
+      }
     }
 
     private def lowerIntExpr(
@@ -2436,6 +2481,68 @@ object TypedExprRecursionCheck {
           None
       }
 
+    // A helper can use an argument more than once. Re-expanding an inner
+    // call at every occurrence can double both the lowering work and the
+    // formula size per level. Keep the first use inline (so conjunctions
+    // still split), then name a repeated compound result with one equality.
+    // The symbol is fresh and defined only in terms of earlier symbols.
+    private def lowerBoolHelper(
+        call: TypedExpr[Declaration],
+        expanded: => Option[TypedExpr[Declaration]],
+        state: SmtBranchState
+    ): (SmtExpr.BoolExpr, SmtBranchState) = {
+      val outer = state.expansion
+      def opaque = opaqueValue(call, None, SmtSort.BoolS, state)
+      if (outer.depth == 0)
+        expanded match {
+          case Some(body) =>
+            val (term, st) = lowerBoolValue(body, state.copy(expansion = outer.copy(depth = 1)))
+            (term, st.copy(expansion = emptyExpansion))
+          case None => opaque
+        }
+      else {
+        val key = opaqueKey(call, None, SmtSort.BoolS, state)
+        def remember(term: SmtExpr.BoolExpr, st: SmtBranchState) = {
+          val values = st.expansion.values.updated(key, term)
+          (term, st.copy(expansion = st.expansion.copy(depth = outer.depth, values = values)))
+        }
+
+        outer.values.get(key) match {
+          case Some(term @ (SmtExpr.BoolConst(_) | SmtExpr.Var(_))) => (term, state)
+          case Some(term) =>
+            // The definition survives with the path facts. Reuse it when
+            // lowering the same scrutinee for fallthrough and branch entry.
+            state.helperRefs.get(key) match {
+              case Some(ref) => remember(ref, state)
+              case None =>
+                val (name, st) = freshSymbol(state, "helper", SmtSort.BoolS)
+                val ref = SmtExpr.Var[SmtSort.BoolSort](name)
+                val named = st.copy(helperRefs = st.helperRefs.updated(key, ref))
+                remember(ref, named.addPathFact(SmtExpr.EqBool(ref, term)))
+            }
+          case None =>
+            // Distinct calls can also grow exponentially, e.g. forwarding
+            // and(x, x) to the next helper at each step. Bound both nesting
+            // and the total size of substituted bodies. Leaving just this
+            // call opaque preserves independent facts from its context.
+            var remaining = outer.remaining
+            def fits(body: TypedExpr[Declaration]) =
+              !TypedExpr.existsIn(body) { _ =>
+                remaining -= 1
+                remaining < 0
+              }
+            if (outer.depth >= 32 || remaining <= 0) opaque
+            else expanded match {
+              case Some(body) if fits(body) =>
+                val inner = outer.copy(depth = outer.depth + 1, remaining = remaining)
+                val (term, st) = lowerBoolValue(body, state.copy(expansion = inner))
+                remember(term, st)
+              case _ => opaque
+            }
+        }
+      }
+    }
+
     private def lowerBoolValue(
         expr: TypedExpr[Declaration],
         state: SmtBranchState
@@ -2459,20 +2566,24 @@ object TypedExprRecursionCheck {
               orOpaque(lowerBinaryBool(args, state)(table.apply))
             case Some(BoolOp.Not) =>
               orOpaque(lowerUnaryBool(args, state)(arg => simplifyBoolExpr(SmtExpr.Not(arg))))
-            case other =>
-              val expanded = other match {
-                // Substitution protects the arguments from binders in the
-                // body. The body's own free names must also still denote
-                // the values captured at the definition.
-                case Some(BoolOp.Defined(params, body, captures)) =>
-                  if (captures.forall { case (n, id) => state.bindingIds.get(n).contains(id) })
-                    inlineBody(params, body, args)
-                  else None
-                case _ => inlinedTopLevelAliasApp(fn, args, state)
-              }
+            // Substitution protects the arguments from binders in the
+            // body. The body's own free names must also still denote
+            // the values captured at the definition.
+            case Some(BoolOp.Defined(params, body, captures)) =>
+              if (!captures.forall { case (n, id) => state.bindingIds.get(n).contains(id) })
+                opaqueValue(expr, None, SmtSort.BoolS, state)
+              else if (forwardedFunction(params.toList, body).isDefined)
+                // A direct alias neither duplicates arguments nor grows the
+                // tree. Follow it in tail position without spending budget.
+                inlineBody(params, body, args) match {
+                  case Some(inlined) => lowerBoolValue(inlined, state)
+                  case None          => opaqueValue(expr, None, SmtSort.BoolS, state)
+                }
+              else lowerBoolHelper(expr, inlineBody(params, body, args), state)
+            case None =>
               // Give an unknown operand its symbol after expanding helpers,
               // so that check(n) = p(n) shares the symbol of a direct p(n).
-              expanded match {
+              inlinedTopLevelAliasApp(fn, args, state) match {
                 case Some(inlined) => lowerBoolValue(inlined, state)
                 case None          => opaqueValue(expr, None, SmtSort.BoolS, state)
               }
@@ -5789,6 +5900,22 @@ object TypedExprRecursionCheck {
       loop(expr, Nil)
     }
 
+    private def forwardedFunction(
+        params: List[Bindable],
+        body: TypedExpr[Declaration]
+    ): Option[TypedExpr[Declaration]] =
+      stripExprWrappers(body) match {
+        case TypedExpr.App(fn, args, _, _) if args.length == params.length =>
+          val forwards = params.iterator.zip(args.iterator).forall { case (name, arg) =>
+            localNameOf(arg).contains(name)
+          }
+          stripExprWrappers(fn) match {
+            case TypedExpr.Global(_, _, _, _) if forwards => Some(fn)
+            case _ => None
+          }
+        case _ => None
+      }
+
     private def directPredefAliasTarget(
         expr: TypedExpr[Declaration]
     ): Option[PredefOp] =
@@ -5796,18 +5923,7 @@ object TypedExprRecursionCheck {
         .orElse {
           collectArgGroupsAndBody(expr).flatMap { case (argGroups, body) =>
             val argNames = argGroups.iterator.flatMap(_.iterator.map(_._1)).toList
-            stripExprWrappers(body) match {
-              case TypedExpr.App(fn, args, _, _) if args.length == argNames.length =>
-                val forwardsArgs =
-                  argNames.iterator.zip(args.iterator).forall {
-                    case (argName, argExpr) =>
-                      localNameOf(argExpr).contains(argName)
-                  }
-                if (forwardsArgs) lowerablePredefOp(fn)
-                else None
-              case _ =>
-                None
-            }
+            forwardedFunction(argNames, body).flatMap(lowerablePredefOp)
           }
         }
 
@@ -5821,7 +5937,22 @@ object TypedExprRecursionCheck {
         else
           collectArgGroupsAndBody(expr).collect {
             case (NonEmptyList(params, Nil), body) =>
-              val op = Eval.later(resolvedBoolOp(expr, initial))
+              // Classifying a binary helper lowers its body. Resolve all
+              // dependencies through Eval first, including calls through
+              // helpers of other types. Then lowering sees memoized results
+              // instead of nesting .value down the call chain.
+              val op = Eval.defer {
+                val ready = body.globals.iterator.foldLeft(Eval.Unit) {
+                  case (prev, (pack, nm: Bindable)) if pack == currentPackage =>
+                    initial.topLevelLowerableAliases.get((pack, nm)) match {
+                      // Eval.void can skip evaluation. Force the dependency.
+                      case Some(dep) => prev.flatMap(_ => dep.boolOp.map(_ => ()))
+                      case None      => prev
+                    }
+                  case (prev, _) => prev
+                }
+                ready.map(_ => resolvedBoolOp(expr, initial))
+              }.memoize
               ((currentPackage, name), TopLevelAlias(params.map(_._1), body, op))
           }
       }.toMap

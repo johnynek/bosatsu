@@ -403,6 +403,29 @@ def target(x: Int, y: Int, z: Int, p: Bool, q: Comparison) -> Int:
     closed = true
   )
 
+  // The first two guards that accept 0 straddle the split in the decision
+  // tree. Positive inputs hit the second one and negative inputs hit neither.
+  regression(
+    "a wide match takes the first overlapping guard across a split",
+    {
+      val cases = (0 until 32).map { i =>
+        val guard = i match {
+          case 15 => "eq_Int(x, 0)"
+          case 16 => "cmp_Int(x, 0) matches EQ | GT"
+          case _  => s"eq_Int(x, ${i + 100})"
+        }
+        s"    case _ if $guard: $i"
+      }.mkString("\n")
+      s"""
+def target(x: Int, y: Int, z: Int, p: Bool, q: Comparison) -> Int:
+  match x:
+$cases
+    case _: -1
+"""
+    },
+    closed = true
+  )
+
   // the guard's y was the argument y, not x + 1
   regression(
     "a guard sees the names its pattern binds",
@@ -677,6 +700,38 @@ def target(a: Bool, b: Bool, c: Bool) -> Int:
         val missed = SmtExpr.Not(SmtExpr.And(args.head, SmtExpr.And(args(1), args(2))))
         assertEquals(facts.leaves(BigInt(1)), Vector[SmtExpr.BoolExpr](missed))
     }
+  }
+
+  test("nested Boolean helpers share repeated uses of the same argument") {
+    val depth = 10
+    val nested = (1 to depth).foldLeft("p")((expr, _) => s"twice($expr)")
+    def hits(body: String): LeafPathFacts = {
+      val source = s"""
+def target(p: Bool, q: Bool) -> Int:
+  def twice(x: Bool) -> Bool:
+    $body
+
+  match $nested:
+    case True: 0
+    case _: 1
+"""
+      compile(source) match {
+        case Left(err) => fail(err)
+        case Right(c)  => leafPathFacts(c).getOrElse(fail("no target def"))
+      }
+    }
+
+    val simple = hits("and(x, x)")
+    assertEquals(simple.leaves(BigInt(0)), Vector(simple.boolArgs(Identifier.Name("p"))))
+
+    // The two sides now differ. Collapsing and(a, a) alone would still
+    // leave 2^depth copies of p. Each level should cost at most two more
+    // conjuncts and one definition shared by the fallthrough and the hit.
+    val captured = hits("and(and(x, q), x)")
+    val facts = captured.leaves(BigInt(0))
+    assert(facts.contains(captured.boolArgs(Identifier.Name("p"))))
+    assert(facts.contains(captured.boolArgs(Identifier.Name("q"))))
+    assert(facts.size <= 1 + 3 * depth, s"got ${facts.size} facts at depth $depth")
   }
 
   test("a wide match keeps the earlier opaque misses in one flat conjunction") {

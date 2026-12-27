@@ -1701,6 +1701,21 @@ def run(n: Int, p: Int -> Bool) -> Int:
 """)
   }
 
+  test("Int recursion keeps the bound through nested helpers with a capture") {
+    def source(op: String) = s"""#
+def count(n: Int, flag: Bool) -> Int:
+  def gate(x: Bool) -> Bool:
+    $op($op(x, flag), x)
+
+  loop n:
+    case _ if gate(gate(gate(cmp_Int(n, 0) matches GT))): count(n.sub(1), flag)
+    case _: n
+"""
+    allowed(source("and"))
+    // At flag = True, disjunction permits the call even when n = 0.
+    intObligationFails("count")(source("or"))
+  }
+
   test("Int recursion cannot take a bound from a shadowed capture in a helper") {
     // The helper closed over the original flag. Calling bad(0, True)
     // recurses even though the flag at the call site is False.
@@ -5261,6 +5276,61 @@ main = loop(1)
   private val largeListSize = 128
 
   Platform.onJvm(
+    test("Int recursion checks long chains of top-level helpers on a small stack") {
+      val size = 256
+      val defs = (1 to size).map { i =>
+        s"""def step$i(a: Bool) -> Bool: both${i - 1}(a, True)
+def both$i(a: Bool, b: Bool) -> Bool: and(step$i(a), b)
+def positive$i(n: Int) -> Bool: positive${i - 1}(n)"""
+      }.mkString("\n")
+      recursionCheckOnSmallStack(s"""#
+def both0(a: Bool, b: Bool) -> Bool: and(a, b)
+def positive0(n: Int) -> Bool: cmp_Int(n, 0) matches GT
+$defs
+
+def count(n: Int, p: Bool) -> Int:
+  loop n:
+    case _ if both$size(positive$size(n), p): count(n.sub(1), p)
+    case _: n
+""")
+    }
+  )
+
+  test("Int recursion keeps an independent bound when helper arguments double in size") {
+    val size = 24
+    val defs = (1 to size).map { i =>
+      s"def check$i(p: Bool) -> Bool: check${i - 1}(and(p, p))"
+    }.mkString("\n")
+    def source(op: String) = s"""#
+def check0(p: Bool) -> Bool: p
+$defs
+
+def count(n: Int, flag: Bool) -> Int:
+  loop n:
+    case _ if $op(cmp_Int(n, 0) matches GT, check$size(flag)): count(n.sub(1), flag)
+    case _: n
+"""
+    allowed(source("and"))
+    intObligationFails("count")(source("or"))
+  }
+
+  Platform.onJvm(
+    test("Int recursion checks a wide match in an inline guard on a small stack") {
+      val cases =
+        (0 until 512).map(i => s"""    case "s$i": False""").mkString("\n")
+      recursionCheckOnSmallStack(s"""#
+def count(n: Int, s: String) -> Int:
+  keep = match s:
+$cases
+    case _: False
+  loop n:
+    case _ if and(cmp_Int(n, 0) matches GT, not(keep)): count(n.sub(1), s)
+    case _: n
+""")
+    }
+  )
+
+  Platform.onJvm(
     test("large list literals do not overflow recursion checker stack") {
       val items = List.fill(largeListSize)("\"x\"").mkString(", ")
       recursionCheckOnSmallStack(s"""#
@@ -5328,7 +5398,20 @@ $lets
   // Runs the recursion check on `source`, which it accepts, in a thread
   // with a small stack.
   private def recursionCheckOnSmallStack(source: String): Unit = {
-    val (fullTypeEnv, lets, stmts) = typedLetsOf(source)
+    // Use the actual input of the recursion checker. Normalization can
+    // inline a whole chain of helpers or fold a match away before the test.
+    val stmts = TestUtils.statementsOf(source)
+    val (fullTypeEnv, program) = Package.inferBodyUnopt(
+      pack,
+      TestUtils.predefResolvedImport :: Nil,
+      Nil,
+      stmts
+    ) match {
+      case Ior.Right(result) => result
+      case Ior.Left(errs)    => fail(formatErrors(source, errs))
+      case Ior.Both(errs, _) => fail(formatErrors(source, errs))
+    }
+    val lets = program.lets
     val topLevelDefs = TypedExprRecursionCheck.topLevelDefArgs(stmts)
     var failure: Option[Throwable] = None
     var result: Option[TypedExprRecursionCheck.Res[Unit]] = None

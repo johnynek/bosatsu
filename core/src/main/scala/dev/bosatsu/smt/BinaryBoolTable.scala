@@ -20,13 +20,13 @@ private[bosatsu] final case class BinaryBoolTable(
   val apply: (BoolExpr, BoolExpr) => BoolExpr =
     (ff, ft, tf, tt) match {
       case (false, false, false, false) => (_, _) => BoolConst.False
-      case (false, false, false, true)  => (a, b) => And(a, b)
+      case (false, false, false, true)  => (a, b) => if (a == b) a else And(a, b)
       case (false, false, true, false)  => (a, b) => And(a, Not(b))
       case (false, false, true, true)   => (a, _) => a
       case (false, true, false, false)  => (a, b) => And(Not(a), b)
       case (false, true, false, true)   => (_, b) => b
       case (false, true, true, false)   => (a, b) => Xor(a, b)
-      case (false, true, true, true)    => (a, b) => Or(a, b)
+      case (false, true, true, true)    => (a, b) => if (a == b) a else Or(a, b)
       case (true, false, false, false)  => (a, b) => And(Not(a), Not(b))
       case (true, false, false, true)   => (a, b) => EqBool(a, b)
       case (true, false, true, false)   => (_, b) => Not(b)
