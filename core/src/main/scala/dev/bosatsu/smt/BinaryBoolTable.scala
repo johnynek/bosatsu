@@ -15,22 +15,27 @@ private[bosatsu] final case class BinaryBoolTable(
     tf: Boolean,
     tt: Boolean
 ) derives CanEqual {
-  def apply(a: BoolExpr, b: BoolExpr): BoolExpr = {
-    def row(low: Boolean, high: Boolean): BoolExpr =
-      if (low == high) BoolConst(low)
-      else if (high) b
-      else Not(b)
-
-    // The two rows are identical, one is constant, or they are b and
-    // not(b) in some order. Use each operand at most once, even for xor.
-    if (ff == tf && ft == tt) row(ff, ft)
-    else if (ff == ft)
-      if (ff) Or(Not(a), row(tf, tt)) else And(a, row(tf, tt))
-    else if (tf == tt)
-      if (tf) Or(a, row(ff, ft)) else And(Not(a), row(ff, ft))
-    else if (ff) EqBool(a, b)
-    else Xor(a, b)
-  }
+  // Select the builder once. Each call only supplies the new operands,
+  // using each at most once.
+  val apply: (BoolExpr, BoolExpr) => BoolExpr =
+    (ff, ft, tf, tt) match {
+      case (false, false, false, false) => (_, _) => BoolConst.False
+      case (false, false, false, true)  => (a, b) => And(a, b)
+      case (false, false, true, false)  => (a, b) => And(a, Not(b))
+      case (false, false, true, true)   => (a, _) => a
+      case (false, true, false, false)  => (a, b) => And(Not(a), b)
+      case (false, true, false, true)   => (_, b) => b
+      case (false, true, true, false)   => (a, b) => Xor(a, b)
+      case (false, true, true, true)    => (a, b) => Or(a, b)
+      case (true, false, false, false)  => (a, b) => And(Not(a), Not(b))
+      case (true, false, false, true)   => (a, b) => EqBool(a, b)
+      case (true, false, true, false)   => (_, b) => Not(b)
+      case (true, false, true, true)    => (a, b) => Or(a, Not(b))
+      case (true, true, false, false)   => (a, _) => Not(a)
+      case (true, true, false, true)    => (a, b) => Or(Not(a), b)
+      case (true, true, true, false)    => (a, b) => Or(Not(a), Not(b))
+      case (true, true, true, true)     => (_, _) => BoolConst.True
+    }
 }
 
 private[bosatsu] object BinaryBoolTable {

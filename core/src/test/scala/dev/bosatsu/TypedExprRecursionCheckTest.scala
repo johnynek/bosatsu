@@ -1623,6 +1623,100 @@ def run(n: Int, xs: List[Int]) -> Int:
 """)
   }
 
+  test("Int recursion uses a bound implied by every alternative of a guard") {
+    // Neither list test is understood. Whichever alternative was true,
+    // n is positive. There is no top-level conjunction to split.
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  loop n:
+    case _ if or(
+      and(cmp_Int(n, 0) matches GT, xs matches []),
+      and(ys matches [], cmp_Int(n, 1) matches GT)
+    ): run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound implied by a local helper with three inputs") {
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool, y: Bool) -> Bool:
+    or(and(bound, x), and(bound, y))
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches [], ys matches []):
+      run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion keeps a bound when a local helper captures an unknown test") {
+    allowed("""#
+def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool) -> Bool:
+    or(and(bound, x), and(bound, ys matches []))
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches []):
+      run(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion needs a bound on every possible path through a helper") {
+    // bad(0, [], [1]) can keep taking the second alternative.
+    intObligationFails("bad")("""#
+def bad(n: Int, xs: List[Int], ys: List[Int]) -> Int:
+  def check(bound: Bool, x: Bool, y: Bool) -> Bool:
+    or(and(bound, y), x)
+
+  loop n:
+    case _ if check(cmp_Int(n, 0) matches GT, xs matches [], ys matches []):
+      bad(n.sub(1), xs, ys)
+    case _: n
+""")
+  }
+
+  test("Int recursion cannot infer a bound from the arguments of an unknown function") {
+    // A caller can supply a function that always returns True.
+    intObligationFails("bad")("""#
+def bad(n: Int, p: (Bool, Bool) -> Bool) -> Int:
+  loop n:
+    case _ if p(cmp_Int(n, 0) matches GT, True): bad(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion recognizes an unknown predicate both inline and through a helper") {
+    allowed("""#
+def run(n: Int, p: Int -> Bool) -> Int:
+  def check(x: Int) -> Bool:
+    p(x)
+
+  loop n:
+    case _ if or(cmp_Int(n, 0) matches GT, check(n)):
+      if p(n): n
+      else: run(n.sub(1), p)
+    case _: n
+""")
+  }
+
+  test("Int recursion cannot take a bound from a shadowed capture in a helper") {
+    // The helper closed over the original flag. Calling bad(0, True)
+    // recurses even though the flag at the call site is False.
+    intObligationFails("bad")("""#
+def bad(n: Int, flag: Bool) -> Int:
+  def check(bound: Bool, x: Bool) -> Bool:
+    or(flag, and(bound, x))
+
+  loop n:
+    case _:
+      flag = False
+      if check(cmp_Int(n, 0) matches GT, not(flag)): bad(n.sub(1), True)
+      else: n
+""")
+  }
+
   test("Int recursion cannot assume an inline helper ignores captured values") {
     // At flag = True this guard is always true, even for n <= 0.
     intObligationFails("bad")("""#
