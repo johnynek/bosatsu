@@ -7,6 +7,13 @@ not for machine parsing or stable serialization.
 
 ## Quick start
 
+In a [new project](getting_started.html), use the launcher in the project
+root. For example, to inspect the delivery fee from the quickstart, run
+`./bosatsu eval --main MyLib/Delivery::quote`.
+
+The commands below use the Bosatsu compiler checkout. Run `sbt cli/assembly`
+first to build the compiler used by `./bosatsuj`.
+
 1. Typecheck while iterating:
 
 ```bash
@@ -42,7 +49,7 @@ Passing args to `--run`:
 
 ## Finding values to inspect
 
-Use `show` to discover exported values in a package:
+Use `show` to see which definitions remain in the compiled package:
 
 ```bash
 ./bosatsuj show --name core_alpha --package Bosatsu/Array --color none
@@ -57,7 +64,7 @@ All examples below were run from this repository root.
 ### 1) Small scalar-like value (`Char`)
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::delete_char --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Char::delete_char --color none
 ```
 
 ```text
@@ -67,7 +74,7 @@ All examples below were run from this repository root.
 ### 2) Function values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::char_to_Int --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Char::char_to_Int --color none
 ```
 
 ```text
@@ -79,7 +86,7 @@ All examples below were run from this repository root.
 ### 3) External `Array` values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array::a5 --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Array::a5 --color none
 ```
 
 ```text
@@ -89,11 +96,11 @@ All examples below were run from this repository root.
 ### 4) `Prog` values (opaque)
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Prog::unit --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
 ```
 
 ```text
-Prog(...): forall a: *, b: *. Bosatsu/Prog::Prog[a, b, ()]
+Prog(...): forall a: *. Bosatsu/Prog::Prog[a, ()]
 ```
 
 `Prog` is an external effectful representation, so eval prints an opaque form.
@@ -101,7 +108,7 @@ Prog(...): forall a: *, b: *. Bosatsu/Prog::Prog[a, b, ()]
 ### 5) Larger structured values
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --color none
 ```
 
 Excerpt:
@@ -109,16 +116,14 @@ Excerpt:
 ```text
 Workflow {
     jobs: WorkflowJobs {
-            test: WorkflowJobsTest {
-                    runs-on: 'ubuntu-latest',
-                    steps: [Step { ... }, Step { ... }, ...],
+            typedAstCompatibility: WorkflowJobsTypedAstCompatibility {
                     ...
 ```
 
 You can also evaluate package mains that are large test structures:
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Array --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Array --color none
 ```
 
 ## Common gotchas
@@ -128,7 +133,7 @@ You can also evaluate package mains that are large test structures:
 This fails:
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Bool::True --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Bool::True --color none
 ```
 
 With:
@@ -140,12 +145,19 @@ Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value
 ### Missing values are reported directly
 
 ```bash
-./bosatsuj eval --name core_alpha --repo_root /Users/oscar/code/bosatsu --main Bosatsu/Char::missing --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Char::missing --color none
 ```
 
 ```text
 value Bosatsu/Char::missing not found
 ```
+
+A private value can also disappear when the compiler inlines it into its
+callers. In the quickstart project, compare
+`./bosatsu show --package MyLib/Delivery` with
+`./bosatsu show --package MyLib/Delivery --no-opt` to see which definitions
+survive optimization. To evaluate a missing private value while debugging,
+temporarily add it to the package's `export` list.
 
 ### Output format is for humans
 

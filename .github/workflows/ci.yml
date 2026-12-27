@@ -22,6 +22,7 @@ jobs:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           sbt "intdecideJVM/test; coreJVM/test; cli/test; doc; paradox"
+          python3 scripts/check_docs.py
     strategy:
       matrix:
         java:
