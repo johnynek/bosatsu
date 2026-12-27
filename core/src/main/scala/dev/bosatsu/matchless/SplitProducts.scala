@@ -282,12 +282,12 @@ object SplitProducts {
     val matches = mutable.Map.empty[Ref, EnumMatch[A]]
     val loopResults = mutable.Map.empty[LocalAnonMut, EnumMatch[A]]
     var payloadReads = List.empty[(Ref, Int, Ref)]
-    var next = 0L
+    var largestId = -1L
     def use(id: Ref): Uses =
       uses.getOrElseUpdate(id, {
         id match {
-          case LocalAnon(n)    => next = next.max(n + 1)
-          case LocalAnonMut(n) => next = next.max(n + 1)
+          case LocalAnon(n)    => largestId = largestId.max(n)
+          case LocalAnonMut(n) => largestId = largestId.max(n)
           case Local(_)        => ()
         }
         new Uses
@@ -507,7 +507,7 @@ object SplitProducts {
     val layouts = enums.iterator.map { case (id, m) => id -> m.layout(sizes) }.toMap
     val body =
       if (sizes.isEmpty && layouts.isEmpty) expr
-      else rewrite(expr, sizes, layouts, carried.result(), next)
+      else rewrite(expr, sizes, layouts, carried.result(), largestId + 1, uses.contains)
     new Plan(body, calls.result())
   }
 
@@ -516,10 +516,16 @@ object SplitProducts {
       sizes: Map[Ref, Int],
       enums: Map[Ref, EnumLayout],
       carried: Map[Ref, List[Int]],
-      first: Long
+      first: Long,
+      used: Ref => Boolean
   ): Expr[A] = {
     var next = first
     def fresh(): Long = {
+      // Decoded IDs can span all of Long. After wrapping past Long.MaxValue
+      // we can no longer assume the remaining IDs are free. C uses a single
+      // namespace for immutable locals and mutable slots.
+      if (next < 0L)
+        while (used(LocalAnon(next)) || used(LocalAnonMut(next))) next += 1
       val n = next
       next += 1
       n

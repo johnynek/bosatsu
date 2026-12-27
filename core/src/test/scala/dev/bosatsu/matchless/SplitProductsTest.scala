@@ -202,6 +202,21 @@ class SplitProductsTest extends munit.FunSuite {
     }
   }
 
+  test("fresh payload bindings cannot shadow anonymous locals at either end of Long") {
+    val expr = ml"""
+      (let [%9223372036854775806 1
+            %9223372036854775807 2
+            %-9223372036854775808 3
+            %0 (enum 1 [0 1] %9223372036854775806)]
+        (if (and (int/= $payload 1) (int/= %-9223372036854775808 3))
+          %9223372036854775807
+          0))
+    """
+    val split = checkEnum(ml"(let-mut [!-9223372036854775807] $expr)", 2)
+    val locals = ExprTraversal.allLocalAnonIds(split)
+    assert(locals.intersect(ExprTraversal.allLocalAnonMutIds(split)).isEmpty)
+  }
+
   test("without a match every read must project the constructed variant") {
     val fresh = ml"(enum 1 [1 1] 1)"
     val read = ml"(get-enum %0 1 0 [1 1])"
