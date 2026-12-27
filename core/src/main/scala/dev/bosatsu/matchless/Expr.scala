@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import cats.{Applicative, Id, Order}
+import cats.{Applicative, Eq, Id, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
@@ -1079,7 +1079,9 @@ case class SwitchVariant[+A](
     s"SwitchVariant variants must be in [0, $familySize), found: $caseVariants"
   )
 
-  def toIfElse: Expr[A] = {
+  // Only lowering needs equality. Widen the input to Eq so the switch
+  // remains covariant and the result keeps its original scope type.
+  def toIfElse[B >: A: Eq]: Expr[A] = {
     val caseMap = cases.toList.toMap
     // A missing case without default is unreachable in well-typed lowered matches.
     // Keep this total by reusing one branch if such a gap remains.
@@ -1093,7 +1095,7 @@ case class SwitchVariant[+A](
       var idx = from + 1
       var isSame = true
       while (isSame && (idx < until)) {
-        isSame = first.equals(variantBranches(idx))
+        isSame = MatchlessTreeDiff.eqv[B](first, variantBranches(idx))
         idx = idx + 1
       }
       if (isSame) Some(first) else None
@@ -1107,7 +1109,7 @@ case class SwitchVariant[+A](
           val split = from + ((until - from) / 2)
           val left = build(from, split)
           val right = build(split, until)
-          if (left.equals(right)) left
+          if (MatchlessTreeDiff.eqv[B](left, right)) left
           else {
             val leftVariants =
               NonEmptyList.fromListUnsafe((from until split).toList)

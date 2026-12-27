@@ -13,8 +13,7 @@ import dev.bosatsu.{
   TypedExpr,
   Value
 }
-import cats.Eval
-import cats.Order
+import cats.{Eq, Eval, Order}
 import Syntax.{ml, mlBool}
 import cats.data.NonEmptyList
 import dev.bosatsu.graph.Toposort
@@ -1495,6 +1494,47 @@ main = three
       assertMatchlessFromLetNoStackOverflow(nestedTypedLet(depth), stackBytes)
     }
   )
+
+  test("SwitchVariant.toIfElse compares nested global scopes using Eq") {
+    final class Scope(val id: Int) {
+      override def equals(other: Any): Boolean = sys.error("host equals")
+      override def hashCode(): Int = sys.error("host hashCode")
+    }
+    given Eq[Scope] = Eq.by(_.id)
+
+    val selector = LocalAnon(0L)
+    val family = List.fill(4)(0)
+    def arm(id: Int): Expr[Scope] = {
+      val ref = Global(new Scope(id), PackageName.PredefName, Identifier.Name("f"))
+      val local = LocalAnon(1L)
+      Let(Left(local), ref, local)
+    }
+
+    def lower(a: Int, b: Int, c: Int, d: Int): Expr[Scope] =
+      SwitchVariant(
+        selector,
+        family,
+        NonEmptyList.of(0 -> arm(a), 1 -> arm(b), 2 -> arm(c)),
+        Some(arm(d))
+      ).toIfElse
+
+    MatchlessEdnLaws.exact(lower(1, 1, 1, 1), arm(1))
+
+    // Two uniform halves force comparison of the rebuilt branches too.
+    def check(a: Int, b: Int, c: Int, d: Int): Unit = {
+      val lowered = lower(a, b, c, d)
+      val calls = family.indices.toVector.map { tag =>
+        Let(selector, MakeEnum(tag, family), lowered)
+      }
+      val results = ToValue.traverse(calls) { (scope, _, _) =>
+        Eval.now(Value.VInt(scope.id))
+      }
+      assertEquals(results.map(_.value), Vector(a, b, c, d).map(Value.VInt(_)))
+    }
+    check(1, 1, 2, 2)
+    check(1, 2, 1, 2)
+    check(1, 2, 3, 4)
+  }
 
   test("SwitchVariant.toIfElse preserves ToValue semantics") {
     val switchExpr = ml"""
