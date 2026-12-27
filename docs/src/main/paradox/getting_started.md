@@ -104,8 +104,8 @@ Commit the launcher, `.bosatsu_version`, `.gitignore`, `bosatsu_libs.json`
 and `src/`. On another machine, choose a platform in `.bosatsu_platform`
 and run `./bosatsu --fetch` before testing.
 
-- Continue with [Writing Bosatsu in 5 minutes](writing_bosatsu_5_minutes.html)
-  or the [Language Guide](language_guide.html).
+- [Build a project](projects.html) with the standalone CLI or Bazel, or
+  [explore the language](learn.html) through short examples.
 - Run `./bosatsu --help` to explore project commands and
   `./bosatsu init --help` for initialization options such as `--repo_root`.
 - For a debug runtime, use `./bosatsu c-runtime install --profile debug`.

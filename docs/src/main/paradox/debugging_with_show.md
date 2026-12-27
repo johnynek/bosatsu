@@ -249,7 +249,3 @@ practical way to confirm code that should compile to loops in backends.
 
 For package headers, compiled signatures and C emission, see
 [Compiler commands for build tools](build_tools.html).
-
-@@@ index
-* [Compiler commands for build tools](build_tools.md)
-@@@

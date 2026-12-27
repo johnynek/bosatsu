@@ -1,4 +1,4 @@
-"""Check the public API, links and quickstart after sbt docs/paradox."""
+"""Check the public API, navigation and introductory examples after sbt docs/paradox."""
 
 import json
 import re
@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 
 SITE = Path("docs/target/paradox/site/main").resolve()
+SOURCE = Path("docs/src/main/paradox")
 BASE = "https://johnynek.github.io/bosatsu/"
 API = SITE / "generated/core_alpha"
 
@@ -32,6 +33,10 @@ class Page(HTMLParser):
             self.anchors.add(attrs["name"])
         if tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs["href"])
+        if tag == "link" and attrs.get("rel") == "stylesheet":
+            self.links.add(attrs["href"])
+        if tag == "script" and "src" in attrs:
+            self.links.add(attrs["src"])
         if tag == "a" and "href" in attrs:
             self.links.add(attrs["href"])
         if tag == "meta" and attrs.get("http-equiv") == "refresh":
@@ -42,6 +47,9 @@ def check_site():
     config = json.loads(Path("test_workspace/core_alpha_conf.json").read_text())
     packages = set(config["exported_packages"]) | {"Bosatsu/Predef"}
     pages = {path: Page(path) for path in SITE.rglob("*.html")}
+    guide = pages[SITE / "language_guide.html"]
+    if "language_guide.html#pattern-matching" not in guide.links:
+        raise SystemExit("The language guide outline is missing section links")
     index = pages[API / "index.html"]
     for name in sorted(packages):
         if f"{name}.html" not in index.links:
@@ -55,6 +63,11 @@ def check_site():
             raise SystemExit(f"API files differ from exports: {sorted(files ^ expected)}")
 
     for path, page in pages.items():
+        if not page.redirect:
+            root = "../" * len(path.parent.relative_to(SITE).parts)
+            for link in (BASE + "compiler/", root + "generated/core_alpha/index.html"):
+                if link not in page.links:
+                    raise SystemExit(f"{path}: missing quick link {link}")
         expected = page.redirect or BASE + path.relative_to(SITE).as_posix()
         if page.canonicals != [expected]:
             raise SystemExit(f"{path}: expected canonical {expected}, got {page.canonicals}")
@@ -71,11 +84,18 @@ def check_site():
                 raise SystemExit(f"{path}: missing link target {link}")
 
 
+def examples(path):
+    markdown = path.read_text(encoding="utf-8")
+    return re.findall(r"^```bosatsu\n(.*?)^```$", markdown, re.M | re.S)
+
+
 def check_quickstart():
     # Exercise the documented source with the freshly built compiler. Avoid
     # executing shell snippets or downloading release binaries in PR builds.
-    guide = Path("docs/src/main/paradox/getting_started.md").read_text()
-    (source,) = re.findall(r"^```bosatsu\n(.*?)^```$", guide, re.M | re.S)
+    (source,) = examples(SOURCE / "getting_started.md")
+    (intro,) = examples(SOURCE / "index.md")
+    if intro not in source or intro not in examples(Path("README.md")):
+        raise SystemExit("The README and homepage should use the tested quickstart example")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "Delivery.bosatsu"
         path.write_text(source, encoding="utf-8")
@@ -89,6 +109,35 @@ def check_quickstart():
         subprocess.run(["./bosatsuj", "tool", "test", *args], check=True)
 
 
+def check_browser_lesson():
+    # The browser supplies a package header and evaluates the final binding.
+    broken, express_case, assertion = examples(SOURCE / "start.md")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "WebDemo.bosatsu"
+        args = ["--input", str(path), "--color", "none"]
+        evaluate = ["./bosatsuj", "tool", "eval", *args, "--main_file", str(path)]
+        source = "package WebDemo\n\n" + broken
+        path.write_text(source, encoding="utf-8")
+        result = subprocess.run(
+            evaluate, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        if result.returncode == 0 or "non-total match, missing: Express" not in result.stdout:
+            raise SystemExit(f"Expected a missing Express case, got {result.stdout}")
+
+        fixed = source.replace(
+            "\n\nquote = fee(Shipping)", f"\n{express_case}\nquote = fee(Express)"
+        )
+        path.write_text(fixed, encoding="utf-8")
+        quote = subprocess.check_output(evaluate, text=True).strip()
+        if quote != "10: Bosatsu/Predef::Int":
+            raise SystemExit(f"Unexpected browser lesson result: {quote}")
+        path.write_text(fixed + "\n" + assertion, encoding="utf-8")
+        subprocess.run(
+            ["./bosatsuj", "tool", "test", *args, "--test_file", str(path)], check=True
+        )
+
+
 if __name__ == "__main__":
     check_site()
     check_quickstart()
+    check_browser_lesson()

@@ -1,0 +1,43 @@
+# Learn
+
+@@@ index
+* [Writing Bosatsu in 5 minutes](writing_bosatsu_5_minutes.md)
+* [Language Guide](language_guide.md)
+* [Naming Bosatsu APIs](naming_conventions.md)
+* [Recursion in Bosatsu](recursion.md)
+@@@
+
+If you know Python and functional programming, take the
+[five-minute tour](writing_bosatsu_5_minutes.html). For a first encounter
+with pattern matching, [try a small change](start.html) in the browser.
+
+## Reading a function
+
+Start with [bindings](language_guide.html#bindings) and
+[functions](language_guide.html#functions). Values are immutable.
+When you see `quote.eq_Int(5)`, read it as `eq_Int(quote, 5)`.
+The name comes from [Predef](generated/core_alpha/Bosatsu/Predef.html),
+which every package can use.
+
+Operators are functions too. In the
+[Project Euler example](https://github.com/johnynek/bosatsu/blob/main/test_workspace/euler1.bosatsu),
+`operator % = mod_Int` gives the remainder function its infix spelling.
+
+## Modeling data
+
+A struct groups fields that belong together. An enum lists alternatives.
+Learn how to [define both](language_guide.html#custom-data-types) and
+[match on their contents](language_guide.html#pattern-matching).
+When you design an API, see [naming conventions](naming_conventions.html)
+for advice on constructors, functions and choosing between `Int` and `Int64`.
+
+## Working with repetition and effects
+
+For a computation over a list, try a comprehension or a fold first.
+If you need recursion, the compiler must be able to prove that it terminates.
+[Recursion in Bosatsu](recursion.html) shows how to express that progress
+for lists, trees, strings and integers.
+
+Termination of a pure function doesn't put a time limit on waiting for input.
+Read about [effects and `Prog`](language_guide.html#purity-effects-and-prog)
+to see where a running program can interact with the outside world.

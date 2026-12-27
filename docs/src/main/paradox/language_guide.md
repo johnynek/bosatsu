@@ -1260,7 +1260,7 @@ propagated through callers. That would make the safety/power trade-off explicit.
 Our bias is strongly toward safety; if you want maximum unrestricted power, this
 is likely not the right language.
 
-# Note on Totality
+## Note on Totality
 Totality is an interesting property that limits a language from being turing
 complete, however, it is not obvious if that is much of a practical limit.
 People often criticize fully general languages for configuration, but it is not
