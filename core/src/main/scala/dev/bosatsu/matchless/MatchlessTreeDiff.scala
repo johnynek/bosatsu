@@ -4,14 +4,24 @@ import cats.Eq
 import dev.bosatsu.{Identifier, Lit}
 import dev.bosatsu.Identifier.Bindable
 
-/** Independent of the EDN representation. Compare the fields at each node and
-  * queue the children, so even a very deep mismatch has a useful path.
+/** Compare the fields at each node and queue its children. Only the exact
+  * comparison for round trips needs spelling differences and diagnostic paths.
   */
 private[matchless] object MatchlessTreeDiff {
   type Node[A] = ExprOrBool[A]
+  private type Path = List[String]
+
+  def eqv[A: Eq](left: Node[A], right: Node[A]): Boolean =
+    mismatch(left, right, exact = false).isEmpty
+
+  def apply[A: Eq](left: Node[A], right: Node[A]): Option[String] =
+    mismatch(left, right, exact = true).map { path =>
+      val location = ("root" :: path.reverse).mkString(".")
+      s"different constructors or fields at $location"
+    }
 
   // Identifier equality intentionally equates some distinct spellings.
-  private def name(a: Bindable, b: Bindable): Boolean =
+  private def sameSpelling(a: Bindable, b: Bindable): Boolean =
     (a, b) match {
       case (Identifier.Name(x), Identifier.Name(y))             => x == y
       case (Identifier.Operator(x), Identifier.Operator(y))     => x == y
@@ -20,25 +30,31 @@ private[matchless] object MatchlessTreeDiff {
       case _ => false
     }
 
-  private def binder(
-      a: Either[LocalAnon, Bindable],
-      b: Either[LocalAnon, Bindable]
-  ): Boolean = (a, b) match {
-    case (Left(x), Left(y))   => x.ident == y.ident
-    case (Right(x), Right(y)) => name(x, y)
-    case _                    => false
-  }
+  private def mismatch[A: Eq](
+      left: Node[A],
+      right: Node[A],
+      exact: Boolean
+  ): Option[Path] = {
+    def name(a: Bindable, b: Bindable): Boolean =
+      if (exact) sameSpelling(a, b) else a == b
 
-  def apply[A: Eq](left: Node[A], right: Node[A]): Option[String] = {
-    type Path = List[String]
+    def binder(
+        a: Either[LocalAnon, Bindable],
+        b: Either[LocalAnon, Bindable]
+    ): Boolean = (a, b) match {
+      case (Left(x), Left(y))   => x.ident == y.ident
+      case (Right(x), Right(y)) => name(x, y)
+      case _                    => false
+    }
+
     var pending: List[(Node[A], Node[A], Path)] = (left, right, Nil) :: Nil
 
     def compare(x: Node[A], y: Node[A], path: Path): Boolean = {
       def matches(test: PartialFunction[Node[A], Boolean]): Boolean =
         test.applyOrElse(y, _ => false)
 
-      def child(label: String, a: Node[A], b: Node[A]): Unit =
-        pending = (a, b, label :: path) :: pending
+      inline def child(inline label: String, a: Node[A], b: Node[A]): Unit =
+        pending = (a, b, if (exact) label :: path else Nil) :: pending
 
       def children(label: String, as: List[Expr[A]], bs: List[Expr[A]]): Boolean =
         as.length == bs.length && {
@@ -52,7 +68,8 @@ private[matchless] object MatchlessTreeDiff {
       // children. The right node must have the same constructor.
       x match {
         case Global(a, p, n) => matches { case Global(b, q, m) =>
-          Eq[A].eqv(a, b) && p.parts.toList == q.parts.toList && name(n, m)
+          Eq[A].eqv(a, b) && name(n, m) &&
+            (if (exact) p.parts.toList == q.parts.toList else p == q)
         }
         case Local(a) => matches { case Local(b) => name(a, b) }
         case LocalAnon(a) => matches { case LocalAnon(b) => a == b }
@@ -172,10 +189,8 @@ private[matchless] object MatchlessTreeDiff {
     while (pending.nonEmpty) {
       val (a, b, path) = pending.head
       pending = pending.tail
-      if (!compare(a, b, path)) {
-        val location = ("root" :: path.reverse).mkString(".")
-        return Some(s"different constructors or fields at $location")
-      }
+      // Multiple tags often share the same default subtree.
+      if ((a ne b) && !compare(a, b, path)) return Some(path)
     }
     None
   }
