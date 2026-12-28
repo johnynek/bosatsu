@@ -380,7 +380,7 @@ lazy val docs = (project in file("docs"))
         s"generated ${markdownFiles.size} markdown files into $paradoxGeneratedRoot"
       )
     },
-    // Copies generated markdown into the site, so it must not be cached either.
+    // Copies generated markdown and indexes rendered articles on every build.
     Compile / paradox := Def.uncached {
       val paradoxResult = (Compile / paradox)
         .dependsOn(Compile / generateCoreAlphaParadoxDocs)
@@ -435,6 +435,11 @@ lazy val docs = (project in file("docs"))
                |""".stripMargin
           )
         }
+      }
+      val repoRoot = (LocalRootProject / baseDirectory).value
+      val indexDocs = Seq("python3", "scripts/docs_search.py", paradoxSiteRoot.getAbsolutePath)
+      if (Process(indexDocs, repoRoot).! != 0) {
+        sys.error("failed to build documentation search index")
       }
       paradoxResult
     },
