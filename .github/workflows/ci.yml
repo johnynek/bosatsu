@@ -151,8 +151,8 @@ jobs:
       # The tests run the build the site is deployed from: the tree-sitter
       # grammar compiled to WebAssembly, and the editor's script.
       - name: "build and test the playground editor"
-        working-directory: jsui/editor
         run: |
+          cd jsui/editor
           npm ci
           npm run check
           npm test
