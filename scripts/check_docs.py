@@ -18,6 +18,7 @@ API = SITE / "generated/core_alpha"
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
+        self.path = path
         self.canonicals = []
         self.links = set()
         self.anchors = set()
@@ -27,6 +28,12 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        # Paradox emits a bare pre for an unlabelled fence. Even an explicit
+        # text fence gets the wrapper and opts out of highlighting with nocode.
+        if tag == "pre" and "prettyprint" not in attrs.get("class", "").split():
+            raise SystemExit(
+                f"{self.path}:{self.getpos()[0]}: label the code fence with a language or text"
+            )
         if "id" in attrs:
             self.anchors.add(attrs["id"])
         if tag == "a" and "name" in attrs:
