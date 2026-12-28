@@ -453,8 +453,25 @@ x""")
       List("k", "a", "c"),
       List("k", "a", "b", "c")
     )
+    law("{k: v, ..d}", List("k", "v", "d"), List("k", "v", "d"))
+    law("{b: b for b in c, ..b}", List("b", "c"), List("b", "c"))
+    law("{b: b for b in c, ..d}", List("c", "d"), List("b", "c", "d"))
     law("Foo { a }", List("a"), List("a"))
     law("Foo { a: b }", List("b"), List("b"))
+  }
+
+  test("a comprehension binding does not shadow the dict base") {
+    val parser = Declaration.parser("")
+    val comp = unsafeParse(parser, "{d: d for d in xs if keep(d), ..d}")
+    val sub = Declaration.substitute(
+      Identifier.Name("d"),
+      unsafeParse(parser, "base").toNonBinding,
+      comp
+    )
+    assertEquals(
+      sub.map(_.toDoc.render(80)),
+      Some("{d: d for d in xs if keep(d), ..base}")
+    )
   }
 
   test("cached hashCode on hot Declaration nodes matches equality") {

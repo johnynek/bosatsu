@@ -16,6 +16,7 @@ export (
   mulf,
   divf,
   cmp_Float64,
+  float64_Dict,
   eq_Float64,
   float64_bits_to_Int,
   float32_bits_to_Float64,
@@ -107,6 +108,8 @@ def divf(a: Float64, b: Float64) -> Float64:
 
 def cmp_Float64(a: Float64, b: Float64) -> Comparison:
   cmp_Float64_predef(a, b)
+
+float64_Dict: forall v. Dict[Float64, v] = empty_Dict(Order(cmp_Float64))
 
 inf: Float64 = ∞
 neg_inf: Float64 = -∞

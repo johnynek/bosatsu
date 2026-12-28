@@ -542,6 +542,45 @@ class ParserTest extends ParserTestBase {
     // check("Ze8lujlrbo {wlqOvp: {}}")
   }
 
+  test("dict bases round trip after entries or the entire comprehension") {
+    val parser = Declaration.parser("").map(_.replaceRegions(emptyRegion))
+    List(
+      "{k: v, ..base}",
+      "{k: v .. base}",
+      "{x: a, y: b, ..empty_Dict(ord)}",
+      "{k: v for (k, v) in pairs, ..base}",
+      "{k: v for (k, v) in pairs if keep(k), ..base}",
+      "{k: v, .. .NaN}"
+    ).foreach(roundTripExact(parser, _))
+    roundTrip(parser, "{x: a, # comment\n y: b,\n .. base,\n}", lax = false)
+    roundTrip(
+      parser,
+      "{k: v for k in keys if keep(k),\n # comment\n ..base,}",
+      lax = false
+    )
+    val parsed = unsafeParse(parser, "{k: v, ..base}")
+    parsed match {
+      case Declaration.DictDecl(_, Some(from)) =>
+        assertEquals(from.region, emptyRegion)
+      case other => fail(s"missing dict update source: $other")
+    }
+  }
+
+  test("dict bases require entries and a single final update expression") {
+    val parser = Declaration.parser("")
+    List(
+      "{..base}",
+      "{..base, k: v}",
+      "{k: v, ..}",
+      "{k: v, ...base}",
+      "{k: v, ..base, x: y}",
+      "{k: v, ..base, ..other}",
+      "{k: v, ..base for k in keys}",
+      "{k: v for k in keys, ..base, ..other}",
+      "[k for k in keys, ..base]"
+    ).foreach(src => assert(parser.parseAll(src).isLeft, src))
+  }
+
   test("Declaration.toPattern rejects record constructor updates") {
     val ordinary = unsafeParse(Declaration.parser(""), "Foo { a: 1 }")
       .asInstanceOf[Declaration.NonBinding]

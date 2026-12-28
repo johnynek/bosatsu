@@ -422,7 +422,13 @@ object Generators {
         ListLang.Comprehension(ListLang.KVPair(k, v), b, c, None)
       }
 
-    Gen.oneOf(cons, comp).map(Declaration.DictDecl(_)(using emptyRegion))
+    Gen.oneOf(cons, comp).flatMap { body =>
+      val base = body match {
+        case ListLang.Cons(Nil) => Gen.const(None)
+        case _                  => Gen.option(dec)
+      }
+      base.map(Declaration.DictDecl(body, _)(using emptyRegion))
+    }
   }
 
   def varOrParens(decl: Gen[Declaration]): Gen[NonBinding] =
@@ -1125,10 +1131,10 @@ object Generators {
           items.map(_.value).to(LazyList)
         case ListDecl(ListLang.Comprehension(a, _, c, d)) =>
           (a.value :: c :: d.toList).to(LazyList)
-        case DictDecl(ListLang.Cons(items)) =>
-          items.to(LazyList).flatMap(kv => LazyList(kv.key, kv.value))
-        case DictDecl(ListLang.Comprehension(a, _, c, d)) =>
-          (a.key :: a.value :: c :: d.toList).to(LazyList)
+        case DictDecl(ListLang.Cons(items), base) =>
+          items.to(LazyList).flatMap(kv => LazyList(kv.key, kv.value)) ++ base
+        case DictDecl(ListLang.Comprehension(a, _, c, d), base) =>
+          (a.key :: a.value :: c :: d.toList).to(LazyList) ++ base
         case RecordConstructor(n, args, updateFrom) =>
           def fromArg(arg: RecordArg): LazyList[Declaration] =
             arg match {

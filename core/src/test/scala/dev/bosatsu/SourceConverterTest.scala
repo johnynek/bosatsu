@@ -866,6 +866,9 @@ main = later(())"""
     )
   }
 
+  private def mainWithPredef(code: String): Expr[Unit] =
+    mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
+
   test("dict literals desugar to add_key calls in source order") {
     // Later duplicate keys must replace earlier ones, exactly as chained
     // add_key calls do, so the literal must insert entries left to right.
@@ -877,14 +880,11 @@ main = later(())"""
       )
     } yield entries
 
-    def mainWithPredef(code: String): Expr[Unit] =
-      mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
-
     def law(entries: List[(String, Int)]): Unit = {
       val literal = entries
         .map { case (key, value) => s"\"$key\": $value" }
         .mkString("{", ", ", "}")
-      val inserted = entries.foldLeft("empty_Dict(string_Order)") {
+      val inserted = entries.foldLeft("string_Dict") {
         case (dict, (key, value)) => s"$dict.add_key(\"$key\", $value)"
       }
       assertEquals(
@@ -898,6 +898,38 @@ main = later(())"""
     law(List("a" -> 1, "b" -> 2, "a" -> 3))
 
     forAll(genEntries)(law)
+  }
+
+  test("dict comprehensions default to the shared string_Dict") {
+    val body = "int_to_String(x): x for x in [1, 2]"
+    assertEquals(
+      mainWithPredef(s"main = {$body}"),
+      mainWithPredef(s"main = {$body, ..string_Dict}")
+    )
+  }
+
+  test("dict updates use the base once, outside the comprehension step") {
+    val base = "int_Dict.add_key(0, 10)"
+    assertEquals(
+      mainWithPredef(s"main = {1: 20, 1: 30, ..$base}"),
+      mainWithPredef(s"main = $base.add_key(1, 20).add_key(1, 30)")
+    )
+
+    val comp = mainWithPredef(
+      s"main = {x: x for x in [1, 2] if eq_Int(x, 1), ..$base}"
+    )
+    comp match {
+      case Expr.App(
+            Expr.Global(pack, Identifier.Name("foldl_List"), _),
+            NonEmptyList(_, start :: step :: Nil),
+            _
+          ) =>
+        assertEquals(pack, PackageName.PredefName)
+        assertEquals(start, mainWithPredef(s"main = $base"))
+        val seed = (pack, Identifier.Name("int_Dict"))
+        assert(!Expr.globalRefs(step).contains(seed))
+      case other => fail(s"expected a dictionary fold, got $other")
+    }
   }
 
   test("constructor empty-parens syntax is rejected in source conversion") {

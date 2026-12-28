@@ -250,20 +250,13 @@ sealed abstract class Declaration derives CanEqual {
       case ListDecl(list) =>
         ListLang.document[NonBinding, Pattern.Parsed].document(list)
 
-      case DictDecl(dict) =>
-        ListLang.documentDict[NonBinding, Pattern.Parsed].document(dict)
+      case DictDecl(dict, updateFrom) =>
+        ListLang
+          .documentDict[NonBinding, Pattern.Parsed](updateFrom.map(updateDoc))
+          .document(dict)
 
       case RecordConstructor(name, args, updateFrom) =>
-        val updateItems = updateFrom.toList.map { d =>
-          val dDoc = d.toDoc
-          val needSpace = dDoc.renderWideStream.headOption.exists(
-            _.startsWith(".")
-          )
-          val prefix =
-            if (needSpace) Doc.text(".. ")
-            else Doc.text("..")
-          prefix + dDoc
-        }
+        val updateItems = updateFrom.toList.map(updateDoc)
         val items = args.map(_.toDoc) ::: updateItems
         val argDoc = Doc.char('{') +
           Doc.intercalate(
@@ -364,13 +357,15 @@ sealed abstract class Declaration derives CanEqual {
           val bound1 = bound ++ b.names
           val acc2 = loop(ex.value, bound1, acc1)
           filter.fold(acc2)(loop(_, bound1, acc2))
-        case DictDecl(ListLang.Cons(items)) =>
-          items.foldLeft(acc) { (acc0, kv) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          items.foldLeft(start) { (acc0, kv) =>
             val acc1 = loop(kv.key, bound, acc0)
             loop(kv.value, bound, acc1)
           }
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
-          val acc1 = loop(in, bound, acc)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          val acc1 = loop(in, bound, start)
           val bound1 = bound ++ b.names
           val acc2 = loop(ex.key, bound1, acc1)
           val acc3 = loop(ex.value, bound1, acc2)
@@ -488,13 +483,15 @@ sealed abstract class Declaration derives CanEqual {
           val acc1 = loop(in, acc)
           val acc2 = loop(ex.value, acc1 ++ b.names)
           filter.fold(acc2)(loop(_, acc2))
-        case DictDecl(ListLang.Cons(items)) =>
-          items.foldLeft(acc) { (acc0, kv) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          items.foldLeft(start) { (acc0, kv) =>
             val acc1 = loop(kv.key, acc0)
             loop(kv.value, acc1)
           }
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
-          val acc1 = loop(in, acc)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          val acc1 = loop(in, start)
           val acc2 = loop(ex.key, acc1 ++ b.names)
           val acc3 = loop(ex.value, acc2)
           filter.fold(acc3)(loop(_, acc3))
@@ -536,6 +533,13 @@ sealed abstract class Declaration derives CanEqual {
 }
 
 object Declaration {
+  private def updateDoc(from: NonBinding): Doc = {
+    val doc = from.toDoc
+    // Disambiguate dot-leading expressions such as .'x' from `...`.
+    val needSpace = doc.renderWideStream.headOption.exists(_.startsWith("."))
+    Doc.text(if (needSpace) ".. " else "..") + doc
+  }
+
   implicit val eqDeclaration: cats.Eq[Declaration] =
     cats.Eq.fromUniversalEquals
   implicit val document: Document[Declaration] =
@@ -756,9 +760,9 @@ object Declaration {
         case ListDecl(ll) =>
           loopLL(ll)(_.traverse(loop))
             .map(ListDecl(_)(using decl.region))
-        case DictDecl(ll) =>
-          loopLL(ll)(_.traverse(loop))
-            .map(DictDecl(_)(using decl.region))
+        case DictDecl(ll, updateFrom) =>
+          (loopLL(ll)(_.traverse(loop)), updateFrom.traverse(loop))
+            .mapN(DictDecl(_, _)(using decl.region))
         case RecordConstructor(c, args, updateFrom) =>
           (args.traverse(loopRA), updateFrom.traverse(loop))
             .mapN(RecordConstructor(c, _, _)(using decl.region))
@@ -938,18 +942,20 @@ object Declaration {
               filter.map(_.replaceRegionsNB(r))
             )
           )(using r)
-        case DictDecl(ListLang.Cons(items)) =>
-          DictDecl(ListLang.Cons(items.map { case ListLang.KVPair(k, v) =>
-            ListLang.KVPair(k.replaceRegionsNB(r), v.replaceRegionsNB(r))
-          }))(using r)
-        case DictDecl(ListLang.Comprehension(ex, b, in, filter)) =>
+        case DictDecl(ListLang.Cons(items), updateFrom) =>
+          DictDecl(
+            ListLang.Cons(items.map(_.map(_.replaceRegionsNB(r)))),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case DictDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
           DictDecl(
             ListLang.Comprehension(
               ex.map(_.replaceRegionsNB(r)),
               b,
               in.replaceRegionsNB(r),
               filter.map(_.replaceRegionsNB(r))
-            )
+            ),
+            updateFrom.map(_.replaceRegionsNB(r))
           )(using r)
         case RecordConstructor(c, args, updateFrom) =>
           val args1 = args.map {
@@ -1169,9 +1175,10 @@ object Declaration {
 
   /** Here are dict constructors and comprehensions
     */
-  case class DictDecl(list: ListLang[KVPair, NonBinding, Pattern.Parsed])(
-      implicit val region: Region
-  ) extends NonBinding
+  case class DictDecl(
+      list: ListLang[KVPair, NonBinding, Pattern.Parsed],
+      updateFrom: Option[NonBinding]
+  )(implicit val region: Region) extends NonBinding
 
   private def matchHeaderKeyword(keyword: String): P[Unit] =
     // Backtrack only at keyword boundary so `loop(...)` stays a normal
@@ -1637,7 +1644,7 @@ object Declaration {
     ListLang
       .dictParser(p, src, Pattern.bindParser)
       .region
-      .map { case (r, l) => DictDecl(l)(using r) }
+      .map { case (r, (l, base)) => DictDecl(l, base)(using r) }
 
   val lits: P[Literal] =
     (Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser).region
