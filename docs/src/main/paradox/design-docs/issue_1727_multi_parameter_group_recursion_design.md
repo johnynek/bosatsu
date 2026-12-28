@@ -8,11 +8,13 @@ Issue: <https://github.com/johnynek/bosatsu/issues/1727>
 
 Issue [#1727](https://github.com/johnynek/bosatsu/issues/1727) reports that recursive defs with multiple parameter groups often miss tail-rec loop lowering.
 
-Current source shape:
+Source shape from the issue. The compiler accepts `recur` here but
+rejects `loop` on the grouped call `eq_List(fn)(at, bt)`
+([#2764](https://github.com/johnynek/bosatsu/issues/2764)).
 
 ```bosatsu
 def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
-  loop (a, b):
+  recur (a, b):
     case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
     case ([], []): True
     else: False

@@ -57,10 +57,10 @@ This is the same well-founded argument as before, but now selected because the t
 ```bosatsu
 def int_loop[a](i: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
   loop i:
-    if i > 0:
+    if cmp_Int(i, 0) matches GT:
       (next_i, next_state) = fn(i, state)
-      if next_i > 0:
-        if next_i < i:
+      if cmp_Int(next_i, 0) matches GT:
+        if cmp_Int(next_i, i) matches LT:
           int_loop(next_i, next_state, fn)
         else:
           next_state
@@ -82,10 +82,10 @@ On the recursive call path, guards provide facts to prove both `Int` obligations
 
 ```bosatsu
 def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
-  if step > 0:
+  if cmp_Int(step, 0) matches GT:
     def go(i: Int, acc: a) -> a:
       loop i:
-        if i >= step:
+        if cmp_Int(i, step) matches GT | EQ:
           next_i = i.sub(step)
           go(next_i, fn(next_i, acc))
         else:

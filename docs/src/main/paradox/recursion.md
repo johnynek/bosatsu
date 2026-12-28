@@ -330,20 +330,26 @@ The checker starts with facts from the calls in the surrounding scope. It
 keeps the facts that also hold at every self call of the local `def`.
 
 ### Helpers In The Same Package
+The callback check in this section was added after the 0.0.71 release.
+
 A helper written for one type has nothing in its type for the callback rule
 to read. Inside one package the checker reads the helper's body instead:
 
 ```bosatsu
-def sum_over(items: List[Tree], fn: Tree -> Int) -> Int:
-  recur items:
-    case []: 0
-    case [h, *t]: fn(h).add(sum_over(t, fn))
+def sum_over(items: List[Tree], acc: Int, fn: Tree -> Int) -> Int:
+  loop items:
+    case []: acc
+    case [h, *t]: sum_over(t, acc.add(fn(h)), fn)
 
 def count(t: Tree) -> Int:
   recur t:
     case Leaf: 1
-    case Branch(children): sum_over(children, c -> count(c)).add(1)
+    case Branch(children): sum_over(children, 1, c -> count(c))
 ```
+
+The accumulator starts at `1` for the branch itself. The loop visits
+siblings in constant stack space. Counting a child still adds a stack
+frame, so use this version for shallow or balanced trees.
 
 While `sum_over` is checked, the checker records what `fn` is applied to. Here
 it is only ever applied to parts of `items`. A later `def` in the package that
@@ -400,16 +406,9 @@ def size(list: List[a]) -> Nat:
     case [_, *tail]: Succ(size(tail))
 ```
 
-Other examples:
-
-1. `exists`, `eq_List`, `zip`, `size1` in `List.bosatsu`.
-1. `equal_List` in `recordset.bosatsu`.
-
 ## Pattern 2: Tail Recursion With Accumulators
 The list shrinks just as in Pattern 1. Updating the accumulator before
 the recursive call lets `loop` traverse the list in constant stack space.
-
-From `List.bosatsu`:
 
 ```bosatsu
 def size1(list, acc):
@@ -418,8 +417,8 @@ def size1(list, acc):
     case [_, *t]: size1(t, Succ(acc))
 ```
 
-Also used in `Nat.bosatsu` (`to_Int`, `times2`, `add`) and
-`FibBench.bosatsu` (`list_len`).
+For more examples, see `zip_List` in `List.bosatsu` and
+`to_Int`, `mul2` and `add` in `Nat.bosatsu`.
 
 ## Pattern 3: Structural Recursion On Trees
 Recur on tree subtrees (`left`, `right`) instead of list tails.
@@ -496,39 +495,42 @@ Other examples:
 1. `rand_Queue_depth` and `geometric` in `Queue.bosatsu` and `Rand.bosatsu`.
 
 ## Pattern 5: Compute A Size, Then Recur On That Size
-For divide-and-conquer algorithms, compute a bound first, then recurse against
-that bound.
-
-Why this works for sort: recursive partitioning can only go as deep as the
-input list length in the worst case. The function carries that maximum depth as
-fuel (`sz`) and consumes one unit per recursive step. Each recursive sublist is
-no larger than the previous bound, so by the time fuel reaches `Zero`, the
-remaining subproblem is already at base size (or empty), and returning it is
-correct.
-
-In domain-predicate terms, this bound is a concrete witness that each recursive
-call is still in the terminating domain. Bosatsu carries the witness as data
-(`sz`) rather than as an explicit proof object.
-
-From `List.bosatsu`:
+In [`Bosatsu/List`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu),
+`sort_List` measures the input once. Its helper `run(rest, n)` sorts the
+first `n` elements and returns the sorted list and the unconsumed tail.
+Read `run` first. Each recursive call handles about half as many elements,
+so the stack depth is logarithmic even for an already sorted input.
 
 ```bosatsu
-def sort(ord: Order[a], list: List[a]) -> List[a]:
-  def loop(list: List[a], sz: Nat):
-    recur sz:
-      case Zero: list
-      case Succ(n):
-        match list:
-          case []: []
-          case [h, *t]:
-            lesser = [ta for ta in t if lt(ta, h)]
-            greater = [ta for ta in t if gteq(ta, h)]
-            [*loop(lesser, n), h, *loop(greater, n)]
-  loop(list, size(list))
+def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]:
+  def merge(left: List[a], right: List[a], rev: List[a]) -> List[a]:
+    loop (left, right):
+      case ([], _): reverse_concat(rev, right)
+      case (_, []): reverse_concat(rev, left)
+      case ([x, *xt], [y, *yt]):
+        if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
+        else: merge(xt, right, [x, *rev])
+
+  def run(rest: List[a], n: Int) -> (List[a], List[a]):
+    recur n:
+      if cmp_Int(n, 1) matches GT:
+        half = n.div(2)
+        (left, mid) = run(rest, half)
+        (right, tail) = run(mid, n.sub(half))
+        (merge(left, right, []), tail)
+      else:
+        match rest:
+          case []: ([], [])
+          case [h, *tail]: ([h], tail)
+  (sorted, _) = run(xs, length_List(xs))
+  sorted
+
+result = sort_List([3, 1, 2], cmp_Int)
 ```
 
-This is the same idea called out in issue #406/#410: carry a companion value
-that witnesses termination.
+For `[3, 1, 2]` the first call sorts one item, `[3]`, and the second
+sorts the remaining two, `[1, 2]`. The `merge` loop combines them into
+`[1, 2, 3]` in constant stack space.
 
 ## Pattern 6: Convert One Measure To Another
 Sometimes the data is not directly convenient for recursion checking, so convert
@@ -632,7 +634,7 @@ How that maps to Bosatsu practice:
    exhaustion (`Parser.recur_max`, `BinNat.fib`).
 
 1. Domain/companion pattern (Bove-Capretta spirit): build a companion structure
-   that justifies recursive calls (`List.sort` with `size`, `Rand.one_of` with
+   that justifies recursive calls (`sort_List` with `length_List`, `Rand.one_of` with
    list length).
 
 1. Bosatsu keeps these ideas at the program level (data and recursion shape)
