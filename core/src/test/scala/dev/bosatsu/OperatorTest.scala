@@ -50,6 +50,12 @@ class OperatorTest extends ParserTestBase {
     parseSame("a >>= b >>= c", "(a >>= b) >>= c")
   }
 
+  test("additional comparisons bind between bitwise OR and logical AND") {
+    List("===", "=!=", "/=", "=/=").foreach { op =>
+      parseSame(s"a && b | c $op d | e && f", s"(a && ((b | c) $op (d | e))) && f")
+    }
+  }
+
   test("operator families inherit precedence and associativity") {
     parseSame("a <+> b </> c", "a <+> (b </> c)")
     parseSame("a <+> b <+> c", "(a <+> b) <+> c")

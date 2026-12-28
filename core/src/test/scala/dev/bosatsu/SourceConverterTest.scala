@@ -49,7 +49,7 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
   test("infix errors accumulate with a left-associated recovery tree") {
     val code = """first = a >>= b <$> c + d
                  |second = a < b + c <= d
-                 |third = a === b === c
+                 |third = a =*= b =*= c
                  |""".stripMargin
     convertProgramResult(code) match {
       case Ior.Both(errors, program) =>
@@ -138,14 +138,31 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
   }
 
   test("comparisons require grouping unless a lower precedence operator separates them") {
-    List("a < b < c", "a == b != c", "a < b & c < d", "a |<=| b <==> c").foreach {
-      expr =>
-        val errors = conversionErrors(s"main = $expr\n")
-        assertEquals(errors.size, 1, expr)
-        assert(errors.head.message.contains("cannot be chained"), expr)
+    List(
+      "a < b < c",
+      "a == b != c",
+      "a < b & c < d",
+      "a |<=| b <==> c",
+      "a === b === c",
+      "a =!= b == c",
+      "a /= b =/= c",
+      "a <===> b |=!=| c",
+      "a /=. b < c"
+    ).foreach { expr =>
+      val errors = conversionErrors(s"main = $expr\n")
+      assertEquals(errors.size, 1, expr)
+      assert(errors.head.message.contains("cannot be chained"), expr)
     }
-    List("(a < b) < c", "a < (b < c)", "a < b && c == d", "a < b || c != d").foreach {
-      expr => assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    List(
+      "(a < b) < c",
+      "a < (b < c)",
+      "a < b && c == d",
+      "a < b || c != d",
+      "(a === b) === c",
+      "a === b && c =!= d",
+      "a /= b || c =/= d"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
     }
   }
 

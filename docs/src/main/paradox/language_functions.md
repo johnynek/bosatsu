@@ -135,22 +135,25 @@ on the same row group to the left except for powers, which group to
 the right, and comparisons, which require parentheses when chained.
 
 ```text
-**                     power
-*  /  //  %            multiplication, division and remainder
-+  -                   addition and subtraction
-<<  >>                 shifts
-&                      bitwise AND
-^                      bitwise XOR
-|                      bitwise OR
-<  <=  >  >=  ==  !=   comparisons
-&&                     logical AND
-||                     logical OR
+**                               power
+* / // %                         multiplication, division and remainder
++ -                              addition and subtraction
+<< >>                            shifts
+&                                bitwise AND
+^                                bitwise XOR
+|                                bitwise OR
+< <= > >= == != === =!= /= =/=   comparisons
+&&                               logical AND
+||                               logical OR
 ```
 
 These levels follow [Python's binary operator precedence](https://docs.python.org/3/reference/expressions.html#operator-precedence),
-with `&&` and `||` in the positions of `and` and `or`. All are ordinary
-two-argument functions. You still need to define or import them, and
-`&&` and `||` have no special short-circuit behavior.
+with `&&` and `||` in the positions of `and` and `or`. Bosatsu also gives
+`===`, `=!=`, `/=` and `=/=` comparison precedence. For example,
+`a + b === c && d /= e` means `((a + b) === c) && (d /= e)`.
+All operators are ordinary two-argument functions. You still need to
+define or import each spelling, and `&&` and `||` have no special
+short-circuit behavior.
 
 Calls bind more tightly than infix operators, and the conditional
 `x if condition else y` binds more loosely. A sign on a number is part
@@ -158,8 +161,9 @@ of the literal, so `-2 ** 2` groups as `(-2) ** 2`.
 
 For example, `a ** b ** c` means `a ** (b ** c)`. To check two bounds,
 write `low < x && x < high` with suitable operators in scope.
-Bosatsu rejects `low < x < high`. If you mean to pass one comparison's
-result to another, group it explicitly, as in `(x < y) == flag`.
+Bosatsu rejects both `low < x < high` and `a === b === c`. If you mean
+to pass one comparison's result to another, group it explicitly, as in
+`(x < y) == flag`.
 
 #### Custom operators
 
@@ -172,11 +176,12 @@ package Demo/Operators
 
 operator <+> = add
 operator |*| = mul
+operator === = eq_Int
 operator +. = addf
 operator *. = mulf
 
 tests = TestSuite("operator families", [
-  Assertion(eq_Int(2 <+> 3 |*| 4, 14), "multiply first"),
+  Assertion(2 <+> 3 |*| 4 === 14, "multiply first"),
   Assertion(eq_Float64(2.0 +. 3.0 *. 4.0, 14.0), "floating point")
 ])
 ```

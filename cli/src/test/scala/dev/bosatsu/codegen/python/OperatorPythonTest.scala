@@ -116,7 +116,8 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
   }
 
   property("all precedence levels and their families group like Python") {
-    val comparisons = List("<", "<=", ">", ">=", "!=", "==")
+    val comparisons =
+      List("<", "<=", ">", ">=", "!=", "==", "===", "=!=", "/=", "=/=")
     val binary = integers.keys.toList ::: List("/", "**", "<<", ">>", "&&", "||")
     val examples = for {
       count <- terms
@@ -128,9 +129,11 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
     forAllNoShrink(examples) { case (ops, mixed) =>
       val names = "abcdef".take(ops.length + 1).toList.map(_.toString)
       val pythonOps = ops.map {
-        case "&&" => "and"
-        case "||" => "or"
-        case op   => op
+        case "&&"                 => "and"
+        case "||"                 => "or"
+        case "==="                => "=="
+        case "=!=" | "/=" | "=/=" => "!="
+        case op                   => op
       }
       val expr = expression(names, pythonOps)
       val result = pythonTree(expr)

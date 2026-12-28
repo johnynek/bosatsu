@@ -31,6 +31,7 @@ object Operators {
       case "||"                                  => Or
       case "&&"                                  => And
       case "<" | "<=" | ">" | ">=" | "==" | "!=" => Comparison
+      case "===" | "=!=" | "/=" | "=/="          => Comparison
       case "|"                                   => BitOr
       case "^"                                   => BitXor
       case "&"                                   => BitAnd
