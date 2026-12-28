@@ -5,6 +5,7 @@
 * [Already Functional?](already_functional.md)
 * [Writing Bosatsu in 5 minutes](writing_bosatsu_5_minutes.md)
 * [Language Guide](language_guide.md)
+* [Idiomatic Bosatsu](idiomatic_bosatsu.md)
 * [Naming Bosatsu APIs](naming_conventions.md)
 * [Recursion in Bosatsu](recursion.md)
 @@@
@@ -37,6 +38,8 @@ Operators are functions too. In the
 A struct groups fields that belong together. An enum lists alternatives.
 Learn how to [define both](language_guide.html#custom-data-types) and
 [match on their contents](language_guide.html#pattern-matching).
+See [Idiomatic Bosatsu](idiomatic_bosatsu.html) for when to name fields,
+spell out each case or use a fallback.
 When you design an API, see [naming conventions](naming_conventions.html)
 for advice on constructors, functions and choosing between `Int` and `Int64`.
 

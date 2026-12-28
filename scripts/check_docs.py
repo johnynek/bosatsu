@@ -96,6 +96,18 @@ def examples(path):
     return re.findall(r"^```bosatsu\n(.*?)^```$", markdown, re.M | re.S)
 
 
+def check_idioms():
+    # The style guide embeds sections of these packages with Paradox @@snip.
+    subprocess.run(
+        [
+            "./bosatsuj", "tool", "test", "--color", "none",
+            "--input_dir", "docs/examples/idiomatic",
+            "--input", "test_workspace/Int64.bosatsu",
+        ],
+        check=True,
+    )
+
+
 def check_quickstart():
     # Exercise the documented source with the freshly built compiler. Avoid
     # executing shell snippets or downloading release binaries in PR builds.
@@ -206,6 +218,7 @@ def check_introductions():
 
 if __name__ == "__main__":
     check_site()
+    check_idioms()
     check_quickstart()
     check_browser_lesson()
     check_introductions()

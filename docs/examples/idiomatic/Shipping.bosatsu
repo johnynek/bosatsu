@@ -1,0 +1,79 @@
+package Shop/Shipping
+
+# #choices
+enum Delivery: Pickup, Courier(charge: Int)
+
+def fee(method: Delivery, waived: Bool) -> Int:
+  if waived: 0
+  else:
+    match method:
+      case Pickup: 0
+      case Courier(charge): charge
+
+method = Courier(5)
+quote = (method matches Pickup, fee(method, False))
+# #choices
+
+# #fallback
+def label(count: Int) -> String:
+  match count:
+    case 0: "empty"
+    case 1: "one item"
+    if cmp_Int(count, 0) matches LT: "invalid"
+    else: "${int_to_String(count)} items"
+
+labels = [label(n) for n in [-1, 0, 1, 2]]
+# #fallback
+
+# #guard
+def usable_credit(credit: Option[Int]) -> Int:
+  match credit:
+    case Some(n) if cmp_Int(n, 0) matches GT: n
+    else: 0
+
+credits = [usable_credit(c) for c in [None, Some(-1), Some(5)]]
+# #guard
+
+# #records
+struct Rates(
+  standard: Int,
+  express: Int,
+  overnight: Int,
+  weekend: Int = 0,
+  insurance: Int = 0,
+)
+
+base = Rates { standard: 5, express: 10, overnight: 15, weekend: 4 }
+sale = Rates { standard: 3, ..base }
+
+def weekend_fee(rates: Rates) -> Int:
+  Rates { weekend, ... } = rates
+  weekend
+
+after_sale = weekend_fee(sale)
+# #records
+
+# #iteration
+def first_paid(fees: List[Int]) -> Option[Int]:
+  loop fees:
+    case []: None
+    case [n, *_] if cmp_Int(n, 0) matches GT: Some(n)
+    case [_, *rest]: first_paid(rest)
+
+fees = [0, 5, 10]
+summary = (fees.foldl_List(0, add), first_paid(fees))
+# #iteration
+
+tests = TestSuite("shipping", [
+  Assertion(quote matches (False, 5), "courier fee"),
+  Assertion(fee(Pickup, False) matches 0, "pickup"),
+  Assertion(fee(method, True) matches 0, "waiver"),
+  Assertion(labels matches ["invalid", "empty", "one item", "2 items"], "counts"),
+  Assertion(credits matches [0, 0, 5], "only positive credits apply"),
+  Assertion(base matches Rates { standard: 5, insurance: 0, ... }, "defaults"),
+  Assertion(sale matches Rates { standard: 3, ... }, "standard changes"),
+  Assertion(sale matches Rates { express: 10, overnight: 15, ... }, "keep rates"),
+  Assertion(after_sale matches 4, "keep the custom weekend fee"),
+  Assertion(summary matches (15, Some(5)), "all fees and first paid fee"),
+  Assertion(first_paid([0, 0]) matches None, "no paid delivery"),
+])

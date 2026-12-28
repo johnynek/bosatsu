@@ -506,6 +506,10 @@ See [Recursion in Bosatsu](recursion.html) for detailed examples from
 `test_workspace`.
 
 ## Pattern Matching
+
+For help choosing between `if`, `matches` and `match`, see
+[Idiomatic Bosatsu](idiomatic_bosatsu.html#choose-a-branch).
+
 Bosatsu has powerful pattern matching. You can match on literal values, strings
 and lists in addition to user-defined types. Use `case` to match a pattern
 and `else` for an unconditional fallback.
@@ -680,6 +684,10 @@ as two things:
 2. defining a set of constructor functions to create that type
 
 ### Structs
+
+See [when to name fields](idiomatic_bosatsu.html#prefer-records-for-large-structs)
+for examples of choosing between positional and record syntax.
+
 In the case of a `struct`, there is a single constructor function that can take
 a number of arguments which we can think of as fields to the struct. The
 constructor function has the same name as the type for `struct`s.
