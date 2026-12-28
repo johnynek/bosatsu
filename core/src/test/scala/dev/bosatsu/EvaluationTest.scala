@@ -1842,6 +1842,20 @@ main = match constructed:
     )
   }
 
+  test("dict entries must agree with the base and default to String keys") {
+    List(
+      "{1: 2}",
+      "{1: 2, ..string_Dict}",
+      "{1: 2, ..42}",
+      "{x: x for x in [1], ..string_Dict}",
+      """{x: x for x in [1], ..{1: "a", ..int_Dict}}"""
+    ).foreach { expr =>
+      evalFail(List(s"package Foo\n\nmain = $expr\n")) {
+        case _: PackageError.TypeErrorIn => ()
+      }
+    }
+  }
+
   test("Dict methods") {
     evalTest(
       List("""

@@ -76,6 +76,7 @@ export (
   gcd_Int,
   implies,
   get_key,
+  int_Dict,
   int_to_Char,
   int_to_String,
   length_List,
@@ -106,6 +107,7 @@ export (
   subf,
   cmp_String,
   eq_String,
+  string_Dict,
   string_Order,
   mul,
   mulf,
@@ -587,6 +589,12 @@ def empty_Dict(comp: Order[k]) -> forall v. Dict[k, v]:
     Order(fn) = comp
     pair_ord = Order(((k1, _), (k2, _)) -> fn(k1, k2))
     Dict(pair_ord, Empty)
+
+# An empty dictionary ordered by integer keys.
+int_Dict: forall v. Dict[Int, v] = empty_Dict(Order(cmp_Int))
+
+# An empty dictionary ordered by string keys, equivalent to {}.
+string_Dict: forall v. Dict[String, v] = empty_Dict(string_Order)
 
 # Insert or replace a key/value pair.
 def add_key(dict: Dict[k, v], key: k, value: v) -> Dict[k, v]:

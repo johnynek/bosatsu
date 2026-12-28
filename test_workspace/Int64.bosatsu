@@ -27,6 +27,7 @@ export (
   shift_right_unsigned_Int64,
   popcount_Int64,
   cmp_Int64,
+  int64_Dict,
   eq_Int64,
   operator +,
   operator -,
@@ -93,6 +94,8 @@ external def shift_right_unsigned_Int64(a: Int64, n: Int64) -> Int64
 external def popcount_Int64(a: Int64) -> Int64
 external def cmp_Int64(a: Int64, b: Int64) -> Comparison
 external def eq_Int64(a: Int64, b: Int64) -> Bool
+
+int64_Dict: forall v. Dict[Int64, v] = empty_Dict(Order(cmp_Int64))
 
 def operator +(a, b): add_Int64(a, b)
 def operator -(a, b): sub_Int64(a, b)

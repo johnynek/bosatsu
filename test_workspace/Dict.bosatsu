@@ -1,6 +1,9 @@
 package Bosatsu/Dict
 
+from Bosatsu/Char import char_Dict
 from Bosatsu/List import eq_List, for_all_List
+from Bosatsu/Num/Float64 import float64_Dict
+from Bosatsu/Num/Int64 import int64_Dict, int_low_bits_to_Int64
 from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
   int_range as int_range_Rand)
 from Bosatsu/Testing/Properties import forall_Prop, suite_Prop, run_Prop
@@ -30,7 +33,7 @@ rand_List_Int: Rand[List[Int]] = (
 )
 
 def from_keys(keys: List[Int]) -> Dict[Int, Int]:
-  keys.foldl_List(empty_Dict(Order(cmp_Int)), (d, k) -> d.add_key(k, k))
+  {k: k for k in keys, ..int_Dict}
 
 def strictly_increasing(keys: List[Int]) -> Bool:
   def above(prev: Int, keys: List[Int]) -> Bool:
@@ -67,6 +70,27 @@ dict_laws = suite_Prop(
   ]
 )
 
+def index_by(xs, key, base):
+  {key(x): x for x in xs, ..base}
+
+base = {1: "a", 2: "b", ..int_Dict}
+updated = {2: "ignored", 2: "B", 3: "c", ..base}
+pairs = [(1, "A"), (1, "last"), (2, "skip")]
+filtered = {k: v for (k, v) in pairs if eq_Int(k, 1), ..base}
+descending = Order((x, y) -> cmp_Int(y, x))
+reversed = {1: 10, 2: 20, ..empty_Dict(descending)}
+large_key = int_low_bits_to_Int64(123)
+
 tests = TestSuite("dict tests", [
+  Assertion(updated.items() matches [(1, "a"), (2, "B"), (3, "c")], "last literal entry wins"),
+  Assertion(base.get_key(2) matches Some("b"), "updates leave the base unchanged"),
+  Assertion(filtered.items() matches [(1, "last"), (2, "b")], "last included entry wins"),
+  Assertion({base: "x" for base in [], ..base}.get_key(1) matches Some("a"), "base is in the outer scope"),
+  Assertion({k: k for k in [3], ..reversed}.items() matches [(3, 3), (2, 20), (1, 10)], "custom order survives updates"),
+  Assertion(index_by([1, 2], int_to_String, string_Dict).get_key("2") matches Some(2), "string keys"),
+  Assertion(index_by([1, 2], x -> x, int_Dict).get_key(2) matches Some(2), "integer keys"),
+  Assertion({.'b': 2, .'a': 1, ..char_Dict}.items() matches [(.'a', 1), (.'b', 2)], "character keys"),
+  Assertion({large_key: 1, ..int64_Dict}.get_key(large_key) matches Some(1), "Int64 keys"),
+  Assertion({.NaN: 1, 0.0: 2, ..float64_Dict}.get_key(-0.0) matches Some(2), "Float64 keys"),
   run_Prop(dict_laws, 100, 4242),
 ])

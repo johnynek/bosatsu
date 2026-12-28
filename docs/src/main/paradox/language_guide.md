@@ -181,18 +181,64 @@ top_animal = match new_favorites:
 ```
 
 ### Dictionary literals and comprehensions
-Dictionaries with `String` keys also have literals and comprehensions:
+A `Dict[k, v]` maps keys of type `k` to values of type `v`. Literals and
+comprehensions default to `String` keys. The empty literal `{}` is equivalent
+to `string_Dict`.
 
 ```
 ages = {"mammoth": 4000, "dog": 12}
 name_lengths = {name: length_String(name) for name in favorite_animals}
 ```
 
-Entries are inserted in order, exactly like chained `add_key` calls, so when two
-entries have equal keys the later value replaces the earlier one. Keys are
-compared by value, not by how they are written. A comprehension inserts in
-iteration order, and with an `if` filter it inserts only the entries the filter
-keeps. All three of these map `"k"` to `2`:
+Use `..base` at the end of a literal to start with an existing dictionary.
+The new dictionary inherits the key ordering and keeps any entries you
+don't replace. The original dictionary stays unchanged.
+
+```bosatsu
+updated = {"dog": 13, "cat": 5, ..ages}
+# updated.items() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
+```
+
+For integer keys, start with `int_Dict`. Both `int_Dict` and `string_Dict`
+are available from Predef and can hold values of any one type.
+
+```bosatsu
+names = {1: "one", 2: "two", ..int_Dict}
+squares = {i: mul(i, i) for i in range(5), ..int_Dict}
+odds = {
+  i: v for (i, v) in squares.items() if eq_Int(mod_Int(i, 2), 1),
+  ..int_Dict
+}
+# odds.items() is [(1, 1), (3, 9)]
+```
+
+Write at most one `..base`, after one or more entries or after the entire
+comprehension, including any `if` filter. Bosatsu evaluates the base once,
+outside the scope of the loop variables. If the loop produces no entries,
+the result is the base.
+
+To choose your own ordering, pass an `Order` to `empty_Dict`. For example,
+you can reverse the order of integer keys by swapping the arguments to
+`cmp_Int`.
+
+```bosatsu
+descending = Order((x, y) -> cmp_Int(y, x))
+codes = {200: "OK", 404: "Missing", ..empty_Dict(descending)}
+# codes.items() is [(404, "Missing"), (200, "OK")]
+```
+
+Other empty dictionaries are available as imports.
+
+```bosatsu
+from Bosatsu/Char import char_Dict
+from Bosatsu/Num/Int64 import int64_Dict
+from Bosatsu/Num/Float64 import float64_Dict
+```
+
+Entries are inserted into the base in order, exactly like chained `add_key`
+calls. When the ordering compares two keys as equal, the later value
+replaces the earlier one. A comprehension inserts in iteration order and
+skips entries excluded by its filter. All three of these map `"k"` to `2`.
 
 ```
 literal = {"k": 1, "k": 2}
