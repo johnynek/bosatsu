@@ -46,6 +46,109 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       case Ior.Right(_)      => Nil
     }
 
+  test("infix errors accumulate with a left-associated recovery tree") {
+    val code = """first = a >>= b <$> c + d
+                 |second = a < b + c <= d
+                 |third = a === b === c
+                 |""".stripMargin
+    convertProgramResult(code) match {
+      case Ior.Both(errors, program) =>
+        val conflicts = errors.toList.collect {
+          case e: SourceConverter.AmbiguousOperators => e
+        }
+        assertEquals(conflicts.size, 3)
+        assertEquals(
+          conflicts.map(e => code.substring(e.region.start, e.region.end)),
+          List("<$>", "+", "<=")
+        )
+        assertEquals(program.lets.length, 3)
+        assert(conflicts(1).message.contains("((a >>= b) <$> c) + d"))
+        assert(conflicts.last.message.contains("a < ((b + c) <= d)"))
+      case other => fail(s"expected partial conversion, got $other")
+    }
+  }
+
+  test("later bindings cannot change earlier precedence checks or source names") {
+    val prefix = """operator ++ = add
+                   |operator * = mul
+                   |x = 2
+                   |value = x ++ 3 * 4
+                   |""".stripMargin
+    val original = conversionErrors(prefix)
+    assertEquals(original.size, 1)
+    assert(original.head.message.contains("x ++ (3 * 4)"))
+    List("operator ++ = sub", "operator * = sub", "x = 3").foreach { binding =>
+      val errors = conversionErrors(s"$prefix$binding\n")
+      assertEquals(errors.map(_.message), original.map(_.message), binding)
+      assertEquals(errors.map(_.region), original.map(_.region), binding)
+    }
+  }
+
+  test("a local as-pattern cannot capture a shadowed recursive definition") {
+    val source = """def f(xs: List[Int]) -> Int:
+                   |  recur xs:
+                   |    case []: 0
+                   |    case [x, *rest]:
+                   |      y as z = x
+                   |      add(add(y, z), f(rest))
+                   |previous = f([1, 2])
+                   |def f(xs: List[Int]) -> Int: length_List(xs)
+                   |main = [previous, f([1, 2])]
+                   |""".stripMargin
+    assertEquals(
+      TestUtils.evalUnnormalizedMain(source),
+      Value.VList(List(Value.VInt(6), Value.VInt(2)))
+    )
+  }
+
+  test("source conversion and diagnostics handle deep infix trees on both sides") {
+    val count = 5000
+    List("+", "**").foreach { op =>
+      val chain = "1" + (s" $op 1" * count)
+      val source = s"operator $op = add\noperator ++ = sub\nmain = $chain ++ 2\n"
+      convertProgramResult(source) match {
+        case Ior.Both(errors, program) =>
+          val globals = program.lets.last._3.globals
+          assertEquals(
+            globals.map(_.name),
+            Set[Identifier](Identifier.Operator(op), Identifier.Operator("++"))
+          )
+          assertEquals(errors.length, 1L)
+          val err = errors.head
+          assertEquals(err.region.start, source.lastIndexOf("++"))
+          assert(err.message.contains(s"(a $op b) ++ c"))
+          assert(err.message.contains(s"a $op (b ++ c)"))
+          assert(err.message.length < 256)
+        case _ => fail(s"expected one recoverable conflict after $count occurrences of $op")
+      }
+    }
+  }
+
+  test("only a repeated unknown spelling or parentheses resolve unknown precedence") {
+    List(">>=", "*>", ".+", "=*=", "<++>", "|!|", "?.", "<+>.", "+..").foreach { op =>
+      def errors(expr: String) = conversionErrors(s"main = $expr\n")
+      assertEquals(errors(s"a $op b $op c"), Nil, op)
+      assertEquals(errors(s"(a $op b) + c"), Nil, op)
+      assertEquals(errors(s"a $op (b + c)"), Nil, op)
+      assertEquals(errors(s"a + (b $op c)"), Nil, op)
+      assertEquals(errors(s"(a + b) $op c"), Nil, op)
+      assertEquals(errors(s"a $op b + c").size, 1, op)
+      assertEquals(errors(s"a + b $op c").size, 1, op)
+    }
+  }
+
+  test("comparisons require grouping unless a lower precedence operator separates them") {
+    List("a < b < c", "a == b != c", "a < b & c < d", "a |<=| b <==> c").foreach {
+      expr =>
+        val errors = conversionErrors(s"main = $expr\n")
+        assertEquals(errors.size, 1, expr)
+        assert(errors.head.message.contains("cannot be chained"), expr)
+    }
+    List("(a < b) < c", "a < (b < c)", "a < b && c == d", "a < b || c != d").foreach {
+      expr => assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
+  }
+
   test("duplicate parameters fail source conversion") {
     val programs = List(
       "main = (x, x) -> x",

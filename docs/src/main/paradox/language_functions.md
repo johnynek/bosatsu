@@ -123,6 +123,74 @@ You can also import a function under an operator name.
 from Bosatsu/Predef import add as operator +
 ```
 
+#### Operator precedence
+
+The spelling at the call site determines how an expression groups.
+The function you bind to that spelling determines what it computes.
+For example, with `operator / = div`, `3 * 5 / 2` groups as `(3 * 5) / 2`
+and gives the integer `7`.
+
+Each row below binds more tightly than the rows below it. Operators
+on the same row group to the left except for powers, which group to
+the right, and comparisons, which require parentheses when chained.
+
+```text
+**                     power
+*  /  //  %            multiplication, division and remainder
++  -                   addition and subtraction
+<<  >>                 shifts
+&                      bitwise AND
+^                      bitwise XOR
+|                      bitwise OR
+<  <=  >  >=  ==  !=   comparisons
+&&                     logical AND
+||                     logical OR
+```
+
+These levels follow [Python's binary operator precedence](https://docs.python.org/3/reference/expressions.html#operator-precedence),
+with `&&` and `||` in the positions of `and` and `or`. All are ordinary
+two-argument functions. You still need to define or import them, and
+`&&` and `||` have no special short-circuit behavior.
+
+Calls bind more tightly than infix operators, and the conditional
+`x if condition else y` binds more loosely. A sign on a number is part
+of the literal, so `-2 ** 2` groups as `(-2) ** 2`.
+
+For example, `a ** b ** c` means `a ** (b ** c)`. To check two bounds,
+write `low < x && x < high` with suitable operators in scope.
+Bosatsu rejects `low < x < high`. If you mean to pass one comparison's
+result to another, group it explicitly, as in `(x < y) == flag`.
+
+#### Custom operators
+
+You can wrap a spelling from the table in angle brackets or vertical
+bars, or append a dot. The new name inherits the same precedence and
+grouping. Each name has its own binding, so you can mix families.
+
+```bosatsu
+package Demo/Operators
+
+operator <+> = add
+operator |*| = mul
+operator +. = addf
+operator *. = mulf
+
+tests = TestSuite("operator families", [
+  Assertion(eq_Int(2 <+> 3 |*| 4, 14), "multiply first"),
+  Assertion(eq_Float64(2.0 +. 3.0 *. 4.0, 14.0), "floating point")
+])
+```
+
+Only one decoration applies. Names such as `<+>.`, `.+` and `++` have
+no assigned precedence. Put spaces around operators, especially before
+an operand that starts with punctuation. For example, `1+.2` uses the
+operator `+.` with `2`, while `1 + .2` uses `+` with the literal `.2`.
+
+You can repeat any operator with no assigned precedence.
+`a >>= b >>= c` means `(a >>= b) >>= c`. To mix it with a different
+operator, [use parentheses](compiler_errors.html#ambiguous-operators)
+to choose between `(a >>= b) + c` and `a >>= (b + c)`.
+
 ## Left-apply syntax
 
 Left-apply (`<-`) is syntax for continuation-style bindings inside blocks.

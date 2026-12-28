@@ -16,6 +16,25 @@ import rankn.{NTypeGen, RefSpace, SubtypeProof, Type, TypeEnv}
 class TypedExprTest extends munit.ScalaCheckSuite {
   given Region = Region.empty
 
+  test("foldAppChildren visits both deep arguments in function then argument order") {
+    val int = Type.IntType
+    val fn = TypedExpr.Local(Identifier.Name("f"), Type.Fun(NonEmptyList.of(int, int), int), "f")
+    val x = TypedExpr.Literal(Lit.fromInt(0), int, "x")
+    def app(l: TypedExpr[String], r: TypedExpr[String]) =
+      TypedExpr.App(fn, NonEmptyList.of(l, r), int, "app")
+
+    val depth = 5000
+    val left = (0 until depth).foldLeft(x: TypedExpr[String])((l, _) => app(l, x))
+    val right = (0 until depth).foldLeft(x: TypedExpr[String])((r, _) => app(x, r))
+    val tags = TypedExpr.foldAppChildren(app(left, right), List.empty[String]) {
+      (acc, child) => child.tag :: acc
+    }
+    assertEquals(
+      tags.reverse.mkString,
+      ("f" * (depth + 1)) + ("x" * (depth + 1)) + ("fx" * depth) + "x"
+    )
+  }
+
   test("typed expression equality walks a common application spine once") {
     val size = 10000
     val int = Type.IntType

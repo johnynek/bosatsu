@@ -281,6 +281,24 @@ x""")
     law("b", "12", """[b for b in b]""", Some("""[b for b in 12]"""))
     law("b", "12", """[b for b in b if b]""", Some("""[b for b in 12 if b]"""))
     law("b", "12", """Foo { b }""", Some("Foo { b: 12 }"))
+    law("operator +", "add", "a + b + c", Some("add(add(a, b), c)"))
+    law("operator +", "operator -", "a + b + c", Some("a - b - c"))
+  }
+
+  test("visiting a long infix declaration preserves its names and spelling") {
+    val source = "x" + (" + x" * 5000)
+    val decl = unsafeParse(Declaration.nonBindingParser(""), source)
+    val names = Set[Bindable](Identifier.Name("x"), Identifier.Operator("+"))
+    assertEquals(decl.freeVars.toSet, names)
+    assertEquals(decl.allNames.toSet, names)
+    val withoutRegions = decl.replaceRegions(Region.empty)
+    assertEquals(decl.hashCode, withoutRegions.hashCode)
+    val replaced = Declaration.substitute(
+      Identifier.Name("x"),
+      Declaration.Var(Identifier.Name("y")),
+      withoutRegions
+    )
+    assertEquals(replaced.map(_.toDoc.render(80)), Some(source.replace('x', 'y')))
   }
 
   test("conditional matches bind names only in their true arm") {

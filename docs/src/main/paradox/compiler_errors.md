@@ -5,7 +5,7 @@ Start at the file, line and column in the first error. The caret (`^`)
 points to the expression the compiler was checking. If you see two
 locations, compare the types or definitions at both.
 
-- **Syntax and names** · [Failed to parse](#failed-to-parse) · [Unknown name](#unknown-name) · [Unused value](#unused-value) · [Shadowed binding](#shadowed-binding)
+- **Syntax and names** · [Failed to parse](#failed-to-parse) · [Unknown name](#unknown-name) · [Ambiguous operators](#ambiguous-operators) · [Unused value](#unused-value) · [Shadowed binding](#shadowed-binding)
 - **Types and calls** · [Type mismatch in call](#type-mismatch-in-call) · [Branch result type mismatch](#branch-result-type-mismatch) · [Wrong number of arguments](#wrong-number-of-arguments) · [Constructor arguments](#constructor-arguments)
 - **Patterns and recursion** · [Non-total match](#non-total-match) · [Not lexicographically smaller](#not-lexicographically-smaller) · [Tail position](#tail-position)
 - **Package interfaces** · [Unexported type](#unexported-type) · [`exposes` mismatch](#exposes-mismatch)
@@ -68,6 +68,31 @@ test = Assertion(bill.eq_Int(17), "price plus shipping")
 If the name is `todo`, the [placeholder](language_guide.html#type-check-only-todo)
 is available only in relaxed check modes. Implement the function before
 running tests.
+
+### Ambiguous operators
+
+```text
+The relative precedence of `++` and `*` is undefined.
+```
+
+```bosatsu
+operator ++ = add
+operator * = mul
+total = 2 ++ 3 * 4
+```
+
+The compiler points at the second operator. The spelling `++` has no
+[assigned precedence](language_functions.html#operator-precedence), even
+when you bind it to `add`. Choose which call happens first.
+`(2 ++ 3) * 4` gives `20`. To get `14`, group the multiplication.
+
+```bosatsu
+operator ++ = add
+operator * = mul
+total = 2 ++ (3 * 4)
+
+test = Assertion(total.eq_Int(14), "multiply first")
+```
 
 ### Unused value
 

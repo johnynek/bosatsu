@@ -61,8 +61,10 @@ sealed abstract class Declaration derives CanEqual {
           Doc.text(", "),
           body.map(_.toDoc)
         ) + Doc.char(')')
-      case ApplyOp(left, Identifier.Operator(opStr), right) =>
-        left.toDoc space Doc.text(opStr) space right.toDoc
+      case op: ApplyOp =>
+        op.foldInfix(_.toDoc) { (node, left, right) =>
+          left space Doc.text(node.op.asString) space right
+        }
       case Binding(b) =>
         val d0 = Document[Padding[Declaration]]
         locally {
@@ -280,10 +282,8 @@ sealed abstract class Declaration derives CanEqual {
         case Annotation(term, _) => loop(term, bound, acc)
         case Apply(fn, args, _)  =>
           (fn :: args).foldLeft(acc)((acc0, d) => loop(d, bound, acc0))
-        case ao @ ApplyOp(left, _, right) =>
-          val acc0 = loop(left, bound, acc)
-          val acc1 = loop(ao.opVar, bound, acc0)
-          loop(right, bound, acc1)
+        case op: ApplyOp =>
+          op.foldNames(acc)((term, names) => loop(term, bound, names), !bound(_))
         case Binding(BindingStatement(n, v, in)) =>
           val acc0 = loop(v, bound, acc)
           val bound1 = bound ++ n.names
@@ -413,9 +413,8 @@ sealed abstract class Declaration derives CanEqual {
         case Annotation(term, _) => loop(term, acc)
         case Apply(fn, args, _)  =>
           (fn :: args).foldLeft(acc)((acc0, d) => loop(d, acc0))
-        case ApplyOp(left, op, right) =>
-          val acc0 = loop(left, acc)
-          loop(right, acc0 + op)
+        case op: ApplyOp =>
+          op.foldNames(acc)(loop, _ => true)
         case Binding(BindingStatement(n, v, in)) =>
           val acc0 = loop(v, acc ++ n.names)
           loop(in.padded, acc0)
@@ -660,18 +659,23 @@ object Declaration {
         case Apply(fn, args, kind) =>
           (loop(fn), args.traverse(loop))
             .mapN(Apply(_, _, kind)(using decl.region))
-        case aop @ ApplyOp(left, op, right) if (op: Bindable) == ident =>
-          // we cannot make a general substition on ApplyOp
-          ex match {
-            case Var(op1: Identifier.Operator) =>
-              (loop(left), loop(right))
-                .mapN(ApplyOp(_, op1, _))
-            case _ =>
-              loop(aop.toApply)
+        case op: ApplyOp =>
+          op.foldInfix(loop) { (node, left, right) =>
+            (left, right).mapN { (l, r) =>
+              if ((node.op: Bindable) != ident)
+                ApplyOp(l, node.op, r)(using node.opRegion)
+              else ex match {
+                case Var(op1: Identifier.Operator) =>
+                  ApplyOp(l, op1, r)(using node.opRegion)
+                case _ =>
+                  Apply(
+                    ex.replaceRegionsNB(node.opRegion),
+                    NonEmptyList.of(l, r),
+                    ApplyKind.Parens
+                  )(using node.region)
+              }
+            }
           }
-        case ApplyOp(left, op, right) =>
-          (loop(left), loop(right))
-            .mapN(ApplyOp(_, op, _))
         case CommentNB(CommentStatement(msg, Padding(l, nb))) =>
           loop(nb).map { nb1 =>
             CommentNB(CommentStatement(msg, Padding(l, nb1)))(using decl.region)
@@ -877,8 +881,10 @@ object Declaration {
           Apply(fn.replaceRegionsNB(r), args.map(_.replaceRegionsNB(r)), s)(
             using r
           )
-        case ApplyOp(left, op, right) =>
-          ApplyOp(left.replaceRegionsNB(r), op, right.replaceRegionsNB(r))
+        case op: ApplyOp =>
+          op.foldInfix(_.replaceRegionsNB(r)) { (node, left, right) =>
+            ApplyOp(left, node.op, right)(using r)
+          }
         case CommentNB(CommentStatement(msg, p)) =>
           CommentNB(CommentStatement(msg, p.map(_.replaceRegionsNB(r))))(using
             r
@@ -1045,9 +1051,59 @@ object Declaration {
       left: NonBinding,
       op: Identifier.Operator,
       right: NonBinding
-  ) extends NonBinding {
+  )(using val opRegion: Region) extends NonBinding {
     val region = left.region + right.region
-    def opVar: Var = Var(op)(using Region(left.region.end, right.region.start))
+    // Hash bottom up as the parser reduces the chain. Computing this lazily
+    // from the root would recurse through every operand on the first lookup.
+    override val hashCode: Int = MurmurHash3.caseClassHash(this)
+
+    def opVar: Var = Var(op)(using opRegion)
+
+    // A flat line of source can build an arbitrarily deep tree on either
+    // side. Visit its operands in source order and combine bottom up.
+    // Parentheses are leaves here and start a separate infix chain.
+    private[bosatsu] def foldInfix[A](leaf: NonBinding => A)(
+        combine: (ApplyOp, A, A) => A
+    ): A = {
+      sealed trait Frame
+      case class VisitRight(node: ApplyOp) extends Frame
+      case class Combine(node: ApplyOp, left: A) extends Frame
+      var pending = List.empty[Frame]
+
+      @annotation.tailrec
+      def descend(expr: NonBinding): A =
+        expr match {
+          case node: ApplyOp =>
+            pending = VisitRight(node) :: pending
+            descend(node.left)
+          case term => leaf(term)
+        }
+
+      var result = descend(this)
+      while (pending.nonEmpty) {
+        val frame = pending.head
+        pending = pending.tail
+        frame match {
+          case VisitRight(node) =>
+            pending = Combine(node, result) :: pending
+            result = descend(node.right)
+          case Combine(node, left) =>
+            result = combine(node, left, result)
+        }
+      }
+      result
+    }
+
+    private[Declaration] def foldNames(initial: SortedSet[Bindable])(
+        visit: (NonBinding, SortedSet[Bindable]) => SortedSet[Bindable],
+        include: Bindable => Boolean
+    ): SortedSet[Bindable] = {
+      var names = initial
+      foldInfix(term => names = visit(term, names)) { (node, _, _) =>
+        if (include(node.op)) names += node.op
+      }
+      names
+    }
 
     def toApply: Apply =
       Apply(opVar, NonEmptyList(left, right :: Nil), ApplyKind.Parens)(using
@@ -1899,26 +1955,9 @@ object Declaration {
         // Applying is higher precedence than any operators
         // now parse an operator apply
         def postOperators(nb: P[NonBinding]): P[NonBinding] = {
-
-          def convert(form: Operators.Formula[NonBinding]): NonBinding =
-            form match {
-              case Operators.Formula.Sym(r)              => r
-              case Operators.Formula.Op(left, op, right) =>
-                val leftD = convert(left)
-                val rightD = convert(right)
-                // `op`(l, r)
-                ApplyOp(leftD, Identifier.Operator(op), rightD)
-            }
-
-          // one or more operators
-          val ops: P[NonBinding => Operators.Formula[NonBinding]] =
-            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.Formula
-              .infixOps1(nb))
-
-          // This already parses as many as it can, so we don't need repFn
-          val form = ops.map(fn => (d: NonBinding) => convert(fn(d)))
-
-          nb.maybeAp(form)
+          val ops =
+            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.infixOps1(nb))
+          nb.maybeAp(ops)
         }
 
         // here is if/ternary operator

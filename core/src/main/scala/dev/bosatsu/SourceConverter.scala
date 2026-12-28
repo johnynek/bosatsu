@@ -205,21 +205,31 @@ final class SourceConverter(
         }
     }.flatten
   }
+  private case class TopScope(
+      names: Set[Bindable],
+      renames: Map[Bindable, Bindable]
+  )
+
   private def resolveToVar[A](
       ident: Identifier,
       decl: A,
       bound: Set[Bindable],
-      topBound: Set[Bindable]
+      topBound: TopScope
   ): Expr[A] =
     ident match {
       case c @ Constructor(_) =>
         val (p, cons) = nameToCons(c)
         Expr.Global(p, cons, decl)
       case b: Bindable =>
-        if (bound(b)) Expr.Local(b, decl)
-        else if (topBound(b)) {
+        // A local binder shadows even a renamed top-level definition.
+        // A recursive def's own unique name is also in the local scope.
+        val name =
+          if (topBound.renames.isEmpty || bound(b)) b
+          else topBound.renames.getOrElse(b, b)
+        if (bound(name)) Expr.Local(name, decl)
+        else if (topBound.names(name)) {
           // local top level bindings can shadow imports after they are imported
-          Expr.Global(thisPackage, b, decl)
+          Expr.Global(thisPackage, name, decl)
         } else {
           importedNames.get(ident) match {
             case Some((p, n)) => Expr.Global(p, n, decl)
@@ -324,7 +334,7 @@ final class SourceConverter(
   private def fromDecl(
       decl: Declaration,
       bound: Set[Bindable],
-      topBound: Set[Bindable],
+      topBound: TopScope,
       typeBound: Set[Type.Var.Bound]
   ): Result[Expr[Declaration]] = {
     implicit val parAp = SourceConverter.parallelIor
@@ -375,11 +385,18 @@ final class SourceConverter(
       }
     }
 
+    // A renamed recursive def is bound under a synthetic name that does
+    // not occur in the source. Local temporaries must not capture it.
+    def unusedLocalNames(): Iterator[Bindable] = {
+      val inSource = decl.allNames
+      unusedNames(n => bound(n) || inSource(n))
+    }
+
     // Each `as` in a binding pattern binds its value to the next of these
     // names (see solveBindingFrame). `decl` heads the chain of bindings, so
     // the names avoid every name in each binding's pattern, value and rest,
     // and since the chain shares the iterator, no two of them are the same.
-    lazy val asValueNames: Iterator[Bindable] = unusedNames(decl.allNames)
+    lazy val asValueNames: Iterator[Bindable] = unusedLocalNames()
 
     def solveBindingFrame(
         erest: Result[Expr[Declaration]],
@@ -760,11 +777,27 @@ final class SourceConverter(
       case Apply(fn, args, _) =>
         (loop(fn), args.toList.traverse(loop(_)))
           .parMapN(Expr.buildApp(_, _, decl))
-      case ao @ ApplyOp(left, op, right) =>
-        val opVar: Expr[Declaration] =
-          resolveToVar(op, ao.opVar, bound, topBound)
-        (loop(left), loop(right)).parMapN { (l, r) =>
-          Expr.buildApp(opVar, l :: r :: Nil, decl)
+      case op: ApplyOp =>
+        op.foldInfix(loop) { (node, left, right) =>
+          val opVar = resolveToVar[Declaration](node.op, node.opVar, bound, topBound)
+          val result = (left, right).parMapN { (l, r) =>
+            Expr.buildApp(opVar, l :: r :: Nil, node)
+          }
+          // The parser reduces left on every conflict, so the conflicting
+          // pair is always a left child and its parent in this chain.
+          node.left match {
+            case prev: ApplyOp =>
+              import Operators.Grouping
+              Operators.grouping(prev.op.asString, node.op.asString) match {
+                case Grouping.Left | Grouping.Right => result
+                case conflict =>
+                  SourceConverter.addErrorKeepGoing(
+                    result,
+                    SourceConverter.AmbiguousOperators(prev, node, conflict)
+                  )
+              }
+            case _ => result
+          }
         }
       case Binding(BindingStatement(pat, value, Padding(_, rest))) =>
         // collectLinearDeclFrames turns every binding into a BindingFrame, so
@@ -1136,7 +1169,7 @@ final class SourceConverter(
             // Fold in source order so the last included entry wins.
             val newBound = binding.names
             val opExpr = predef(PredefName.value("foldl_List"))
-            val dictSymbol = unusedNames(decl.allNames).next()
+            val dictSymbol = unusedLocalNames().next()
             val init: Expr[Declaration] = Expr.Local(dictSymbol, l)
             val added = (withBound(k, newBound), withBound(v, newBound)).mapN(
               add(init, _, _)
@@ -1259,7 +1292,7 @@ final class SourceConverter(
                   }
 
                   val omitted = params.filterNot(p => mapping.contains(p.name))
-                  val freshNames = unusedNames(decl.allNames)
+                  val freshNames = unusedLocalNames()
                   val copyFromBase =
                     omitted.iterator
                       .map(param => (param.name, freshNames.next()))
@@ -2639,86 +2672,43 @@ final class SourceConverter(
       () => anonNames.next()
     }
 
-    type Flattened = Either[Def, (Bindable, Declaration)]
+    case class Scoped(
+        value: Either[Def, Declaration],
+        renames: Map[Bindable, Bindable]
+    )
 
-    val flatList: List[(Bindable, RecursionKind, Flattened)] =
+    val flatList: List[(Bindable, RecursionKind, Scoped)] =
       stmts.toList.flatMap {
         case d @ Def(_) =>
-          (d.defstatement.name, RecursionKind.Recursive, Left(d)) :: Nil
+          val scoped = Scoped(Left(d), Map.empty)
+          (d.defstatement.name, RecursionKind.Recursive, scoped) :: Nil
         case ExternalDef(_, _, _, _) =>
-          // we don't allow external defs to shadow at all, so skip it here
           Nil
         case Bind(BindingStatement(bound, decl, _)) =>
-          bindingsDecl(bound, decl)(newName).toList
-            .map { case pair @ (b, _) =>
-              (b, RecursionKind.NonRecursive, Right(pair))
-            }
+          bindingsDecl(bound, decl)(newName).toList.map { case (b, rhs) =>
+            (b, RecursionKind.NonRecursive, Scoped(Right(rhs), Map.empty))
+          }
       }
 
-    val flatIn: List[(Bindable, RecursionKind, Flattened)] =
+    // Keep the original syntax for source checks and diagnostics. Substituting
+    // a synthetic name here turns an infix operator into an ordinary call
+    // before we can check its grouping. makeLetsUnique passes the rename only
+    // to the right-hand sides in scope, including a recursive def's own body
+    // and the next non-recursive binding's RHS.
+    val flatIn =
       SourceConverter.makeLetsUnique(flatList) { (bind, _) =>
-        // rename all but the last item
-        // TODO make a better name, close to the original, but also not colliding
-        // by using idx
-        val newNameV: Bindable = newName()
-        val fn: Flattened => Flattened = {
-          case Left(d @ Def(dstmt)) =>
-            val d1 =
-              if (dstmt.name == bind) dstmt.copy(name = newNameV) else dstmt
-            val res =
-              if (
-                dstmt.args.toList.flatten.iterator.flatMap(_.names).exists(_ == bind)
-              ) {
-                // the args are shadowing the binding, so we don't need to substitute
-                dstmt.result
-              } else {
-                dstmt.result.map { body =>
-                  Declaration.substitute(
-                    bind,
-                    Var(newNameV)(using body.region),
-                    body
-                  ) match {
-                    case Some(body1) => body1
-                    case None        =>
-                      // $COVERAGE-OFF$
-                      throw new IllegalStateException(
-                        "we know newName can't mask"
-                      )
-                    // $COVERAGE-ON$
-                  }
-                }
-              }
-            Left(Def(d1.copy(result = res))(d.region))
-          case Right((b0, d)) =>
-            // we don't need to update b0, we discard it anyway
-            Declaration.substitute(
-              bind,
-              Var(newNameV)(using d.region),
-              d
-            ) match {
-              case Some(d1) => Right((b0, d1))
-              // $COVERAGE-OFF$
-              case None =>
-                throw new IllegalStateException("we know newName can't mask")
-              // $COVERAGE-ON$
-            }
-        }
-
-        (newNameV, fn)
+        val fresh = newName()
+        (fresh, (s: Scoped) => s.copy(renames = s.renames.updated(bind, fresh)))
       }
 
-    val withEx: List[Either[ExternalDef, Flattened]] =
-      stmts.collect { case e @ ExternalDef(_, _, _, _) => Left(e) }.toList :::
-        flatIn.map {
-          case (b, _, Left(d @ Def(dstmt))) =>
-            Right(Left(Def(dstmt.copy(name = b))(d.region)))
-          case (b, _, Right((_, d))) => Right(Right((b, d)))
-        }
-
-    parFold(Set.empty[Bindable], withEx) { case (topBound, stmt) =>
-      stmt match {
-        case Right(Right((nm, decl))) =>
-          val r = fromDecl(decl, Set.empty, topBound, Set.empty).map(
+    val externalNames = stmts.iterator.collect {
+      case ExternalDef(name, _, _, _) => name
+    }.toSet
+    parFold(externalNames, flatIn) { case (topBound, (nm, _, scoped)) =>
+      scoped.value match {
+        case Right(decl) =>
+          val scope = TopScope(topBound, scoped.renames)
+          val r = fromDecl(decl, Set.empty, scope, Set.empty).map(
             (nm, RecursionKind.NonRecursive, _) :: Nil
           )
           // make sure all the free types are Generic
@@ -2729,14 +2719,9 @@ final class SourceConverter(
           }
           (topBound + nm, r1)
 
-        case Right(
-              Left(d @ Def(defstmt @ DefStatement(_, _, argGroups, _, _)))
-            ) =>
-          // using body for the outer here is a bummer, but not really a good outer otherwise
-
-          val boundName = defstmt.name
-          // defs are in scope for their body
-          val topBound1 = topBound + boundName
+        case Left(d) =>
+          val defstmt = d.defstatement.copy(name = nm)
+          val topBound1 = topBound + nm
           val topTypeBound = defStatementTypeVars(defstmt)
 
           val lam: Result[Expr[Declaration]] =
@@ -2747,10 +2732,10 @@ final class SourceConverter(
             )((res: OptIndent[Declaration]) =>
               fromDecl(
                 res.get,
-                argGroups.toList.flatten.iterator
+                defstmt.args.toList.flatten.iterator
                   .flatMap(_.names)
-                  .toSet + boundName,
-                topBound1,
+                  .toSet + nm,
+                TopScope(topBound1, scoped.renames),
                 topTypeBound
               )
             )
@@ -2758,18 +2743,16 @@ final class SourceConverter(
           val r = lam.map { (l: Expr[Declaration]) =>
             // We rely on TypedExprRecursionCheck (post-typechecking) to rule out bad recursions
             val rec =
-              if (UnusedLetCheck.freeBound(l).contains(boundName))
+              if (UnusedLetCheck.freeBound(l).contains(nm))
                 RecursionKind.Recursive
               else RecursionKind.NonRecursive
             // make sure all the free types are Generic
             // we have to do this at the top level because in Declaration => Expr
             // we allow closing over type variables defined at a higher level
             val l1 = Expr.quantifyFrees(l)
-            (boundName, rec, l1) :: Nil
+            (nm, rec, l1) :: Nil
           }
           (topBound1, r)
-        case Left(ExternalDef(n, _, _, _)) =>
-          (topBound + n, success(Nil))
       }
     }(using SourceConverter.parallelIor).map(_.flatten)
   }
@@ -3479,6 +3462,50 @@ object SourceConverter {
       extends Error {
     def message =
       s"invariant violation: empty-paren apply should have exactly one synthetic unit argument, found $argCount"
+  }
+
+  final case class AmbiguousOperators private (region: Region, message: String)
+      extends Error
+
+  object AmbiguousOperators {
+    private[bosatsu] def apply(
+        left: ApplyOp,
+        node: ApplyOp,
+        conflict: Operators.Grouping
+    ): AmbiguousOperators = {
+      val first = left.op.asString
+      val second = node.op.asString
+      val reason =
+        if (conflict == Operators.Grouping.ChainedComparison)
+          s"Comparisons `$first` and `$second` cannot be chained without parentheses."
+        else
+          s"The relative precedence of `$first` and `$second` is undefined."
+
+      // Do not retain trees in the error (diagnostic deduplication hashes
+      // them), or reprint a growing prefix for every conflict in a chain.
+      def operand(expr: NonBinding): String =
+        expr match {
+          case op: ApplyOp =>
+            op.foldInfix(_.toDoc) { (inner, l, r) =>
+              Doc.char('(') + (l space Doc.text(inner.op.asString) space r) +
+                Doc.char(')')
+            }.render(80)
+          case _ => expr.toDoc.render(80)
+        }
+
+      val (a, b, c, example) =
+        if (node.region.end - node.region.start > 120)
+          ("a", "b", "c", " These examples use a, b and c as operands.")
+        else
+          (operand(left.left), operand(left.right), operand(node.right), "")
+      new AmbiguousOperators(
+        node.opRegion,
+        s"""$reason
+           |Use parentheses to choose a grouping.$example
+           |    ($a $first $b) $second $c
+           |    $a $first ($b $second $c)""".stripMargin
+      )
+    }
   }
 
   final case class DuplicateParameters(

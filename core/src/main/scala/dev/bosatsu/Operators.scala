@@ -1,34 +1,60 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import cats.parse.{Parser => P}
 
 object Operators {
 
-  // Longer strings bind tighter, so ** binds tighter than *
-  def compareOperator(left: String, right: String): Int = {
-    def loop(idx: Int): Int = {
-      val leftDone = left.length <= idx
-      val rightDone = right.length <= idx
-      (leftDone, rightDone) match {
-        case (true, true)   => 0
-        case (true, false)  => 1
-        case (false, true)  => -1
-        case (false, false) =>
-          val lc = left.substring(idx, idx + 1)
-          val rc = right.substring(idx, idx + 1)
-          if (lc == rc) loop(idx + 1)
-          else {
-            Integer.compare(
-              priorityMap.getOrElse(lc, Int.MaxValue),
-              priorityMap.getOrElse(rc, Int.MaxValue)
-            )
-          }
-      }
-    }
+  import Declaration.{ApplyOp, NonBinding}
+  import Parser.Combinators
 
-    if (left eq right) 0
-    else loop(0)
+  // Weakest first. A spelling determines grouping even when the function
+  // bound to it is local or imported under an alias.
+  private enum Precedence derives CanEqual {
+    case Unknown, Or, And, Comparison, BitOr, BitXor, BitAnd, Shift, Sum,
+      Product, Power
+  }
+
+  private def precedence(op: String): Precedence = {
+    import Precedence.*
+
+    // Strip exactly one decoration. This never changes the name we resolve.
+    val base =
+      if (op.endsWith(".")) op.dropRight(1)
+      else if (
+        op.length >= 3 &&
+        ((op.startsWith("<") && op.endsWith(">")) ||
+          (op.startsWith("|") && op.endsWith("|")))
+      ) op.substring(1, op.length - 1)
+      else op
+
+    base match {
+      case "||"                                  => Or
+      case "&&"                                  => And
+      case "<" | "<=" | ">" | ">=" | "==" | "!=" => Comparison
+      case "|"                                   => BitOr
+      case "^"                                   => BitXor
+      case "&"                                   => BitAnd
+      case "<<" | ">>"                           => Shift
+      case "+" | "-"                             => Sum
+      case "*" | "/" | "//" | "%"                => Product
+      case "**"                                  => Power
+      case _                                     => Unknown
+    }
+  }
+
+  private[bosatsu] enum Grouping derives CanEqual {
+    case Left, Right, Unrelated, ChainedComparison
+  }
+
+  private[bosatsu] def grouping(first: String, second: String): Grouping = {
+    import Precedence.*
+    val a = precedence(first)
+    val b = precedence(second)
+    if (a == Unknown || b == Unknown)
+      if (first == second) Grouping.Left else Grouping.Unrelated
+    else if (a == Comparison && b == Comparison) Grouping.ChainedComparison
+    else if (a.ordinal < b.ordinal || (a == Power && b == Power)) Grouping.Right
+    else Grouping.Left
   }
 
   /** strings for operators allowed in single character operators (excludes =
@@ -50,9 +76,6 @@ object Operators {
   val multiToksP: P[Unit] =
     from(multiToks)
 
-  private val priorityMap: Map[String, Int] =
-    multiToks.iterator.zipWithIndex.toMap
-
   /** Here are a list of operators we allow
     */
   val operatorToken: P[String] = {
@@ -65,66 +88,31 @@ object Operators {
       .map(_.intern)
   }
 
-  sealed abstract class Formula[+A] {
-    override def toString: String =
-      this match {
-        case Formula.Sym(a)       => a.toString
-        case Formula.Op(a, op, b) =>
-          s"($a $op $b)"
-      }
-  }
+  /** Keep a pending left operand for each operator until its entire right
+    * operand is known. Each operator is pushed and reduced exactly once.
+    * For an unsupported pair, reduce left so SourceConverter can report the
+    * conflict and continue checking the rest of the program.
+    */
+  def infixOps1(p: P[NonBinding]): P[NonBinding => NonBinding] = {
+    val opArg = operatorToken.region ~ (Parser.maybeSpacesAndLines.with1 *> p)
+    P.repSep(opArg, min = 1, sep = Parser.maybeSpace).map { rest => first =>
+      var pending = List.empty[(NonBinding, Region, String)]
+      var current = first
 
-  object Formula {
-    case class Sym[A](value: A) extends Formula[A]
-    case class Op[A](left: Formula[A], op: String, right: Formula[A])
-        extends Formula[A]
-
-    /** 1 * 2 + 3 => (1 * 2) + 3 1 * 2 * 3 => ((1 * 2) * 3)
-      */
-    def toFormula[A](
-        init: Formula[A],
-        rest: List[(String, Formula[A])]
-    ): Formula[A] =
-      rest match {
-        case Nil               => init
-        case (op, next) :: Nil => Op(init, op, next)
-        case (op1, next1) :: (right @ ((op2, next2) :: tail)) =>
-          val c = compareOperator(op1, op2)
-          if (c > 0) {
-            // right binds tighter
-            // 1 + 2 * 3 .... => toFormula(1 + (2 * 3) ...)
-            // f2 is putting parents around (2 * 3)
-            // in this example, then starting again
-            val f2 = Op(next1, op2, next2)
-            toFormula(init, (op1, f2) :: tail)
-          } else {
-            // 1 + 2 + 3 => (1 + 2) + 3
-            // 1 * 2 + 3 => (1 * 2) + 3
-            toFormula(Op(init, op1, next1), right)
-          }
+      def reduce(): Unit = {
+        val (left, region, op) = pending.head
+        pending = pending.tail
+        current = ApplyOp(left, Identifier.Operator(op), current)(using region)
       }
 
-    /** Parse a chain of at least 1 operator being applied with the operator
-      * precedence handled by the formula
-      */
-    def infixOps1[A](p: P[A]): P[A => Formula[A]] = {
-      val opA = operatorToken ~ (Parser.maybeSpacesAndLines.with1 *> p)
-      val chain: P[NonEmptyList[(String, A)]] =
-        P.repSep(opA, min = 1, sep = Parser.maybeSpace)
-
-      chain.map { rest => (a: A) =>
-        toFormula(Sym(a), rest.toList.map { case (o, s) => (o, Sym(s)) })
+      rest.toList.foreach { case ((region, op), right) =>
+        while (pending.nonEmpty && grouping(pending.head._3, op) != Grouping.Right)
+          reduce()
+        pending = (current, region, op) :: pending
+        current = right
       }
+      while (pending.nonEmpty) reduce()
+      current
     }
-
-    /** An a formula is a series of A's separated by spaces, with the correct
-      * parenthesis
-      */
-    def parser[A](p: P[A]): P[Formula[A]] =
-      (p ~ (Parser.maybeSpace.with1 *> infixOps1(p)).?)
-        .map {
-          case (a, None)    => Sym(a)
-          case (a, Some(f)) => f(a)
-        }
   }
 }
