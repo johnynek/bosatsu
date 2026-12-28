@@ -13,12 +13,19 @@ or see [how Bosatsu compares with other languages](why_bosatsu.html#how-does-bos
 ### What runs in the browser?
 
 The [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
-works with a single source file and the built-in
-[Predef](generated/core_alpha/Bosatsu/Predef.html). Click **evaluate**
-to see the final value and its type, or **test** to run the package's
-test. Both [introductory tours](learn.html) work there.
-Use a [local project](getting_started.html) for multiple files,
-library dependencies and command-line programs.
+provides [Predef](generated/core_alpha/Bosatsu/Predef.html) and a tab
+for each package. **Evaluate** shows the active package's final value
+and its type. **Test** runs tests across all packages. Both
+[introductory tours](learn.html) work there. Use a
+[local project](getting_started.html) for library dependencies and
+command-line programs.
+
+### How do I read a compiler error?
+
+Start with the first location and the expression marked with `^`.
+[Common compiler errors](compiler_errors.html) pairs messages with
+examples and tested fixes. The [glossary](glossary.html) explains
+the terms in the messages.
 
 ### Which format should I generate?
 

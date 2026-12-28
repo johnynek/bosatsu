@@ -2,6 +2,8 @@
 
 @@@ index
 * [Core Alpha API](generated/core_alpha/index.md)
+* [Common compiler errors](compiler_errors.md)
+* [Glossary](glossary.md)
 * [Migrating to core_alpha 10](core_alpha_10.md)
 @@@
 
@@ -21,6 +23,13 @@ packages on `main`. For names available without an import, start with
 
 If you used `Bosatsu/IO/Core` or are updating an existing project,
 see [Migrating to core_alpha 10](core_alpha_10.html).
+
+## Understand a compiler message
+
+Find the wording in [Common compiler errors](compiler_errors.html)
+to see the failing code, why the compiler rejected it and a tested fix.
+The [glossary](glossary.html) explains terms such as *arity*,
+*scrutinee* and *tail position* using the delivery example.
 
 ## Look up syntax and commands
 
