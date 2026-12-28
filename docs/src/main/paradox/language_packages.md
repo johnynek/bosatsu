@@ -34,10 +34,15 @@ most_fav = match mammals:
   case []: "who knows?"
 ```
 
-The header tells you where each name comes from and which
-dependencies a caller will see. Import a type if you write its name in
-the file, including in a type annotation. If the compiler can infer it
-from an imported value, you can omit that type import.
+Read the header to see how this package fits into the program.
+
+- `from … import` lists the names it uses from other packages.
+  [Predef](#the-bosatsu-predef) is available implicitly.
+- `export` lists the names other packages can import from this one.
+  Here the only one is `most_fav`.
+- `exposes` lists the other packages, apart from Predef, whose types
+  appear in the public interface. The empty list `()` tells you
+  `Animals/Favorites` is an implementation detail.
 
 ## Public dependencies
 
@@ -56,11 +61,17 @@ exposes Animals/Favorites
 favorites = mammals
 ```
 
-`exposes` is checked against the typed exported API. Omitting it is the same as
-writing `exposes ()`. If you import a value whose type mentions an exposed
-package, the compiler can infer that type using the exposed package’s
-interface. To write a type or constructor name in your own source, import the
-name in that package as usual.
+Omitting `exposes` means `exposes ()`. The compiler checks the list
+against the types of the exports, including inferred types. Remove
+`exposes Animals/Favorites` above and `check` reports a
+[missing declaration](compiler_errors.html#exposes-mismatch), even
+though the name `Animal` never appears in the file. Listing a package
+that the API doesn't use is also an error.
+
+A client can import `favorites` and let the compiler infer its type
+from the exposed interfaces. To write `Animal` in a type annotation
+or pattern, import that name from `Animals/Favorites` too.
+See [how to keep a dependency private across libraries](dependencies.html#decide-who-needs-the-dependency).
 
 ## The Bosatsu Predef
 

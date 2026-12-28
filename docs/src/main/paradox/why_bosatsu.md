@@ -7,7 +7,7 @@ the implementation calls a hundred other functions.
 
 Two guarantees work together. **Type soundness** means the result has
 the promised type. **Totality** means the function must produce that
-result. Pure Bosatsu has no panic, exception or unchecked cast, and the
+result. Pure Bosatsu has no panics, exceptions or casts, and the
 compiler rejects recursion that it can't prove terminates.
 
 That leaves [**resource exhaustion**](faq.html#can-a-terminating-function-still-run-out-of-resources-).
@@ -82,11 +82,6 @@ Keep the decision in `replicas` and choose the output your consumer needs.
   The example maps `production` into the generated `AppConfig` type and
   checks the bytes by decoding them.
 
-If several teams need the rule, [publish a library](publishing.html).
-The `export` line lets clients use `production` and take a `Config`
-apart. To let clients compute their own configurations, you can also
-export `Environment()` and `replicas`.
-
 For an executable, keep the rule pure and use [`Prog` and `Main`](already_functional.html#where-effects-run)
 for the part that reads input or writes a file. See how
 [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu)
@@ -103,11 +98,65 @@ or throw exceptions, and the compiler checks that recursive calls make
 progress. You can call the function in a test without setting up the
 deployment environment.
 
-You can also trace each name. `Config` comes from this file. `Int`
+You can also [trace each name](design.html#names-are-stricter-than-types).
+`Config` comes from this file. `Int`
 and `Assertion` come from the built-in [Predef](generated/core_alpha/Bosatsu/Predef.html).
-If you move `replicas` to another package, the file that uses it must
-name the import. See the [design philosophy](design.html) for the
-reason Bosatsu is stricter about names than type annotations.
+The `export` line lets clients use `production` and take a `Config`
+apart. Everything else, including `replicas`, is private by default.
+
+## Safe composition
+
+You can pass `replicas(Production)` straight to `Config` because you
+can trust the result type. What if another team takes over the scaling
+rule? Move `Environment` and `replicas` to `MyLib/Scaling` and export
+`Environment()` and `replicas` there. Here's the new header for
+`MyLib/Config`.
+
+```bosatsu
+package MyLib/Config
+
+from MyLib/Scaling import Production, replicas
+export (Config(), production)
+```
+
+The [header](language_packages.html#public-dependencies) tells you
+that the dependency is private. There's no `exposes MyLib/Scaling`.
+If you add `default_env = Production` and export `default_env`, the
+compiler flags the missing declaration. The inferred type `Environment`
+would make the scaling package part of your API.
+
+With the original exports, clients can [compile against the interface](build_tools.html#separate-compilation)
+of `MyLib/Config` alone. If each team publishes a library, clients
+can even [use a different major version](dependencies.html#the-diamond-dependency-problem)
+of the scaling library in the same program. When you publish an update,
+Bosatsu [checks that compatible releases preserve the public API](publishing.html#check-the-next-version).
+
+## Substitution and evaluation order
+
+Suppose the shop can disable a service. Add these lines to the
+[original configuration example](#try-changing-a-rule).
+
+```bosatsu
+def count(env: Environment, enabled: Bool) -> Int:
+  n = replicas(env)
+  n if enabled else 0
+
+disabled = count(Production, False)
+```
+
+The **substitution principle** lets you replace a pure expression with
+its value. You can also substitute `replicas(env)` for `n` and write
+the whole body as `replicas(env) if enabled else 0`.
+
+Both versions return `0` here. The second can skip the call to
+`replicas`. Purity means there's no side effect to lose. Totality
+means there's no exception or infinite loop that skipping the call
+could hide.
+
+The optimizer can use the same reasoning to move work into or out
+of a branch, share a repeated calculation or evaluate independent
+expressions in either order. These choices can change time and
+memory use while preserving the result.
 
 ## How does Bosatsu compare?
 
@@ -132,6 +181,11 @@ implement [`cast: forall a, b. a -> b`](language_types.html#function-types).
 The caller chooses `b`. An unrelated value of type `a` gives you no
 way to produce a `b`.
 You can't escape that obligation by crashing or diverging.
+
+Haskell also supports substitution. Its [non-strict evaluation](https://www.haskell.org/onlinereport/haskell2010/haskellch6.html)
+lets `const 0 loop` return `0` even if `loop` runs forever. Forcing that
+unused argument would turn a terminating program into an infinite
+loop. Totality rules out that possibility in pure Bosatsu.
 
 Other familiar features can help you get started.
 

@@ -25,8 +25,8 @@ syntax and much stricter rules about what may be implicit.
 ## Literal Source Over Hidden Flow
 Bosatsu prefers source that is easy for humans to reason about locally:
 
-1. the interface of a package is at the top of the file: package name, imports,
-   and exports
+1. the [package header](language_packages.html#source-files-and-packages)
+   lists imports, exports and the dependencies its public interface exposes
 2. every non-predef name used in a file should have an obvious source: defined
    locally or imported explicitly
 3. control flow should be visible in the syntax rather than hidden in mutation,
@@ -72,6 +72,12 @@ surprising behavior and make composition safer.
 Bosatsu prefers rules that preserve source order, stable diagnostics, and
 deterministic interfaces. Compiler checks may be sophisticated, but they should
 stay anchored to the user's source rather than to rewritten intermediate forms.
+
+The optimizer has more freedom over [evaluation order](why_bosatsu.html#substitution-and-evaluation-order).
+It can reorder independent pure calculations or substitute a binding's
+definition at its uses as long as names still refer to the same bindings.
+This applies to building a [`Prog`](language_testing.html#purity-effects-and-prog).
+The program still specifies the order in which its effects run.
 
 ## Problem domain for Bosatsu
 For a worked example, see how to generate [JSON](generating_json.html#write-json),

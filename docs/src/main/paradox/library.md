@@ -45,9 +45,15 @@ your own `repo_uri` if you supplied one.
 
 The `all_packages` pattern includes both packages in the library.
 Only `MyLib/Delivery` appears in `exported_packages`. A consumer can
-import `fee` but cannot import `MyLib/Rates` directly. The type of
-`fee` mentions only `Delivery` and `Int`, so the internal package
-also stays out of the public signature.
+import `fee` but cannot import `MyLib/Rates` directly.
+
+Notice that `MyLib/Delivery` imports `shipping_fee` and omits
+[`exposes`](language_packages.html#public-dependencies). Its clients
+only need `Delivery` and the built-in `Int` to call `fee`. If a future
+edit puts a type from `MyLib/Rates` in the public API, the compiler
+will require `exposes MyLib/Rates`. The library check will also
+require you to make that package public or change the API to keep
+it private.
 
 Run the following from the repository root.
 

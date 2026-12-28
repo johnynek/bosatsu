@@ -5,12 +5,21 @@ Use it for configuration, libraries and command-line tools.
 
 **If a pure function says it returns an `Int`, you get an `Int`.**
 Bosatsu checks that the function terminates and returns the promised
-type for every input of its declared type. Even a helper ten calls deep
-can't panic, throw an exception, perform an unchecked cast or loop forever.
+type for every input of its declared type. There are no casts. Even a
+helper ten calls deep can't panic, throw an exception or loop forever.
+Purity and totality let the optimizer [reorder independent calculations](https://johnynek.github.io/bosatsu/why_bosatsu.html#substitution-and-evaluation-order)
+without changing the result.
 
 [Resource exhaustion](https://johnynek.github.io/bosatsu/faq.html#can-well-typed-code-crash-)
 is the remaining way pure code can crash. You can run out of memory (OOM),
 including stack space. Ordinary errors are values you handle or pass on.
+
+Bosatsu is designed for [safe composition](https://johnynek.github.io/bosatsu/why_bosatsu.html#safe-composition)
+from individual functions to whole libraries.
+The compiler checks that private dependencies stay out of your public
+API. Two libraries can privately use incompatible versions of a third.
+The package manager checks that patch and minor releases preserve the
+API you compile against.
 
 You can ship a [native executable](https://johnynek.github.io/bosatsu/platforms.html#run-the-same-program-two-ways).
 In the project's [JSON parser benchmark](https://johnynek.github.io/bosatsu/why_bosatsu.html#how-fast-is-the-generated-c-),
