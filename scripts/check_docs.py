@@ -91,9 +91,9 @@ def check_site():
                 raise SystemExit(f"{path}: missing link target {link}")
 
 
-def examples(path):
+def examples(path, language="bosatsu"):
     markdown = path.read_text(encoding="utf-8")
-    return re.findall(r"^```bosatsu\n(.*?)^```$", markdown, re.M | re.S)
+    return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
 
 
 def check_guide_packages():
@@ -115,10 +115,26 @@ def check_guide_packages():
                 "./bosatsuj", "tool", "test", "--color", "none",
                 "--input_dir", tmp,
                 "--input_dir", "docs/examples/idiomatic",
+                "--input", "docs/examples/config/Config.bosatsu",
                 "--input", "test_workspace/Int64.bosatsu",
             ],
             check=True,
         )
+
+
+def check_config_outputs():
+    # Use the checkout compiler with the same source embedded in both guides.
+    write = [
+        "./bosatsuj", "tool", "json", "write",
+        "--input", "docs/examples/config/Config.bosatsu",
+        "--main", "MyLib/Config::production",
+    ]
+    guide = SOURCE / "generating_json.md"
+    for language, flags in [("json", []), ("yaml", ["--yaml"])]:
+        (expected,) = examples(guide, language)
+        actual = subprocess.check_output([*write, *flags], text=True)
+        if actual.strip() != expected.strip():
+            raise SystemExit(f"Unexpected {language} output for {guide}: {actual}")
 
 
 def check_quickstart():
@@ -170,6 +186,7 @@ def check_browser_lesson():
 
 
 def check_introductions():
+    (first,) = examples(SOURCE / "faq.md")
     checkout, dotted, ternary, parse, forms, display, exports, receipts = examples(
         SOURCE / "pythonistas.md"
     )
@@ -195,6 +212,7 @@ def check_introductions():
         path.write_text(public, encoding="utf-8")
         (Path(tmp) / "Receipts.bosatsu").write_text(receipts, encoding="utf-8")
         for name, snippet, expected in [
+            ("First", first, "results matches (None, Some(5))"),
             ("Checkout", checkout, "bill matches 25"),
             ("Dotted", dotted_checkout, "bill matches 25"),
             ("Conditional", conditional, "bill matches 25"),
@@ -234,6 +252,7 @@ def check_introductions():
 if __name__ == "__main__":
     check_site()
     check_guide_packages()
+    check_config_outputs()
     check_quickstart()
     check_browser_lesson()
     check_introductions()

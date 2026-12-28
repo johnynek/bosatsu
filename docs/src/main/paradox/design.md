@@ -74,6 +74,11 @@ deterministic interfaces. Compiler checks may be sophisticated, but they should
 stay anchored to the user's source rather than to rewritten intermediate forms.
 
 ## Problem domain for Bosatsu
+For a worked example, see how to generate [JSON](generating_json.html#write-json),
+[YAML](generating_json.html#write-yaml) and
+[protobuf messages](generating_protobuf.html#encode-a-message) from a
+[single deployment rule](why_bosatsu.html#try-changing-a-rule).
+
 Bosatsu targets the space between general-purpose languages and data formats
 like JSON/YAML/TOML. It is total (all functions terminate), immutable, and has
 no side effects or exceptions. Functions have fixed arity (Fn1..Fn32); there is

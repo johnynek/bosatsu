@@ -5,9 +5,11 @@ and command-line tools. It combines Python's indentation with immutable data,
 exhaustive pattern matching and compile-time checks for termination.
 
 [Try Bosatsu](https://johnynek.github.io/bosatsu/compiler/) ·
+[Why Bosatsu?](https://johnynek.github.io/bosatsu/why_bosatsu.html) ·
 [Get started](https://johnynek.github.io/bosatsu/getting_started.html) ·
 [Language guide](https://johnynek.github.io/bosatsu/language_guide.html) ·
-[Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html)
+[Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html) ·
+[FAQ](https://johnynek.github.io/bosatsu/faq.html)
 
 ## What happens when a requirement changes?
 
@@ -35,8 +37,10 @@ Both introductions build the same checkout and run in the browser.
 
 ## Build with Bosatsu
 
-- [Generate JSON or YAML](https://johnynek.github.io/bosatsu/generating_json.html)
-  from typed values, including a GitHub Actions workflow.
+- Generate [JSON](https://johnynek.github.io/bosatsu/generating_json.html#write-json),
+  [YAML](https://johnynek.github.io/bosatsu/generating_json.html#write-yaml) or
+  [protobuf messages](https://johnynek.github.io/bosatsu/generating_protobuf.html#encode-a-message)
+  from typed configuration.
 - [Build a library](https://johnynek.github.io/bosatsu/library.html),
   [use it in a second project](https://johnynek.github.io/bosatsu/dependencies.html)
   and [publish it on GitHub](https://johnynek.github.io/bosatsu/publishing.html).

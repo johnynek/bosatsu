@@ -1,0 +1,148 @@
+# Frequently asked questions
+
+## Getting started
+
+### When would I choose Bosatsu?
+
+Consider it when you want the compiler to help you find missing
+cases as requirements change. If you add a delivery method, you
+probably want to revisit pricing. A function that lists each
+method in a `match` makes that easy to check. [Try the change](start.html)
+or see [how Bosatsu compares with other languages](why_bosatsu.html#how-does-bosatsu-compare-).
+
+### What runs in the browser?
+
+The [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
+works with a single source file and the built-in
+[Predef](generated/core_alpha/Bosatsu/Predef.html). Click **evaluate**
+to see the final value and its type, or **test** to run the package's
+test. Both [introductory tours](learn.html) work there.
+Use a [local project](getting_started.html) for multiple files,
+library dependencies and command-line programs.
+
+### Which format should I generate?
+
+Start with what the next program reads. For a text file, you can
+[write JSON](generating_json.html#write-json) and
+[write YAML](generating_json.html#write-yaml) from the same record.
+If another team gives you a `.proto` file, use it to generate Bosatsu
+types, then [encode a protobuf message](generating_protobuf.html#encode-a-message)
+with the generated functions. The schema supplies field numbers and
+wire types that a record's field names alone can't tell you.
+
+### Do I need Bazel?
+
+The [standalone CLI](projects.html#use-the-standalone-cli) can create
+a project, fetch dependencies, run tests and package a release.
+Use [Bazel](bazel.html) when you want those steps in an existing
+build graph, for instance to rebuild a binary when a library changes.
+Check the compiler version at the start of each tutorial.
+
+### Can I use Python libraries directly?
+
+Bosatsu has its own types and package system. [Compiling to Python](transpile_python.html)
+produces Python modules from Bosatsu source. A Bosatsu `import` still
+refers to a Bosatsu package. If your application already uses a Python
+library, one way to connect the two is to generate JSON and load it
+with Python's `json.load`.
+
+## Termination and effects
+
+### What does totality buy me?
+
+Suppose you ask for the first item of a list. What should you get
+when the list is empty? A pure function that accepts any `List[a]`
+has to answer that question. It can't throw an exception or loop
+forever to avoid returning a value.
+
+`Option[a]` makes both answers visible to the caller. Paste this
+into the browser to see `None` and `Some(5)` together.
+
+```bosatsu
+def first(items: List[a]) -> Option[a]:
+  match items:
+    case []: None
+    case [head, *_]: Some(head)
+
+results = (first([]: List[Int]), first([5, 10]))
+```
+
+Another design is to require the first item as a separate argument.
+Then callers have to show that they have one. Choosing between these
+APIs is part of the design of your program.
+
+### Can a terminating function still run out of resources?
+
+Yes. A set of 50 items has more than a quadrillion subsets.
+The compiler can prove that listing them all terminates
+without promising that you have enough time, heap or stack to finish it.
+
+### How do I replace a mutable loop?
+
+Use a comprehension to build a list, a fold to combine its elements,
+or a `loop` with an accumulator to stop early. Each step passes the
+next state to the next call. The compiler checks that the call is in
+tail position and the arguments make progress.
+
+`loop` uses constant stack space for self-calls. Generally reserve
+direct non-tail `recur` for depths at most logarithmic in the size of
+one argument, as in a balanced tree. For deeper recursion, see
+[how to defer work with `Eval`](recursion.html#defer-pure-recursion)
+and [how to sequence effects with `Prog`](recursion.html#sequence-effects).
+
+### Can I write an interpreter or a server loop?
+
+Yes. Separate **one step** from **how long to keep going**. A pure
+interpreter can take a step budget and return either a result or a
+state to resume. This lets a caller pause it after 1,000 steps.
+
+For an ongoing program, use [`recursive`](generated/core_alpha/Bosatsu/Prog.html#value-recursive)
+from `Bosatsu/Prog` to describe a loop that reads input, handles it
+and waits again.
+Building that description terminates. Running it can block on input
+or continue indefinitely. [`Main`](already_functional.html#where-effects-run)
+connects the description to the runtime. The available I/O operations
+depend on the [libraries and runtime](generated/core_alpha/index.html).
+
+## Reading a package
+
+### Why do I have to import names when the compiler can infer types?
+
+An explicit import tells a reader where a definition comes from
+without asking an editor or running the compiler. The compiler can
+infer a result type from a call. If you write the type's name in an
+annotation, that name must be in scope too. The [package examples](language_guide.html#source-files-and-packages)
+show when a dependency also becomes part of the public interface.
+
+### Does a dot call a method?
+
+`order.price()` calls `price(order)`. Look for `price` in the current
+package and its imports. Bosatsu has no instance methods, so you can
+use this spelling even when someone else defined `Order`. The import
+or local definition tells you which function runs.
+[Dots and `<-`](idiomatic_bosatsu.html#keep-calls-shallow) both help
+keep nested calls easy to read.
+
+### Where do operators come from?
+
+Operators are functions. `operator + = add` gives integer addition
+an infix spelling. There is no universal `==`. For example, two
+orders can have the same price and different delivery methods.
+Choose what equality means for your use case. See
+[how to define and pass operators](pythonistas.html#make-operations-explicit).
+
+### Which value will the compiler evaluate?
+
+`./bosatsu eval --main MyLib/Delivery` selects the final top-level
+value, whatever its name. Use `MyLib/Delivery::quote` to choose an
+export by name. On the development compiler,
+[`show --summary`](debugging_with_show.html#discover-stable-values-with-summary)
+lists the exports, selected test and final value. See
+[debugging with `eval`](debugging_with_eval.html#finding-values-to-inspect)
+for the selection rules.
+
+### What does Bosatsu mean?
+
+Bosatsu (菩薩) is the Japanese word for a bodhisattva, someone who
+seeks enlightenment for the benefit of others. Read more about the
+[goals of the language](design.html).
