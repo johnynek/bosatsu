@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platforms and outputs · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/platforms.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="active page">Platforms and outputs</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="platforms.html#platforms-and-outputs" class="header">Platforms and outputs</a>
+  <ul>
+    <li><a href="platforms.html#choose-a-compiler" class="header">Choose a compiler</a></li>
+    <li><a href="platforms.html#choose-how-to-run-your-code" class="header">Choose how to run your code</a></li>
+    <li><a href="platforms.html#install-only-what-you-need" class="header">Install only what you need</a></li>
+    <li><a href="platforms.html#run-the-same-program-two-ways" class="header">Run the same program two ways</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="reference.html">Reference</a></li>
+  <li>Platforms and outputs</li>
+</ul></nav>
+<article>
+<h1><a href="#platforms-and-outputs" name="platforms-and-outputs" class="anchor"><span class="anchor-link"></span></a>Platforms and outputs</h1>
+<p>You can run the Bosatsu compiler on the JVM, evaluate a value in that process and build a native executable from the same source. Choosing <code>java</code> in <code>.bosatsu_platform</code> only decides how the launcher starts the compiler. Choose the output with a <a href="cli.html">command</a>.</p>
+<h2><a href="#choose-a-compiler" name="choose-a-compiler" class="anchor"><span class="anchor-link"></span></a>Choose a compiler</h2>
+<p>The <a href="getting_started.html#set-up-a-repository">quickstart</a> uses the <code>./bosatsu</code> Bash launcher. Set <code>.bosatsu_platform</code> to one of these values for 0.0.71.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Value </th>
+      <th>What runs the compiler </th>
+      <th>Release file </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>native</code> </td>
+      <td>macOS on Apple silicon </td>
+      <td><code>bosatsu-macos</code> </td>
+    </tr>
+    <tr>
+      <td><code>native</code> </td>
+      <td>Linux on x86-64 </td>
+      <td><code>bosatsu-linux</code> </td>
+    </tr>
+    <tr>
+      <td><code>java</code> </td>
+      <td>JVM with JDK 17 or later </td>
+      <td><code>bosatsu.jar</code> </td>
+    </tr>
+    <tr>
+      <td><code>node</code> </td>
+      <td>Node.js </td>
+      <td><code>bosatsu_node.js</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>For a single file with the built-in Predef package, try the <a href="start.html">browser compiler</a>. It evaluates the final value or runs the package&rsquo;s test in your browser.</p>
+<h2><a href="#choose-how-to-run-your-code" name="choose-how-to-run-your-code" class="anchor"><span class="anchor-link"></span></a>Choose how to run your code</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Command </th>
+      <th>Execution or output </th>
+      <th>Needs a C toolchain? </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>check</code> </td>
+      <td>Type checking only </td>
+      <td>No </td>
+    </tr>
+    <tr>
+      <td><code>eval</code>, <code>tool eval</code> </td>
+      <td>A value and its type in the compiler&rsquo;s evaluator </td>
+      <td>No </td>
+    </tr>
+    <tr>
+      <td><code>eval --run</code> </td>
+      <td>The evaluator runs a <a href="language_testing.html#purity-effects-and-prog"><code>Main</code></a> program </td>
+      <td>No </td>
+    </tr>
+    <tr>
+      <td><code>tool test</code> </td>
+      <td>The evaluator runs tests from explicit inputs </td>
+      <td>No </td>
+    </tr>
+    <tr>
+      <td><code>test</code> </td>
+      <td>A native test executable runs locally </td>
+      <td>Yes </td>
+    </tr>
+    <tr>
+      <td><code>build --outdir dist</code> </td>
+      <td>C source in <code>dist/</code> </td>
+      <td>No </td>
+    </tr>
+    <tr>
+      <td><code>build --exe_out app</code> </td>
+      <td>A native executable for the build machine </td>
+      <td>Yes </td>
+    </tr>
+    <tr>
+      <td><code>tool transpile … python</code> </td>
+      <td><a href="transpile_python.html">Python modules</a> to run with Python </td>
+      <td>No </td>
+    </tr>
+  </tbody>
+</table>
+<p>If <code>eval</code> succeeds but <code>test</code> reports a missing <code>cc_conf.json</code>, install the C runtime even if the compiler runs on the JVM or Node.js.</p>
+<h2><a href="#install-only-what-you-need" name="install-only-what-you-need" class="anchor"><span class="anchor-link"></span></a>Install only what you need</h2>
+<p>After creating the <a href="getting_started.html#set-up-a-repository">launcher files</a>, choose a setup command.</p>
+<ul>
+  <li><code>./bosatsu --fetch version</code> downloads the selected compiler if missing  and prints its version. This is enough to check or evaluate code  that uses only Predef.</li>
+  <li><code>./bosatsu --fetch</code> with no command also installs the matching C  runtime. Use this for <code>test</code> or native executables. If the compiler  is already installed, <code>./bosatsu c-runtime install</code> runs the runtime  step directly.</li>
+  <li><code>./bosatsu fetch</code> downloads the libraries declared by your project.  Run it after the compiler is installed if your code imports dependencies.</li>
+</ul>
+<h2><a href="#run-the-same-program-two-ways" name="run-the-same-program-two-ways" class="anchor"><span class="anchor-link"></span></a>Run the same program two ways</h2>
+<p>In the <a href="library.html">delivery library</a>, add <a href="dependencies.html#try-a-published-library"><code>core_alpha</code> 9.0.2</a> with the <code>deps add</code> command for Bosatsu 0.0.71. Create <code>src/App/Main.bosatsu</code> with the following contents.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package App/Main
+
+from Bosatsu/IO/Std import println, show_error
+from Bosatsu/Prog import Main, await, pure
+from MyLib/Delivery import quote
+
+def run():
+  _ &lt;- println(&quot;Shipping costs ${int_to_String(quote)}&quot;).await()
+  pure(0)
+
+main = Main(_ -&gt; show_error(run(), 1))
+</code></pre>
+<p>First run the package&rsquo;s final value in the evaluator. Then build an executable and run it directly.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu eval --main App/Main --run
+./bosatsu build --main_pack App/Main --outdir dist --exe_out app
+./dist/app
+</code></pre>
+<p>Both runs print <code>Shipping costs 5</code> and exit successfully. <code>println</code> describes the output, <code>pure(0)</code> gives the success status and <code>show_error</code> handles an I/O failure with exit status <code>1</code>. The native build also leaves <code>dist/output.c</code> for inspection. To make <code>App/Main</code> the default for <code>build</code>, set <a href="project_configuration.html#entry-point-and-documentation"><code>default_main</code></a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/platforms.md">Page source</a>
+<span>Next <a href="glossary.html">Glossary</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

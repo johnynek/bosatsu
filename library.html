@@ -107,6 +107,9 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
     <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
     <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
@@ -185,7 +188,7 @@ quote = fee(Shipping)
 test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
 <p><code>export shipping_fee</code> lets another package import that value. <code>Delivery()</code> exports the type and its constructors, so clients can write <code>Shipping</code> and <code>Pickup</code>. Exporting just <code>Delivery</code> would let clients name the type while keeping the constructors private.</p>
 <h2><a href="#choose-the-public-api" name="choose-the-public-api" class="anchor"><span class="anchor-link"></span></a>Choose the public API</h2>
-<p>The quickstart&rsquo;s <code>init</code> registered the library <code>mylib</code> in <code>bosatsu_libs.json</code> and created <code>src/mylib_conf.json</code>. In that configuration, replace <code>&quot;exported_packages&quot;: []</code> with the public package list below. Keep your own <code>repo_uri</code> if you supplied one.</p>
+<p>The quickstart&rsquo;s <code>init</code> registered the library <code>mylib</code> in <code>bosatsu_libs.json</code> and created <code>src/mylib_conf.json</code>. In that <a href="project_configuration.html#library-configuration">library configuration</a>, replace <code>&quot;exported_packages&quot;: []</code> with the public package list below. Keep your own <code>repo_uri</code> if you supplied one.</p>
 <pre class="prettyprint"><code class="language-json">{
   &quot;name&quot;: &quot;mylib&quot;,
   &quot;repo_uri&quot;: &quot;https://example.com/my-bosatsu-project.git&quot;,

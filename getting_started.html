@@ -107,6 +107,9 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
     <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
     <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
@@ -174,7 +177,7 @@ chmod +x bosatsu
 ./bosatsu --fetch
 </code></pre>
 <p>The launcher reads the compiler version from <code>.bosatsu_version</code> and the platform from <code>.bosatsu_platform</code>. Running <code>./bosatsu --fetch</code> by itself downloads the compiler and installs the matching C runtime under <code>.bosatsuc/</code>. The first build may take a few minutes.</p>
-<p>Later, use <code>./bosatsu fetch</code> without the dashes to fetch library dependencies.</p>
+<p>Later, use <code>./bosatsu fetch</code> without the dashes to fetch library dependencies. See <a href="platforms.html#install-only-what-you-need">Platforms and outputs</a> if you only need the compiler or want to run tests in the evaluator.</p>
 <h2><a href="#create-a-library" name="create-a-library" class="anchor"><span class="anchor-link"></span></a>Create a library</h2>
 <p>Use the example repository URL for local work or substitute your own. The library version is independent of the compiler version.</p>
 <pre class="prettyprint"><code class="language-sh">mkdir -p src/MyLib

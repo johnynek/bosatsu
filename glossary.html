@@ -107,6 +107,9 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
     <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
     <li><a href="glossary.html" class="active page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
@@ -183,7 +186,7 @@ Bosatsu
 <p><strong>Package.</strong> One source file&rsquo;s namespace. <code>package MyLib/Delivery</code> declares it, and <code>from MyLib/Delivery import fee</code> brings a name from it into another package.</p>
 <p><strong>Export.</strong> A definition made available to other packages. The <code>export</code> line identifies the public names. Everything else is private to that package.</p>
 <p><strong>Exposed dependency.</strong> Another package whose types appear in this package&rsquo;s public interface. If you export <code>selected = Shipping</code>, its type comes from <code>MyLib/Delivery</code>. Declare that dependency with <a href="compiler_errors.html#exposes-mismatch"><code>exposes MyLib/Delivery</code></a>. Using <code>Shipping</code> internally to compute an <code>Int</code> can keep the dependency private.</p>
-<p><strong>Library.</strong> A versioned collection of packages. The <a href="library.html#choose-the-public-api">delivery library</a> contains <code>MyLib/Rates</code> and <code>MyLib/Delivery</code>. Its <code>exported_packages</code> setting determines which packages consumers can import. The <code>export</code> line in each package determines which names consumers can use.</p>
+<p><strong>Library.</strong> A versioned collection of packages. The <a href="library.html#choose-the-public-api">delivery library</a> contains <code>MyLib/Rates</code> and <code>MyLib/Delivery</code>. Its <a href="project_configuration.html#library-configuration"><code>exported_packages</code> setting</a> determines which packages consumers can import. The <code>export</code> line in each package determines which names consumers can use.</p>
 <p><strong>Artifact.</strong> A file produced by a build. For example, a <a href="publishing.html">release</a> can distribute a <code>.bosatsu_lib</code> file. A consumer <a href="dependencies.html#pin-and-fetch-the-library">pins the dependency</a> with a version, a download location and a content hash.</p>
 <h2><a href="#running-a-program" name="running-a-program" class="anchor"><span class="anchor-link"></span></a>Running a program</h2>
 <p><strong>Main value.</strong> The final top-level value in a package. It can have any name and type. <code>eval --main MyLib/Delivery</code> selects that value. The <a href="getting_started.html#check-evaluate-and-test">quickstart</a> ends with an assertion, so that assertion is the main value.</p>

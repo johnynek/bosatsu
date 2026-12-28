@@ -107,6 +107,9 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
     <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
     <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
@@ -166,6 +169,7 @@ Bosatsu
   <li><a href="dependencies.html">Use a dependency</a>. Install the library in a separate  repository and generate the receipt. You can do this entirely locally.</li>
   <li><a href="publishing.html">Publish on GitHub</a>. Organize the repository, run CI  and distribute a versioned library with its checksum.</li>
 </ol>
+<p>For a specific command or setting, see the <a href="cli.html">command-line reference</a> and <a href="project_configuration.html">project configuration</a>.</p>
 <h2><a href="#use-bazel" name="use-bazel" class="anchor"><span class="anchor-link"></span></a>Use Bazel</h2>
 <p>If Bazel already manages your build, <a href="bazel.html">build the same shop</a> with a dependency lock, a native test and a command-line program. Start with the <a href="library.html#serve-a-trial-release">local library</a> or a GitHub release. You can skip the standalone consumer.</p>
 <p>The Bazel tutorial pins a development compiler and matching rules. The <a href="bazel.html#run-bazel-on-github">GitHub Actions job</a> checks that the committed lock still matches the declared dependencies.</p>

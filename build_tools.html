@@ -107,6 +107,9 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
     <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
     <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
@@ -159,7 +162,7 @@ Bosatsu
 </ul></nav>
 <article>
 <h1><a href="#compiler-commands-for-build-tools" name="compiler-commands-for-build-tools" class="anchor"><span class="anchor-link"></span></a>Compiler commands for build tools</h1>
-<p>Use <code>./bosatsu tool</code> when a build system manages individual source files, package groups and their dependencies. For a project managed by Bosatsu, use the <a href="getting_started.html">top-level commands</a> instead.</p>
+<p>Use <code>./bosatsu tool</code> when a build system manages individual source files, package groups and their dependencies. For a project managed by Bosatsu, use the <a href="cli.html">top-level commands</a> instead.</p>
 <p>These examples describe the development compiler. In a Bosatsu checkout, run <code>sbt cli/assembly</code> and use <code>./bosatsuj</code> in place of <code>./bosatsu</code>.</p>
 <h2><a href="#read-package-headers-for-a-build" name="read-package-headers-for-a-build" class="anchor"><span class="anchor-link"></span></a>Read package headers for a build</h2>
 <p><code>tool headers</code> reads explicit source files using the Bosatsu header parser. It can scan sources whose imports have not been built yet. A body can still be under edit when you run it.</p>
