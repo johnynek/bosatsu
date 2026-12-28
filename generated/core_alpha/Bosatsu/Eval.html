@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../../../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../../../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -157,7 +158,7 @@ Bosatsu
 </code></pre>
 <a id="value-eval"></a>
 <h3><a href="#eval" name="eval" class="anchor"><span class="anchor-link"></span></a><code>eval</code></h3>
-<p>Previous fuel-based implementation kept for reference: def eval_loop[a](budget: Int, arg: Loop[a]) -&gt; Option[a]:  recur (budget, arg):  case _ if cmp_Int(budget, 0) matches LT | EQ: None  case (_, RunEval(Pure(a), stack)):  eval_loop(budget.sub(1), RunStack(eval_Leaf(a), stack))  case (_, RunEval(FlatMap(prev, fn), stack)):  eval_loop(budget.sub(1), RunEval(prev, More(fn, stack)))  case (_, RunStack(a, More(first, rest))):  eval_loop(budget.sub(1), RunEval(first(a), rest))</p>
+<p>Run a deferred computation. Call eval once at the outer boundary so the evaluator can process pending steps without growing the call stack.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eval[a](e: Eval[a]) -&gt; a
 </code></pre>

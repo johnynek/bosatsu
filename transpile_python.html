@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -88,7 +89,7 @@ Bosatsu
 <h1><a href="#compiling-to-python" name="compiling-to-python" class="anchor"><span class="anchor-link"></span></a>Compiling to Python</h1>
 <p>Bosatsu can currently be interpreted using <code>tool eval</code>, or it can be compiled to Python using <code>tool transpile</code>. This assumes you have installed the Bosatsu CLI; see <a href="getting_started.html">Getting started</a>.</p>
 <p>For instance, to compile all our test code into Python:</p>
-<pre><code>./bosatsu tool transpile --input_dir test_workspace/ python --outdir pyout
+<pre class="prettyprint"><code class="language-sh">./bosatsu tool transpile --input_dir test_workspace/ python --outdir pyout
 </code></pre>
 <p>Then in the pyout directory we will find one Python file for each Bosatsu package.</p>
 </article>

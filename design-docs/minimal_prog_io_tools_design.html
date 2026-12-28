@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -378,12 +379,19 @@ external def sleep(d: Duration) -&gt; Prog[IOError, Unit]
 )
 
 def git_status(checkout):
-  cmd = Command(
-    &quot;git&quot;, [&quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;], InDirectory(checkout),
-    EditEnv({&quot;GIT_DIR&quot;: None, &quot;GIT_TERMINAL_PROMPT&quot;: Some(&quot;0&quot;)}),
-  )
+  cmd = Command {
+    program: &quot;git&quot;,
+    args: [&quot;status&quot;, &quot;--porcelain=v1&quot;, &quot;-z&quot;],
+    cwd: InDirectory(checkout),
+    env: EditEnv({&quot;GIT_DIR&quot;: None, &quot;GIT_TERMINAL_PROMPT&quot;: Some(&quot;0&quot;)}),
+  }
   second = duration_from_nanos(1000000000)
-  limits = CaptureLimits(Some(duration_from_nanos(30000000000)), None, second, 8388608)
+  limits = CaptureLimits {
+    timeout: Some(duration_from_nanos(30000000000)),
+    idle_timeout: None,
+    stop_grace: second,
+    max_output_bytes: 8388608,
+  }
   run_capture(cmd, None, limits)
 </code></pre>
 <p>The program receives literal arguments. Use an absolute program path if executable selection matters. Lookup of a bare name follows the host runtime and may use the parent&rsquo;s search path even with a child <code>PATH</code>. Choose <code>InheritCwd</code> to use the parent&rsquo;s working directory or <code>InDirectory(path)</code> for an explicit directory. When parsing a directory with <code>string_to_Path</code>, handle <code>None</code> before constructing the command. A failed parse cannot silently select the parent directory.</p>

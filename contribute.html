@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -107,7 +108,7 @@ Bosatsu
 <p><code>./bosatsuj</code> runs the compiler you just built. Use it for examples that refer to this repository&rsquo;s <code>test_workspace</code>. A project&rsquo;s <code>./bosatsu</code> launcher uses the release selected by that project.</p>
 <p>Read the <a href="design.html">design philosophy</a> and <a href="https://github.com/johnynek/bosatsu/blob/main/coding_style.md">Scala coding guidelines</a>. The <a href="design-docs/index.html">design docs</a> explain individual compiler decisions. Use <a href="debugging_with_show.html"><code>show</code></a> to inspect their effect on compiled code. Run <code>scripts/test_basic.sh</code> for the JVM CLI and core tests. See <a href="https://app.codecov.io/gh/johnynek/bosatsu">Codecov</a> for coverage reports.</p>
 <h2><a href="#improve-these-docs" name="improve-these-docs" class="anchor"><span class="anchor-link"></span></a>Improve these docs</h2>
-<p>Edit the Markdown in <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox">docs/src/main/paradox</a>. To add a page, link it from the parent section&rsquo;s <code>@@@ index</code> block. The build generates the Core API from the library sources.</p>
+<p>Edit the Markdown in <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox">docs/src/main/paradox</a>. To add a page, link it from the parent section&rsquo;s <code>@@@ index</code> block. Label each fenced block with its language so the site can highlight it. Use <code>bosatsu</code> for source, <code>sh</code> for shell commands and <code>text</code> for output. The build generates the Core API from the library sources.</p>
 <pre class="prettyprint"><code class="language-sh">sbt docs/paradox
 python3 scripts/check_docs.py
 </code></pre>

@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="active page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -270,17 +271,19 @@ def count(t: Tree) -&gt; Int:
 </code></pre>
 <p>Every call of <code>go</code> passes a part of <code>t</code> as <code>items</code>: <code>children</code> from outside, and <code>rest</code> from inside. So <code>h</code> is a part of <code>t</code>, and <code>count(h)</code> is accepted. The checker starts with facts from the calls in the surrounding scope. It keeps the facts that also hold at every self call of the local <code>def</code>.</p>
 <h3><a href="#helpers-in-the-same-package" name="helpers-in-the-same-package" class="anchor"><span class="anchor-link"></span></a>Helpers In The Same Package</h3>
+<p>The callback check in this section was added after the 0.0.71 release.</p>
 <p>A helper written for one type has nothing in its type for the callback rule to read. Inside one package the checker reads the helper&rsquo;s body instead:</p>
-<pre class="prettyprint"><code class="language-bosatsu">def sum_over(items: List[Tree], fn: Tree -&gt; Int) -&gt; Int:
-  recur items:
-    case []: 0
-    case [h, *t]: fn(h).add(sum_over(t, fn))
+<pre class="prettyprint"><code class="language-bosatsu">def sum_over(items: List[Tree], acc: Int, fn: Tree -&gt; Int) -&gt; Int:
+  loop items:
+    case []: acc
+    case [h, *t]: sum_over(t, acc.add(fn(h)), fn)
 
 def count(t: Tree) -&gt; Int:
   recur t:
     case Leaf: 1
-    case Branch(children): sum_over(children, c -&gt; count(c)).add(1)
+    case Branch(children): sum_over(children, 1, c -&gt; count(c))
 </code></pre>
+<p>The accumulator starts at <code>1</code> for the branch itself. The loop visits siblings in constant stack space. Counting a child still adds a stack frame, so use this version for shallow or balanced trees.</p>
 <p>While <code>sum_over</code> is checked, the checker records what <code>fn</code> is applied to. Here it is only ever applied to parts of <code>items</code>. A later <code>def</code> in the package that calls <code>sum_over</code> with a part of its recur target can then treat the callback&rsquo;s parameter as smaller, as if <code>sum_over</code> had been polymorphic.</p>
 <p>A helper gets such a summary for a callback parameter when:</p>
 <ol>
@@ -307,20 +310,14 @@ def count(t: Tree) -&gt; Int:
     case []: Zero
     case [_, *tail]: Succ(size(tail))
 </code></pre>
-<p>Other examples:</p>
-<ol>
-  <li><code>exists</code>, <code>eq_List</code>, <code>zip</code>, <code>size1</code> in <code>List.bosatsu</code>.</li>
-  <li><code>equal_List</code> in <code>recordset.bosatsu</code>.</li>
-</ol>
 <h2><a href="#pattern-2-tail-recursion-with-accumulators" name="pattern-2-tail-recursion-with-accumulators" class="anchor"><span class="anchor-link"></span></a>Pattern 2: Tail Recursion With Accumulators</h2>
 <p>The list shrinks just as in Pattern 1. Updating the accumulator before the recursive call lets <code>loop</code> traverse the list in constant stack space.</p>
-<p>From <code>List.bosatsu</code>:</p>
 <pre class="prettyprint"><code class="language-bosatsu">def size1(list, acc):
   loop list:
     case []: acc
     case [_, *t]: size1(t, Succ(acc))
 </code></pre>
-<p>Also used in <code>Nat.bosatsu</code> (<code>to_Int</code>, <code>times2</code>, <code>add</code>) and <code>FibBench.bosatsu</code> (<code>list_len</code>).</p>
+<p>For more examples, see <code>zip_List</code> in <code>List.bosatsu</code> and <code>to_Int</code>, <code>mul2</code> and <code>add</code> in <code>Nat.bosatsu</code>.</p>
 <h2><a href="#pattern-3-structural-recursion-on-trees" name="pattern-3-structural-recursion-on-trees" class="anchor"><span class="anchor-link"></span></a>Pattern 3: Structural Recursion On Trees</h2>
 <p>Recur on tree subtrees (<code>left</code>, <code>right</code>) instead of list tails.</p>
 <p>This style is especially useful when the tree-like structure is kept balanced. In that case, recursive depth is logarithmic in input size (<code>O(log n)</code>), so deep recursion risk is much lower. Many balanced tree-shaped data structures can use this pattern.</p>
@@ -360,24 +357,33 @@ def count(t: Tree) -&gt; Int:
   <li><code>rand_Queue_depth</code> and <code>geometric</code> in <code>Queue.bosatsu</code> and <code>Rand.bosatsu</code>.</li>
 </ol>
 <h2><a href="#pattern-5-compute-a-size-then-recur-on-that-size" name="pattern-5-compute-a-size-then-recur-on-that-size" class="anchor"><span class="anchor-link"></span></a>Pattern 5: Compute A Size, Then Recur On That Size</h2>
-<p>For divide-and-conquer algorithms, compute a bound first, then recurse against that bound.</p>
-<p>Why this works for sort: recursive partitioning can only go as deep as the input list length in the worst case. The function carries that maximum depth as fuel (<code>sz</code>) and consumes one unit per recursive step. Each recursive sublist is no larger than the previous bound, so by the time fuel reaches <code>Zero</code>, the remaining subproblem is already at base size (or empty), and returning it is correct.</p>
-<p>In domain-predicate terms, this bound is a concrete witness that each recursive call is still in the terminating domain. Bosatsu carries the witness as data (<code>sz</code>) rather than as an explicit proof object.</p>
-<p>From <code>List.bosatsu</code>:</p>
-<pre class="prettyprint"><code class="language-bosatsu">def sort(ord: Order[a], list: List[a]) -&gt; List[a]:
-  def loop(list: List[a], sz: Nat):
-    recur sz:
-      case Zero: list
-      case Succ(n):
-        match list:
-          case []: []
-          case [h, *t]:
-            lesser = [ta for ta in t if lt(ta, h)]
-            greater = [ta for ta in t if gteq(ta, h)]
-            [*loop(lesser, n), h, *loop(greater, n)]
-  loop(list, size(list))
+<p>In <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu"><code>Bosatsu/List</code></a>, <code>sort_List</code> measures the input once. Its helper <code>run(rest, n)</code> sorts the first <code>n</code> elements and returns the sorted list and the unconsumed tail. Read <code>run</code> first. Each recursive call handles about half as many elements, so the stack depth is logarithmic even for an already sorted input.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def sort_List[a](xs: List[a], cmp: (a, a) -&gt; Comparison) -&gt; List[a]:
+  def merge(left: List[a], right: List[a], rev: List[a]) -&gt; List[a]:
+    loop (left, right):
+      case ([], _): reverse_concat(rev, right)
+      case (_, []): reverse_concat(rev, left)
+      case ([x, *xt], [y, *yt]):
+        if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
+        else: merge(xt, right, [x, *rev])
+
+  def run(rest: List[a], n: Int) -&gt; (List[a], List[a]):
+    recur n:
+      if cmp_Int(n, 1) matches GT:
+        half = n.div(2)
+        (left, mid) = run(rest, half)
+        (right, tail) = run(mid, n.sub(half))
+        (merge(left, right, []), tail)
+      else:
+        match rest:
+          case []: ([], [])
+          case [h, *tail]: ([h], tail)
+  (sorted, _) = run(xs, length_List(xs))
+  sorted
+
+result = sort_List([3, 1, 2], cmp_Int)
 </code></pre>
-<p>This is the same idea called out in issue #406/#410: carry a companion value that witnesses termination.</p>
+<p>For <code>[3, 1, 2]</code> the first call sorts one item, <code>[3]</code>, and the second sorts the remaining two, <code>[1, 2]</code>. The <code>merge</code> loop combines them into <code>[1, 2, 3]</code> in constant stack space.</p>
 <h2><a href="#pattern-6-convert-one-measure-to-another" name="pattern-6-convert-one-measure-to-another" class="anchor"><span class="anchor-link"></span></a>Pattern 6: Convert One Measure To Another</h2>
 <p>Sometimes the data is not directly convenient for recursion checking, so convert to a <code>Nat</code> bound and recurse on that.</p>
 <p>From <code>BinNat.bosatsu</code>:</p>
@@ -396,11 +402,13 @@ def count(t: Tree) -&gt; Int:
 <p><code>length_String</code> is already available in <code>Bosatsu/Predef</code>, so call it directly:</p>
 <pre class="prettyprint"><code class="language-bosatsu">len = length_String(input)
 </code></pre>
-<p>From <code>PatternExamples.bosatsu</code>:</p>
-<pre class="prettyprint"><code class="language-bosatsu">def get_foos(s) -&gt; List[String]:
-  recur s:
-    case &quot;${_}foo: (${foo})${rest}&quot;: [foo, *get_foos(rest)]
-    case _: []
+<p>For a long input, collect the matches in reverse order and reverse the list once at the end. This keeps the self-call in tail position.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_foos(s: String) -&gt; List[String]:
+  def collect(text, found):
+    loop text:
+      case &quot;${_}foo: (${foo})${rest}&quot;: collect(rest, [foo, *found])
+      else: reverse(found)
+  collect(s, [])
 </code></pre>
 <h2><a href="#pattern-8-string-parsing-with-length-derived-fuel" name="pattern-8-string-parsing-with-length-derived-fuel" class="anchor"><span class="anchor-link"></span></a>Pattern 8: String Parsing With Length-Derived Fuel</h2>
 <p>If direct string recursion is awkward, you can compute a string length, convert to <code>Nat</code>, and recurse on that <code>Nat</code> as the parse budget.</p>
@@ -442,7 +450,7 @@ def count(t: Tree) -&gt; Int:
   <li>
   <p>Fuel pattern: add a decreasing counter, return <code>None</code> or fallback on  exhaustion (<code>Parser.recur_max</code>, <code>BinNat.fib</code>).</p></li>
   <li>
-  <p>Domain/companion pattern (Bove-Capretta spirit): build a companion structure  that justifies recursive calls (<code>List.sort</code> with <code>size</code>, <code>Rand.one_of</code> with  list length).</p></li>
+  <p>Domain/companion pattern (Bove-Capretta spirit): build a companion structure  that justifies recursive calls (<code>sort_List</code> with <code>length_List</code>, <code>Rand.one_of</code> with  list length).</p></li>
   <li>
   <p>Bosatsu keeps these ideas at the program level (data and recursion shape)  instead of requiring explicit accessibility/domain proof terms in source  code.</p></li>
 </ol>

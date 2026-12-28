@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="active page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -112,6 +113,7 @@ Bosatsu
 </ol>
 <p>When the choice is close, keep the shorter name for a new operation and the existing name for a published one. A possible future collision is weak evidence for a rename.</p>
 <h2><a href="#choosing-int-or-int64" name="choosing-int-or-int64" class="anchor"><span class="anchor-link"></span></a>Choosing Int or Int64</h2>
+<p>For a worked example at the signed limit and the index types in each core version, see <a href="idiomatic_bosatsu.html#choose-between-int-and-int64">Idiomatic Bosatsu</a>.</p>
 <p><code>Int</code> is exact at any size. <code>Int64</code> wraps at 64 bits. On the C backend, <code>Int64</code> occupies one machine word. Arithmetic and bitwise operations on those words require no allocation. Checked conversions can allocate a <code>Some</code>, conversions to <code>Int</code> can allocate a large integer, and Python boxes <code>Int64</code> values. Use the same rule when choosing between them.</p>
 <ol>
   <li><strong>Use <code>Int</code> unless the next rule applies.</strong> Literals, patterns and  recursion work on <code>Int</code>. List and String lengths, counts passed to IO  and any number whose cost is small next to the call around it stay  <code>Int</code>.</li>

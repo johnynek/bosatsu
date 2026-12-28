@@ -115,6 +115,7 @@ article :target { scroll-margin-top: 1.5rem; }
 .actions a:hover { text-decoration: underline; }
 blockquote { border-left: .2rem solid var(--teal); padding-left: 1.1rem; margin-inline: 0; }
 table { display: block; overflow: auto; border-collapse: collapse; font-size: .94rem; }
+table code { overflow-wrap: normal; }
 th, td { text-align: left; border: 1px solid var(--line); padding: .55rem .8rem; }
 th { background: var(--wash); }
 footer { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 3rem; border-top: 1px solid var(--line); padding: 1rem 0; color: var(--muted); font-size: .9rem; }
@@ -182,6 +183,7 @@ pre .go-to-source { display: block; color: #7de8cf; }
   .masthead { min-height: 3.6rem; gap: .3rem; }
   .masthead nav { font-size: .82rem; }
   .masthead .try { padding: .4rem .55rem; }
+  th, td { padding-inline: .35rem; }
   pre { font-size: .84rem; padding: 1rem; }
 }
 @media print {

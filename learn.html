@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -108,7 +109,7 @@ Bosatsu
 <p>Start with <a href="language_guide.html#bindings">bindings</a> and <a href="language_guide.html#functions">functions</a>. Values are immutable. When you see <code>quote.eq_Int(5)</code>, read it as <code>eq_Int(quote, 5)</code>. The name comes from <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>, which every package can use.</p>
 <p>Operators are functions too. In the <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/euler1.bosatsu">Project Euler example</a>, <code>operator % = mod_Int</code> gives the remainder function its infix spelling.</p>
 <h2><a href="#modeling-data" name="modeling-data" class="anchor"><span class="anchor-link"></span></a>Modeling data</h2>
-<p>A struct groups fields that belong together. An enum lists alternatives. Learn how to <a href="language_guide.html#custom-data-types">define both</a> and <a href="language_guide.html#pattern-matching">match on their contents</a>. When you design an API, see <a href="naming_conventions.html">naming conventions</a> for advice on constructors, functions and choosing between <code>Int</code> and <code>Int64</code>.</p>
+<p>A struct groups fields that belong together. An enum lists alternatives. Learn how to <a href="language_guide.html#custom-data-types">define both</a> and <a href="language_guide.html#pattern-matching">match on their contents</a>. See <a href="idiomatic_bosatsu.html">Idiomatic Bosatsu</a> for when to name fields, spell out each case or use a fallback. When you design an API, see <a href="naming_conventions.html">naming conventions</a> for advice on constructors, functions and choosing between <code>Int</code> and <code>Int64</code>.</p>
 <h2><a href="#working-with-repetition-and-effects" name="working-with-repetition-and-effects" class="anchor"><span class="anchor-link"></span></a>Working with repetition and effects</h2>
 <p>For a computation over a list, try a comprehension or a fold first. If you need recursion, the compiler must be able to prove that it terminates. <a href="recursion.html">Recursion in Bosatsu</a> shows how to express that progress for lists, trees, strings and integers.</p>
 <p>Termination of a pure function doesn&rsquo;t put a time limit on waiting for input. Read about <a href="language_guide.html#purity-effects-and-prog">effects and <code>Prog</code></a> to see where a running program can interact with the outside world.</p>

@@ -64,16 +64,8 @@ def done[a](a: a) -> Eval[a]
 
 ### `eval`
 
-Previous fuel-based implementation kept for reference:
-def eval_loop[a](budget: Int, arg: Loop[a]) -> Option[a]:
-    recur (budget, arg):
-        case _ if cmp_Int(budget, 0) matches LT | EQ: None
-        case (_, RunEval(Pure(a), stack)):
-            eval_loop(budget.sub(1), RunStack(eval_Leaf(a), stack))
-        case (_, RunEval(FlatMap(prev, fn), stack)):
-            eval_loop(budget.sub(1), RunEval(prev, More(fn, stack)))
-        case (_, RunStack(a, More(first, rest))):
-            eval_loop(budget.sub(1), RunEval(first(a), rest))
+Run a deferred computation. Call eval once at the outer boundary so the
+evaluator can process pending steps without growing the call stack.
 
 references: [`Eval`](#type-eval)
 

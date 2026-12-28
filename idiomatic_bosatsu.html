@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idiomatic Bosatsu · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/idiomatic_bosatsu.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="active page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="idiomatic_bosatsu.html#idiomatic-bosatsu" class="header">Idiomatic Bosatsu</a>
+  <ul>
+    <li><a href="idiomatic_bosatsu.html#choose-a-branch" class="header">Choose a branch</a></li>
+    <li><a href="idiomatic_bosatsu.html#decide-whether-to-include-a-fallback" class="header">Decide whether to include a fallback</a></li>
+    <li><a href="idiomatic_bosatsu.html#keep-calls-shallow" class="header">Keep calls shallow</a></li>
+    <li><a href="idiomatic_bosatsu.html#prefer-records-for-large-structs" class="header">Prefer records for large structs</a></li>
+    <li><a href="idiomatic_bosatsu.html#choose-between-int-and-int64" class="header">Choose between Int and Int64</a></li>
+    <li><a href="idiomatic_bosatsu.html#choose-a-fold-or-a-loop" class="header">Choose a fold or a loop</a></li>
+    <li><a href="idiomatic_bosatsu.html#review-the-public-api" class="header">Review the public API</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li>Idiomatic Bosatsu</li>
+</ul></nav>
+<article>
+<h1><a href="#idiomatic-bosatsu" name="idiomatic-bosatsu" class="anchor"><span class="anchor-link"></span></a>Idiomatic Bosatsu</h1>
+<p>When two spellings work today, ask what should happen when the code changes. If a shop adds a delivery method, should it get the default price, or should the compiler ask you to set one?</p>
+<p>These are style recommendations. Each section calls out what the compiler requires. You can paste any <code>Shipping.bosatsu</code> example into a fresh <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> and click <strong>evaluate</strong>. The <code>Int64</code> example needs the core library.</p>
+<h2><a href="#choose-a-branch" name="choose-a-branch" class="anchor"><span class="anchor-link"></span></a>Choose a branch</h2>
+<table>
+  <thead>
+    <tr>
+      <th>What do you need? </th>
+      <th>Use </th>
+      <th>Example </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Choose based on a <code>Bool</code> </td>
+      <td><code>if</code> </td>
+      <td>Waive a fee for a member </td>
+    </tr>
+    <tr>
+      <td>Ask whether a value has a particular shape </td>
+      <td><code>matches</code> </td>
+      <td>Is the customer picking up the order? </td>
+    </tr>
+    <tr>
+      <td>Distinguish alternatives and use their contents </td>
+      <td><code>match</code> </td>
+      <td>Read the charge from a courier delivery </td>
+    </tr>
+  </tbody>
+</table>
+<p>Here the shop can waive the fee for any delivery method.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L4-L14" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">enum Delivery: Pickup, Courier(charge: Int)
+
+def fee(method: Delivery, waived: Bool) -&gt; Int:
+  if waived: 0
+  else:
+    match method:
+      case Pickup: 0
+      case Courier(charge): charge
+
+method = Courier(5)
+quote = (method matches Pickup, fee(method, False))</code></pre>
+<p>The quote contains <code>False</code> and <code>5</code>. For a simple choice between two values, <code>0 if waived else charge</code> reads well on one line. Use the indented form when a branch needs a binding or a nested <code>match</code>.</p>
+<p>You could also write <code>method matches Pickup</code> as a <code>match</code> that returns <code>True</code> for <code>Pickup</code> and <code>False</code> for <code>Courier(_)</code>. The short form says exactly which question you&rsquo;re asking. The longer form is useful if every new delivery method should force you to reconsider the answer.</p>
+<p><strong>Try adding <code>Locker</code> to <code>Delivery</code>.</strong> The compiler reports the missing case in <code>fee</code>. The predicate <code>method matches Pickup</code> already has an answer for <code>Locker</code>. It returns <code>False</code>.</p>
+<h2><a href="#decide-whether-to-include-a-fallback" name="decide-whether-to-include-a-fallback" class="anchor"><span class="anchor-link"></span></a>Decide whether to include a fallback</h2>
+<p><strong>The compiler requires every <code>match</code> to cover every possible input.</strong> For an enum like <code>Delivery</code>, list the variants when each deserves its own decision. Once the cases cover the type, omit the fallback. An extra <code>case _:</code> would be unreachable.</p>
+<p>For an open set of inputs, a fallback can be the rule you want. A shop has special labels for zero and one item. All larger counts share the plural form.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L18-L25" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">def label(count: Int) -&gt; String:
+  match count:
+    case 0: &quot;empty&quot;
+    case 1: &quot;one item&quot;
+    if cmp_Int(count, 0) matches LT: &quot;invalid&quot;
+    else: &quot;${int_to_String(count)} items&quot;
+
+labels = [label(n) for n in [-1, 0, 1, 2]]</code></pre>
+<p>The first matching branch wins. In an <strong>indented</strong> <code>match</code>, <code>loop</code> or <code>recur</code>, prefer these shorter forms when the pattern itself does no work.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Longer form </th>
+      <th>Preferred spelling </th>
+      <th>Reason </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>case _ if cmp_Int(count, 0) matches LT:</code> </td>
+      <td><code>if cmp_Int(count, 0) matches LT:</code> </td>
+      <td>The condition uses a name already in scope. </td>
+    </tr>
+    <tr>
+      <td><code>case _:</code> </td>
+      <td><code>else:</code> </td>
+      <td>All remaining inputs get the same treatment. </td>
+    </tr>
+  </tbody>
+</table>
+<p>If every branch just tests a condition, use <code>if</code>, <code>elif</code> and <code>else</code> on their own. When you need a recursive call, keep the <code>loop</code> or <code>recur</code> and put the tests inside it, as in <a href="language_guide.html#loops-with-recur-and-loop-"><code>count_down</code></a>.</p>
+<p>Keep <code>case</code> when the pattern binds a name the condition needs. Here the shop applies a credit only when it has a positive value.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L29-L34" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">def usable_credit(credit: Option[Int]) -&gt; Int:
+  match credit:
+    case Some(n) if cmp_Int(n, 0) matches GT: n
+    else: 0
+
+credits = [usable_credit(c) for c in [None, Some(-1), Some(5)]]</code></pre>
+<p>The guard can fail even when the value is <code>Some(n)</code>. The <code>else</code> covers both <code>None</code> and nonpositive credits. The result is <code>[0, 0, 5]</code>.</p>
+<p>The shorthand is specific to indented branches. Inline matches still use <code>case</code>. A wildcard <strong>inside</strong> a pattern, such as <code>Some(_)</code>, ignores a field while still requiring that constructor. See the <a href="language_guide.html#pattern-matching">pattern matching rules</a>.</p>
+<h2><a href="#keep-calls-shallow" name="keep-calls-shallow" class="anchor"><span class="anchor-link"></span></a>Keep calls shallow</h2>
+<p><strong>Prefer the form that lets you read the steps in order with the least nesting.</strong> For a single call, <code>add(subtotal, fee)</code> is clear. When the result becomes the first argument of the next call, try <a href="language_guide.html#method-syntax">method syntax</a>.</p>
+<p>For example, <code>x.add(y).add(z).add(w)</code> is easier to follow than <code>add(x, add(y, add(z, w)))</code>. You can start at <code>x</code> and read straight across. If the chain gets long, give an intermediate result a name like <code>subtotal</code>.</p>
+<p>Watch the grouping. The chain expands to <code>add(add(add(x, y), z), w)</code>. Integer addition is commutative (you can swap operands) and associative (you can regroup them). Here it&rsquo;s associativity that keeps the sum the same. With subtraction, <code>x.sub(y).sub(z)</code> means <code>(x - y) - z</code>. Keep <code>sub(x, sub(y, z))</code> if you mean <code>x - (y - z)</code>.</p>
+<p>Use <a href="language_guide.html#left-apply-syntax">left-apply</a> (<code>&lt;-</code>) for the same reason when the nesting comes from callbacks. Suppose we want both pickup and shipping prices for each subtotal.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L38-L48" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">nested = flat_map_List([12, 8], subtotal -&gt;
+  map_List([0, 5], charge -&gt; add(subtotal, charge))
+)
+
+totals = (
+  subtotal &lt;- [12, 8].flat_map_List()
+  charge &lt;- [0, 5].map_List()
+  add(subtotal, charge)
+)
+
+both_totals = (nested, totals)</code></pre>
+<p>Both versions give <code>[12, 17, 8, 13]</code>. In the second, the dot puts the first argument on the left. Each <code>&lt;-</code> passes the rest of the block as the final argument, a function. You can read down the page in the order you choose a subtotal, choose a charge and add them. For a single short callback, <code>prices.map_List(n -&gt; n.add(5))</code> fits on one line.</p>
+<h2><a href="#prefer-records-for-large-structs" name="prefer-records-for-large-structs" class="anchor"><span class="anchor-link"></span></a>Prefer records for large structs</h2>
+<p><strong>Use named fields when you read or change a few fields of a large struct.</strong> Destructure just the fields you need. Use an update to copy everything you want to keep.</p>
+<p>Use positional syntax for a short, recognizable shape. In <code>Courier(5)</code> and <code>case Courier(charge)</code> there&rsquo;s only one field to think about.</p>
+<p>Now read <code>Rates(5, 10, 15, 4, 0)</code>. Which number sets the weekend fee? All five arguments are <code>Int</code>, so swapping two still typechecks. Give those fields names at the call site.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L52-L67" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">struct Rates(
+  standard: Int,
+  express: Int,
+  overnight: Int,
+  weekend: Int = 0,
+  insurance: Int = 0,
+)
+
+base = Rates { standard: 5, express: 10, overnight: 15, weekend: 4 }
+sale = Rates { standard: 3, ..base }
+
+def weekend_fee(rates: Rates) -&gt; Int:
+  Rates { weekend, ... } = rates
+  weekend
+
+after_sale = weekend_fee(sale)</code></pre>
+<ul>
+  <li><strong>Construct.</strong> The record <code>base</code> has the same value as  <code>Rates(5, 10, 15, 4, 0)</code>. Only record syntax fills defaults.  Leaving off the last argument of a positional call is an arity error.</li>
+  <li><strong>Read.</strong> <code>Rates { weekend, ... } = rates</code> tells you which field you  want. With <code>Rates(_, _, _, weekend, _) = rates</code>, you need to count  positions and check the declaration.</li>
+  <li><strong>Update.</strong> <code>Rates { standard: 3, ..base }</code> copies the other fields  into a new value. The sale keeps the weekend fee at <code>4</code>. Rebuilding  the record with just the three required fields would reset that fee  to its default of <code>0</code>.</li>
+</ul>
+<p>Remember the dots by where they appear. In a construction, <code>..base</code> names the value to copy from. In a pattern, <code>...</code> ignores remaining fields. The <a href="language_guide.html#structs">struct rules</a> cover defaults and updates in detail.</p>
+<h2><a href="#choose-between-int-and-int64" name="choose-between-int-and-int64" class="anchor"><span class="anchor-link"></span></a>Choose between Int and Int64</h2>
+<p><strong>Start with <code>Int</code></strong> for prices, totals, counts and ordinary arithmetic. Choose <code>Int64</code> when you need a 64-bit word, such as a bit mask or a binary protocol field, or when an API requires it.</p>
+<p>Consider a total one greater than the largest signed 64-bit integer. A billing system should preserve the total or report that it doesn&rsquo;t fit. A protocol that specifies the low 64 bits has a different rule.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Words.bosatsu#L2-L11" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Words
+
+from Bosatsu/Num/Int64 import (
+  int_to_Int64, int_low_bits_to_Int64, int64_to_Int,
+)
+
+limit = add(9223372036854775807, 1)
+checked = int_to_Int64(limit)
+wrapped = int64_to_Int(int_low_bits_to_Int64(limit))
+conversions = (checked, wrapped)</code></pre>
+<ul>
+  <li><code>add</code> gives the exact sum, <code>9223372036854775808</code>.</li>
+  <li><code>int_to_Int64</code> returns <code>None</code> because the sum is out of range.  Use this version to detect overflow at the conversion.</li>
+  <li><code>int_low_bits_to_Int64</code> keeps the low 64 bits. Converting that word  back to <code>Int</code> gives <code>-9223372036854775808</code>. Only use this version  when wrapping is part of the specification.</li>
+</ul>
+<p>Convert once where the representation changes. For example, when summing bytes into a 64-bit word on core 10, use <code>add_Int64</code> throughout the fold. <a href="naming_conventions.html#choosing-int-or-int64">Choosing Int or Int64</a> shows the code.</p>
+<p>Check the version your project uses before choosing an index type.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Container </th>
+      <th><code>core_alpha</code> 9.0.2 (quickstart) </th>
+      <th><code>core_alpha</code> 10 (development) </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>List</code> and <code>String</code> lengths </td>
+      <td><code>Int</code> </td>
+      <td><code>Int</code> </td>
+    </tr>
+    <tr>
+      <td><code>Array</code> indices and lengths </td>
+      <td><code>Int64</code> </td>
+      <td><code>Int64</code> </td>
+    </tr>
+    <tr>
+      <td><code>Bytes</code> indices, lengths and byte values </td>
+      <td><code>Int</code> </td>
+      <td><code>Int64</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Use the <a href="core_alpha_10.html#index-bytes-with-int64">core 10 migration guide</a> when updating imports and signatures. A successful conversion to <code>Int64</code> only tells you the number fits. You still need to handle an index outside the container.</p>
+<h2><a href="#choose-a-fold-or-a-loop" name="choose-a-fold-or-a-loop" class="anchor"><span class="anchor-link"></span></a>Choose a fold or a loop</h2>
+<p>Use a comprehension to produce a list and a fold to combine its elements. Write a <code>loop</code> when you need control over when to stop. Finding the first paid delivery can stop at <code>5</code>. Summing the fees must also visit <code>10</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L71-L78" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">def first_paid(fees: List[Int]) -&gt; Option[Int]:
+  loop fees:
+    case []: None
+    case [n, *_] if cmp_Int(n, 0) matches GT: Some(n)
+    case [_, *rest]: first_paid(rest)
+
+fees = [0, 5, 10]
+summary = (fees.foldl_List(0, add), first_paid(fees))</code></pre>
+<p>The result contains <code>15</code> and <code>Some(5)</code>. The compiler checks that <code>rest</code> is smaller and that the self-call is in tail position. The loop uses constant stack space.</p>
+<p>A terminating function can still exhaust the stack. Generally reserve direct non-tail <code>recur</code> for depths at most logarithmic in the size of one argument, as in a balanced tree. For deeper recursion, consider <a href="generated/core_alpha/Bosatsu/Eval.html"><code>Bosatsu/Eval</code></a> for deferred pure work or <a href="generated/core_alpha/Bosatsu/Prog.html#value-recursive"><code>Bosatsu/Prog</code></a> for effectful steps. See <a href="recursion.html#stack-space-and-termination">stack space and termination</a>.</p>
+<h2><a href="#review-the-public-api" name="review-the-public-api" class="anchor"><span class="anchor-link"></span></a>Review the public API</h2>
+<ul>
+  <li>Write a call before choosing a name. Follow  <a href="naming_conventions.html">existing naming families</a> and put callbacks  last so callers can use <a href="language_guide.html#left-apply-syntax"><code>&lt;-</code></a>.</li>
+  <li>Export <code>Rates</code> if clients only need to name the type. Export <code>Rates()</code>  when constructing and matching rates is part of the public contract.  Check which dependencies the <a href="dependencies.html#decide-who-needs-the-dependency">public signatures expose</a>.</li>
+  <li>Test the cases the type checker can&rsquo;t decide. A shipping charge of  <code>50</code> is just as well typed as <code>5</code>. Keep a <a href="language_guide.html#testing">test</a>  next to the rule that sets the price.</li>
+</ul>
+<p>For an example of how a library applies these choices, see <a href="https://github.com/johnynek/zafu/blob/main/coding_style.md">Zafu&rsquo;s coding style</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/idiomatic_bosatsu.md">Page source</a>
+<span>Next <a href="naming_conventions.html">Naming Bosatsu APIs</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

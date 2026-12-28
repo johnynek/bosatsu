@@ -45,8 +45,8 @@ document.querySelectorAll("pre > .copy-snippet").forEach(button => {
 
 // Extend Paradox's bundled highlighter for Bosatsu's Python-like syntax.
 PR.registerLangHandler(PR.sourceDecorator({
-  keywords: "as case def elif else enum export external for from if import in " +
-    "loop match matches operator package recur struct type",
+  keywords: "as case def elif else enum exists export exposes external for " +
+    "forall from if import in loop match matches operator package recur struct type",
   hashComments: true,
   multiLineStrings: true,
   types: /^[A-Z]\w*/

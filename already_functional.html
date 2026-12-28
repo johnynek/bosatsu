@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="active page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -124,7 +125,7 @@ bill = prices.foldl_List(0, add)
 )
 </code></pre>
 <p>The result is <code>[17, 13]</code>. First expand the dot, then pass the rest of the block as the last argument. You get <code>map_List([12, 8], n -&gt; add(n, 5))</code>. The parentheses group the block, and <code>n</code> names one element at a time.</p>
-<p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_guide.html#left-apply-syntax">same syntax</a> works for both.</p>
+<p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_guide.html#left-apply-syntax">same syntax</a> works for both. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> for an example with two nested callbacks.</p>
 <h2><a href="#show-what-gets-smaller" name="show-what-gets-smaller" class="anchor"><span class="anchor-link"></span></a>Show what gets smaller</h2>
 <p>The second customer opts for free pickup, so the prices are now <code>[17, 8]</code>. To see what Bosatsu checks, write the sum two ways.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def sum_loop(xs: List[Int], acc: Int) -&gt; Int:

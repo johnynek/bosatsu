@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="active page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -151,18 +152,23 @@ test = Assertion(greet(Happy) matches &quot;hello&quot;, &quot;greet&quot;)
 <pre class="prettyprint"><code class="language-sh">./bosatsu test
 </code></pre>
 <h2><a href="#source-files-and-packages" name="source-files-and-packages" class="anchor"><span class="anchor-link"></span></a>Source files and packages</h2>
-<p>Each file declares exactly one package at the top:</p>
+<p>Each file declares exactly one package at the top. Here is a package that exports an animal type, its constructor and a list of animals.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Animals/Favorites
+
+export (Animal(), mammals)
+
+struct Animal(name: String)
+mammals = [Animal(&quot;elephant&quot;), Animal(&quot;whale&quot;)]
 </code></pre>
 <p>All external names must be explicitly imported, and all values are private unless exported:</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Animals/Report
 
-from Animals/Favorites import mammals
+from Animals/Favorites import Animal, mammals
 export most_fav
 exposes ()
 
 most_fav = match mammals:
-  case [head, *tail]: head
+  case [Animal(name), *_]: name
   case []: &quot;who knows?&quot;
 </code></pre>
 <p>This is a design philosophy, not just a parser rule. A human reading a file should be able to answer:</p>
@@ -174,59 +180,59 @@ most_fav = match mammals:
 </ol>
 <p>Bosatsu is stricter about names than about type annotations. If source literally mentions a type from another package, import that type so the dependency stays explicit. If a foreign type appears only through inference from values you already import from a direct dependency, no extra type import is required.</p>
 <p><code>Bosatsu/Predef</code> is the standard exception: its names are available by default, though you can still import or rename predef names explicitly when that is clearer.</p>
-<p>If a package header includes <code>export</code>, it may also include one <code>exposes</code> declaration after the exports:</p>
+<p><code>Animals/Report</code> uses <code>Animal</code> internally, but clients only see a <code>String</code>. Now export the list itself. Its type, <code>List[Animal]</code>, makes <code>Animals/Favorites</code> part of the public interface, so declare that dependency with <code>exposes</code> after <code>export</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Animals/Public
 
 from Animals/Favorites import mammals
-export most_fav
+export favorites
 exposes Animals/Favorites
 
-most_fav = mammals
+favorites = mammals
 </code></pre>
 <p><code>exposes</code> is checked against the typed exported API. Omitting it is the same as writing <code>exposes ()</code>. If you import a value whose type mentions an exposed package, the compiler can infer that type using the exposed package’s interface. To write a type or constructor name in your own source, import the name in that package as usual.</p>
 <h2><a href="#literals" name="literals" class="anchor"><span class="anchor-link"></span></a>Literals</h2>
 <h3><a href="#signed-big-integers" name="signed-big-integers" class="anchor"><span class="anchor-link"></span></a>Signed big integers</h3>
 <p>Like Python, Bosatsu supports literal signed big integers.</p>
-<pre><code>x = 1
+<pre class="prettyprint"><code class="language-bosatsu">x = 1
 y = 42
 z = -1024
 </code></pre>
 <h3><a href="#unicode-strings" name="unicode-strings" class="anchor"><span class="anchor-link"></span></a>Unicode strings</h3>
 <p>Bosatsu files are UTF-8 files and between <code>&quot;</code> or <code>&#39;</code> characters we can create any unicode string:</p>
-<pre><code>message1 = &#39;bar&#39;
+<pre class="prettyprint"><code class="language-bosatsu">message1 = &#39;bar&#39;
 message2 = &quot;this has &#39;single quotes&#39;&quot;
 </code></pre>
 <p>There is string interpolation syntax:</p>
-<pre><code>profile = &quot;my favorite animal is ${animal}&quot;
+<pre class="prettyprint"><code class="language-bosatsu">profile = &quot;my favorite animal is ${animal}&quot;
 first = &quot;first letter: $.{letter}&quot;
 </code></pre>
 <p>Where <code>animal</code> would be any expression that has type <code>String</code>, and <code>letter</code> has type <code>Char</code>.</p>
 <h3><a href="#character-literals" name="character-literals" class="anchor"><span class="anchor-link"></span></a>Character literals</h3>
 <p>Characters are single Unicode codepoints written with a leading dot:</p>
-<pre><code>letter = .&#39;x&#39;
+<pre class="prettyprint"><code class="language-bosatsu">letter = .&#39;x&#39;
 </code></pre>
 <h3><a href="#lists-and-list-comprehensions" name="lists-and-list-comprehensions" class="anchor"><span class="anchor-link"></span></a>Lists and list comprehensions</h3>
 <p>Like Python, Bosatsu supports a syntax for literal lists:</p>
-<pre><code>favorite_animals = [&quot;elephant&quot;, &quot;humpback whale&quot;, &quot;dog&quot;]
+<pre class="prettyprint"><code class="language-bosatsu">favorite_animals = [&quot;elephant&quot;, &quot;humpback whale&quot;, &quot;dog&quot;]
 </code></pre>
 <p>Unlike Python, but like all of Bosatsu, lists are immutable values. In addition to ability to construct lists from items, we can also &ldquo;splice&rdquo; in other lists:</p>
-<pre><code>new_favorites = [&quot;mammoth&quot;, *favorite_animals]
+<pre class="prettyprint"><code class="language-bosatsu">new_favorites = [&quot;mammoth&quot;, *favorite_animals]
 </code></pre>
 <p>We can also build lists with comprehensions:</p>
-<pre><code>squares = [mul(i, i) for i in range(10)]
+<pre class="prettyprint"><code class="language-bosatsu">squares = [mul(i, i) for i in range(10)]
 </code></pre>
 <p>Just as we can build up lists literally, we can also use match to tear them down which we discuss more later:</p>
-<pre><code>top_animal = match new_favorites:
-  case [most_fav, *rest]: most_fav
+<pre class="prettyprint"><code class="language-bosatsu">top_animal = match new_favorites:
+  case [most_fav, *_]: most_fav
   case []: &quot;no favorites, :(&quot;
 </code></pre>
 <h3><a href="#dictionary-literals-and-comprehensions" name="dictionary-literals-and-comprehensions" class="anchor"><span class="anchor-link"></span></a>Dictionary literals and comprehensions</h3>
 <p>Dictionaries with <code>String</code> keys also have literals and comprehensions:</p>
-<pre><code>ages = {&quot;mammoth&quot;: 4000, &quot;dog&quot;: 12}
+<pre class="prettyprint"><code class="language-bosatsu">ages = {&quot;mammoth&quot;: 4000, &quot;dog&quot;: 12}
 name_lengths = {name: length_String(name) for name in favorite_animals}
 </code></pre>
 <p>Entries are inserted in order, exactly like chained <code>add_key</code> calls, so when two entries have equal keys the later value replaces the earlier one. Keys are compared by value, not by how they are written. A comprehension inserts in iteration order, and with an <code>if</code> filter it inserts only the entries the filter keeps. All three of these map <code>&quot;k&quot;</code> to <code>2</code>:</p>
-<pre><code>literal = {&quot;k&quot;: 1, &quot;k&quot;: 2}
+<pre class="prettyprint"><code class="language-bosatsu">literal = {&quot;k&quot;: 1, &quot;k&quot;: 2}
 comprehension = {&quot;k&quot;: n for n in [1, 2]}
 explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&quot;, 2)
 </code></pre>
@@ -234,7 +240,7 @@ explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&qu
 <h2><a href="#bindings" name="bindings" class="anchor"><span class="anchor-link"></span></a>Bindings</h2>
 <p>All bindings start with a lowercase character and do not contain whitespace.</p>
 <p>All bindings point to immutable values, because all values are immutable in Bosatsu. Bindings, however, are almost like mutable variables due to the ability to shadow:</p>
-<pre><code>def increment_by_2(x):
+<pre class="prettyprint"><code class="language-bosatsu">def increment_by_2(x):
   x = add(x, 1)
   x = add(x, 1)
   x
@@ -246,7 +252,7 @@ explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&qu
 <p>Use <code>UpperCamelCase</code> for types and constructors and <code>snake_case</code> for functions, values, parameters and locals. When callers need to distinguish operations by type, put the full type name last, as in <code>words.map_List(length_String)</code>. Keep names like <code>open_file</code> short. Use <code>as</code> for a clash specific to one file. See <a href="naming_conventions.html">Naming Bosatsu APIs</a> for the decision rules.</p>
 <h3><a href="#block-expressions" name="block-expressions" class="anchor"><span class="anchor-link"></span></a>Block expressions</h3>
 <p>You can group a sequence of bindings and defs in parentheses to produce a value. The last expression is the result:</p>
-<pre><code>result = (
+<pre class="prettyprint"><code class="language-bosatsu">result = (
   x = 1
   y = x.add(1)
   (x, y)
@@ -255,14 +261,14 @@ explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&qu
 <h3><a href="#left-apply-syntax" name="left-apply-syntax" class="anchor"><span class="anchor-link"></span></a>Left-Apply Syntax</h3>
 <p>Left-apply (<code>&lt;-</code>) is syntax for continuation-style bindings inside blocks.</p>
 <p>A line <code>pat &lt;- expr</code> appends the continuation lambda (<code>pat -&gt; ...</code>) to the outermost function application in <code>expr</code>:</p>
-<pre><code>p &lt;- foo(a, b)              # foo(a, b, p -&gt; ...)
+<pre class="prettyprint"><code class="language-bosatsu">p &lt;- foo(a, b)              # foo(a, b, p -&gt; ...)
 p &lt;- foo(a)(b)              # foo(a)(b, p -&gt; ...)
 p &lt;- x.await()              # await(x, p -&gt; ...)
 p &lt;- x.await().map(f)       # map(await(x), f, p -&gt; ...)
 </code></pre>
 <p>This is the Bosatsu form of await-style code, monadic-do notation, and Scala for-comprehensions.</p>
 <p>Await-style example:</p>
-<pre><code>from Bosatsu/Prog import await, pure
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Prog import await, pure
 from Bosatsu/IO/Std import println
 
 greeting = (
@@ -272,14 +278,14 @@ greeting = (
 </code></pre>
 <p>For <code>Prog</code>, <a href="generated/core_alpha/Bosatsu/Prog.html#value-await"><code>await</code></a> is the operation called <code>flatMap</code> in Scala and <code>&gt;&gt;=</code> in Haskell. It passes a successful result to the continuation and propagates a failure without calling it. The <code>&lt;-</code> syntax also works with other functions.</p>
 <p>List <code>flat_map_List</code> example:</p>
-<pre><code>pair_sums = (
+<pre class="prettyprint"><code class="language-bosatsu">pair_sums = (
   x &lt;- [1, 2, 3].flat_map_List()
   y &lt;- [x, x.add(10)].flat_map_List()
   [add(x, y)]
 )
 </code></pre>
 <p><code>Option</code> helper example:</p>
-<pre><code>from Bosatsu/Option import if_Some
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Option import if_Some
 
 sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -&gt; (
   a &lt;- oa.if_Some()
@@ -291,67 +297,68 @@ sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -&gt; (
 <p>As we have seen in above examples, each function returns a single value which is the final expression in the function block. The reason for this difference with Python is that in Bosatsu, there are no side-effects. There is no reason to compute something if it is not going to be returned, and as such, the last line of every def is the return value. Like Python chooses to omit return in <code>lambda</code> expressions, we remove <code>return</code> entirely from Bosatsu.</p>
 <p>Bosatsu has 32 function arities (Fn1..Fn32). A <code>def</code> with N parameters defines an FnN, and each arity is a distinct type. There is no automatic currying. If you want a function that returns a function, write that explicitly with a lambda.</p>
 <p>So, we can write:</p>
-<pre><code>def add_with_three(x, y):
+<pre class="prettyprint"><code class="language-bosatsu">def add_with_three(x, y):
   add(add(x, y), 3)
 </code></pre>
 <p>Bosatsu has anonymous function syntax. The above is almost exactly the same as:</p>
-<pre><code>add_with_three = (x, y) -&gt; add(add(x, y), 3)
+<pre class="prettyprint"><code class="language-bosatsu">add_with_three = (x, y) -&gt; add(add(x, y), 3)
 </code></pre>
 <p>A few forms to know:</p>
-<pre><code>inc = x -&gt; add(x, 1)                 # Fn1
+<pre class="prettyprint"><code class="language-bosatsu">inc = x -&gt; add(x, 1)                 # Fn1
 add2 = (x, y) -&gt; add(x, y)           # Fn2
 add_curried = x -&gt; y -&gt; add(x, y)    # Fn1 returning Fn1
 add_tuple = ((x, y)) -&gt; add(x, y)    # Fn1 taking a tuple
 </code></pre>
 <p>Note the distinction between <code>(x, y) -&gt; ...</code> (Fn2) and <code>((x, y)) -&gt; ...</code> (Fn1 that takes a tuple).</p>
 <p>Bosatsu also supports Python-style zero-arg function sugar for <code>Unit -&gt; a</code>:</p>
-<pre><code>def later():
+<pre class="prettyprint"><code class="language-bosatsu">def later():
   compute()
 
 value = later()
 </code></pre>
 <p>These are equivalent to:</p>
-<pre><code>def later(()):
+<pre class="prettyprint"><code class="language-bosatsu">def later(()):
   compute()
 
 value = later(())
 </code></pre>
 <p>The corresponding function type is still written as <code>() -&gt; a</code>.</p>
 <p>Function parameters are patterns, so you can destructure arguments directly:</p>
-<pre><code>def fst((a, _)): a
+<pre class="prettyprint"><code class="language-bosatsu">def fst((a, _)): a
 sum = ((x, y)) -&gt; add(x, y)
 </code></pre>
 <h3><a href="#scope-difference-for-defs" name="scope-difference-for-defs" class="anchor"><span class="anchor-link"></span></a>Scope difference for defs</h3>
 <p>Unlike normal bindings, defs ARE in scope in their body. However, in order to prevent unbounded loops there are strict rules on accessing defs inside themselves. If you don&rsquo;t intend to write a recursive def, then you can never reuse or access the def&rsquo;s name anywhere inside the body. Specifically, shadowing the def name is not allowed. To write a recursive def see the section on recursive functions below.</p>
 <h3><a href="#method-syntax" name="method-syntax" class="anchor"><span class="anchor-link"></span></a>Method syntax</h3>
-<p>Bosatsu does not have methods, only functions, it does however have method syntax.</p>
-<pre><code>form1 = add(x, y)
+<p>Bosatsu lets you call a function with a dot. The value on the left becomes the first argument to the function in scope.</p>
+<pre class="prettyprint"><code class="language-bosatsu">form1 = add(x, y)
 form2 = x.add(y)
 </code></pre>
-<p>The above two forms are equivalent. <code>foo.bar</code> means pass <code>foo</code> as the first argument to <code>bar</code>. This scales to more arguments:</p>
-<pre><code>form3 = f(x, y, z)
+<p>These forms are equivalent. With a single argument, <code>x.f()</code> means <code>f(x)</code>. With more arguments, pass the rest inside the parentheses.</p>
+<pre class="prettyprint"><code class="language-bosatsu">form3 = f(x, y, z)
 form4 = x.f(y, z)
 </code></pre>
+<p>When one call supplies the first argument of the next, dots can replace nested parentheses. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> with dots and <code>&lt;-</code>.</p>
 <h3><a href="#operators" name="operators" class="anchor"><span class="anchor-link"></span></a>Operators</h3>
 <p>Operators are just functions whose names are written with the <code>operator</code> prefix, and infix expressions call those functions:</p>
-<pre><code>def operator +(a, b): a.add(b)
+<pre class="prettyprint"><code class="language-bosatsu">def operator +(a, b): a.add(b)
 operator == = eq_Int
 
 x = 1 + 2
 y = 1 == 1
 </code></pre>
 <p>You can also import or rename operators:</p>
-<pre><code>from Bosatsu/Predef import add as operator +
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Predef import add as operator +
 </code></pre>
 <h3><a href="#recursive-functions" name="recursive-functions" class="anchor"><span class="anchor-link"></span></a>Recursive functions</h3>
 <p>Bosatsu supports recursion through <code>recur</code> and <code>loop</code>, but only in forms the compiler can prove terminate. A simple structural example:</p>
-<pre><code>def len(lst):
+<pre class="prettyprint"><code class="language-bosatsu">def len(lst):
   recur lst:
     case []: 0
     case [_, *tail]: len(tail).add(1)
 </code></pre>
 <p>This version leaves one addition on the call stack per element. A long list can exhaust the stack. Prefer an accumulator and <code>loop</code> here.</p>
-<pre><code>def len(lst):
+<pre class="prettyprint"><code class="language-bosatsu">def len(lst):
   def loop(acc, lst):
     loop lst:
       case []: acc
@@ -375,7 +382,7 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
       consume(next)
 </code></pre>
 <p>Tuple recursion targets are also supported and checked lexicographically in the target order:</p>
-<pre><code>def ack(n: Nat, m: Nat) -&gt; Nat:
+<pre class="prettyprint"><code class="language-bosatsu">def ack(n: Nat, m: Nat) -&gt; Nat:
   recur (n, m):
     case (Zero, _): Succ(m)
     case (Succ(n_prev), Zero): ack(n_prev, Succ(Zero))
@@ -399,9 +406,10 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
 </code></pre>
 <p>See <a href="recursion.html">Recursion in Bosatsu</a> for detailed examples from <code>test_workspace</code>.</p>
 <h2><a href="#pattern-matching" name="pattern-matching" class="anchor"><span class="anchor-link"></span></a>Pattern Matching</h2>
+<p>For help choosing between <code>if</code>, <code>matches</code> and <code>match</code>, see <a href="idiomatic_bosatsu.html#choose-a-branch">Idiomatic Bosatsu</a>.</p>
 <p>Bosatsu has powerful pattern matching. You can match on literal values, strings and lists in addition to user-defined types. Use <code>case</code> to match a pattern and <code>else</code> for an unconditional fallback.</p>
 <p>Here are some examples:</p>
-<pre><code>result0 = match &quot;foo&quot;:
+<pre class="prettyprint"><code class="language-bosatsu">result0 = match &quot;foo&quot;:
   case &quot;baz&quot;:
     &quot;we matched baz&quot;
   case &quot;foo&quot;:
@@ -416,7 +424,7 @@ result1 = match &quot;foo&quot;:
     &quot;hmmm, didn&#39;t match&quot;
 
 result2 = match [&quot;foo&quot;, &quot;bar&quot;]:
-  case [&quot;f${rest}&quot;, &quot;baz&quot;]:
+  case [&quot;f${_}&quot;, &quot;baz&quot;]:
     &quot;this won&#39;t match&quot;
   case [&quot;f${rest}&quot;, *_]:
     &quot;we start with f followed by ${rest}&quot;
@@ -436,7 +444,7 @@ result4 = match [False, True, True]:
   else: &quot;all items are false, or the list is empty&quot;
 </code></pre>
 <p><code>match</code>, <code>recur</code>, and <code>loop</code> branches can also have guards.</p>
-<pre><code>result5 = match Some(1):
+<pre class="prettyprint"><code class="language-bosatsu">result5 = match Some(1):
   case Some(v) if v.eq_Int(0): &quot;zero&quot;
   case Some(v): &quot;non-zero ${int_to_String(v)}&quot;
   case None: &quot;none&quot;
@@ -450,7 +458,7 @@ result4 = match [False, True, True]:
     else: &quot;positive&quot;
 </code></pre>
 <p>If the whole branch guard is a <code>matches</code> condition, it behaves like a branch-local conditional match:</p>
-<pre><code>match foo:
+<pre class="prettyprint"><code class="language-bosatsu">match foo:
   case (x, y) if as_even(x) matches Some(even_x):
     use(y, even_x)
   else:
@@ -460,23 +468,23 @@ result4 = match [False, True, True]:
 <p>This extra scope opens only when the entire branch guard is that <code>matches</code> form. If a <code>matches</code> appears inside a larger boolean expression, it behaves like an ordinary boolean subexpression and its pattern bindings stay local to that subexpression.</p>
 <p>For totality checking, these branch-guard <code>matches</code> forms are still treated as guarded unless the inner <code>matches</code> is trivially guaranteed to succeed, such as <code>value matches name</code> with no inner guard. In all other cases, keep an unguarded fallback branch.</p>
 <p>A common shorthand for checking if something matches is:</p>
-<pre><code>long = match [&quot;foo&quot;, &quot;bar&quot;]:
+<pre class="prettyprint"><code class="language-bosatsu">long = match [&quot;foo&quot;, &quot;bar&quot;]:
   case [&quot;foo&quot;, *_]: True
   else: False
 
 short = [&quot;foo&quot;, &quot;bar&quot;] matches [&quot;foo&quot;, *_]
 </code></pre>
 <p><code>matches</code> can also take a guard:</p>
-<pre><code>is_even = x -&gt; x.mod_Int(2).eq_Int(0)
+<pre class="prettyprint"><code class="language-bosatsu">is_even = x -&gt; x.mod_Int(2).eq_Int(0)
 contains_even = [1, 2, 3] matches [*_, x, *_] if is_even(x)
 </code></pre>
 <p>Any names bound by the pattern are only in scope inside that guard. They are not available after the <code>matches</code> expression itself.</p>
 <p>This also works with ternary syntax without extra parentheses:</p>
-<pre><code>result = xs matches [*_, x, *_] if pred(x) else fallback
+<pre class="prettyprint"><code class="language-bosatsu">result = xs matches [*_, x, *_] if pred(x) else fallback
 </code></pre>
 <p>This is equivalent to <code>True if (xs matches [*_, x, *_] if pred(x)) else fallback</code>, so names from the pattern are available in <code>pred(x)</code> but not in <code>fallback</code>. If the guard itself is another guarded <code>matches</code>, add parentheses around the inner expression to make the grouping explicit.</p>
 <p><code>matches</code> can also appear directly as the condition of <code>if</code>, <code>elif</code>, and ternary expressions:</p>
-<pre><code>if foo matches Some(a):
+<pre class="prettyprint"><code class="language-bosatsu">if foo matches Some(a):
   use(a)
 elif bar matches Some(b):
   use_other(b)
@@ -487,18 +495,18 @@ result = use(a) if foo matches Some(a) else fallback
 </code></pre>
 <p>These forms behave the same as writing the equivalent explicit <code>match</code>, so any names bound by the pattern are available in the <code>matches</code> guard and the corresponding true arm only. They are not available in later <code>elif</code> branches, the <code>else</code> branch, or after the whole conditional.</p>
 <p>Patterns can bind the matched value with <code>as</code>:</p>
-<pre><code>case Some(v) as whole: whole
+<pre class="prettyprint"><code class="language-bosatsu">case Some(v) as whole: whole
 case [*_, 4 as four]: four
 </code></pre>
 <p>Patterns can also be annotated with types using <code>pattern: Type</code>:</p>
-<pre><code>case (_: Int) as last: last
+<pre class="prettyprint"><code class="language-bosatsu">case (_: Int) as last: last
 </code></pre>
 <p>These annotations only guide type inference; they are not runtime checks. Bosatsu has no runtime type checks—types are fully determined at compile time.</p>
 <p>In string patterns, <code>${name}</code> binds a substring and <code>$.{name}</code> binds a single <code>Char</code>. Use <code>_</code> to ignore the matched part:</p>
-<pre><code>case &quot;${_}$.{c}&quot;: c
+<pre class="prettyprint"><code class="language-bosatsu">case &quot;${_}$.{c}&quot;: c
 </code></pre>
 <p>List patterns support &ldquo;globs&rdquo; using <code>*</code>. <code>*_</code> matches any (possibly empty) sublist, and <code>*name</code> binds that sublist. Globs can appear anywhere in the list:</p>
-<pre><code>case [*_, True, *_]: &quot;contains True&quot;
+<pre class="prettyprint"><code class="language-bosatsu">case [*_, True, *_]: &quot;contains True&quot;
 </code></pre>
 <p>A key feature of Bosatsu pattern matching: at least one branch must match. The compiler will check this and fail to compile any code that could fail to match at runtime. The error will list the branches that are not covered.</p>
 <h2><a href="#custom-data-types" name="custom-data-types" class="anchor"><span class="anchor-link"></span></a>Custom Data Types</h2>
@@ -508,25 +516,23 @@ case [*_, 4 as four]: four
   <li>defining a set of constructor functions to create that type</li>
 </ol>
 <h3><a href="#structs" name="structs" class="anchor"><span class="anchor-link"></span></a>Structs</h3>
+<p>See <a href="idiomatic_bosatsu.html#prefer-records-for-large-structs">when to name fields</a> for examples of choosing between positional and record syntax.</p>
 <p>In the case of a <code>struct</code>, there is a single constructor function that can take a number of arguments which we can think of as fields to the struct. The constructor function has the same name as the type for <code>struct</code>s.</p>
-<pre><code>struct HashResult(as_string: String)
+<pre class="prettyprint"><code class="language-bosatsu">struct HashResult(as_string: String)
 
 struct File(name: String, modified_time: Int, size: Int, hash: HashResult)
 </code></pre>
-<p>There are two ways to create a struct or enum value: by treating it as a function or as a named record. The analogy you can think of is that structs are either named tuples, or named dictionaries</p>
-<pre><code>my_file = File(&quot;readme.txt&quot;, 1540951025, 10240, HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;))
-
-# same using record syntax
-my_file_rec = File {
+<p>You can call a constructor as a function or give it named fields. The positional call <code>HashResult(&quot;...&quot;)</code> is easy to read with one field. For <code>File</code>, prefer a record so readers can distinguish the two integers.</p>
+<pre class="prettyprint"><code class="language-bosatsu">my_file = File {
   name: &quot;readme.txt&quot;,
   modified_time: 1540951025,
   size: 10240,
   hash: HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;)
 }
 </code></pre>
-<p>You can only use one syntax: all unnamed tuple-like, or all names dict-like.</p>
+<p>Use one form per constructor call. You can nest a positional call inside a record, as with <code>HashResult</code> above.</p>
 <p>Struct and enum constructors may declare default values on fields:</p>
-<pre><code>struct Rec(a: Int, b: Int = 10)
+<pre class="prettyprint"><code class="language-bosatsu">struct Rec(a: Int, b: Int = 10)
 </code></pre>
 <p>Defaults are only applied when using record syntax (<code>Rec { ... }</code>), and only for omitted fields. Positional constructor calls (<code>Rec(...)</code>) do not fill defaults.</p>
 <p>Two rules apply to constructor defaults:</p>
@@ -536,14 +542,14 @@ my_file_rec = File {
 </ol>
 <p>If all required fields are defaulted, <code>Rec {}</code> is valid and means &ldquo;construct using defaults.&rdquo; This is different from <code>Rec</code> by itself: bare <code>Rec</code> refers to the constructor value (and only behaves like a zero-argument construction for truly zero-argument constructors). <code>Rec()</code> is not constructor syntax.</p>
 <p>Like Rust, if a value is already in scope matching a field name, we can omit the colon:</p>
-<pre><code>name = &quot;readme.txt&quot;
+<pre class="prettyprint"><code class="language-bosatsu">name = &quot;readme.txt&quot;
 size = 10240
 hash = HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;)
 
 my_file_rec = File { name, modified_time: 1540951025, size, hash }
 </code></pre>
 <p>Record syntax also supports updates from an existing value:</p>
-<pre><code>base = File {
+<pre class="prettyprint"><code class="language-bosatsu">base = File {
   name: &quot;readme.txt&quot;,
   modified_time: 1540951025,
   size: 10240,
@@ -561,34 +567,18 @@ smaller = File { size: 4096, ..base }
   <li>At least one field must be copied from the base expression.</li>
   <li>Updates are supported on single-constructor types (for example, <code>struct</code>s).</li>
 </ol>
-<p>There are no methods in Bosatsu, only functions. We cannot define methods on <code>struct</code>s or <code>enum</code>s. The only thing we can do with a struct or enum is match it:</p>
-<pre><code>nm = match my_file:
-  case File(name, _, _, _): name
-
-# same as the above but ignoring trailing fields
-nm = match my_file:
-  case File(name, ...): name
-
-# same as the above but using records
-nm = match my_file:
-  case File { name: n, ... }: n
-
-# same, but omit the colon to bind the field name
-nm = match my_file:
-  case File { name, ... }: name
+<p>To read a few fields, use a record pattern. Since <code>File</code> has just one constructor, the pattern covers every <code>File</code> and works in a binding.</p>
+<pre class="prettyprint"><code class="language-bosatsu">File { name, size: bytes, ... } = my_file
 </code></pre>
-<p>All matches in Bosatsu are total: one of the branches must match. We support destructuring style syntax when matches are total:</p>
-<pre><code>File(nm, ...) = my_file
-
-# or using record syntax to bind the name to nm
-File { name: nm, ... } = my_file
-
-# or using short record syntax binding name below this call
-File { name, ... } = my_file
+<p><code>name</code> keeps its field name, <code>size: bytes</code> binds the size to <code>bytes</code> and <code>...</code> ignores all other fields. You can also use positional patterns. <code>File(name, ...)</code> takes the first field, and <code>File(_, _, bytes, _)</code> takes the third. Named patterns save you from counting positions.</p>
+<p>Use the same record pattern inside a <code>match</code> when there are several possible shapes.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def file_name(file: Option[File]) -&gt; String:
+  match file:
+    case Some(File { name, ... }): name
+    case None: &quot;untitled&quot;
 </code></pre>
-<p>as a synonym for the above code.</p>
 <p>In the above we have added a type annotation for each field. If we omit a type annotation, we assume any type will do so we create a new type parameter. If we need to have alignment in two type parameters, we need to explicitly name them:</p>
-<pre><code># Here is a Tuple with 2 items of *any* type
+<pre class="prettyprint"><code class="language-bosatsu"># Here is a Tuple with 2 items of *any* type
 struct Tuple2(fst, snd)
 
 num_str = Tuple2(1, &quot;1&quot;)
@@ -599,7 +589,7 @@ struct Pair(fst: a, snd: a)
 neg = Pair(1, -1)
 </code></pre>
 <p>Sometimes it is important to assign type parameters in a specific order. In those cases we can manually write them:</p>
-<pre><code># put the right side type parameter first, otherwise, we would have gotten b
+<pre class="prettyprint"><code class="language-bosatsu"># put the right side type parameter first, otherwise, we would have gotten b
 # first in left to right order.
 struct Tuple[a, b](fst: b, snd: a)
 </code></pre>
@@ -607,11 +597,11 @@ struct Tuple[a, b](fst: b, snd: a)
 <h3><a href="#limited-recursion-in-custom-data-types" name="limited-recursion-in-custom-data-types" class="anchor"><span class="anchor-link"></span></a>Limited Recursion in Custom Data Types</h3>
 <p>Types must form a directed acyclic graph (DAG) with the exception that they may refer to themselves in covariant positions (i.e. not in the inputs to functions).</p>
 <p>An example of a type that does not refer to itself in a covariant position is:</p>
-<pre><code>struct W(fn: W[a, b] -&gt; a -&gt; b)
+<pre class="prettyprint"><code class="language-bosatsu">struct W(fn: W[a, b] -&gt; a -&gt; b)
 </code></pre>
 <p>Here <code>W</code> is in scope inside the definition of W. The types, like packages, must form an acyclic graph. If we allow types like the above, we open the door to recursion at the value level since we allow the Y-combinator to be typed. By banning some recursive types, the type of fix-point combinators becomes infinite, and thus ill-typed. This restriction is currently required to preserve totality in Bosatsu (a more advanced language can allow more recursion that it can prove  does not violate totality).</p>
 <p>An important recursive type we can write is <code>List</code>. In Predef we will find a standard linked list:</p>
-<pre><code>enum List:
+<pre class="prettyprint"><code class="language-bosatsu">enum List:
   EmptyList, NonEmptyList(head: a, tail: List[a])
 </code></pre>
 <p>Data-structures have two simple rules:</p>
@@ -621,7 +611,7 @@ struct Tuple[a, b](fst: b, snd: a)
 </ol>
 <h3><a href="#tuples" name="tuples" class="anchor"><span class="anchor-link"></span></a>Tuples</h3>
 <p>A built-in family of structs are tuples, which you can think of as either lists with potentially a different type in each position and a statically known size, or as an anonymous struct. We write and match them exactly as you might imagine:</p>
-<pre><code>x = (1, &quot;2&quot;, [&quot;three&quot;])
+<pre class="prettyprint"><code class="language-bosatsu">x = (1, &quot;2&quot;, [&quot;three&quot;])
 # this match is total, so we can do a destructuring assignment:
 (a, b, c) = x
 # or we can use match syntax if that is more appropriate
@@ -629,18 +619,18 @@ match x:
   case (x, y, z): do_something(x, y, z)
 </code></pre>
 <p>The 0-arity tuple is written <code>()</code> and has type <code>Unit</code>. Tuples are also real predef types and can be named explicitly as <code>Tuple1</code> up to <code>Tuple32</code> (there is no <code>Tuple0</code>; <code>Unit</code> fills that role), with fields <code>item1</code>, <code>item2</code>, and so on. That lets you select parts of a tuple using record-style patterns:</p>
-<pre><code>Tuple3 { item2, ... } = (1, 2, 3)
+<pre class="prettyprint"><code class="language-bosatsu">Tuple3 { item2, ... } = (1, 2, 3)
 # now item2 = 2
 </code></pre>
 <p>This pattern is handy when you only need specific tuple positions.</p>
 <h3><a href="#enums" name="enums" class="anchor"><span class="anchor-link"></span></a>Enums</h3>
 <p>While <code>struct</code> represents a named tuple or product type, an <code>enum</code> represents a named sum type. This is something similar to <code>union</code> in C, <code>sealed trait</code> subclasses in Scala, or its namesake <code>enum</code> from Rust. Perhaps the most famous example is below:</p>
-<pre><code>enum Option:
+<pre class="prettyprint"><code class="language-bosatsu">enum Option:
   None, Some(get)
 </code></pre>
 <p>In this example, we have omitted the type for <code>get</code>, so it can be any type. There is thus one type parameter on <code>Option</code> because <code>Some</code> requires it.</p>
 <p>Consider if we want a type to be the same on two branches: we just use the same type parameter name. There is only one namespace per enum for such variables:</p>
-<pre><code>enum GoodOrBad:
+<pre class="prettyprint"><code class="language-bosatsu">enum GoodOrBad:
   Bad(bad: a), Good(good: a)
 </code></pre>
 <p>In the above example, <code>GoodOrBad</code> has a single type parameter <code>a</code>. So <code>Bad(1)</code> and <code>Good(1)</code> are of the same type.</p>
@@ -648,7 +638,7 @@ match x:
 <p>As we have already seen examples of, Bosatsu features powerful pattern matching. Literal values, such as integers or strings, as well as lists and tuples can appear in pattern matches. Patterns can be nested and combined in unions. There is a special wildcard term that can appear in a pattern match that is written as <code>_</code>. The wildcard matches everything but introduces no new bindings.</p>
 <p>One restriction is that all match expressions in Bosatsu must be complete matches. It is a compilation error if a pattern match can fail. Remember, Bosatsu is a total language, so we must check for match totality in order to preserve totality of our functions.</p>
 <p>Here are some examples of pattern matches:</p>
-<pre><code>enum Either: Left(a), Right(b)
+<pre class="prettyprint"><code class="language-bosatsu">enum Either: Left(a), Right(b)
 
 match x:
   case Left(Left(Left(_)) | Right(_)): 0
@@ -668,13 +658,13 @@ Left(x) | Right(x) = y
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <p>Type variables are all lower case. There is an explicit syntax for function types: <code>a -&gt; b</code> for Fn1. For higher arities, use tuple-style argument lists: <code>(a, b) -&gt; c</code> for Fn2, <code>(a, b, c) -&gt; d</code> for Fn3, and so on.</p>
 <p>To write a function that takes a tuple as its single argument, use an extra layer of parentheses in both values and types. For example:</p>
-<pre><code># Fn1 taking a tuple
+<pre class="prettyprint"><code class="language-bosatsu"># Fn1 taking a tuple
 add_tuple: ((Int, Int)) -&gt; Int = ((x, y)) -&gt; add(x, y)
 </code></pre>
 <p>There is support for universal quantification sometimes called generic values or generic functions: <code>forall a. a -&gt; List[a]</code>.</p>
 <h3><a href="#kinds-and-variance-annotations" name="kinds-and-variance-annotations" class="anchor"><span class="anchor-link"></span></a>Kinds and variance annotations</h3>
 <p>You can annotate type parameters with kinds and variance. <code>*</code> is the kind of value types, and <code>* -&gt; *</code> (or higher) are type constructors. Variance markers <code>+*</code> and <code>-*</code> mark covariant and contravariant parameters:</p>
-<pre><code>enum NEList[a: +*]: NEOne(head: a), NEMore(head: a, tail: NEList[a])
+<pre class="prettyprint"><code class="language-bosatsu">enum NEList[a: +*]: NEOne(head: a), NEMore(head: a, tail: NEList[a])
 struct Box[a: *](value: a)
 def map[f: * -&gt; *, a, b](fa: f[a], fn: a -&gt; b) -&gt; f[b]: ...
 def wrap2[shape: (* -&gt; *) -&gt; *](s: shape[List]) -&gt; shape[List]: s
@@ -683,12 +673,12 @@ def wrap2[shape: (* -&gt; *) -&gt; *](s: shape[List]) -&gt; shape[List]: s
 <h3><a href="#existential-types" name="existential-types" class="anchor"><span class="anchor-link"></span></a>Existential types</h3>
 <p>Bosatsu also supports existential quantification to hide a type parameter chosen by the producer of a value. The syntax is <code>exists a. ...</code>, and you can quantify multiple variables with commas, e.g. <code>exists a, b. ...</code>.</p>
 <p>Here is a simple example that stores an internal type but keeps it opaque in the public constructor:</p>
-<pre><code>enum Build[a: *]:
+<pre class="prettyprint"><code class="language-bosatsu">enum Build[a: *]:
   Mapped(consume: exists b. (Build[b], b -&gt; a))
   Map2(consume: exists b, c. (Build[b], Build[c], (b, c) -&gt; a))
 </code></pre>
 <p>When you pattern match on a constructor that contains an existential, the hidden type is scoped to that branch, so the parts that depend on it stay consistent:</p>
-<pre><code>enum FreeF[a]:
+<pre class="prettyprint"><code class="language-bosatsu">enum FreeF[a]:
   Pure(a: a)
   Mapped(tup: exists b. (FreeF[b], b -&gt; a))
 
@@ -698,6 +688,7 @@ def run[a](fa: FreeF[a]) -&gt; a:
     case Mapped((prev, fn)):
       fn(run(prev))
 </code></pre>
+<p>Each <code>Mapped</code> leaves a call to <code>fn</code> waiting on the stack. For long chains, see <a href="recursion.html#defer-pure-recursion">how to defer pure recursion</a>.</p>
 <p>When to use existentials:</p>
 <ul>
   <li>
@@ -710,30 +701,18 @@ def run[a](fa: FreeF[a]) -&gt; a:
 <h2><a href="#the-bosatsu-predef" name="the-bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>The Bosatsu Predef</h2>
 <p><code>Bosatsu/Predef</code> includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code> and their associated functions. It also defines the built-in <code>Test</code> type with constructors <code>Assertion</code> and <code>TestSuite</code>.</p>
 <h2><a href="#packages" name="packages" class="anchor"><span class="anchor-link"></span></a>Packages</h2>
-<p>All names are private unless exported. All names from external packages must be imported. There can be no cycles in the dependency graph of Bosatsu packages.</p>
-<pre><code>package Animals/Favorites
-export mammals, birds
+<p>Names are private unless exported. Package dependencies must be acyclic. See <a href="#source-files-and-packages">the animal packages</a> for examples of <code>import</code>, <code>export</code> and <code>exposes</code>.</p>
+<p>Group imports with parentheses and rename with <code>as</code>. Even an operator is a function you can pass to a fold.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Shop/Totals
 
-mammals = [&quot;elephant&quot;, &quot;whale&quot;, &quot;dog&quot;]
+from Bosatsu/Predef import (foldl_List as foldl, add as operator +)
+export total
 
-birds = [&quot;African grey parrot&quot;, &quot;macaw&quot;]
-</code></pre>
-<p>In some other package:</p>
-<pre><code>package Animals/Report
-
-from Animals/Favorites import mammals
-export most_fav
-
-most_fav = match mammals:
-  case [head, *tail]: head
-  case []: &quot;who knows?&quot;
-</code></pre>
-<p>You can group imports/exports with parentheses and rename with <code>as</code>:</p>
-<pre><code>from Bosatsu/Predef import (foldl_List as foldl, add as operator +)
-export (foldl)
+def total(prices: List[Int]) -&gt; Int:
+  prices.foldl(0, operator +)
 </code></pre>
 <p>We export types slightly differently. We can export just the type, or the type and the constructors. To export the type and the constructors use <code>Type()</code> whereas <code>Type</code> exports only the type to be visible.</p>
-<pre><code>package Great/Types
+<pre class="prettyprint"><code class="language-bosatsu">package Great/Types
 
 export ClearOption(), OpaqueOption, foldO, noneO, someO
 
@@ -767,15 +746,15 @@ def foldO(oo, if_none, if_some):
 <p>If a top-level value is not reachable from any of those roots, compilation fails with an unused-value error.</p>
 <p>This rule is intentional. Unused names are often caused by typos, mistaken refactors, or dead code that is no longer needed. Requiring explicit reachability adds a small amount of friction that catches these issues early.</p>
 <p>When you intentionally want to evaluate/check something and then discard it, bind it to <code>_</code>:</p>
-<pre><code>_ = some_expression
+<pre class="prettyprint"><code class="language-bosatsu">_ = some_expression
 </code></pre>
 <p>That makes the intent explicit to readers and to the compiler.</p>
 <h2><a href="#type-check-only-todo" name="type-check-only-todo" class="anchor"><span class="anchor-link"></span></a>Type-check-only <code>todo</code></h2>
 <p>When iterating on larger changes, you may know the arguments you need but not yet know the final implementation. In check-only mode, Bosatsu includes:</p>
-<pre><code>def todo[a](a: a) -&gt; forall b. b
+<pre class="prettyprint"><code class="language-bosatsu">def todo[a](a: a) -&gt; forall b. b
 </code></pre>
 <p><code>todo</code> consumes a value (often a tuple of values you plan to use) and can stand in for any return type so the rest of your code can still typecheck:</p>
-<pre><code>def big_hard_function(a: Arg1, b: Arg2) -&gt; Result:
+<pre class="prettyprint"><code class="language-bosatsu">def big_hard_function(a: Arg1, b: Arg2) -&gt; Result:
   todo((a, b))
 </code></pre>
 <p>This is useful for an &ldquo;always-be-compiling&rdquo; workflow: keep moving from one typechecking state to the next, then remove placeholders incrementally.</p>
@@ -796,18 +775,18 @@ def foldO(oo, if_none, if_some):
   <li>
   <p>
   <p>A single assertion:</p>
-  <pre><code>test = Assertion(eq_Int(add(1, 1), 2), &quot;1 + 1 == 2&quot;)
+  <pre class="prettyprint"><code class="language-bosatsu">test = Assertion(eq_Int(add(1, 1), 2), &quot;1 + 1 == 2&quot;)
 </code></pre></p></li>
   <li>
   <p>A suite of assertions:</p>
-  <pre><code>tests = TestSuite(&quot;math tests&quot;, [
+  <pre class="prettyprint"><code class="language-bosatsu">tests = TestSuite(&quot;math tests&quot;, [
   Assertion(eq_Int(add(1, 2), 3), &quot;1 + 2&quot;),
   Assertion(eq_Int(mul(3, 4), 12), &quot;3 * 4&quot;),
 ])
 </code></pre></li>
   <li>
   <p>Nested/composed suites, including generated tests:</p>
-  <pre><code>tests = TestSuite(&quot;all tests&quot;, [
+  <pre class="prettyprint"><code class="language-bosatsu">tests = TestSuite(&quot;all tests&quot;, [
   unit_tests,
   TestSuite(&quot;generated&quot;, [mk_test(i) for i in range(10)]),
 ])
@@ -857,9 +836,9 @@ external type Array[a: +*]
 <p>At the moment, external defs are only allowed in trusted libraries implemented inside the bosatsu compiler repository. This is intentional: Bosatsu is designed for safe composition, and if any dependency could hide unsafe behavior, that safety story gets much weaker.</p>
 <p>So &ldquo;use with caution&rdquo; mostly applies to maintainers of trusted runtime/predef code, not to ordinary Bosatsu library authors.</p>
 <p>Bosatsu allows recursion on <code>Int</code> when the recursion checker can prove that on recursive paths (for example under <code>cmp_Int(int_v, 0) matches GT</code>), the next recursive argument is still non-negative and strictly smaller than the current value. For tail recursion, use <code>loop</code>:</p>
-<pre><code>def int_loop(int_v: Int, state: a, fn: (Int, a) -&gt; (Int, a)) -&gt; a:
+<pre class="prettyprint"><code class="language-bosatsu">def int_loop(int_v: Int, state: a, fn: (Int, a) -&gt; (Int, a)) -&gt; a:
   loop int_v:
-    case _ if cmp_Int(int_v, 0) matches GT:
+    if cmp_Int(int_v, 0) matches GT:
       (next_i, next_state) = fn(int_v, state)
       if cmp_Int(next_i, 0) matches GT:
         if cmp_Int(next_i, int_v) matches LT:
@@ -868,7 +847,7 @@ external type Array[a: +*]
           next_state
       else:
         next_state
-    case _:
+    else:
       state
 </code></pre>
 <p>External values and types work exactly like internally defined types from any other point of view.</p>
@@ -878,14 +857,14 @@ external type Array[a: +*]
 <h2><a href="#note-on-totality" name="note-on-totality" class="anchor"><span class="anchor-link"></span></a>Note on Totality</h2>
 <p>Totality is an interesting property that limits a language from being turing complete, however, it is not obvious if that is much of a practical limit. People often criticize fully general languages for configuration, but it is not clear that non-termination or partial functions are the problems.</p>
 <p>One can easily argue that total languages are still too big. For instance imagine a function with type <code>a -&gt; Either[a, b]</code> which takes an <code>a</code> and either returns a final <code>b</code> value or the next step <code>a</code> that we should call again. If we have a non-total language we could repeatedly call the function when we have left to build <code>a -&gt; b</code>. In a total language, we could build a</p>
-<pre><code>def repeat(n: Int, fn: a -&gt; Either[a, b]) -&gt; (a -&gt; Either[a, b])
+<pre class="prettyprint"><code class="language-bosatsu">def repeat(n: Int, fn: a -&gt; Either[a, b]) -&gt; (a -&gt; Either[a, b])
 </code></pre>
 <p>to repeat <code>n</code> times the fn unless we find a b and build a function of the same type that loops more times. By repeatedly applying this function: <code>repeat(1000, repeat(1000, ... repeat(1000, fn)...</code> we can make an exponentially large number of attempts. So we could easily build a function that would take <code>2^128</code> attempts which would take longer than the life of the sun to complete. Is this meaningfully different from an infinite loop?</p>
 <p>Our view is that the first goal is a sound type system we can trust. Totality is one important tool for that goal: it helps ensure evaluation produces values of the declared type instead of getting stuck in partial behavior. Termination by itself is not a performance guarantee, since terminating programs can still be exponentially expensive. Therefore, the only possible runtime failure for well-typed pure Bosatsu code is exhausting memory, which is a risk in virtually every programming language.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_guide.md">Page source</a>
-<span>Next <a href="naming_conventions.html">Naming Bosatsu APIs</a></span>
+<span>Next <a href="idiomatic_bosatsu.html">Idiomatic Bosatsu</a></span>
 </footer>
 </main>
 </div>

@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -86,6 +87,7 @@ Bosatsu
   <ul>
     <li><a href="pythonistas.html#give-delivery-its-own-type" class="header">Give delivery its own type</a></li>
     <li><a href="pythonistas.html#what-carries-over-from-python-" class="header">What carries over from Python?</a></li>
+    <li><a href="pythonistas.html#call-a-function-with-a-dot" class="header">Call a function with a dot</a></li>
     <li><a href="pythonistas.html#choose-between-match-and-a-conditional" class="header">Choose between <code>match</code> and a conditional</a></li>
     <li><a href="pythonistas.html#read-a-fold-like-a-running-total" class="header">Read a fold like a running total</a></li>
     <li><a href="pythonistas.html#handle-text-from-a-customer" class="header">Handle text from a customer</a></li>
@@ -135,6 +137,7 @@ orders = [Order(12, Shipping), Order(8, Pickup)]
 prices = [price(order) for order in orders]
 bill = prices.foldl_List(0, add)
 </code></pre>
+<p>Read <code>def price(order: Order) -&gt; Int:</code> aloud. The function <code>price</code> takes a value <code>order</code> of type <code>Order</code> and returns an <code>Int</code>. <strong>Capitalization is part of the syntax.</strong> Names you bind to values, including functions and parameters, start with a lowercase letter. Type names start with a capital, so Python&rsquo;s <code>int</code> becomes <code>Int</code>. Constructors also start with a capital, as in <code>Shipping</code> and <code>Order(12, Shipping)</code>.</p>
 <ul>
   <li>A <code>struct</code> groups fields like the dataclass. <code>Order(12, Shipping)</code>  builds a value. The same shape on the left of <code>=</code> takes it apart,  binding two local names. Bosatsu values are immutable.</li>
   <li>The <code>enum</code> lists every possible <code>Delivery</code>. Try spelling <code>Shipping</code>  as <code>Shiping</code> in the order. The compiler flags the unknown name and  suggests <code>Shipping</code>. Fix the spelling before continuing.</li>
@@ -188,10 +191,39 @@ bill = prices.foldl_List(0, add)
 <ul>
   <li><strong>Types.</strong> Python lets you run a function without checking its type  hints. Bosatsu checks annotations and can often infer types you leave out.  Both languages have a <code>type</code> keyword for aliases  (<a href="https://docs.python.org/3/reference/simple_stmts.html#the-type-statement">Python 3.12 and later</a>).  In Bosatsu, <code>type Price = Int</code> gives <code>Int</code> another name. Use a  <code>struct</code> if you need the compiler to distinguish a price from an  ordinary integer.</li>
   <li><strong>Bindings.</strong> <code>=</code> binds a name to a value. A later binding can  shadow the name. It can&rsquo;t change the original value. To add an  order to the front of a list, <code>[new_order, *orders]</code> builds a new  list and leaves <code>orders</code> intact.</li>
-  <li><strong>Functions.</strong> Bosatsu has no classes or instance methods. Use  <code>struct</code> for a set of fields, <code>enum</code> for a choice of variants, and  ordinary functions to work with either. A function returns its last  expression, even when it spans several lines.</li>
   <li><strong>Branches.</strong> Both languages use <code>if</code>, <code>elif</code> and <code>else</code>. In Python,  the indented form is a statement. In Bosatsu, the whole block has a  value, just like the one-line conditional. The condition must be a  <code>Bool</code>. Where Python can test a list with <code>if orders:</code>, Bosatsu  can test for a nonempty list with <code>if orders matches [_, *_]:</code>.</li>
   <li><strong>Strings.</strong> Python <a href="https://docs.python.org/3/tutorial/inputoutput.html#formatted-string-literals">f-strings</a>  format values inside braces. In Bosatsu, <code>&quot;Hello, ${name}&quot;</code> expects  <code>name</code> to be a <code>String</code>. For an integer, choose a conversion such  as <code>int_to_String</code>. For a single <code>Char</code> use <code>&quot;Initial: $.{letter}&quot;</code>.</li>
 </ul>
+<h2><a href="#call-a-function-with-a-dot" name="call-a-function-with-a-dot" class="anchor"><span class="anchor-link"></span></a>Call a function with a dot</h2>
+<p>The call <code>prices.foldl_List(0, add)</code> looks like a Python method call. Bosatsu has no instance methods. The dot passes the value on its left as the <strong>first argument</strong> to an ordinary function in scope. That works even for <code>price</code>, the function you just defined.</p>
+<table>
+  <thead>
+    <tr>
+      <th>With a dot </th>
+      <th>Ordinary call </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>order.price()</code> </td>
+      <td><code>price(order)</code> </td>
+    </tr>
+    <tr>
+      <td><code>subtotal.add(5)</code> </td>
+      <td><code>add(subtotal, 5)</code> </td>
+    </tr>
+    <tr>
+      <td><code>prices.foldl_List(0, add)</code> </td>
+      <td><code>foldl_List(prices, 0, add)</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Try replacing the last two lines of the checkout with these.</p>
+<pre class="prettyprint"><code class="language-bosatsu">prices = [order.price() for order in orders]
+bill = foldl_List(prices, 0, add)
+</code></pre>
+<p>The bill is still <code>25</code>. The parentheses in <code>order.price()</code> are empty because <code>order</code> supplies the only argument. To read a field, use a <a href="idiomatic_bosatsu.html#prefer-records-for-large-structs">record pattern</a> such as <code>Order { subtotal, ... } = order</code>.</p>
+<p>Use the dot when it saves you from reading nested calls inside out. For example, <code>order.price().add(5)</code> reads in the order you compute <code>add(price(order), 5)</code>. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> for longer chains and callbacks.</p>
 <h2><a href="#choose-between-match-and-a-conditional" name="choose-between-match-and-a-conditional" class="anchor"><span class="anchor-link"></span></a>Choose between <code>match</code> and a conditional</h2>
 <p>If you&rsquo;ve used <a href="https://docs.python.org/3/reference/compound_stmts.html#the-match-statement"><code>match</code> in Python 3.10 or later</a>, you&rsquo;ll recognize the indented <code>case</code> branches in <code>price</code>. Watch the names. In Python, <code>case Shipping:</code> would capture the input in a new name. To test an enum member you&rsquo;d write something like <code>case Delivery.SHIPPING:</code>. In Bosatsu, <code>case Shipping:</code> tests the constructor directly. A lowercase pattern such as <code>case delivery:</code> binds the input.</p>
 <p>The original Python function also has a close translation. Replace only the <code>price</code> definition in the browser and evaluate again.</p>
@@ -205,7 +237,7 @@ bill = prices.foldl_List(0, add)
 <p>For pricing, we want someone to <strong>choose a fee for every new option</strong>. Restore the first <code>price</code> definition and keep <code>Express</code>. The compiler reports a missing case. Add <code>case Express: add(subtotal, 10)</code> under the <code>Shipping</code> case and the bill becomes <code>30</code>.</p>
 <h2><a href="#read-a-fold-like-a-running-total" name="read-a-fold-like-a-running-total" class="anchor"><span class="anchor-link"></span></a>Read a fold like a running total</h2>
 <p>With the original orders, the comprehension produces <code>[17, 8]</code>. Where Python uses <code>sum</code>, <code>foldl_List(0, add)</code> spells out the starting value and the combining function. Start at <code>0</code>, compute <code>add(0, 17)</code>, then <code>add(17, 8)</code>. For an empty list, you get the starting value back.</p>
-<p>The dot passes the list as the first argument. <code>prices.foldl_List(0, add)</code> means <code>foldl_List(prices, 0, add)</code>. Both <code>add</code> and <a href="generated/core_alpha/Bosatsu/Predef.html#value-foldl-list"><code>foldl_List</code></a> come from <code>Bosatsu/Predef</code>, available in every package. The same rule explains why <code>subtotal.add(fee)</code> and <code>add(subtotal, fee)</code> agree.</p>
+<p>Both <code>add</code> and <a href="generated/core_alpha/Bosatsu/Predef.html#value-foldl-list"><code>foldl_List</code></a> come from <code>Bosatsu/Predef</code>, available in every package.</p>
 <h2><a href="#handle-text-from-a-customer" name="handle-text-from-a-customer" class="anchor"><span class="anchor-link"></span></a>Handle text from a customer</h2>
 <p>The checkout form still sends strings. Convert them to orders in one place, so <code>price</code> can keep working with valid orders. Replace the editor contents with this complete package. Look at <code>read_order</code> first.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Orders.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Orders

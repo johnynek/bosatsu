@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -126,20 +127,20 @@ Bosatsu
 <p>Status: proposed<br/>Date: 2026-02-20<br/>Issue: <a href="https://github.com/johnynek/bosatsu/issues/1727">https://github.com/johnynek/bosatsu/issues/1727</a></p>
 <h2><a href="#problem-statement" name="problem-statement" class="anchor"><span class="anchor-link"></span></a>Problem statement</h2>
 <p>Issue <a href="https://github.com/johnynek/bosatsu/issues/1727">#1727</a> reports that recursive defs with multiple parameter groups often miss tail-rec loop lowering.</p>
-<p>Current source shape:</p>
+<p>Source shape from the issue. The compiler accepts <code>recur</code> here but rejects <code>loop</code> on the grouped call <code>eq_List(fn)(at, bt)</code> (<a href="https://github.com/johnynek/bosatsu/issues/2764">#2764</a>).</p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_List(fn: (a, a) -&gt; Bool)(a: List[a], b: List[a]) -&gt; Bool:
   recur (a, b):
     case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
     case ([], []): True
-    case _: False
+    else: False
 </code></pre>
 <p>Target efficiency should match the explicit helper form:</p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_List(fn: (a, a) -&gt; Bool)(a: List[a], b: List[a]) -&gt; Bool:
   def loop(fn: (a, a) -&gt; Bool, a: List[a], b: List[a]) -&gt; Bool:
-    recur (a, b):
+    loop (a, b):
       case ([ah, *at], [bh, *bt]) if fn(ah, bh): loop(fn, at, bt)
       case ([], []): True
-      case _: False
+      else: False
 
   loop(fn, a, b)
 </code></pre>

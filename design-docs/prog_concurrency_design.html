@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -152,7 +153,7 @@ Bosatsu
 from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
-  Outcome(), compute, cede, both_outcomes, both, race,
+  Outcome(), compute, cede, both_outcomes, both, race, cancel_when,
   Fiber, JoinError(), join, cancel, with_fiber, bracket, uncancelable
 )
 exposes Bosatsu/Prog
@@ -287,8 +288,8 @@ def include_error[e, a, b](
     case Errored(second):
       match body:
         case Errored(first): Errored(combine(first, second))
-        case _: Errored(second)
-    case _: body
+        else: Errored(second)
+    else: body
 
 def include_errors[e, a, b, c](
   body: Outcome[e, c],
@@ -438,12 +439,12 @@ def both[e, a, b](
   def stop(first):
     match first:
       case LeftFirst(Succeeded(_)) | RightFirst(Succeeded(_)): False
-      case _: True
+      else: True
 
   def decide(first, l, r):
     match (l, r):
       case (Succeeded(x), Succeeded(y)): Succeeded((x, y))
-      case _:
+      else:
         match first:
           case LeftFirst(_): stopped(l, r, combine_errors)
           case RightFirst(_): stopped(r, l, combine_errors)
@@ -463,8 +464,27 @@ def race[e, a](
   run_pair(left, right, _ -&gt; True, decide, (body, l, r) -&gt;
     include_errors(body, l, r, combine_errors)
   )
+
+def cancel_when[e, a](
+  prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
+) -&gt; Prog[e, Option[a]]:
+  def decide(first, left, _):
+    match left:
+      case Succeeded(value): Succeeded(Some(value))
+      case Errored(err): Errored(err)
+      case Canceled:
+        match first:
+          case RightFirst(_): Succeeded(None)
+          case LeftFirst(_): Canceled
+
+  run_pair(prog, trigger, _ -&gt; True, decide, (body, left, _) -&gt;
+    match left:
+      case Errored(err): Errored(err)
+      else: body
+  )
 </code></pre>
-<p>The three policies share all their scheduling and cleanup code. For <code>both</code>, a successful first completion means keep waiting. For <code>race</code>, any first completion ends the wait. For <code>both_outcomes</code>, wait for both on every normal path. Only <code>finish</code> chooses between returning the results and what an interrupted scope reports. <code>both</code> and <code>race</code> pass <code>interrupted</code> a function that adds the children&rsquo;s errors. <code>both_outcomes</code> passes one that adds nothing, which is why its error type is free.</p>
+<p>These policies share their scheduling and cleanup code. For <code>both</code>, a successful first completion means keep waiting. For <code>race</code>, any first completion ends the wait. For <code>both_outcomes</code>, wait for both on every normal path. Only <code>finish</code> chooses between returning the results and what an interrupted scope reports. <code>both</code> and <code>race</code> pass <code>interrupted</code> a function that adds the children&rsquo;s errors. <code>both_outcomes</code> passes one that adds nothing, which is why its error type is free.</p>
+<p><code>cancel_when</code> also stops at the first completion. A successful program gives <code>Some(value)</code>. If the trigger wins and the program is canceled, the caller gets <code>None</code>. A program error, including a failure during cleanup, takes precedence. See the <a href="cli_host_io_additions_design.html">timeout examples</a>.</p>
 <h3><a href="#ownership-across-a-callback" name="ownership-across-a-callback" class="anchor"><span class="anchor-link"></span></a>Ownership across a callback</h3>
 <p>A cancellation race is also a resource ownership race. An open request can succeed after cancellation. Keep the descriptor with the request until ownership transfers to a scope or caller. If delivery loses, close it exactly once. Apply the same rule to partly constructed pipes and spawned processes. A cleanup failure follows the operation&rsquo;s typed error path through the enclosing handlers.</p>
 <p>Racing two raw opens is unsafe even if both succeed. The losing value can be discarded after the request has delivered it to the child. The scheduler cannot inspect an arbitrary <code>a</code> for handles or know which were shared through a <code>Var</code>. Race two scoped uses instead. For raw operations, track owned handles and processes from acquisition until explicit release or reaping. At run exit, stop and reap remaining owned children and close remaining owned handles, reporting teardown errors to the runner. Exclude borrowed resources. This bounds leaks to the run. Only a scope gives prompt cleanup.</p>

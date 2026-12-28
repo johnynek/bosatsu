@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -156,30 +157,30 @@ Bosatsu
 <p>This is the same well-founded argument as before, but now selected because the target type is <code>Int</code>, not because syntax requested <code>int_decrease</code>.</p>
 <h2><a href="#example" name="example" class="anchor"><span class="anchor-link"></span></a>Example</h2>
 <pre class="prettyprint"><code class="language-bosatsu">def int_loop[a](i: Int, state: a, fn: (Int, a) -&gt; (Int, a)) -&gt; a:
-  recur i:
-    case _ if i &gt; 0:
+  loop i:
+    if cmp_Int(i, 0) matches GT:
       (next_i, next_state) = fn(i, state)
-      if next_i &gt; 0:
-        if next_i &lt; i:
+      if cmp_Int(next_i, 0) matches GT:
+        if cmp_Int(next_i, i) matches LT:
           int_loop(next_i, next_state, fn)
         else:
           next_state
       else:
         next_state
-    case _:
+    else:
       state
 </code></pre>
 <p>On the recursive call path, guards provide facts to prove both <code>Int</code> obligations.</p>
 <h2><a href="#where-the-path-condition-comes-from" name="where-the-path-condition-comes-from" class="anchor"><span class="anchor-link"></span></a>Where the Path Condition Comes From</h2>
 <p><code>PC</code> at a recursive call is what the checker knows on the way to the call: 1. what the lets, patterns and guards between the def&rsquo;s entry and the call  bind and test. Those before the <code>recur</code> or <code>loop</code> match count too, so a  test made once around the match is not repeated in its branches. 2. for a def written inside another def, or inside a top-level value, what  was known at the place the def is written.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -&gt; a) -&gt; a:
-  if step &gt; 0:
+  if cmp_Int(step, 0) matches GT:
     def go(i: Int, acc: a) -&gt; a:
       loop i:
-        case _ if i &gt;= step:
+        if cmp_Int(i, step) matches GT | EQ:
           next_i = i.sub(step)
           go(next_i, fn(next_i, acc))
-        case _:
+        else:
           acc
 
     go(top, init)

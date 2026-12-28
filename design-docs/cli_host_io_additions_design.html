@@ -45,6 +45,7 @@ Bosatsu
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
   </ul></li>
@@ -284,7 +285,7 @@ def timeout_or[e, a](
   run_pair(prog, trigger, _ -&gt; True, decide, (body, left, _) -&gt;
     match left:
       case Errored(err): Errored(err)
-      case _: body
+      else: body
   )
 
 def timeout[e, a](prog: Prog[e, a], limit: Duration) -&gt; Prog[e, Option[a]]:
