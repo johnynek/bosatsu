@@ -649,9 +649,15 @@ macOS, x86_64 or aarch64), not on the JDK chosen by
 
 Rules declare `@rules_bosatsu//:compiler_toolchain_type` and use
 [`private/actions.bzl`](private/actions.bzl). `run_bosatsu_tool` runs
-`java -jar bosatsu.jar tool bazel-worker @params` with the operation and its
-arguments in a multiline params file, so the action works both one-shot and
-as a persistent JSON worker. [`private/native.bzl`](private/native.bzl) emits
+`java <flags> -jar bosatsu.jar tool bazel-worker @params` with the operation
+and its arguments in a multiline params file, so the action works both
+one-shot and as a persistent JSON worker. A worker's standard output carries
+only protocol responses, and the JVM would otherwise print its own warnings
+and start-up errors there. The flags send them to standard error:
+`-Xlog:disable`, `-Xlog:all=warning:stderr:uptime,level,tags` and
+`-XX:+DisplayVMOutputToStderr`. Bazel keeps a worker's standard error in
+`bazel-workers/worker-<n>-Bosatsu.log` under its output base.
+[`private/native.bzl`](private/native.bzl) emits
 C for a composition root and links it with the runtime for `bosatsu_test` and
 `bosatsu_binary`. [`private/library.bzl`](private/library.bzl) verifies the
 core and every `bosatsu_import`.

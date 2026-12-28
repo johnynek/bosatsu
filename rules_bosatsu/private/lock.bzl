@@ -13,7 +13,7 @@ against its pin and its edges against the lock's, as it does for a
 hand-written `bosatsu_import`.
 """
 
-load(":actions.bzl", "bosatsu_compiler")
+load(":actions.bzl", "bosatsu_compiler", "bosatsu_jvm_flags")
 load(":providers.bzl", "BosatsuLibraryInfo", "library_context_entry")
 load(":repositories.bzl", "LOCK_HUB", "PIN", "WANTED_FILE")
 load(":toolchain.bzl", "COMPILER_TOOLCHAIN_TYPE")
@@ -56,7 +56,7 @@ fi
 def _bosatsu_lock_pin_impl(ctx):
     compiler = bosatsu_compiler(ctx)
     command = [_runfile(ctx, compiler.java_executable_runfiles_path)]
-    command += [_sh_quote(flag) for flag in compiler.jvm_flags]
+    command += [_sh_quote(flag) for flag in bosatsu_jvm_flags(compiler)]
     command += ["-jar", _runfile(ctx, compiler.compiler_jar.short_path), "tool", "lock"]
     command += ["--deps", _runfile(ctx, ctx.file.wanted.short_path)]
     command += ["--lock", '"$BUILD_WORKSPACE_DIRECTORY"/' + _sh_quote(ctx.attr.lock_path)]
