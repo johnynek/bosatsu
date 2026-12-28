@@ -48,6 +48,7 @@ project/metals.sbt
 project/project/*
 jsui/bosatsu_ui.js
 jsui/editor/dist/
+syntax/tree-sitter-bosatsu/.tree-sitter/
 
 c_runtime/*.o
 c_runtime/*.a
