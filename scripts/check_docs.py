@@ -95,6 +95,7 @@ def check_site():
             raise SystemExit(f"Missing public API entry for {name}")
 
     redirects = {path for path, page in pages.items() if page.redirect}
+    check_search(pages, redirects)
     for suffix in (".md", ".html"):
         files = set(API.rglob("*" + suffix)) - redirects
         expected = {API / (name + suffix) for name in packages | {"index"}}
@@ -104,9 +105,9 @@ def check_site():
     for path, page in pages.items():
         if not page.redirect:
             root = "../" * len(path.parent.relative_to(SITE).parts)
-            for link in (BASE + "compiler/", root + "generated/core_alpha/index.html"):
+            for link in (BASE + "compiler/", root + "generated/core_alpha/index.html", root + "js/search.js"):
                 if link not in page.links:
-                    raise SystemExit(f"{path}: missing quick link {link}")
+                    raise SystemExit(f"{path}: missing documentation link {link}")
         expected = page.redirect or BASE + path.relative_to(SITE).as_posix()
         if page.canonicals != [expected]:
             raise SystemExit(f"{path}: expected canonical {expected}, got {page.canonicals}")
@@ -121,6 +122,24 @@ def check_site():
                 and unquote(url.fragment) not in pages[target].anchors
             ):
                 raise SystemExit(f"{path}: missing link target {link}")
+
+
+def check_search(pages, redirects):
+    index = (SITE / "js/search-index.js").read_text(encoding="utf-8")
+    entries = json.loads(index.partition(" = ")[2].strip().removesuffix(";"))
+    urls = {entry["url"] for entry in entries}
+    if len(urls) != len(entries):
+        raise SystemExit("Duplicate destinations in documentation search")
+    indexed = {SITE / url for url in urls if "#" not in url}
+    expected = pages.keys() - redirects
+    if indexed != expected:
+        raise SystemExit(f"Search pages differ from site: {indexed ^ expected}")
+    for url in urls:
+        path, separator, fragment = url.partition("#")
+        target = SITE / path
+        if target not in expected or (separator and fragment not in pages[target].anchors):
+            raise SystemExit(f"Broken search destination: {url}")
+    subprocess.run(["node", "scripts/check_docs_search.js", str(SITE)], check=True)
 
 
 def examples(path, language="bosatsu"):
