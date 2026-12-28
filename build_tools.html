@@ -173,6 +173,7 @@ Try
   <ul>
     <li><a href="build_tools.html#read-package-headers-for-a-build" class="header">Read package headers for a build</a></li>
     <li><a href="build_tools.html#compile-a-package-group" class="header">Compile a package group</a></li>
+    <li><a href="build_tools.html#separate-compilation" class="header">Separate compilation</a></li>
     <li><a href="build_tools.html#discover-values-and-entry-points" class="header">Discover values and entry points</a></li>
     <li><a href="build_tools.html#emit-c-for-tests-from-compiled-groups" class="header">Emit C for tests from compiled groups</a></li>
     <li><a href="build_tools.html#native-compiler-options" class="header">Native compiler options</a></li>
@@ -208,8 +209,12 @@ Try
   --error-unused-interfaces \
   --packages-out gen/main.bosatsu_package --sig-out gen/main.bosatsig
 </code></pre>
-<p>Both outputs are required. The implementation contains just the listed packages, including their private test entries. The compiler supplies Predef implicitly. Use a <code>--direct-interface</code> for each provider required by imports and their public exposures. A multi-package signature can contain other roots whose dependencies are unavailable. The compiler decodes only the roots this group needs. A private body or opaque field edit can change the implementation while preserving the signature bytes.</p>
+<p>Both outputs are required. The implementation contains just the listed packages, including their private test entries. The compiler supplies Predef implicitly. Use a <code>--direct-interface</code> for each provider required by imports and their public exposures. A multi-package signature can contain other roots whose dependencies are unavailable. The compiler decodes only the roots this group needs.</p>
 <p><code>--error-unused-interfaces</code> fails if a declared signature supplies none of the packages the group needs. For example, if the API exposes a type from a second provider, pass both signatures. A provider used only inside the API’s implementation can be omitted. Build tools can add <code>--interface-labels FILE</code> to include target labels in missing, ambiguous and unused dependency errors.</p>
+<h2><a href="#separate-compilation" name="separate-compilation" class="anchor"><span class="anchor-link"></span></a>Separate compilation</h2>
+<p>The second command compiles <code>Main</code> against <code>api.bosatsig</code> alone. Once the required interfaces are ready, both the standalone CLI and Bazel can compile independent clients in parallel.</p>
+<p>Use the signature to represent the dependency in the client&rsquo;s cache key. Changing a function body or a private field of an opaque type can leave the signature bytes unchanged. That edit alone won&rsquo;t invalidate the cached compilation of <code>Main</code>. The CLI&rsquo;s <a href="project_configuration.html#local-files-and-overrides">package cache</a> uses hashes of imported interfaces and the interfaces they expose.</p>
+<p>Generating the final program still requires the implementations. For example, in the <a href="bazel.html#connect-source-files-and-targets">Bazel shop</a>, changing how <code>Shop/Checkout</code> computes the price can leave <code>Quote</code> and <code>receipt</code> unchanged in the interface. Bazel can reuse the compiled <code>Shop/Main</code> while rebuilding the executable with the new calculation.</p>
 <h2><a href="#discover-values-and-entry-points" name="discover-values-and-entry-points" class="anchor"><span class="anchor-link"></span></a>Discover values and entry points</h2>
 <p>Use <code>tool show --summary</code> with explicit sources, compiled packages or interfaces. Each of these examples writes <a href="debugging_with_show.html">version 1 summary JSON</a> without library or repository discovery.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu tool show --input src/Types.bosatsu --input src/Api.bosatsu \

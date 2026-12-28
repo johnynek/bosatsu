@@ -175,6 +175,7 @@ Try
     <li><a href="dependencies.html#pin-and-fetch-the-library" class="header">Pin and fetch the library</a></li>
     <li><a href="dependencies.html#generate-the-receipt" class="header">Generate the receipt</a></li>
     <li><a href="dependencies.html#decide-who-needs-the-dependency" class="header">Decide who needs the dependency</a></li>
+    <li><a href="dependencies.html#the-diamond-dependency-problem" class="header">The diamond dependency problem</a></li>
     <li><a href="dependencies.html#try-a-published-library" class="header">Try a published library</a></li>
     <li><a href="dependencies.html#update-or-remove-a-dependency" class="header">Update or remove a dependency</a></li>
   </ul></li>
@@ -247,6 +248,14 @@ test = Assertion(cost.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
   <li>Repeat the same <code>deps add</code> command with <code>--public</code> so consumers can  resolve that type. With a private dependency, <code>check</code> rejects the  escaping package name.</li>
 </ol>
 <p>For a worked example of the <a href="compiler_errors.html#exposes-mismatch"><code>exposes</code> mismatch</a>, see how the compiler identifies the export that introduced the dependency. Keep the original private version for the rest of this tutorial.</p>
+<h2><a href="#the-diamond-dependency-problem" name="the-diamond-dependency-problem" class="anchor"><span class="anchor-link"></span></a>The diamond dependency problem</h2>
+<p>Imagine a storefront that uses two libraries, <code>shop</code> for receipts and <code>returns</code> for refunds. Both need <code>mylib</code>, but <code>returns</code> has upgraded to a release where <code>fee</code> returns <code>Option[Int]</code>.</p>
+<pre class="prettyprint"><code class="nocode">storefront
+  ├── shop    ── private ── mylib 0.1.0   fee: Delivery -&gt; Int
+  └── returns ── private ── mylib 1.0.0   fee: Delivery -&gt; Option[Int]
+</code></pre>
+<p>This is the diamond dependency problem familiar to JVM programmers. Choosing one version for the whole program would break one of the two callers. In Bosatsu each library resolves <code>MyLib/Delivery</code> in its own scope. Both versions can run in the same program. The storefront can even use 1.0.0 directly while <code>shop</code> keeps 0.1.0.</p>
+<p>The key is what crosses the library boundary. A receipt or refund can carry an <code>Int</code> without exposing <code>Delivery</code>. If both libraries exposed <code>Delivery</code>, the storefront would see two versions of <code>MyLib/Delivery</code>. Bosatsu rejects that conflict.</p>
 <h2><a href="#try-a-published-library" name="try-a-published-library" class="anchor"><span class="anchor-link"></span></a>Try a published library</h2>
 <p>For an example that downloads directly from GitHub, add the core library that ships with Bosatsu 0.0.71. Predef is implicit, but <code>Bosatsu/Json</code> comes from <code>core_alpha</code>.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu deps add --dep core_alpha --version 9.0.2 \
@@ -262,7 +271,7 @@ test = Assertion(parse_Json(&#39;{&quot;shipping&quot;: 5}&#39;) matches Some(_)
 </code></pre>
 <p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code>. Both packages should pass. To return to the original example, remove the new test file and run <code>./bosatsu deps remove --dep core_alpha</code>.</p>
 <h2><a href="#update-or-remove-a-dependency" name="update-or-remove-a-dependency" class="anchor"><span class="anchor-link"></span></a>Update or remove a dependency</h2>
-<p>For an upgrade, repeat <code>deps add</code> with the new version, hash and URL, review the diff in <code>src/shop_conf.json</code>, then run <code>check</code> and <code>test</code>. Use <code>./bosatsu deps list --json</code> to inspect the recorded dependencies. Once the last import is gone, run <code>./bosatsu deps remove --dep mylib</code>.</p>
+<p>A patch or minor upgrade in the same <a href="publishing.html#check-the-next-version">checked release history</a> preserves the API you compiled against. The shipping fee itself can still change. Repeat <code>deps add</code> with the new version, hash and URL, review the diff in <code>src/shop_conf.json</code>, then run <code>check</code> and <code>test</code>. Use <code>./bosatsu deps list --json</code> to inspect the recorded dependencies. Once the last import is gone, run <code>./bosatsu deps remove --dep mylib</code>.</p>
 <p>Before sharing the shop, replace the loopback URL with the <a href="publishing.html#install-the-release">GitHub release URL</a> and commit the updated configuration. Another checkout needs the launcher, <code>./bosatsu --fetch</code> to install it and <code>./bosatsu fetch</code> for dependencies.</p>
 </article>
 <footer>

@@ -204,6 +204,7 @@ quote = fee(Shipping)
 <p>The result is <code>5</code>. What if someone implements shipping by asking for the shipping fee again? Change <code>match delivery:</code> to <code>loop delivery:</code> and <code>case Shipping: 5</code> to <code>case Shipping: fee(Shipping)</code>.</p>
 <p>The match still covers every case. The compiler rejects the call because the argument never gets smaller. A caller can rely on <code>Delivery -&gt; Int</code> even without reading the implementation.</p>
 <p>If the price might be unavailable, <code>Delivery -&gt; Option[Int]</code> tells callers to <a href="faq.html#what-does-totality-buy-me-">account for that possibility</a>. To see the coverage check, <a href="start.html">add express delivery</a>.</p>
+<p>You can rely on the same type when another team publishes <code>fee</code> in a library. See how <a href="why_bosatsu.html#safe-composition">safe composition</a> lets that team change its private dependencies without changing yours.</p>
 <p>Build a checkout for the shop in <a href="pythonistas.html">Bosatsu for Pythonistas</a> or take the <a href="already_functional.html">functional programming tour</a>.</p>
 <h2><a href="#what-can-i-build-" name="what-can-i-build-" class="anchor"><span class="anchor-link"></span></a>What can I build?</h2>
 <ul>

@@ -223,7 +223,8 @@ test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
   &quot;all_packages&quot;: [&quot;.*&quot;]
 }
 </code></pre>
-<p>The <code>all_packages</code> pattern includes both packages in the library. Only <code>MyLib/Delivery</code> appears in <code>exported_packages</code>. A consumer can import <code>fee</code> but cannot import <code>MyLib/Rates</code> directly. The type of <code>fee</code> mentions only <code>Delivery</code> and <code>Int</code>, so the internal package also stays out of the public signature.</p>
+<p>The <code>all_packages</code> pattern includes both packages in the library. Only <code>MyLib/Delivery</code> appears in <code>exported_packages</code>. A consumer can import <code>fee</code> but cannot import <code>MyLib/Rates</code> directly.</p>
+<p>Notice that <code>MyLib/Delivery</code> imports <code>shipping_fee</code> and omits <a href="language_packages.html#public-dependencies"><code>exposes</code></a>. Its clients only need <code>Delivery</code> and the built-in <code>Int</code> to call <code>fee</code>. If a future edit puts a type from <code>MyLib/Rates</code> in the public API, the compiler will require <code>exposes MyLib/Rates</code>. The library check will also require you to make that package public or change the API to keep it private.</p>
 <p>Run the following from the repository root.</p>
 <pre class="prettyprint"><code class="language-sh">echo &#39;dist/&#39; &gt;&gt; .gitignore
 ./bosatsu check

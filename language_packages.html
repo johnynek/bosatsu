@@ -210,7 +210,12 @@ most_fav = match mammals:
   case [Animal(name), *_]: name
   case []: &quot;who knows?&quot;
 </code></pre>
-<p>The header tells you where each name comes from and which dependencies a caller will see. Import a type if you write its name in the file, including in a type annotation. If the compiler can infer it from an imported value, you can omit that type import.</p>
+<p>Read the header to see how this package fits into the program.</p>
+<ul>
+  <li><code>from … import</code> lists the names it uses from other packages.  <a href="#the-bosatsu-predef">Predef</a> is available implicitly.</li>
+  <li><code>export</code> lists the names other packages can import from this one.  Here the only one is <code>most_fav</code>.</li>
+  <li><code>exposes</code> lists the other packages, apart from Predef, whose types  appear in the public interface. The empty list <code>()</code> tells you  <code>Animals/Favorites</code> is an implementation detail.</li>
+</ul>
 <h2><a href="#public-dependencies" name="public-dependencies" class="anchor"><span class="anchor-link"></span></a>Public dependencies</h2>
 <p><code>Animals/Report</code> uses <code>Animal</code> internally, but clients only see a <code>String</code>. Now export the list itself. Its type, <code>List[Animal]</code>, makes <code>Animals/Favorites</code> part of the public interface, so declare that dependency with <code>exposes</code> after <code>export</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Animals/Public
@@ -221,7 +226,8 @@ exposes Animals/Favorites
 
 favorites = mammals
 </code></pre>
-<p><code>exposes</code> is checked against the typed exported API. Omitting it is the same as writing <code>exposes ()</code>. If you import a value whose type mentions an exposed package, the compiler can infer that type using the exposed package’s interface. To write a type or constructor name in your own source, import the name in that package as usual.</p>
+<p>Omitting <code>exposes</code> means <code>exposes ()</code>. The compiler checks the list against the types of the exports, including inferred types. Remove <code>exposes Animals/Favorites</code> above and <code>check</code> reports a <a href="compiler_errors.html#exposes-mismatch">missing declaration</a>, even though the name <code>Animal</code> never appears in the file. Listing a package that the API doesn&rsquo;t use is also an error.</p>
+<p>A client can import <code>favorites</code> and let the compiler infer its type from the exposed interfaces. To write <code>Animal</code> in a type annotation or pattern, import that name from <code>Animals/Favorites</code> too. See <a href="dependencies.html#decide-who-needs-the-dependency">how to keep a dependency private across libraries</a>.</p>
 <h2><a href="#the-bosatsu-predef" name="the-bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>The Bosatsu Predef</h2>
 <p>Every package has access to <a href="generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a>. It includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code> and their functions. It also defines <a href="language_testing.html#testing"><code>Test</code></a>, <code>Assertion</code> and <code>TestSuite</code>.</p>
 <p>You can still import Predef names explicitly.</p>

@@ -205,7 +205,7 @@ Try
 <h2><a href="#literal-source-over-hidden-flow" name="literal-source-over-hidden-flow" class="anchor"><span class="anchor-link"></span></a>Literal Source Over Hidden Flow</h2>
 <p>Bosatsu prefers source that is easy for humans to reason about locally:</p>
 <ol>
-  <li>the interface of a package is at the top of the file: package name, imports,  and exports</li>
+  <li>the <a href="language_packages.html#source-files-and-packages">package header</a>  lists imports, exports and the dependencies its public interface exposes</li>
   <li>every non-predef name used in a file should have an obvious source: defined  locally or imported explicitly</li>
   <li>control flow should be visible in the syntax rather than hidden in mutation,  exceptions, implicit effects, or implicit currying</li>
   <li>surface sugar should desugar locally and mechanically: operators are  functions, method syntax is function application, and <code>&lt;-</code> is explicit  continuation-style binding</li>
@@ -232,6 +232,7 @@ Try
 <p>These boundaries are part of both simplicity and correctness: they reduce surprising behavior and make composition safer.</p>
 <h2><a href="#source-locality-and-determinism" name="source-locality-and-determinism" class="anchor"><span class="anchor-link"></span></a>Source Locality And Determinism</h2>
 <p>Bosatsu prefers rules that preserve source order, stable diagnostics, and deterministic interfaces. Compiler checks may be sophisticated, but they should stay anchored to the user&rsquo;s source rather than to rewritten intermediate forms.</p>
+<p>The optimizer has more freedom over <a href="why_bosatsu.html#substitution-and-evaluation-order">evaluation order</a>. It can reorder independent pure calculations or substitute a binding&rsquo;s definition at its uses as long as names still refer to the same bindings. This applies to building a <a href="language_testing.html#purity-effects-and-prog"><code>Prog</code></a>. The program still specifies the order in which its effects run.</p>
 <h2><a href="#problem-domain-for-bosatsu" name="problem-domain-for-bosatsu" class="anchor"><span class="anchor-link"></span></a>Problem domain for Bosatsu</h2>
 <p>For a worked example, see how to generate <a href="generating_json.html#write-json">JSON</a>, <a href="generating_json.html#write-yaml">YAML</a> and <a href="generating_protobuf.html#encode-a-message">protobuf messages</a> from a <a href="why_bosatsu.html#try-changing-a-rule">single deployment rule</a>.</p>
 <p>Bosatsu targets the space between general-purpose languages and data formats like JSON/YAML/TOML. It is total (all functions terminate), immutable, and has no side effects or exceptions. Functions have fixed arity (Fn1..Fn32); there is no implicit currying.</p>

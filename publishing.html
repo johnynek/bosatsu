@@ -286,6 +286,34 @@ digest=$(cut -d&#39; &#39; -f1 &quot;$asset.b3&quot;)
 </code></pre>
 <p>Review <code>./bosatsu deps list</code> and commit <code>src/shop_conf.json</code> with the public URL. Fetching with an empty store checks the download even when your usual store already has the bytes.</p>
 <h2><a href="#check-the-next-version" name="check-the-next-version" class="anchor"><span class="anchor-link"></span></a>Check the next version</h2>
+<p>Bosatsu&rsquo;s package manager enforces semantic versioning when you publish. It compares the exported API and public dependencies with the <a href="project_configuration.html#release-history">recorded previous release</a>. For <code>mylib</code> 0.1.0, here are three possible changes.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Change </th>
+      <th>Minimum next version </th>
+      <th>Effect on callers </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Change how <code>shipping_fee</code> is calculated </td>
+      <td>Patch, <code>0.1.1</code> </td>
+      <td>The API is unchanged. </td>
+    </tr>
+    <tr>
+      <td>Export a new function alongside <code>fee</code> </td>
+      <td>Minor, <code>0.2.0</code> </td>
+      <td>Existing calls still compile. </td>
+    </tr>
+    <tr>
+      <td>Add <code>Express</code> to the exported <code>Delivery()</code> enum </td>
+      <td>Major, <code>1.0.0</code> </td>
+      <td>A client&rsquo;s exhaustive match on <code>Pickup</code> and <code>Shipping</code> would miss a case. </td>
+    </tr>
+  </tbody>
+</table>
+<p>That last change can break callers even though <code>fee</code> still has type <code>Delivery -&gt; Int</code>. Checking the whole public interface lets clients compile against a compatible release without changing their source.</p>
 <p>In the library, try removing <code>fee</code> from the export list while keeping the function and its callers. Run <code>./bosatsu publish --dry-run --outdir dist/check</code>. With the previous release available, the compiler reports a removed binding and asks for <code>1.0.0</code> to accept this breaking change. Restore the export to continue with a patch release. For intentional API changes, choose the appropriate <code>next_version</code> and rerun validation before tagging.</p>
 <p>For a larger project, compare Zafu&rsquo;s <a href="https://github.com/johnynek/zafu/blob/main/src/zafu_conf.json">library configuration</a>, <a href="https://github.com/johnynek/zafu/blob/main/.github/workflows/docs-pages.yml">documentation job</a> and <a href="https://github.com/johnynek/zafu/blob/main/.github/workflows/release.yml">tag workflow</a>. Zafu pins its own compiler. Use the top-level commands above for 0.0.71.</p>
 </article>

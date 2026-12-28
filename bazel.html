@@ -235,6 +235,7 @@ bazel run @bosatsu_deps//:pin -- --check
 </code></pre>
 <p>The first command runs <code>tool lock</code> to resolve the requested libraries and their public and private dependencies. It creates <code>bosatsu_lock.json</code>. Review the version, URLs and hashes under <code>libraries.mylib_0</code>. The second command checks freshness without rewriting the file.</p>
 <p>The suffix in <code>@bosatsu_deps//:mylib_0</code> is the <strong>major</strong> version of <code>0.1.0</code>. Add a separate <code>imports.dep</code> for each library you import directly, even if it already appears as a transitive dependency. The toolchain supplies core. It needs no <code>imports.dep</code> entry.</p>
+<p>The lock selects one release per library name and major version. It can substitute a newer release within a major version only if the recorded history leads back to the exact older release. Two majors can coexist <a href="dependencies.html#the-diamond-dependency-problem">behind private dependencies</a> as long as no library sees both.</p>
 <h2><a href="#connect-source-files-and-targets" name="connect-source-files-and-targets" class="anchor"><span class="anchor-link"></span></a>Connect source files and targets</h2>
 <p><code>src/Shop/Checkout.bosatsu</code> is the <a href="dependencies.html#generate-the-receipt">same package</a> used by the standalone CLI. Bazel gets its dependency from <code>MODULE.bazel</code> and the lock, independently of the standalone <code>src/shop_conf.json</code>.</p>
 <p>The second package, <code>app/Main.bosatsu</code>, prints the price.</p>
@@ -286,6 +287,7 @@ bosatsu_binary(
   <li>If a public signature exposes a type from another group, use  <code>exposes</code> in Bosatsu and list that provider in the group&rsquo;s <code>exports</code>.  A direct import also belongs in <code>deps</code>. Predef is implicit.</li>
   <li><code>bosatsu_test</code> runs tests in its own group. Give a dependency group  its own test target to run its tests. The binary selects the  package whose final value is a <code>Main</code>.</li>
 </ul>
+<p>The app compiles against the checkout&rsquo;s <a href="build_tools.html#separate-compilation">public interface</a>. It needs no <code>mylib</code> entry in its own <code>deps</code> because the checkout keeps <code>MyLib/Delivery</code> private.</p>
 <h2><a href="#build-test-and-run" name="build-test-and-run" class="anchor"><span class="anchor-link"></span></a>Build, test and run</h2>
 <pre class="prettyprint"><code class="language-sh">bazel build //:receipt
 cat bazel-bin/receipt.json
