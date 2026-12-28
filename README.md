@@ -1,8 +1,21 @@
 # Bosatsu
 
-Bosatsu is a statically typed functional language for configuration, libraries
-and command-line tools. It combines Python's indentation with immutable data,
-exhaustive pattern matching and compile-time checks for termination.
+Bosatsu is a **total, statically typed functional language** that compiles to C.
+Use it for configuration, libraries and command-line tools.
+
+**If a pure function says it returns an `Int`, you get an `Int`.**
+Bosatsu checks that the function terminates and returns the promised
+type for every input of its declared type. Even a helper ten calls deep
+can't panic, throw an exception, perform an unchecked cast or loop forever.
+
+[Resource exhaustion](https://johnynek.github.io/bosatsu/faq.html#can-well-typed-code-crash-)
+is the remaining way pure code can crash. You can run out of memory (OOM),
+including stack space. Ordinary errors are values you handle or pass on.
+
+You can ship a [native executable](https://johnynek.github.io/bosatsu/platforms.html#run-the-same-program-two-ways).
+In the project's [JSON parser benchmark](https://johnynek.github.io/bosatsu/why_bosatsu.html#how-fast-is-the-generated-c-),
+the generated code took roughly **2–3× as long as hand-tuned C** to parse
+three files from this repository.
 
 [Try Bosatsu](https://johnynek.github.io/bosatsu/compiler/) ·
 [Why Bosatsu?](https://johnynek.github.io/bosatsu/why_bosatsu.html) ·
@@ -11,7 +24,9 @@ exhaustive pattern matching and compile-time checks for termination.
 [Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html) ·
 [FAQ](https://johnynek.github.io/bosatsu/faq.html)
 
-## What happens when a requirement changes?
+<a id="what-happens-when-a-requirement-changes"></a>
+
+## What does `Delivery -> Int` promise?
 
 Suppose a shop offers pickup and shipping. Paste this into the
 [browser compiler](https://johnynek.github.io/bosatsu/compiler/) and click **evaluate**.
@@ -27,9 +42,15 @@ def fee(delivery: Delivery) -> Int:
 quote = fee(Shipping)
 ```
 
-The result is `5`. Now add `Express` to the enum. Even though the example
-still asks for ordinary shipping, the compiler points out the missing case
-in `fee`. Add `case Express: 10` to finish the change.
+The result is `5`. Now change `match delivery:` to `loop delivery:` and
+replace `case Shipping: 5` with `case Shipping: fee(Shipping)`.
+Both cases are still covered. The compiler rejects the recursive call
+because it would repeat the same work forever.
+
+If a price can be unavailable, return `Option[Int]`. A caller that needs
+an `Int` must decide what to do with `None`. It can also pass the
+`Option` on to its caller. [Try adding express delivery](https://johnynek.github.io/bosatsu/start.html)
+to see how the compiler checks coverage too.
 
 Continue with [Bosatsu for Pythonistas](https://johnynek.github.io/bosatsu/pythonistas.html)
 or take the [functional programming tour](https://johnynek.github.io/bosatsu/already_functional.html).

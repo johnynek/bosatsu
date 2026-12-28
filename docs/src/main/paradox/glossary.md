@@ -68,8 +68,15 @@ if it cannot establish coverage. A wildcard `_` ignores a value.
 `Some(_)` covers every `Some` but leaves `None` to handle.
 
 **Totality.** A total function gives a result for every input of its
-declared type. Bosatsu checks pattern coverage and termination.
-A terminating calculation can still [exhaust time or memory](faq.html#can-a-terminating-function-still-run-out-of-resources-).
+declared type. Even a match that covers every case could loop forever
+in one branch, so Bosatsu also checks termination.
+[Resource limits](faq.html#can-a-terminating-function-still-run-out-of-resources-)
+still apply.
+
+**Type soundness.** The result has the type the compiler assigned to the
+expression. Together with totality, this means a pure `Delivery -> Int`
+must produce an integer. If a price can be missing, the function can
+[make that explicit](faq.html#what-does-totality-buy-me-) with `Option[Int]`.
 
 **Recursion target.** The argument the compiler checks for progress.
 In `loop items:` the target is `items`. Matching `[_, *rest]` gives

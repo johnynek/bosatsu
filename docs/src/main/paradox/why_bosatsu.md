@@ -1,35 +1,73 @@
 # Why Bosatsu?
 
-Bosatsu is a statically typed functional language. It helps you
-answer two questions when you change a rule. **Did I cover every
-case? What can this change affect?**
+**What can go wrong when you call a function you've never read?**
+Suppose a library offers `replicas: Environment -> Int`. In Bosatsu,
+you can rely on getting an integer for every environment, even if
+the implementation calls a hundred other functions.
 
-Consider a shop that runs one copy of its service in preview and three
-in production. Two lines of YAML are enough to describe production.
-Now the team adds a staging environment. Should staging inherit the
-production settings, or should someone choose a capacity for it?
+Two guarantees work together. **Type soundness** means the result has
+the promised type. **Totality** means the function must produce that
+result. Pure Bosatsu has no panic, exception or unchecked cast, and the
+compiler rejects recursion that it can't prove terminates.
+
+That leaves [**resource exhaustion**](faq.html#can-a-terminating-function-still-run-out-of-resources-).
+A computation can run out of memory (OOM), including stack space, or
+exceed a runtime size limit.
+The guarantee assumes a working compiler and runtime and that any
+external implementations honor their contracts. It gives no deadline
+and can't tell you whether the integer is the right one.
+
+Bosatsu [compiles to C](platforms.html#run-the-same-program-two-ways).
+In a [JSON parsing benchmark](#how-fast-is-the-generated-c-), the
+generated code took roughly **2–3× as long as hand-tuned C** on three
+files from the repository.
 
 ## Try changing a rule
+
+Suppose a shop runs one copy of its service in preview and three in
+production. What does the compiler check about that rule?
 
 Paste this package into the [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
 and click **evaluate**. Look for `name: 'shop'` and `replicas: 3`.
 
 @@snip [Config.bosatsu](../../../examples/config/Config.bosatsu) { type=bosatsu }
 
-Try two changes, one at a time.
+Try these three changes in order.
 
-1. **Add `Staging` to `Environment`.** Click **evaluate** again. The
+1. **Make the function call itself forever.** Replace `match env:`
+   with `loop env:` and `case Production: 3` with
+   `case Production: replicas(Production)`. Every case is covered and
+   the recursive call promises an `Int`. Click **evaluate**. The compiler
+   rejects the call because it repeats the same input. Undo both edits.
+2. **Add `Staging` to `Environment`.** Click **evaluate** again. The
    compiler reports `non-total match, missing: Staging`. Even though
    the last line still asks for production, `replicas` promises an
    answer for every environment. Add `case Staging: 2` to make that
    decision explicit.
-2. **Change the production count to `30`.** Evaluation succeeds. Both
+3. **Change the production count to `30`.** Evaluation succeeds. Both
    `3` and `30` are integers. Click **test** and the assertion catches
    the extra zero. Put `3` back and run the test again.
 
-The compiler checks that every environment has a count. The test
-records the count the shop actually wants. The deployment system
-still decides whether it has capacity to run those copies.
+The compiler checks that every environment gets a count. The test
+records the count the shop actually wants.
+
+## Where do errors go?
+
+If a user supplies the count as text, some inputs won't be numbers.
+The built-in [`string_to_Int`](generated/core_alpha/Bosatsu/Predef.html#value-string-to-int)
+has type `String -> Option[Int]`. It returns `Some(3)` for `"3"` and
+`None` for `"three"`. Both are ordinary return values.
+
+To get an `Int`, the caller must decide what to do when parsing fails.
+It might use a default for preview. For production it might pass
+`None` back to the command-line tool so the tool can reject the
+deployment. The type keeps that choice visible across calls.
+
+Reading a file adds another possibility. The file might be missing.
+[`Prog[err, a]`](language_testing.html#purity-effects-and-prog) describes
+an action with an explicit error type. Constructing the description
+terminates. [Running it](faq.html#can-i-write-an-interpreter-or-a-server-loop-)
+can wait for input or keep serving requests indefinitely.
 
 ## Use the result
 
@@ -73,6 +111,30 @@ reason Bosatsu is stricter about names than type annotations.
 
 ## How does Bosatsu compare?
 
+Exhaustive matching is only part of the guarantee.
+[Rust requires exhaustive matches](https://doc.rust-lang.org/book/ch06-02-match.html)
+and [Scala can warn about missing cases](https://docs.scala-lang.org/scala3/reference/error-codes/E029.html).
+The first experiment above covers every case and still fails Bosatsu's
+termination check.
+
+In **Rust**, a function returning an integer can still
+[panic](https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html)
+or [loop forever](https://doc.rust-lang.org/reference/expressions/loop-expr.html#infinite-loops).
+Rust also permits operations such as [`transmute`](https://doc.rust-lang.org/std/mem/fn.transmute.html)
+in `unsafe` code. The programmer must ensure the bits represent a valid
+value of the destination type.
+
+In **Haskell**, every type includes
+[bottom (`⊥`)](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html)
+in its semantics. An expression of type `Int` can fail with `error`
+or run forever when evaluated. Pure Bosatsu has no bottom. You can't
+implement [`cast: forall a, b. a -> b`](language_types.html#function-types).
+The caller chooses `b`. An unrelated value of type `a` gives you no
+way to produce a `b`.
+You can't escape that obligation by crashing or diverging.
+
+Other familiar features can help you get started.
+
 | If you know | What to look for in Bosatsu |
 |---|---|
 | [Python](https://docs.python.org/3/library/typing.html) | Indentation and comprehensions carry over. Bosatsu checks types before evaluation and can infer types you leave out. Try [Bosatsu for Pythonistas](pythonistas.html). |
@@ -86,6 +148,20 @@ reason Bosatsu is stricter about names than type annotations.
 
 If you're comfortable with functional programming, [Already Functional?](already_functional.html)
 walks through arity, sequencing and recursion in one checkout.
+
+## How fast is the generated C?
+
+The project compared [Bosatsu's JSON parser](generated/core_alpha/Bosatsu/Json.html#value-parse-json)
+compiled to C with a hand-written C parser on the same inputs. The
+optimized build took **2.35–3.45× the C reference time** on three
+repository files. For the library configuration, the median parse
+took 9.19 microseconds in generated C and 3.61 in hand-written C.
+
+The ratio depends on the input. The same experiment measured 1.75× on
+an array of 512 short strings and 10.26× on a string with many escapes
+and surrogate pairs. The [measurements and reproduction steps](https://github.com/johnynek/bosatsu/blob/7dfbae842eacd2d6460a9d0b3f3b830ebac7e84a/docs/design/matchless-cursor-spike.md#end-to-end-times)
+cover parsing on arm64 with Apple Clang, excluding file I/O.
+Benchmark your own workload when performance matters.
 
 ## When is Bosatsu a poor fit?
 

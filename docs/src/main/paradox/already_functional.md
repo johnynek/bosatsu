@@ -1,9 +1,14 @@
 # Already Functional?
 
 If you know Haskell, Scala or OCaml, you'll recognize the algebraic data
-types and folds. Three details change how you write the code. Functions
-have fixed arity, recursive calls must make provable progress, and `<-`
-works with ordinary higher-order functions.
+types and folds. The biggest difference is **totality**. A well-typed
+pure function must return, given enough resources. There's no bottom
+to inhabit an arbitrary type, so you can't implement
+[`forall a, b. a -> b`](language_types.html#function-types) by throwing
+an exception or recursing forever.
+
+Bosatsu functions have fixed arity, recursive calls must make provable
+progress, and `<-` works with ordinary higher-order functions.
 
 Open the [browser compiler](https://johnynek.github.io/bosatsu/compiler/).
 Replace the editor contents for each example and click **evaluate**

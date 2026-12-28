@@ -4,11 +4,16 @@
 
 ### When would I choose Bosatsu?
 
-Consider it when you want the compiler to help you find missing
-cases as requirements change. If you add a delivery method, you
-probably want to revisit pricing. A function that lists each
-method in a `match` makes that easy to check. [Try the change](start.html)
-or see [how Bosatsu compares with other languages](why_bosatsu.html#how-does-bosatsu-compare-).
+Choose Bosatsu when you want to rely on a function's return type
+without auditing every function it calls. A pure `Delivery -> Int`
+has to give you a price for every delivery method. It can't panic or
+loop forever on the one method you forgot to test.
+[Try changing a rule](why_bosatsu.html#try-changing-a-rule) or see
+[how Bosatsu compares with other languages](why_bosatsu.html#how-does-bosatsu-compare-).
+
+You can [compile to C](platforms.html#run-the-same-program-two-ways)
+and run a native executable. See the [JSON parser measurements](why_bosatsu.html#how-fast-is-the-generated-c-)
+for a comparison with hand-written C.
 
 ### What runs in the browser?
 
@@ -57,10 +62,12 @@ with Python's `json.load`.
 
 ### What does totality buy me?
 
-Suppose you ask for the first item of a list. What should you get
-when the list is empty? A pure function that accepts any `List[a]`
-has to answer that question. It can't throw an exception or loop
-forever to avoid returning a value.
+Suppose a library offers `first: forall a. List[a] -> a`. What would
+it return for the empty list? The caller chooses `a`. The list contains
+no item and there's no default that works for every possible type.
+The function can't throw an exception, loop forever or use an
+[unchecked cast](language_types.html#function-types) to fill the gap.
+That signature is impossible to implement in pure Bosatsu.
 
 `Option[a]` makes both answers visible to the caller. Paste this
 into the browser to see `None` and `Some(5)` together.
@@ -78,11 +85,28 @@ Another design is to require the first item as a separate argument.
 Then callers have to show that they have one. Choosing between these
 APIs is part of the design of your program.
 
+### Can well-typed code crash?
+
+In strictly checked pure Bosatsu, **resource exhaustion is the remaining
+failure mode**. There is no operation that panics or throws an exception.
+If an operation can fail, its author can return a value such as `None`.
+You can handle that result immediately or pass it on. The compiler
+won't let you use an `Option[Int]` where an `Int` is required.
+
+This assumes the compiler, runtime and any foreign code implement their
+contracts correctly. The [`todo` placeholder](language_testing.html#type-check-only-todo)
+is only for relaxed checks while editing. Strict checking rejects it.
+And a [running I/O program](#can-i-write-an-interpreter-or-a-server-loop-)
+can still fail with a declared error or wait indefinitely.
+
 ### Can a terminating function still run out of resources?
 
-Yes. A set of 50 items has more than a quadrillion subsets.
-The compiler can prove that listing them all terminates
-without promising that you have enough time, heap or stack to finish it.
+Yes. A set of 50 items has more than a quadrillion subsets. Building
+a list of them all can exhaust the heap (out of memory, or OOM).
+Deep recursion can exhaust the call stack. A collection can also exceed
+a [runtime length limit](core_alpha_10.html#index-bytes-with-int64)
+even if memory is available. The compiler checks that a computation
+terminates without putting a practical bound on time or space.
 
 ### How do I replace a mutable loop?
 

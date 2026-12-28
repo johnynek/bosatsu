@@ -9,9 +9,18 @@
 * [Contribute](contribute.md)
 @@@
 
-Bosatsu is a statically typed functional language for configuration, libraries
-and command-line tools. Write functions with Python-like syntax and let the
-compiler check that every case is covered and recursion terminates.
+Bosatsu is a **total, statically typed functional language** that compiles
+to C. Given enough resources, a pure function returns a value of the
+promised type for every input its type accepts.
+
+No call buried in that computation can panic, throw an exception, make an
+unchecked cast or loop forever. You can still [run out of memory](faq.html#can-well-typed-code-crash-).
+Ordinary failures are values you can handle or pass on.
+
+[Build a native executable](platforms.html#run-the-same-program-two-ways)
+from the same code. In the [JSON parser benchmark](why_bosatsu.html#how-fast-is-the-generated-c-),
+generated C took roughly **2–3× as long as hand-tuned C** on three
+repository files.
 
 <p class="actions">
   <a href="why_bosatsu.html">Why Bosatsu?</a>
@@ -19,7 +28,9 @@ compiler check that every case is covered and recursion terminates.
   <a href="language_guide.html">Language guide</a>
 </p>
 
-## Catch a missing case
+<a id="catch-a-missing-case"></a>
+
+## Can this call fail to return?
 
 A shop offers free pickup and charges 5 for shipping. Paste this code into
 the [browser compiler](https://johnynek.github.io/bosatsu/compiler/) and click **evaluate**.
@@ -35,9 +46,17 @@ def fee(delivery: Delivery) -> Int:
 quote = fee(Shipping)
 ```
 
-The result is `5`. Add `Express` to the enum and try again. The compiler
-flags the missing case in `fee` even though the call still asks for
-`Shipping`. [Finish the change and test it](start.html) in the browser.
+The result is `5`. What if someone implements shipping by asking for
+the shipping fee again? Change `match delivery:` to `loop delivery:`
+and `case Shipping: 5` to `case Shipping: fee(Shipping)`.
+
+The match still covers every case. The compiler rejects the call
+because the argument never gets smaller. A caller can rely on
+`Delivery -> Int` even without reading the implementation.
+
+If the price might be unavailable, `Delivery -> Option[Int]` tells
+callers to [account for that possibility](faq.html#what-does-totality-buy-me-).
+To see the coverage check, [add express delivery](start.html).
 
 Build a checkout for the shop in [Bosatsu for Pythonistas](pythonistas.html)
 or take the [functional programming tour](already_functional.html).

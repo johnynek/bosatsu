@@ -217,6 +217,20 @@ def check_compiler_errors():
             else:
                 expected[filename] = message
 
+        # The homepage and Why Bosatsu? exercises cover every case but
+        # recurse on the same input. Check that they fail for that reason.
+        (delivery,) = examples(SOURCE / "index.md")
+        config = Path("docs/examples/config/Config.bosatsu").read_text(encoding="utf-8")
+        for name, source, before, after in [
+            ("DeliveryLoop", "package DeliveryLoop\n\n" + delivery,
+             "case Shipping: 5", "case Shipping: fee(Shipping)"),
+            ("ConfigLoop", config, "case Production: 3", "case Production: replicas(Production)"),
+        ]:
+            edited = source.replace("match ", "loop ", 1).replace(before, after)
+            filename = name + ".bosatsu"
+            (broken / filename).write_text(edited, encoding="utf-8")
+            expected[filename] = "not lexicographically smaller"
+
         check_diagnostics(["--input_dir", broken, *library], expected)
         subprocess.run(
             ["./bosatsuj", "tool", "test", "--color", "none", "--input_dir", fixed, *library],
