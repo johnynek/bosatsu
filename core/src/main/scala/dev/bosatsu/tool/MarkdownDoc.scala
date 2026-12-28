@@ -18,7 +18,14 @@ import dev.bosatsu.{
   TypeDefinitionStatement,
   TypeName
 }
-import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Type}
+import dev.bosatsu.rankn.{
+  ConstructorParam,
+  DefinedType,
+  Type,
+  TypeAlias,
+  TypeDecl,
+  TypeEnv
+}
 import org.typelevel.paiges.Doc
 import java.util.Locale
 
@@ -31,8 +38,18 @@ object MarkdownDoc {
   private final case class LinkContext(
       packageBaseUrls: Map[PackageName, String],
       localPackages: Set[PackageName],
-      remoteDocLinksHtml: Boolean
-  )
+      remoteDocLinksHtml: Boolean,
+      exportedTypes: Map[PackageName, TypeEnv[Kind.Arg]]
+  ) {
+    // A constructor field can have a type or an alias that its package does not
+    // export, and another package can then infer a type that names it. No page
+    // has an entry for that name. We know the exports of every package we were
+    // given, and assume any other package exports the types we see.
+    def hasTypeEntry(typeConst: Type.Const.Defined): Boolean =
+      exportedTypes
+        .get(typeConst.packageName)
+        .forall(_.hasTypeConst(typeConst))
+  }
 
   private val fnTypeRegex = raw"^Fn\d+$$".r
   private val fnInputTypeParamRegex = raw"^i\d+$$".r
@@ -328,10 +345,26 @@ object MarkdownDoc {
       tpe: Type
   )
 
-  final private case class TypeDoc(
-      dt: DefinedType[Kind.Arg],
-      constructors: List[ConstructorDoc]
-  )
+  private enum TypeDoc {
+    case Defined(
+        dt: DefinedType[Kind.Arg],
+        constructors: List[ConstructorDoc]
+    )
+    case Alias(ta: TypeAlias[Kind.Arg])
+
+    def decl: TypeDecl[Kind.Arg] =
+      this match {
+        case Defined(dt, _) => dt
+        case Alias(ta)      => ta
+      }
+
+    // The types of its constructors, or the type that an alias stands for.
+    def shownTypes: List[Type] =
+      this match {
+        case Defined(_, constructors) => constructors.map(_.tpe)
+        case Alias(ta)                => ta.rhs :: Nil
+      }
+  }
 
   private val markdownRenderWidth: Int = 100
 
@@ -375,9 +408,6 @@ object MarkdownDoc {
 
   private def typeAnchorId(typeName: TypeName): String =
     show"type-${anchorSlug(typeName.asString)}"
-
-  private def typeAnchorId(dt: DefinedType[Kind.Arg]): String =
-    typeAnchorId(dt.name)
 
   // An operator has no letters for a slug, so name it by its code points. All
   // the operators in a package would share one anchor otherwise.
@@ -461,22 +491,24 @@ object MarkdownDoc {
       currentPackage: PackageName,
       linkContext: LinkContext,
       ctx: RenderCtx
-  ): List[(String, String)] =
+  ): List[(String, Option[String])] =
     sortByName(
       Type
         .allConsts(tpe :: Nil)
         .map(_.tpe.toDefined)
         .collect {
-          case Type.Const.Defined(typePackage, typeName)
+          case typeConst @ Type.Const.Defined(typePackage, typeName)
               if !fnTypeRegex.matches(typeName.asString) =>
             val label =
               TypeRenderer.typeNamePrefix(typePackage, typeName, ctx) + typeName.asString
             val href =
-              typeHref(
-                currentPackage,
-                typePackage,
-                typeName,
-                linkContext
+              Option.when(linkContext.hasTypeEntry(typeConst))(
+                typeHref(
+                  currentPackage,
+                  typePackage,
+                  typeName,
+                  linkContext
+                )
               )
             (label, href)
         }
@@ -484,17 +516,17 @@ object MarkdownDoc {
     )(_._1)
 
   private def typeNamePrefix(
-      dt: DefinedType[Kind.Arg],
+      decl: TypeDecl[Kind.Arg],
       ctx: RenderCtx
   ): String =
-    TypeRenderer.typeNamePrefix(dt.packageName, dt.name, ctx)
+    TypeRenderer.typeNamePrefix(decl.packageName, decl.name, ctx)
 
   private def orderedTypeParamDocs(
-      dt: DefinedType[Kind.Arg]
+      decl: TypeDecl[Kind.Arg]
   ): List[Doc] =
     orderedTypeParams(
-      dt.name.asString,
-      dt.annotatedTypeParams.map { case (tv, kindArg) =>
+      decl.name.asString,
+      decl.annotatedTypeParams.map { case (tv, kindArg) =>
         (tv.name, kindArg)
       }
     ).map { case (name, kindArg) =>
@@ -510,24 +542,30 @@ object MarkdownDoc {
     }
 
   private def typeSignatureDoc(
-      dt: DefinedType[Kind.Arg],
+      td: TypeDoc,
       ctx: RenderCtx
   ): Doc = {
-    val head =
-      Doc.text("type ") + Doc.text(typeNamePrefix(dt, ctx) + dt.name.asString)
-    val params = orderedTypeParamDocs(dt)
-    head + groupedTypeParamList(params)
+    val head = Doc.text("type ") + Doc.text(typeIndexName(td.decl, ctx)) +
+      groupedTypeParamList(orderedTypeParamDocs(td.decl))
+    td match {
+      case TypeDoc.Defined(_, _) => head
+      case TypeDoc.Alias(ta)     =>
+        // Lay the head out on its own, or a long definition after it would
+        // split type parameters that fit on the line.
+        Doc.text(head.render(markdownRenderWidth)) + Doc.text(" = ") +
+          TypeRenderer.document(ta.rhs, ctx, markdownRenderWidth)
+    }
   }
 
   private def typeDisplayName(
-      dt: DefinedType[Kind.Arg],
+      decl: TypeDecl[Kind.Arg],
       ctx: RenderCtx
   ): String = {
-    val localName = dt.name.asString
-    val prefix = typeNamePrefix(dt, ctx)
+    val localName = decl.name.asString
+    val prefix = typeNamePrefix(decl, ctx)
     val params = orderedTypeParams(
       localName,
-      dt.typeParams.map(tv => (tv.name, ()))
+      decl.typeParams.map(tv => (tv.name, ()))
     ).map(_._1)
     val suffix =
       if (params.isEmpty) ""
@@ -536,12 +574,13 @@ object MarkdownDoc {
     prefix + localName + suffix
   }
 
-  private def typeIndexName(dt: DefinedType[Kind.Arg], ctx: RenderCtx): String =
-    typeNamePrefix(dt, ctx) + dt.name.asString
+  private def typeIndexName(decl: TypeDecl[Kind.Arg], ctx: RenderCtx): String =
+    typeNamePrefix(decl, ctx) + decl.name.asString
 
   private def localTypeNames(pack: Package.Typed[Any]): Set[TypeName] =
-    pack.types.definedTypes.iterator.collect {
-      case ((pn, tn), _) if pn == pack.name => tn
+    (pack.types.definedTypes.keysIterator ++
+      pack.types.typeAliases.keysIterator).collect {
+      case (pn, tn) if pn == pack.name => tn
     }.toSet
 
   private def defSignature(
@@ -607,8 +646,9 @@ object MarkdownDoc {
       Some(
         Doc.text("references: ") + Doc.intercalate(
           Doc.text(", "),
-          refs.map { case (label, href) =>
-            markdownCodeLink(label, href)
+          refs.map {
+            case (label, Some(href)) => markdownCodeLink(label, href)
+            case (label, None)       => inlineCode(label)
           }
         )
       )
@@ -687,33 +727,42 @@ object MarkdownDoc {
   private def renderTypeSection(
       types: List[TypeDoc],
       docs: SourceDocs,
+      currentPackage: PackageName,
+      linkContext: LinkContext,
       ctx: RenderCtx
   ): Option[Doc] =
     if (types.isEmpty) None
     else {
       val entries = types.map { td =>
-        val dt = td.dt
-        val anchor = Doc.text(show"<a id=\"${typeAnchorId(dt)}\"></a>")
-        val title = Doc.text("### ") + inlineCode(typeDisplayName(dt, ctx))
-        val comment = docs.types.get(dt.name.ident).flatMap(maybeComment)
-        val typeSig = fenced("bosatsu", typeSignatureDoc(dt, ctx))
+        val decl = td.decl
+        val anchor = Doc.text(show"<a id=\"${typeAnchorId(decl.name)}\"></a>")
+        val title = Doc.text("### ") + inlineCode(typeDisplayName(decl, ctx))
+        val comment = docs.types.get(decl.name.ident).flatMap(maybeComment)
+        val typeSig = fenced("bosatsu", typeSignatureDoc(td, ctx))
+        val references =
+          td match {
+            case TypeDoc.Defined(_, _) => None
+            case TypeDoc.Alias(ta)     =>
+              typeReferencesDoc(ta.rhs, currentPackage, linkContext, ctx)
+          }
         val constructors =
-          if (td.constructors.isEmpty) None
-          else {
-            val ctorItems =
-              td.constructors.map { c =>
-                val ctorDoc = ctorFieldDoc(c, td.dt.typeParams.toSet, ctx)
-                val rendered = ctorDoc.render(markdownRenderWidth)
-                if (rendered.contains('\n')) {
-                  Doc.text("- ") + ctorDoc.nested(2)
-                } else {
-                  Doc.text("- ") + inlineCode(rendered)
+          td match {
+            case TypeDoc.Alias(_) | TypeDoc.Defined(_, Nil) => None
+            case TypeDoc.Defined(dt, ctors)                 =>
+              val ctorItems =
+                ctors.map { c =>
+                  val ctorDoc = ctorFieldDoc(c, dt.typeParams.toSet, ctx)
+                  val rendered = ctorDoc.render(markdownRenderWidth)
+                  if (rendered.contains('\n')) {
+                    Doc.text("- ") + ctorDoc.nested(2)
+                  } else {
+                    Doc.text("- ") + inlineCode(rendered)
+                  }
                 }
-              }
-            Some(
-              Doc.text("#### Constructors") + Doc.hardLine + Doc.hardLine + Doc
-                .intercalate(Doc.hardLine, ctorItems)
-            )
+              Some(
+                Doc.text("#### Constructors") + Doc.hardLine + Doc.hardLine + Doc
+                  .intercalate(Doc.hardLine, ctorItems)
+              )
           }
 
         Doc.intercalate(
@@ -722,6 +771,7 @@ object MarkdownDoc {
             Some(anchor),
             Some(title),
             comment,
+            references,
             Some(typeSig),
             constructors
           ).flatten
@@ -737,7 +787,7 @@ object MarkdownDoc {
     }
 
   private def typeDocs(pack: Package.Typed[Any]): List[TypeDoc] = {
-    val allTypes =
+    val definedTypes =
       pack.exports.foldLeft(
         Map.empty[Identifier.Constructor, DefinedType[Kind.Arg]]
       ) {
@@ -772,8 +822,8 @@ object MarkdownDoc {
         }
       }
 
-    sortByName(allTypes.values.toList)(_.name.asString)
-      .map { dt =>
+    val defined =
+      definedTypes.valuesIterator.map { dt =>
         val ctors =
           sortByName(
             constructorTypes
@@ -781,8 +831,16 @@ object MarkdownDoc {
               .values
               .toList
           )(_.name.asString)
-        TypeDoc(dt, ctors)
+        TypeDoc.Defined(dt, ctors)
+      }.toList
+
+    val aliases =
+      pack.exports.collect {
+        case ExportedName.TypeName(_, Referant.TypeAliasT(ta)) =>
+          TypeDoc.Alias(ta)
       }
+
+    sortByName(defined ::: aliases)(_.decl.name.asString)
   }
 
   private def valueDocs(
@@ -805,11 +863,10 @@ object MarkdownDoc {
       values: List[(Identifier.Bindable, Type)],
       types: List[TypeDoc]
   ): List[PackageName] =
-    (values.flatMap { case (_, tpe) =>
-      Type.packageNamesIn(tpe)
-    } ::: types.flatMap(
-      _.constructors.flatMap(c => Type.packageNamesIn(c.tpe))
-    )).distinct.sorted
+    (values.map { case (_, tpe) => tpe } ::: types.flatMap(_.shownTypes))
+      .flatMap(Type.packageNamesIn(_))
+      .distinct
+      .sorted
       .filterNot(pn => (pn == pack.name) || (pn == PackageName.PredefName))
 
   private def dependenciesDoc(
@@ -872,8 +929,7 @@ object MarkdownDoc {
 
     val typeLinks =
       types.map { td =>
-        val dt = td.dt
-        (typeIndexName(dt, ctx), typeAnchorId(dt))
+        (typeIndexName(td.decl, ctx), typeAnchorId(td.decl.name))
       }
     val valueLinks =
       values.map { case (name, _) =>
@@ -915,7 +971,7 @@ object MarkdownDoc {
 
     val sections = List(
       indexSection,
-      renderTypeSection(types, docs, ctx),
+      renderTypeSection(types, docs, pack.name, linkContext, ctx),
       renderValueSection(
         values,
         docs,
@@ -993,27 +1049,35 @@ object MarkdownDoc {
       }
   }
 
+  /** One page for each of `packages`. `interfaces` are the packages that they
+    * were compiled against, whose exports decide which types a page can link to.
+    */
   def generate[F[_], Path](
       platformIO: PlatformIO[F, Path],
       packages: List[Package.Typed[Any]],
+      interfaces: List[Package.Interface],
       sourcePaths: List[(Path, PackageName)],
       outdir: Path,
       color: dev.bosatsu.LocationMap.Colorize,
-      sourceLinksByPackage: Map[PackageName, List[(String, String)]] = Map.empty,
-      packageBaseUrls: Map[PackageName, String] = Map.empty,
-      packageVisibility: Map[PackageName, PackageVisibility] = Map.empty,
-      remoteDocLinksHtml: Boolean = false
+      sourceLinksByPackage: Map[PackageName, List[(String, String)]],
+      packageBaseUrls: Map[PackageName, String],
+      packageVisibility: Map[PackageName, PackageVisibility],
+      remoteDocLinksHtml: Boolean
   ): F[List[(Path, Doc)]] = {
     import platformIO.moduleIOMonad
 
     docsByPackage(platformIO, sourcePaths, color)
       .map { packageDocs =>
         val localPackages = packages.iterator.map(_.name).toSet
+        val exportedTypes =
+          (interfaces.iterator.map(i => (i.name, i.exportedTypeEnv)) ++
+            packages.iterator.map(p => (p.name, p.exportedTypeEnv))).toMap
         val linkContext =
           LinkContext(
             packageBaseUrls = packageBaseUrls,
             localPackages = localPackages,
-            remoteDocLinksHtml = remoteDocLinksHtml
+            remoteDocLinksHtml = remoteDocLinksHtml,
+            exportedTypes = exportedTypes
           )
         sortByName(packages)(_.name.asString)
           .map { pack =>

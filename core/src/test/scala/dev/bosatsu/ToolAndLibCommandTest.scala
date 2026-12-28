@@ -4956,10 +4956,10 @@ bare = 2
     assert(!markdown.contains("####\n"), markdown)
   }
 
-  test("tool doc keeps the docs of a type alias off the next definition") {
+  test("tool doc gives an exported type alias an entry with its docs") {
     val markdown = docPage(
       "Aliases",
-      """export Name, Pair(), Other()
+      """export Name, Pair(), Other(), id
 
 # How a person is called.
 type Name = String
@@ -4973,13 +4973,243 @@ type Undocumented = Int
 
 # Docs of Other.
 struct Other(a: Undocumented)
+
+def id(n: Name) -> Name: n
 """
     )
 
-    assert(!markdown.contains("How a person is called."), markdown)
-    assert(!markdown.contains("Section"), markdown)
+    assert(
+      markdown.contains(
+        "- Types: [`Name`](#type-name), [`Other`](#type-other), [`Pair`](#type-pair)\n"
+      ),
+      markdown
+    )
+    assert(
+      markdown.contains(
+        """<a id="type-name"></a>
+          |
+          |### `Name`
+          |
+          |How a person is called.
+          |
+          |references: [`String`](../Bosatsu/Predef.md#type-string)
+          |
+          |```bosatsu
+          |type Name = String
+          |```
+          |
+          |<a id="type-other"></a>""".stripMargin
+      ),
+      markdown
+    )
+    assert(
+      markdown.contains("### `id`\n\nreferences: [`Name`](#type-name)\n\n"),
+      markdown
+    )
+
+    // The docs of an alias stay off the next definition, and an alias that is
+    // not exported has no entry.
     assert(markdown.contains("### `Pair`\n\n```bosatsu\n"), markdown)
     assert(markdown.contains("### `Other`\n\nDocs of Other.\n\n"), markdown)
+    assert(!markdown.contains("Section"), markdown)
+    assert(!markdown.contains("type-undocumented"), markdown)
+  }
+
+  test("tool doc shows the parameters and definition of a type alias") {
+    val markdown = docPage(
+      "AliasShapes",
+      """export Item10, Item2, Pairs, Apply, Twice, Long, Option, some
+
+type Item10 = Int
+type Item2 = Int
+type Pairs[a] = List[(a, a)]
+type Apply[f: * -> *, a] = f[a]
+type Twice = Pairs[Pairs[Int]]
+type Long[a, b] = (List[Dict[String, a]], List[Dict[String, b]], List[Dict[String, Int]]) -> Dict[String, Int]
+# Not the Option of Predef.
+type Option = Int
+some = Some(1)
+"""
+    )
+
+    List(
+      "Item2" -> "type Item2 = Int",
+      "Item10" -> "type Item10 = Int",
+      "Pairs[a]" -> "type Pairs[a: +*] = List[(a, a)]",
+      "Apply[f, a]" -> "type Apply[f: * -> *, a: *] = f[a]",
+      "Twice" -> "type Twice = Pairs[Pairs[Int]]",
+      // The definition is too long for the line, and the parameters are not.
+      "Long[a, b]" -> "type Long[a: -*, b: -*] = (List[Dict[String, a]],",
+      "Option" -> "type Option = Int"
+    ).foreach { case (title, definition) =>
+      assert(markdown.contains(show"\n### `$title`\n"), markdown)
+      assert(markdown.contains(show"\n```bosatsu\n$definition"), markdown)
+    }
+    assert(
+      markdown.indexOf("### `Item2`") < markdown.indexOf("### `Item10`"),
+      markdown
+    )
+
+    // An alias can refer to another alias.
+    assert(
+      markdown.contains(
+        "### `Twice`\n\nreferences: [`Int`](../Bosatsu/Predef.md#type-int), [`Pairs`](#type-pairs)\n\n"
+      ),
+      markdown
+    )
+    // The definition of `Apply` names no type.
+    assert(markdown.contains("### `Apply[f, a]`\n\n```bosatsu\n"), markdown)
+    // An alias hides a type of Predef with the same name.
+    assert(markdown.contains("\nsome: Bosatsu/Predef::Option[Int]\n"), markdown)
+  }
+
+  // `Name` is exported. `Hidden` and `HiddenStruct` are not, but a package that
+  // matches on `Box` or `Wrap` gets a value of one of those types.
+  private val aliasDepSrc: String =
+    """export Name, Box(), Wrap()
+|
+|type Name = String
+|type Hidden = Int
+|struct HiddenStruct(v: Int)
+|struct Box(v: Hidden)
+|struct Wrap(v: HiddenStruct)
+|""".stripMargin
+
+  private val aliasUserSrc: String =
+    """from Dep/Util import Name, Box, Wrap
+|
+|export Names, greet, unbox, unwrap
+|exposes Dep/Util
+|
+|type Names = List[Name]
+|
+|def greet(n: Name) -> Name: n
+|def unbox(b: Box):
+|  Box(v) = b
+|  v
+|def unwrap(w: Wrap):
+|  Wrap(v) = w
+|  v
+|""".stripMargin
+
+  // `depPage` is the page of Dep/Util, as a link from the page of a user.
+  private def assertAliasLinks(markdown: String, depPage: String): Unit =
+    List(
+      show"### `Names`\n\nreferences: [`Dep/Util::Name`]($depPage#type-name), [`List`](",
+      show"### `greet`\n\nreferences: [`Dep/Util::Name`]($depPage#type-name)\n\n",
+      show"### `unbox`\n\nreferences: [`Dep/Util::Box`]($depPage#type-box), `Dep/Util::Hidden`\n\n",
+      show"### `unwrap`\n\nreferences: `Dep/Util::HiddenStruct`, [`Dep/Util::Wrap`]($depPage#type-wrap)\n\n"
+    ).foreach(text => assert(markdown.contains(text), markdown))
+
+  test("tool doc links to the types that another package exports") {
+    val files = List(
+      Chain("src", "Dep", "Util.bosatsu") -> aliasDepSrc,
+      Chain("src", "App", "Main.bosatsu") -> aliasUserSrc
+    )
+    val check = List(
+      "tool",
+      "check",
+      "--input",
+      "src/Dep/Util.bosatsu",
+      "--output",
+      "out/Dep.Util.bosatsu_package",
+      "--interface_out",
+      "out/Dep.Util.bosatsu_interface"
+    )
+    val doc =
+      List(
+        "tool",
+        "doc",
+        "--input",
+        "src/App/Main.bosatsu",
+        "--outdir",
+        "docs"
+      )
+
+    // The dependency can be source, an interface or a compiled package.
+    List(
+      List("--input", "src/Dep/Util.bosatsu"),
+      List("--interface", "out/Dep.Util.bosatsu_interface"),
+      List("--include", "out/Dep.Util.bosatsu_package")
+    ).foreach { dependency =>
+      val result = for {
+        s0 <- stateFromFiles(files)
+        (s1, _) <- runWithState(check, s0)
+        (s2, _) <- runWithState(doc ::: dependency, s1)
+      } yield readStringFile(s2, Chain("docs", "App", "Main.md"))
+
+      result match {
+        case Left(err)       => fail(err.getMessage)
+        case Right(markdown) =>
+          assertAliasLinks(markdown, "../Dep/Util.md")
+      }
+    }
+  }
+
+  test("doc links to the types that a library dependency exports") {
+    val result = for {
+      s0 <- stateWithLibDocDependency(
+        aliasUserSrc,
+        aliasDepSrc,
+        depDocBaseUrl = "https://docs.example.com/deps",
+        includePredefInterface = false
+      )
+      (s1, _) <- runWithState(
+        List(
+          "doc",
+          "--repo_root",
+          "repo",
+          "--name",
+          "mylib",
+          "--outdir",
+          "docs"
+        ),
+        s0
+      )
+    } yield readStringFile(s1, Chain("docs", "MyLib", "Foo.md"))
+
+    result match {
+      case Left(err)       => fail(err.getMessage)
+      case Right(markdown) =>
+        assertAliasLinks(markdown, "https://docs.example.com/deps/Dep/Util.md")
+    }
+  }
+
+  test("tool doc lists the packages that only an alias exposes") {
+    val files = List(
+      Chain("src", "Dep", "Util.bosatsu") -> aliasDepSrc,
+      Chain("src", "App", "Main.bosatsu") ->
+        """from Dep/Util import Name
+|
+|export Names
+|exposes Dep/Util
+|
+|type Names = List[Name]
+|""".stripMargin
+    )
+    val args =
+      List(
+        "tool",
+        "doc",
+        "--input",
+        "src/Dep/Util.bosatsu",
+        "--input",
+        "src/App/Main.bosatsu",
+        "--outdir",
+        "docs"
+      )
+
+    stateFromFiles(files).flatMap(runWithState(args, _)) match {
+      case Left(err)         => fail(err.getMessage)
+      case Right((state, _)) =>
+        val markdown = readStringFile(state, Chain("docs", "App", "Main.md"))
+        assert(
+          markdown.contains(
+            "public dependencies: [`Dep/Util`](../Dep/Util.md)\n"
+          ),
+          markdown
+        )
+    }
   }
 
   test("tool doc gives each operator its own anchor") {

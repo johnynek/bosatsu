@@ -72,12 +72,14 @@ object DocCommand {
               case Some(nel) => moduleIOMonad.pure(nel)
               case None      => CommandSupport.noInputs(platformIO, "doc")
             }
+            interfaces =
+              parsedIfaces :::
+                CommandSupport.dependencyInterfaces(dependencies) :::
+                includePacks.map(Package.interfaceOf(_))
             checked <- CompilerApi.typeCheck(
               platformIO,
               inputNel,
-              parsedIfaces :::
-                CommandSupport.dependencyInterfaces(dependencies) :::
-                includePacks.map(Package.interfaceOf(_)),
+              interfaces,
               color,
               packageResolver,
               CompileOptions.Default,
@@ -92,10 +94,14 @@ object DocCommand {
             docs <- MarkdownDoc.generate(
               platformIO,
               compiledPacks,
+              interfaces,
               sourcePaths.toList,
               outdir,
               color,
-              packageBaseUrls = packageBaseUrls
+              sourceLinksByPackage = Map.empty,
+              packageBaseUrls = packageBaseUrls,
+              packageVisibility = Map.empty,
+              remoteDocLinksHtml = false
             )
           } yield (Output.TranspileOut(docs): Output[Path])
         }
