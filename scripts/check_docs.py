@@ -138,16 +138,40 @@ def check_browser_lesson():
 
 
 def check_introductions():
-    checkout, parse = examples(SOURCE / "pythonistas.md")
+    checkout, ternary, parse, forms, display, exports, receipts = examples(
+        SOURCE / "pythonistas.md"
+    )
     calls, mapping, sums, step = examples(SOURCE / "already_functional.md")
-    orders = Path("docs/examples/learn/Orders.bosatsu")
-    source = orders.read_text(encoding="utf-8")
+    source = Path("docs/examples/learn/Orders.bosatsu").read_text(encoding="utf-8")
     test = ["./bosatsuj", "tool", "test", "--color", "none"]
 
-    # Check the standalone snippets together in one compiler invocation.
+    # Replace just the price function, then add the third delivery option.
+    types, price, inputs = checkout.split("\n\n")
+    conditional = checkout.replace(price, ternary)
+    new_types = types.replace("Pickup, Shipping", "Pickup, Shipping, Express")
+    new_inputs = inputs.replace("Order(12, Shipping)", "Order(12, Express)")
+    express = f"{new_types}\n\n{ternary}\n{new_inputs}"
+    fixed = f"{new_types}\n\n{price}\n    case Express: add(subtotal, 10)\n\n{new_inputs}"
+
+    # Check the public API and the browser examples in one compiler invocation.
     with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Orders.bosatsu"
+        public = source.replace(
+            "package Shop/Orders\n", f"package Shop/Orders\n\n{exports}"
+        )
+        path.write_text(public, encoding="utf-8")
+        (Path(tmp) / "Receipts.bosatsu").write_text(receipts, encoding="utf-8")
         for name, snippet, expected in [
             ("Checkout", checkout, "bill matches 25"),
+            ("Conditional", conditional, "bill matches 25"),
+            ("Express", express, "bill matches 20"),
+            ("Fixed", fixed, "bill matches 30"),
+            (
+                "Forms",
+                "from Shop/Orders import read_order\n\n" + forms,
+                "answer matches (True, True)",
+            ),
+            ("Display", display, 'labels matches ["free", "1 credit", "25 credits"]'),
             ("Calls", calls, "bill matches 30"),
             ("Mapping", mapping, "prices matches [17, 13]"),
             ("Sums", sums, "sums matches (25, 25)"),
@@ -156,10 +180,9 @@ def check_introductions():
                 f'package {name}\n\n{snippet}\ntest = Assertion({expected}, "{name}")\n',
                 encoding="utf-8",
             )
-        subprocess.run([*test, "--input", str(orders), "--input_dir", tmp], check=True)
+        subprocess.run([*test, "--input_dir", tmp], check=True)
 
         # Apply the two edits the reader makes to the shared package.
-        path = Path(tmp) / "Orders.bosatsu"
         args = ["--input", str(path), "--main_file", str(path), "--color", "none"]
         before, after = source.split("bill = total(orders)\n")
         path.write_text(before + parse + after, encoding="utf-8")

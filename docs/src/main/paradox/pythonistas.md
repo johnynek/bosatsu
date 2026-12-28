@@ -1,5 +1,9 @@
 # Bosatsu for Pythonistas
 
+We admire the readability of Python's syntax. One of the reasons we
+built Bosatsu was to make purely functional code easy to read for
+people who already know Python.
+
 A shop charges 5 for shipping and offers free pickup. How much does a
 customer owe for two orders? Start with a frozen Python dataclass and a
 list comprehension.
@@ -51,27 +55,102 @@ bill = prices.foldl_List(0, add)
   binding two local names. Bosatsu values are immutable.
 - The `enum` lists every possible `Delivery`. Try spelling `Shipping`
   as `Shiping` in the order. The compiler flags the unknown name and
-  suggests `Shipping`.
+  suggests `Shipping`. Fix the spelling before continuing.
 - The last expression of a block gives its result. Here the `match`
   supplies the price, and each `case` supplies a number. There's no
   `return` to write.
 
-Fix the spelling and add `Express` to the enum. Even before anyone orders
-express delivery, the compiler asks you to handle it in `price`.
-Add `case Express: add(subtotal, 10)` below the `Shipping` case and
-evaluate again. The original bill should still be 25.
+## What carries over from Python?
+
+Indentation groups lines into blocks. Colons introduce those blocks,
+`#` starts a comment, and you can use single or double quotes for a
+string. Many short expressions look exactly the same.
+
+| Python | Bosatsu |
+|---|---|
+| `def price(order: Order) -> int:` | `def price(order: Order) -> Int:` |
+| `fee = 5` | `fee = 5` |
+| `5 if shipped else 0` | `5 if shipped else 0` |
+| `[price(o) for o in orders]` | `[price(o) for o in orders]` |
+| `first, second = pair` | `(first, second) = pair` |
+| `lambda n: n + 5` | `n -> add(n, 5)` |
+| `f"Total: {bill}"` | `"Total: ${int_to_String(bill)}"` |
+| `type Price = int` | `type Price = Int` |
+
+Here are the differences to watch for as you read.
+
+- **Types.** Python lets you run a function without checking its type
+  hints. Bosatsu checks annotations and can often infer types you leave out.
+  Both languages have a `type` keyword for aliases
+  ([Python 3.12 and later](https://docs.python.org/3/reference/simple_stmts.html#the-type-statement)).
+  In Bosatsu, `type Price = Int` gives `Int` another name. Use a
+  `struct` if you need the compiler to distinguish a price from an
+  ordinary integer.
+- **Bindings.** `=` binds a name to a value. A later binding can
+  shadow the name. It can't change the original value. To add an
+  order to the front of a list, `[new_order, *orders]` builds a new
+  list and leaves `orders` intact.
+- **Functions.** Bosatsu has no classes or instance methods. Use
+  `struct` for a set of fields, `enum` for a choice of variants, and
+  ordinary functions to work with either. A function returns its last
+  expression, even when it spans several lines.
+- **Branches.** Both languages use `if`, `elif` and `else`. In Python,
+  the indented form is a statement. In Bosatsu, the whole block has a
+  value, just like the one-line conditional. The condition must be a
+  `Bool`. Where Python can test a list with `if orders:`, Bosatsu
+  can test for a nonempty list with `if orders matches [_, *_]:`.
+- **Strings.** Python [f-strings](https://docs.python.org/3/tutorial/inputoutput.html#formatted-string-literals)
+  format values inside braces. In Bosatsu, `"Hello, ${name}"` expects
+  `name` to be a `String`. For an integer, choose a conversion such
+  as `int_to_String`. For a single `Char` use `"Initial: $.{letter}"`.
+
+## Choose between `match` and a conditional
+
+If you've used [`match` in Python 3.10 or later](https://docs.python.org/3/reference/compound_stmts.html#the-match-statement),
+you'll recognize the indented `case` branches in `price`. Watch the
+names. In Python, `case Shipping:` would capture the input in a new
+name. To test an enum member you'd write something like
+`case Delivery.SHIPPING:`. In Bosatsu, `case Shipping:` tests the
+constructor directly. A lowercase pattern such as `case delivery:`
+binds the input.
+
+The original Python function also has a close translation. Replace
+only the `price` definition in the browser and evaluate again.
+
+```bosatsu
+def price(order: Order):
+  Order(subtotal, delivery) = order
+  fee = 5 if delivery matches Shipping else 0
+  subtotal.add(fee)
+```
+
+The bill is still `25`. The expression `delivery matches Shipping`
+returns a `Bool`. The ternary expression chooses one of two fees.
+The compiler infers the result type of `price`, so we left off `-> Int`.
+
+Now add `Express` to the enum and change `Order(12, Shipping)` to
+`Order(12, Express)`. The bill drops to `20`. Every delivery other than
+`Shipping` gets the fallback fee. Use `matches Shipping` when the
+question really is “Does this order use standard shipping?”
+
+For pricing, we want someone to **choose a fee for every new option**.
+Restore the first `price` definition and keep `Express`. The compiler
+reports a missing case. Add `case Express: add(subtotal, 10)` under
+the `Shipping` case and the bill becomes `30`.
 
 ## Read a fold like a running total
 
-The comprehension produces `[17, 8]`. Where Python uses `sum`,
-`foldl_List(0, add)` spells out the starting value and the combining
-function. Start at `0`, compute `add(0, 17)`, then `add(17, 8)`.
+With the original orders, the comprehension produces `[17, 8]`.
+Where Python uses `sum`, `foldl_List(0, add)` spells out the starting
+value and the combining function. Start at `0`, compute `add(0, 17)`,
+then `add(17, 8)`.
 For an empty list, you get the starting value back.
 
 The dot passes the list as the first argument.
 `prices.foldl_List(0, add)` means `foldl_List(prices, 0, add)`.
 Both `add` and [`foldl_List`](generated/core_alpha/Bosatsu/Predef.html#value-foldl-list)
-come from `Bosatsu/Predef`, available in every package.
+come from `Bosatsu/Predef`, available in every package. The same rule
+explains why `subtotal.add(fee)` and `add(subtotal, fee)` agree.
 
 ## Handle text from a customer
 
@@ -108,38 +187,169 @@ different results.
 
 ## The Zen of Python in Bosatsu
 
-How much of Tim Peters' [Zen of Python (PEP 20)](https://peps.python.org/pep-0020/)
-survives the move to Bosatsu?
+Two lines from Tim Peters' [Zen of Python (PEP 20)](https://peps.python.org/pep-0020/)
+capture what we like about Python's syntax.
 
-- **“Readability counts.”** Indentation still tells you which lines
-  belong together. You can read the comprehension almost word for word
-  in either language.
-- **“Explicit is better than implicit.”** `Option[Order]` puts possible
-  failure in the signature. The compiler can still infer the type of
-  `orders` from the values, so you can leave out a repeated annotation.
-- **“Errors should never pass silently.”** Forgetting a variant of
-  `Delivery` stops compilation. Charging the wrong amount is still a
-  perfectly valid integer calculation. That's why we tested the bill.
-- **Resist guessing.** The original `else 0` guessed that any unknown
-  delivery meant pickup. Returning `None` lets the caller decide
-  whether to ask the customer to try again or reject the order.
-- **Namespaces matter.** `Shop/Orders` names a package. To share `price`
-  with another package, [export it and import it by name](library.html#split-the-packages).
-  You can see where a function comes from even when you call it with a dot.
+> Beautiful is better than ugly.
 
-Python's ideal of one obvious way to do something takes a little
-judgment here. You can test for `Some` with either `match` or `matches`.
-Use `match` when you need the order inside `Some`, and `matches` when
-you just want a yes or no, as in the tests.
+> Simple is better than complex.
 
-**“Although practicality beats purity.”** In Python you could add
-`print(order)` inside `price` to debug it. In Bosatsu, calling `println`
-builds a [`Prog`](language_guide.html#purity-effects-and-prog) that
-describes what to print. The runtime performs the work. That takes
-more setup for a quick print, but you can call `price` anywhere without
-wondering whether it will write to the terminal. To inspect the orders
-in the browser, replace the final `bill = total(orders)` line in
-`Orders.bosatsu` with `preview = orders` and click **evaluate**.
+The comprehension in the checkout reads the same in both languages.
+Even the exhaustive version of `price` fits in five short lines.
+But what makes code simple to read once the shop grows? Consider how
+you choose a branch, name an operation, or decide which details a
+package should share.
+
+### One obvious way?
+
+You can ask whether the shop accepts a label in several ways.
+Replace the last `bill = total(orders)` line of the original `Orders.bosatsu`
+with the following block.
+
+```bosatsu
+order = read_order(12, "shipping")
+
+long_form = match order:
+  case Some(_): True
+  case None: False
+
+short_form = order matches Some(_)
+answer = (long_form, short_form)
+```
+
+Both answers are `True`. Try `"shiping"` and both become `False`.
+Here `matches` says exactly what we want to know. In the previous
+example we needed to **extract** the order to pass it to `price`.
+There, `match` with `case Some(order)` gave us a name for it.
+
+The Zen also cautions against guessing or letting errors pass silently.
+`read_order` returns `None` for an unknown label so the caller can ask
+the customer to try again. In `price`, listing every case makes a
+missing fee a compile error. The tests still matter because `50` and
+`5` are both valid integers.
+
+### Make operations explicit
+
+**“Explicit is better than implicit.”** Which orders count as equal?
+Two orders might have the same price but different delivery methods.
+Bosatsu has no universal `==`, `str` or `repr`. You choose what to
+compare and how to display it.
+
+Replace the editor contents with this example and click **evaluate**.
+
+```bosatsu
+type Price = Int
+
+operator + = add
+operator == = eq_Int
+
+def display(amount: Price) -> String:
+  if amount == 0: "free"
+  elif amount == 1: "1 credit"
+  else: "${int_to_String(amount)} credits"
+
+bill = [12 + 5, 8].foldl_List(0, operator +)
+labels = [display(n) for n in [0, 1, bill]]
+```
+
+You get `['free', '1 credit', '25 credits']`. Each branch of the
+`if`/`elif`/`else` produces a `String`. Use this form when you have a
+sequence of questions to ask, such as whether a number is zero or one.
+
+- `operator == = eq_Int` gives integer equality an infix name.
+  `amount == 0` now means `eq_Int(amount, 0)`. To compare orders by
+  price you could write `eq_Int(price(first), price(second))`.
+- `operator + = add` lets us write `12 + 5`. An operator is an ordinary
+  function value, so we can also pass `operator +` to `foldl_List`.
+- The browser shows values for debugging. The `display` function
+  decides what a customer should see, including the word `free`.
+
+### Read the cost of recursion
+
+Bosatsu also makes self-calls explicit. The keyword tells you what to
+expect from the call stack.
+
+- `match` chooses a branch without a recursive self-call, as in `price`.
+- `loop` requires every self-call to be the last step in its branch.
+  It uses constant stack space for those calls.
+- `recur` permits work after a self-call. Each pending operation can
+  consume stack space. Generally reserve direct non-tail recursion for
+  depths at most logarithmic in the size of one argument.
+
+[Compare two ways to sum the same prices](already_functional.html#show-what-gets-smaller)
+or see how [`Eval` and `Prog` handle deeper recursion](recursion.html#stack-space-and-termination).
+
+### Make the public interface explicit
+
+Other packages can only import names that `Shop/Orders` exports.
+By default, all its definitions are private.
+To try this part locally, use a [quickstart project](getting_started.html).
+Create `src/Shop/` and save the [original `Orders.bosatsu`](#handle-text-from-a-customer)
+there. Put this line below `package Shop/Orders`.
+
+```bosatsu
+export (Order, read_order, price)
+```
+
+Exporting `Order` lets callers name the type. They can get an order
+from `read_order` and pass it to `price`. Only this package can construct
+an `Order` directly or take it apart. That leaves us free to change
+its fields. To let callers build `Order(12, Shipping)` themselves,
+export `Order()` and `Delivery()` to include the constructors.
+
+Now save this second file as `src/Shop/Receipts.bosatsu`.
+
+```bosatsu
+package Shop/Receipts
+
+from Shop/Orders import Order, price
+export receipt
+exposes Shop/Orders
+
+def receipt(order: Order) -> String:
+  "Total: ${int_to_String(price(order))}"
+```
+
+Run `./bosatsu check`. Then remove `exposes Shop/Orders` and check
+again. The compiler points to `receipt` because its public signature
+contains `Order`. Put the line back to fix it.
+
+`import` tells you which names the implementation uses. `export` tells
+you which names clients can use. `exposes` names dependencies visible
+in the public interface. If the shop only exported a `String` containing
+today's total, it could still use `price` internally and keep the
+dependency on `Shop/Orders` private. [Try this across libraries](dependencies.html).
+
+### Why purity is practical
+
+**“Although practicality beats purity.”** Bosatsu takes a different
+view here. Purity is a practical way to make code easier to combine.
+
+Suppose two functions share the same list of orders. In Python, even a
+list of frozen dataclasses can change. If one function calls `orders.pop()`,
+the other sees a shorter list. Bosatsu's immutable lists rule out this
+bug. You can pass the list to a new pricing function without first
+reading its implementation to check whether you need a defensive copy.
+
+Termination lets you trust a function's result type. Imagine a function with the
+signature `def cast[a, b](value: a) -> b`. The caller could choose
+`Order` for `a` and any unrelated type for `b`. How could the function
+produce a value of whatever type the caller picks? In a language that
+permits it, a body that loops forever can satisfy the type checker
+without ever producing a result.
+
+Bosatsu checks that pure functions terminate. They can't throw an
+exception to escape the obligation either. You can't implement that
+universal cast in pure Bosatsu or supply a value of type `forall a. a`
+(a value of every possible type). As a codebase grows, you can rely
+on these guarantees across package boundaries.
+
+Effects are explicit too. Calling `println` builds a
+[`Prog`](language_guide.html#purity-effects-and-prog) that describes
+what to print. The runtime performs the work. A program can still wait
+for input indefinitely. For a quick look at the data in the browser,
+replace the final line of the original `Orders.bosatsu` with
+`preview = orders` and click **evaluate**.
 
 Continue with the [Language Guide](language_guide.html) or try the
 [functional programming tour](already_functional.html) to see how
