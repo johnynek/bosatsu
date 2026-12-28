@@ -1107,10 +1107,7 @@ final class SourceConverter(
         // The base is evaluated once, outside any comprehension bindings.
         val base: Result[Expr[Declaration]] = updateFrom match {
           case Some(from) => loop(from)
-          case None =>
-            val empty = predef(PredefName.value("empty_Dict"))
-            val order = predef(PredefName.value("string_Order"))
-            success(Expr.App(empty, NonEmptyList.one(order), l))
+          case None       => success(predef(PredefName.value("string_Dict")))
         }
 
         val addKey = predef(PredefName.value("add_key"))

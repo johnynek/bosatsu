@@ -884,7 +884,7 @@ main = later(())"""
       val literal = entries
         .map { case (key, value) => s"\"$key\": $value" }
         .mkString("{", ", ", "}")
-      val inserted = entries.foldLeft("empty_Dict(string_Order)") {
+      val inserted = entries.foldLeft("string_Dict") {
         case (dict, (key, value)) => s"$dict.add_key(\"$key\", $value)"
       }
       assertEquals(
@@ -898,6 +898,14 @@ main = later(())"""
     law(List("a" -> 1, "b" -> 2, "a" -> 3))
 
     forAll(genEntries)(law)
+  }
+
+  test("dict comprehensions default to the shared string_Dict") {
+    val body = "int_to_String(x): x for x in [1, 2]"
+    assertEquals(
+      mainWithPredef(s"main = {$body}"),
+      mainWithPredef(s"main = {$body, ..string_Dict}")
+    )
   }
 
   test("dict updates use the base once, outside the comprehension step") {
