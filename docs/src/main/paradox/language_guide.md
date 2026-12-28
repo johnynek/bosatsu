@@ -1,6 +1,9 @@
 # Language Guide
-This guide is a quick tour of Bosatsu syntax. For installation and running code, see
-[Getting started](getting_started.html).
+
+Use this guide to look up Bosatsu syntax. For a hands-on introduction,
+start with [Bosatsu for Pythonistas](pythonistas.html) or the
+[functional programming tour](already_functional.html).
+To install Bosatsu and run code locally, see [Getting started](getting_started.html).
 
 ## What "simple" means
 Bosatsu aims to be simple, but not always easy.

@@ -137,7 +137,45 @@ def check_browser_lesson():
         )
 
 
+def check_introductions():
+    checkout, parse = examples(SOURCE / "pythonistas.md")
+    calls, mapping, sums, step = examples(SOURCE / "already_functional.md")
+    orders = Path("docs/examples/learn/Orders.bosatsu")
+    source = orders.read_text(encoding="utf-8")
+    test = ["./bosatsuj", "tool", "test", "--color", "none"]
+
+    # Check the standalone snippets together in one compiler invocation.
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, snippet, expected in [
+            ("Checkout", checkout, "bill matches 25"),
+            ("Calls", calls, "bill matches 30"),
+            ("Mapping", mapping, "prices matches [17, 13]"),
+            ("Sums", sums, "sums matches (25, 25)"),
+        ]:
+            (Path(tmp) / f"{name}.bosatsu").write_text(
+                f'package {name}\n\n{snippet}\ntest = Assertion({expected}, "{name}")\n',
+                encoding="utf-8",
+            )
+        subprocess.run([*test, "--input", str(orders), "--input_dir", tmp], check=True)
+
+        # Apply the two edits the reader makes to the shared package.
+        path = Path(tmp) / "Orders.bosatsu"
+        args = ["--input", str(path), "--main_file", str(path), "--color", "none"]
+        before, after = source.split("bill = total(orders)\n")
+        path.write_text(before + parse + after, encoding="utf-8")
+        result = subprocess.check_output(["./bosatsuj", "tool", "eval", *args], text=True)
+        if not result.startswith("None:"):
+            raise SystemExit(f"Expected the misspelled delivery to fail, got {result}")
+
+        before, after = source.split(
+            "  [price(order) for order in orders].foldl_List(0, add)\n"
+        )
+        path.write_text(before + step + after, encoding="utf-8")
+        subprocess.run([*test, "--input", str(path)], check=True)
+
+
 if __name__ == "__main__":
     check_site()
     check_quickstart()
     check_browser_lesson()
+    check_introductions()

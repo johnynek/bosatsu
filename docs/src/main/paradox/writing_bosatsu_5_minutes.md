@@ -1,8 +1,8 @@
 # Writing Bosatsu in 5 minutes
 
-This page is for programmers who already know Python and immutable functional
-programming (Haskell/Scala style), and want the shortest path to writing useful
-Bosatsu.
+This quick tour assumes you know both Python and functional programming.
+For a step-by-step introduction, choose [Bosatsu for Pythonistas](pythonistas.html)
+or the [functional programming tour](already_functional.html).
 
 If you need repo/bootstrap setup first, see [Getting started](getting_started.html).
 For full syntax details, see the [Language guide](language_guide.html).

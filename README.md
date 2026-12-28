@@ -29,6 +29,10 @@ The result is `5`. Now add `Express` to the enum. Even though the example
 still asks for ordinary shipping, the compiler points out the missing case
 in `fee`. Add `case Express: 10` to finish the change.
 
+Continue with [Bosatsu for Pythonistas](https://johnynek.github.io/bosatsu/pythonistas.html)
+or take the [functional programming tour](https://johnynek.github.io/bosatsu/already_functional.html).
+Both introductions build the same checkout and run in the browser.
+
 ## Build with Bosatsu
 
 - [Generate JSON or YAML](https://johnynek.github.io/bosatsu/generating_json.html)
