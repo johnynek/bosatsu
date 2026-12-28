@@ -11,6 +11,7 @@ export (
   int_to_Char,
   max_value_Char,
   cmp_Char,
+  char_Dict,
   range_Char,
   string_to_Char,
   last_String,
@@ -46,6 +47,8 @@ def int_to_Char(code_point: Int) -> Option[Char]:
 
 def cmp_Char(a: Char, b: Char) -> Comparison:
   cmp_Char_predef(a, b)
+
+char_Dict: forall v. Dict[Char, v] = empty_Dict(Order(cmp_Char))
 
 andb = and
 

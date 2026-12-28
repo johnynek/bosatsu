@@ -227,11 +227,10 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
         validUnit
       case Declaration.ListDecl(ListLang.Comprehension(_, binding, _, _)) =>
         validateParsedPattern(binding)
-      case Declaration.DictDecl(ListLang.Comprehension(_, binding, _, _)) =>
+      case Declaration.DictDecl(ListLang.Comprehension(_, binding, _, _), _) =>
         validateParsedPattern(binding)
-      case Declaration.ListDecl(ListLang.Cons(_)) | Declaration.DictDecl(
-            ListLang.Cons(_)
-          ) =>
+      case Declaration.ListDecl(ListLang.Cons(_)) |
+          Declaration.DictDecl(ListLang.Cons(_), _) =>
         validUnit
       case other =>
         sys.error(s"unexpected declaration: $other")

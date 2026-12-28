@@ -10,6 +10,9 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
   private val loopsPack = Predef.loadFileInCompile("test_workspace/Loops.bosatsu")
   private val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
   private val int64Pack = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
+  private val charPack = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
+  private val listPack = Predef.loadFileInCompile("test_workspace/List.bosatsu")
+  private val dictPack = Predef.loadFileInCompile("test_workspace/Dict.bosatsu")
   private val natPack = Predef.loadFileInCompile("test_workspace/Nat.bosatsu")
   private val binNatPack = Predef.loadFileInCompile("test_workspace/BinNat.bosatsu")
   private val randPack = Predef.loadFileInCompile("test_workspace/Rand.bosatsu")
@@ -32,6 +35,24 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
       List(loopsPack, float64Pack, int64Pack, predefTestsPack),
       "PredefTests",
       238
+    )
+  }
+
+  test("dict updates and ordering properties") {
+    runBosatsuTest(
+      List(
+        charPack,
+        float64Pack,
+        int64Pack,
+        natPack,
+        binNatPack,
+        randPack,
+        listPack,
+        propertiesPack,
+        dictPack
+      ),
+      "Bosatsu/Dict",
+      410
     )
   }
 

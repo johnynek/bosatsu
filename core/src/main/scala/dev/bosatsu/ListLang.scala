@@ -1,9 +1,9 @@
 package dev.bosatsu
 
 import cats.{Apply, Functor}
-import Parser.{maybeSpacesAndCommentLines, spacesAndCommentLines, Combinators}
+import Parser.{maybeSpacesAndCommentLines, spacesAndCommentLines}
 import org.typelevel.paiges.{Doc, Document}
-import cats.parse.{Parser => P}
+import cats.parse.{Parser => P, Parser0 => P0}
 
 import cats.implicits._
 
@@ -74,37 +74,46 @@ object ListLang {
       filter: Option[A]
   ) extends ListLang[F, A, B]
 
+  private val ws = maybeSpacesAndCommentLines
+  private val comma = ws.with1.soft *> P.char(',') <* ws
+
   def parser[A, B](
       pa: P[A],
       psrc: P[A],
       pbind: P[B]
-  ): P[ListLang[SpliceOrItem, A, B]] =
-    genParser(P.char('['), SpliceOrItem.parser(pa), psrc, pbind, P.char(']'))
+  ): P[ListLang[SpliceOrItem, A, B]] = {
+    val body =
+      nonEmptyParser(SpliceOrItem.parser(pa), psrc, pbind, comma.?.void, P.unit)
+    (P.char('[') *> ws *> body.? <* ws <* P.char(']'))
+      .map(_.fold[ListLang[SpliceOrItem, A, B]](Cons(Nil))(_._1))
+  }
 
   def dictParser[A, B](
       pa: P[A],
       psrc: P[A],
       pbind: P[B]
-  ): P[ListLang[KVPair, A, B]] =
-    genParser(P.char('{'), KVPair.parser(pa), psrc, pbind, P.char('}'))
+  ): P[(ListLang[KVPair, A, B], Option[A])] = {
+    val base = P.string("..") *> !P.char('.') *> ws *> pa <* comma.?
+    val afterItems = (comma *> base.?).?.map(_.flatten)
+    val afterComp = (comma *> base).?
+    val body =
+      nonEmptyParser(KVPair.parser(pa), psrc, pbind, afterItems, afterComp)
+    (P.char('{') *> ws *> body.? <* ws <* P.char('}'))
+      .map(_.getOrElse((Cons[KVPair, A](Nil), None)))
+  }
 
-  def genParser[F[_], A, B](
-      left: P[Unit],
+  // Parse the first element only once. Leave the last comma for the suffix
+  // when it isn't followed by another element (e.g. before a dict update).
+  private def nonEmptyParser[F[_], A, B, T](
       fa: P[F[A]],
       pa: P[A],
       pbind: P[B],
-      right: P[Unit]
-  ): P[ListLang[F, A, B]] = {
-    // construct the tail of a list, so we will finally have at least one item
-    val consTail =
-      fa.nonEmptyListOfWs(maybeSpacesAndCommentLines).?.map { tail =>
-        val listTail = tail match {
-          case None     => Nil
-          case Some(ne) => ne.toList
-        }
-
-        { (a: F[A]) => Cons(a :: listTail) }
-      }
+      afterItems: P0[T],
+      afterComp: P0[T]
+  ): P[(ListLang[F, A, B], T)] = {
+    val consTail = (comma.soft *> fa).rep0.map { tail =>
+      (a: F[A]) => Cons(a :: tail)
+    }
 
     val filterExpr = P.string("if") *> spacesAndCommentLines *> pa
 
@@ -120,16 +129,10 @@ object ListLang {
       )
         .mapN((b, i, f) => (e: F[A]) => Comprehension(e, b, i, f))
 
-    val commaCons = P.char(',') *> maybeSpacesAndCommentLines *> consTail
-    val inner =
-      commaCons.orElse(spacesAndCommentLines.soft *> commaCons.orElse(comp))
-
-    (left *> maybeSpacesAndCommentLines *> (fa ~ inner.?).? <* maybeSpacesAndCommentLines <* right)
-      .map {
-        case None                  => Cons(Nil)
-        case Some((a, None))       => Cons(a :: Nil)
-        case Some((a, Some(rest))) => rest(a)
-      }
+    val rest: P0[(F[A] => ListLang[F, A, B], T)] =
+      ((spacesAndCommentLines.soft *> comp) ~ afterComp)
+        .orElse(consTail ~ afterItems)
+    (fa ~ rest).map { case (head, (build, suffix)) => (build(head), suffix) }
   }
 
   def genDocument[F[_], A, B](left: Doc, right: Doc)(implicit
@@ -158,9 +161,11 @@ object ListLang {
   ): Document[ListLang[SpliceOrItem, A, B]] =
     genDocument[SpliceOrItem, A, B](Doc.char('['), Doc.char(']'))
 
-  implicit def documentDict[A, B](implicit
+  def documentDict[A, B](update: Option[Doc])(implicit
       A: Document[A],
       B: Document[B]
-  ): Document[ListLang[KVPair, A, B]] =
-    genDocument[KVPair, A, B](Doc.char('{'), Doc.char('}'))
+  ): Document[ListLang[KVPair, A, B]] = {
+    val end = update.fold(Doc.empty)(Doc.text(", ") + _) + Doc.char('}')
+    genDocument[KVPair, A, B](Doc.char('{'), end)
+  }
 }
