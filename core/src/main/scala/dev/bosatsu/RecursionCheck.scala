@@ -64,7 +64,10 @@ object RecursionCheck {
       extends Error {
     def region = illegalPosition
     def message =
-      s"invalid recursion on ${name.sourceCodeRepr}. Consider replacing `match` with `recur`."
+      s"invalid recursion on ${name.sourceCodeRepr}. " +
+        "Consider replacing `match` with `loop` if all recursive calls are in tail position, " +
+        "or with `recur` if work remains after a recursive call. " +
+        "Both forms must still pass the termination check."
   }
 
   case class NotEnoughRecurArgs(name: Bindable, illegalPosition: Region)

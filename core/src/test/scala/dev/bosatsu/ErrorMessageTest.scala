@@ -77,6 +77,28 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     (errs, PackageMap.buildSourceMap(withPre))
   }
 
+  private def assertInvalidRecursionHint(source: String): Unit = {
+    val (errs, sourceMap) = compileErrors(List(source))
+    val invalidRecursionErrors = errs.toList.collect {
+      case err @ PackageError.RecursionError(
+            _, _: RecursionCheck.InvalidRecursion
+          ) => err
+    }
+    assertEquals(invalidRecursionErrors.length, 1)
+    val message = invalidRecursionErrors.head.message(sourceMap, Colorize.None)
+    assert(
+      message.contains(
+        "Consider replacing `match` with `loop` if all recursive calls are in tail position, " +
+          "or with `recur` if work remains after a recursive call."
+      ),
+      message
+    )
+    assert(
+      message.contains("Both forms must still pass the termination check."),
+      message
+    )
+  }
+
   private def unknownOperatorMessage(source: String, operator: String): String = {
     val (errs, sourceMap) = compileErrors(source :: Nil)
     val messages = errs.toList.map(_.message(sourceMap, Colorize.None))
@@ -1480,7 +1502,12 @@ main = fn
           Map.empty,
           Colorize.None
         ),
-        "in file: <unknown source>, package A\ninvalid recursion on fn. Consider replacing `match` with `recur`.\n[63, 71)\n"
+        "in file: <unknown source>, package A\n" +
+          "invalid recursion on fn. Consider replacing `match` with `loop` " +
+          "if all recursive calls are in tail position, or with `recur` " +
+          "if work remains after a recursive call. Both forms must still " +
+          "pass the termination check.\n" +
+          "[63, 71)\n"
       )
       ()
     }
@@ -2471,6 +2498,27 @@ main = same(1, "x")
       assert(msg.contains("found: String"), msg)
       ()
     }
+  }
+
+  test("invalid recursion hint recommends loop for tail calls in match (issue 2801)") {
+    assertInvalidRecursionHint("""package Demo/Last
+
+def last(items: List[Int]) -> Option[Int]:
+  match items:
+    case []: None
+    case [x]: Some(x)
+    case [_, *rest]: last(rest)
+""")
+  }
+
+  test("invalid recursion hint explains recur when work follows a call (issue 2801)") {
+    assertInvalidRecursionHint("""package Demo/Length
+
+def len(items: List[Int]) -> Int:
+  match items:
+    case []: 0
+    case [_, *rest]: len(rest).add(1)
+""")
   }
 
   test("recursion check with shadowing") {
