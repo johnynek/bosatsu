@@ -25,6 +25,8 @@ object TreeSitterDifferential {
   ) {
     def hasErrorOrMissing: Boolean =
       (exitCode != 0) || output.contains("ERROR") || output.contains("MISSING")
+
+    def hasUnknown: Boolean = output.contains("(unknown ")
   }
 
   private val treeSitterPointRegex =
@@ -128,20 +130,28 @@ object TreeSitterDifferential {
   private def loadFixtureSources(
       repoRoot: Path
   ): List[(String, String)] = {
-    val root = repoRoot.resolve("test_workspace")
-    val walk = Files.walk(root)
-    try {
-      walk.iterator().asScala
-        .filter(path => Files.isRegularFile(path) && path.toString.endsWith(".bosatsu"))
-        .toList
-        .sortBy(_.toString)
-        .map { path =>
-          val rel = repoRoot.relativize(path).toString.replace('\\', '/')
-          val source = Files.readString(path, StandardCharsets.UTF_8)
-          (rel, source)
-        }
-    } finally {
-      walk.close()
+    val roots = List(
+      "test_workspace",
+      "core/src/main/resources/bosatsu",
+      "docs/examples",
+      "rules_bosatsu/tests",
+      "rules_bosatsu_gazelle/headers/testdata/accept"
+    )
+    roots.flatMap { dir =>
+      val walk = Files.walk(repoRoot.resolve(dir))
+      try {
+        walk.iterator().asScala
+          .filter(path => Files.isRegularFile(path) && path.toString.endsWith(".bosatsu"))
+          .toList
+          .sortBy(_.toString)
+          .map { path =>
+            val rel = repoRoot.relativize(path).toString.replace('\\', '/')
+            val source = Files.readString(path, StandardCharsets.UTF_8)
+            (rel, source)
+          }
+      } finally {
+        walk.close()
+      }
     }
   }
 
@@ -221,8 +231,30 @@ object TreeSitterDifferential {
     }
   }
 
-  private def malformedInputs: List[(String, String)] =
+  private def malformedInputs(repoRoot: Path): List[(String, String)] = {
+    // These header errors are structural. Other Gazelle rejections include
+    // complete expressions, which are valid fragments in an editor buffer.
+    val headerErrors = List(
+      "backtick_bad_escape",
+      "backtick_unterminated",
+      "empty_import_parens",
+      "import_after_export",
+      "operator_equals",
+      "package_trailing_slash",
+      "rename_across_kinds",
+      "rename_without_name",
+      "two_exports",
+      "unclosed_import"
+    ).map { name =>
+      val path = s"rules_bosatsu_gazelle/headers/testdata/reject/$name.bosatsu"
+      path -> Files.readString(repoRoot.resolve(path), StandardCharsets.UTF_8)
+    }
+
     List(
+      ("negative-broken-def", "package Broken\ndef def = = match case\n"),
+      ("negative-trailing-comment", "package Broken\nx = 1 # note\n"),
+      ("negative-missing-body", "package Broken\ndef f(x):\ny = 1\n"),
+      ("negative-open-interpolation", "package Broken\nx = \"a ${x\"\n"),
       (
         "negative-missing-list-close",
         "package Broken\nx = [1, 2\n"
@@ -239,7 +271,8 @@ object TreeSitterDifferential {
         "negative-nested-missing-close",
         "package Broken\nx = [Assertion(True, \"ok\")\n"
       )
-    )
+    ) ++ headerErrors
+  }
 
   private def failuresNear(
       source: String,
@@ -286,7 +319,7 @@ object TreeSitterDifferential {
     val generatedCandidates = generatedSources(sampleCount = 1200)
 
     if (fixtureSources.isEmpty) {
-      sys.error("No .bosatsu files found under test_workspace.")
+      sys.error("No .bosatsu fixtures found.")
     }
 
     if (generatedCandidates.size < 1200) {
@@ -313,13 +346,13 @@ object TreeSitterDifferential {
     val fixtureFailures =
       fixtureEvaluations.collect {
         case (name, _, BuiltInParse.Success, parsed) =>
-          if (parsed.hasErrorOrMissing) Some(name -> parsed.output)
+          if (parsed.hasErrorOrMissing || parsed.hasUnknown) Some(name -> parsed.output)
           else None
       }.flatten
 
     if (fixtureFailures.nonEmpty) {
       failFrom(
-        "Fixture differential failure: tree-sitter produced ERROR/MISSING for built-in-valid fixture input.",
+        "Tree-sitter produced ERROR, MISSING or unknown for a built-in-valid fixture.",
         fixtureFailures
       )
     }
@@ -334,6 +367,12 @@ object TreeSitterDifferential {
               None
           }
       }
+
+    val unknownTokens = generatedEvaluations.collect {
+      case (name, _, parsed) if parsed.hasUnknown => name -> parsed.output
+    }
+    if (unknownTokens.nonEmpty)
+      failFrom("Tree-sitter produced unknown for a built-in-valid program.", unknownTokens)
 
     val generatedBuiltInValidAndTreeSitterValid =
       generatedEvaluations.collect {
@@ -361,7 +400,8 @@ object TreeSitterDifferential {
         fixtureBuiltInValid ++ generatedSourcesList,
         sampleCount = 300
       )
-    val malformed = malformedInputs ++ randomMalformed
+    val fixedMalformed = malformedInputs(repoRoot)
+    val malformed = fixedMalformed ++ randomMalformed
 
     val malformedRejectedByBuiltIn = malformed.collect {
       case (name, source) =>
@@ -392,7 +432,15 @@ object TreeSitterDifferential {
           (name, source, builtInOffset, parsed)
       }
 
-    if (sharedFailures.isEmpty) {
+    // A random cut can still be legal syntax. The fixed counterexamples
+    // must be rejected by both parsers, independently of the random sample.
+    val missed = fixedMalformed.filterNot { case (name, _) =>
+      sharedFailures.exists(_._1 == name)
+    }
+    if (missed.nonEmpty)
+      failFrom("Expected both parsers to reject these inputs.", missed)
+
+    if (sharedFailures.size == fixedMalformed.size) {
       sys.error(
         "No malformed random-cut inputs produced shared built-in/tree-sitter syntax failures; differential negative location checks were not exercised."
       )

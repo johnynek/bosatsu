@@ -10,25 +10,18 @@ test = Assertion(True, "trivial")
 
 (source_file
   (package_declaration
-    (package_name
+    name: (package_name
       (package_segment)
       (package_segment)))
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (type_identifier))
-      (line_item
-        (tuple
-          (line_item
-            (type_identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (string)))))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (call
+      function: (constructor)
+      arguments: (arguments
+        (boolean)
+        (string
+          (string_content))))))
 
 ==================
 Option Fixture
@@ -48,141 +41,76 @@ def eq_Option(eq: (a, a) -> Bool)(left: Option[a], right: Option[a]) -> Bool:
 
 (source_file
   (package_declaration
-    (package_name
+    name: (package_name
       (package_segment)
       (package_segment)))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (tuple
-              (line_item
+  (export_statement
+    (export_item
+      (identifier)))
+  (def_statement
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (function_type
+            (type_tuple
+              (type_variable
                 (identifier))
-              (line_item
-                (punctuation))
-              (line_item
+              (type_variable
+                (identifier)))
+            (type_identifier)))))
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (type_application
+            (type_identifier)
+            (type_variable
+              (identifier)))))
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (type_application
+            (type_identifier)
+            (type_variable
+              (identifier))))))
+    return_type: (type_identifier)
+    body: (block
+      (match_expression
+        subject: (tuple
+          (identifier)
+          (identifier))
+        body: (match_block
+          (case_clause
+            pattern: (pattern
+              (tuple
+                (call
+                  function: (constructor)
+                  arguments: (arguments
+                    (identifier)))
+                (call
+                  function: (constructor)
+                  arguments: (arguments
+                    (identifier)))))
+            body: (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)
                 (identifier))))
-          (line_item
-            (operator))
-          (line_item
-            (type_identifier))))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))
-          (line_item
-            (list
-              (line_item
-                (identifier))))
-          (line_item
-            (punctuation))
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))
-          (line_item
-            (list
-              (line_item
-                (identifier))))))
-      (line_item
-        (operator))
-      (line_item
-        (type_identifier))
-      (line_item
-        (punctuation))))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (identifier))))
-      (line_item
-        (punctuation))))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (tuple
-          (line_item
-            (type_identifier))
-          (line_item
-            (tuple
-              (line_item
-                (identifier))))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))
-          (line_item
-            (tuple
-              (line_item
-                (identifier))))))
-      (line_item
-        (punctuation))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (identifier))))))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (tuple
-          (line_item
-            (type_identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))))
-      (line_item
-        (punctuation))
-      (line_item
-        (type_identifier))))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (type_identifier)))))
+          (case_clause
+            pattern: (pattern
+              (tuple
+                (constructor)
+                (constructor)))
+            body: (boolean))
+          (case_clause
+            pattern: (pattern
+              (wildcard))
+            body: (boolean)))))))
 
 ==================
 Matches Keyword
@@ -193,14 +121,10 @@ foo matches pattern
 ---
 
 (source_file
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (keyword))
-      (line_item
-        (identifier)))))
+  (matches_expression
+    (identifier)
+    pattern: (pattern
+      (identifier))))
 
 ==================
 Foo Fixture
@@ -220,48 +144,28 @@ ignore = y
 ---
 
 (source_file
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))))
+  (export_statement
+    (export_item
+      (identifier)))
   (comment)
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (number))))
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (identifier))
   (comment)
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (string))))
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (identifier)))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (identifier)))
 
 ==================
 Unit Def And Call Sugar
@@ -278,33 +182,20 @@ x = foo()
 
 (source_file
   (package_declaration
-    (package_name
+    name: (package_name
       (package_segment)
       (package_segment)))
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple))
-      (line_item
-        (punctuation))))
-  (simple_statement
-    (line_items
-      (line_item
-        (number))))
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple)))))
+  (def_statement
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (number)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (call
+      function: (identifier)
+      arguments: (arguments))))
 
 ==================
 External Def Tuple Type Highlighting
@@ -315,44 +206,24 @@ external def partition_String(arg: String, sep: String) -> Option[(String, Strin
 ---
 
 (source_file
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))))
-      (line_item
-        (operator))
-      (line_item
-        (type_identifier))
-      (line_item
-        (list
-          (line_item
-            (tuple
-              (line_item
-                (type_identifier))
-              (line_item
-                (punctuation))
-              (line_item
-                (type_identifier)))))))))
+  (external_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (type_identifier)))
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (type_identifier))))
+    return_type: (type_application
+      (type_identifier)
+      (type_tuple
+        (type_identifier)
+        (type_identifier)))))
 
 ==================
 Comment Detection
@@ -368,37 +239,20 @@ def f(x: Int) -> Int:
 ---
 
 (source_file
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier))
-      (line_item
-        (punctuation))
-      (line_item
-        (number))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number))
   (comment)
-  (simple_statement
-    (line_items
-      (line_item
-        (keyword))
-      (line_item
-        (identifier))
-      (line_item
-        (tuple
-          (line_item
-            (identifier))
-          (line_item
-            (punctuation))
-          (line_item
-            (type_identifier))))
-      (line_item
-        (operator))
-      (line_item
-        (type_identifier))
-      (line_item
-        (punctuation))))
-  (comment)
-  (simple_statement
-    (line_items
-      (line_item
-        (identifier)))))
+  (def_statement
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))
+        (type_annotation
+          type: (type_identifier))))
+    return_type: (type_identifier)
+    body: (block
+      (comment)
+      (identifier))))

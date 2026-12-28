@@ -1,0 +1,575 @@
+==================
+Adjacent tokens, paths, comments and literals
+==================
+
+#comment
+#
+####
+from Bosatsu/List import map_List as map
+exposes Bosatsu/Num/Nat
+x=1
+y=a+b
+z=foo(1).bar(2)
+w=[1, 2].map_List(f)
+n=0.sub(1)
+s="foo".partition_String(x)
+[h, *tail] = xs
+r = Foo { a: 1, ..base }
+f = [1e3, 1.5e3, .5, 5., -.25, 1.e+2, .NaN, ∞, -∞]
+
+---
+
+(source_file
+  (comment)
+  (comment)
+  (comment)
+  (import_statement
+    module: (package_name
+      (package_segment)
+      (package_segment))
+    (import_item
+      name: (identifier)
+      alias: (identifier)))
+  (exposes_statement
+    (package_name
+      (package_segment)
+      (package_segment)
+      (package_segment)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (infix_expression
+      (identifier)
+      (operator)
+      (identifier)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (method_call
+      receiver: (call
+        function: (identifier)
+        arguments: (arguments
+          (number)))
+      method: (identifier)
+      arguments: (arguments
+        (number))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (method_call
+      receiver: (list
+        (number)
+        (number))
+      method: (identifier)
+      arguments: (arguments
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (method_call
+      receiver: (number)
+      method: (identifier)
+      arguments: (arguments
+        (number))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (method_call
+      receiver: (string
+        (string_content))
+      method: (identifier)
+      arguments: (arguments
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (list
+        (identifier)
+        (splice
+          (identifier))))
+    value: (identifier))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record_constructor
+      (constructor)
+      (record
+        (record_entry
+          key: (identifier)
+          value: (number))
+        (spread
+          (identifier)))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (list
+      (number)
+      (number)
+      (number)
+      (number)
+      (number)
+      (number)
+      (number)
+      (number)
+      (number))))
+
+==================
+Escaped and continued names
+==================
+
+from Fixture/Names import (
+  `tick\`s` as ticks, ``,
+  `continued\
+line`, `literal
+newline` as nl,
+)
+
+---
+
+(source_file
+  (import_statement
+    module: (package_name
+      (package_segment)
+      (package_segment))
+    (import_item
+      name: (backticked_identifier)
+      alias: (identifier))
+    (import_item
+      name: (backticked_identifier))
+    (import_item
+      name: (backticked_identifier))
+    (import_item
+      name: (backticked_identifier)
+      alias: (identifier))))
+
+==================
+Nested strings, braces, escapes and interpolation
+==================
+
+s = 'it ${f('x')} b'
+s = "a ${f("}")} b"
+s = "a ${f("b ${g("c ${h} c")} b")} a"
+s = "n = ${x.add(1)} done $.{c} \n\u00e9\""
+s = 'literal $ and \${x}'
+s = "two
+lines"
+match s:
+  case "foo${rest}": rest
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)
+      (interpolation
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (string
+              (string_content)))))
+      (string_content)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)
+      (interpolation
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (string
+              (string_content)))))
+      (string_content)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)
+      (interpolation
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (string
+              (string_content)
+              (interpolation
+                value: (call
+                  function: (identifier)
+                  arguments: (arguments
+                    (string
+                      (string_content)
+                      (interpolation
+                        value: (identifier))
+                      (string_content)))))
+              (string_content)))))
+      (string_content)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)
+      (interpolation
+        value: (method_call
+          receiver: (identifier)
+          method: (identifier)
+          arguments: (arguments
+            (number))))
+      (string_content)
+      (interpolation
+        value: (identifier))
+      (string_content)
+      (escape_sequence)
+      (escape_sequence)
+      (escape_sequence)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)
+      (string_content)
+      (string_content)
+      (escape_sequence)
+      (string_content)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (string_content)))
+  (match_expression
+    subject: (identifier)
+    body: (match_block
+      (case_clause
+        pattern: (pattern
+          (string
+            (string_content)
+            (interpolation
+              value: (identifier))))
+        body: (identifier)))))
+
+==================
+Indented scopes end before the next binding
+==================
+
+def f(x):
+  y = x
+  y
+
+z = 1
+
+---
+
+(source_file
+  (def_statement
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))))
+    body: (block
+      (binding
+        pattern: (pattern
+          (identifier))
+        value: (identifier))
+      (identifier)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number)))
+
+==================
+Contextual words and declarations
+==================
+
+package as pkg = 1
+case = 1
+type = 1
+struct S(external: Int, export: Int)
+external type F[f: * -> *]
+external type: Int
+type Id = forall a. a -> a
+type Hidden = exists a. F[a]
+enum Box[a: +*]:
+  Empty, Full(value: a)
+def loop(x):
+  loop x:
+    case Full(h) as box if p(h): loop(h)
+    else: [in for in in xs]
+z = loop(x)
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (named_pattern
+        (pattern
+          (identifier))
+        name: (identifier)))
+    value: (number))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number))
+  (struct_declaration
+    name: (type_identifier)
+    fields: (fields
+      (field
+        name: (identifier)
+        (type_annotation
+          type: (type_identifier)))
+      (field
+        name: (identifier)
+        (type_annotation
+          type: (type_identifier)))))
+  (external_declaration
+    name: (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_variable
+          (identifier))
+        (kind
+          (kind)))))
+  (external_declaration
+    name: (identifier)
+    (type_annotation
+      type: (type_identifier)))
+  (type_alias
+    name: (type_identifier)
+    value: (quantified_type
+      (type_parameter
+        (type_variable
+          (identifier)))
+      (function_type
+        (type_variable
+          (identifier))
+        (type_variable
+          (identifier)))))
+  (type_alias
+    name: (type_identifier)
+    value: (quantified_type
+      (type_parameter
+        (type_variable
+          (identifier)))
+      (type_application
+        (type_identifier)
+        (type_variable
+          (identifier)))))
+  (enum_declaration
+    name: (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_variable
+          (identifier))
+        (kind)))
+    body: (enum_block
+      (variants
+        (variant
+          name: (constructor))
+        (variant
+          name: (constructor)
+          (fields
+            (field
+              name: (identifier)
+              (type_annotation
+                type: (type_variable
+                  (identifier)))))))))
+  (def_statement
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))))
+    body: (block
+      (match_expression
+        subject: (identifier)
+        body: (match_block
+          (case_clause
+            pattern: (pattern
+              (named_pattern
+                (pattern
+                  (call
+                    function: (constructor)
+                    arguments: (arguments
+                      (identifier))))
+                name: (identifier)))
+            guard: (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)))
+            body: (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier))))
+          (else_clause
+            body: (list
+              (comprehension
+                (identifier)
+                pattern: (pattern
+                  (identifier))
+                source: (identifier))))))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (call
+      function: (identifier)
+      arguments: (arguments
+        (identifier)))))
+
+==================
+Nested control flow, operators and consecutive dedents
+==================
+
+def operator |(x, y):
+  if x matches Some(v) if p(v):
+    match v:
+      case [h, *rest]:
+        h.add(y)
+      else: y
+  elif x matches None: False
+  else: True
+z = 1
+
+---
+
+(source_file
+  (def_statement
+    name: (operator_name)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier)))
+      (parameter
+        pattern: (pattern
+          (identifier))))
+    body: (block
+      (if_expression
+        condition: (matches_expression
+          (identifier)
+          pattern: (pattern
+            (call
+              function: (constructor)
+              arguments: (arguments
+                (identifier))))
+          guard: (call
+            function: (identifier)
+            arguments: (arguments
+              (identifier))))
+        body: (block
+          (match_expression
+            subject: (identifier)
+            body: (match_block
+              (case_clause
+                pattern: (pattern
+                  (list
+                    (identifier)
+                    (splice
+                      (identifier))))
+                body: (block
+                  (method_call
+                    receiver: (identifier)
+                    method: (identifier)
+                    arguments: (arguments
+                      (identifier)))))
+              (else_clause
+                body: (identifier)))))
+        (elif_clause
+          condition: (matches_expression
+            (identifier)
+            pattern: (pattern
+              (constructor)))
+          body: (boolean))
+        (else_clause
+          body: (boolean)))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number)))
+
+==================
+A union following an operator value
+==================
+
+def op():
+  operator <
+'a' | .'b' | _ = x
+
+---
+
+(source_file
+  (def_statement
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (operator_name
+        (operator))))
+  (binding
+    pattern: (pattern
+      (union_pattern
+        (pattern
+          (union_pattern
+            (pattern
+              (string
+                (string_content)))
+            (pattern
+              (character))))
+        (pattern
+          (wildcard))))
+    value: (identifier)))
+
+==================
+A matches pattern owns its union and its guard
+==================
+
+x = y matches LT | EQ
+z = y matches Some(v) if p(v) && q(v)
+w = a | b
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (matches_expression
+      (identifier)
+      pattern: (pattern
+        (union_pattern
+          (pattern
+            (constructor))
+          (pattern
+            (constructor))))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (matches_expression
+      (identifier)
+      pattern: (pattern
+        (call
+          function: (constructor)
+          arguments: (arguments
+            (identifier))))
+      guard: (infix_expression
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)))
+        (operator)
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier))))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (infix_expression
+      (identifier)
+      (identifier))))
