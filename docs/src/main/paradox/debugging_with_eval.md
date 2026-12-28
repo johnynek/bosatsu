@@ -24,25 +24,31 @@ Assertion { value: True, message: 'shipping costs 5' }: Bosatsu/Predef::Test
 
 ## Finding values to inspect
 
-`eval` accepts only exported values and the package's **main value**.
-The main value is the final top-level value in source order. It can be
-private and can have any name.
+On the development compiler, `eval` and `tool eval` accept three kinds of
+**stable values**. Their availability is independent of optimization.
 
-- `--main Pkg` selects the main value.
-- `--main Pkg::name` selects an exported value or the main value by name.
-  For example, `MyLib/Delivery::test` and `MyLib/Delivery` select the same
-  assertion.
+- **Exports** include functions and external values. An external also
+  needs an implementation in the evaluator.
+- **Test** is the last `ProgTest` or, when there is none, the last `Test`.
+  A plain `Test` after the last `ProgTest` is a test discovery error.
+- **Main** is the final top-level value in source order. It can have any
+  name or type. An earlier binding named `main` gets no special treatment.
 
-To inspect a private intermediate result, add a final binding such as
-`preview = fee(Pickup)` and evaluate the package. Remove the binding when
-you're done. For a list of public names, look at the package's `export`
-declaration. [`show`](debugging_with_show.html) can also display private
-helpers that are unavailable to `eval`.
+`--main Pkg` selects the main value. `--main Pkg::name` selects any stable
+value by name, including a private test or main. In the quickstart,
+`MyLib/Delivery::test` and `MyLib/Delivery` select the same assertion.
+If you append `preview = fee(Pickup)`, the package now selects `preview`
+and you can still inspect `test` by name. Remove `preview` when done.
+
+Use [`show --summary --package Pkg`](debugging_with_show.html) to list
+the choices. Full `show --value Pkg::name` can also inspect private
+helpers that survive compilation. Use `--no-opt` with source inputs to
+inspect a helper before optimization.
 
 ## Command reference
 
 ```bash
-./bosatsu eval [--repo_root <path>] [--name <lib_name>] [--cas_dir <path>] --main <valueIdent> [--color <color>]
+./bosatsu eval [--repo_root <path>] [--name <lib_name>] [--cas_dir <path>] --main <valueIdent> [--color <color>] [--run [-- <args>...]]
 ```
 
 - `--name` selects a library from `bosatsu_libs.json`.
@@ -78,7 +84,26 @@ fib(5) = 8
 <fn arity=1>: Bosatsu/Predef::Char -> Bosatsu/Predef::Int
 ```
 
-`eval` shows the function's arity and type. Use `show` to inspect its body.
+`eval` shows the number of arguments in the first parameter list and the
+function's type. Use `show` to inspect its body.
+
+### Exported externals
+
+The development compiler can look up exported external declarations
+directly. For example, this one evaluates to the largest signed 64-bit
+integer.
+
+```bash
+./bosatsuj eval --name core_alpha --main Bosatsu/Num/Int64::max_value_Int64
+```
+
+```text
+9223372036854775807: Bosatsu/Num/Int64::Int64
+```
+
+The summary includes external declarations even when the evaluator lacks
+a host implementation. Values such as IO handles display an opaque form
+like `Handle(...)`.
 
 ### Opaque `Prog` values
 
@@ -132,12 +157,19 @@ The name after `::` must refer to a value. Passing a constructor such as
 Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value is required.
 ```
 
-### Missing values are reported directly
+### Private and missing values
+
+A retained private helper is still unavailable to `eval`.
 
 ```bash
-./bosatsuj eval --name core_alpha --main Bosatsu/Char::missing --color none
+./bosatsuj eval --name core_alpha --main Bosatsu/Array::a5 --color none
 ```
 
 ```text
-value Bosatsu/Char::missing not found
+value Bosatsu/Array::a5 is private and is not a stable value for eval.
+Export a5 or make it the final top-level value in Bosatsu/Array.
+List exports, test and main with 'show --summary --package Bosatsu/Array'.
 ```
+
+If the name is missing from the compiled package, check the spelling and
+the source. Optimization can remove a private helper entirely.

@@ -9,6 +9,7 @@ import dev.bosatsu.hashing.{Algo, Hashed}
 import dev.bosatsu.library.{Command, LibConfig, Libraries, Name, Version}
 import dev.bosatsu.LocationMap.Colorize
 import dev.bosatsu.protobuf.CodeGenerator
+import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.{
   CliException,
   CompilerApi,
@@ -1472,6 +1473,259 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
+  private val stableValueSource =
+    """package MyLib/Foo
+      |
+      |export (increment, answer)
+      |def increment(n: Int) -> Int: add(n, 1)
+      |main = range(40)
+      |inlined = 1
+      |answer = increment(add(length_List(main), inlined))
+      |checks = Assertion(eq_Int(answer, 42), "answer")
+      |preview = increment(answer)
+      |""".stripMargin
+
+  test("eval and tool eval select only stable values, including a private test") {
+    val files = baseLibFiles(stableValueSource)
+    val lib = List("--repo_root", "repo")
+    val inputs = List("--input", "repo/src/MyLib/Foo.bosatsu")
+
+    runWithFiles(files)("show" :: lib) match {
+      case Right(Output.ShowOutput(show, _)) =>
+        val names = typedShowPackages(show).flatMap(packageDefNames)
+        assert(names.contains("main"), names)
+        assert(!names.contains("inlined"), names)
+      case other => fail(s"expected optimized package, got $other")
+    }
+
+    List("eval" :: lib, "tool" :: "eval" :: inputs).foreach { cmd =>
+      def evaluate(target: String): String =
+        runWithFiles(files)(cmd ::: List("--main", target)) match {
+          case Right(Output.EvaluationResult(_, _, doc)) => doc.value.render(120)
+          case other => fail(s"failed to evaluate $target with $cmd: $other")
+        }
+
+      assertEquals(evaluate("MyLib/Foo::answer"), "42")
+      assertEquals(evaluate("MyLib/Foo"), "43")
+      assertEquals(evaluate("MyLib/Foo::preview"), "43")
+      assert(evaluate("MyLib/Foo::checks").contains("Assertion"))
+      List("main", "inlined").foreach { name =>
+        val target = s"MyLib/Foo::$name"
+        runWithFiles(files)(cmd ::: List("--main", target)) match {
+          case Left(err) =>
+            val msg = module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
+            val prefix = if (cmd.head == "tool") "tool " else ""
+            val reason = if (name == "main") "is private and is not a stable value"
+              else "not found among stable values"
+            assert(msg.contains(s"value $target $reason for ${prefix}eval"), msg)
+            assert(msg.contains(s"Export $name or make it the final top-level value"), msg)
+            assert(msg.contains(s"${prefix}show --summary --package MyLib/Foo"), msg)
+            assert(!msg.contains("last Test"), msg)
+          case Right(other) => fail(s"selected private $target with $cmd: $other")
+        }
+      }
+    }
+
+    runWithFiles(files)(
+      List("json", "write") ::: lib ::: List("--main", "MyLib/Foo::main")
+    ) match {
+      case Left(err) =>
+        assert(err.getMessage.contains("not a stable value for json"), err)
+        assert(err.getMessage.contains("valid json values: [answer, checks, preview]"), err)
+      case Right(other) => fail(s"selected private main with json write: $other")
+    }
+
+    runWithFiles(files)(
+      List("tool", "json", "write", "--main", "MyLib/Foo::main") ::: inputs
+    ) match {
+      case Left(err) =>
+        assert(err.getMessage.contains("not a stable value for tool json"), err)
+        assert(err.getMessage.contains("tool show --summary --package MyLib/Foo"), err)
+      case Right(other) => fail(s"selected private main with tool json write: $other")
+    }
+  }
+
+  test("named evaluation distinguishes unavailable externals and non-selected tests") {
+    val src =
+      """package MyLib/Foo
+        |export host
+        |external def host(x: Int) -> Int
+        |external def internal(x: Int) -> Int
+        |first = Assertion(True, "first")
+        |checks = TestSuite("all", [first])
+        |preview = 42
+        |""".stripMargin
+    val files = baseLibFiles(src)
+    val input = List("--input", "repo/src/MyLib/Foo.bosatsu")
+    val cmd = List("tool", "eval", "--main")
+    runWithFiles(files)(cmd ::: "Bosatsu/Predef::add" :: input) match {
+      case Right(Output.EvaluationResult(_, _, doc)) =>
+        assertEquals(doc.value.render(80), "<fn arity=2>")
+      case other => fail(s"expected an exported external, got $other")
+    }
+
+    // The unoptimized bundle retains the earlier Test even if it is inlined
+    // when compiling from source.
+    val state = stateFromFiles(files).fold(err => fail(err.getMessage), identity)
+    val compiled = runWithState(
+      List("tool", "check", "--output", "out/foo.bosatsu_package") ::: input,
+      state
+    ).fold(err => fail(err.getMessage), _._1)
+    val include = List("--include", "out/foo.bosatsu_package")
+    List(
+      "host" -> "no evaluator implementation for external MyLib/Foo::host",
+      "internal" -> "external MyLib/Foo::internal is private. Export internal",
+      "first" -> "Export first to select it directly. The last Test is also selectable when the package has no ProgTest."
+    ).foreach { case (name, expected) =>
+      runWithState(cmd ::: s"MyLib/Foo::$name" :: include, compiled) match {
+        case Left(err) =>
+          val message = module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
+          assert(message.contains(expected), message)
+        case Right(_) => fail(s"unexpectedly evaluated $name")
+      }
+    }
+  }
+
+  test("show --summary has the same versioned JSON for sources and compiled packages") {
+    val files = baseLibFiles(stableValueSource) :+ (
+      Chain("repo", "src", "MyLib", "Bar.bosatsu") ->
+        """package MyLib/Bar
+          |export (host, Token())
+          |struct Token(value: Int)
+          |external def host(n: Int) -> Int
+          |""".stripMargin
+    )
+    val expected = Json.parserFile.parseAll(
+      """{
+        |  "schema_version": 1,
+        |  "packages": [
+        |    {
+        |      "package": "MyLib/Bar",
+        |      "exports": [
+        |        {"name": "host", "type": "Bosatsu/Predef::Int -> Bosatsu/Predef::Int"}
+        |      ],
+        |      "interface_only": false,
+        |      "test": null,
+        |      "main": null
+        |    },
+        |    {
+        |      "package": "MyLib/Foo",
+        |      "exports": [
+        |        {"name": "answer", "type": "Bosatsu/Predef::Int"},
+        |        {"name": "increment", "type": "Bosatsu/Predef::Int -> Bosatsu/Predef::Int"}
+        |      ],
+        |      "interface_only": false,
+        |      "test": {"name": "checks", "type": "Bosatsu/Predef::Test", "exported_as": null},
+        |      "main": {"name": "preview", "type": "Bosatsu/Predef::Int", "exported_as": null}
+        |    }
+        |  ]
+        |}""".stripMargin
+    ).fold(err => fail(err.toString), identity)
+
+    val inputs = List(
+      "--input", "repo/src/MyLib/Foo.bosatsu",
+      "--input", "repo/src/MyLib/Bar.bosatsu"
+    )
+    val state = stateFromFiles(files).fold(err => fail(err.getMessage), identity)
+    val compiled = runWithState(
+      List("tool", "check") ::: inputs ::: List(
+        "--output", "out/all.bosatsu_package", "--interface_out", "out/all.bosatsig"
+      ),
+      state
+    ).fold(err => fail(err.getMessage), _._1)
+    val lib = List("show", "--repo_root", "repo")
+    val tool = List("tool", "show")
+    val include = List("--include", "out/all.bosatsu_package")
+    val interfaces = List("--interface", "out/all.bosatsig")
+    val selectors = List("--package", "MyLib/Foo", "--package", "MyLib/Bar")
+    List(
+      lib,
+      lib ::: selectors ::: List("--no-opt"),
+      tool ::: inputs,
+      tool ::: inputs ::: selectors ::: List("--no-opt"),
+      tool ::: include,
+      tool ::: include ::: interfaces ::: selectors
+    ).foreach { cmd =>
+      val args = cmd ::: List("--summary", "--json", "--output", "out/summary.json")
+      val result = runWithState(args, compiled).fold(err => fail(err.getMessage), _._1)
+      val output = readStringFile(result, Chain("out", "summary.json"))
+      assertEquals(Json.parserFile.parseAll(output), Right(expected), args)
+    }
+
+    val selected = tool ::: interfaces ::: List("--summary", "--package", "MyLib/Foo")
+    runWithState(selected, compiled) match {
+      case Right((_, Output.Basic(doc, _))) =>
+        val text = doc.render(80)
+        assert(text.contains("export answer: Bosatsu/Predef::Int"), text)
+        assert(text.contains("test unavailable (interface only)"), text)
+        assert(text.contains("main unavailable (interface only)"), text)
+        assert(!text.contains("MyLib/Bar"), text)
+      case other => fail(s"expected an interface summary, got $other")
+    }
+    runWithState(selected :+ "--json", compiled) match {
+      case Right((_, Output.JsonOutput(json, _))) =>
+        val expectedInterface =
+          """{"schema_version":1,"packages":[{
+            |  "package":"MyLib/Foo",
+            |  "exports":[
+            |    {"name":"answer","type":"Bosatsu/Predef::Int"},
+            |    {"name":"increment","type":"Bosatsu/Predef::Int -> Bosatsu/Predef::Int"}
+            |  ],
+            |  "interface_only":true,"test":null,"main":null
+            |}]}""".stripMargin
+        assertEquals(Right(json), Json.parserFile.parseAll(expectedInterface))
+      case other => fail(s"expected interface JSON, got $other")
+    }
+  }
+
+  test("summary signatures use the same bound variables before and after optimization") {
+    val files = baseLibFiles("""export hold
+      |def hold[res](value: res) -> forall e. e -> res: _ -> value
+      |""".stripMargin)
+    val cmd = List("show", "--repo_root", "repo", "--summary")
+    val signature = "hold: forall a: *. a -> forall b: *. b -> a"
+    List(cmd, cmd :+ "--no-opt").foreach { args =>
+      runWithFiles(files)(args) match {
+        case Right(Output.Basic(doc, _)) =>
+          assertEquals(
+            doc.render(80),
+            s"package MyLib/Foo\n  export $signature\n  test none\n  main $signature (exported)"
+          )
+        case other => fail(s"expected a polymorphic summary, got $other")
+      }
+    }
+  }
+
+  test("show --summary reports a shared exported role and rejects partial selectors") {
+    val files = baseLibFiles("""export `checks`
+      |checks = Assertion(True, "ok")
+      |""".stripMargin)
+    val cmd = List("show", "--repo_root", "repo", "--summary")
+    runWithFiles(files)(cmd :+ "--json") match {
+      case Right(Output.JsonOutput(json, _)) =>
+        val role = """{"name":"checks","type":"Bosatsu/Predef::Test","exported_as":"`checks`"}"""
+        val expected =
+          s"""{"schema_version":1,"packages":[{
+             |  "package":"MyLib/Foo",
+             |  "exports":[{"name":"`checks`","type":"Bosatsu/Predef::Test"}],
+             |  "interface_only":false,"test":$role,"main":$role
+             |}]}""".stripMargin
+        assertEquals(Right(json), Json.parserFile.parseAll(expected))
+      case other => fail(s"expected exported roles, got $other")
+    }
+    List(
+      List("--value", "MyLib/Foo::checks"),
+      List("--type", "MyLib/Foo::Type"),
+      List("--externals"),
+      List("--package-names")
+    ).foreach { extra =>
+      runWithFiles(files)(cmd ::: extra) match {
+        case Left(err) => assert(err.getMessage.contains("--summary cannot"), err)
+        case Right(other) => fail(s"unexpected summary with $extra: $other")
+      }
+    }
+  }
+
   test("show --package-names only emits package names") {
     val src =
       """main = 42
@@ -2695,6 +2949,7 @@ class ToolAndLibCommandTest extends FunSuite {
   test("eval handles parse/sort repro without StackOverflowError") {
     val src =
       """package MyLib/Repro22EvalStack2
+|export computed
 |
 |def operator <=(a: String, b: String) -> Bool:
 |  cmp_String(a, b) matches LT | EQ
@@ -5029,13 +5284,25 @@ main = 1
         List("tool", "show", "--pub_dep", "out/dep.bosatsu_lib"),
         state3
       )
-      (_, outShow) = s4
-    } yield (outJson, outShow)
+      (state4, outShow) = s4
+      summary <- runWithState(
+        List("tool", "show", "--summary", "--pub_dep", "out/dep.bosatsu_lib"),
+        state4
+      )
+    } yield (outJson, outShow, summary._2)
 
     result match {
       case Left(err) =>
         fail(err.getMessage)
-      case Right((jsonOut, showOut)) =>
+      case Right((jsonOut, showOut, summary)) =>
+        summary match {
+          case Output.Basic(doc, _) =>
+            assertEquals(
+              doc.render(80),
+              "package Dep/Foo\n  test none\n  main main: Bosatsu/Predef::Int (private)"
+            )
+          case other => fail(s"unexpected dependency summary: $other")
+        }
         jsonOut match {
           case Output.JsonOutput(Json.JNumberStr("9"), _) => ()
           case other => fail(s"unexpected json output: $other")
@@ -8525,7 +8792,7 @@ external def int64_to_Int(i: Int64) -> Int
         fail(s"expected missing-value error, got: $out")
       case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("value not found: MyLib/Foo::does_not_exist"), msg)
+        assert(msg.contains("value MyLib/Foo::does_not_exist not found among stable values for json"), msg)
         assert(msg.contains("valid json values: [main]"), msg)
         assert(!msg.contains("unknown error"), msg)
     }
@@ -8533,8 +8800,9 @@ external def int64_to_Int(i: Int64) -> Int
 
   test("json write missing-value suggestions are filtered and sorted") {
     val src =
-      """export alpha, zeta, fn, main
+      """export alpha, zeta, fn, main, host
 
+external host: Int
 alpha = 1
 zeta = "z"
 fn = (x: Int) -> x
@@ -8556,7 +8824,7 @@ main = 0
         fail(s"expected missing-value error, got: $out")
       case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("value not found: MyLib/Foo::nope"), msg)
+        assert(msg.contains("value MyLib/Foo::nope not found among stable values for json"), msg)
         assert(msg.contains("valid json values: [alpha, main, zeta]"), msg)
         assert(!msg.contains("fn"), msg)
     }
@@ -10554,9 +10822,9 @@ main = 0
 |
 |from Bosatsu/Prog import ProgTest, pure
 |
-|prog_tests = ProgTest(_ -> pure(
-|  TestSuite("prog", [Assertion(True, "ok")])
-|))
+|plain = Assertion(True, "ok")
+|prog_tests = ProgTest(_ -> pure(TestSuite("prog", [plain])))
+|preview = 42
 |""".stripMargin
     val files = List(
       Chain("Bosatsu", "Prog.bosatsu") -> minimalProgModuleSrc,
@@ -10570,6 +10838,22 @@ main = 0
       "--input",
       "App/ProgTest.bosatsu"
     )
+
+    val summary = List("tool", "show", "--summary", "--package", "App/ProgTest") ::: cmd.drop(2)
+    runWithFiles(files)(summary) match {
+      case Right(Output.Basic(doc, _)) =>
+        val text = doc.render(120)
+        assert(text.contains("test prog_tests: Bosatsu/Prog::ProgTest (private)"), text)
+        assert(text.contains("main preview: Bosatsu/Predef::Int (private)"), text)
+      case other => fail(s"expected ProgTest summary, got $other")
+    }
+
+    val eval = List("tool", "eval", "--main", "App/ProgTest::prog_tests") ::: cmd.drop(2)
+    runWithFiles(files)(eval) match {
+      case Right(Output.EvaluationResult(_, tpe, _)) =>
+        assert(tpe.sameAs(Type.ProgTestType))
+      case other => fail(s"expected the selected private ProgTest, got $other")
+    }
 
     val result = for {
       s0 <- stateFromFiles(files)
@@ -10614,6 +10898,13 @@ main = 0
       "--input",
       "App/BadOrder.bosatsu"
     )
+
+    val summary = List("tool", "show", "--summary", "--json") ::: cmd.drop(2)
+    runWithFiles(files)(summary) match {
+      case Left(err) =>
+        assert(err.getMessage.contains("App/BadOrder: found top-level Test value(s) after ProgTest prog_tests: tests"))
+      case Right(other) => fail(s"expected discovery failure, got $other")
+    }
 
     runWithFiles(files)(cmd) match {
       case Right(out) =>

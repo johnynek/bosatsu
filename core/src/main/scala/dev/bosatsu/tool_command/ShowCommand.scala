@@ -14,7 +14,6 @@ import dev.bosatsu.tool.{
   Output,
   PackageResolver,
   PathGen,
-  ShowEdn,
   ShowSupport,
   ShowSelection
 }
@@ -112,15 +111,7 @@ object ShowCommand {
     import platformIO.moduleIOMonad
     import LocationMap.Colorize
     import ShowSelection.{typeArgument, valueArgument}
-    import ShowSupport.{matchlessPassArgument, showIrArgument, typedPassArgument}
-
-    val irOpt =
-      Opts
-        .option[Output.ShowIr](
-          "ir",
-          help = "which IR to render: typedexpr or matchless"
-        )
-        .withDefault(Output.ShowIr.TypedExpr)
+    import ShowSupport.{matchlessPassArgument, typedPassArgument}
 
     val disableTypedPassOpt =
       Opts
@@ -204,7 +195,7 @@ object ShowCommand {
       Opts
         .options[PackageName](
           "package",
-          help = "package names to show in full"
+          help = "package names to show"
         )
         .orEmpty,
       Opts
@@ -228,7 +219,7 @@ object ShowCommand {
       Opts
         .flag(
           "json",
-          help = "emit JSON instead of EDN for easier machine parsing"
+          help = "emit JSON for the selected IR or versioned summary"
         )
         .orFalse,
       Opts
@@ -238,7 +229,7 @@ object ShowCommand {
             "run the TypedExpr TypeValidator on the shown packages before rendering; fails on invalid TypedExpr IR"
         )
         .orFalse,
-      irOpt,
+      ShowSupport.modeOpt,
       disableTypedPassOpt,
       disableMatchlessPassOpt,
       Opts
@@ -264,7 +255,7 @@ object ShowCommand {
           externalsOnly,
           jsonOut,
           validateTypedExpr,
-          ir,
+          mode,
           disabledTypedPasses,
           disabledMatchlessPasses,
           noOpt,
@@ -277,7 +268,7 @@ object ShowCommand {
           ShowSupport
             .request(
               selection,
-              ir,
+              mode,
               noOpt,
               disabledTypedPasses,
               disabledMatchlessPasses,
@@ -301,10 +292,19 @@ object ShowCommand {
               request.compileOptions,
               errColor
             )
-            packs1 = packs0.filterNot(_.name == PackageName.PredefName)
+            packs1 =
+              if (request.mode == ShowSupport.Mode.Summary &&
+                  request.selection.hasFullPackage(PackageName.PredefName)) packs0
+              else packs0.filterNot(_.name.isPredef)
+            selectedInterfaces =
+              ShowSelection.selectInterfaces(interfaces, request.selection)
+            availableInterfaces =
+              if (request.mode == ShowSupport.Mode.Summary)
+                selectedInterfaces.iterator.map(_.name).toSet
+              else Set.empty[PackageName]
             packs <- moduleIOMonad.fromEither(
               ShowSelection
-                .selectPackages(packs1, request.selection)
+                .selectPackages(packs1, request.selection, availableInterfaces)
                 .leftMap(CliException.Basic(_))
             )
             _ <-
@@ -325,33 +325,18 @@ object ShowCommand {
                     .leftMap(CliException.Basic(_))
                 )
               else moduleIOMonad.unit
-            selectedInterfaces =
-              ShowSelection.selectInterfaces(interfaces, request.selection)
-            showValue =
-              request.ir match {
-                case Output.ShowIr.TypedExpr =>
-                  ShowSupport.typedShowValue(packs, selectedInterfaces, request)
-                case Output.ShowIr.Matchless =>
-                  matchlessShowValue(request, packs0, packs)
-              }
-          } yield (
-            if (jsonOut)
-              Output.JsonOutput(
-                ShowEdn.showJson(showValue),
-                output
+            result <- moduleIOMonad.fromEither(
+              request.output(packs, selectedInterfaces, jsonOut, output)(
+                matchlessShowValue(request, packs0, packs)
               )
-            else
-              Output.ShowOutput(
-                showValue,
-                output
-              ): Output[Path]
-          )
+            )
+          } yield result
         }
     }
 
     Opts.subcommand(
       "show",
-      "show fully type-checked packages (EDN by default; JSON with --json)"
+      "show fully type-checked packages (IR or --summary, optionally as JSON)"
     )(showOpt)
   }
 }

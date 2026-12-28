@@ -108,6 +108,8 @@ and run `./bosatsu --fetch` before testing.
   [explore the language](learn.html) through short examples.
 - Run `./bosatsu --help` to explore project commands and
   `./bosatsu init --help` for initialization options such as `--repo_root`.
+- With a development build, use [`show --summary`](debugging_with_show.html)
+  to list the exports, selected test and final value in `MyLib/Delivery`.
 - For a debug runtime, use `./bosatsu c-runtime install --profile debug`.
   The installer honors `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS` and `LIBS`.
 - For build system integration, see [Compiler commands for build tools](build_tools.html).

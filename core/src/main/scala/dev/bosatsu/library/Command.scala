@@ -17,12 +17,12 @@ import dev.bosatsu.tool.{
   CliException,
   CompilerApi,
   LintMode,
+  MainIdentifier,
   MarkdownDoc,
   Output,
   PathParseError,
   PathGen,
   PackageResolver,
-  ShowEdn,
   ShowSupport,
   ShowSelection
 }
@@ -1716,18 +1716,13 @@ object Command {
           CliException.Basic(
             show"package ${pn.asString} has no main value; pass --main ${pn.asString}::<value>"
           )
-        case LibraryEvaluation.LookupError.ValueNotFound(
-              pn,
-              name,
-              validJsonValues
-            ) =>
+        case missing: LibraryEvaluation.LookupError.ValueNotFound =>
           val validValuesMsg =
-            if (validJsonValues.isEmpty) ""
-            else show"\nvalid json values: [${validJsonValues.map(_.show).mkString(", ")}]"
-
-          CliException.Basic(
-            show"value not found: ${pn.asString}::${name.sourceCodeRepr}${validValuesMsg}"
-          )
+            if (missing.validJsonValues.isEmpty) ""
+            else show"\nvalid json values: [${missing.validJsonValues.map(_.show).mkString(", ")}]"
+          CliException.Basic(missing.messageFor("json", "show") + validValuesMsg)
+        case missing: LibraryEvaluation.LookupError.MissingExternal =>
+          CliException.Basic(missing.message)
         case LibraryEvaluation.LookupError.ValueNotEvaluatable(
               pn,
               name
@@ -1763,8 +1758,7 @@ object Command {
           ConfigConf.opts,
           Opts.option[(PackageName, Option[Bindable])](
             "main",
-            help =
-              "main value to evaluate (package name or full identifier to a value)"
+            help = MainIdentifier.help
           ),
           Opts
             .flag(
@@ -1852,18 +1846,10 @@ object Command {
     val showCommand =
       Opts.subcommand(
         "show",
-        "show fully type-checked packages from this library or dependency tree (EDN by default; JSON with --json)"
+        "show fully type-checked packages from this library or dependency tree (IR or --summary, optionally as JSON)"
       ) {
         import ShowSelection.{typeArgument, valueArgument}
-        import ShowSupport.{matchlessPassArgument, showIrArgument, typedPassArgument}
-
-        val irOpt =
-          Opts
-            .option[Output.ShowIr](
-              "ir",
-              help = "which IR to render: typedexpr or matchless"
-            )
-            .withDefault(Output.ShowIr.TypedExpr)
+        import ShowSupport.{matchlessPassArgument, typedPassArgument}
 
         val disableTypedPassOpt =
           Opts
@@ -1944,7 +1930,7 @@ object Command {
             .options[PackageName](
               "package",
               help =
-                "package names to show in full (defaults to local library packages when no selectors are provided)"
+                "package names to show (defaults to local library packages when no selectors are provided)"
             )
             .orEmpty,
           Opts
@@ -1980,7 +1966,7 @@ object Command {
           Opts
             .flag(
               "json",
-              help = "emit JSON instead of EDN for easier machine parsing"
+              help = "emit JSON for the selected IR or versioned summary"
             )
             .orFalse,
           Opts
@@ -1990,7 +1976,7 @@ object Command {
                 "run the TypedExpr TypeValidator on the shown packages before rendering; fails on invalid TypedExpr IR"
             )
             .orFalse,
-          irOpt,
+          ShowSupport.modeOpt,
           disableTypedPassOpt,
           disableMatchlessPassOpt,
           Opts.option[P]("output", help = "output path").orNone,
@@ -2007,7 +1993,7 @@ object Command {
               noOpt,
               jsonOut,
               validateTypedExpr,
-              ir,
+              mode,
               disabledTypedPasses,
               disabledMatchlessPasses,
               output,
@@ -2020,7 +2006,7 @@ object Command {
             ShowSupport
               .request(
                 selection,
-                ir,
+                mode,
                 noOpt,
                 disabledTypedPasses,
                 disabledMatchlessPasses,
@@ -2067,10 +2053,13 @@ object Command {
                     .packagesForShowScopedEither(requestedPackages)
                     .leftMap(evalLookupError)
                 )
-                packs0 = packs0Scoped.map(_._2)
+                packs0 =
+                  if (request.mode == ShowSupport.Mode.Summary && requestedPackages.isEmpty)
+                    packs0Scoped.map(_._2).filterNot(_.name.isPredef)
+                  else packs0Scoped.map(_._2)
                 packs <- moduleIOMonad.fromEither(
                   ShowSelection
-                    .selectPackages(packs0, request.selection)
+                    .selectPackages(packs0, request.selection, Set.empty)
                     .leftMap(CliException.Basic(_))
                 )
                 selectedPackNames = packs.iterator.map(_.name).toSet
@@ -2100,21 +2089,12 @@ object Command {
                         .leftMap(CliException.Basic(_))
                     )
                   else moduleIOMonad.unit
-                showValue =
-                  request.ir match {
-                    case Output.ShowIr.TypedExpr =>
-                      ShowSupport.typedShowValue(packs, Nil, request)
-                    case Output.ShowIr.Matchless =>
-                      matchlessShowValue(request, dec, packs)
-                  }
-              } yield (
-                if (jsonOut)
-                  Output.JsonOutput(
-                    ShowEdn.showJson(showValue),
-                    output
+                result <- moduleIOMonad.fromEither(
+                  request.output(packs, Nil, jsonOut, output)(
+                    matchlessShowValue(request, dec, packs)
                   )
-                else Output.ShowOutput(showValue, output): Output[P]
-              )
+                )
+              } yield result
             }
           } yield out
         }
@@ -2204,8 +2184,7 @@ object Command {
       val mainOpt =
         Opts.option[(PackageName, Option[Bindable])](
           "main",
-          help =
-            "main value to evaluate (package name or full identifier to a value)"
+          help = MainIdentifier.help
         )
 
       val outputOpt =

@@ -7,20 +7,6 @@ import dev.bosatsu.library.LibraryEvaluation
 import dev.bosatsu.tool.{CliException, CommonOpts, Output}
 
 object TestCommand {
-  private def testDiscoveryError(
-      err: dev.bosatsu.Package.TestDiscoveryError
-  ): String =
-    err match {
-      case dev.bosatsu.Package.TestDiscoveryError.PlainTestAfterProgTest(
-            packageName,
-            progTest,
-            plainTestsAfter
-          ) =>
-        val plainTestStr =
-          plainTestsAfter.toList.map(_.sourceCodeRepr).mkString(", ")
-        s"${packageName.asString}: found top-level Test value(s) after ProgTest ${progTest.sourceCodeRepr}: $plainTestStr"
-    }
-
   def opts[F[_], Path](
       platformIO: PlatformIO[F, Path],
       commonOpts: CommonOpts[F, Path]
@@ -89,7 +75,7 @@ object TestCommand {
               val discovered = testPackages.map(p => (p, ev.evalTest(p)))
               val discoveryErrors =
                 discovered.collect { case (_, Left(err)) =>
-                  testDiscoveryError(err)
+                  err.message
                 }
 
               if (discoveryErrors.nonEmpty) {

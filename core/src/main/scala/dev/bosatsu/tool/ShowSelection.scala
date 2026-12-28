@@ -343,7 +343,8 @@ object ShowSelection {
 
   def selectPackages(
       packs: List[Package.Typed[Any]],
-      request: Request
+      request: Request,
+      availableInterfaces: Set[PackageName]
   ): Either[String, List[Package.Typed[Any]]] = {
     val byName = packs.iterator.map(pack => (pack.name, pack)).toMap
 
@@ -375,7 +376,9 @@ object ShowSelection {
           else
             show"\ncompiled top-level values: [${candidates.mkString(", ")}]"
         val inliningHint =
-          "\nhint: fully inlined values may be absent from compiled code. Export a name to keep it from being erased, or try another name."
+          "\nhint: fully inlined values may be absent from compiled code. " +
+            "For source inputs, try --no-opt to inspect a private helper. " +
+            s"Use --summary --package ${pn.asString} to list stable values."
 
         Either.cond(
           hasValue(pack, value),
@@ -388,7 +391,7 @@ object ShowSelection {
       if (request.isEmpty) Right(packs)
       else
         for {
-          _ <- request.requestedPackages.traverse(requirePackage)
+          _ <- request.requestedPackages.filterNot(availableInterfaces).traverse(requirePackage)
           _ <- request.types.traverse { case (pn, tn) => requireType(pn, tn) }
           _ <- request.values.traverse { case (pn, value) =>
             requireValue(pn, value)

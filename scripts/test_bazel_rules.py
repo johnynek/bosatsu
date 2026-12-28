@@ -531,7 +531,7 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
     tags = tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256)
     expected = {
         "defaults": {"count": 2, "name": "base"},
-        "private_value": {"count": 1, "name": "private"},
+        "private_main": {"count": 1, "name": "private"},
         "merged": {"count": 7, "name": "base"},
         "ordered": ["first", 5],
         "unary_array": 6,
@@ -568,6 +568,7 @@ def json_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
                 "too_many_deps": ("deps must contain exactly one",),
                 "no_deps": ("deps must contain exactly one",),
                 "not_in_root": ("Fixture/Json/Types", "not in the selected bundle", "//config:render"),
+                "private_value": ("Fixture/Json::private_value", "stable value", "Export private_value"),
                 "unusable": ("no evaluator external", "Fixture/Json::host_value"),
                 "logged": ("no evaluator external", "Bosatsu/Predef::trace"),
                 "wrong_mode": ("cannot convert type to JSON",),

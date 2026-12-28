@@ -58,8 +58,7 @@ final class CommonOpts[F[_], P](platformIO: PlatformIO[F, P]) {
     MainIdentifier.opts(
       Opts.option[(PackageName, Option[Bindable])](
         "main",
-        help =
-          "main value to evaluate (package name or full identifier to a value)"
+        help = MainIdentifier.help
       ),
       Opts.option[P](
         "main_file",

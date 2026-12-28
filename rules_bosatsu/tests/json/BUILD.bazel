@@ -19,9 +19,16 @@ bosatsu_json(
 )
 
 bosatsu_json(
+    name = "private_main",
+    main = "Fixture/Json::main",
+    deps = [":render"],
+)
+
+bosatsu_json(
     name = "private_value",
     main = "Fixture/Json::private_value",
     deps = [":render"],
+    tags = ["manual"],
 )
 
 bosatsu_json(

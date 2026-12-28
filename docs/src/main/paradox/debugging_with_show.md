@@ -2,11 +2,91 @@
 
 `show` prints typed expressions or lowered Matchless code as EDN. Use it to
 inspect what Bosatsu inferred and how the compiler lowered a definition.
-Use `--json` when you want machine-readable output for tooling.
+Use `--summary` to list stable values and entry points. Add `--json` to
+either form for machine-readable output.
 
-## Quick examples
+## Discover stable values with `--summary`
 
-All commands below assume running from this repository root.
+Use the development compiler to see what you can [evaluate](debugging_with_eval.html)
+or test without reading the compiled definitions. For example, in the
+[quickstart project](getting_started.html), run a development build of the
+compiler against `MyLib/Delivery`.
+
+```sh
+./bosatsu show --package MyLib/Delivery --summary
+```
+
+```text
+package MyLib/Delivery
+  export fee: MyLib/Delivery::Delivery -> Bosatsu/Predef::Int
+  export quote: Bosatsu/Predef::Int
+  test test: Bosatsu/Predef::Test (private)
+  main test: Bosatsu/Predef::Test (private)
+```
+
+Here the same private value is both the package test and the default for
+`eval --main MyLib/Delivery`. Appending `preview = fee(Pickup)` changes the
+main to `preview` and leaves the selected test in place.
+
+Repeat `--package` to select several packages. Without it, `show --summary`
+lists the local library packages and `tool show --summary` lists the supplied
+packages. Both omit implicit Predef. Use `--output FILE` to write either
+format to a file. [Build tools](build_tools.html) can use `tool show` with
+explicit inputs outside a repository.
+
+Summaries describe whole packages. Use `--type`, `--value`, `--externals`,
+`--package-names` or `--ir` separately to inspect compiled output. Typed
+pass controls such as `--no-opt` work on source inputs. Removing private
+helpers during optimization leaves the summary unchanged.
+
+### Summary JSON version 1
+
+```sh
+./bosatsu show --package MyLib/Delivery --summary --json --output summary.json
+```
+
+```json
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "package": "MyLib/Delivery",
+      "exports": [
+        {"name": "fee", "type": "MyLib/Delivery::Delivery -> Bosatsu/Predef::Int"},
+        {"name": "quote", "type": "Bosatsu/Predef::Int"}
+      ],
+      "interface_only": false,
+      "test": {"name": "test", "type": "Bosatsu/Predef::Test", "exported_as": null},
+      "main": {"name": "test", "type": "Bosatsu/Predef::Test", "exported_as": null}
+    }
+  ]
+}
+```
+
+The same object and array shape applies to any number of packages. This
+schema is independent of the full IR's JSON encoding.
+
+- `packages` and each `exports` array are sorted lexicographically by package
+  name and value name respectively. Names use Bosatsu source spelling.
+  Types are single-line signatures with fully qualified type names and
+  canonical names for bound type variables.
+- `exports` includes exported value bindings, including external declarations.
+  It omits type declarations, constructors and implementation bodies.
+- `test` identifies the last `ProgTest`, or the last `Test` if there is no
+  `ProgTest`. A `Test` after the last `ProgTest` makes the command fail.
+- `main` identifies the final top-level definition, regardless of its name or
+  type. Only `Bosatsu/Prog::Main` supports `eval --run`.
+- Each present role gives the binding's `name`, `type` and public name
+  `exported_as`. A private binding has `exported_as: null`. Its `name` can
+  still be used with `eval --main Package::name`.
+- With an implementation, `interface_only` is `false` and a missing role is
+  `null`. With only an interface, `interface_only` is `true` and both roles
+  are `null` because discovery is unavailable. An implementation takes
+  precedence when both inputs describe the same package.
+
+## Inspect the full IR
+
+Run the following commands from the compiler repository root after `sbt cli/assembly`.
 
 ### Show a whole package
 
@@ -192,8 +272,7 @@ individually:
   --color none
 ```
 
-`library show` still accepts `--no-opt` as a compatibility alias for disabling
-all typed passes at once.
+Both `show` and `tool show` accept `--no-opt` to disable all typed passes at once.
 
 Matchless output supports three named stages:
 
