@@ -483,7 +483,7 @@ object Generators {
           case Var(_) | Apply(_, _, _) | Parens(_) | Matches(_, _, _) => d
           case _ => Parens(d)(using emptyRegion)
         }
-      ApplyOp(protect(l), op, protect(r))
+      ApplyOp(protect(l), op, protect(r))(using emptyRegion)
     }
 
   def bindGen[A, T](

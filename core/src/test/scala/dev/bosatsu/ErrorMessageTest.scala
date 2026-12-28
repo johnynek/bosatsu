@@ -4057,6 +4057,34 @@ x = 1 << 2
     }
   }
 
+  test("ambiguous operators point to the second token and show both groupings") {
+    val code = """package Repro/Operators
+                 |operator >>= = add
+                 |operator <$> = mul
+                 |operator + = add
+                 |first = 1 >>= 2 <$> 3
+                 |main = first + 4   >>=
+                 |  5
+                 |""".stripMargin
+    val (errors, sourceMap) = compileErrors(List(code))
+    val namedSource = sourceMap.map { case (pkg, (lm, _)) =>
+      pkg -> (lm, "operators.bosatsu")
+    }
+    val messages = errors.toList.map(_.message(namedSource, Colorize.None))
+    assertEquals(messages.length, 2, messages.mkString("\n"))
+    val first = messages.head
+    assert(first.contains("operators.bosatsu:5:17"), first)
+    assert(first.contains("first = 1 >>= 2 <$> 3"), first)
+    assert(first.contains("precedence of `>>=` and `<$>` is undefined"), first)
+    assert(first.contains("(1 >>= 2) <$> 3"), first)
+    assert(first.contains("1 >>= (2 <$> 3)"), first)
+    val second = messages.last
+    assert(second.contains("operators.bosatsu:6:20"), second)
+    assert(second.contains("main = first + 4   >>="), second)
+    assert(second.contains("(first + 4) >>= 5"), second)
+    assert(second.contains("first + (4 >>= 5)"), second)
+  }
+
   test("unknown operator + with Int literals hints add") {
     val testCode = List("""
 package Repro/Issue2

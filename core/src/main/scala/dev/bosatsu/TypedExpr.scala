@@ -1382,16 +1382,21 @@ object TypedExpr {
 
   private[bosatsu] def foldAppChildren[T, B](app: App[T], initial: B)(
       step: (B, TypedExpr[T]) => B
-  ): B =
-    flattenApp2(app) match {
-      case Some((steps, last)) =>
-        val beforeLast = steps.foldLeft(initial) { (acc, call) =>
-          step(step(acc, call.fn), call.arg)
-        }
-        step(beforeLast, last)
-      case None =>
-        app.args.foldLeft(step(initial, app.fn))(step)
-    }
+  ): B = {
+    // These folds visit the leaves of an application in function then
+    // argument order. Infix chains may nest on the left as well as the
+    // right. Stop at every non-application so the caller handles its scope.
+    @annotation.tailrec
+    def loop(todo: List[TypedExpr[T]], acc: B): B =
+      todo match {
+        case Nil => acc
+        case App(fn, args, _, _) :: rest =>
+          loop(fn :: (args.toList ::: rest), acc)
+        case child :: rest => loop(rest, step(acc, child))
+      }
+
+    loop(app :: Nil, initial)
+  }
 
   sealed trait Domain {
     type TypeKind <: Type

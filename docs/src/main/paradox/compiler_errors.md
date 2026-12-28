@@ -5,7 +5,7 @@ Start at the file, line and column in the first error. The caret (`^`)
 points to the expression the compiler was checking. If you see two
 locations, compare the types or definitions at both.
 
-- **Syntax and names** · [Failed to parse](#failed-to-parse) · [Unknown name](#unknown-name) · [Unused value](#unused-value) · [Shadowed binding](#shadowed-binding)
+- **Syntax and names** · [Failed to parse](#failed-to-parse) · [Unknown name](#unknown-name) · [Ambiguous operators](#ambiguous-operators) · [Unused value](#unused-value) · [Shadowed binding](#shadowed-binding)
 - **Types and calls** · [Type mismatch in call](#type-mismatch-in-call) · [Branch result type mismatch](#branch-result-type-mismatch) · [Wrong number of arguments](#wrong-number-of-arguments) · [Constructor arguments](#constructor-arguments)
 - **Patterns and recursion** · [Non-total match](#non-total-match) · [Not lexicographically smaller](#not-lexicographically-smaller) · [Tail position](#tail-position)
 - **Package interfaces** · [Unexported type](#unexported-type) · [`exposes` mismatch](#exposes-mismatch)
@@ -68,6 +68,105 @@ test = Assertion(bill.eq_Int(17), "price plus shipping")
 If the name is `todo`, the [placeholder](language_guide.html#type-check-only-todo)
 is available only in relaxed check modes. Implement the function before
 running tests.
+
+### Ambiguous operators
+
+```text
+The relative precedence of `++` and `*` is undefined.
+```
+
+```bosatsu
+operator ++ = add
+operator * = mul
+total = 2 ++ 3 * 4
+```
+
+The compiler points at the second operator. The spelling `++` has no
+[assigned precedence](language_functions.html#operator-precedence), even
+when you bind it to `add`. Choose which call happens first.
+`(2 ++ 3) * 4` gives `20`. To get `14`, group the multiplication.
+
+```bosatsu
+operator ++ = add
+operator * = mul
+total = 2 ++ (3 * 4)
+
+test = Assertion(total.eq_Int(14), "multiply first")
+```
+
+### Shifts and arithmetic
+
+```text
+Mixing shifts and arithmetic (`<<` and `-`) requires parentheses.
+```
+
+```bosatsu
+operator << = shift_left_Int
+operator - = sub
+mask = 1 << 3 - 1
+```
+
+To shift by two places, write `1 << (3 - 1)`. To set the lowest three
+bits, shift by three places first and then subtract one.
+
+```bosatsu
+operator << = shift_left_Int
+operator - = sub
+mask = (1 << 3) - 1
+
+test = Assertion(mask matches 7, "three low bits")
+```
+
+### Negative power base
+
+```text
+A negative literal before `**` needs parentheses.
+```
+
+```bosatsu
+def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -> mul(p, n))
+
+result = -2 ** 2
+```
+
+The minus sign belongs to the literal in Bosatsu. Specify whether to
+square the negative number or negate the result of squaring.
+
+```bosatsu
+def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -> mul(p, n))
+
+test = TestSuite("powers", [
+  Assertion(((-2) ** 2) matches 4, "square a negative base"),
+  Assertion(sub(0, 2 ** 2) matches -4, "negate the result")
+])
+```
+
+### One-sided angle operators
+
+```text
+`*>` cannot follow `<*` without parentheses.
+```
+
+```bosatsu
+operator <* = (x, _) -> x
+operator *> = (_, y) -> y
+result = 1 <* 2 *> 3
+```
+
+At the same precedence, every [trailing angle](language_functions.html#one-sided-angles)
+must come before every leading angle. Here `<*` keeps its left argument
+and `*>` keeps its right argument. Grouping `(1 <* 2) *> 3` gives `3`.
+To keep `1`, group the last two values.
+
+```bosatsu
+operator <* = (x, _) -> x
+operator *> = (_, y) -> y
+result = 1 <* (2 *> 3)
+
+test = Assertion(result matches 1, "keep the first value")
+```
 
 ### Unused value
 

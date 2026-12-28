@@ -123,6 +123,117 @@ You can also import a function under an operator name.
 from Bosatsu/Predef import add as operator +
 ```
 
+#### Operator precedence
+
+The spelling at the call site determines how an expression groups.
+The function you bind to that spelling determines what it computes.
+For example, with `operator / = div`, `3 * 5 / 2` groups as `(3 * 5) / 2`
+and gives the integer `7`.
+
+Each row binds more tightly than the rows below it. Operators on the
+same row group to the left, so `a / b / c` means `(a / b) / c`.
+Powers, shifts and comparisons require parentheses when chained.
+
+```text
+**                               power
+* / // %                         multiplication, division and remainder
++ -                              addition and subtraction
+<< >>                            shifts
+&                                bitwise AND
+^                                bitwise XOR
+|                                bitwise OR
+< <= > >= == != === =!= /= =/=   comparisons
+&&                               logical AND
+||                               logical OR
+```
+
+These levels follow [Python's binary operator precedence](https://docs.python.org/3/reference/expressions.html#operator-precedence),
+with `&&` and `||` in the positions of `and` and `or`. Bosatsu also gives
+`===`, `=!=`, `/=` and `=/=` comparison precedence. For example,
+`a + b === c && d /= e` means `((a + b) === c) && (d /= e)`.
+All operators are ordinary two-argument functions. You still need to
+define or import each spelling, and `&&` and `||` have no special
+short-circuit behavior.
+
+Like multiplication before addition, AND binds more tightly than OR.
+Both `a | b & c` and `a || b && c` group the last two operands first.
+Bitwise operations also bind more tightly than comparisons, so
+`flags & mask == mask` means `(flags & mask) == mask`.
+
+Calls bind more tightly than infix operators, and the conditional
+`x if condition else y` binds more loosely.
+
+#### When parentheses are required
+
+- **Shifts.** Write `(a << b) << c` or `a << (b << c)`, even when the
+  direction stays the same. Also group a [shift next to arithmetic](compiler_errors.html#shifts-and-arithmetic)
+  on either side, including powers. For example, `(1 << 3) - 1` gives
+  `7` and `1 << (3 - 1)` gives `4` with integer shifts and subtraction.
+  A looser operator separates shifts, so `a << b == c >> d` is valid.
+- **Powers.** Choose `(a ** b) ** c` or `a ** (b ** c)`. For a
+  [negative literal](compiler_errors.html#negative-power-base), write
+  `(-2) ** 2` to square the negative number or `sub(0, 2 ** 2)` to
+  negate the integer result. A negative exponent such as `x ** -2`
+  needs no extra grouping.
+- **Comparisons.** Bosatsu rejects `low < x < high` and `a === b === c`.
+  To check two bounds, write `low < x && x < high`. To compare a
+  comparison's result with another value, write `(x < y) == flag`.
+
+#### Custom operators
+
+You can wrap a spelling from the table in angle brackets or vertical
+bars, or append a dot. The new name inherits the same precedence and
+parenthesis requirements. For example, `a <**> b **. c` needs grouping.
+Each name has its own binding, so you can mix families.
+
+```bosatsu
+package Demo/Operators
+
+operator <+> = add
+operator |*| = mul
+operator === = eq_Int
+operator +. = addf
+operator *. = mulf
+
+tests = TestSuite("operator families", [
+  Assertion(2 <+> 3 |*| 4 === 14, "multiply first"),
+  Assertion(eq_Float64(2.0 +. 3.0 *. 4.0, 14.0), "floating point")
+])
+```
+
+Only one decoration applies. Names such as `<+>.`, `.+` and `++` have
+no assigned precedence. Put spaces around operators, especially before
+an operand that starts with punctuation. For example, `1+.2` uses the
+operator `+.` with `2`, while `1 + .2` uses `+` with the literal `.2`.
+
+You can repeat any operator with no assigned precedence.
+`a >>= b >>= c` means `(a >>= b) >>= c`. To mix it with a different
+operator, [use parentheses](compiler_errors.html#ambiguous-operators)
+to choose between `(a >>= b) + c` and `a >>= (b + c)`.
+
+#### One-sided angles
+
+You can also put a single `<` before an operator from the table or a
+single `>` after it. For example, `<+` and `+>` group like `+`, and
+`<*` and `*>` group like `*`. The table and full wrappers take priority.
+The shifts `<<` and `>>` keep their usual rules, and `<-` and `->`
+remain reserved.
+
+Within a chain at the same precedence, put every `op>` before every
+`<op`. For example, `open *> value <* close` groups as
+`(open *> value) <* close`. In the other direction, choose explicitly
+between `(a <* b) *> c` and `a <* (b *> c)`.
+
+This rule applies even with other operators in between. In
+`a <+ b * c +> d`, the multiplication binds first and you still need
+parentheses to group `<+` and `+>`. A looser operator starts a new chain,
+so `a <* b + c *> d` means `(a <* b) + (c *> d)`.
+
+For applicative expressions, `<$>` has the same precedence as `<*>`,
+`<*` and `*>`. All four group to the left. For example,
+`f <$> x <*> y <* end` means `((f <$> x) <*> y) <* end`.
+The spelling `<**>` still groups like `**`.
+
 ## Left-apply syntax
 
 Left-apply (`<-`) is syntax for continuation-style bindings inside blocks.

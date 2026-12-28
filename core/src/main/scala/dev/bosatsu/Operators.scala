@@ -1,34 +1,129 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import cats.parse.{Parser => P}
 
 object Operators {
 
-  // Longer strings bind tighter, so ** binds tighter than *
-  def compareOperator(left: String, right: String): Int = {
-    def loop(idx: Int): Int = {
-      val leftDone = left.length <= idx
-      val rightDone = right.length <= idx
-      (leftDone, rightDone) match {
-        case (true, true)   => 0
-        case (true, false)  => 1
-        case (false, true)  => -1
-        case (false, false) =>
-          val lc = left.substring(idx, idx + 1)
-          val rc = right.substring(idx, idx + 1)
-          if (lc == rc) loop(idx + 1)
-          else {
-            Integer.compare(
-              priorityMap.getOrElse(lc, Int.MaxValue),
-              priorityMap.getOrElse(rc, Int.MaxValue)
-            )
-          }
-      }
+  import Declaration.{ApplyOp, Literal, NonBinding}
+  import Parser.Combinators
+
+  private enum Angle derives CanEqual {
+    case Plain, Leading, Trailing
+  }
+
+  private final case class Rule(level: Precedence, angle: Angle)
+
+  // Weakest first. A spelling determines grouping even when the function
+  // bound to it is local or imported under an alias.
+  private enum Precedence derives CanEqual {
+    case Unknown, Or, And, Comparison, BitOr, BitXor, BitAnd, Shift, Sum,
+      Product, Power
+
+    val plain = Rule(this, Angle.Plain)
+    val leading = Rule(this, Angle.Leading)
+    val trailing = Rule(this, Angle.Trailing)
+  }
+
+  private def base(op: String): Precedence = {
+    import Precedence.*
+
+    op match {
+      case "||"                                  => Or
+      case "&&"                                  => And
+      case "<" | "<=" | ">" | ">=" | "==" | "!=" => Comparison
+      case "===" | "=!=" | "/=" | "=/="          => Comparison
+      case "|"                                   => BitOr
+      case "^"                                   => BitXor
+      case "&"                                   => BitAnd
+      case "<<" | ">>"                           => Shift
+      case "+" | "-"                             => Sum
+      case "*" | "/" | "//" | "%"                => Product
+      case "**"                                  => Power
+      case _                                     => Unknown
+    }
+  }
+
+  // Exact names (especially << and >>) win. Strip at most one decoration.
+  // A full wrapper never counts as two one-sided angles.
+  private def rule(op: String): Rule = {
+    val exact = base(op)
+    if (exact != Precedence.Unknown || op.length < 2) exact.plain
+    else if (op == "<$>") Precedence.Product.plain
+    else if (op.endsWith(".")) base(op.dropRight(1)).plain
+    else if (
+      (op.startsWith("<") && op.endsWith(">")) ||
+      (op.startsWith("|") && op.endsWith("|"))
+    ) base(op.substring(1, op.length - 1)).plain
+    else if (op.startsWith("<")) base(op.drop(1)).leading
+    else if (op.endsWith(">")) base(op.dropRight(1)).trailing
+    else Precedence.Unknown.plain
+  }
+
+  private def bindsRight(first: Precedence, second: Precedence): Boolean = {
+    import Precedence.*
+    first != Unknown &&
+    (first.ordinal < second.ordinal || (first == Power && second == Power))
+  }
+
+  private[bosatsu] enum Reason derives CanEqual {
+    case Unrelated, ChainedComparison, ReversedAngles, ChainedPower,
+      ChainedShift, ShiftArithmetic
+  }
+
+  private[bosatsu] enum Conflict {
+    case Pair(first: ApplyOp, reason: Reason, second: ApplyOp)
+    case NegativeBase(base: Literal)
+  }
+
+  // Powers, shifts and comparisons cannot chain. Other levels associate left.
+  // Stop at the nearest one-sided angle so the scans never overlap.
+  @annotation.tailrec
+  private def reversedAngle(expr: NonBinding, level: Precedence): Option[ApplyOp] =
+    expr match {
+      case op: ApplyOp =>
+        val other = rule(op.op.asString)
+        if (other.level != level) None
+        else if (other.angle == Angle.Plain) reversedAngle(op.left, level)
+        else Option.when(other.angle == Angle.Leading)(op)
+      case _ => None
     }
 
-    if (left eq right) 0
-    else loop(0)
+  // Parentheses end an infix tree. Check both edges: a shift may have
+  // arithmetic on either side, and power chains nest on the right.
+  private[bosatsu] def conflicts(node: ApplyOp): List[Conflict] = {
+    import Conflict.*
+    import Precedence.*
+    val here = rule(node.op.asString)
+    val right = node.right match {
+      case next: ApplyOp if here.level == Power && rule(next.op.asString).level == Power =>
+        Pair(node, Reason.ChainedPower, next) :: Nil
+      case next: ApplyOp if here.level == Shift =>
+        // Only arithmetic binds tighter than a shift.
+        Pair(node, Reason.ShiftArithmetic, next) :: Nil
+      case _ => Nil
+    }
+    node.left match {
+      case prev: ApplyOp =>
+        val before = rule(prev.op.asString).level
+        if (here.level == Unknown || before == Unknown) {
+          if (prev.op == node.op) right
+          else Pair(prev, Reason.Unrelated, node) :: right
+        } else if (here.level == Comparison && before == Comparison)
+          Pair(prev, Reason.ChainedComparison, node) :: right
+        else if (here.level == Shift && before.ordinal > Shift.ordinal)
+          Pair(prev, Reason.ShiftArithmetic, node) :: right
+        else if (here.level == Shift && before == Shift)
+          Pair(prev, Reason.ChainedShift, node) :: right
+        else if (here.angle == Angle.Trailing)
+          reversedAngle(prev, here.level) match {
+            case Some(left) => Pair(left, Reason.ReversedAngles, node) :: right
+            case None       => right
+          }
+        else right
+      case base: Literal if here.level == Power && base.hasLeadingMinus =>
+        NegativeBase(base) :: right
+      case _ => right
+    }
   }
 
   /** strings for operators allowed in single character operators (excludes =
@@ -50,9 +145,6 @@ object Operators {
   val multiToksP: P[Unit] =
     from(multiToks)
 
-  private val priorityMap: Map[String, Int] =
-    multiToks.iterator.zipWithIndex.toMap
-
   /** Here are a list of operators we allow
     */
   val operatorToken: P[String] = {
@@ -65,66 +157,32 @@ object Operators {
       .map(_.intern)
   }
 
-  sealed abstract class Formula[+A] {
-    override def toString: String =
-      this match {
-        case Formula.Sym(a)       => a.toString
-        case Formula.Op(a, op, b) =>
-          s"($a $op $b)"
-      }
-  }
+  /** Keep a pending left operand for each operator until its entire right
+    * operand is known. Each operator is pushed and reduced exactly once.
+    * For unrelated operators and chained comparisons, reduce left so
+    * SourceConverter can report the conflict and keep checking the program.
+    */
+  def infixOps1(p: P[NonBinding]): P[NonBinding => NonBinding] = {
+    val opArg = operatorToken.region ~ (Parser.maybeSpacesAndLines.with1 *> p)
+    P.repSep(opArg, min = 1, sep = Parser.maybeSpace).map { rest => first =>
+      var pending = List.empty[(NonBinding, Region, String, Precedence)]
+      var current = first
 
-  object Formula {
-    case class Sym[A](value: A) extends Formula[A]
-    case class Op[A](left: Formula[A], op: String, right: Formula[A])
-        extends Formula[A]
-
-    /** 1 * 2 + 3 => (1 * 2) + 3 1 * 2 * 3 => ((1 * 2) * 3)
-      */
-    def toFormula[A](
-        init: Formula[A],
-        rest: List[(String, Formula[A])]
-    ): Formula[A] =
-      rest match {
-        case Nil               => init
-        case (op, next) :: Nil => Op(init, op, next)
-        case (op1, next1) :: (right @ ((op2, next2) :: tail)) =>
-          val c = compareOperator(op1, op2)
-          if (c > 0) {
-            // right binds tighter
-            // 1 + 2 * 3 .... => toFormula(1 + (2 * 3) ...)
-            // f2 is putting parents around (2 * 3)
-            // in this example, then starting again
-            val f2 = Op(next1, op2, next2)
-            toFormula(init, (op1, f2) :: tail)
-          } else {
-            // 1 + 2 + 3 => (1 + 2) + 3
-            // 1 * 2 + 3 => (1 * 2) + 3
-            toFormula(Op(init, op1, next1), right)
-          }
+      def reduce(): Unit = {
+        val (left, region, op, _) = pending.head
+        pending = pending.tail
+        current = ApplyOp(left, Identifier.Operator(op), current)(using region)
       }
 
-    /** Parse a chain of at least 1 operator being applied with the operator
-      * precedence handled by the formula
-      */
-    def infixOps1[A](p: P[A]): P[A => Formula[A]] = {
-      val opA = operatorToken ~ (Parser.maybeSpacesAndLines.with1 *> p)
-      val chain: P[NonEmptyList[(String, A)]] =
-        P.repSep(opA, min = 1, sep = Parser.maybeSpace)
-
-      chain.map { rest => (a: A) =>
-        toFormula(Sym(a), rest.toList.map { case (o, s) => (o, Sym(s)) })
+      rest.toList.foreach { case ((region, op), right) =>
+        val level = rule(op).level
+        while (pending.nonEmpty && !bindsRight(pending.head._4, level))
+          reduce()
+        pending = (current, region, op, level) :: pending
+        current = right
       }
+      while (pending.nonEmpty) reduce()
+      current
     }
-
-    /** An a formula is a series of A's separated by spaces, with the correct
-      * parenthesis
-      */
-    def parser[A](p: P[A]): P[Formula[A]] =
-      (p ~ (Parser.maybeSpace.with1 *> infixOps1(p)).?)
-        .map {
-          case (a, None)    => Sym(a)
-          case (a, Some(f)) => f(a)
-        }
   }
 }
