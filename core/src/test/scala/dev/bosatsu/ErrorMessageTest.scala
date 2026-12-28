@@ -250,10 +250,19 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     assert(message.contains("How to resolve:"), message)
     assert(message.contains("add 'x' to exports"), message)
     assert(message.contains("rebind it as `_ = <expr>`"), message)
-    assert(message.contains("use it from `tests`"), message)
-    assert(message.contains("final value of type Bosatsu::Test"), message)
-    assert(message.contains("use it from `main`"), message)
-    assert(message.contains("final non-test value"), message)
+    assert(
+      message.contains("use it from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use it from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+    assert(!message.contains("use it from `tests`"), message)
+    assert(!message.contains("use it from `main`"), message)
+    assert(!message.contains("final non-test value"), message)
 
     val pointerLines = message.linesIterator.filter(_.contains("^")).toList
     assertEquals(pointerLines.length, 1, message)
@@ -278,9 +287,73 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     assert(message.contains("found 2 unused values."), message)
     assert(message.contains("How to resolve:"), message)
     assert(message.contains("add needed values to exports"), message)
+    assert(
+      message.contains("use them from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use them from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+    assert(!message.contains("use them from `tests`"), message)
+    assert(!message.contains("use them from `main`"), message)
+    assert(!message.contains("final non-test value"), message)
     assertEquals(
       message.split("How to resolve:").length - 1,
       1,
+      message
+    )
+  }
+
+  test("unused top-level value can precede the final test value") {
+    val source =
+      """package Demo/Unused
+        |
+        |quote = 5
+        |test = Assertion(5.eq_Int(5), "shipping")
+        |""".stripMargin
+
+    val message = unusedLetMessage(source)
+    assert(message.contains("unused value 'quote'"), message)
+    assert(!message.contains("unused value 'test'"), message)
+    assert(
+      message.contains("use it from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use it from the final top-level value in source order (which may be a test)"
+      ),
+      message
+    )
+  }
+
+  test("plural unused values can use a separate test and final value") {
+    val source =
+      """package Demo/UnusedPlural
+        |
+        |quote = 5
+        |spare = 6
+        |checks = Assertion(5.eq_Int(5), "shipping")
+        |result = 7
+        |""".stripMargin
+
+    val message = unusedLetMessage(source)
+    assert(message.contains("unused value 'quote'"), message)
+    assert(message.contains("unused value 'spare'"), message)
+    assert(message.contains("found 2 unused values."), message)
+    assert(!message.contains("unused value 'checks'"), message)
+    assert(!message.contains("unused value 'result'"), message)
+    assert(
+      message.contains("use them from the selected test value (if any)"),
+      message
+    )
+    assert(
+      message.contains(
+        "use them from the final top-level value in source order (which may be a test)"
+      ),
       message
     )
   }
