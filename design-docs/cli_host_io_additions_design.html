@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,7 +79,33 @@ Bosatsu
   </ul></li>
   <li><a href="../reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="../contribute.html" class="page">Contribute</a>
@@ -107,11 +143,46 @@ Bosatsu
     <li><a href="../design-docs/cli_host_io_additions_design.html#problem" class="header">Problem</a></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#design-rules" class="header">Design rules</a></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#summary" class="header">Summary</a></li>
-    <li><a href="../design-docs/cli_host_io_additions_design.html#1-timeouts" class="header">1. Timeouts</a></li>
-    <li><a href="../design-docs/cli_host_io_additions_design.html#2-system-information" class="header">2. System information</a></li>
-    <li><a href="../design-docs/cli_host_io_additions_design.html#3-randomness" class="header">3. Randomness</a></li>
-    <li><a href="../design-docs/cli_host_io_additions_design.html#4-file-metadata-canonical-paths-modification-times-hard-links" class="header">4. File metadata: canonical paths, modification times, hard links</a></li>
-    <li><a href="../design-docs/cli_host_io_additions_design.html#5-terminals" class="header">5. Terminals</a></li>
+    <li><a href="../design-docs/cli_host_io_additions_design.html#1-timeouts" class="header">1. Timeouts</a>
+    <ul>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#implementation" class="header">Implementation</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#sleep-becomes-infallible" class="header"><code>sleep</code> becomes infallible</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#what-the-limit-bounds" class="header">What the limit bounds</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#edge-cases" class="header">Edge cases</a></li>
+    </ul></li>
+    <li><a href="../design-docs/cli_host_io_additions_design.html#2-system-information" class="header">2. System information</a>
+    <ul>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#left-out-on-purpose" class="header">Left out on purpose</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+    </ul></li>
+    <li><a href="../design-docs/cli_host_io_additions_design.html#3-randomness" class="header">3. Randomness</a>
+    <ul>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+    </ul></li>
+    <li><a href="../design-docs/cli_host_io_additions_design.html#4-file-metadata-canonical-paths-modification-times-hard-links" class="header">4. File metadata: canonical paths, modification times, hard links</a>
+    <ul>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#why-these-are-hard-to-misuse" class="header">Why these are hard to misuse</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+    </ul></li>
+    <li><a href="../design-docs/cli_host_io_additions_design.html#5-terminals" class="header">5. Terminals</a>
+    <ul>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#out-of-scope" class="header">Out of scope</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+    </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#implementation-plan" class="header">Implementation plan</a></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#tests" class="header">Tests</a></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#open-questions" class="header">Open questions</a></li>

@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../../../../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../../../../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../../../../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../../../../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../../../../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../../../../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../../../../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../../../../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../../../../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../../../../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../../../../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -102,7 +112,24 @@ Bosatsu
   <ul>
     <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../../../../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../../../../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../../../../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../../../../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../../../../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../../../../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../../../../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../../../../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../../../../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../../../../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../../../../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../../../../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../../../../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../../../../design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -114,7 +141,53 @@ Bosatsu
   <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#bosatsu-num-float64" class="header"><code>Bosatsu/Num/Float64</code></a>
   <ul>
     <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#index" class="header">Index</a></li>
-    <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#values" class="header">Values</a></li>
+    <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#values" class="header">Values</a>
+    <ul>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#abs" class="header"><code>abs</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#acos" class="header"><code>acos</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#addf" class="header"><code>addf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#asin" class="header"><code>asin</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#atan" class="header"><code>atan</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#atan2" class="header"><code>atan2</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#ceil" class="header"><code>ceil</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#cmp-float64" class="header"><code>cmp_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#copy-sign" class="header"><code>copy_sign</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#cos" class="header"><code>cos</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#cosh" class="header"><code>cosh</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#divf" class="header"><code>divf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#eq-float64" class="header"><code>eq_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#exp" class="header"><code>exp</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float32-bits-to-float64" class="header"><code>float32_bits_to_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float64-dict" class="header"><code>float64_Dict</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float64-bits-to-int" class="header"><code>float64_bits_to_Int</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float64-to-int" class="header"><code>float64_to_Int</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float64-to-string" class="header"><code>float64_to_String</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#float64-to-float32-bits" class="header"><code>float64_to_float32_bits</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#floor" class="header"><code>floor</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#hypot" class="header"><code>hypot</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#inf" class="header"><code>inf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#int-bits-to-float64" class="header"><code>int_bits_to_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#int-to-float64" class="header"><code>int_to_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#is-finite" class="header"><code>is_finite</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#is-infinite" class="header"><code>is_infinite</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#is-nan" class="header"><code>is_nan</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#log" class="header"><code>log</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#log10" class="header"><code>log10</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#mulf" class="header"><code>mulf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#neg-inf" class="header"><code>neg_inf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#operator-" class="header"><code>operator *</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#operator-" class="header"><code>operator +</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#operator-" class="header"><code>operator -</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#operator-" class="header"><code>operator /</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#pow" class="header"><code>pow</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#sin" class="header"><code>sin</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#sinh" class="header"><code>sinh</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#sqrt" class="header"><code>sqrt</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#string-to-float64" class="header"><code>string_to_Float64</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#subf" class="header"><code>subf</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#tan" class="header"><code>tan</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/Num/Float64.html#tanh" class="header"><code>tanh</code></a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>

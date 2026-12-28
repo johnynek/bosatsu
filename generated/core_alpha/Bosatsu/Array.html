@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../../../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../../../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../../../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../../../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../../../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../../../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../../../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../../../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../../../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../../../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../../../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../../../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -102,7 +112,24 @@ Bosatsu
   <ul>
     <li><a href="../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="../../../design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="../../../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../../../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../../../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../../../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../../../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../../../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../../../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../../../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../../../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../../../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../../../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../../../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../../../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../../../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../../../design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -114,8 +141,56 @@ Bosatsu
   <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#bosatsu-array" class="header"><code>Bosatsu/Array</code></a>
   <ul>
     <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#index" class="header">Index</a></li>
-    <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#types" class="header">Types</a></li>
-    <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#values" class="header">Values</a></li>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#types" class="header">Types</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#array-a-" class="header"><code>Array[a]</code></a></li>
+    </ul></li>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#values" class="header">Values</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#append-array" class="header"><code>append_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#array-to-list" class="header"><code>array_to_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#char-array-to-int-array" class="header"><code>char_Array_to_Int_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#char-array-to-string" class="header"><code>char_Array_to_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#concat-all-array" class="header"><code>concat_all_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#dotf-array" class="header"><code>dotf_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#empty-array" class="header"><code>empty_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#eq-array" class="header"><code>eq_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#filter-array" class="header"><code>filter_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#flat-map-array" class="header"><code>flat_map_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#flatten-array" class="header"><code>flatten_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#foldl-array" class="header"><code>foldl_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#foldl-with-index-array" class="header"><code>foldl_with_index_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#foldr-array" class="header"><code>foldr_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#get-array" class="header"><code>get_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#get-map-array" class="header"><code>get_map_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#get-or-array" class="header"><code>get_or_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#index-in-range-array" class="header"><code>index_in_range_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#insert-array" class="header"><code>insert_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#insert-or-self-array" class="header"><code>insert_or_self_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#int-array-to-char-array" class="header"><code>int_Array_to_Char_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#int-array-to-string" class="header"><code>int_Array_to_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#length-array" class="header"><code>length_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#list-to-array" class="header"><code>list_to_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#map-array" class="header"><code>map_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#map-with-index-array" class="header"><code>map_with_index_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#range-array" class="header"><code>range_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#range-from-array" class="header"><code>range_from_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#remove-array" class="header"><code>remove_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#remove-or-self-array" class="header"><code>remove_or_self_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#reverse-array" class="header"><code>reverse_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#set-array" class="header"><code>set_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#set-or-self-array" class="header"><code>set_or_self_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#slice-array" class="header"><code>slice_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#sort-array" class="header"><code>sort_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#string-to-char-array" class="header"><code>string_to_Char_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#string-to-int-array" class="header"><code>string_to_Int_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#sumf-array" class="header"><code>sumf_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#sumsqf-array" class="header"><code>sumsqf_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#tabulate-array" class="header"><code>tabulate_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#zip-foldl-array" class="header"><code>zip_foldl_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#zip-map-array" class="header"><code>zip_map_Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html#zip-sumf-array" class="header"><code>zip_sumf_Array</code></a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tests and effects · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_testing.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="active page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_testing.html#tests-and-effects" class="header">Tests and effects</a>
+  <ul>
+    <li><a href="language_testing.html#testing" class="header">Testing</a></li>
+    <li><a href="language_testing.html#test-discovery" class="header">Test discovery</a></li>
+    <li><a href="language_testing.html#purity-effects-and-prog" class="header">Purity, effects, and <code>Prog</code></a>
+    <ul>
+      <li><a href="language_testing.html#mutable-cells" class="header">Mutable cells</a></li>
+      <li><a href="language_testing.html#benchmarks" class="header">Benchmarks</a></li>
+    </ul></li>
+    <li><a href="language_testing.html#type-check-only-todo" class="header">Type-check-only <code>todo</code></a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Tests and effects</li>
+</ul></nav>
+<article>
+<h1><a href="#tests-and-effects" name="tests-and-effects" class="anchor"><span class="anchor-link"></span></a>Tests and effects</h1>
+<p>Use <code>Test</code> for a result you can check directly and <code>ProgTest</code> when the check needs to run an effect, such as reading a file.</p>
+<h2><a href="#testing" name="testing" class="anchor"><span class="anchor-link"></span></a>Testing</h2>
+<p>Write a value of type <code>Test</code> to check a pure function. The two constructors you need are in <a href="language_packages.html#the-bosatsu-predef">Predef</a>. <code>Assertion</code> takes a <code>Bool</code> and a message to report if it is false.</p>
+<pre class="prettyprint"><code class="language-bosatsu">test = Assertion(eq_Int(add(1, 1), 2), &quot;1 + 1 == 2&quot;)
+</code></pre>
+<p>Give a group of tests a name with <code>TestSuite</code>. Put the tests you want to run in the same suite.</p>
+<pre class="prettyprint"><code class="language-bosatsu">tests = TestSuite(&quot;math tests&quot;, [
+  Assertion(eq_Int(add(1, 2), 3), &quot;1 + 2&quot;),
+  Assertion(eq_Int(mul(3, 4), 12), &quot;3 * 4&quot;),
+])
+</code></pre>
+<p>A suite is itself a <code>Test</code>. Here the package defines two suites. Running it checks all four assertions because the final suite includes the first one.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Demo/Arithmetic
+
+unit_tests = TestSuite(&quot;addition&quot;, [
+  Assertion(add(1, 2).eq_Int(3), &quot;1 + 2&quot;),
+])
+
+def check_double(i: Int) -&gt; Test:
+  Assertion(mul(i, 2).eq_Int(i.add(i)), &quot;double ${int_to_String(i)}&quot;)
+
+tests = TestSuite(&quot;all tests&quot;, [
+  unit_tests,
+  TestSuite(&quot;generated&quot;, [check_double(i) for i in range(3)]),
+])
+</code></pre>
+<h2><a href="#test-discovery" name="test-discovery" class="anchor"><span class="anchor-link"></span></a>Test discovery</h2>
+<p>The <code>test</code> and <code>tool test</code> commands select <strong>one test value per package</strong>. Its type and position matter. Its name can be anything.</p>
+<ul>
+  <li>With only plain tests, the runner selects the last top-level <code>Test</code>.</li>
+  <li>For effectful tests, import <a href="generated/core_alpha/Bosatsu/Prog.html#type-progtest"><code>ProgTest</code></a>.  If the package defines any, the runner selects the last top-level <code>ProgTest</code>.</li>
+  <li>A plain <code>Test</code> after the selected <code>ProgTest</code> is an ordering error.</li>
+</ul>
+<p><code>ProgTest</code> wraps a function of type <code>List[String] -&gt; forall e. Prog[e, Test]</code>. The runner currently passes <code>[]</code> as the argument. To include earlier assertions, return a suite containing them from that program.</p>
+<p>Run every test from the library repository root, or filter by package name with a regular expression.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu test
+./bosatsu test --filter &quot;Demo/.*&quot;
+</code></pre>
+<p>You can pass <code>--filter</code> more than once.</p>
+<h2><a href="#purity-effects-and-prog" name="purity-effects-and-prog" class="anchor"><span class="anchor-link"></span></a>Purity, effects, and <code>Prog</code></h2>
+<p>Calling <code>println</code> builds a value describing a program. The runtime performs the write when it runs that program. This separation lets you test the function that builds a message without capturing standard output.</p>
+<p><a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[err, a]</code></a> describes a computation that can fail with <code>err</code> or succeed with <code>a</code>. Like Haskell&rsquo;s <code>IO</code> or Scala&rsquo;s <code>cats.effect.IO</code>, it lets you compose effects in a pure language. Use <code>map</code> to transform a result and <a href="language_functions.html#left-apply-syntax"><code>await</code> with <code>&lt;-</code></a> to choose the next program from that result.</p>
+<p>The runtime runs a <a href="generated/core_alpha/Bosatsu/Prog.html#type-main"><code>Main</code></a> for a command-line program or a <code>ProgTest</code> for a test. A pure function cannot run a <code>Prog</code> itself. See the <a href="bazel.html#connect-source-files-and-targets">checkout program</a> for a complete <code>Main</code> that prints a receipt and handles I/O errors.</p>
+<h3><a href="#mutable-cells" name="mutable-cells" class="anchor"><span class="anchor-link"></span></a>Mutable cells</h3>
+<p><code>Bosatsu/Prog</code> also exposes <code>Var[a]</code> for effectful mutable cells. Allocate a cell with <code>new_var</code>, read with <code>get</code>, transform atomically with <code>update</code>, and write with either <code>set</code> or <code>swap</code>. Choose the write operation by which result you need.</p>
+<ol>
+  <li><code>set(v, next)</code> stores <code>next</code> and returns <code>()</code>.</li>
+  <li><code>swap(v, next)</code> stores <code>next</code> and returns the previous value.</li>
+</ol>
+<h3><a href="#benchmarks" name="benchmarks" class="anchor"><span class="anchor-link"></span></a>Benchmarks</h3>
+<p>Use <a href="generated/core_alpha/Bosatsu/Prog.html#value-observe"><code>observe</code></a> to make a benchmark consume its result. Its type is <code>forall a. a -&gt; forall err. Prog[err, Unit]</code>. Sequence it with <code>await</code> in a program the runtime executes. Simply constructing the <code>Prog</code> has no effect.</p>
+<h2><a href="#type-check-only-todo" name="type-check-only-todo" class="anchor"><span class="anchor-link"></span></a>Type-check-only <code>todo</code></h2>
+<p>If you know a function’s arguments before its implementation, use <code>todo</code> as a placeholder while type checking. The type of <code>todo</code> lets the surrounding code determine the result type.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def todo[a](a: a) -&gt; forall b. b
+</code></pre>
+<p><code>todo</code> consumes a value (often a tuple of values you plan to use) and can stand in for any return type so the rest of your code can still typecheck.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def big_hard_function(a: Arg1, b: Arg2) -&gt; Result:
+  todo((a, b))
+</code></pre>
+<p><code>todo</code> is intentionally unsound, so strict <code>tool check</code> and strict <code>check</code> reject it. For a relaxed edit loop, <code>check --warn</code> accepts built-in <code>todo</code> and reports each use as a warning, while <code>check --lax</code> accepts it without running that warning pass. Commands that emit or execute outputs (<code>show</code>/<code>json</code>/<code>eval</code>/<code>build</code>/<code>transpile</code>/<code>test</code>) still do not include <code>todo</code>, so those commands fail until all <code>todo</code> calls are removed.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_testing.md">Page source</a>
+<span>Next <a href="language_types.html">Advanced types</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

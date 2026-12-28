@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../../../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../../../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../../../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../../../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../../../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../../../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../../../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../../../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../../../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../../../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../../../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../../../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -102,7 +112,24 @@ Bosatsu
   <ul>
     <li><a href="../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="../../../design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="../../../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../../../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../../../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../../../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../../../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../../../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../../../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../../../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../../../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../../../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../../../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../../../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../../../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../../../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../../../design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -114,8 +141,156 @@ Bosatsu
   <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#bosatsu-predef" class="header"><code>Bosatsu/Predef</code></a>
   <ul>
     <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#index" class="header">Index</a></li>
-    <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#types" class="header">Types</a></li>
-    <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#values" class="header">Values</a></li>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#types" class="header">Types</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#bool" class="header"><code>Bool</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#char" class="header"><code>Char</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#comparison" class="header"><code>Comparison</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#dict-k-v-" class="header"><code>Dict[k, v]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#float64" class="header"><code>Float64</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn1-i0-z-" class="header"><code>Fn1[i0, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn2-i0-i1-z-" class="header"><code>Fn2[i0, i1, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn3-i0-i1-i2-z-" class="header"><code>Fn3[i0, i1, i2, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn4-i0-i1-i2-i3-z-" class="header"><code>Fn4[i0, i1, i2, i3, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn5-i0-i1-i2-i3-i4-z-" class="header"><code>Fn5[i0, i1, i2, i3, i4, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn6-i0-i1-i2-i3-i4-i5-z-" class="header"><code>Fn6[i0, i1, i2, i3, i4, i5, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn7-i0-i1-i2-i3-i4-i5-i6-z-" class="header"><code>Fn7[i0, i1, i2, i3, i4, i5, i6, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn8-i0-i1-i2-i3-i4-i5-i6-i7-z-" class="header"><code>Fn8[i0, i1, i2, i3, i4, i5, i6, i7, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn9-i0-i1-i2-i3-i4-i5-i6-i7-i8-z-" class="header"><code>Fn9[i0, i1, i2, i3, i4, i5, i6, i7, i8, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn10-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-z-" class="header"><code>Fn10[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn11-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-z-" class="header"><code>Fn11[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn12-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-z-" class="header"><code>Fn12[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn13-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-z-" class="header"><code>Fn13[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn14-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-z-" class="header"><code>Fn14[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn15-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-z-" class="header"><code>Fn15[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn16-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-z-" class="header"><code>Fn16[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn17-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-z-" class="header"><code>Fn17[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn18-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-z-" class="header"><code>Fn18[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn19-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-z-" class="header"><code>Fn19[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn20-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-z-" class="header"><code>Fn20[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn21-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-z-" class="header"><code>Fn21[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn22-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-z-" class="header"><code>Fn22[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn23-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-z-" class="header"><code>Fn23[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn24-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-z-" class="header"><code>Fn24[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn25-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-z-" class="header"><code>Fn25[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn26-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-z-" class="header"><code>Fn26[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn27-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-z-" class="header"><code>Fn27[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn28-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-z-" class="header"><code>Fn28[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn29-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-z-" class="header"><code>Fn29[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn30-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-z-" class="header"><code>Fn30[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn31-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-z-" class="header"><code>Fn31[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#fn32-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-i31-z-" class="header"><code>Fn32[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, i31, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#int" class="header"><code>Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#list-a-" class="header"><code>List[a]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#option-a-" class="header"><code>Option[a]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#order-a-" class="header"><code>Order[a]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#string" class="header"><code>String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#test" class="header"><code>Test</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple1-a-" class="header"><code>Tuple1[a]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple2-a-b-" class="header"><code>Tuple2[a, b]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple3-a-b-c-" class="header"><code>Tuple3[a, b, c]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple4-a-b-c-d-" class="header"><code>Tuple4[a, b, c, d]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple5-a-b-c-d-e-" class="header"><code>Tuple5[a, b, c, d, e]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple6-a-b-c-d-e-f-" class="header"><code>Tuple6[a, b, c, d, e, f]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple7-a-b-c-d-e-f-g-" class="header"><code>Tuple7[a, b, c, d, e, f, g]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple8-a-b-c-d-e-f-g-h-" class="header"><code>Tuple8[a, b, c, d, e, f, g, h]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple9-a-b-c-d-e-f-g-h-i-" class="header"><code>Tuple9[a, b, c, d, e, f, g, h, i]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple10-a-b-c-d-e-f-g-h-i-j-" class="header"><code>Tuple10[a, b, c, d, e, f, g, h, i, j]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple11-a-b-c-d-e-f-g-h-i-j-k-" class="header"><code>Tuple11[a, b, c, d, e, f, g, h, i, j, k]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple12-a-b-c-d-e-f-g-h-i-j-k-l-" class="header"><code>Tuple12[a, b, c, d, e, f, g, h, i, j, k, l]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple13-a-b-c-d-e-f-g-h-i-j-k-l-m-" class="header"><code>Tuple13[a, b, c, d, e, f, g, h, i, j, k, l, m]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple14-a-b-c-d-e-f-g-h-i-j-k-l-m-n-" class="header"><code>Tuple14[a, b, c, d, e, f, g, h, i, j, k, l, m, n]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple15-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-" class="header"><code>Tuple15[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple16-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-" class="header"><code>Tuple16[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple17-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-" class="header"><code>Tuple17[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple18-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-" class="header"><code>Tuple18[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple19-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-" class="header"><code>Tuple19[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple20-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-" class="header"><code>Tuple20[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple21-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-" class="header"><code>Tuple21[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple22-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-" class="header"><code>Tuple22[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple23-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-" class="header"><code>Tuple23[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple24-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-" class="header"><code>Tuple24[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple25-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-" class="header"><code>Tuple25[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple26-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-" class="header"><code>Tuple26[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple27-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-" class="header"><code>Tuple27[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple28-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-" class="header"><code>Tuple28[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple29-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-" class="header"><code>Tuple29[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple30-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-" class="header"><code>Tuple30[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple31-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-" class="header"><code>Tuple31[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tuple32-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-f0-" class="header"><code>Tuple32[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0, f0]</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#unit" class="header"><code>Unit</code></a></li>
+    </ul></li>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#values" class="header">Values</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#add" class="header"><code>add</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#add-key" class="header"><code>add_key</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#addf" class="header"><code>addf</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#and" class="header"><code>and</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#and-int" class="header"><code>and_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#build-list" class="header"><code>build_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#char-list-to-string" class="header"><code>char_List_to_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#char-to-int" class="header"><code>char_to_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#char-to-string" class="header"><code>char_to_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#clear-dict" class="header"><code>clear_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-bool" class="header"><code>cmp_Bool</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-char" class="header"><code>cmp_Char</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-comparison" class="header"><code>cmp_Comparison</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-float64" class="header"><code>cmp_Float64</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-int" class="header"><code>cmp_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#cmp-string" class="header"><code>cmp_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#concat" class="header"><code>concat</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#concat-string" class="header"><code>concat_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#div" class="header"><code>div</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#div-mod" class="header"><code>div_mod</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#divf" class="header"><code>divf</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#empty-dict" class="header"><code>empty_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-bool" class="header"><code>eq_Bool</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-char" class="header"><code>eq_Char</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-comparison" class="header"><code>eq_Comparison</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-float64" class="header"><code>eq_Float64</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-int" class="header"><code>eq_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#eq-string" class="header"><code>eq_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#flat-map-list" class="header"><code>flat_map_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#foldl-list" class="header"><code>foldl_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#foldr-list" class="header"><code>foldr_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#gcd-int" class="header"><code>gcd_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#get-key" class="header"><code>get_key</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#implies" class="header"><code>implies</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#int-dict" class="header"><code>int_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#int-to-char" class="header"><code>int_to_Char</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#int-to-string" class="header"><code>int_to_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#items" class="header"><code>items</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#length-list" class="header"><code>length_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#length-string" class="header"><code>length_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#map-list" class="header"><code>map_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#mod-int" class="header"><code>mod_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#mul" class="header"><code>mul</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#mulf" class="header"><code>mulf</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#not" class="header"><code>not</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#not-int" class="header"><code>not_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#or" class="header"><code>or</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#or-int" class="header"><code>or_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#partition-string" class="header"><code>partition_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#popcount-int" class="header"><code>popcount_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#range" class="header"><code>range</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#remove-key" class="header"><code>remove_key</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#replicate-list" class="header"><code>replicate_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#reverse" class="header"><code>reverse</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#reverse-concat" class="header"><code>reverse_concat</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#rpartition-string" class="header"><code>rpartition_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#shift-left-int" class="header"><code>shift_left_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#shift-right-int" class="header"><code>shift_right_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#string-dict" class="header"><code>string_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#string-order" class="header"><code>string_Order</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#string-to-int" class="header"><code>string_to_Int</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#sub" class="header"><code>sub</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#subf" class="header"><code>subf</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#tail-or-empty-string" class="header"><code>tail_or_empty_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#trace" class="header"><code>trace</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#uncons-string" class="header"><code>uncons_String</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#xor" class="header"><code>xor</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html#xor-int" class="header"><code>xor_Int</code></a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>

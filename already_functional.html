@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="already_functional.html" class="active page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,14 +79,57 @@ Bosatsu
   </ul></li>
   <li><a href="reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
   <ul>
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -127,7 +180,7 @@ bill = prices.foldl_List(0, add)
 )
 </code></pre>
 <p>The result is <code>[17, 13]</code>. First expand the dot, then pass the rest of the block as the last argument. You get <code>map_List([12, 8], n -&gt; add(n, 5))</code>. The parentheses group the block, and <code>n</code> names one element at a time.</p>
-<p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_guide.html#left-apply-syntax">same syntax</a> works for both. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> for an example with two nested callbacks.</p>
+<p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_functions.html#left-apply-syntax">same syntax</a> works for both. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> for an example with two nested callbacks.</p>
 <h2><a href="#show-what-gets-smaller" name="show-what-gets-smaller" class="anchor"><span class="anchor-link"></span></a>Show what gets smaller</h2>
 <p>The second customer opts for free pickup, so the prices are now <code>[17, 8]</code>. To see what Bosatsu checks, write the sum two ways.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def sum_loop(xs: List[Int], acc: Int) -&gt; Int:
@@ -190,7 +243,7 @@ bill = total(orders)</code></pre>
 <p>Click <strong>evaluate</strong> for <code>25</code> and <strong>test</strong> for four passing checks. The comprehension in <code>total</code> does the same mapping as <code>orders.map_List(price)</code>. Try combining the map and fold into a single traversal. Replace the body of <code>total</code> with this line and rerun the tests.</p>
 <pre class="prettyprint"><code class="language-bosatsu">  orders.foldl_List(0, (acc, order) -&gt; add(acc, price(order)))
 </code></pre>
-<p>One more rule matters as you experiment. The compiler checks that <a href="language_guide.html#value-usage-requirements">each top-level binding is used</a>. Here <code>tests</code> and <code>bill</code> are separate roots. The test runner finds the <code>Test</code> value, and the evaluator selects the final binding. A library can also <a href="library.html#split-the-packages">export names</a> for other packages.</p>
+<p>One more rule matters as you experiment. The compiler checks that <a href="language_packages.html#value-usage-requirements">each top-level binding is used</a>. Here <code>tests</code> and <code>bill</code> are separate roots. The test runner finds the <code>Test</code> value, and the evaluator selects the final binding. A library can also <a href="library.html#split-the-packages">export names</a> for other packages.</p>
 <h2><a href="#where-effects-run" name="where-effects-run" class="anchor"><span class="anchor-link"></span></a>Where effects run</h2>
 <p>To print a bill, keep <code>total</code> pure and use its result to construct a <a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[err, a]</code></a>. This value describes a computation that can fail with <code>err</code> or succeed with <code>a</code>. You can build the description in a terminating function even when running it might wait for input indefinitely.</p>
 <p>In a project with the core library, <code>_ &lt;- println(&quot;paid&quot;).await()</code> followed by <code>pure(0)</code> expands to <code>await(println(&quot;paid&quot;), _ -&gt; pure(0))</code>. <a href="generated/core_alpha/Bosatsu/Prog.html#value-await"><code>await</code></a> is the <code>Prog</code> name for Scala&rsquo;s <code>flatMap</code> or Haskell&rsquo;s <code>&gt;&gt;=</code> (bind). Read <code>p.await(f)</code> as <code>p.flatMap(f)</code> or <code>p &gt;&gt;= f</code>. When <code>p</code> succeeds, its result goes to <code>f</code>, which returns the next program. If <code>p</code> fails, the error propagates and <code>f</code> is skipped. The <code>&lt;-</code> syntax supplies the continuation, just as it did for <code>map_List</code>.</p>

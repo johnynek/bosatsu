@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functions and calls · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_functions.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="active page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_functions.html#functions-and-calls" class="header">Functions and calls</a>
+  <ul>
+    <li><a href="language_functions.html#functions" class="header">Functions</a>
+    <ul>
+      <li><a href="language_functions.html#calls-without-arguments" class="header">Calls without arguments</a></li>
+      <li><a href="language_functions.html#scope-difference-for-defs" class="header">Scope difference for defs</a></li>
+      <li><a href="language_functions.html#method-syntax" class="header">Method syntax</a></li>
+      <li><a href="language_functions.html#operators" class="header">Operators</a></li>
+    </ul></li>
+    <li><a href="language_functions.html#left-apply-syntax" class="header">Left-apply syntax</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Functions and calls</li>
+</ul></nav>
+<article>
+<h1><a href="#functions-and-calls" name="functions-and-calls" class="anchor"><span class="anchor-link"></span></a>Functions and calls</h1>
+<p>The calls <code>add(x, y)</code> and <code>x.add(y)</code> use the same function. The second spelling makes it easy to read a sequence of calls from left to right.</p>
+<h2><a href="#functions" name="functions" class="anchor"><span class="anchor-link"></span></a>Functions</h2>
+<p>The last expression in a <code>def</code> gives its result. A lambda is an expression that creates a function. These two definitions of <code>add_with_three</code> compute the same result.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def add_with_three(x, y):
+  x.add(y).add(3)
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">add_with_three = (x, y) -&gt; x.add(y).add(3)
+</code></pre>
+<p>Bosatsu has 32 function arities (<code>Fn1</code> through <code>Fn32</code>). The number of arguments is part of the <a href="language_types.html#function-types">function type</a>. To return a function, write a lambda explicitly.</p>
+<p>These four functions all add two integers. Compare how you supply the arguments.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Demo/Calls
+
+inc = x -&gt; add(x, 1)
+add2 = (x, y) -&gt; add(x, y)
+add_curried = x -&gt; y -&gt; add(x, y)
+add_tuple = ((x, y)) -&gt; add(x, y)
+
+tests = TestSuite(&quot;addition&quot;, [
+  Assertion(inc(2).eq_Int(3), &quot;one argument&quot;),
+  Assertion(add2(2, 1).eq_Int(3), &quot;two arguments&quot;),
+  Assertion(add_curried(2)(1).eq_Int(3), &quot;one at a time&quot;),
+  Assertion(add_tuple((2, 1)).eq_Int(3), &quot;one tuple&quot;),
+])
+</code></pre>
+<p><code>inc</code> fixes one argument at <code>1</code>. Both <code>inc</code> and <code>add_curried</code> are <code>Fn1</code>, but <code>add_curried(2)</code> returns another <code>Fn1</code>. The extra pair of parentheses in <code>((x, y)) -&gt; ...</code> makes <code>add_tuple</code> a <code>Fn1</code> that takes a tuple. Without them, <code>add2</code> takes two arguments (<code>Fn2</code>).</p>
+<h3><a href="#calls-without-arguments" name="calls-without-arguments" class="anchor"><span class="anchor-link"></span></a>Calls without arguments</h3>
+<p>Empty parentheses in a definition or call stand for the unit value, <code>()</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def later():
+  compute()
+
+value = later()
+</code></pre>
+<p>Writing the argument explicitly gives the same definition and call.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def later(()):
+  compute()
+
+value = later(())
+</code></pre>
+<p>The corresponding function type is still written as <code>() -&gt; a</code>.</p>
+<p>Function parameters are patterns, so you can take a tuple apart directly.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def fst((a, _)): a
+sum = ((x, y)) -&gt; add(x, y)
+</code></pre>
+<h3><a href="#scope-difference-for-defs" name="scope-difference-for-defs" class="anchor"><span class="anchor-link"></span></a>Scope difference for defs</h3>
+<p>The name of a <code>def</code> is in scope in its own body. You can call it <a href="language_recursion.html">recursively</a> under <code>loop</code> or <code>recur</code>. You cannot shadow the function&rsquo;s own name in its body.</p>
+<h3><a href="#method-syntax" name="method-syntax" class="anchor"><span class="anchor-link"></span></a>Method syntax</h3>
+<p>Bosatsu lets you call a function with a dot. The value on the left becomes the first argument to the function in scope.</p>
+<pre class="prettyprint"><code class="language-bosatsu">form1 = add(x, y)
+form2 = x.add(y)
+</code></pre>
+<p>These forms are equivalent. With a single argument, <code>x.f()</code> means <code>f(x)</code>. With more arguments, pass the rest inside the parentheses.</p>
+<pre class="prettyprint"><code class="language-bosatsu">form3 = f(x, y, z)
+form4 = x.f(y, z)
+</code></pre>
+<p>When one call supplies the first argument of the next, dots can replace nested parentheses. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> with dots and <code>&lt;-</code>.</p>
+<h3><a href="#operators" name="operators" class="anchor"><span class="anchor-link"></span></a>Operators</h3>
+<p>Use the <code>operator</code> prefix to name a function that you can call between its two arguments.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def operator +(a, b): a.add(b)
+operator == = eq_Int
+
+x = 1 + 2
+y = 1 == 1
+</code></pre>
+<p>You can also import a function under an operator name.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Predef import add as operator +
+</code></pre>
+<h2><a href="#left-apply-syntax" name="left-apply-syntax" class="anchor"><span class="anchor-link"></span></a>Left-apply syntax</h2>
+<p>Left-apply (<code>&lt;-</code>) is syntax for continuation-style bindings inside blocks.</p>
+<p>A line <code>pat &lt;- expr</code> turns the rest of the block into a lambda (<code>pat -&gt; ...</code>) and passes it as the last argument of the outermost call.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Left-apply </th>
+      <th>Expanded call </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>p &lt;- foo(a, b)</code> </td>
+      <td><code>foo(a, b, p -&gt; ...)</code> </td>
+    </tr>
+    <tr>
+      <td><code>p &lt;- foo(a)(b)</code> </td>
+      <td><code>foo(a)(b, p -&gt; ...)</code> </td>
+    </tr>
+    <tr>
+      <td><code>p &lt;- x.await()</code> </td>
+      <td><code>await(x, p -&gt; ...)</code> </td>
+    </tr>
+    <tr>
+      <td><code>p &lt;- x.await().map(f)</code> </td>
+      <td><code>map(await(x), f, p -&gt; ...)</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>This is the Bosatsu form of await-style code, monadic-do notation, and Scala for-comprehensions.</p>
+<p>For example, sequence two <a href="language_testing.html#purity-effects-and-prog">programs</a> with <code>await</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Prog import await, pure
+from Bosatsu/IO/Std import println
+
+greeting = (
+  name &lt;- pure(&quot;Bosatsu&quot;).await()
+  println(&quot;Hello, ${name}&quot;)
+)
+</code></pre>
+<p>For <code>Prog</code>, <a href="generated/core_alpha/Bosatsu/Prog.html#value-await"><code>await</code></a> is the operation called <code>flatMap</code> in Scala and <code>&gt;&gt;=</code> in Haskell. It passes a successful result to the continuation and propagates a failure without calling it. The <code>&lt;-</code> syntax also works with other functions.</p>
+<p>For lists, <code>flat_map_List</code> concatenates the results of the continuation. Here <code>pair_sums</code> is <code>[2, 12, 4, 14, 6, 16]</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">pair_sums = (
+  x &lt;- [1, 2, 3].flat_map_List()
+  y &lt;- [x, x.add(10)].flat_map_List()
+  [add(x, y)]
+)
+</code></pre>
+<p>For <code>Option</code>, <code>if_Some</code> runs the continuation only when a value is present. If either input is <code>None</code>, the result is <code>None</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Option import if_Some
+
+sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -&gt; (
+  a &lt;- oa.if_Some()
+  b &lt;- ob.if_Some()
+  Some(add(a, b))
+)
+</code></pre>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_functions.md">Page source</a>
+<span>Next <a href="language_data.html">Data types and records</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

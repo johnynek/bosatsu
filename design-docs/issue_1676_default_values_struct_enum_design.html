@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,7 +79,33 @@ Bosatsu
   </ul></li>
   <li><a href="../reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="../contribute.html" class="page">Contribute</a>
@@ -108,13 +144,47 @@ Bosatsu
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#explicit-v1-constraints" class="header">Explicit V1 Constraints</a></li>
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#non-goals" class="header">Non-goals</a></li>
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#current-state" class="header">Current State</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#proposed-semantics" class="header">Proposed Semantics</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#elaboration-model" class="header">Elaboration Model</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#type-errors-and-regions" class="header">Type Errors and Regions</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#api-compatibility-rules" class="header">API Compatibility Rules</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#protobuf-and-serialization" class="header">Protobuf and Serialization</a></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#proposed-semantics" class="header">Proposed Semantics</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#definition-site-syntax" class="header">Definition-site syntax</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#construction-semantics-record-syntax-only-" class="header">Construction semantics (record syntax only)</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#constructor-function-calls-unchanged" class="header">Constructor-function calls unchanged</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#pattern-matching-unchanged" class="header">Pattern matching unchanged</a></li>
+    </ul></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#elaboration-model" class="header">Elaboration Model</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#1-extend-constructor-metadata" class="header">1. Extend constructor metadata</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#2-generation-point-and-scope-boundary" class="header">2. Generation point and scope boundary</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#3-generate-one-helper-binding-per-defaulted-field" class="header">3. Generate one helper binding per defaulted field</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#4-helper-name-allocation-and-uniqueness" class="header">4. Helper name allocation and uniqueness</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#5-scope-rule-for-default-expressions-v1-" class="header">5. Scope rule for default expressions (v1)</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#6-record-constructor-conversion" class="header">6. Record-constructor conversion</a></li>
+    </ul></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#type-errors-and-regions" class="header">Type Errors and Regions</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#why-region-capture-needs-parser-data-model-changes" class="header">Why region capture needs parser/data-model changes</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#how-this-plugs-into-the-current-typechecker-pipeline" class="header">How this plugs into the current typechecker pipeline</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#default-helper-typing-strategy" class="header">Default helper typing strategy</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#non-type-errors-for-defaults" class="header">Non-type errors for defaults</a></li>
+    </ul></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#api-compatibility-rules" class="header">API Compatibility Rules</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#existing-constructor-shape-rules-remain" class="header">Existing constructor-shape rules remain</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#new-default-specific-diffs" class="header">New default-specific diffs</a></li>
+    </ul></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#protobuf-and-serialization" class="header">Protobuf and Serialization</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#schema-change" class="header">Schema change</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#backward-compatibility" class="header">Backward compatibility</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#converter-changes" class="header">Converter changes</a></li>
+    </ul></li>
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#dependency-visibility" class="header">Dependency Visibility</a></li>
-    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#imports-exports-and-customs" class="header">Imports, Exports, and Customs</a></li>
+    <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#imports-exports-and-customs" class="header">Imports, Exports, and Customs</a>
+    <ul>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#export-import-behavior" class="header">Export/import behavior</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#customs-packagecustoms-allimportsareused-" class="header">Customs (<code>PackageCustoms.allImportsAreUsed</code>)</a></li>
+      <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#unused-value-reachability-packagecustoms-nouselessbinds-" class="header">Unused-value reachability (<code>PackageCustoms.noUselessBinds</code>)</a></li>
+    </ul></li>
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#implementation-plan" class="header">Implementation Plan</a></li>
     <li><a href="../design-docs/issue_1676_default_values_struct_enum_design.html#test-plan" class="header">Test Plan</a></li>
   </ul></li>

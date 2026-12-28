@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data types and records · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_data.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="active page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_data.html#data-types-and-records" class="header">Data types and records</a>
+  <ul>
+    <li><a href="language_data.html#custom-data-types" class="header">Custom data types</a>
+    <ul>
+      <li><a href="language_data.html#structs" class="header">Structs</a></li>
+      <li><a href="language_data.html#default-fields" class="header">Default fields</a></li>
+      <li><a href="language_data.html#field-shorthand" class="header">Field shorthand</a></li>
+    </ul></li>
+    <li><a href="language_data.html#record-updates-and-patterns" class="header">Record updates and patterns</a></li>
+    <li><a href="language_data.html#type-parameters" class="header">Type parameters</a></li>
+    <li><a href="language_data.html#tuples" class="header">Tuples</a></li>
+    <li><a href="language_data.html#enums" class="header">Enums</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Data types and records</li>
+</ul></nav>
+<article>
+<h1><a href="#data-types-and-records" name="data-types-and-records" class="anchor"><span class="anchor-link"></span></a>Data types and records</h1>
+<p>Use a struct for a value with several fields, a tuple for a short group of values and an enum for a choice between alternatives.</p>
+<h2><a href="#custom-data-types" name="custom-data-types" class="anchor"><span class="anchor-link"></span></a>Custom data types</h2>
+<p>A <code>struct</code> has one constructor. An <code>enum</code> can have several. Both the type name and the constructor names begin with a capital letter.</p>
+<h3><a href="#structs" name="structs" class="anchor"><span class="anchor-link"></span></a>Structs</h3>
+<p>A struct constructor has the same name as the type. Here each <code>File</code> has four fields, including a <code>HashResult</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct HashResult(as_string: String)
+
+struct File(name: String, modified_time: Int, size: Int, hash: HashResult)
+</code></pre>
+<p>You can call a constructor as a function or give it named fields. The positional call <code>HashResult(&quot;...&quot;)</code> is easy to read with one field. For <code>File</code>, prefer a record so readers can distinguish the two integers.</p>
+<pre class="prettyprint"><code class="language-bosatsu">my_file = File {
+  name: &quot;readme.txt&quot;,
+  modified_time: 1540951025,
+  size: 10240,
+  hash: HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;)
+}
+</code></pre>
+<p>Use one form per constructor call. You can nest a positional call inside a record, as with <code>HashResult</code> above. See <a href="idiomatic_bosatsu.html#prefer-records-for-large-structs">when to name fields</a> for examples of choosing between positional and record syntax.</p>
+<h3><a href="#default-fields" name="default-fields" class="anchor"><span class="anchor-link"></span></a>Default fields</h3>
+<p>Struct and enum constructors can give fields default values.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Rec(a: Int, b: Int = 10)
+</code></pre>
+<p>Defaults are only applied when using record syntax (<code>Rec { ... }</code>), and only for omitted fields. Positional constructor calls (<code>Rec(...)</code>) do not fill defaults.</p>
+<p>The compiler checks two rules for defaults.</p>
+<ol>
+  <li>A field with a default must have an explicit type annotation.</li>
+  <li>A default expression may only reference imports, or top-level values defined earlier in the same file (including earlier defaults). It may not reference constructor parameters, including earlier parameters.</li>
+</ol>
+<p>Here <code>Rec { a: 3 }</code> gives <code>b</code> its default of <code>10</code>. Writing <code>Rec {}</code> would leave <code>a</code> missing. You can use empty braces when <strong>every</strong> field has a default. The name <code>Rec</code> by itself refers to the constructor function. <code>Rec()</code> is not constructor syntax.</p>
+<h3><a href="#field-shorthand" name="field-shorthand" class="anchor"><span class="anchor-link"></span></a>Field shorthand</h3>
+<p>If a value is already in scope with the same name as a field, write the name once.</p>
+<pre class="prettyprint"><code class="language-bosatsu">name = &quot;readme.txt&quot;
+size = 10240
+hash = HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;)
+
+my_file_rec = File { name, modified_time: 1540951025, size, hash }
+</code></pre>
+<h2><a href="#record-updates-and-patterns" name="record-updates-and-patterns" class="anchor"><span class="anchor-link"></span></a>Record updates and patterns</h2>
+<p>Use <code>..base</code> to copy unchanged fields from an existing value.</p>
+<pre class="prettyprint"><code class="language-bosatsu">base = File {
+  name: &quot;readme.txt&quot;,
+  modified_time: 1540951025,
+  size: 10240,
+  hash: HashResult(&quot;b9f32037daab5a0aff8e437ff1dd0f0d&quot;),
+}
+
+smaller = File { size: 4096, ..base }
+</code></pre>
+<p>In <code>File { size: 4096, ..base }</code>, explicitly listed fields override values from <code>base</code>, and omitted fields are copied from <code>base</code>.</p>
+<p>These rules apply to record updates.</p>
+<ol>
+  <li>They are written with <code>..expr</code> in record construction syntax.</li>
+  <li><code>...</code> is only for patterns (not construction).</li>
+  <li>You must explicitly set at least one field.</li>
+  <li>At least one field must be copied from the base expression.</li>
+  <li>Updates are supported on single-constructor types (for example, <code>struct</code>s).</li>
+</ol>
+<p>To read a few fields, use a record pattern. Since <code>File</code> has just one constructor, the pattern covers every <code>File</code> and works in a binding.</p>
+<pre class="prettyprint"><code class="language-bosatsu">File { name, size: bytes, ... } = my_file
+</code></pre>
+<p><code>name</code> keeps its field name, <code>size: bytes</code> binds the size to <code>bytes</code> and <code>...</code> ignores all other fields. You can also use positional patterns. <code>File(name, ...)</code> takes the first field, and <code>File(_, _, bytes, _)</code> takes the third. Named patterns save you from counting positions.</p>
+<p>Use the same record pattern inside a <code>match</code> when there are several possible shapes.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def file_name(file: Option[File]) -&gt; String:
+  match file:
+    case Some(File { name, ... }): name
+    case None: &quot;untitled&quot;
+</code></pre>
+<h2><a href="#type-parameters" name="type-parameters" class="anchor"><span class="anchor-link"></span></a>Type parameters</h2>
+<p>An unannotated field introduces its own type parameter. To require two fields to have the same type, give both the same type variable.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Entry(key, value)
+
+num_str = Entry(1, &quot;1&quot;)
+
+struct Pair(fst: a, snd: a)
+
+neg = Pair(1, -1)
+</code></pre>
+<p>Bosatsu infers parameters from left to right. List them explicitly to change the order. Here the type of <code>snd</code> comes first.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Tuple[a, b](fst: b, snd: a)
+</code></pre>
+<h2><a href="#tuples" name="tuples" class="anchor"><span class="anchor-link"></span></a>Tuples</h2>
+<p>A tuple has a fixed size and each position can hold a different type. You can take a tuple apart in a binding or a pattern.</p>
+<pre class="prettyprint"><code class="language-bosatsu">triple = (1, &quot;2&quot;, [&quot;three&quot;])
+(a, b, c) = triple
+
+second = match triple:
+  case (_, middle, _): middle
+</code></pre>
+<p>The 0-arity tuple is written <code>()</code> and has type <code>Unit</code>. Predef provides <code>Tuple1</code> through <code>Tuple32</code> with fields <code>item1</code>, <code>item2</code> and so on. Use a record pattern to select a particular field.</p>
+<pre class="prettyprint"><code class="language-bosatsu">Tuple3 { item2, ... } = (1, 2, 3)
+# now item2 = 2
+</code></pre>
+<p>This pattern is handy when you only need specific tuple positions.</p>
+<h2><a href="#enums" name="enums" class="anchor"><span class="anchor-link"></span></a>Enums</h2>
+<p>An <code>enum</code> is a sum type, like an enum in Rust or a sealed trait with subclasses in Scala. Here is the shape of the built-in <code>Option</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">enum Option:
+  None, Some(get)
+</code></pre>
+<p>In this example, we have omitted the type for <code>get</code>, so it can be any type. There is thus one type parameter on <code>Option</code> because <code>Some</code> requires it.</p>
+<p>Constructors in the same enum share type variables. Use the same name to require the same type in both branches.</p>
+<pre class="prettyprint"><code class="language-bosatsu">enum GoodOrBad:
+  Bad(bad: a), Good(good: a)
+</code></pre>
+<p>In the above example, <code>GoodOrBad</code> has a single type parameter <code>a</code>. So <code>Bad(1)</code> and <code>Good(1)</code> are of the same type.</p>
+<p>For a type that contains another value of its own type, see <a href="language_types.html#limited-recursion-in-custom-data-types">recursive data types</a>. To distinguish constructors, <a href="language_patterns.html#pattern-matching-on-custom-types">match on the value</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_data.md">Page source</a>
+<span>Next <a href="language_patterns.html">Pattern matching</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

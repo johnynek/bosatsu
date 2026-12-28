@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Values and bindings · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_values.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="active page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_values.html#values-and-bindings" class="header">Values and bindings</a>
+  <ul>
+    <li><a href="language_values.html#literals" class="header">Literals</a>
+    <ul>
+      <li><a href="language_values.html#signed-big-integers" class="header">Signed big integers</a></li>
+      <li><a href="language_values.html#unicode-strings" class="header">Unicode strings</a></li>
+      <li><a href="language_values.html#character-literals" class="header">Character literals</a></li>
+      <li><a href="language_values.html#lists-and-list-comprehensions" class="header">Lists and list comprehensions</a></li>
+      <li><a href="language_values.html#dictionary-literals-and-comprehensions" class="header">Dictionary literals and comprehensions</a></li>
+    </ul></li>
+    <li><a href="language_values.html#bindings" class="header">Bindings</a>
+    <ul>
+      <li><a href="language_values.html#naming-style" class="header">Naming style</a></li>
+      <li><a href="language_values.html#block-expressions" class="header">Block expressions</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Values and bindings</li>
+</ul></nav>
+<article>
+<h1><a href="#values-and-bindings" name="values-and-bindings" class="anchor"><span class="anchor-link"></span></a>Values and bindings</h1>
+<p>A name in Bosatsu refers to a value. In <code>animals = [&quot;dog&quot;, &quot;cat&quot;]</code>, the right side creates a list and the left side binds the name <code>animals</code> to it. You can build a longer list without changing the first one.</p>
+<h2><a href="#literals" name="literals" class="anchor"><span class="anchor-link"></span></a>Literals</h2>
+<h3><a href="#signed-big-integers" name="signed-big-integers" class="anchor"><span class="anchor-link"></span></a>Signed big integers</h3>
+<p>An <code>Int</code> can grow as large as memory allows. For fixed-width arithmetic, see <a href="idiomatic_bosatsu.html#choose-between-int-and-int64">when to use <code>Int64</code></a>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">x = 1
+y = 42
+z = -1024
+</code></pre>
+<h3><a href="#unicode-strings" name="unicode-strings" class="anchor"><span class="anchor-link"></span></a>Unicode strings</h3>
+<p>Write Unicode strings in single or double quotes. Save the source file as UTF-8.</p>
+<pre class="prettyprint"><code class="language-bosatsu">message1 = &#39;bar&#39;
+message2 = &quot;this has &#39;single quotes&#39;&quot;
+</code></pre>
+<p>In a string, interpolate a <code>String</code> with <code>${animal}</code> or a <code>Char</code> with <code>$.{letter}</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">profile = &quot;my favorite animal is ${animal}&quot;
+first = &quot;first letter: $.{letter}&quot;
+</code></pre>
+<h3><a href="#character-literals" name="character-literals" class="anchor"><span class="anchor-link"></span></a>Character literals</h3>
+<p>A <code>Char</code> holds one Unicode code point. Put a dot before the opening quote.</p>
+<pre class="prettyprint"><code class="language-bosatsu">letter = .&#39;x&#39;
+</code></pre>
+<h3><a href="#lists-and-list-comprehensions" name="lists-and-list-comprehensions" class="anchor"><span class="anchor-link"></span></a>Lists and list comprehensions</h3>
+<p>Use square brackets for a list. All its elements have the same type.</p>
+<pre class="prettyprint"><code class="language-bosatsu">favorite_animals = [&quot;elephant&quot;, &quot;humpback whale&quot;, &quot;dog&quot;]
+</code></pre>
+<p>Lists are immutable. Splice an existing list into a new one with <code>*</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">new_favorites = [&quot;mammoth&quot;, *favorite_animals]
+</code></pre>
+<p>A comprehension builds a list by evaluating an expression for each input.</p>
+<pre class="prettyprint"><code class="language-bosatsu">squares = [mul(i, i) for i in range(10)]
+</code></pre>
+<p>Use <a href="language_patterns.html">pattern matching</a> to take a list apart. The second branch covers the empty list.</p>
+<pre class="prettyprint"><code class="language-bosatsu">top_animal = match new_favorites:
+  case [most_fav, *_]: most_fav
+  case []: &quot;no favorites, :(&quot;
+</code></pre>
+<h3><a href="#dictionary-literals-and-comprehensions" name="dictionary-literals-and-comprehensions" class="anchor"><span class="anchor-link"></span></a>Dictionary literals and comprehensions</h3>
+<p>A <code>Dict[k, v]</code> maps keys of type <code>k</code> to values of type <code>v</code>. Literals and comprehensions default to <code>String</code> keys. The empty literal <code>{}</code> is equivalent to <code>string_Dict</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">ages = {&quot;mammoth&quot;: 4000, &quot;dog&quot;: 12}
+name_lengths = {name: length_String(name) for name in favorite_animals}
+</code></pre>
+<p>Use <code>..base</code> at the end of a literal to start with an existing dictionary. The new dictionary inherits the key ordering and keeps any entries you don&rsquo;t replace. The original dictionary stays unchanged.</p>
+<pre class="prettyprint"><code class="language-bosatsu">updated = {&quot;dog&quot;: 13, &quot;cat&quot;: 5, ..ages}
+# updated.items() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13), (&quot;mammoth&quot;, 4000)]
+</code></pre>
+<p>For integer keys, start with <code>int_Dict</code>. Both <code>int_Dict</code> and <code>string_Dict</code> are available from Predef and can hold values of any one type.</p>
+<pre class="prettyprint"><code class="language-bosatsu">names = {1: &quot;one&quot;, 2: &quot;two&quot;, ..int_Dict}
+squares = {i: mul(i, i) for i in range(5), ..int_Dict}
+odds = {
+  i: v for (i, v) in squares.items() if eq_Int(mod_Int(i, 2), 1),
+  ..int_Dict
+}
+# odds.items() is [(1, 1), (3, 9)]
+</code></pre>
+<p>Write at most one <code>..base</code>, after one or more entries or after the entire comprehension, including any <code>if</code> filter. Bosatsu evaluates the base once, outside the scope of the loop variables. If the loop produces no entries, the result is the base.</p>
+<p>To choose your own ordering, pass an <code>Order</code> to <code>empty_Dict</code>. For example, you can reverse the order of integer keys by swapping the arguments to <code>cmp_Int</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">descending = Order((x, y) -&gt; cmp_Int(y, x))
+codes = {200: &quot;OK&quot;, 404: &quot;Missing&quot;, ..empty_Dict(descending)}
+# codes.items() is [(404, &quot;Missing&quot;), (200, &quot;OK&quot;)]
+</code></pre>
+<p>Other empty dictionaries are available as imports.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Char import char_Dict
+from Bosatsu/Num/Int64 import int64_Dict
+from Bosatsu/Num/Float64 import float64_Dict
+</code></pre>
+<p>Entries are inserted into the base in order, exactly like chained <code>add_key</code> calls. When the ordering compares two keys as equal, the later value replaces the earlier one. A comprehension inserts in iteration order and skips entries excluded by its filter. All three of these map <code>&quot;k&quot;</code> to <code>2</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">literal = {&quot;k&quot;: 1, &quot;k&quot;: 2}
+comprehension = {&quot;k&quot;: n for n in [1, 2]}
+explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&quot;, 2)
+</code></pre>
+<p>Earlier versions kept the first value when a literal repeated a key, while comprehensions kept the last. A literal that relied on that should drop its later duplicate entries.</p>
+<h2><a href="#bindings" name="bindings" class="anchor"><span class="anchor-link"></span></a>Bindings</h2>
+<p>Value names start with a lowercase letter. A new binding can reuse a name in scope. This is called <em>shadowing</em>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def increment_by_2(x):
+  x = add(x, 1)
+  x = add(x, 1)
+  x
+</code></pre>
+<p>With <code>increment_by_2(3)</code>, the three bindings of <code>x</code> hold <code>3</code>, <code>4</code> and <code>5</code>. Each line reads the previous binding and introduces a fresh one. A function that captured the first <code>x</code> still sees <code>3</code>.</p>
+<p>Inside a <code>def</code> or a top-level binding, a local binding or <code>match</code> pattern that shadows a name must keep its type. Function and lambda parameters can introduce a new binding of a different type.</p>
+<h3><a href="#naming-style" name="naming-style" class="anchor"><span class="anchor-link"></span></a>Naming style</h3>
+<p>Use <code>UpperCamelCase</code> for types and constructors and <code>snake_case</code> for functions, values, parameters and locals. When callers need to distinguish operations by type, put the full type name last, as in <code>words.map_List(length_String)</code>. Keep names like <code>open_file</code> short. Use <code>as</code> for a clash specific to one file. See <a href="naming_conventions.html">Naming Bosatsu APIs</a> for the decision rules.</p>
+<h3><a href="#block-expressions" name="block-expressions" class="anchor"><span class="anchor-link"></span></a>Block expressions</h3>
+<p>You can group a sequence of bindings and defs in parentheses to produce a value. The last expression gives the result.</p>
+<pre class="prettyprint"><code class="language-bosatsu">result = (
+  x = 1
+  y = x.add(1)
+  (x, y)
+)
+</code></pre>
+<p>For more ways to bind names, see <a href="language_functions.html#functions">function parameters</a> and <a href="language_data.html#record-updates-and-patterns">record patterns</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_values.md">Page source</a>
+<span>Next <a href="language_functions.html">Functions and calls</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

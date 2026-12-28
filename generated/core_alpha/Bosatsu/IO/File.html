@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../../../../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../../../../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../../../../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../../../../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../../../../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../../../../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../../../../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../../../../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../../../../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../../../../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../../../../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../../../../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -102,7 +112,24 @@ Bosatsu
   <ul>
     <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../../../../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../../../../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../../../../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../../../../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../../../../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../../../../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../../../../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../../../../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../../../../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../../../../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../../../../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../../../../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../../../../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../../../../design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -114,8 +141,68 @@ Bosatsu
   <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#bosatsu-io-file" class="header"><code>Bosatsu/IO/File</code></a>
   <ul>
     <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#index" class="header">Index</a></li>
-    <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#types" class="header">Types</a></li>
-    <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#values" class="header">Values</a></li>
+    <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#types" class="header">Types</a>
+    <ul>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#creationmode" class="header"><code>CreationMode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#filekind" class="header"><code>FileKind</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#filestat" class="header"><code>FileStat</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#openmode" class="header"><code>OpenMode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#posixmode" class="header"><code>PosixMode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#renamemode" class="header"><code>RenameMode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#tempfile" class="header"><code>TempFile</code></a></li>
+    </ul></li>
+    <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#values" class="header">Values</a>
+    <ul>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#canonicalize" class="header"><code>canonicalize</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-dir" class="header"><code>create_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-dir-at" class="header"><code>create_dir_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-file" class="header"><code>create_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-file-at" class="header"><code>create_file_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-hard-link" class="header"><code>create_hard_link</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-hard-link-at" class="header"><code>create_hard_link_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-symlink" class="header"><code>create_symlink</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-symlink-at" class="header"><code>create_symlink_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-temp-dir" class="header"><code>create_temp_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#create-temp-file" class="header"><code>create_temp_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#ensure-dirs" class="header"><code>ensure_dirs</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#ensure-dirs-no-follow" class="header"><code>ensure_dirs_no_follow</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#int-to-posixmode" class="header"><code>int_to_PosixMode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#list-dir" class="header"><code>list_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#list-dir-at" class="header"><code>list_dir_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#open-at" class="header"><code>open_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#open-dir" class="header"><code>open_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#open-dir-at" class="header"><code>open_dir_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#open-file" class="header"><code>open_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#open-file-follow" class="header"><code>open_file_follow</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#posix-mode-to-int" class="header"><code>posix_mode_to_Int</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#read-link" class="header"><code>read_link</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#read-link-at" class="header"><code>read_link_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-dir" class="header"><code>remove_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-dir-at" class="header"><code>remove_dir_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-file" class="header"><code>remove_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-file-at" class="header"><code>remove_file_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-tree" class="header"><code>remove_tree</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#remove-tree-at" class="header"><code>remove_tree_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#rename" class="header"><code>rename</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#rename-at" class="header"><code>rename_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#replace-file" class="header"><code>replace_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#replace-file-at" class="header"><code>replace_file_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#same-file" class="header"><code>same_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#seek" class="header"><code>seek</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#set-mode" class="header"><code>set_mode</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#set-mtime" class="header"><code>set_mtime</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#set-mtime-at" class="header"><code>set_mtime_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#stat" class="header"><code>stat</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#stat-at" class="header"><code>stat_at</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#stat-handle" class="header"><code>stat_handle</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#sync" class="header"><code>sync</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#truncate" class="header"><code>truncate</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#with-dir" class="header"><code>with_dir</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#with-file" class="header"><code>with_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#with-file-follow" class="header"><code>with_file_follow</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#with-new-file" class="header"><code>with_new_file</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/File.html#with-temp-file" class="header"><code>with_temp_file</code></a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>

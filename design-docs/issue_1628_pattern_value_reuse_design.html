@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,7 +79,33 @@ Bosatsu
   </ul></li>
   <li><a href="../reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="../contribute.html" class="page">Contribute</a>
@@ -113,8 +149,28 @@ Bosatsu
     <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#integration-point" class="header">Integration point</a></li>
     <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#why-semantics-are-preserved" class="header">Why semantics are preserved</a></li>
     <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#test-plan" class="header">Test plan</a></li>
-    <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-2-design-nested-subpattern-reuse" class="header">Phase 2 design: nested subpattern reuse</a></li>
-    <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-3-design-branch-subexpression-constructor-collision-reuse" class="header">Phase 3 design: branch subexpression constructor-collision reuse</a></li>
+    <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-2-design-nested-subpattern-reuse" class="header">Phase 2 design: nested subpattern reuse</a>
+    <ul>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#core-idea-nested-subpattern-reuse-" class="header">Core idea (nested subpattern reuse)</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#candidate-discovery" class="header">Candidate discovery</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#structural-matcher-for-phase-2" class="header">Structural matcher for phase 2</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#pattern-rewrite-mechanics" class="header">Pattern rewrite mechanics</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#name-hygiene-and-shadowing" class="header">Name hygiene and shadowing</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#integration-in-normalization-flow" class="header">Integration in normalization flow</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#safety-and-semantics" class="header">Safety and semantics</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-2-tests" class="header">Phase-2 tests</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#optional-phase-2b" class="header">Optional phase-2b</a></li>
+    </ul></li>
+    <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-3-design-branch-subexpression-constructor-collision-reuse" class="header">Phase 3 design: branch subexpression constructor-collision reuse</a>
+    <ul>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#core-idea-subexpression-constructor-collision-reuse-" class="header">Core idea (subexpression constructor-collision reuse)</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#candidate-extraction" class="header">Candidate extraction</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#replacing-subexpressions" class="header">Replacing subexpressions</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#pattern-updates-required-for-replacement" class="header">Pattern updates required for replacement</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#integration-order" class="header">Integration order</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#scope-and-profitability-guardrails" class="header">Scope and profitability guardrails</a></li>
+      <li><a href="../design-docs/issue_1628_pattern_value_reuse_design.html#phase-3-tests" class="header">Phase-3 tests</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>

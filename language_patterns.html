@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pattern matching · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_patterns.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="active page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_patterns.html#pattern-matching" class="header">Pattern matching</a>
+  <ul>
+    <li><a href="language_patterns.html#matching-strings-and-lists" class="header">Matching strings and lists</a></li>
+    <li><a href="language_patterns.html#guards-and-fallbacks" class="header">Guards and fallbacks</a>
+    <ul>
+      <li><a href="language_patterns.html#bindings-in-a-branch-guard" class="header">Bindings in a branch guard</a></li>
+    </ul></li>
+    <li><a href="language_patterns.html#testing-a-pattern-with-matches" class="header">Testing a pattern with <code>matches</code></a>
+    <ul>
+      <li><a href="language_patterns.html#conditional-expressions" class="header">Conditional expressions</a></li>
+    </ul></li>
+    <li><a href="language_patterns.html#naming-and-annotating-a-pattern" class="header">Naming and annotating a pattern</a></li>
+    <li><a href="language_patterns.html#pattern-matching-on-custom-types" class="header">Pattern matching on custom types</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Pattern matching</li>
+</ul></nav>
+<article>
+<h1><a href="#pattern-matching" name="pattern-matching" class="anchor"><span class="anchor-link"></span></a>Pattern matching</h1>
+<p>Use <code>match</code> to choose a branch and bind names to parts of a value. Bosatsu tries the branches in order. The first successful branch determines the result. Every possible input must have a branch. If you miss one, the compiler tells you which cases are missing.</p>
+<h2><a href="#matching-strings-and-lists" name="matching-strings-and-lists" class="anchor"><span class="anchor-link"></span></a>Matching strings and lists</h2>
+<p>Use <code>case</code> for a pattern and <code>else</code> for an unconditional fallback. The wildcard <code>_</code> matches any value without giving it a name.</p>
+<p>In string patterns, <code>${name}</code> binds a substring and <code>$.{name}</code> binds a single <code>Char</code>. Use <code>_</code> to ignore the matched part.</p>
+<pre class="prettyprint"><code class="language-bosatsu">case &quot;${_}$.{c}&quot;: c
+</code></pre>
+<p>List patterns support &ldquo;globs&rdquo; using <code>*</code>. <code>*_</code> matches any (possibly empty) sublist, and <code>*name</code> binds that sublist. Globs can appear anywhere in the list.</p>
+<pre class="prettyprint"><code class="language-bosatsu">case [*_, True, *_]: &quot;contains True&quot;
+</code></pre>
+<p>You can nest a string pattern inside a list pattern. This function extracts the name from either <code>get size</code> or <code>get=size</code>. The fallback handles an empty list, a bare <code>get</code> or a different command.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Demo/Commands
+
+def key(args: List[String]) -&gt; Option[String]:
+  match args:
+    case [&quot;get&quot;, name, *_]: Some(name)
+    case [&quot;get=${name}&quot;, *_]: Some(name)
+    else: None
+
+tests = TestSuite(&quot;get&quot;, [
+  Assertion(key([&quot;get&quot;, &quot;size&quot;]) matches Some(&quot;size&quot;), &quot;two words&quot;),
+  Assertion(key([&quot;get=size&quot;]) matches Some(&quot;size&quot;), &quot;one word&quot;),
+  Assertion(key([]) matches None, &quot;empty input&quot;),
+])
+</code></pre>
+<p>The first <code>*_</code> in the next example skips up to the first <code>True</code>. The inner <code>match</code> examines the remaining list, <code>[True]</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">result = match [False, True, True]:
+  case [*_, True, *tail]:
+    match tail:
+      case []: &quot;True with tail empty&quot;
+      case [True]: &quot;True with tail == [True] (this branch matches)&quot;
+      else: &quot;True with something else&quot;
+  else: &quot;all items are false, or the list is empty&quot;
+</code></pre>
+<h2><a href="#guards-and-fallbacks" name="guards-and-fallbacks" class="anchor"><span class="anchor-link"></span></a>Guards and fallbacks</h2>
+<p><code>match</code>, <code>recur</code>, and <code>loop</code> branches can also have guards.</p>
+<pre class="prettyprint"><code class="language-bosatsu">label = match Some(1):
+  case Some(v) if v.eq_Int(0): &quot;zero&quot;
+  case Some(v): &quot;non-zero ${int_to_String(v)}&quot;
+  case None: &quot;none&quot;
+</code></pre>
+<p>Guards run after the pattern matches, in the same scope as the pattern bindings. The guard expression must have type <code>Bool</code>. If the guard is <code>False</code>, matching continues with the next branch. Leave at least one space between a pattern and its <code>if</code>.</p>
+<p>In an indented branch list, <code>if condition:</code> means <code>case _ if condition:</code>, and <code>else:</code> means <code>case _:</code>. Use <code>if</code> when the condition can use names already in scope. You can mix <code>case</code> and <code>if</code> in any order. Write <code>if</code> for each condition and put <code>else</code>, if present, last. The first successful branch runs. A match whose unguarded patterns already cover every value can omit <code>else</code>. An inline branch list, such as <code>match x: case _: x</code>, uses <code>case</code> branches. When a match is nested in an <code>if</code>, an <code>else</code> at the match&rsquo;s branch indentation belongs to the match. Align the enclosing <code>else</code> with its <code>if</code> to keep the two fallbacks distinct.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def describe(n: Int) -&gt; String:
+  match n:
+    case 0: &quot;zero&quot;
+    if cmp_Int(n, 0) matches LT: &quot;negative&quot;
+    else: &quot;positive&quot;
+</code></pre>
+<h3><a href="#bindings-in-a-branch-guard" name="bindings-in-a-branch-guard" class="anchor"><span class="anchor-link"></span></a>Bindings in a branch guard</h3>
+<p>If the whole branch guard is a <code>matches</code> condition, it behaves like a branch-local conditional match.</p>
+<pre class="prettyprint"><code class="language-bosatsu">match foo:
+  case (x, y) if as_even(x) matches Some(even_x):
+    use(y, even_x)
+  else:
+    fallback
+</code></pre>
+<p>The outer pattern runs first, then the <code>matches</code> scrutinee runs once for that branch attempt. Any names bound by the inner <code>matches</code> pattern are available in that <code>matches</code> guard, if it has one, and in the same branch body only. They are not available in later branches or after the whole <code>match</code>.</p>
+<p>This extra scope opens only when the entire branch guard is that <code>matches</code> form. If a <code>matches</code> appears inside a larger boolean expression, it behaves like an ordinary boolean subexpression and its pattern bindings stay local to that subexpression.</p>
+<p>For totality checking, these branch-guard <code>matches</code> forms are still treated as guarded unless the inner <code>matches</code> is trivially guaranteed to succeed, such as <code>value matches name</code> with no inner guard. In all other cases, keep an unguarded fallback branch.</p>
+<h2><a href="#testing-a-pattern-with-matches" name="testing-a-pattern-with-matches" class="anchor"><span class="anchor-link"></span></a>Testing a pattern with <code>matches</code></h2>
+<p>Use <code>matches</code> when you only want a <code>Bool</code>. These expressions agree.</p>
+<pre class="prettyprint"><code class="language-bosatsu">long = match [&quot;foo&quot;, &quot;bar&quot;]:
+  case [&quot;foo&quot;, *_]: True
+  else: False
+
+short = [&quot;foo&quot;, &quot;bar&quot;] matches [&quot;foo&quot;, *_]
+</code></pre>
+<p>A <code>matches</code> expression can include a guard.</p>
+<pre class="prettyprint"><code class="language-bosatsu">is_even = x -&gt; x.mod_Int(2).eq_Int(0)
+contains_even = [1, 2, 3] matches [*_, x, *_] if is_even(x)
+</code></pre>
+<p>Any names bound by the pattern are only in scope inside that guard. They are not available after the <code>matches</code> expression itself.</p>
+<p>A ternary expression can include a guarded <code>matches</code> without extra parentheses.</p>
+<pre class="prettyprint"><code class="language-bosatsu">result = xs matches [*_, x, *_] if pred(x) else fallback
+</code></pre>
+<p>This is equivalent to <code>True if (xs matches [*_, x, *_] if pred(x)) else fallback</code>, so names from the pattern are available in <code>pred(x)</code> but not in <code>fallback</code>. If the guard itself is another guarded <code>matches</code>, add parentheses around the inner expression to make the grouping explicit.</p>
+<h3><a href="#conditional-expressions" name="conditional-expressions" class="anchor"><span class="anchor-link"></span></a>Conditional expressions</h3>
+<p><code>matches</code> can also appear directly as the condition of <code>if</code>, <code>elif</code>, and ternary expressions.</p>
+<pre class="prettyprint"><code class="language-bosatsu">if foo matches Some(a):
+  use(a)
+elif bar matches Some(b):
+  use_other(b)
+else:
+  fallback
+
+result = use(a) if foo matches Some(a) else fallback
+</code></pre>
+<p>These forms behave the same as writing the equivalent explicit <code>match</code>, so any names bound by the pattern are available in the <code>matches</code> guard and the corresponding true arm only. They are not available in later <code>elif</code> branches, the <code>else</code> branch, or after the whole conditional.</p>
+<h2><a href="#naming-and-annotating-a-pattern" name="naming-and-annotating-a-pattern" class="anchor"><span class="anchor-link"></span></a>Naming and annotating a pattern</h2>
+<p>Patterns can bind the matched value with <code>as</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">case Some(v) as whole: whole
+case [*_, 4 as four]: four
+</code></pre>
+<p>Patterns can also be annotated with types using <code>pattern: Type</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">case (_: Int) as last: last
+</code></pre>
+<p>These annotations guide type inference. Bosatsu resolves the type at compile time.</p>
+<h2><a href="#pattern-matching-on-custom-types" name="pattern-matching-on-custom-types" class="anchor"><span class="anchor-link"></span></a>Pattern matching on custom types</h2>
+<p>A pattern can use any <a href="language_data.html">constructor</a> in scope. Nest patterns to reach inside a constructor, or combine them with <code>|</code>. In a union, each alternative must bind the same names with the same types.</p>
+<pre class="prettyprint"><code class="language-bosatsu">enum Either: Left(a), Right(b)
+
+def choose(y: Either[Either[a, b], a]) -&gt; Option[a]:
+  match y:
+    case Left(Left(x)) | Right(x): Some(x)
+    case Left(Right(_)): None
+</code></pre>
+<p>If a single pattern covers every possibility, use it in a binding. Here both constructors carry the same type, so <code>x</code> has type <code>a</code> regardless of which side matched.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def merge(y: Either[a, a]) -&gt; a:
+  Left(x) | Right(x) = y
+  x
+</code></pre>
+<p>For help choosing between <code>if</code>, <code>matches</code> and <code>match</code>, see <a href="idiomatic_bosatsu.html#choose-a-branch">Idiomatic Bosatsu</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_patterns.md">Page source</a>
+<span>Next <a href="language_recursion.html">Loops and recursion</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

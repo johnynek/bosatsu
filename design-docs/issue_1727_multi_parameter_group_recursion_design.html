@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,7 +79,33 @@ Bosatsu
   </ul></li>
   <li><a href="../reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="../contribute.html" class="page">Contribute</a>
@@ -107,7 +143,13 @@ Bosatsu
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#problem-statement" class="header">Problem statement</a></li>
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#current-behavior-summary" class="header">Current behavior summary</a></li>
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#where-this-rewrite-should-live" class="header">Where this rewrite should live</a></li>
-    <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#proposed-rewrite" class="header">Proposed rewrite</a></li>
+    <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#proposed-rewrite" class="header">Proposed rewrite</a>
+    <ul>
+      <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#high-level-transformation" class="header">High-level transformation</a></li>
+      <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#explicit-detection-in-typedexpr" class="header">Explicit detection in <code>TypedExpr</code></a></li>
+      <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#prefix-arguments-may-change" class="header">Prefix arguments may change</a></li>
+      <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#why-not-recurse-through-an-outer-function-reference-" class="header">Why not recurse through an outer-function reference?</a></li>
+    </ul></li>
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#integration-point" class="header">Integration point</a></li>
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#sketch-of-helper-api-and-invariants" class="header">Sketch of helper API and invariants</a></li>
     <li><a href="../design-docs/issue_1727_multi_parameter_group_recursion_design.html#correctness-notes" class="header">Correctness notes</a></li>

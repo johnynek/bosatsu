@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="../already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="../language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="../recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,7 +79,33 @@ Bosatsu
   </ul></li>
   <li><a href="../reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="../contribute.html" class="page">Contribute</a>
@@ -106,14 +142,38 @@ Bosatsu
   <ul>
     <li><a href="../design-docs/pattern_guards_design.html#goal" class="header">Goal</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#non-goals" class="header">Non-goals</a></li>
-    <li><a href="../design-docs/pattern_guards_design.html#literature-review" class="header">Literature Review</a></li>
+    <li><a href="../design-docs/pattern_guards_design.html#literature-review" class="header">Literature Review</a>
+    <ul>
+      <li><a href="../design-docs/pattern_guards_design.html#semantics-and-syntax" class="header">Semantics and syntax</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#exhaustiveness-and-guard-complexity" class="header">Exhaustiveness and guard complexity</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#compilation-literature" class="header">Compilation literature</a></li>
+    </ul></li>
     <li><a href="../design-docs/pattern_guards_design.html#proposed-bosatsu-semantics" class="header">Proposed Bosatsu Semantics</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#syntax" class="header">Syntax</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#dynamic-semantics" class="header">Dynamic semantics</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#typing-semantics" class="header">Typing semantics</a></li>
-    <li><a href="../design-docs/pattern_guards_design.html#core-design-decisions" class="header">Core Design Decisions</a></li>
-    <li><a href="../design-docs/pattern_guards_design.html#compiler-pipeline-impact" class="header">Compiler Pipeline Impact</a></li>
-    <li><a href="../design-docs/pattern_guards_design.html#matchless-design" class="header">Matchless Design</a></li>
+    <li><a href="../design-docs/pattern_guards_design.html#core-design-decisions" class="header">Core Design Decisions</a>
+    <ul>
+      <li><a href="../design-docs/pattern_guards_design.html#1-branch-model-becomes-explicit" class="header">1. Branch model becomes explicit</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#2-conservative-totality-policy" class="header">2. Conservative totality policy</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#3-pattern-set-algebra-stays-unchanged" class="header">3. Pattern set algebra stays unchanged</a></li>
+    </ul></li>
+    <li><a href="../design-docs/pattern_guards_design.html#compiler-pipeline-impact" class="header">Compiler Pipeline Impact</a>
+    <ul>
+      <li><a href="../design-docs/pattern_guards_design.html#parser-and-source-ast" class="header">Parser and source AST</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#type-inference-and-typed-ast" class="header">Type inference and typed AST</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#totality-and-errors" class="header">Totality and errors</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#recursion-and-lint-style-analyses" class="header">Recursion and lint-style analyses</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#typedexprnormalization-guard-aware-" class="header">TypedExprNormalization (guard-aware)</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#serialization" class="header">Serialization</a></li>
+    </ul></li>
+    <li><a href="../design-docs/pattern_guards_design.html#matchless-design" class="header">Matchless Design</a>
+    <ul>
+      <li><a href="../design-docs/pattern_guards_design.html#data-model" class="header">Data model</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#matrix-compilation" class="header">Matrix compilation</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#ordered-compiler-path" class="header">Ordered compiler path</a></li>
+      <li><a href="../design-docs/pattern_guards_design.html#mustmatch-optimization-impact" class="header"><code>mustMatch</code> optimization impact</a></li>
+    </ul></li>
     <li><a href="../design-docs/pattern_guards_design.html#trade-offs" class="header">Trade-offs</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#performance" class="header">Performance</a></li>
     <li><a href="../design-docs/pattern_guards_design.html#error-reporting" class="header">Error reporting</a></li>

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packages · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/language_packages.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="active page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="language_packages.html#packages" class="header">Packages</a>
+  <ul>
+    <li><a href="language_packages.html#source-files-and-packages" class="header">Source files and packages</a></li>
+    <li><a href="language_packages.html#public-dependencies" class="header">Public dependencies</a></li>
+    <li><a href="language_packages.html#the-bosatsu-predef" class="header">The Bosatsu Predef</a></li>
+    <li><a href="language_packages.html#exporting-constructors" class="header">Exporting constructors</a></li>
+    <li><a href="language_packages.html#value-usage-requirements" class="header">Value usage requirements</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li><a href="language_guide.html">Language Guide</a></li>
+  <li>Packages</li>
+</ul></nav>
+<article>
+<h1><a href="#packages" name="packages" class="anchor"><span class="anchor-link"></span></a>Packages</h1>
+<p>A package is the unit of imports and exports in Bosatsu. A <a href="library.html">library</a> can contain many packages. They can depend on each other as long as those dependencies form no cycles.</p>
+<h2><a href="#source-files-and-packages" name="source-files-and-packages" class="anchor"><span class="anchor-link"></span></a>Source files and packages</h2>
+<p>Begin a file with the name of its package. Names are private by default. Here <code>Animals/Favorites</code> exports the type <code>Animal</code>, its constructor and the list <code>mammals</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Animals/Favorites
+
+export (Animal(), mammals)
+
+struct Animal(name: String)
+mammals = [Animal(&quot;elephant&quot;), Animal(&quot;whale&quot;)]
+</code></pre>
+<p>In a second file, import the names you need. <code>Animals/Report</code> uses both exports but only publishes <code>most_fav</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Animals/Report
+
+from Animals/Favorites import Animal, mammals
+export most_fav
+exposes ()
+
+most_fav = match mammals:
+  case [Animal(name), *_]: name
+  case []: &quot;who knows?&quot;
+</code></pre>
+<p>The header tells you where each name comes from and which dependencies a caller will see. Import a type if you write its name in the file, including in a type annotation. If the compiler can infer it from an imported value, you can omit that type import.</p>
+<h2><a href="#public-dependencies" name="public-dependencies" class="anchor"><span class="anchor-link"></span></a>Public dependencies</h2>
+<p><code>Animals/Report</code> uses <code>Animal</code> internally, but clients only see a <code>String</code>. Now export the list itself. Its type, <code>List[Animal]</code>, makes <code>Animals/Favorites</code> part of the public interface, so declare that dependency with <code>exposes</code> after <code>export</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Animals/Public
+
+from Animals/Favorites import mammals
+export favorites
+exposes Animals/Favorites
+
+favorites = mammals
+</code></pre>
+<p><code>exposes</code> is checked against the typed exported API. Omitting it is the same as writing <code>exposes ()</code>. If you import a value whose type mentions an exposed package, the compiler can infer that type using the exposed package’s interface. To write a type or constructor name in your own source, import the name in that package as usual.</p>
+<h2><a href="#the-bosatsu-predef" name="the-bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>The Bosatsu Predef</h2>
+<p>Every package has access to <a href="generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a>. It includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code> and their functions. It also defines <a href="language_testing.html#testing"><code>Test</code></a>, <code>Assertion</code> and <code>TestSuite</code>.</p>
+<p>You can still import Predef names explicitly.</p>
+<p>Group imports with parentheses and rename with <code>as</code>. Even an operator is a function you can pass to a fold.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Shop/Totals
+
+from Bosatsu/Predef import (foldl_List as foldl, add as operator +)
+export total
+
+def total(prices: List[Int]) -&gt; Int:
+  prices.foldl(0, operator +)
+</code></pre>
+<h2><a href="#exporting-constructors" name="exporting-constructors" class="anchor"><span class="anchor-link"></span></a>Exporting constructors</h2>
+<p>Use <code>Type()</code> to export a type with its constructors. Export just <code>Type</code> to let callers name the type while keeping its representation private.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Great/Types
+
+export ClearOption(), OpaqueOption, fold_option, none_option, some_option
+
+enum ClearOption:
+  CNone, CSome(get)
+
+enum OpaqueOption:
+  ONone, OSome(get)
+
+none_option = ONone
+def some_option(a): OSome(a)
+
+def fold_option(opt, if_none, if_some):
+  match opt:
+    case ONone: if_none
+    case OSome(a): if_some(a)
+</code></pre>
+<p>A client can match on <code>CNone</code> or <code>CSome</code> directly. For <code>OpaqueOption</code> it must use <code>none_option</code>, <code>some_option</code> and <code>fold_option</code>. You can change how <code>OpaqueOption</code> is represented without changing client code.</p>
+<h2><a href="#value-usage-requirements" name="value-usage-requirements" class="anchor"><span class="anchor-link"></span></a>Value usage requirements</h2>
+<p>The compiler starts from three kinds of values and follows the names each one uses, including indirect uses.</p>
+<ol>
+  <li>an exported value</li>
+  <li>the package main value (the last top-level value in the package)</li>
+  <li>the <a href="language_testing.html#test-discovery">package test entry</a></li>
+</ol>
+<ul>
+  <li>if no <code>Bosatsu/Prog::ProgTest</code> exists, the last top-level  <code>Bosatsu/Predef::Test</code></li>
+  <li>if one or more <code>ProgTest</code> values exist, the last top-level <code>ProgTest</code></li>
+</ul>
+<p>If a top-level value is not reachable from any of those starting points, compilation fails with an unused-value error.</p>
+<p>This rule is intentional. Unused names are often caused by typos, mistaken refactors, or dead code that is no longer needed. Requiring explicit reachability adds a small amount of friction that catches these issues early.</p>
+<p>To discard a result explicitly, bind it to <code>_</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">_ = some_expression
+</code></pre>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_packages.md">Page source</a>
+<span>Next <a href="language_testing.html">Tests and effects</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

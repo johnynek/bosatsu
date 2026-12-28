@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="pythonistas.html" class="active page">Bosatsu for Pythonistas</a></li>
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,14 +79,57 @@ Bosatsu
   </ul></li>
   <li><a href="reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
   <ul>
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -93,7 +146,14 @@ Bosatsu
     <li><a href="pythonistas.html#choose-between-match-and-a-conditional" class="header">Choose between <code>match</code> and a conditional</a></li>
     <li><a href="pythonistas.html#read-a-fold-like-a-running-total" class="header">Read a fold like a running total</a></li>
     <li><a href="pythonistas.html#handle-text-from-a-customer" class="header">Handle text from a customer</a></li>
-    <li><a href="pythonistas.html#the-zen-of-python-in-bosatsu" class="header">The Zen of Python in Bosatsu</a></li>
+    <li><a href="pythonistas.html#the-zen-of-python-in-bosatsu" class="header">The Zen of Python in Bosatsu</a>
+    <ul>
+      <li><a href="pythonistas.html#one-obvious-way-" class="header">One obvious way?</a></li>
+      <li><a href="pythonistas.html#make-operations-explicit" class="header">Make operations explicit</a></li>
+      <li><a href="pythonistas.html#read-the-cost-of-recursion" class="header">Read the cost of recursion</a></li>
+      <li><a href="pythonistas.html#make-the-public-interface-explicit" class="header">Make the public interface explicit</a></li>
+      <li><a href="pythonistas.html#why-purity-is-practical" class="header">Why purity is practical</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -355,7 +415,7 @@ def receipt(order: Order) -&gt; String:
 <p>Suppose two functions share the same list of orders. In Python, even a list of frozen dataclasses can change. If one function calls <code>orders.pop()</code>, the other sees a shorter list. Bosatsu&rsquo;s immutable lists rule out this bug. You can pass the list to a new pricing function without first reading its implementation to check whether you need a defensive copy.</p>
 <p>Termination lets you trust a function&rsquo;s result type. Imagine a function with the signature <code>def cast[a, b](value: a) -&gt; b</code>. The caller could choose <code>Order</code> for <code>a</code> and any unrelated type for <code>b</code>. How could the function produce a value of whatever type the caller picks? In a language that permits it, a body that loops forever can satisfy the type checker without ever producing a result.</p>
 <p>Bosatsu checks that pure functions terminate. They can&rsquo;t throw an exception to escape the obligation either. You can&rsquo;t implement that universal cast in pure Bosatsu or supply a value of type <code>forall a. a</code> (a value of every possible type). As a codebase grows, you can rely on these guarantees across package boundaries.</p>
-<p>Effects are explicit too. Calling <code>println</code> builds a <a href="language_guide.html#purity-effects-and-prog"><code>Prog</code></a> that describes what to print. The runtime performs the work. A program can still wait for input indefinitely. For a quick look at the data in the browser, replace the final line of the original <code>Orders.bosatsu</code> with <code>preview = orders</code> and click <strong>evaluate</strong>.</p>
+<p>Effects are explicit too. Calling <code>println</code> builds a <a href="language_testing.html#purity-effects-and-prog"><code>Prog</code></a> that describes what to print. The runtime performs the work. A program can still wait for input indefinitely. For a quick look at the data in the browser, replace the final line of the original <code>Orders.bosatsu</code> with <code>preview = orders</code> and click <strong>evaluate</strong>.</p>
 <p>Continue with the <a href="language_guide.html">Language Guide</a> or try the <a href="already_functional.html">functional programming tour</a> to see how functions and recursion lead to the same checkout.</p>
 </article>
 <footer>

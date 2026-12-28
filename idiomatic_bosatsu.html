@@ -46,7 +46,17 @@ Bosatsu
     <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
     <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
-    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
     <li><a href="idiomatic_bosatsu.html" class="active page">Idiomatic Bosatsu</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
     <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
@@ -69,14 +79,57 @@ Bosatsu
   </ul></li>
   <li><a href="reference.html" class="page">Reference</a>
   <ul>
-    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
   <ul>
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
-    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
   </ul></li>
 </ul>
 </details>
@@ -183,7 +236,7 @@ labels = [label(n) for n in [-1, 0, 1, 2]]</code></pre>
     </tr>
   </tbody>
 </table>
-<p>If every branch just tests a condition, use <code>if</code>, <code>elif</code> and <code>else</code> on their own. When you need a recursive call, keep the <code>loop</code> or <code>recur</code> and put the tests inside it, as in <a href="language_guide.html#loops-with-recur-and-loop-"><code>count_down</code></a>.</p>
+<p>If every branch just tests a condition, use <code>if</code>, <code>elif</code> and <code>else</code> on their own. When you need a recursive call, keep the <code>loop</code> or <code>recur</code> and put the tests inside it, as in <a href="language_recursion.html#counting-down"><code>count_down</code></a>.</p>
 <p>Keep <code>case</code> when the pattern binds a name the condition needs. Here the shop applies a credit only when it has a positive value.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L29-L34" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">def usable_credit(credit: Option[Int]) -&gt; Int:
   match credit:
@@ -192,12 +245,12 @@ labels = [label(n) for n in [-1, 0, 1, 2]]</code></pre>
 
 credits = [usable_credit(c) for c in [None, Some(-1), Some(5)]]</code></pre>
 <p>The guard can fail even when the value is <code>Some(n)</code>. The <code>else</code> covers both <code>None</code> and nonpositive credits. The result is <code>[0, 0, 5]</code>.</p>
-<p>The shorthand is specific to indented branches. Inline matches still use <code>case</code>. A wildcard <strong>inside</strong> a pattern, such as <code>Some(_)</code>, ignores a field while still requiring that constructor. See the <a href="language_guide.html#pattern-matching">pattern matching rules</a>.</p>
+<p>The shorthand is specific to indented branches. Inline matches still use <code>case</code>. A wildcard <strong>inside</strong> a pattern, such as <code>Some(_)</code>, ignores a field while still requiring that constructor. See the <a href="language_patterns.html">pattern matching rules</a>.</p>
 <h2><a href="#keep-calls-shallow" name="keep-calls-shallow" class="anchor"><span class="anchor-link"></span></a>Keep calls shallow</h2>
-<p><strong>Prefer the form that lets you read the steps in order with the least nesting.</strong> For a single call, <code>add(subtotal, fee)</code> is clear. When the result becomes the first argument of the next call, try <a href="language_guide.html#method-syntax">method syntax</a>.</p>
+<p><strong>Prefer the form that lets you read the steps in order with the least nesting.</strong> For a single call, <code>add(subtotal, fee)</code> is clear. When the result becomes the first argument of the next call, try <a href="language_functions.html#method-syntax">method syntax</a>.</p>
 <p>For example, <code>x.add(y).add(z).add(w)</code> is easier to follow than <code>add(x, add(y, add(z, w)))</code>. You can start at <code>x</code> and read straight across. If the chain gets long, give an intermediate result a name like <code>subtotal</code>.</p>
 <p>Watch the grouping. The chain expands to <code>add(add(add(x, y), z), w)</code>. Integer addition is commutative (you can swap operands) and associative (you can regroup them). Here it&rsquo;s associativity that keeps the sum the same. With subtraction, <code>x.sub(y).sub(z)</code> means <code>(x - y) - z</code>. Keep <code>sub(x, sub(y, z))</code> if you mean <code>x - (y - z)</code>.</p>
-<p>Use <a href="language_guide.html#left-apply-syntax">left-apply</a> (<code>&lt;-</code>) for the same reason when the nesting comes from callbacks. Suppose we want both pickup and shipping prices for each subtotal.</p>
+<p>Use <a href="language_functions.html#left-apply-syntax">left-apply</a> (<code>&lt;-</code>) for the same reason when the nesting comes from callbacks. Suppose we want both pickup and shipping prices for each subtotal.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/idiomatic/Shipping.bosatsu#L38-L48" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">nested = flat_map_List([12, 8], subtotal -&gt;
   map_List([0, 5], charge -&gt; add(subtotal, charge))
 )
@@ -235,7 +288,7 @@ after_sale = weekend_fee(sale)</code></pre>
   <li><strong>Read.</strong> <code>Rates { weekend, ... } = rates</code> tells you which field you  want. With <code>Rates(_, _, _, weekend, _) = rates</code>, you need to count  positions and check the declaration.</li>
   <li><strong>Update.</strong> <code>Rates { standard: 3, ..base }</code> copies the other fields  into a new value. The sale keeps the weekend fee at <code>4</code>. Rebuilding  the record with just the three required fields would reset that fee  to its default of <code>0</code>.</li>
 </ul>
-<p>Remember the dots by where they appear. In a construction, <code>..base</code> names the value to copy from. In a pattern, <code>...</code> ignores remaining fields. The <a href="language_guide.html#structs">struct rules</a> cover defaults and updates in detail.</p>
+<p>Remember the dots by where they appear. In a construction, <code>..base</code> names the value to copy from. In a pattern, <code>...</code> ignores remaining fields. The <a href="language_data.html#structs">struct rules</a> cover defaults and updates in detail.</p>
 <h2><a href="#choose-between-int-and-int64" name="choose-between-int-and-int64" class="anchor"><span class="anchor-link"></span></a>Choose between Int and Int64</h2>
 <p><strong>Start with <code>Int</code></strong> for prices, totals, counts and ordinary arithmetic. Choose <code>Int64</code> when you need a 64-bit word, such as a bit mask or a binary protocol field, or when an API requires it.</p>
 <p>Consider a total one greater than the largest signed 64-bit integer. A billing system should preserve the total or report that it doesn&rsquo;t fit. A protocol that specifies the low 64 bits has a different rule.</p>
@@ -297,9 +350,9 @@ summary = (fees.foldl_List(0, add), first_paid(fees))</code></pre>
 <p>A terminating function can still exhaust the stack. Generally reserve direct non-tail <code>recur</code> for depths at most logarithmic in the size of one argument, as in a balanced tree. For deeper recursion, consider <a href="generated/core_alpha/Bosatsu/Eval.html"><code>Bosatsu/Eval</code></a> for deferred pure work or <a href="generated/core_alpha/Bosatsu/Prog.html#value-recursive"><code>Bosatsu/Prog</code></a> for effectful steps. See <a href="recursion.html#stack-space-and-termination">stack space and termination</a>.</p>
 <h2><a href="#review-the-public-api" name="review-the-public-api" class="anchor"><span class="anchor-link"></span></a>Review the public API</h2>
 <ul>
-  <li>Write a call before choosing a name. Follow  <a href="naming_conventions.html">existing naming families</a> and put callbacks  last so callers can use <a href="language_guide.html#left-apply-syntax"><code>&lt;-</code></a>.</li>
+  <li>Write a call before choosing a name. Follow  <a href="naming_conventions.html">existing naming families</a> and put callbacks  last so callers can use <a href="language_functions.html#left-apply-syntax"><code>&lt;-</code></a>.</li>
   <li>Export <code>Rates</code> if clients only need to name the type. Export <code>Rates()</code>  when constructing and matching rates is part of the public contract.  Check which dependencies the <a href="dependencies.html#decide-who-needs-the-dependency">public signatures expose</a>.</li>
-  <li>Test the cases the type checker can&rsquo;t decide. A shipping charge of  <code>50</code> is just as well typed as <code>5</code>. Keep a <a href="language_guide.html#testing">test</a>  next to the rule that sets the price.</li>
+  <li>Test the cases the type checker can&rsquo;t decide. A shipping charge of  <code>50</code> is just as well typed as <code>5</code>. Keep a <a href="language_testing.html#testing">test</a>  next to the rule that sets the price.</li>
 </ul>
 <p>For an example of how a library applies these choices, see <a href="https://github.com/johnynek/zafu/blob/main/coding_style.md">Zafu&rsquo;s coding style</a>.</p>
 </article>
