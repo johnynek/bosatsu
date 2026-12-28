@@ -86,7 +86,7 @@ button {
   cursor: pointer;
 }
 
-button:hover { border-color: var(--muted); }
+button:enabled:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.55; cursor: default; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
@@ -118,10 +118,13 @@ select, input[type="text"] {
 
 /* --- top bar --- */
 
+/* The bar wraps at any width: how much it holds depends on the branch's
+   name. */
 .topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
@@ -133,11 +136,21 @@ select, input[type="text"] {
 .branch, .run-buttons {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .branch-label { color: var(--muted); font-size: 12px; }
 .branch-select { font-family: var(--mono); font-size: 13px; max-width: 16em; }
+
+.guide {
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.guide:hover { color: var(--text); text-decoration: underline; }
 
 /* --- prompt, notice and mismatch bars --- */
 
@@ -199,7 +212,11 @@ select, input[type="text"] {
   white-space: nowrap;
 }
 
-.tab:hover { color: var(--text); }
+.tab:enabled:hover { color: var(--text); }
+
+/* The strip cuts off what is drawn outside a tab, so the ring that shows
+   where the keyboard is goes inside it. The same holds for a choice below. */
+.tab:focus-visible, .choice:focus-visible { outline-offset: -2px; }
 
 .tab.active {
   background: var(--bg);
@@ -280,6 +297,54 @@ textarea.code:focus-visible { outline: none; }
 .status.ok { color: var(--green); }
 .status.failed { color: var(--red); }
 
+/* --- what to inspect: rows of choices, one of which is the one shown --- */
+
+.inspect {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.choices {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.choice {
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.choice:last-child { border-right: 0; }
+.choice[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.choice:not([aria-disabled="true"]):hover { color: var(--text); }
+/* The line between two choices is the box's, not a button's own border. */
+.choice:enabled:hover { border-color: var(--border); }
+
+.choice.shown {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* On a line of its own, under the choices. */
+.inspect-note {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 pre.output {
   flex: 1;
   min-height: 0;
@@ -323,6 +388,5 @@ pre.output {
     grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
   }
   .output-pane { border-left: 0; border-top: 1px solid var(--border); }
-  .topbar { flex-wrap: wrap; }
   .wordmark-sub { display: none; }
 }
