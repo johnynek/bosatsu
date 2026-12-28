@@ -115,7 +115,7 @@ def replay(cli, observations, mutations):
         source.write_text(code)
         test = [cli, "tool", "test", "--input", source, "--test_package", "Proposal/Replay",
                 "--color", "none"]
-        count = len(cases) + 2  # The fixture also checks the two public wait modes.
+        count = len(cases) + 4  # Two public wait modes, uncancelable and cancel_when.
         run = subprocess.run(test, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(run.stdout)
         if run.returncode or f"{count} tests, {count} passed 0 failed" not in run.stdout:
