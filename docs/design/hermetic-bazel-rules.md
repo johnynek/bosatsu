@@ -1295,7 +1295,7 @@ semantically correct. [Mixed fixture inputs](../../test_workspace/inspect_librar
 
 ### Commands and action registration
 
-The compiler toolchain runs the pinned JRE's `java` directly as the action executable, with `-jar bosatsu.jar` as its first arguments and argv forwarded intact. No shell launcher is involved, so actions need no shell or `PATH`, and Bazel starts a worker with exactly the command below. Both the JDK and the jar are declared as action tools, so a changed jar restarts the worker. Implement these three invocations in the same released jar:
+The compiler toolchain runs the pinned JRE's `java` directly as the action executable, with the JVM flags of `bosatsu_jvm_flags` and then `-jar bosatsu.jar` as its first arguments and argv forwarded intact. No shell launcher is involved, so actions need no shell or `PATH`, and Bazel starts a worker with exactly that command: the last one below, with those flags ahead of `-jar`. Both the JDK and the jar are declared as action tools, so a changed jar restarts the worker. Implement these three invocations in the same released jar:
 
 ```sh
 # Standalone or Make: explicit file command, ordinary diagnostics and exit status.
@@ -1351,7 +1351,7 @@ run_bosatsu_tool(
 
 # Inside run_bosatsu_tool, with compiler = ctx.toolchains[...].bosatsu_compiler:
 launch = ctx.actions.args()
-launch.add_all(compiler.jvm_flags)
+launch.add_all(bosatsu_jvm_flags(compiler))
 launch.add("-jar", compiler.compiler_jar)
 launch.add_all(["tool", "bazel-worker"])
 args.set_param_file_format("multiline")
@@ -1381,7 +1381,7 @@ The JVM file runner loads the jar’s bundled JNA bridge when replacing a change
 
 ### Wire protocol
 
-Use UTF-8 **newline-delimited JSON** on stdin/stdout. Each physical line contains one JSON object, with no length prefix. Request strings follow JSON escaping: standard escapes are accepted, while non-JSON escapes and literal control characters are rejected before dispatch, including inside ignored fields. Decode protobuf JSON field names, tolerate unknown input fields and supply protobuf defaults when missing or `null`. The decoder accepts `requestId`/`request_id` and `sandboxDir`/`sandbox_dir`; integer fields accept int32 JSON numbers or quoted integer strings, and input digests accept standard or URL-safe base64 with or without padding. Stdout is exclusively for protocol responses. Capture each action's diagnostics into its response and flush the newline immediately. Stderr is available for worker-lifetime logging. [Worker protocol definitions](https://github.com/bazelbuild/bazel/blob/9.2.0/src/main/protobuf/worker_protocol.proto) · [Bazel's JSON requirements](https://bazel.build/remote/creating) · [Protobuf JSON encoding](https://protobuf.dev/programming-guides/json/)
+Use UTF-8 **newline-delimited JSON** on stdin/stdout. Each physical line contains one JSON object, with no length prefix. Request strings follow JSON escaping: standard escapes are accepted, while non-JSON escapes and literal control characters are rejected before dispatch, including inside ignored fields. Decode protobuf JSON field names, tolerate unknown input fields and supply protobuf defaults when missing or `null`. The decoder accepts `requestId`/`request_id` and `sandboxDir`/`sandbox_dir`; integer fields accept int32 JSON numbers or quoted integer strings, and input digests accept standard or URL-safe base64 with or without padding. Stdout is exclusively for protocol responses. Capture each action's diagnostics into its response and flush the newline immediately. Stderr is available for worker-lifetime logging. The JVM prints its own warnings and initialization errors on stdout unless told otherwise, so `bosatsu_jvm_flags` puts `-Xlog:disable -Xlog:all=warning:stderr:uptime,level,tags -XX:+DisplayVMOutputToStderr` ahead of the toolchain's `jvm_flags` on every launch. [Worker protocol definitions](https://github.com/bazelbuild/bazel/blob/9.2.0/src/main/protobuf/worker_protocol.proto) · [Bazel's JSON requirements](https://bazel.build/remote/creating) · [Protobuf JSON encoding](https://protobuf.dev/programming-guides/json/)
 
 | Incoming `WorkRequest` field | Handling |
 | --- | --- |

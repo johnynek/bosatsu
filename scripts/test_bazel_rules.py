@@ -21,7 +21,8 @@ workspace, which downloads rules_go, Gazelle and the Go SDK.
    offline and never enters the repository cache. A persistent worker and a
    sandboxed one-shot action produce the same bytes. A failing compile
    reports its diagnostic, and the same worker process then compiles an
-   edited source.
+   edited source. A worker whose JVM logs a warning as it starts still
+   answers Bazel, and the warning is in the worker's log.
 3. Replacing a watched jar in place fails the next build with both digests,
    and restoring it recovers. A missing jar fails even though the repository
    cache holds bytes with the expected digest.
@@ -172,6 +173,9 @@ NATIVE_TESTS_LAYOUT = {"suites": RULES / "tests" / "suites", "programs": RULES /
 JSON_LAYOUT = {"config": RULES / "tests" / "json"}
 IMPORTS_LAYOUT = {"imports": RULES / "tests" / "imports"}
 LOCKED_LAYOUT = {"locked": RULES / "tests" / "locked"}
+NOISY_JVM_LAYOUT = {"app": FIXTURE, "noisy_jvm": RULES / "tests" / "noisy_jvm"}
+# How the JVM's unified logging marks a warning line.
+JVM_WARNING = "[warning]"
 INSPECT_FIXTURES = REPO / "test_workspace" / "inspect_library"
 # The core source a release of this checkout pins in its manifest.
 CORE_PROG_SOURCE = REPO / "test_workspace" / "Prog.bosatsu"
@@ -381,9 +385,10 @@ class Workspace:
         self.returncode = result.returncode
         output = result.stdout + result.stderr
         if (result.returncode == 0) != ok:
-            tail = "\n".join(output.splitlines()[-40:])
             wanted = "succeed" if ok else "fail"
-            raise Failure(f"expected `bazel {command} {' '.join(args)}` to {wanted} in {self.root}:\n{tail}")
+            # All of it: Bazel prints what a worker wrote in place of a
+            # response near the top, above a stack trace longer than any tail.
+            raise Failure(f"expected `bazel {command} {' '.join(args)}` to {wanted} in {self.root}:\n{output}")
         for text in expect:
             check(text in output, f"expected {text!r} in the output of `bazel {command} {' '.join(args)}`:\n{output}")
         return output
@@ -709,6 +714,27 @@ def local_jar_cases(bazel: Bazel, candidate: Path, candidate_sha256: str, catalo
     ws = bazel.workspace("jar-missing", tag(compiler_jar_path=str(missing), compiler_sha256=catalog_jar_sha256))
     ws.build("//app:hello", ok=False, expect=(f"missing compiler jar: no file at {missing}",))
     print("ok: a swapped path jar fails with both digests; a missing jar ignores the repository cache")
+
+
+def noisy_jvm_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
+    """Builds through a worker whose JVM logs a warning before its first response."""
+    ws = bazel.workspace(
+        "noisy-jvm",
+        tag(compiler_jar="//staged:" + JAR, compiler_sha256=candidate_sha256),
+        staged={JAR: candidate},
+        layout=NOISY_JVM_LAYOUT,
+    )
+    log = ws.root.parent / "execution.json"
+    ws.build("//app:hello", "--extra_toolchains=//noisy_jvm:toolchain", f"--strategy={BOSATSU}=worker",
+             f"--execution_log_json_file={log}")
+    runners = [spawn.get("runner", "") for spawn in ws.compile_spawns(log)]
+    check(len(runners) == 1 and "worker" in runners[0], f"expected one worker compile, found runners {runners}")
+    # The log is the worker's standard error. Without the warning in it, this
+    # JVM no longer warns for these flags and the build above proved nothing.
+    logs = [path.read_text() for path in ws.output_base.glob(f"bazel-workers/worker-*-{BOSATSU}.log")]
+    check(len(logs) == 1 and JVM_WARNING in logs[0],
+          f"expected one worker whose log holds a JVM {JVM_WARNING} line, found {logs}")
+    print("ok: a worker whose JVM logs a warning as it starts answers Bazel, with the warning in its log")
 
 
 def local_manifest_cases(bazel: Bazel, release: dict, version: str, manifest_sha256: str,
@@ -1565,8 +1591,7 @@ def run_program(ws: Workspace, target: str, code: int, *args: str) -> str:
     Passes args to the program after `--` and returns its standard output.
     """
     output = ws.run("run", target, "--", *args, ok=code == 0)
-    tail = "\n".join(output.splitlines()[-40:])
-    check(ws.returncode == code, f"`bazel run {target}` exited {ws.returncode}, not {code}:\n{tail}")
+    check(ws.returncode == code, f"`bazel run {target}` exited {ws.returncode}, not {code}:\n{output}")
     return ws.stdout
 
 
@@ -2561,6 +2586,7 @@ def main() -> None:
         jar_sha256 = release["manifest_json"]["compiler"]["sha256"]
         check(candidate_sha256 != jar_sha256, "--jar must differ from the catalog jar")
         local_jar_cases(bazel, candidate, candidate_sha256, jar_sha256)
+        noisy_jvm_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         json_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
