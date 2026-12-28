@@ -52,7 +52,7 @@ or take the [functional programming tour](already_functional.html).
   with the standalone CLI or [use Bazel](bazel.html). See how
   [Zafu](https://github.com/johnynek/zafu/tree/main/src/Zafu) organizes
   collections, parsers and command-line tools.
-- **Command-line tools.** Describe I/O with [`Prog`](language_guide.html#purity-effects-and-prog)
+- **Command-line tools.** Describe I/O with [`Prog`](language_testing.html#purity-effects-and-prog)
   and let the runtime execute it. Zafu's
   [JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu)
   reads input, parses it and writes formatted output.

@@ -18,7 +18,7 @@
 
 ## Test and debug
 
-- [Write a test](language_guide.html#testing) and learn which test the
+- [Write a test](language_testing.html#testing) and learn which test the
   compiler selects when a file contains several assertions.
 - [Inspect a value with `eval`](debugging_with_eval.html) to check both
   the result and its type. To investigate how the compiler translated

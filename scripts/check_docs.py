@@ -13,6 +13,22 @@ SITE = Path("docs/target/paradox/site/main").resolve()
 SOURCE = Path("docs/src/main/paradox")
 BASE = "https://johnynek.github.io/bosatsu/"
 API = SITE / "generated/core_alpha"
+GUIDE_SOURCES = sorted(SOURCE.glob("language_*.md"))
+
+# Fragments published on the original single-page guide, including Paradox's
+# trailing hyphens. Keep this list independent of the current chapter titles.
+GUIDE_BOOKMARKS = set("""
+    language-guide what-means quick-start-5-minutes- source-files-and-packages
+    literals signed-big-integers unicode-strings character-literals
+    lists-and-list-comprehensions dictionary-literals-and-comprehensions
+    bindings naming-style block-expressions left-apply-syntax functions
+    scope-difference-for-defs method-syntax operators recursive-functions
+    loops-with-recur-and-loop- pattern-matching custom-data-types structs
+    limited-recursion-in-custom-data-types tuples enums pattern-matching-on-custom-types
+    types kinds-and-variance-annotations existential-types the-bosatsu-predef
+    packages value-usage-requirements type-check-only-todo testing
+    purity-effects-and-prog external-types-functions-and-values note-on-totality
+""".split())
 
 
 class Page(HTMLParser):
@@ -22,6 +38,7 @@ class Page(HTMLParser):
         self.canonicals = []
         self.links = set()
         self.anchors = set()
+        self.bookmarks = {}
         self.redirect = None
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
@@ -46,6 +63,10 @@ class Page(HTMLParser):
             self.links.add(attrs["src"])
         if tag == "a" and "href" in attrs:
             self.links.add(attrs["href"])
+            # Paradox headings have a name, hand-written topic links an id.
+            bookmark = attrs.get("id") or attrs.get("name")
+            if bookmark:
+                self.bookmarks[bookmark] = attrs["href"]
         if tag == "meta" and attrs.get("http-equiv") == "refresh":
             self.redirect = attrs["content"].split("url=", 1)[1]
 
@@ -55,8 +76,18 @@ def check_site():
     packages = set(config["exported_packages"]) | {"Bosatsu/Predef"}
     pages = {path: Page(path) for path in SITE.rglob("*.html")}
     guide = pages[SITE / "language_guide.html"]
-    if "language_guide.html#pattern-matching" not in guide.links:
-        raise SystemExit("The language guide outline is missing section links")
+    if missing := GUIDE_BOOKMARKS - guide.bookmarks.keys():
+        raise SystemExit(f"Missing Language Guide bookmarks: {sorted(missing)}")
+    guide_pages = {source.with_suffix(".html").name for source in GUIDE_SOURCES}
+    for bookmark in GUIDE_BOOKMARKS:
+        link = guide.bookmarks[bookmark]
+        if link != "#" + bookmark and urlsplit(link).path not in guide_pages:
+            raise SystemExit(f"Unexpected Language Guide bookmark: #{bookmark} -> {link}")
+    for name in guide_pages:
+        if name not in guide.links or not any(
+            link.startswith(name + "#") for link in pages[SITE / name].links
+        ):
+            raise SystemExit(f"Missing Language Guide navigation or outline for {name}")
     index = pages[API / "index.html"]
     for name in sorted(packages):
         if f"{name}.html" not in index.links:
@@ -100,9 +131,10 @@ def check_guide_packages():
     # Check complete Language Guide packages together, including imports
     # across examples. Other fences are fragments or intentional errors.
     with tempfile.TemporaryDirectory() as tmp:
-        for i, source in enumerate(examples(SOURCE / "language_guide.md")):
-            if source.startswith("package "):
-                (Path(tmp) / f"Example{i}.bosatsu").write_text(source, encoding="utf-8")
+        for page in GUIDE_SOURCES:
+            for i, source in enumerate(examples(page)):
+                if source.startswith("package "):
+                    (Path(tmp) / f"{page.stem}{i}.bosatsu").write_text(source, encoding="utf-8")
         # Readers can also paste each Shipping region into a fresh browser
         # editor. Check it without the surrounding bindings and test suite.
         shipping = Path("docs/examples/idiomatic/Shipping.bosatsu").read_text(encoding="utf-8")

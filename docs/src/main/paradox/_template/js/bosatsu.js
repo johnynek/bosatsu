@@ -1,3 +1,12 @@
+// The guide's topic links double as destinations for old single-page bookmarks.
+// Replace the entry so Back returns to the page that linked to the guide.
+function followGuideBookmark() {
+  const topic = document.getElementById(location.hash.slice(1));
+  if (topic?.matches(".guide-chapters a[href]")) location.replace(topic.href);
+}
+followGuideBookmark();
+window.addEventListener("hashchange", followGuideBookmark);
+
 // Keep both menus available without JavaScript. On small screens start
 // collapsed and let the native disclosure controls handle keyboard input.
 const desktop = window.matchMedia("(min-width: 64rem)");

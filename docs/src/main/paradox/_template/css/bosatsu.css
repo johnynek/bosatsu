@@ -78,12 +78,14 @@ details[open] summary { margin-bottom: .75rem; }
 .sections li:has(.active) > a { color: var(--teal); }
 .sections ul ul { border-left: 1px solid var(--line); margin: .1rem 0 .7rem .3rem; }
 .sections ul ul a { padding-inline: .9rem .35rem; }
+.sections ul ul ul { margin-left: .9rem; }
 .sections a.active { color: var(--teal); background: var(--wash); border-radius: .25rem; font-weight: 650; }
 .sections details > ul > li > a.active { padding-left: .75rem; }
 /* Keep the active branch expanded, with all pages visible in older browsers. */
 .sections li:not(:has(.active)) > ul { display: none; }
 /* Paradox wraps the list of section headings in the title of the page. */
 .outline details > ul > li > a { display: none; }
+.outline ul ul ul { margin-left: .9rem; }
 .layout > .outline { font-size: .87rem; }
 .breadcrumbs ul { display: flex; flex-wrap: wrap; align-items: center; font-size: .85rem; color: var(--muted); }
 .breadcrumbs li { display: flex; align-items: center; }
@@ -99,6 +101,10 @@ article ul, article ol { padding-left: 1.4rem; }
 article li + li { margin-top: .5rem; }
 article li::marker { color: var(--teal); }
 article :target { scroll-margin-top: 1.5rem; }
+.guide-chapters dt { font-size: 1.1rem; font-weight: 650; }
+.guide-chapters dd { margin: .15rem 0 1.15rem; font-size: .94rem; }
+.guide-chapters dd a { color: var(--muted); }
+.guide-chapters a:target { background: var(--wash); outline: 2px solid var(--teal); }
 .anchor { position: absolute; left: -1em; text-decoration: none; font-size: .85em; }
 .anchor::before { content: "#"; opacity: 0; }
 :is(h1,h2,h3,h4):hover .anchor::before, .anchor:focus::before { opacity: 1; }

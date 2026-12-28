@@ -46,7 +46,7 @@ Both introductions build the same checkout and run in the browser.
   and [publish it on GitHub](https://johnynek.github.io/bosatsu/publishing.html).
 - [Build with Bazel](https://johnynek.github.io/bosatsu/bazel.html) to lock
   dependencies, run native tests and compile a command-line program.
-- [Write a command-line tool](https://johnynek.github.io/bosatsu/language_guide.html#purity-effects-and-prog)
+- [Write a command-line tool](https://johnynek.github.io/bosatsu/language_testing.html#purity-effects-and-prog)
   by separating pure functions from I/O. See [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu).
 
 The [documentation](https://johnynek.github.io/bosatsu/) follows `main`
