@@ -100,7 +100,8 @@ Using `Shipping` internally to compute an `Int` can keep the dependency private.
 
 **Library.** A versioned collection of packages. The
 [delivery library](library.html#choose-the-public-api) contains
-`MyLib/Rates` and `MyLib/Delivery`. Its `exported_packages` setting
+`MyLib/Rates` and `MyLib/Delivery`. Its
+[`exported_packages` setting](project_configuration.html#library-configuration)
 determines which packages consumers can import. The `export` line in
 each package determines which names consumers can use.
 

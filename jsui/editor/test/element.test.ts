@@ -128,9 +128,9 @@ test('the text is drawn with the classes of the grammar, and again as it changes
   await settled()
   assert.deepEqual(drawn(element), [
     ['def', 'tok-keyword'],
-    ['id', 'tok-variable'],
+    ['id', 'tok-function'],
     ['(', 'tok-punctuation tok-punctuation-bracket'],
-    ['x', 'tok-variable'],
+    ['x', 'tok-variable tok-variable-parameter'],
     [')', 'tok-punctuation tok-punctuation-bracket'],
     [':', 'tok-punctuation tok-punctuation-delimiter'],
     ['x', 'tok-variable'],
@@ -138,16 +138,20 @@ test('the text is drawn with the classes of the grammar, and again as it changes
 
   // A change that leaves the text as long as it was, and so the lines on
   // screen where they were, is drawn too.
-  viewOf(element).dispatch({ changes: { from: 0, to: 3, insert: 'Foo' } })
-  assert.deepEqual(drawn(element).slice(0, 2), [
-    ['Foo', 'tok-type'],
-    ['id', 'tok-variable'],
+  viewOf(element).dispatch({ changes: { from: 0, to: 12, insert: 'id(x).add(x)' } })
+  assert.deepEqual(drawn(element).slice(0, 6), [
+    ['id', 'tok-function tok-function-call'],
+    ['(', 'tok-punctuation tok-punctuation-bracket'],
+    ['x', 'tok-variable'],
+    [')', 'tok-punctuation tok-punctuation-bracket'],
+    ['.', 'tok-punctuation tok-punctuation-delimiter'],
+    ['add', 'tok-function tok-function-method tok-function-method-call'],
   ])
 
   viewOf(element).dispatch({ changes: { from: 0, to: 12, insert: '# gone\nBar' } })
   assert.deepEqual(drawn(element), [
     ['# gone', 'tok-comment'],
-    ['Bar', 'tok-type'],
+    ['Bar', 'tok-constructor'],
   ])
   element.remove()
 })
@@ -163,8 +167,9 @@ test('lines that come on screen are drawn, and only those are asked for', async 
   const atTop = lines(element)
   assert.ok(atTop.length < count / 2, `${atTop.length} lines in the page`)
   assert.equal(atTop[0], 'value_0 = 0')
-  assert.deepEqual(drawn(element).slice(0, 2), [
+  assert.deepEqual(drawn(element).slice(0, 3), [
     ['value_0', 'tok-variable'],
+    ['=', 'tok-operator'],
     ['0', 'tok-number'],
   ])
 
@@ -172,12 +177,12 @@ test('lines that come on screen are drawn, and only those are asked for', async 
   const atEnd = lines(element)
   assert.ok(atEnd.length < count / 2, `${atEnd.length} lines in the page`)
   assert.equal(atEnd[atEnd.length - 1], `value_${count - 1} = ${count - 1}`)
-  // The lines that came on screen have their two tokens each. (The line the
+  // The lines that came on screen have their three tokens each. (The line the
   // caret is on stays in the page too, off screen.)
   const shown = Array.from(element.querySelectorAll('.cm-line')).slice(-20)
   assert.deepEqual(
     shown.map(line => Array.from(line.querySelectorAll('span'), span => span.className)),
-    shown.map(() => ['tok-variable', 'tok-number']),
+    shown.map(() => ['tok-variable', 'tok-operator', 'tok-number']),
   )
   element.remove()
 })
