@@ -57,71 +57,220 @@ export (
   tanh,
 )
 
+# Returns the absolute value of `x`: `x` with its sign removed. `abs(-0.0)`
+# is `0.0`, `abs(-∞)` is `∞` and `abs(.NaN)` is `.NaN`.
 external def abs(x: Float64) -> Float64
+
+# Returns the arc cosine of `x`: the angle in radians, from 0 through π,
+# whose cosine is `x`. Returns `.NaN` if `x` is less than -1 or greater than
+# 1.
 external def acos(x: Float64) -> Float64
+
+# Returns the arc sine of `x`: the angle in radians, from -π/2 through π/2,
+# whose sine is `x`. Returns `.NaN` if `x` is less than -1 or greater than
+# 1.
 external def asin(x: Float64) -> Float64
+
+# Returns the arc tangent of `x`: the angle in radians, from -π/2 through
+# π/2, whose tangent is `x`. Use `atan2` to get the angle of a point.
 external def atan(x: Float64) -> Float64
+
+# Returns the angle in radians, from -π through π, between the positive x
+# axis and the point `(x, y)`. Note that `y` is the first argument. The
+# signs of `y` and `x` select the quadrant, so `atan2(1.0, 1.0)` is π/4 and
+# `atan2(-1.0, -1.0)` is -3π/4.
 external def atan2(y: Float64, x: Float64) -> Float64
+
+# Returns the smallest integer that is not less than `x`, as a `Float64`:
+# `ceil(1.2)` is `2.0` and `ceil(-1.2)` is `-1.0`. NaN and the infinities
+# are returned unchanged.
 external def ceil(x: Float64) -> Float64
+
+# Returns a number with the magnitude of `x` and the sign of `sign`. The
+# sign of a zero counts, so `copy_sign(3.0, -0.0)` is `-3.0`.
 external def copy_sign(x: Float64, sign: Float64) -> Float64
+
+# Returns the cosine of the angle `x`, which is in radians. The result is
+# from -1 through 1, or `.NaN` if `x` is NaN or an infinity.
 external def cos(x: Float64) -> Float64
+
+# Returns the hyperbolic cosine of `x`, which is `(exp(x) + exp(-x)) / 2`.
+# The result is at least 1, or `.NaN` if `x` is NaN. It is `∞` if the exact
+# result is too large for a `Float64`.
 external def cosh(x: Float64) -> Float64
+
+# Returns e to the power `x`. The result is never negative. It is `∞` if the
+# exact result is too large for a `Float64` and `0.0` if it is too small.
 external def exp(x: Float64) -> Float64
+
+# Returns the largest integer that is not greater than `x`, as a `Float64`:
+# `floor(1.8)` is `1.0` and `floor(-1.2)` is `-2.0`. NaN and the infinities
+# are returned unchanged.
 external def floor(x: Float64) -> Float64
-# These functions convert between Float64 values and IEEE754 bit patterns in Int.
-# Endianness is handled when bytes are written/read in wire codecs; these are
-# pure bit-pattern conversions and are stable across machine endianness.
+
+# Returns the 64 bits of the IEEE 754 binary64 form of `x` as an unsigned
+# number, from 0 through 2^64 - 1. Bit 63, the highest, is the sign.
+# `int_bits_to_Float64` converts back.
+#
+# This is about bits and not about bytes, so the result does not depend on
+# the byte order of the machine. `float64_bits_to_Int64` in
+# `Bosatsu/Num/Int64` returns the same bits as an `Int64`.
 external def float64_bits_to_Int(x: Float64) -> Int
+
+# Returns the number whose IEEE 754 binary32 form is the low 32 bits of `x`.
+# Higher bits of `x` are ignored. Every binary32 number is also a `Float64`,
+# so nothing is rounded. The result does not depend on the byte order of the
+# machine.
 external def float32_bits_to_Float64(x: Int) -> Float64
+
+# Rounds `x` to the nearest binary32 number and returns the 32 bits of its
+# IEEE 754 form as an unsigned number, from 0 through 2^32 - 1. A finite `x`
+# too large for binary32 rounds to the infinity of the same sign. The result
+# does not depend on the byte order of the machine.
 external def float64_to_float32_bits(x: Float64) -> Int
+
+# Returns `Some` of the integer nearest to `f`, or `None` if `f` is NaN or
+# an infinity. A tie goes to the even integer: 2.5 gives 2 and 3.5 gives 4.
+# To round down or up, apply `floor` or `ceil` first.
 external def float64_to_Int(f: Float64) -> Option[Int]
+
+# Returns `x` as decimal text. `string_to_Float64` turns the text back into
+# the same number.
+#
+# A finite number always has a decimal point or an exponent, so `1.0` never
+# prints as `1`. The number of digits can differ between backends, so do not
+# compare the text to test for equality. The infinities print as `∞` and
+# `-∞`. NaN prints as `NaN:0x` and the 16 hex digits of its bits.
 external def float64_to_String(x: Float64) -> String
+
+# Returns the square root of `x * x + y * y`, which is the length of the
+# vector `(x, y)`. It avoids the overflow that computing the squares could
+# cause. The result is never negative, and it is `∞` if either argument is
+# an infinity, even if the other is NaN.
 external def hypot(x: Float64, y: Float64) -> Float64
+
+# Returns the number whose IEEE 754 binary64 form is the low 64 bits of
+# `int`. Higher bits are ignored. It is the inverse of
+# `float64_bits_to_Int`, except that a platform may change the bits of a
+# NaN.
 external def int_bits_to_Float64(int: Int) -> Float64
+
+# Returns the `Float64` nearest to `i`, with ties going to the one whose
+# last bit is 0. It is exact if the absolute value of `i` is at most 2^53.
+# An `i` too large for a `Float64` gives `∞` or `-∞`.
 external def int_to_Float64(i: Int) -> Float64
+
+# Returns `True` if `x` is `∞` or `-∞`.
 external def is_infinite(x: Float64) -> Bool
+
+# Returns `True` if `x` is not-a-number. `eq_Float64(x, .NaN)` returns the
+# same.
 external def is_nan(x: Float64) -> Bool
+
+# Returns the natural logarithm of `x`. Returns `-∞` if `x` is zero and
+# `.NaN` if `x` is negative.
 external def log(x: Float64) -> Float64
+
+# Returns the base-10 logarithm of `x`. Returns `-∞` if `x` is zero and
+# `.NaN` if `x` is negative.
 external def log10(x: Float64) -> Float64
-# pow follows C99 (IEEE 754) on every backend: pow(1.0, y) is 1.0 for every
-# y, .NaN and ±∞ included, pow(-1.0, ±∞) is 1.0, and pow(x, 0.0) is 1.0 for
-# every x.
+
+# Returns `x` to the power `y`. A negative finite `x` with a finite `y` that
+# is not an integer gives `.NaN`.
+#
+# It follows C99 (IEEE 754) on every backend: `pow(1.0, y)` is `1.0` for
+# every `y`, `.NaN` and `±∞` included, `pow(-1.0, ±∞)` is `1.0`, and
+# `pow(x, 0.0)` is `1.0` for every `x`.
 external def pow(x: Float64, y: Float64) -> Float64
+
+# Returns the sine of the angle `x`, which is in radians. The result is from
+# -1 through 1, or `.NaN` if `x` is NaN or an infinity.
 external def sin(x: Float64) -> Float64
+
+# Reads all of `s` as a decimal number, such as `"12"`, `"-1.5"` or
+# `"6.02e23"`. Returns `Some` of the nearest `Float64`, or `None` if `s` is
+# not a number. A number too large for a `Float64` gives an infinity.
+#
+# An underscore between digits is ignored, as in a literal. It also reads
+# everything `float64_to_String` returns, and `NaN`, `.NaN`, `Infinity` and
+# `∞`. Whether it accepts spaces around the number or other host spellings
+# depends on the backend.
 external def string_to_Float64(s: String) -> Option[Float64]
+
+# Returns the hyperbolic sine of `x`, which is `(exp(x) - exp(-x)) / 2`. It
+# is an infinity if the exact result is too large for a `Float64`.
 external def sinh(x: Float64) -> Float64
+
+# Returns the square root of `x`, rounded to the nearest `Float64`. Returns
+# `.NaN` if `x` is less than zero.
 external def sqrt(x: Float64) -> Float64
+
+# Returns the tangent of the angle `x`, which is in radians. Returns `.NaN`
+# if `x` is NaN or an infinity.
 external def tan(x: Float64) -> Float64
+
+# Returns the hyperbolic tangent of `x`, which is `sinh(x) / cosh(x)`. The
+# result is from -1 through 1, or `.NaN` if `x` is NaN.
 external def tanh(x: Float64) -> Float64
 
+# Returns the floating-point sum of `a` and `b`, rounded to the nearest
+# `Float64`. This is `addf` from Predef.
 def addf(a: Float64, b: Float64) -> Float64:
   addf_predef(a, b)
 
+# Returns `a` minus `b` in floating point, rounded to the nearest `Float64`.
+# This is `subf` from Predef.
 def subf(a: Float64, b: Float64) -> Float64:
   subf_predef(a, b)
 
+# Returns the floating-point product of `a` and `b`, rounded to the nearest
+# `Float64`. This is `mulf` from Predef.
 def mulf(a: Float64, b: Float64) -> Float64:
   mulf_predef(a, b)
 
+# Returns `a` divided by `b` in floating point, rounded to the nearest
+# `Float64`. Dividing by `0.0` gives `∞`, `-∞` or `.NaN`, as IEEE 754
+# requires. This is `divf` from Predef.
 def divf(a: Float64, b: Float64) -> Float64:
   divf_predef(a, b)
 
+# Compares `a` with `b` in a total order, so it can sort values and order a
+# `Dict`. All NaN values are equal and come before every other value, and
+# `-0.0` equals `0.0`. This is `cmp_Float64` from Predef.
 def cmp_Float64(a: Float64, b: Float64) -> Comparison:
   cmp_Float64_predef(a, b)
 
+# An empty dictionary with `Float64` keys, ordered by `cmp_Float64`. All NaN
+# values are one key, and so are `-0.0` and `0.0`.
 float64_Dict: forall v. Dict[Float64, v] = empty_Dict(Order(cmp_Float64))
 
+# Positive infinity, which is also written `∞`. It is greater than every
+# other `Float64`.
 inf: Float64 = ∞
+
+# Negative infinity, which is also written `-∞`. It is less than every other
+# `Float64` except NaN, which `cmp_Float64` puts first.
 neg_inf: Float64 = -∞
 
+# Returns `addf(a, b)`.
 def operator +(a, b): addf(a, b)
+
+# Returns `subf(a, b)`.
 def operator -(a, b): subf(a, b)
+
+# Returns `mulf(a, b)`.
 def operator *(a, b): mulf(a, b)
+
+# Returns `divf(a, b)`.
 def operator /(a, b): divf(a, b)
 
+# Returns `True` if `a` and `b` are equal in the order of `cmp_Float64`. So
+# `-0.0` equals `0.0`, and unlike in IEEE 754 all NaN values are equal. This
+# is `eq_Float64` from Predef.
 def eq_Float64(a: Float64, b: Float64) -> Bool:
   eq_Float64_predef(a, b)
 
+# Returns `True` if `x` is neither NaN nor an infinity.
 def is_finite(x: Float64) -> Bool:
   if is_nan(x):
     False

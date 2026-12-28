@@ -15,7 +15,8 @@ export (
 )
 exposes Bosatsu/IO/Error, Bosatsu/Prog
 
-# Write a string plus newline to standard output.
+# Writes `str` and a newline to standard output, and flushes it.
+#
 # Without host streams, return the text with its newline to the caller.
 def println(str: String) -> Prog[IOError, Unit]:
   (
@@ -23,7 +24,8 @@ def println(str: String) -> Prog[IOError, Unit]:
     flush(stdout)
   )
 
-# Write text to standard output.
+# Writes `str` to standard output with nothing added, and flushes it.
+#
 # Without host streams, return the text to the caller.
 def print(str: String) -> Prog[IOError, Unit]:
   (
@@ -31,7 +33,8 @@ def print(str: String) -> Prog[IOError, Unit]:
     flush(stdout)
   )
 
-# Write text to standard error.
+# Writes `str` to standard error with nothing added, and flushes it.
+#
 # Without stderr, return the diagnostic to the caller.
 def print_err(str: String) -> Prog[IOError, Unit]:
   (
@@ -39,7 +42,8 @@ def print_err(str: String) -> Prog[IOError, Unit]:
     flush(stderr)
   )
 
-# Write a string plus newline to standard error.
+# Writes `str` and a newline to standard error, and flushes it.
+#
 # Without stderr, return the diagnostic with its newline to the caller.
 def print_errln(str: String) -> Prog[IOError, Unit]:
   (
@@ -60,9 +64,13 @@ def trim_trailing_cr(s: String) -> String:
 def concat_rev_chunks(rev_chunks: List[String]) -> String:
   concat_String(rev_chunks.reverse())
 
-# Read a single line from stdin.
-# Returns None only if EOF is reached before reading any characters.
-# Without stdin, split a supplied String with partition_String.
+# Reads one line from standard input. Succeeds with `Some` of the line,
+# without its newline or the carriage return before that. An empty line
+# gives `Some("")`. Succeeds with `None` only if the input ends before any
+# characters are read, so a last line without a newline is still returned.
+# Bytes that are not valid UTF-8 give `InvalidUtf8`.
+#
+# Without stdin, split a supplied String with `partition_String`.
 read_line: Prog[IOError, Option[String]] =
   recursive(rec -> rev_chunks ->
     read_utf8(stdin, 1).await(chunk ->
@@ -81,7 +89,10 @@ read_line: Prog[IOError, Option[String]] =
     )
   )([])
 
-# Read all UTF-8 text from stdin until EOF.
+# Reads all the text left on standard input, up to its end. Newlines are
+# kept as they are, and an empty input gives `""`. Bytes that are not valid
+# UTF-8 give `InvalidUtf8`.
+#
 # Without stdin, accept a String as input.
 read_all_stdin: Prog[IOError, String] =
   recursive(rec -> rev_chunks ->
@@ -92,7 +103,10 @@ read_all_stdin: Prog[IOError, String] =
     )
   )([])
 
-# Render IOError to stderr and recover with a default value.
+# Runs `prog` and succeeds with its value. If it fails, writes the error to
+# standard error as one line, using `error_to_String`, and succeeds with
+# `default`. The result cannot fail, so it is a simple way to turn the
+# errors of a program into an exit code for `Main`.
 def show_error[res](prog: Prog[IOError, res], default: res) -> forall e. Prog[e, res]:
   recover(prog, ioe -> (
     msg = error_to_String(ioe)

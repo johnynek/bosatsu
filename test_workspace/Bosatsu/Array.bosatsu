@@ -74,79 +74,246 @@ export (
 )
 exposes Bosatsu/Num/Int64
 
+# An immutable sequence of items with fast access by index. Indexes are
+# `Int64` values from 0 through `length_Array(ary)` minus 1.
+#
+# Reading an item, taking the length and slicing take constant time. A
+# function that returns a changed array copies the items and leaves its
+# argument as it was, so building an array one `append_Array` at a time is
+# slow. Build it with `tabulate_Array` or `list_to_Array` instead.
+#
+# An index out of range is never an error by itself. Each function says what
+# it does with one. A result too long for the host to hold fails like
+# running out of memory.
 external type Array[a: +*]
 
+# The array with no items.
 external empty_Array: forall a. Array[a]
 
+# Builds an array from a function of the index.
+#
+# - `n`: the length of the result. Zero or less gives `empty_Array`.
+# - `fn`: called once for each index from 0 through `n` minus 1, in
+#   increasing order.
+#
+# Returns the array whose item at each index `i` is `fn(i)`.
 external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
+
+# Returns an array of the items of `xs`, in the same order. `array_to_List`
+# turns it back into the same list.
 external def list_to_Array[a](xs: List[a]) -> Array[a]
+
+# Returns a list of the items of `ary`, in the same order.
 external def array_to_List[a](ary: Array[a]) -> List[a]
+
+# Returns the number of items in `ary`, which is never negative. It takes
+# constant time.
 external def length_Array[a](ary: Array[a]) -> Int64
+
+# Reads one item and transforms it, without building an `Option`.
+#
+# - `ary`: the array to read.
+# - `idx`: the index to read.
+# - `default`: called with `idx` if it is out of range.
+# - `fn`: called with the item if `idx` is in range.
+#
+# Returns the result of the one function it calls.
 external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
+
+# Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
+# range. `default` is called only in that case.
 external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+
+# Folds an array from the first item to the last.
+#
+# - `ary`: the items to fold.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the next item, and returns the
+#   new accumulator.
+#
+# Returns the last accumulator, or `init` if `ary` is empty.
 external def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -> b) -> b
+
+# Folds an array from the first item to the last, as `foldl_Array` does, and
+# also gives `fn` the index of each item.
+#
+# - `ary`: the items to fold.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far, the next item and its index, and
+#   returns the new accumulator.
+#
+# Returns the last accumulator, or `init` if `ary` is empty. The indexes are
+# those of `ary`, starting at 0, also when `ary` is a slice.
 external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
+
+# Folds an array from the last item to the first.
+#
+# - `ary`: the items to fold.
+# - `fn`: takes an item and the result for the items after it, and returns
+#   the result that includes the item.
+# - `init`: the result for no items.
+#
+# Returns the result that includes every item, or `init` if `ary` is empty.
+# Unlike `foldr_List`, it runs in constant stack space.
 external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
+
+# Returns an array of the same length as `ary` whose item at each index is
+# `fn` of the item of `ary` at that index.
 external def map_Array[a, b](ary: Array[a], fn: a -> b) -> Array[b]
+
+# Returns an array of the same length as `ary` whose item at each index `i`
+# is `fn(item, i)`, where `item` is the item of `ary` at `i`.
 external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
+
+# Returns an array of the items of `ary` for which `fn` returns `True`, in
+# their original order.
 external def filter_Array[a](ary: Array[a], fn: a -> Bool) -> Array[a]
+
+# Calls `fn` on each item of `ary` and returns the arrays it gives joined
+# into one, in order.
 external def flat_map_Array[a, b](ary: Array[a], fn: a -> Array[b]) -> Array[b]
+
+# Combines two arrays index by index. Returns the array whose item at each
+# index is `fn(l, r)`, where `l` and `r` are the items of `left` and `right`
+# at that index. Its length is that of the shorter array. Extra items in the
+# longer one are ignored.
 external def zip_map_Array[a, b, c](left: Array[a], right: Array[b], fn: (a, b) -> c) -> Array[c]
+
+# Folds two arrays together from the first index to the last.
+#
+# - `left`, `right`: the arrays to read. Extra items in the longer one are
+#   ignored.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the items of `left` and `right`
+#   at the next index, and returns the new accumulator.
+#
+# Returns the last accumulator, or `init` if either array is empty.
 external def zip_foldl_Array[a, b, c](left: Array[a], right: Array[b], init: c, fn: (c, a, b) -> c) -> c
+
+# Returns the sum of `fn(l, r)` over the items `l` of `left` and `r` of
+# `right` at each index, up to the length of the shorter array. It adds from
+# the first index to the last, which fixes how the result is rounded.
+# Returns `0.0` if either array is empty.
 external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
+
+# Returns the sum of the items of `ary`, or `0.0` if it is empty. It adds
+# from the first item to the last, which fixes how the result is rounded.
 external def sumf_Array(ary: Array[Float64]) -> Float64
+
+# Returns the sum of the square of each item of `ary`, or `0.0` if it is
+# empty. It adds from the first item to the last. Every finite result is at
+# least 0.
 external def sumsqf_Array(ary: Array[Float64]) -> Float64
+
+# Returns the dot product of `left` and `right`: the sum of the products of
+# the items at each index, up to the length of the shorter array. It adds
+# from the first index to the last. Returns `0.0` if either array is empty.
 external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
+
+# Returns `ary` with the item at `idx` replaced by `value`, or `ary`
+# unchanged if `idx` is out of range. The length never changes. It copies
+# the array once. Use `set_Array` to find out whether `idx` was in range.
 external def set_or_self_Array[a](ary: Array[a], idx: Int64, value: a) -> Array[a]
-# Single-element updates. Each copies the array once. An index out of range
-# returns ary unchanged, as set_or_self_Array does. An insert also accepts
-# length_Array(ary), which appends.
+
+# Returns `ary` with `item` inserted before the item at `idx`, so that the
+# result has `item` at `idx` and is one longer. If `idx` equals
+# `length_Array(ary)`, `item` goes at the end. Any other index out of range
+# returns `ary` unchanged. It copies the array once.
 external def insert_or_self_Array[a](ary: Array[a], idx: Int64, item: a) -> Array[a]
+
+# Returns `ary` without the item at `idx`, which makes it one shorter, or
+# `ary` unchanged if `idx` is out of range. The other items keep their
+# order. It copies the array once.
 external def remove_or_self_Array[a](ary: Array[a], idx: Int64) -> Array[a]
+
+# Returns `ary` with `item` added at the end, which makes it one longer. It
+# copies the array once.
 external def append_Array[a](ary: Array[a], item: a) -> Array[a]
+
+# Returns the items of `ary` in increasing order according to `fn`, which
+# compares two items as `cmp_Int` does and must be a total order. The sort
+# is stable: items that compare `EQ` keep their original order.
 external def sort_Array[a](ary: Array[a], fn: (a, a) -> Comparison) -> Array[a]
+
+# Returns the items of every array in `arrays`, in order, as one array. An
+# empty list gives `empty_Array`.
 external def concat_all_Array[a](arrays: List[Array[a]]) -> Array[a]
+
+# Returns the items from index `start` up to but not including `end`, in
+# constant time. A negative `start` counts as 0 and an `end` past the length
+# counts as the length. If that leaves nothing, as when `start` is not less
+# than `end`, the result is `empty_Array`.
+#
+# The index `start` of `ary` is index 0 of the result. The result shares the
+# storage of `ary`, so a small slice keeps the whole array in memory.
 external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
+
+# Returns the string made of the characters in `chars`, in order.
 external def char_Array_to_String(chars: Array[Char]) -> String
 
+# Returns the characters of `s`, in order. The length of the result is
+# `length_String(s)`, and `char_Array_to_String` turns it back into `s`.
 def string_to_Char_Array(s: String) -> Array[Char]:
   list_to_Array(string_to_Char_List(s))
 
+# Returns the Unicode code point of each character in `chars`, in order.
 def char_Array_to_Int_Array(chars: Array[Char]) -> Array[Int]:
   map_Array(chars, char_to_Int)
 
+# Returns the Unicode code point of each character of `s`, in order. For the
+# bytes of its UTF-8 encoding, use `string_to_utf8_Bytes` from
+# `Bosatsu/Bytes`.
 def string_to_Int_Array(s: String) -> Array[Int]:
   char_Array_to_Int_Array(string_to_Char_Array(s))
 
+# Converts each Unicode code point in `code_points` to its character.
+# Returns `Some` of an array of the same length, or `None` if any item is
+# not a code point that `int_to_Char` accepts.
 def int_Array_to_Char_Array(code_points: Array[Int]) -> Option[Array[Char]]:
   match int_List_to_Char_List(array_to_List(code_points)):
     case Some(chars): Some(list_to_Array(chars))
     case None: None
 
+# Returns `Some` of the string whose characters have the Unicode code points
+# in `code_points`, in order. Returns `None` if any item is not a code point
+# that `int_to_Char` accepts.
 def int_Array_to_String(code_points: Array[Int]) -> Option[String]:
   int_List_to_String(array_to_List(code_points))
 
+# Returns `Some` of the item of `ary` at `idx`, or `None` if `idx` is out of
+# range.
 def get_Array[a](ary: Array[a], idx: Int64) -> Option[a]:
   get_map_Array(ary, idx, _ -> None, x -> Some(x))
 
+# Returns `True` if `idx` is the index of an item of `ary`: at least 0 and
+# less than `length_Array(ary)`.
 def index_in_range_Array[a](ary: Array[a], idx: Int64) -> Bool:
   if cmp_Int64(idx, i64(0)) matches LT:
     False
   else:
     cmp_Int64(idx, length_Array(ary)) matches LT
 
+# Returns `Some` of `ary` with the item at `idx` replaced by `value`, or
+# `None` if `idx` is out of range. The length does not change. It copies the
+# array once.
 def set_Array[a](ary: Array[a], idx: Int64, value: a) -> Option[Array[a]]:
   if index_in_range_Array(ary, idx):
     Some(set_or_self_Array(ary, idx, value))
   else:
     None
 
-# Insert before idx. An index equal to the length appends.
+# Returns `Some` of `ary` with `item` inserted before the item at `idx`,
+# which makes it one longer. An `idx` equal to the length appends. Returns
+# `None` if `idx` is negative or more than the length. It copies the array
+# once.
 def insert_Array[a](ary: Array[a], idx: Int64, item: a) -> Option[Array[a]]:
   if cmp_Int64(idx, i64(0)) matches LT: None
   elif cmp_Int64(idx, length_Array(ary)) matches GT: None
   else: Some(insert_or_self_Array(ary, idx, item))
 
+# Returns `Some` of `ary` without the item at `idx`, which makes it one
+# shorter, or `None` if `idx` is out of range. The other items keep their
+# order. It copies the array once.
 def remove_Array[a](ary: Array[a], idx: Int64) -> Option[Array[a]]:
   if index_in_range_Array(ary, idx):
     Some(remove_or_self_Array(ary, idx))
@@ -162,23 +329,36 @@ def range_count(n: Int) -> Option[Int64]:
 
 external def oversized_range(n: Int) -> Array[Int]
 
+# Returns the integers from 0 through `n` minus 1, in increasing order:
+# `range_Array(3)` holds 0, 1 and 2. Returns `empty_Array` if `n` is zero or
+# negative.
 def range_Array(n: Int) -> Array[Int]:
   match range_count(n):
     case Some(n64): tabulate_Array(n64, int64_to_Int)
     case None: oversized_range(n)
 
+# Returns the `n` integers that start at `start`, in increasing order:
+# `range_from_Array(5, 3)` holds 5, 6 and 7. Note that `n` is a count and
+# not an end. Returns `empty_Array` if `n` is zero or negative.
 def range_from_Array(start: Int, n: Int) -> Array[Int]:
   match range_count(n):
     case Some(n64): tabulate_Array(n64, i -> add(start, int64_to_Int(i)))
     case None: oversized_range(n)
 
+# Returns the items of `ary` in the opposite order.
 def reverse_Array[a](ary: Array[a]) -> Array[a]:
   rev_list = foldl_Array(ary, [], (acc, x) -> [x, *acc])
   list_to_Array(rev_list)
 
+# Returns the items of every array in `arrays`, in order, as one array.
+# `concat_all_Array` does the same for a list of arrays.
 def flatten_Array[a](arrays: Array[Array[a]]) -> Array[a]:
   flat_map_Array(arrays, arr -> arr)
 
+# Returns `True` if `left` and `right` have the same length and `eq_a`
+# returns `True` for the items at every index. The first group of arguments
+# makes an equality function for one type of item, as in
+# `eq_Array(eq_Int)(left, right)`.
 def eq_Array(eq_a: (a, a) -> Bool)(left: Array[a], right: Array[a]) -> Bool:
   if cmp_Int64(length_Array(left), length_Array(right)) matches EQ:
     zip_foldl_Array(

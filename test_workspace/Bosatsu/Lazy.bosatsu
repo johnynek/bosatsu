@@ -6,9 +6,18 @@ export (
   get_Lazy,
 )
 
+# A value of type `a` that is computed the first time it is needed and then
+# remembered. Make one with `lazy` and read it with `get_Lazy`.
 external type Lazy[a: +*]
 
+# Returns a `Lazy` that computes its value by calling `fn`. This does not
+# call `fn`. The first `get_Lazy` does.
 external def lazy[a](fn: Unit -> a) -> Lazy[a]
+
+# Returns the value of `l`. The first call computes it and stores it, and
+# every later call returns the stored value. If several threads make the
+# first call at once, the function can run more than once, but every caller
+# gets the same stored value.
 external def get_Lazy[a](l: Lazy[a]) -> a
 
 ########

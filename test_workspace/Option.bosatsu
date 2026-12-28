@@ -2,13 +2,21 @@ package Bosatsu/Option
 
 export eq_Option, cmp_Option, map_Option, if_Some, get_or_Option, or_else_Option
 
+# Returns `True` if `left` and `right` are both `None`, or are both `Some`
+# and `eq` returns `True` for their values. The first group of arguments
+# makes an equality function for one type of value, as in
+# `eq_Option(eq_Int)(left, right)`.
 def eq_Option(eq: (a, a) -> Bool)(left: Option[a], right: Option[a]) -> Bool:
   match (left, right):
     case (Some(a), Some(b)): eq(a, b)
     case (None, None):       True
     case _:                  False
 
-# None sorts before any present value.
+# Compares `left` with `right`. `None` comes before any `Some`, two `None`
+# values are `EQ` and two `Some` values compare as `cmp` compares what they
+# hold. The first group of arguments makes a comparison for one type of
+# value, as in `cmp_Option(cmp_Int)(left, right)`. If `cmp` is a total
+# order, so is the result.
 def cmp_Option(cmp: (a, a) -> Comparison)(left: Option[a], right: Option[a]) -> Comparison:
   match (left, right):
     case (None, None): EQ
@@ -16,24 +24,39 @@ def cmp_Option(cmp: (a, a) -> Comparison)(left: Option[a], right: Option[a]) -> 
     case (Some(_), None): GT
     case (Some(x), Some(y)): cmp(x, y)
 
+# Returns `Some(fn(x))` if `opt` is `Some(x)`, or `None` if `opt` is `None`.
+# `fn` is called only when there is a value.
 def map_Option(opt: Option[a], fn: a -> b) -> Option[b]:
   match opt:
     case Some(x): Some(fn(x))
     case None: None
 
-# Chain an optional computation with <-, skipping fn for None.
+# Continues with the value of `opt`, if there is one. Returns `fn(x)` if
+# `opt` is `Some(x)`, or `None` if `opt` is `None`. `fn` is called only when
+# there is a value.
+#
+# Use it with `<-` to chain steps that can each fail. The chain stops at the
+# first `None`:
+# ```bosatsu
+# def add_strings(a: String, b: String) -> Option[Int]:
+#   x <- string_to_Int(a).if_Some()
+#   y <- string_to_Int(b).if_Some()
+#   Some(add(x, y))
+# ```
 def if_Some(opt: Option[a], fn: a -> Option[b]) -> Option[b]:
   match opt:
     case Some(x): fn(x)
     case None: None
 
-# Evaluate default only when the value is absent.
+# Returns `x` if `opt` is `Some(x)`, or `default()` if `opt` is `None`.
+# `default` is called only in the second case.
 def get_or_Option(opt: Option[a], default: () -> a) -> a:
   match opt:
     case Some(x): x
     case None: default()
 
-# Evaluate alternative only when the value is absent.
+# Returns `opt` if it is a `Some`, or `alternative()` if `opt` is `None`.
+# `alternative` is called only in the second case.
 def or_else_Option(opt: Option[a], alternative: () -> Option[a]) -> Option[a]:
   match opt:
     case Some(_): opt

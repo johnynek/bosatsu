@@ -55,54 +55,137 @@ export (
 # literal, with a constant.
 external type Int64
 
+# The least `Int64`, which is -2^63 or -9223372036854775808.
 external min_value_Int64: Int64
+
+# The greatest `Int64`, which is 2^63 - 1 or 9223372036854775807.
 external max_value_Int64: Int64
 
+# Returns `Some` of `i` as an `Int64`, or `None` if `i` is less than -2^63
+# or greater than 2^63 - 1.
 external def int_to_Int64(i: Int) -> Option[Int64]
+
+# Returns the `Int64` made of the low 64 bits of `i` in two's complement. If
+# `i` is from -2^63 through 2^63 - 1, that is `i` itself. Any other `i`
+# wraps around: the result differs from it by a multiple of 2^64. Use
+# `int_to_Int64` to detect that case.
 external def int_low_bits_to_Int64(i: Int) -> Int64
+
+# Returns `i` as an `Int`. It is always exact.
 external def int64_to_Int(i: Int64) -> Int
+
+# Returns the `Float64` nearest to `i`, with ties going to the one whose
+# last bit is 0. It is exact if the absolute value of `i` is at most 2^53.
 external def int64_to_Float64(i: Int64) -> Float64
+
+# Returns `Some` of the integer nearest to `f`. A tie goes to the even
+# integer: 2.5 gives 2 and 3.5 gives 4. Returns `None` if `f` is NaN or an
+# infinity, or if the rounded value does not fit in an `Int64`.
 external def float64_to_Int64(f: Float64) -> Option[Int64]
-# The IEEE 754 binary64 bit pattern as a word, and back.
-# float64_bits_to_Int in Bosatsu/Num/Float64 gives the same bits as an
-# unsigned Int. A round trip from bits gives the same bits back, except
-# that a platform may answer with a different NaN than it was given.
+
+# Returns the number whose IEEE 754 binary64 form is `bits`. It is the
+# inverse of `float64_bits_to_Int64`, except that a platform may answer with
+# a different NaN than the one the bits describe.
 external def int64_bits_to_Float64(bits: Int64) -> Float64
+
+# Returns the 64 bits of the IEEE 754 binary64 form of `f`. The result is
+# negative if the sign bit is set. `float64_bits_to_Int` in
+# `Bosatsu/Num/Float64` returns the same bits as an unsigned `Int`.
+# `int64_bits_to_Float64` converts back.
 external def float64_bits_to_Int64(f: Float64) -> Int64
+
+# Returns the sum of `a` and `b`. It wraps on overflow:
+# `add_Int64(max_value_Int64, i64(1))` is `min_value_Int64`.
 external def add_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns `a` minus `b`. It wraps on overflow.
 external def sub_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns the product of `a` and `b`. It wraps on overflow, which keeps the
+# low 64 bits of the exact product.
 external def mul_Int64(a: Int64, b: Int64) -> Int64
-# Floor division and its remainder, with the laws of div and mod_Int in
-# the Predef: a = b * div_Int64(a, b) + mod_Int64(a, b), in wrapping
-# arithmetic. A remainder that is not zero has the sign of b. Dividing by
-# zero gives zero, and the remainder is then a. The one quotient that does
-# not fit, min_value_Int64 divided by -1, wraps to min_value_Int64 with a
-# remainder of zero.
+
+# Returns `a` divided by `b`, rounded toward negative infinity, as `div` in
+# Predef does for `Int`. It is total: dividing by zero gives zero. The one
+# quotient that does not fit, `min_value_Int64` divided by -1, wraps to
+# `min_value_Int64`.
+#
+# For every `a` and `b`, `a` equals `b * div_Int64(a, b) + mod_Int64(a, b)`
+# in wrapping arithmetic.
 external def div_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns the remainder that goes with `div_Int64(a, b)`. If `b` is not
+# zero, the result is either zero or has the sign of `b`, and it is closer
+# to zero than `b` is. It is total: if `b` is zero, the result is `a`.
 external def mod_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns the bitwise AND of `a` and `b`: a bit of the result is 1 if it is
+# 1 in both.
 external def and_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns the bitwise OR of `a` and `b`: a bit of the result is 1 if it is 1
+# in at least one of them.
 external def or_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns the bitwise XOR of `a` and `b`: a bit of the result is 1 if it is
+# 1 in exactly one of them.
 external def xor_Int64(a: Int64, b: Int64) -> Int64
+
+# Returns `a` with every bit flipped, which equals -1 - `a`.
 external def not_Int64(a: Int64) -> Int64
-# A negative count shifts the other way. A count of 64 or more shifts out
-# every bit: the result is zero, or -1 when an arithmetic right shift
-# starts from a negative value.
+
+# Returns `a` shifted left by `n` bits. Bits shifted past bit 63 are lost
+# and zeros come in on the right. A shift by 64 or more gives zero. A
+# negative `n` shifts right by `-n`, as `shift_right_Int64` does.
 external def shift_left_Int64(a: Int64, n: Int64) -> Int64
+
+# Returns `a` shifted right by `n` bits, copying the sign bit into the bits
+# that open up on the left. That is `a` divided by 2 to the power `n`,
+# rounded toward negative infinity. A shift by 64 or more gives zero, or -1
+# if `a` is negative. A negative `n` shifts left by `-n`.
 external def shift_right_Int64(a: Int64, n: Int64) -> Int64
+
+# Returns `a` shifted right by `n` bits, with zeros coming in on the left.
+# If `n` is positive, the result is never negative. A shift by 64 or more
+# gives zero. A negative `n` shifts left by `-n`.
 external def shift_right_unsigned_Int64(a: Int64, n: Int64) -> Int64
-# The number of one bits, from 0 through 64.
+
+# Returns the number of one bits in `a`, from 0 through 64.
 external def popcount_Int64(a: Int64) -> Int64
+
+# Compares `a` with `b` as signed integers. Returns `LT` if `a < b`, `EQ` if
+# they are equal and `GT` if `a > b`.
 external def cmp_Int64(a: Int64, b: Int64) -> Comparison
+
+# Returns `True` if `a` and `b` are the same integer.
 external def eq_Int64(a: Int64, b: Int64) -> Bool
 
+# An empty dictionary with `Int64` keys, ordered by `cmp_Int64`.
 int64_Dict: forall v. Dict[Int64, v] = empty_Dict(Order(cmp_Int64))
 
+# Returns `add_Int64(a, b)`.
 def operator +(a, b): add_Int64(a, b)
+
+# Returns `sub_Int64(a, b)`.
 def operator -(a, b): sub_Int64(a, b)
+
+# Returns `mul_Int64(a, b)`.
 def operator *(a, b): mul_Int64(a, b)
+
+# Returns `div_Int64(a, b)`, which rounds toward negative infinity.
 def operator /(a, b): div_Int64(a, b)
+
+# Returns `and_Int64(a, b)`.
 def operator &(a, b): and_Int64(a, b)
+
+# Returns `or_Int64(a, b)`.
 def operator |(a, b): or_Int64(a, b)
+
+# Returns `xor_Int64(a, b)`.
 def operator ^(a, b): xor_Int64(a, b)
+
+# Returns `shift_left_Int64(a, b)`.
 def operator <<(a, b): shift_left_Int64(a, b)
+
+# Returns `shift_right_Int64(a, b)`, which copies the sign bit.
 def operator >>(a, b): shift_right_Int64(a, b)

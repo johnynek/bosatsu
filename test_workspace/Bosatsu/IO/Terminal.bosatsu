@@ -15,25 +15,40 @@ export (
 )
 exposes Bosatsu/IO/Error, Bosatsu/IO/Handle, Bosatsu/Prog
 
-# Whether this handle is connected to a terminal. Ask about the handle
-# you are going to read or write: stdout can be a terminal when stderr is
-# a file. BadFileDescriptor for a closed handle. Unsupported when the
-# backend cannot answer for this handle, which on the JVM is most of them.
-# To decide about color, call use_color, which never fails.
+# Succeeds with `True` if `h` is connected to a terminal. Ask about the
+# handle you are going to read or write: stdout can be a terminal when
+# stderr is a file.
+#
+# It fails with `BadFileDescriptor` for a closed handle, and with
+# `Unsupported` when the backend cannot answer for this handle, which on the
+# JVM is most of them. To decide about color, call `use_color`, which never
+# fails.
 external def is_terminal(h: Handle) -> Prog[IOError, Bool]
 
-# Both fields are at least 1 in a value the runtime returns.
+# The size of a terminal, counted in characters.
+#
+# - `columns`: the width.
+# - `rows`: the height.
+#
+# Both are at least 1 in a value the runtime returns.
 struct TerminalSize(columns: Int, rows: Int)
 
-# The size of the terminal behind this handle. None when the handle is
-# not a terminal or the terminal reports no size, as some do inside CI.
-# The answer is a snapshot. Ask again before each redraw; the query is
-# cheap. BadFileDescriptor for a closed handle. Unsupported when the
-# backend cannot ask about this handle. To choose a width to wrap to,
-# call display_width, which never fails.
+# Succeeds with `Some` of the size of the terminal behind `h`, or `None`
+# when `h` is not a terminal or the terminal reports no size, as some do
+# inside CI. The answer is a snapshot. Ask again before each redraw; the
+# query is cheap.
+#
+# It fails with `BadFileDescriptor` for a closed handle, and with
+# `Unsupported` when the backend cannot ask about this handle. To choose a
+# width to wrap to, call `display_width`, which never fails.
 external def terminal_size(h: Handle) -> Prog[IOError, Option[TerminalSize]]
 
-# What the user asked for, usually from a --color flag.
+# What the user asked for, usually from a --color flag. `use_color` turns it
+# into a decision.
+#
+# - `Auto`: use color when the output looks able to show it.
+# - `Always`: use color.
+# - `Never`: do not use color.
 enum ColorChoice:
   Auto
   Always
@@ -48,10 +63,15 @@ def env_allows_color(no_color: Option[String], term: Option[String]) -> Bool:
     case (None | Some(""), Some(name)): name matches "dumb" matches False
     case _: False
 
-# Whether to write color and other escape sequences to `out`.
-# Always and Never are obeyed. Auto is True only if NO_COLOR is unset or
-# empty, TERM is not "dumb", and `out` is a terminal. Any failure to find
-# out is False: when in doubt, write plain text.
+# Decides whether to write color and other escape sequences.
+#
+# - `out`: the handle that will be written.
+# - `choice`: what the user asked for.
+#
+# Succeeds with `True` to use color. `Always` and `Never` are obeyed. `Auto`
+# gives `True` only if `NO_COLOR` is unset or empty, `TERM` is not `dumb`,
+# and `out` is a terminal. Any failure to find out gives `False`: when in
+# doubt, write plain text.
 def use_color(out: Handle, choice: ColorChoice) -> forall e. Prog[e, Bool]:
   match choice:
     case Always: pure(True)
@@ -74,11 +94,16 @@ def columns_from_env(columns: Option[String]) -> Option[Int]:
         case _: None
     case None: None
 
-# The width to wrap or truncate to when writing to `out`: a positive
-# integer in COLUMNS if set, else the terminal's width, else `default`.
-# An exported COLUMNS is a deliberate override, so it comes first, as in
-# Python's shutil.get_terminal_size. A failure to read either source
-# counts as that source having no answer.
+# Chooses the width, in characters, to wrap or truncate text to.
+#
+# - `out`: the handle that will be written.
+# - `default`: the width to use when nothing else gives one.
+#
+# Succeeds with the positive integer in the environment variable `COLUMNS`
+# if there is one, else the width of the terminal behind `out`, else
+# `default`. An exported `COLUMNS` is a deliberate override, so it comes
+# first, as in Python's `shutil.get_terminal_size`. A failure to read either
+# source counts as that source having no answer.
 def display_width(out: Handle, default: Int) -> forall e. Prog[e, Int]:
   (
     requested <- recover(get_env("COLUMNS").map(columns_from_env), _ -> pure(None)).await()
