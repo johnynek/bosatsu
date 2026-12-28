@@ -1,67 +1,40 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <tree_sitter/alloc.h>
 #include <tree_sitter/parser.h>
 
 enum TokenType {
   NEWLINE,
+  END_OF_FILE,
   INDENT,
   DEDENT,
+  ENUM_DEDENT,
+  TRAILING_DOT,
+  COMMENT,
+  SINGLE_CONTENT,
+  DOUBLE_CONTENT,
 };
 
-#define MAX_INDENTS 256
-
+// The root column (zero) is implicit. Every saved stack must fit in the
+// incremental parser's serialization buffer, including at maximum depth.
 typedef struct {
-  uint16_t indents[MAX_INDENTS];
-  uint16_t indent_count;
-  uint16_t pending_dedents;
-  bool at_line_start;
+  uint16_t columns[TREE_SITTER_SERIALIZATION_BUFFER_SIZE / sizeof(uint16_t)];
+  unsigned depth;
 } Scanner;
 
-static inline void scanner_init(Scanner *scanner) {
-  scanner->indent_count = 1;
-  scanner->indents[0] = 0;
-  scanner->pending_dedents = 0;
-  scanner->at_line_start = true;
-}
-
 void *tree_sitter_bosatsu_external_scanner_create(void) {
-  Scanner *scanner = (Scanner *)malloc(sizeof(Scanner));
-  scanner_init(scanner);
-  return scanner;
+  return ts_calloc(1, sizeof(Scanner));
 }
 
 void tree_sitter_bosatsu_external_scanner_destroy(void *payload) {
-  free(payload);
+  ts_free(payload);
 }
 
-unsigned tree_sitter_bosatsu_external_scanner_serialize(
-    void *payload,
-    char *buffer
-) {
-  Scanner *scanner = (Scanner *)payload;
-  unsigned size = 0;
-
-  if (size + sizeof(scanner->indent_count) > TREE_SITTER_SERIALIZATION_BUFFER_SIZE)
-    return 0;
-  memcpy(buffer + size, &scanner->indent_count, sizeof(scanner->indent_count));
-  size += sizeof(scanner->indent_count);
-
-  unsigned indents_size = scanner->indent_count * sizeof(uint16_t);
-  if (size + indents_size > TREE_SITTER_SERIALIZATION_BUFFER_SIZE)
-    return 0;
-  memcpy(buffer + size, scanner->indents, indents_size);
-  size += indents_size;
-
-  if (size + sizeof(scanner->pending_dedents) > TREE_SITTER_SERIALIZATION_BUFFER_SIZE)
-    return 0;
-  memcpy(buffer + size, &scanner->pending_dedents, sizeof(scanner->pending_dedents));
-  size += sizeof(scanner->pending_dedents);
-
-  if (size + 1 > TREE_SITTER_SERIALIZATION_BUFFER_SIZE)
-    return 0;
-  buffer[size++] = scanner->at_line_start ? 1 : 0;
-
+unsigned tree_sitter_bosatsu_external_scanner_serialize(void *payload, char *buffer) {
+  const Scanner *scanner = payload;
+  unsigned size = scanner->depth * sizeof(uint16_t);
+  memcpy(buffer, scanner->columns, size);
   return size;
 }
 
@@ -70,143 +43,118 @@ void tree_sitter_bosatsu_external_scanner_deserialize(
     const char *buffer,
     unsigned length
 ) {
-  Scanner *scanner = (Scanner *)payload;
-  scanner_init(scanner);
-
-  if (length == 0)
-    return;
-
-  unsigned size = 0;
-
-  if (size + sizeof(scanner->indent_count) > length)
-    return;
-  memcpy(&scanner->indent_count, buffer + size, sizeof(scanner->indent_count));
-  size += sizeof(scanner->indent_count);
-
-  if (scanner->indent_count == 0 || scanner->indent_count > MAX_INDENTS) {
-    scanner_init(scanner);
-    return;
+  Scanner *scanner = payload;
+  if (length > sizeof(scanner->columns) || length % sizeof(uint16_t) != 0) {
+    length = 0;
   }
-
-  unsigned indents_size = scanner->indent_count * sizeof(uint16_t);
-  if (size + indents_size > length) {
-    scanner_init(scanner);
-    return;
-  }
-  memcpy(scanner->indents, buffer + size, indents_size);
-  size += indents_size;
-
-  if (size + sizeof(scanner->pending_dedents) <= length) {
-    memcpy(&scanner->pending_dedents, buffer + size, sizeof(scanner->pending_dedents));
-    size += sizeof(scanner->pending_dedents);
-  }
-
-  if (size < length) {
-    scanner->at_line_start = buffer[size] != 0;
-  }
+  scanner->depth = length / sizeof(uint16_t);
+  if (length > 0) memcpy(scanner->columns, buffer, length);
 }
 
-static inline uint16_t current_indent(const Scanner *scanner) {
-  return scanner->indents[scanner->indent_count - 1];
+static unsigned spaces(TSLexer *lexer) {
+  unsigned column = 0;
+  while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+    column += lexer->lookahead == '\t' ? 8 : 1;
+    lexer->advance(lexer, false);
+  }
+  return column;
 }
 
-static inline uint16_t count_indentation(TSLexer *lexer) {
-  uint16_t indent = 0;
-  for (;;) {
-    if (lexer->lookahead == ' ') {
-      indent += 1;
-      lexer->advance(lexer, true);
-    } else if (lexer->lookahead == '\t') {
-      indent += 8;
-      lexer->advance(lexer, true);
-    } else {
-      break;
+// The grammar supplies the delimiter, so nested strings need no scanner stack.
+// If the user has not closed a string yet, leave lines after the first for
+// error recovery instead of swallowing the rest of the buffer as string text.
+static bool string_content(TSLexer *lexer, bool single) {
+  int32_t quote = single ? '\'' : '"';
+  bool multiline = false;
+  bool has_content = false;
+  while (!lexer->eof(lexer) && lexer->lookahead != quote &&
+         lexer->lookahead != '\\' && lexer->lookahead != '$') {
+    if (!multiline && lexer->lookahead == '\n') {
+      lexer->mark_end(lexer);
+      multiline = true;
     }
+    lexer->advance(lexer, false);
+    if (!multiline) has_content = true;
   }
-  return indent;
+  if (!multiline || !lexer->eof(lexer)) {
+    lexer->mark_end(lexer);
+    has_content = has_content || multiline;
+  }
+  lexer->result_symbol = single ? SINGLE_CONTENT : DOUBLE_CONTENT;
+  return has_content;
 }
 
 bool tree_sitter_bosatsu_external_scanner_scan(
     void *payload,
     TSLexer *lexer,
-    const bool *valid_symbols
+    const bool *valid
 ) {
-  Scanner *scanner = (Scanner *)payload;
+  Scanner *scanner = payload;
+  // During error recovery all external tokens are enabled.
+  bool recovering = valid[SINGLE_CONTENT] && valid[DOUBLE_CONTENT];
+  if (!recovering && (valid[SINGLE_CONTENT] || valid[DOUBLE_CONTENT])) {
+    return string_content(lexer, valid[SINGLE_CONTENT]);
+  }
 
-  if (valid_symbols[DEDENT] && scanner->pending_dedents > 0) {
-    scanner->pending_dedents -= 1;
-    lexer->result_symbol = DEDENT;
+  // Lit.float64TrailingDotEnd: the dot of 5. belongs to the literal,
+  // but 5.sub(1), 5.`f`() and 5.(f)() are method calls.
+  if (!recovering && valid[TRAILING_DOT] && lexer->lookahead == '.') {
+    lexer->advance(lexer, false);
+    int32_t next = lexer->lookahead;
+    lexer->result_symbol = TRAILING_DOT;
+    return !(('a' <= next && next <= 'z') || next == '`' || next == '(');
+  }
+
+  // Leave the line break for the enclosing statement after each dedent.
+  // One lookahead can close several blocks, including at EOF without a LF.
+  lexer->mark_end(lexer);
+  spaces(lexer);
+  // Comments can contain arbitrary code points, even a literal NUL.
+  // Only eof(), not a zero lookahead, marks the end of the input.
+  if (valid[COMMENT] && lexer->lookahead == '#') {
+    while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+      lexer->advance(lexer, false);
+    }
+    lexer->mark_end(lexer);
+    lexer->result_symbol = COMMENT;
     return true;
   }
+  bool newline = false;
+  unsigned column = 0;
+  while (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+    newline = true;
+    lexer->advance(lexer, false);
+    column = spaces(lexer);
+  }
 
-  if (lexer->eof(lexer)) {
-    if (valid_symbols[DEDENT] && scanner->indent_count > 1) {
-      scanner->indent_count -= 1;
-      lexer->result_symbol = DEDENT;
-      return true;
-    }
-    if (valid_symbols[NEWLINE] && !scanner->at_line_start) {
-      scanner->at_line_start = true;
-      lexer->result_symbol = NEWLINE;
-      return true;
-    }
+  // A block used as an argument can end directly before the closing
+  // delimiter or comma. Commas inside enum bodies separate variants.
+  bool closing = lexer->lookahead == ')' || lexer->lookahead == ']' ||
+                 lexer->lookahead == '}' || lexer->lookahead == ',';
+  if (!newline && !closing && !lexer->eof(lexer)) return false;
+  unsigned current = scanner->depth ? scanner->columns[scanner->depth - 1] : 0;
+  bool outdent = (newline && column < current) || lexer->eof(lexer);
+  if (scanner->depth && ((valid[DEDENT] && (outdent || closing)) ||
+                         (valid[ENUM_DEDENT] && outdent))) {
+    scanner->depth--;
+    lexer->result_symbol = valid[DEDENT] ? DEDENT : ENUM_DEDENT;
+    return true;
+  }
+  if (!newline) {
+    // Only a completed top-level statement can request this zero-width
+    // terminator. NEWLINE can repeat inside delimiters and must consume input.
+    lexer->result_symbol = END_OF_FILE;
+    return !recovering && valid[END_OF_FILE] && lexer->eof(lexer);
+  }
+  if (!recovering && valid[INDENT] && column > current && column <= UINT16_MAX &&
+      scanner->depth < sizeof(scanner->columns) / sizeof(uint16_t)) {
+    scanner->columns[scanner->depth++] = column;
+    lexer->result_symbol = INDENT;
+  } else if (valid[NEWLINE]) {
+    lexer->result_symbol = NEWLINE;
+  } else {
     return false;
   }
-
-  if (scanner->at_line_start && (valid_symbols[INDENT] || valid_symbols[DEDENT])) {
-    uint16_t indent = count_indentation(lexer);
-
-    if (!(lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->lookahead == '#' || lexer->eof(lexer))) {
-      uint16_t current = current_indent(scanner);
-      if (indent > current && valid_symbols[INDENT]) {
-        if (scanner->indent_count < MAX_INDENTS) {
-          scanner->indents[scanner->indent_count++] = indent;
-        }
-        scanner->at_line_start = false;
-        lexer->result_symbol = INDENT;
-        return true;
-      }
-
-      if (indent < current && valid_symbols[DEDENT]) {
-        while (scanner->indent_count > 1 && indent < current_indent(scanner)) {
-          scanner->indent_count -= 1;
-          scanner->pending_dedents += 1;
-        }
-        if (scanner->pending_dedents > 0) {
-          scanner->pending_dedents -= 1;
-          lexer->result_symbol = DEDENT;
-          return true;
-        }
-      }
-
-      scanner->at_line_start = false;
-    }
-  }
-
-  if (valid_symbols[NEWLINE]) {
-    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\f') {
-      lexer->advance(lexer, true);
-    }
-
-    if (lexer->lookahead == '\r') {
-      lexer->advance(lexer, true);
-      if (lexer->lookahead == '\n') {
-        lexer->advance(lexer, true);
-      }
-      scanner->at_line_start = true;
-      lexer->result_symbol = NEWLINE;
-      return true;
-    }
-    if (lexer->lookahead == '\n') {
-      lexer->advance(lexer, true);
-      scanner->at_line_start = true;
-      lexer->result_symbol = NEWLINE;
-      return true;
-    }
-  }
-
-  if (lexer->lookahead != '#') {
-    scanner->at_line_start = false;
-  }
-  return false;
+  lexer->mark_end(lexer);
+  return true;
 }

@@ -1,19 +1,25 @@
--- Add this from your Neovim config to use the in-repo Bosatsu parser.
-local parser_config = require("nvim-treesitter.parsers").get_parser_configs()
+-- Resolve the parser and queries relative to this file, even when Neovim
+-- starts outside the checkout. Load them on the first Bosatsu buffer.
+local source = debug.getinfo(1, "S").source:sub(2)
+local root = vim.fn.fnamemodify(source, ":p:h:h")
+local loaded = false
 
-parser_config.bosatsu = {
-  install_info = {
-    url = vim.fn.getcwd(),
-    files = { "src/parser.c", "src/scanner.c" },
-    location = "syntax/tree-sitter-bosatsu",
-    generate_requires_npm = false,
-    requires_generate_from_grammar = false,
-  },
-  filetype = "bosatsu",
-}
+vim.filetype.add({ extension = { bosatsu = "bosatsu" } })
 
-vim.filetype.add({
-  extension = {
-    bosatsu = "bosatsu",
-  },
+vim.api.nvim_create_autocmd("FileType", {
+  group = vim.api.nvim_create_augroup("BosatsuTreeSitter", { clear = true }),
+  pattern = "bosatsu",
+  callback = function(event)
+    if not loaded then
+      assert(vim.treesitter.language.add("bosatsu", {
+        path = root .. "/.tree-sitter/bosatsu.so",
+      }))
+      for _, name in ipairs({ "highlights", "folds", "locals", "indents", "textobjects", "tags" }) do
+        local lines = vim.fn.readfile(root .. "/queries/" .. name .. ".scm")
+        vim.treesitter.query.set("bosatsu", name, table.concat(lines, "\n"))
+      end
+      loaded = true
+    end
+    vim.treesitter.start(event.buf, "bosatsu")
+  end,
 })

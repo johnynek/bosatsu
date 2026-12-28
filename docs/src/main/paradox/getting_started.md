@@ -33,6 +33,8 @@ downloads the compiler and installs the matching C runtime under
 `.bosatsuc/`. The first build may take a few minutes.
 
 Later, use `./bosatsu fetch` without the dashes to fetch library dependencies.
+See [Platforms and outputs](platforms.html#install-only-what-you-need)
+if you only need the compiler or want to run tests in the evaluator.
 
 ## Create a library
 
@@ -97,6 +99,9 @@ You can [evaluate](debugging_with_eval.html) an exported value such as
 Try adding `Express` to the enum and run `./bosatsu check` again. The
 compiler reports `non-total match, missing: Express`. Add
 `case Express: 10` alongside the other cases and rerun the tests.
+
+If another message comes up, look up the wording in
+[Common compiler errors](compiler_errors.html).
 
 ## Next steps
 
