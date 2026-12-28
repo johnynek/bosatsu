@@ -4,7 +4,6 @@
   (match_expression)
   (case_clause)
   (if_clause)
-  (if_expression)
   (elif_clause)
   (else_clause)
   (lambda)

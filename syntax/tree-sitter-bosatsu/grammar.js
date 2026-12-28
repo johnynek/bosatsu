@@ -18,8 +18,14 @@ function suite($, item, dedent) {
 const decimal = /[0-9]+(_[0-9]+)*/;
 const exponent = /[eE][+-]?[0-9]+(_[0-9]+)*/;
 
-// Shared by strings, characters and quoted names (StringUtil.decodeTable).
-const escape = /\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|o[0-7]{2}|[\\'"`$abfnrtv])/;
+// StringUtil requires a Unicode scalar, excluding D800–DFFF and values
+// above 10FFFF, in strings, character literals and quoted names alike.
+const bmp = /([0-9a-cA-Ce-fE-F][0-9a-fA-F]|[dD][0-7])[0-9a-fA-F]{2}/;
+const escape = seq('\\', choice(
+  seq(choice('u', 'U0000'), bmp),
+  /U00(0[1-9a-fA-F]|10)[0-9a-fA-F]{4}/,
+  /x[0-9a-fA-F]{2}|o[0-7]{2}|[\\'"`$abfnrtv]/
+));
 const continued = /\\\r?\n/;
 
 module.exports = grammar({
@@ -41,12 +47,13 @@ module.exports = grammar({
     [$.pattern, $.arguments],
     [$._primary, $.record],
     [$.pattern, $.list],
+    [$.quantified_type, $._identifier],
+    [$._expression, $.annotated_expression],
     [$.pattern, $._tuple_item],
     [$.tuple_block],
-    [$.pattern, $._expression],
+    [$.pattern, $._applied],
     [$.match_expression, $._identifier],
     [$.external_declaration, $._identifier],
-    [$.exposes_statement, $._identifier],
     [$.export_statement, $._identifier],
   ],
 
@@ -81,7 +88,7 @@ module.exports = grammar({
     package_segment: _ => /[A-Z][A-Za-z0-9_]*/,
 
     import_statement: $ => seq(
-      'from', field('module', $.package_name), 'import',
+      'from', field('module', $.package_name), 'import', token.immediate(/[ \t]+/),
       choice(commas($.import_item), delimited($, '(', $.import_item, ')', false)),
       optional($.comment)
     ),
@@ -195,48 +202,73 @@ module.exports = grammar({
     ),
 
     _expression: $ => choice(
-      $._primary, $.call, $.method_call, $.infix_expression, $.matches_expression,
+      $._applied, $.annotated_expression, $.infix_expression, $.matches_expression,
       $.lambda, $.conditional, $.if_expression, $.match_expression
     ),
+
+    // Declaration.parser applies a type annotation after calls and before
+    // matches and infix operators. A branch's colon can end its condition.
+    _applied: $ => choice($._primary, $.call, $.method_call),
+    annotated_expression: $ => seq($._applied, $.type_annotation),
 
     _primary: $ => choice(
       $._name, $.constructor, $.wildcard, $.boolean, $.string, $.character, $.number,
       $.tuple, $.list, $.record, $.record_constructor
     ),
 
+    // In `x matches Some(y)`, the argument list belongs to Some. Calling
+    // the result of matches would require parentheses around that expression.
     call: $ => prec.left(PREC.call, seq(
-      field('function', $._expression), field('arguments', $.arguments)
+      field('function', $._applied), field('arguments', $.arguments)
     )),
 
     method_call: $ => prec.left(PREC.call, seq(
-      field('receiver', $._expression), '.', field('method', choice($._name, $.tuple)),
+      field('receiver', $._applied), '.', field('method', choice($._name, $.tuple)),
       field('arguments', $.arguments)
     )),
 
-    arguments: $ => delimited($, '(', choice($._expression, $.named_pattern, '...'), ')'),
+    // The opening parenthesis must touch the function name. This also
+    // distinguishes the export header from a call to a function named export.
+    arguments: $ => delimited($, token.immediate('('), choice(
+      $._expression, $.named_pattern, '...'
+    ), ')'),
 
     infix_expression: $ => prec.left(PREC.infix, seq(
       $._expression, choice($.operator, '|'), optional($._newline), $._expression
     )),
 
-    matches_expression: $ => prec.right(PREC.matches, seq(
-      $._expression, 'matches', field('pattern', $.pattern),
-      optional(prec.right(PREC.ternary, seq('if', field('guard', $._expression))))
+    _matches: $ => prec.right(PREC.matches, seq(
+      $._expression, 'matches', field('pattern', $.pattern)
     )),
+    _guarded_matches: $ => prec.right(PREC.ternary, seq(
+      $._matches, 'if', field('guard', $._expression)
+    )),
+    // Shift `if` into a guard, but leave `else` for the enclosing ternary
+    // in `a if x matches Some(y) if p(y) else b`.
+    matches_expression: $ => choice(
+      prec.right(PREC.ternary, $._matches),
+      prec(PREC.matches, $._guarded_matches)
+    ),
 
     lambda: $ => prec.right(PREC.lambda, seq(
       field('parameters', $.pattern), '->', field('body', $._body)
     )),
 
     conditional: $ => prec.right(PREC.ternary, seq(
-      $._expression, 'if', field('condition', $._expression), 'else', $._expression
+      $.conditional_branch, 'else', $._expression
+    )),
+    // A name bound in the condition is in scope in the true branch only.
+    conditional_branch: $ => prec.right(PREC.ternary, choice(
+      seq($._expression, 'if', field('condition', $._expression)),
+      // Only a guarded match can supply the implicit true branch.
+      field('condition', alias($._guarded_matches, $.matches_expression))
     )),
 
-    if_expression: $ => seq(
-      'if', field('condition', $._expression), ':', field('body', $._body),
-      repeat(seq($._newline, $.elif_clause)),
-      $._newline, $.else_clause
-    ),
+    if_expression: $ => {
+      const between = seq($._newline, repeat(seq($.comment, $._newline)));
+      return seq($.if_clause, repeat(seq(between, $.elif_clause)), between, $.else_clause);
+    },
+    if_clause: $ => seq('if', field('condition', $._expression), ':', field('body', $._body)),
     elif_clause: $ => seq('elif', field('condition', $._expression), ':', field('body', $._body)),
     else_clause: $ => seq('else', ':', field('body', $._body)),
 
@@ -245,7 +277,6 @@ module.exports = grammar({
       field('body', choice($.case_clause, $.match_block))
     ),
     match_block: $ => suite($, choice($.case_clause, $.if_clause, $.else_clause), $._dedent),
-    if_clause: $ => seq('if', field('condition', $._expression), ':', field('body', $._body)),
     case_clause: $ => seq(
       'case', field('pattern', $.pattern), optional(seq('if', field('guard', $._expression))),
       ':', field('body', $._body)
@@ -253,10 +284,7 @@ module.exports = grammar({
 
     // Parentheses can also group a sequence of local declarations.
     tuple: $ => delimited($, '(', $._tuple_item, ')'),
-    _tuple_item: $ => choice(
-      $._expression, $.annotated_expression, $.tuple_block, $.named_pattern
-    ),
-    annotated_expression: $ => seq($._expression, $.type_annotation),
+    _tuple_item: $ => choice($._expression, $.tuple_block, $.named_pattern),
     tuple_block: $ => seq(
       choice($.binding, $.def_statement), $._newline,
       separated($._local_statement, $._newline)
@@ -302,10 +330,23 @@ module.exports = grammar({
       '`', repeat(choice(/[^`\\]+/, escape, continued)), '`'
     )),
     operator_name: $ => seq('operator', choice($.operator, '|')),
-    operator: _ => /[!$%&*+\-\/<>?^|~]|[!$%&*+\-.\/<=>?^|~][!$%&*+\-.\/<=>?^|~]+/,
+    operator: _ => {
+      // Operators.operatorToken reserves =, ., -> and <- on their own.
+      // Longer operators can contain any of those sequences.
+      const ordinary = /[!$%&*+\/?^|~]/;
+      const other = choice(ordinary, '=', '.');
+      const symbol = choice(other, '-', '<', '>');
+      return token(choice(
+        ordinary, '-', '<', '>',
+        seq(choice(other, '>'), symbol),
+        seq('-', choice(other, '-', '<')),
+        seq('<', choice(other, '<', '>')),
+        seq(symbol, symbol, repeat1(symbol))
+      ));
+    },
 
     number: $ => choice(
-      token(/[+-]?0([xX][0-9A-Fa-f_]+|[oO][0-7_]+|[bB][01_]+)/),
+      token(/[+-]?0([xX](_?[0-9A-Fa-f])+|[oO](_?[0-7])+|[bB](_?[01])+)/),
       seq(token(seq(optional(/[+-]/), decimal)), optional($._trailing_dot)),
       token(seq(optional(/[+-]/), choice(
         '∞', seq(decimal, exponent),

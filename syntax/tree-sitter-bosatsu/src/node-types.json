@@ -24,10 +24,6 @@
           "named": true
         },
         {
-          "type": "conditional",
-          "named": true
-        },
-        {
           "type": "constructor",
           "named": true
         },
@@ -36,27 +32,7 @@
           "named": true
         },
         {
-          "type": "if_expression",
-          "named": true
-        },
-        {
-          "type": "infix_expression",
-          "named": true
-        },
-        {
-          "type": "lambda",
-          "named": true
-        },
-        {
           "type": "list",
-          "named": true
-        },
-        {
-          "type": "match_expression",
-          "named": true
-        },
-        {
-          "type": "matches_expression",
           "named": true
         },
         {
@@ -106,6 +82,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -220,6 +200,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -329,6 +313,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -468,10 +456,6 @@
             "named": true
           },
           {
-            "type": "conditional",
-            "named": true
-          },
-          {
             "type": "constructor",
             "named": true
           },
@@ -480,27 +464,7 @@
             "named": true
           },
           {
-            "type": "if_expression",
-            "named": true
-          },
-          {
-            "type": "infix_expression",
-            "named": true
-          },
-          {
-            "type": "lambda",
-            "named": true
-          },
-          {
             "type": "list",
-            "named": true
-          },
-          {
-            "type": "match_expression",
-            "named": true
-          },
-          {
-            "type": "matches_expression",
             "named": true
           },
           {
@@ -547,6 +511,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -641,6 +609,10 @@
         "multiple": false,
         "required": false,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -748,6 +720,10 @@
         "required": false,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -848,6 +824,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -938,6 +918,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -1036,11 +1020,118 @@
   {
     "type": "conditional",
     "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
+        {
+          "type": "backticked_identifier",
+          "named": true
+        },
+        {
+          "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "call",
+          "named": true
+        },
+        {
+          "type": "character",
+          "named": true
+        },
+        {
+          "type": "conditional",
+          "named": true
+        },
+        {
+          "type": "conditional_branch",
+          "named": true
+        },
+        {
+          "type": "constructor",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "infix_expression",
+          "named": true
+        },
+        {
+          "type": "lambda",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
+          "type": "match_expression",
+          "named": true
+        },
+        {
+          "type": "matches_expression",
+          "named": true
+        },
+        {
+          "type": "method_call",
+          "named": true
+        },
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "operator_name",
+          "named": true
+        },
+        {
+          "type": "record",
+          "named": true
+        },
+        {
+          "type": "record_constructor",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
+          "type": "wildcard",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "conditional_branch",
+    "named": true,
     "fields": {
       "condition": {
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -1129,9 +1220,13 @@
       }
     },
     "children": {
-      "multiple": true,
-      "required": true,
+      "multiple": false,
+      "required": false,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -1232,6 +1327,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -1401,6 +1500,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -1494,6 +1597,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -1590,6 +1697,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -1897,6 +2008,10 @@
         "required": false,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -2075,6 +2190,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -2168,6 +2287,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -2259,202 +2382,25 @@
   {
     "type": "if_expression",
     "named": true,
-    "fields": {
-      "body": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "backticked_identifier",
-            "named": true
-          },
-          {
-            "type": "block",
-            "named": true
-          },
-          {
-            "type": "boolean",
-            "named": true
-          },
-          {
-            "type": "call",
-            "named": true
-          },
-          {
-            "type": "character",
-            "named": true
-          },
-          {
-            "type": "conditional",
-            "named": true
-          },
-          {
-            "type": "constructor",
-            "named": true
-          },
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "if_expression",
-            "named": true
-          },
-          {
-            "type": "infix_expression",
-            "named": true
-          },
-          {
-            "type": "lambda",
-            "named": true
-          },
-          {
-            "type": "list",
-            "named": true
-          },
-          {
-            "type": "match_expression",
-            "named": true
-          },
-          {
-            "type": "matches_expression",
-            "named": true
-          },
-          {
-            "type": "method_call",
-            "named": true
-          },
-          {
-            "type": "number",
-            "named": true
-          },
-          {
-            "type": "operator_name",
-            "named": true
-          },
-          {
-            "type": "record",
-            "named": true
-          },
-          {
-            "type": "record_constructor",
-            "named": true
-          },
-          {
-            "type": "string",
-            "named": true
-          },
-          {
-            "type": "tuple",
-            "named": true
-          },
-          {
-            "type": "wildcard",
-            "named": true
-          }
-        ]
-      },
-      "condition": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "backticked_identifier",
-            "named": true
-          },
-          {
-            "type": "boolean",
-            "named": true
-          },
-          {
-            "type": "call",
-            "named": true
-          },
-          {
-            "type": "character",
-            "named": true
-          },
-          {
-            "type": "conditional",
-            "named": true
-          },
-          {
-            "type": "constructor",
-            "named": true
-          },
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "if_expression",
-            "named": true
-          },
-          {
-            "type": "infix_expression",
-            "named": true
-          },
-          {
-            "type": "lambda",
-            "named": true
-          },
-          {
-            "type": "list",
-            "named": true
-          },
-          {
-            "type": "match_expression",
-            "named": true
-          },
-          {
-            "type": "matches_expression",
-            "named": true
-          },
-          {
-            "type": "method_call",
-            "named": true
-          },
-          {
-            "type": "number",
-            "named": true
-          },
-          {
-            "type": "operator_name",
-            "named": true
-          },
-          {
-            "type": "record",
-            "named": true
-          },
-          {
-            "type": "record_constructor",
-            "named": true
-          },
-          {
-            "type": "string",
-            "named": true
-          },
-          {
-            "type": "tuple",
-            "named": true
-          },
-          {
-            "type": "wildcard",
-            "named": true
-          }
-        ]
-      }
-    },
+    "fields": {},
     "children": {
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "comment",
+          "named": true
+        },
         {
           "type": "elif_clause",
           "named": true
         },
         {
           "type": "else_clause",
+          "named": true
+        },
+        {
+          "type": "if_clause",
           "named": true
         }
       ]
@@ -2548,6 +2494,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -2647,6 +2597,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -2759,6 +2713,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -2868,6 +2826,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -3021,6 +2983,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -3116,6 +3082,10 @@
         "multiple": false,
         "required": false,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -3217,6 +3187,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -3361,10 +3335,6 @@
             "named": true
           },
           {
-            "type": "conditional",
-            "named": true
-          },
-          {
             "type": "constructor",
             "named": true
           },
@@ -3373,27 +3343,7 @@
             "named": true
           },
           {
-            "type": "if_expression",
-            "named": true
-          },
-          {
-            "type": "infix_expression",
-            "named": true
-          },
-          {
-            "type": "lambda",
-            "named": true
-          },
-          {
             "type": "list",
-            "named": true
-          },
-          {
-            "type": "match_expression",
-            "named": true
-          },
-          {
-            "type": "matches_expression",
             "named": true
           },
           {
@@ -3758,6 +3708,10 @@
         "required": true,
         "types": [
           {
+            "type": "annotated_expression",
+            "named": true
+          },
+          {
             "type": "backticked_identifier",
             "named": true
           },
@@ -3847,6 +3801,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "annotated_expression",
+            "named": true
+          },
           {
             "type": "backticked_identifier",
             "named": true
@@ -3944,6 +3902,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -4084,6 +4046,10 @@
       "required": true,
       "types": [
         {
+          "type": "annotated_expression",
+          "named": true
+        },
+        {
           "type": "backticked_identifier",
           "named": true
         },
@@ -4178,6 +4144,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true
@@ -4443,6 +4413,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "annotated_expression",
+          "named": true
+        },
         {
           "type": "backticked_identifier",
           "named": true

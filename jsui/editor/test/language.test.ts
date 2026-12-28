@@ -209,6 +209,35 @@ test('a trailing decimal point is distinct from a method on a number', () => {
   ])
 })
 
+test('header keywords and function calls depend on the opening parenthesis', () => {
+  const call = 'tok-function tok-function-call'
+  for (const [name, arg] of [['export', 'name'], ['exposes', 'Example']]) {
+    assert.deepEqual(drawn(`${name} (${arg})`)[0], [name, keyword])
+    assert.deepEqual(drawn(`${name}(${arg})`)[0], [name, call])
+    assert.deepEqual(drawn(`${name} = 1`)[0], [name, variable])
+  }
+})
+
+test('annotations distinguish lambda parameters, call arguments and interpolations', () => {
+  const tokens = drawn('(x: Int) -> f(x: Int, "${name: String}")')
+  assert.deepEqual(tokens.filter(([word]) => word === 'x'), [
+    ['x', parameter],
+    ['x', variable],
+  ])
+  assert.deepEqual(tokens.filter(([, cls]) => cls === type).map(([word]) => word), [
+    'Int', 'Int', 'String',
+  ])
+})
+
+test('escape and integer token boundaries follow the compiler', () => {
+  const text = '["\\ud7ff\\ue000\\U0010ffff", 0x_FF, 0b1_0, 0O7_1]'
+  const tokens = drawn(text)
+  assert.deepEqual(tokens.filter(([, cls]) => cls.endsWith('string-escape')).map(([s]) => s),
+    ['\\ud7ff', '\\ue000', '\\U0010ffff'])
+  assert.deepEqual(tokens.filter(([, cls]) => cls === 'tok-number').map(([s]) => s),
+    ['0x_FF', '0b1_0', '0O7_1'])
+})
+
 test('an incremental edit inside a case retains the outer dedents', async t => {
   // Neovim reuses the previous tree. Exercise the scanner's saved stack
   // with the same grammar the playground compiles.

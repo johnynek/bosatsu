@@ -19,12 +19,10 @@ object TreeSitterDifferential {
   }
 
   private final case class ParseResult(
-      exitCode: Int,
       output: String,
       firstErrorOffset: Option[Int]
   ) {
-    def hasErrorOrMissing: Boolean =
-      (exitCode != 0) || output.contains("ERROR") || output.contains("MISSING")
+    def hasErrorOrMissing: Boolean = firstErrorOffset.nonEmpty
 
     def hasUnknown: Boolean = output.contains("(unknown ")
   }
@@ -59,7 +57,12 @@ object TreeSitterDifferential {
       }
     }
 
-    (idx + col).min(len)
+    // The CLI reports a byte column in the UTF-8 input file. The compiler
+    // uses UTF-16 offsets, including on lines with non-ASCII literals.
+    val end = source.indexOf('\n', idx)
+    val line = source.substring(idx, if (end < 0) len else end)
+    val bytes = line.getBytes(StandardCharsets.UTF_8)
+    idx + new String(bytes, 0, col.min(bytes.length), StandardCharsets.UTF_8).length
   }
 
   private def firstTreeSitterErrorOffset(
@@ -121,7 +124,10 @@ object TreeSitterDifferential {
       }
       val exitCode = process.waitFor()
       val firstErrorOffset = firstTreeSitterErrorOffset(source, output)
-      ParseResult(exitCode, output, firstErrorOffset)
+      // A crashed CLI must never count as a successful negative test.
+      if (exitCode != 0 && (exitCode != 1 || firstErrorOffset.isEmpty))
+        sys.error(s"tree-sitter parse exited with $exitCode: ${output.take(240)}")
+      ParseResult(output, firstErrorOffset)
     } finally {
       Files.deleteIfExists(tmpFile): Unit
     }
@@ -236,9 +242,12 @@ object TreeSitterDifferential {
     // complete expressions, which are valid fragments in an editor buffer.
     val headerErrors = List(
       "backtick_bad_escape",
+      "backtick_surrogate",
       "backtick_unterminated",
       "empty_import_parens",
       "import_after_export",
+      "import_without_space",
+      "operator_arrow",
       "operator_equals",
       "package_trailing_slash",
       "rename_across_kinds",
@@ -255,6 +264,8 @@ object TreeSitterDifferential {
       ("negative-trailing-comment", "package Broken\nx = 1 # note\n"),
       ("negative-missing-body", "package Broken\ndef f(x):\ny = 1\n"),
       ("negative-open-interpolation", "package Broken\nx = \"a ${x\"\n"),
+      ("negative-overflow-escape", "package Broken\nx = \"\\U00110000\"\n"),
+      ("negative-missing-digits", "package Broken\nx = 0x_\n"),
       (
         "negative-missing-list-close",
         "package Broken\nx = [1, 2\n"
@@ -345,14 +356,13 @@ object TreeSitterDifferential {
 
     val fixtureFailures =
       fixtureEvaluations.collect {
-        case (name, _, BuiltInParse.Success, parsed) =>
-          if (parsed.hasErrorOrMissing || parsed.hasUnknown) Some(name -> parsed.output)
-          else None
-      }.flatten
+        case (name, _, _, parsed) if parsed.hasErrorOrMissing || parsed.hasUnknown =>
+          name -> parsed.output
+      }
 
     if (fixtureFailures.nonEmpty) {
       failFrom(
-        "Tree-sitter produced ERROR, MISSING or unknown for a built-in-valid fixture.",
+        "Tree-sitter produced ERROR, MISSING or unknown for a positive fixture.",
         fixtureFailures
       )
     }

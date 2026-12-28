@@ -452,35 +452,36 @@ z = 1
           (identifier))))
     body: (block
       (if_expression
-        condition: (matches_expression
-          (identifier)
-          pattern: (pattern
-            (call
-              function: (constructor)
+        (if_clause
+          condition: (matches_expression
+            (identifier)
+            pattern: (pattern
+              (call
+                function: (constructor)
+                arguments: (arguments
+                  (identifier))))
+            guard: (call
+              function: (identifier)
               arguments: (arguments
                 (identifier))))
-          guard: (call
-            function: (identifier)
-            arguments: (arguments
-              (identifier))))
-        body: (block
-          (match_expression
-            subject: (identifier)
-            body: (match_block
-              (case_clause
-                pattern: (pattern
-                  (list
-                    (identifier)
-                    (splice
-                      (identifier))))
-                body: (block
-                  (method_call
-                    receiver: (identifier)
-                    method: (identifier)
-                    arguments: (arguments
-                      (identifier)))))
-              (else_clause
-                body: (identifier)))))
+          body: (block
+            (match_expression
+              subject: (identifier)
+              body: (match_block
+                (case_clause
+                  pattern: (pattern
+                    (list
+                      (identifier)
+                      (splice
+                        (identifier))))
+                  body: (block
+                    (method_call
+                      receiver: (identifier)
+                      method: (identifier)
+                      arguments: (arguments
+                        (identifier)))))
+                (else_clause
+                  body: (identifier))))))
         (elif_clause
           condition: (matches_expression
             (identifier)
@@ -572,4 +573,167 @@ w = a | b
       (identifier))
     value: (infix_expression
       (identifier)
+      (identifier))))
+
+==================
+A branch owns its pattern and ends before the next branch comment
+==================
+
+def get(x):
+  if x matches Some(y):
+    y: Int
+  # fallback
+  elif ready: f(0: Int)
+  #else: 1
+  else: 2
+
+z = 3
+
+---
+
+(source_file
+  (def_statement
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        pattern: (pattern
+          (identifier))))
+    body: (block
+      (if_expression
+        (if_clause
+          condition: (matches_expression
+            (identifier)
+            pattern: (pattern
+              (call
+                function: (constructor)
+                arguments: (arguments
+                  (identifier)))))
+          body: (block
+            (annotated_expression
+              (identifier)
+              (type_annotation
+                type: (type_identifier)))))
+        (comment)
+        (elif_clause
+          condition: (identifier)
+          body: (call
+            function: (identifier)
+            arguments: (arguments
+              (annotated_expression
+                (number)
+                (type_annotation
+                  type: (type_identifier))))))
+        (comment)
+        (else_clause
+          body: (number)))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (number)))
+
+==================
+Annotations bind to applications inside expressions
+==================
+
+x: Int = f(1): Int + 2
+s = "${name: String}"
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (identifier))
+    (type_annotation
+      type: (type_identifier))
+    value: (infix_expression
+      (annotated_expression
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (number)))
+        (type_annotation
+          type: (type_identifier)))
+      (operator)
+      (number)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (string
+      (interpolation
+        value: (annotated_expression
+          (identifier)
+          (type_annotation
+            type: (type_identifier)))))))
+
+==================
+A guarded matches condition with explicit and implicit true branches
+==================
+
+x = y if v matches Some(y) if ok(y) else 0
+b = v matches Some(y) if ok(y) else fallback
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (conditional
+      (conditional_branch
+        (identifier)
+        condition: (matches_expression
+          (identifier)
+          pattern: (pattern
+            (call
+              function: (constructor)
+              arguments: (arguments
+                (identifier))))
+          guard: (call
+            function: (identifier)
+            arguments: (arguments
+              (identifier)))))
+      (number)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (conditional
+      (conditional_branch
+        condition: (matches_expression
+          (identifier)
+          pattern: (pattern
+            (call
+              function: (constructor)
+              arguments: (arguments
+                (identifier))))
+          guard: (call
+            function: (identifier)
+            arguments: (arguments
+              (identifier)))))
+      (identifier))))
+
+==================
+Headers require a space before their opening parenthesis
+==================
+
+export (name)
+exposes (Example)
+exposes()
+export(name)
+
+---
+
+(source_file
+  (export_statement
+    (export_item
+      (identifier)))
+  (exposes_statement
+    (package_name
+      (package_segment)))
+  (call
+    function: (identifier)
+    arguments: (arguments))
+  (call
+    function: (identifier)
+    arguments: (arguments
       (identifier))))

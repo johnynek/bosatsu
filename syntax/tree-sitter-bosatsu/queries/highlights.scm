@@ -30,7 +30,8 @@
 (method_call method: [(identifier) (backticked_identifier)] @function.method.call)
 (parameter (pattern [(identifier) (backticked_identifier)] @variable.parameter))
 (lambda parameters: (pattern [(identifier) (backticked_identifier)] @variable.parameter))
-(lambda parameters: (pattern (tuple (identifier) @variable.parameter)))
+(lambda parameters: (pattern (tuple [(identifier) (backticked_identifier)] @variable.parameter)))
+(lambda parameters: (pattern (tuple (annotated_expression [(identifier) (backticked_identifier)] @variable.parameter))))
 (field name: [(identifier) (backticked_identifier)] @property)
 (record_constructor (record (record_entry key: [(identifier) (backticked_identifier)] @property)))
 
