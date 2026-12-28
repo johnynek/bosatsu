@@ -20,6 +20,7 @@
 
 - [Write a test](language_guide.html#testing) and learn which test the
   compiler selects when a file contains several assertions.
+- [Look up a compiler error](compiler_errors.html) and try a fix.
 - [Inspect a value with `eval`](debugging_with_eval.html) to check both
   the result and its type. To investigate how the compiler translated
   a function, [inspect the compiled output](debugging_with_show.html).

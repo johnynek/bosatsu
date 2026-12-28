@@ -137,6 +137,60 @@ def check_config_outputs():
             raise SystemExit(f"Unexpected {language} output for {guide}: {actual}")
 
 
+def check_diagnostics(args, expected):
+    result = subprocess.run(
+        ["./bosatsuj", "tool", "check", "--color", "none", *args],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    if result.returncode == 0:
+        raise SystemExit(f"Expected compiler errors for {list(expected)}")
+    # Match each excerpt in its own file's diagnostic, ignoring line wrapping.
+    reports = [" ".join(r.split()) for r in re.split(r"(?m)^-{3,}$", result.stdout)]
+    for filename, message in expected.items():
+        if not any(filename in r and " ".join(message.split()) in r for r in reports):
+            raise SystemExit(f"{filename}: expected {message!r}, got {result.stdout}")
+
+
+def check_compiler_errors():
+    guide = SOURCE / "compiler_errors.md"
+    sections = re.split(r"^### ", guide.read_text(encoding="utf-8"), flags=re.M)[1:]
+    if not sections:
+        raise SystemExit(f"{guide}: no compiler errors found")
+
+    library = ["--input_dir", "docs/examples/delivery/library/src/MyLib"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        broken, fixed = root / "broken", root / "fixed"
+        broken.mkdir()
+        fixed.mkdir()
+        expected = {}
+        for section in sections:
+            title = section.splitlines()[0]
+            blocks = re.findall(r"^```(\w+)\n(.*?)^```$", section, re.M | re.S)
+            if [lang for lang, _ in blocks] != ["text", "bosatsu", "bosatsu"]:
+                raise SystemExit(f"{guide}: expected a message, failing example and fix in {title}")
+            message, before, after = (code for _, code in blocks)
+            name = "".join(re.findall(r"[A-Za-z]+", title.title()))
+            filename = f"{name}.bosatsu"
+            # A parse failure stops compilation before other errors can be
+            # reported. Check those files separately and batch the rest.
+            syntax_error = message.startswith("failed to parse")
+            for directory, snippet in [(root if syntax_error else broken, before), (fixed, after)]:
+                if not snippet.startswith("package "):
+                    snippet = f"package Errors/{name}\n\n{snippet}"
+                (directory / filename).write_text(snippet, encoding="utf-8")
+            if syntax_error:
+                check_diagnostics(["--input", root / filename], {filename: message})
+            else:
+                expected[filename] = message
+
+        check_diagnostics(["--input_dir", broken, *library], expected)
+        subprocess.run(
+            ["./bosatsuj", "tool", "test", "--color", "none", "--input_dir", fixed, *library],
+            check=True,
+        )
+
+
 def check_quickstart():
     # Exercise the documented source with the freshly built compiler. Avoid
     # executing shell snippets or downloading release binaries in PR builds.
@@ -253,6 +307,7 @@ if __name__ == "__main__":
     check_site()
     check_guide_packages()
     check_config_outputs()
+    check_compiler_errors()
     check_quickstart()
     check_browser_lesson()
     check_introductions()

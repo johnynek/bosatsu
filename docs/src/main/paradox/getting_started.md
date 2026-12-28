@@ -98,6 +98,9 @@ Try adding `Express` to the enum and run `./bosatsu check` again. The
 compiler reports `non-total match, missing: Express`. Add
 `case Express: 10` alongside the other cases and rerun the tests.
 
+If another message comes up, look up the wording in
+[Common compiler errors](compiler_errors.html).
+
 ## Next steps
 
 Commit the launcher, `.bosatsu_version`, `.gitignore`, `bosatsu_libs.json`
