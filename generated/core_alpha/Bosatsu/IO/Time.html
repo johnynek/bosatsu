@@ -212,60 +212,80 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-duration"></a>
 <h3><a href="#duration" name="duration" class="anchor"><span class="anchor-link"></span></a><code>Duration</code></h3>
+<p>A length of time, to the nanosecond. It can be negative. Make one with <code>seconds_to_Duration</code>, <code>millis_to_Duration</code> or <code>nanos_to_Duration</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Duration
 </code></pre>
 <a id="type-instant"></a>
 <h3><a href="#instant" name="instant" class="anchor"><span class="anchor-link"></span></a><code>Instant</code></h3>
-<p>Opaque outside this package because constructors are not exported.</p>
+<p>A point in time, to the nanosecond, on the clock that <code>now_wall</code> reads. It is stored as the number of nanoseconds since the start of 1970 in UTC. <code>FileStat</code> has one for the time a file was changed.</p>
+<p>An <code>Instant</code> is opaque: there is no function here to read or build one. To measure how long something takes, use <code>now_mono</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Instant
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-duration-to-nanos"></a>
 <h3><a href="#duration-to-nanos" name="duration-to-nanos" class="anchor"><span class="anchor-link"></span></a><code>duration_to_nanos</code></h3>
+<p>Returns the length of <code>d</code> in nanoseconds. It is exact.</p>
 <p>references: <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def duration_to_nanos(d: Duration) -&gt; Int
 </code></pre>
 <a id="value-millis-to-duration"></a>
 <h3><a href="#millis-to-duration" name="millis-to-duration" class="anchor"><span class="anchor-link"></span></a><code>millis_to_Duration</code></h3>
+<p>Returns a duration of <code>millis</code> milliseconds.</p>
 <p>references: <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def millis_to_Duration(millis: Int) -&gt; Duration
 </code></pre>
 <a id="value-nanos-to-duration"></a>
 <h3><a href="#nanos-to-duration" name="nanos-to-duration" class="anchor"><span class="anchor-link"></span></a><code>nanos_to_Duration</code></h3>
+<p>Returns a duration of <code>nanos</code> nanoseconds.</p>
 <p>references: <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def nanos_to_Duration(nanos: Int) -&gt; Duration
 </code></pre>
 <a id="value-now-mono"></a>
 <h3><a href="#now-mono" name="now-mono" class="anchor"><span class="anchor-link"></span></a><code>now_mono</code></h3>
+<p>Succeeds with a reading of a clock that never goes back. It counts from an arbitrary moment, so only the difference between two readings in one run means anything. Subtract their <code>duration_to_nanos</code> to measure elapsed time.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-duration"><code>Duration</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">now_mono: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Duration]
 </code></pre>
 <a id="value-now-wall"></a>
 <h3><a href="#now-wall" name="now-wall" class="anchor"><span class="anchor-link"></span></a><code>now_wall</code></h3>
+<p>Succeeds with the current date and time by the host&rsquo;s clock. That clock can be set, so a later reading can be earlier than this one.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-instant"><code>Instant</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">now_wall: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Instant]
 </code></pre>
 <a id="value-seconds-to-duration"></a>
 <h3><a href="#seconds-to-duration" name="seconds-to-duration" class="anchor"><span class="anchor-link"></span></a><code>seconds_to_Duration</code></h3>
+<p>Returns a duration of <code>seconds</code> seconds.</p>
 <p>references: <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def seconds_to_Duration(seconds: Int) -&gt; Duration
 </code></pre>
 <a id="value-sleep"></a>
 <h3><a href="#sleep" name="sleep" class="anchor"><span class="anchor-link"></span></a><code>sleep</code></h3>
-<p>Park this fiber for at least d. A zero or negative d returns at once.</p>
+<p>Returns a program that waits for at least <code>d</code> and succeeds with <code>()</code>. Other fibers run meanwhile. A zero or negative <code>d</code> returns at once.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sleep(d: Duration) -&gt; forall e: *. Bosatsu/Prog::Prog[e, ()]
 </code></pre>
 <a id="value-timeout"></a>
 <h3><a href="#timeout" name="timeout" class="anchor"><span class="anchor-link"></span></a><code>timeout</code></h3>
-<p>Start a timer when this program runs. After limit, request cancellation of prog. A zero or negative limit makes the timer ready immediately. The program still runs and may finish before cancellation reaches it. Return None if prog was canceled, or Some(value) if it finished, even while stopping. Errors, including release failures, are raised. The limit bounds the cancellation request. The caller still waits for a safe point and all releases. Pure code is never interrupted, and uncancelable regions, bracket acquisition and release can delay return. C can withdraw parked IO. On JVM, Node and Python a blocking host call holds up the timer too. Use sleep, joins, cede or compute to give other fibers a turn.</p>
+<p>Runs <code>prog</code> and cancels it if it takes too long.</p>
+<ul>
+  <li><code>prog</code>: the program to run.</li>
+  <li><code>limit</code>: how long to wait before requesting cancellation, counted from  when this program runs. Zero or less makes the timer ready immediately.  <code>prog</code> still runs then, and may finish before cancellation reaches it.</li>
+</ul>
+<p>Succeeds with <code>None</code> if <code>prog</code> was canceled, or <code>Some(value)</code> if it finished, even while stopping. Errors, including release failures, are raised.</p>
+<p>The limit bounds the cancellation request. The caller still waits for a safe point and all releases. Pure code is never interrupted, and uncancelable regions, bracket acquisition and release can delay return. C can withdraw parked IO. On JVM, Node and Python a blocking host call holds up the timer too. Use <code>sleep</code>, joins, <code>cede</code> or <code>compute</code> to give other fibers a turn.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-duration"><code>Duration</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def timeout[a,
     b](prog: Bosatsu/Prog::Prog[a, b], limit: Duration) -&gt; Bosatsu/Prog::Prog[a, Option[b]]
 </code></pre>
 <a id="value-timeout-or"></a>
 <h3><a href="#timeout-or" name="timeout-or" class="anchor"><span class="anchor-link"></span></a><code>timeout_or</code></h3>
-<p>As timeout, but run on_timeout if the limit cancels prog. Its effects start only after prog has released. The fallback has no time limit of its own and can be canceled by the caller.</p>
+<p>Runs <code>prog</code> as <code>timeout</code> does, and runs another program if it was canceled.</p>
+<ul>
+  <li><code>prog</code>: the program to run.</li>
+  <li><code>limit</code>: how long to wait before requesting cancellation of <code>prog</code>.</li>
+  <li><code>on_timeout</code>: the program to run if the limit cancels <code>prog</code>. Use  <code>raise_error</code> here to make a timeout an error.</li>
+</ul>
+<p>Succeeds with the value of <code>prog</code> or of <code>on_timeout</code>. The effects of <code>on_timeout</code> start only after <code>prog</code> has released. It has no time limit of its own and can be canceled by the caller.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-duration"><code>Duration</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def timeout_or[a,
     b

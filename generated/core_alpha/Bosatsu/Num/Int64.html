@@ -230,186 +230,219 @@ Try
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
   <li>Types: <a href="#type-int64"><code>Int64</code></a></li>
-  <li>Values: <a href="#value-add-int64"><code>add_Int64</code></a>, <a href="#value-and-int64"><code>and_Int64</code></a>, <a href="#value-cmp-int64"><code>cmp_Int64</code></a>, <a href="#value-div-int64"><code>div_Int64</code></a>, <a href="#value-eq-int64"><code>eq_Int64</code></a>, <a href="#value-float64-bits-to-int64"><code>float64_bits_to_Int64</code></a>, <a href="#value-float64-to-int64"><code>float64_to_Int64</code></a>, <a href="#value-int64-dict"><code>int64_Dict</code></a>, <a href="#value-int64-bits-to-float64"><code>int64_bits_to_Float64</code></a>, <a href="#value-int64-to-float64"><code>int64_to_Float64</code></a>, <a href="#value-int64-to-int"><code>int64_to_Int</code></a>, <a href="#value-int-low-bits-to-int64"><code>int_low_bits_to_Int64</code></a>, <a href="#value-int-to-int64"><code>int_to_Int64</code></a>, <a href="#value-max-value-int64"><code>max_value_Int64</code></a>, <a href="#value-min-value-int64"><code>min_value_Int64</code></a>, <a href="#value-mod-int64"><code>mod_Int64</code></a>, <a href="#value-mul-int64"><code>mul_Int64</code></a>, <a href="#value-not-int64"><code>not_Int64</code></a>, <a href="#value-operator"><code>operator &amp;</code></a>, <a href="#value-operator"><code>operator *</code></a>, <a href="#value-operator"><code>operator +</code></a>, <a href="#value-operator"><code>operator -</code></a>, <a href="#value-operator"><code>operator /</code></a>, <a href="#value-operator"><code>operator &lt;&lt;</code></a>, <a href="#value-operator"><code>operator &gt;&gt;</code></a>, <a href="#value-operator"><code>operator ^</code></a>, <a href="#value-operator"><code>operator |</code></a>, <a href="#value-or-int64"><code>or_Int64</code></a>, <a href="#value-popcount-int64"><code>popcount_Int64</code></a>, <a href="#value-shift-left-int64"><code>shift_left_Int64</code></a>, <a href="#value-shift-right-int64"><code>shift_right_Int64</code></a>, <a href="#value-shift-right-unsigned-int64"><code>shift_right_unsigned_Int64</code></a>, <a href="#value-sub-int64"><code>sub_Int64</code></a>, <a href="#value-xor-int64"><code>xor_Int64</code></a></li>
+  <li>Values: <a href="#value-add-int64"><code>add_Int64</code></a>, <a href="#value-and-int64"><code>and_Int64</code></a>, <a href="#value-cmp-int64"><code>cmp_Int64</code></a>, <a href="#value-div-int64"><code>div_Int64</code></a>, <a href="#value-eq-int64"><code>eq_Int64</code></a>, <a href="#value-float64-bits-to-int64"><code>float64_bits_to_Int64</code></a>, <a href="#value-float64-to-int64"><code>float64_to_Int64</code></a>, <a href="#value-int64-dict"><code>int64_Dict</code></a>, <a href="#value-int64-bits-to-float64"><code>int64_bits_to_Float64</code></a>, <a href="#value-int64-to-float64"><code>int64_to_Float64</code></a>, <a href="#value-int64-to-int"><code>int64_to_Int</code></a>, <a href="#value-int-low-bits-to-int64"><code>int_low_bits_to_Int64</code></a>, <a href="#value-int-to-int64"><code>int_to_Int64</code></a>, <a href="#value-max-value-int64"><code>max_value_Int64</code></a>, <a href="#value-min-value-int64"><code>min_value_Int64</code></a>, <a href="#value-mod-int64"><code>mod_Int64</code></a>, <a href="#value-mul-int64"><code>mul_Int64</code></a>, <a href="#value-not-int64"><code>not_Int64</code></a>, <a href="#value-operator-26"><code>operator &amp;</code></a>, <a href="#value-operator-2a"><code>operator *</code></a>, <a href="#value-operator-2b"><code>operator +</code></a>, <a href="#value-operator-2d"><code>operator -</code></a>, <a href="#value-operator-2f"><code>operator /</code></a>, <a href="#value-operator-3c-3c"><code>operator &lt;&lt;</code></a>, <a href="#value-operator-3e-3e"><code>operator &gt;&gt;</code></a>, <a href="#value-operator-5e"><code>operator ^</code></a>, <a href="#value-operator-7c"><code>operator |</code></a>, <a href="#value-or-int64"><code>or_Int64</code></a>, <a href="#value-popcount-int64"><code>popcount_Int64</code></a>, <a href="#value-shift-left-int64"><code>shift_left_Int64</code></a>, <a href="#value-shift-right-int64"><code>shift_right_Int64</code></a>, <a href="#value-shift-right-unsigned-int64"><code>shift_right_unsigned_Int64</code></a>, <a href="#value-sub-int64"><code>sub_Int64</code></a>, <a href="#value-xor-int64"><code>xor_Int64</code></a></li>
 </ul>
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-int64"></a>
 <h3><a href="#int64" name="int64" class="anchor"><span class="anchor-link"></span></a><code>Int64</code></h3>
-<p>A signed 64-bit integer that wraps on overflow. The C backend stores an Int64 in one word and does arithmetic and bitwise operations on those words without allocating. Checked conversions can allocate a Some or a large Int, and Python boxes Int64 values. Use Int unless you need 64-bit words, as for hashes, bit masks, float bits and wire words, and for Array and Bytes indexes, lengths and bytes. A loop should not convert between Int and Int64 in its body. See &ldquo;Choosing Int or Int64&rdquo; in the naming guide. There is no Int64 literal. Write int_low_bits_to_Int64(3), usually imported as i64. The compiler replaces that call, and int_to_Int64 of a literal, with a constant.</p>
+<p>A signed 64-bit integer that wraps on overflow. The C backend stores an Int64 in one word and does arithmetic and bitwise operations on those words without allocating. Checked conversions can allocate a Some or a large Int, and Python boxes Int64 values.</p>
+<p>Use Int unless you need 64-bit words, as for hashes, bit masks, float bits and wire words, and for Array and Bytes indexes, lengths and bytes. A loop should not convert between Int and Int64 in its body. See &ldquo;Choosing Int or Int64&rdquo; in the naming guide.</p>
+<p>There is no Int64 literal. Write int_low_bits_to_Int64(3), usually imported as i64. The compiler replaces that call, and int_to_Int64 of a literal, with a constant.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Int64
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-add-int64"></a>
 <h3><a href="#add-int64" name="add-int64" class="anchor"><span class="anchor-link"></span></a><code>add_Int64</code></h3>
+<p>Returns the sum of <code>a</code> and <code>b</code>. It wraps on overflow: <code>add_Int64(max_value_Int64, i64(1))</code> is <code>min_value_Int64</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def add_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-and-int64"></a>
 <h3><a href="#and-int64" name="and-int64" class="anchor"><span class="anchor-link"></span></a><code>and_Int64</code></h3>
+<p>Returns the bitwise AND of <code>a</code> and <code>b</code>: a bit of the result is 1 if it is 1 in both.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def and_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-cmp-int64"></a>
 <h3><a href="#cmp-int64" name="cmp-int64" class="anchor"><span class="anchor-link"></span></a><code>cmp_Int64</code></h3>
+<p>Compares <code>a</code> with <code>b</code> as signed integers. Returns <code>LT</code> if <code>a &lt; b</code>, <code>EQ</code> if they are equal and <code>GT</code> if <code>a &gt; b</code>.</p>
 <p>references: <a href="../Predef.html#type-comparison"><code>Comparison</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Int64(a: Int64, b: Int64) -&gt; Comparison
 </code></pre>
 <a id="value-div-int64"></a>
 <h3><a href="#div-int64" name="div-int64" class="anchor"><span class="anchor-link"></span></a><code>div_Int64</code></h3>
-<p>Floor division and its remainder, with the laws of div and mod_Int in the Predef: a = b * div_Int64(a, b) + mod_Int64(a, b), in wrapping arithmetic. A remainder that is not zero has the sign of b. Dividing by zero gives zero, and the remainder is then a. The one quotient that does not fit, min_value_Int64 divided by -1, wraps to min_value_Int64 with a remainder of zero.</p>
+<p>Returns <code>a</code> divided by <code>b</code>, rounded toward negative infinity, as <code>div</code> in Predef does for <code>Int</code>. It is total: dividing by zero gives zero. The one quotient that does not fit, <code>min_value_Int64</code> divided by -1, wraps to <code>min_value_Int64</code>.</p>
+<p>For every <code>a</code> and <code>b</code>, <code>a</code> equals <code>b * div_Int64(a, b) + mod_Int64(a, b)</code> in wrapping arithmetic.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def div_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-eq-int64"></a>
 <h3><a href="#eq-int64" name="eq-int64" class="anchor"><span class="anchor-link"></span></a><code>eq_Int64</code></h3>
+<p>Returns <code>True</code> if <code>a</code> and <code>b</code> are the same integer.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Int64(a: Int64, b: Int64) -&gt; Bool
 </code></pre>
 <a id="value-float64-bits-to-int64"></a>
 <h3><a href="#float64-bits-to-int64" name="float64-bits-to-int64" class="anchor"><span class="anchor-link"></span></a><code>float64_bits_to_Int64</code></h3>
+<p>Returns the 64 bits of the IEEE 754 binary64 form of <code>f</code>. The result is negative if the sign bit is set. <code>float64_bits_to_Int</code> in <code>Bosatsu/Num/Float64</code> returns the same bits as an unsigned <code>Int</code>. <code>int64_bits_to_Float64</code> converts back.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_bits_to_Int64(f: Float64) -&gt; Int64
 </code></pre>
 <a id="value-float64-to-int64"></a>
 <h3><a href="#float64-to-int64" name="float64-to-int64" class="anchor"><span class="anchor-link"></span></a><code>float64_to_Int64</code></h3>
+<p>Returns <code>Some</code> of the integer nearest to <code>f</code>. A tie goes to the even integer: 2.5 gives 2 and 3.5 gives 4. Returns <code>None</code> if <code>f</code> is NaN or an infinity, or if the rounded value does not fit in an <code>Int64</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="#type-int64"><code>Int64</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_to_Int64(f: Float64) -&gt; Option[Int64]
 </code></pre>
 <a id="value-int64-dict"></a>
 <h3><a href="#int64-dict" name="int64-dict" class="anchor"><span class="anchor-link"></span></a><code>int64_Dict</code></h3>
+<p>An empty dictionary with <code>Int64</code> keys, ordered by <code>cmp_Int64</code>.</p>
 <p>references: <a href="../Predef.html#type-dict"><code>Dict</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">int64_Dict: forall a: *. Dict[Int64, a]
 </code></pre>
 <a id="value-int64-bits-to-float64"></a>
 <h3><a href="#int64-bits-to-float64" name="int64-bits-to-float64" class="anchor"><span class="anchor-link"></span></a><code>int64_bits_to_Float64</code></h3>
-<p>The IEEE 754 binary64 bit pattern as a word, and back. float64_bits_to_Int in Bosatsu/Num/Float64 gives the same bits as an unsigned Int. A round trip from bits gives the same bits back, except that a platform may answer with a different NaN than it was given.</p>
+<p>Returns the number whose IEEE 754 binary64 form is <code>bits</code>. It is the inverse of <code>float64_bits_to_Int64</code>, except that a platform may answer with a different NaN than the one the bits describe.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int64_bits_to_Float64(bits: Int64) -&gt; Float64
 </code></pre>
 <a id="value-int64-to-float64"></a>
 <h3><a href="#int64-to-float64" name="int64-to-float64" class="anchor"><span class="anchor-link"></span></a><code>int64_to_Float64</code></h3>
+<p>Returns the <code>Float64</code> nearest to <code>i</code>, with ties going to the one whose last bit is 0. It is exact if the absolute value of <code>i</code> is at most 2^53.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int64_to_Float64(i: Int64) -&gt; Float64
 </code></pre>
 <a id="value-int64-to-int"></a>
 <h3><a href="#int64-to-int" name="int64-to-int" class="anchor"><span class="anchor-link"></span></a><code>int64_to_Int</code></h3>
+<p>Returns <code>i</code> as an <code>Int</code>. It is always exact.</p>
 <p>references: <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int64_to_Int(i: Int64) -&gt; Int
 </code></pre>
 <a id="value-int-low-bits-to-int64"></a>
 <h3><a href="#int-low-bits-to-int64" name="int-low-bits-to-int64" class="anchor"><span class="anchor-link"></span></a><code>int_low_bits_to_Int64</code></h3>
+<p>Returns the <code>Int64</code> made of the low 64 bits of <code>i</code> in two&rsquo;s complement. If <code>i</code> is from -2^63 through 2^63 - 1, that is <code>i</code> itself. Any other <code>i</code> wraps around: the result differs from it by a multiple of 2^64. Use <code>int_to_Int64</code> to detect that case.</p>
 <p>references: <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_low_bits_to_Int64(i: Int) -&gt; Int64
 </code></pre>
 <a id="value-int-to-int64"></a>
 <h3><a href="#int-to-int64" name="int-to-int64" class="anchor"><span class="anchor-link"></span></a><code>int_to_Int64</code></h3>
+<p>Returns <code>Some</code> of <code>i</code> as an <code>Int64</code>, or <code>None</code> if <code>i</code> is less than -2^63 or greater than 2^63 - 1.</p>
 <p>references: <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="#type-int64"><code>Int64</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_Int64(i: Int) -&gt; Option[Int64]
 </code></pre>
 <a id="value-max-value-int64"></a>
 <h3><a href="#max-value-int64" name="max-value-int64" class="anchor"><span class="anchor-link"></span></a><code>max_value_Int64</code></h3>
+<p>The greatest <code>Int64</code>, which is 2^63 - 1 or 9223372036854775807.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">max_value_Int64: Int64
 </code></pre>
 <a id="value-min-value-int64"></a>
 <h3><a href="#min-value-int64" name="min-value-int64" class="anchor"><span class="anchor-link"></span></a><code>min_value_Int64</code></h3>
+<p>The least <code>Int64</code>, which is -2^63 or -9223372036854775808.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">min_value_Int64: Int64
 </code></pre>
 <a id="value-mod-int64"></a>
 <h3><a href="#mod-int64" name="mod-int64" class="anchor"><span class="anchor-link"></span></a><code>mod_Int64</code></h3>
+<p>Returns the remainder that goes with <code>div_Int64(a, b)</code>. If <code>b</code> is not zero, the result is either zero or has the sign of <code>b</code>, and it is closer to zero than <code>b</code> is. It is total: if <code>b</code> is zero, the result is <code>a</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mod_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-mul-int64"></a>
 <h3><a href="#mul-int64" name="mul-int64" class="anchor"><span class="anchor-link"></span></a><code>mul_Int64</code></h3>
+<p>Returns the product of <code>a</code> and <code>b</code>. It wraps on overflow, which keeps the low 64 bits of the exact product.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mul_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-not-int64"></a>
 <h3><a href="#not-int64" name="not-int64" class="anchor"><span class="anchor-link"></span></a><code>not_Int64</code></h3>
+<p>Returns <code>a</code> with every bit flipped, which equals -1 - <code>a</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def not_Int64(a: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-26"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator &amp;</code></h3>
+<p>Returns <code>and_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator &amp;(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2a"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator *</code></h3>
+<p>Returns <code>mul_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator *(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2b"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator +</code></h3>
+<p>Returns <code>add_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator +(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2d"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator -</code></h3>
+<p>Returns <code>sub_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator -(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2f"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator /</code></h3>
+<p>Returns <code>div_Int64(a, b)</code>, which rounds toward negative infinity.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator /(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-3c-3c"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator &lt;&lt;</code></h3>
+<p>Returns <code>shift_left_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator &lt;&lt;(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-3e-3e"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator &gt;&gt;</code></h3>
+<p>Returns <code>shift_right_Int64(a, b)</code>, which copies the sign bit.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator &gt;&gt;(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-5e"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator ^</code></h3>
+<p>Returns <code>xor_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator ^(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-7c"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator |</code></h3>
+<p>Returns <code>or_Int64(a, b)</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator |(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-or-int64"></a>
 <h3><a href="#or-int64" name="or-int64" class="anchor"><span class="anchor-link"></span></a><code>or_Int64</code></h3>
+<p>Returns the bitwise OR of <code>a</code> and <code>b</code>: a bit of the result is 1 if it is 1 in at least one of them.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def or_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-popcount-int64"></a>
 <h3><a href="#popcount-int64" name="popcount-int64" class="anchor"><span class="anchor-link"></span></a><code>popcount_Int64</code></h3>
-<p>The number of one bits, from 0 through 64.</p>
+<p>Returns the number of one bits in <code>a</code>, from 0 through 64.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def popcount_Int64(a: Int64) -&gt; Int64
 </code></pre>
 <a id="value-shift-left-int64"></a>
 <h3><a href="#shift-left-int64" name="shift-left-int64" class="anchor"><span class="anchor-link"></span></a><code>shift_left_Int64</code></h3>
-<p>A negative count shifts the other way. A count of 64 or more shifts out every bit: the result is zero, or -1 when an arithmetic right shift starts from a negative value.</p>
+<p>Returns <code>a</code> shifted left by <code>n</code> bits. Bits shifted past bit 63 are lost and zeros come in on the right. A shift by 64 or more gives zero. A negative <code>n</code> shifts right by <code>-n</code>, as <code>shift_right_Int64</code> does.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_left_Int64(a: Int64, n: Int64) -&gt; Int64
 </code></pre>
 <a id="value-shift-right-int64"></a>
 <h3><a href="#shift-right-int64" name="shift-right-int64" class="anchor"><span class="anchor-link"></span></a><code>shift_right_Int64</code></h3>
+<p>Returns <code>a</code> shifted right by <code>n</code> bits, copying the sign bit into the bits that open up on the left. That is <code>a</code> divided by 2 to the power <code>n</code>, rounded toward negative infinity. A shift by 64 or more gives zero, or -1 if <code>a</code> is negative. A negative <code>n</code> shifts left by <code>-n</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_right_Int64(a: Int64, n: Int64) -&gt; Int64
 </code></pre>
 <a id="value-shift-right-unsigned-int64"></a>
 <h3><a href="#shift-right-unsigned-int64" name="shift-right-unsigned-int64" class="anchor"><span class="anchor-link"></span></a><code>shift_right_unsigned_Int64</code></h3>
+<p>Returns <code>a</code> shifted right by <code>n</code> bits, with zeros coming in on the left. If <code>n</code> is positive, the result is never negative. A shift by 64 or more gives zero. A negative <code>n</code> shifts left by <code>-n</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_right_unsigned_Int64(a: Int64, n: Int64) -&gt; Int64
 </code></pre>
 <a id="value-sub-int64"></a>
 <h3><a href="#sub-int64" name="sub-int64" class="anchor"><span class="anchor-link"></span></a><code>sub_Int64</code></h3>
+<p>Returns <code>a</code> minus <code>b</code>. It wraps on overflow.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sub_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
 <a id="value-xor-int64"></a>
 <h3><a href="#xor-int64" name="xor-int64" class="anchor"><span class="anchor-link"></span></a><code>xor_Int64</code></h3>
+<p>Returns the bitwise XOR of <code>a</code> and <code>b</code>: a bit of the result is 1 if it is 1 in exactly one of them.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def xor_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>

@@ -22,6 +22,14 @@ public dependencies: [`Bosatsu/Lazy`](Lazy.html)
 
 ### `Eval[a]`
 
+A computation that produces an `a` when `eval` runs it. Building one with
+`map`, `flat_map` or `defer` does not run it.
+
+`eval` uses constant stack space however many steps there are, so a
+recursive function that returns an `Eval` and wraps each recursive call in
+`defer` can go as deep as memory allows. `Eval` is pure. For effects, use
+`Bosatsu/Prog`.
+
 ```bosatsu
 type Eval[a: +*]
 ```
@@ -32,7 +40,8 @@ type Eval[a: +*]
 
 ### `always`
 
-this calls the thunk every time it is needed
+Returns an `Eval` that calls `fn` every time its result is needed and does
+not remember it. Use `lazy_Eval` to call `fn` only once.
 
 references: [`Eval`](#type-eval), [`Unit`](Predef.html#type-unit)
 
@@ -44,6 +53,10 @@ def always[a](fn: () -> a) -> Eval[a]
 
 ### `defer`
 
+Returns an `Eval` that calls `fn` when it is run and then runs the `Eval`
+that `fn` returns. Put a recursive call inside `fn` so that the call
+happens in `eval` and does not use the stack.
+
 references: [`Eval`](#type-eval), [`Unit`](Predef.html#type-unit)
 
 ```bosatsu
@@ -53,6 +66,8 @@ def defer[a](fn: () -> Eval[a]) -> Eval[a]
 <a id="value-done"></a>
 
 ### `done`
+
+Returns an `Eval` whose result is `a`, which is already computed.
 
 references: [`Eval`](#type-eval)
 
@@ -64,8 +79,10 @@ def done[a](a: a) -> Eval[a]
 
 ### `eval`
 
-Run a deferred computation. Call eval once at the outer boundary so the
-evaluator can process pending steps without growing the call stack.
+Runs `e` and returns its result. Call `eval` once at the outer boundary,
+so that it can process every pending step without growing the call stack.
+Calling it inside a function passed to `flat_map` or `defer` gives that
+up.
 
 references: [`Eval`](#type-eval)
 
@@ -77,6 +94,15 @@ def eval[a](e: Eval[a]) -> a
 
 ### `flat_map`
 
+Returns an `Eval` that runs `e`, passes the result to `fn` and then runs
+the `Eval` that `fn` returns. Use it with `<-` to write steps in order:
+```bosatsu
+def add_eval(left: Eval[Int], right: Eval[Int]) -> Eval[Int]:
+  x <- left.flat_map()
+  y <- right.flat_map()
+  done(add(x, y))
+```
+
 references: [`Eval`](#type-eval)
 
 ```bosatsu
@@ -87,7 +113,8 @@ def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
 
 ### `lazy_Eval`
 
-this makes an Eval that evaluates the thunk one time
+Returns an `Eval` that calls `fn` the first time its result is needed and
+remembers the result for later runs. Use `always` to call `fn` each time.
 
 references: [`Eval`](#type-eval), [`Unit`](Predef.html#type-unit)
 
@@ -99,7 +126,8 @@ def lazy_Eval[a](fn: () -> a) -> Eval[a]
 
 ### `lazy_to_Eval`
 
-this lifts a Lazy into an Eval
+Returns an `Eval` whose result is the value of `lzy`. That value is
+computed at most once, however often the `Eval` is run.
 
 references: [`Bosatsu/Lazy::Lazy`](Lazy.html#type-lazy), [`Eval`](#type-eval)
 
@@ -110,6 +138,9 @@ def lazy_to_Eval[a](lzy: Bosatsu/Lazy::Lazy[a]) -> Eval[a]
 <a id="value-map"></a>
 
 ### `map`
+
+Returns an `Eval` that runs `e` and has `fn` of the result as its own
+result.
 
 references: [`Eval`](#type-eval)
 

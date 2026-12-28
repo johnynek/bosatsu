@@ -214,63 +214,106 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-handle"></a>
 <h3><a href="#handle" name="handle" class="anchor"><span class="anchor-link"></span></a><code>Handle</code></h3>
+<p>An open resource of the host, such as a file, a directory, a pipe or a standard stream. Functions such as <code>open_file</code> in <code>Bosatsu/IO/File</code> return one, and whoever owns it must close it. <code>with_handle</code> does that on every exit.</p>
+<p>Using a handle after it is closed gives <code>BadFileDescriptor</code>, and so does reading one that is open only for writing or writing one that is open only for reading.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Handle
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-close"></a>
 <h3><a href="#close" name="close" class="anchor"><span class="anchor-link"></span></a><code>close</code></h3>
-<p>Release an owned handle. Repeated close is harmless. Without host streams, use in-memory values that need no close. Never ignore a close failure on a real resource. A handle the program opened and never closed is closed when the run ends. That only bounds the leak, and a close that fails then fails the run. Use <code>with_handle</code> or a scope built on it to close at the right time.</p>
+<p>Writes out anything still buffered for <code>h</code> and releases it. Do not use <code>h</code> afterward. Repeated close is harmless. Never ignore a close failure on a real resource, because it can mean that written data was lost.</p>
+<p>A handle the program opened and never closed is closed when the run ends. That only bounds the leak, and a close that fails then fails the run. Use <code>with_handle</code> or a scope built on it to close at the right time.</p>
+<p>Without host streams, use in-memory values that need no close.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def close(h: Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-copy-bytes"></a>
 <h3><a href="#copy-bytes" name="copy-bytes" class="anchor"><span class="anchor-link"></span></a><code>copy_bytes</code></h3>
-<p>Transfer up to max_total bytes, or to EOF for None. Without streams, pass the original <code>Bytes</code> or a bounded <code>slice_Bytes</code> to the recipient.</p>
+<p>Copies bytes from one handle to another without holding them all in memory.</p>
+<ul>
+  <li><code>src</code>: the handle to read.</li>
+  <li><code>dst</code>: the handle to write.</li>
+  <li><code>chunk_size</code>: how many bytes to move at a time, such as 65536. It  affects speed and not the result. Zero or less gives <code>InvalidArgument</code>.</li>
+  <li><code>max_total</code>: <code>Some</code> of the most bytes to copy, or <code>None</code> to copy to the  end of the input. A negative limit gives <code>InvalidArgument</code>.</li>
+</ul>
+<p>Succeeds with the number of bytes copied. With a limit, that is less than the limit only if the input ended first.</p>
+<p>Without streams, pass the original <code>Bytes</code> or a bounded <code>slice_Bytes</code> to the recipient.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def copy_bytes(src: Handle, dst: Handle, chunk_size: Int, max_total: Option[Int]) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Int]
 </code></pre>
 <a id="value-flush"></a>
 <h3><a href="#flush" name="flush" class="anchor"><span class="anchor-link"></span></a><code>flush</code></h3>
-<p>Drain runtime buffers. Without streams, pass buffered bytes directly to the caller. There is no portable way to flush an unsupported device.</p>
+<p>Sends what is still in the runtime&rsquo;s buffers for <code>h</code> to the host. It does not make a file durable. Use <code>sync</code> in <code>Bosatsu/IO/File</code> for that.</p>
+<p>Without streams, pass buffered bytes directly to the caller. There is no portable way to flush an unsupported device.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def flush(h: Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-read-all-bytes"></a>
 <h3><a href="#read-all-bytes" name="read-all-bytes" class="anchor"><span class="anchor-link"></span></a><code>read_all_bytes</code></h3>
-<p>Read to EOF. Without host streams, accept the input as <code>Bytes</code>, or use <code>concat_all_Bytes</code> on chunks already in memory.</p>
+<p>Reads everything that is left.</p>
+<ul>
+  <li><code>h</code>: the handle to read.</li>
+  <li><code>chunk_size</code>: how many bytes to ask the host for at a time, such as</li>
+</ul>
+<ol>
+  <li>It affects speed and not the result. Zero or less gives  <code>InvalidArgument</code>.</li>
+</ol>
+<p>Succeeds with every byte up to the end of the input, or <code>empty_Bytes</code> if there are none. The bytes must fit in memory.</p>
+<p>Without host streams, accept the input as <code>Bytes</code>, or use <code>concat_all_Bytes</code> on chunks already in memory.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def read_all_bytes(h: Handle, chunk_size: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Bytes::Bytes]
 </code></pre>
 <a id="value-read-bytes"></a>
 <h3><a href="#read-bytes" name="read-bytes" class="anchor"><span class="anchor-link"></span></a><code>read_bytes</code></h3>
-<p>Read at most max_bytes. On hosts without streams, accept <code>Bytes</code> as input and use <code>slice_Bytes</code> to select a range.</p>
+<p>Reads some bytes.</p>
+<ul>
+  <li><code>h</code>: the handle to read.</li>
+  <li><code>max_bytes</code>: the most bytes to return. Zero or less gives  <code>InvalidArgument</code>.</li>
+</ul>
+<p>Succeeds with <code>Some</code> of at least one byte, or <code>None</code> at the end of the input. It can return fewer bytes than <code>max_bytes</code> before the end, so repeat until <code>None</code>, or use <code>read_all_bytes</code>, to read everything.</p>
+<p>On hosts without streams, accept <code>Bytes</code> as input and use <code>slice_Bytes</code> to select a range.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def read_bytes(h: Handle, max_bytes: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[Bosatsu/Bytes::Bytes]]
 </code></pre>
 <a id="value-read-utf8"></a>
 <h3><a href="#read-utf8" name="read-utf8" class="anchor"><span class="anchor-link"></span></a><code>read_utf8</code></h3>
-<p>Read up to max_chars Unicode scalars (one to four bytes each). Use a positive limit. Short reads are legal, so repeat until None for EOF. Without host streams, decode a complete in-memory buffer with <code>utf8_Bytes_to_String</code>.</p>
+<p>Reads some UTF-8 text.</p>
+<ul>
+  <li><code>h</code>: the handle to read.</li>
+  <li><code>max_chars</code>: the most characters to return. A character takes one to  four bytes. Zero or less gives <code>InvalidArgument</code>.</li>
+</ul>
+<p>Succeeds with <code>Some</code> of at least one character, or <code>None</code> at the end of the input. It can return fewer characters than <code>max_chars</code> before the end, so repeat until <code>None</code> to read everything. Bytes that are not valid UTF-8 give <code>InvalidUtf8</code>.</p>
+<p>Without host streams, decode a complete in-memory buffer with <code>utf8_Bytes_to_String</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def read_utf8(h: Handle, max_chars: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 </code></pre>
 <a id="value-stderr"></a>
 <h3><a href="#stderr" name="stderr" class="anchor"><span class="anchor-link"></span></a><code>stderr</code></h3>
+<p>The standard error of this process. The program does not own it and need not close it.</p>
 <p>references: <a href="#type-handle"><code>Handle</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">stderr: Handle
 </code></pre>
 <a id="value-stdin"></a>
 <h3><a href="#stdin" name="stdin" class="anchor"><span class="anchor-link"></span></a><code>stdin</code></h3>
+<p>The standard input of this process. The program does not own it and need not close it.</p>
 <p>references: <a href="#type-handle"><code>Handle</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">stdin: Handle
 </code></pre>
 <a id="value-stdout"></a>
 <h3><a href="#stdout" name="stdout" class="anchor"><span class="anchor-link"></span></a><code>stdout</code></h3>
+<p>The standard output of this process. The program does not own it and need not close it. Output can be buffered until <code>flush</code>.</p>
 <p>references: <a href="#type-handle"><code>Handle</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">stdout: Handle
 </code></pre>
 <a id="value-with-handle"></a>
 <h3><a href="#with-handle" name="with-handle" class="anchor"><span class="anchor-link"></span></a><code>with_handle</code></h3>
-<p>Acquire ownership once per execution and close the handle on every exit: when use returns, when it fails and when it is canceled. A callback only borrows the handle. If use fails with <code>first</code> and the close with <code>second</code>, the error is <code>MultipleErrors(&quot;closing handle&quot;, first, second)</code>. If the host lacks streams, work directly with <code>Bytes</code>. An unsupported operation in the callback or cleanup may follow successful effects.</p>
+<p>Lends an owned handle to a program and closes it on every exit: when the program returns, when it fails and when it is canceled.</p>
+<ul>
+  <li><code>acquire</code>: opens the handle, such as <code>open_file(path, Read)</code>. It runs  once each time the result runs. If it fails, nothing else happens.</li>
+  <li><code>use</code>: takes the handle and returns the program that needs it. It only  borrows the handle and must not close it.</li>
+</ul>
+<p>Succeeds with the value of <code>use</code>. If <code>use</code> fails with <code>first</code> and the close with <code>second</code>, the error is <code>MultipleErrors(&quot;closing handle&quot;, first, second)</code>.</p>
+<p>If the host lacks streams, work directly with <code>Bytes</code>. An unsupported operation in the callback or cleanup may follow successful effects.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_handle[a](
     acquire: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Handle],
@@ -279,13 +322,15 @@ Try
 </code></pre>
 <a id="value-write-bytes"></a>
 <h3><a href="#write-bytes" name="write-bytes" class="anchor"><span class="anchor-link"></span></a><code>write_bytes</code></h3>
-<p>Write bytes. Without host streams, return the bytes to the caller or collect chunks with <code>concat_all_Bytes</code>.</p>
+<p>Writes all of <code>bytes</code> to <code>h</code>. They can stay in a buffer until <code>flush</code> or <code>close</code>.</p>
+<p>Without host streams, return the bytes to the caller or collect chunks with <code>concat_all_Bytes</code>.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def write_bytes(h: Handle, bytes: Bosatsu/Bytes::Bytes) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-write-utf8"></a>
 <h3><a href="#write-utf8" name="write-utf8" class="anchor"><span class="anchor-link"></span></a><code>write_utf8</code></h3>
-<p>Write UTF-8. Without host streams, return <code>string_to_utf8_Bytes(s)</code> to the caller for delivery.</p>
+<p>Writes all of <code>s</code> to <code>h</code> as UTF-8. The text can stay in a buffer until <code>flush</code> or <code>close</code>.</p>
+<p>Without host streams, return <code>string_to_utf8_Bytes(s)</code> to the caller for delivery.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-handle"><code>Handle</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def write_utf8(h: Handle, s: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>

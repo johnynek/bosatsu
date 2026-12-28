@@ -210,50 +210,61 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-eval"></a>
 <h3><a href="#eval-a-" name="eval-a-" class="anchor"><span class="anchor-link"></span></a><code>Eval[a]</code></h3>
+<p>A computation that produces an <code>a</code> when <code>eval</code> runs it. Building one with <code>map</code>, <code>flat_map</code> or <code>defer</code> does not run it.</p>
+<p><code>eval</code> uses constant stack space however many steps there are, so a recursive function that returns an <code>Eval</code> and wraps each recursive call in <code>defer</code> can go as deep as memory allows. <code>Eval</code> is pure. For effects, use <code>Bosatsu/Prog</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Eval[a: +*]
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-always"></a>
 <h3><a href="#always" name="always" class="anchor"><span class="anchor-link"></span></a><code>always</code></h3>
-<p>this calls the thunk every time it is needed</p>
+<p>Returns an <code>Eval</code> that calls <code>fn</code> every time its result is needed and does not remember it. Use <code>lazy_Eval</code> to call <code>fn</code> only once.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def always[a](fn: () -&gt; a) -&gt; Eval[a]
 </code></pre>
 <a id="value-defer"></a>
 <h3><a href="#defer" name="defer" class="anchor"><span class="anchor-link"></span></a><code>defer</code></h3>
+<p>Returns an <code>Eval</code> that calls <code>fn</code> when it is run and then runs the <code>Eval</code> that <code>fn</code> returns. Put a recursive call inside <code>fn</code> so that the call happens in <code>eval</code> and does not use the stack.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def defer[a](fn: () -&gt; Eval[a]) -&gt; Eval[a]
 </code></pre>
 <a id="value-done"></a>
 <h3><a href="#done" name="done" class="anchor"><span class="anchor-link"></span></a><code>done</code></h3>
+<p>Returns an <code>Eval</code> whose result is <code>a</code>, which is already computed.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def done[a](a: a) -&gt; Eval[a]
 </code></pre>
 <a id="value-eval"></a>
 <h3><a href="#eval" name="eval" class="anchor"><span class="anchor-link"></span></a><code>eval</code></h3>
-<p>Run a deferred computation. Call eval once at the outer boundary so the evaluator can process pending steps without growing the call stack.</p>
+<p>Runs <code>e</code> and returns its result. Call <code>eval</code> once at the outer boundary, so that it can process every pending step without growing the call stack. Calling it inside a function passed to <code>flat_map</code> or <code>defer</code> gives that up.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eval[a](e: Eval[a]) -&gt; a
 </code></pre>
 <a id="value-flat-map"></a>
 <h3><a href="#flat-map" name="flat-map" class="anchor"><span class="anchor-link"></span></a><code>flat_map</code></h3>
+<p>Returns an <code>Eval</code> that runs <code>e</code>, passes the result to <code>fn</code> and then runs the <code>Eval</code> that <code>fn</code> returns. Use it with <code>&lt;-</code> to write steps in order:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def add_eval(left: Eval[Int], right: Eval[Int]) -&gt; Eval[Int]:
+  x &lt;- left.flat_map()
+  y &lt;- right.flat_map()
+  done(add(x, y))
+</code></pre>
 <p>references: <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def flat_map[a, b](e: Eval[a], fn: a -&gt; Eval[b]) -&gt; Eval[b]
 </code></pre>
 <a id="value-lazy-eval"></a>
 <h3><a href="#lazy-eval" name="lazy-eval" class="anchor"><span class="anchor-link"></span></a><code>lazy_Eval</code></h3>
-<p>this makes an Eval that evaluates the thunk one time</p>
+<p>Returns an <code>Eval</code> that calls <code>fn</code> the first time its result is needed and remembers the result for later runs. Use <code>always</code> to call <code>fn</code> each time.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def lazy_Eval[a](fn: () -&gt; a) -&gt; Eval[a]
 </code></pre>
 <a id="value-lazy-to-eval"></a>
 <h3><a href="#lazy-to-eval" name="lazy-to-eval" class="anchor"><span class="anchor-link"></span></a><code>lazy_to_Eval</code></h3>
-<p>this lifts a Lazy into an Eval</p>
+<p>Returns an <code>Eval</code> whose result is the value of <code>lzy</code>. That value is computed at most once, however often the <code>Eval</code> is run.</p>
 <p>references: <a href="Lazy.html#type-lazy"><code>Bosatsu/Lazy::Lazy</code></a>, <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def lazy_to_Eval[a](lzy: Bosatsu/Lazy::Lazy[a]) -&gt; Eval[a]
 </code></pre>
 <a id="value-map"></a>
 <h3><a href="#map" name="map" class="anchor"><span class="anchor-link"></span></a><code>map</code></h3>
+<p>Returns an <code>Eval</code> that runs <code>e</code> and has <code>fn</code> of the result as its own result.</p>
 <p>references: <a href="#type-eval"><code>Eval</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map[a, b](e: Eval[a], fn: a -&gt; b) -&gt; Eval[b]
 </code></pre>

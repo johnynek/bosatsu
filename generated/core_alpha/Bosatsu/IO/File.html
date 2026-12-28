@@ -257,7 +257,13 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-creationmode"></a>
 <h3><a href="#creationmode" name="creationmode" class="anchor"><span class="anchor-link"></span></a><code>CreationMode</code></h3>
-<p>Apply permissions at creation. On POSIX, Private requests 0600 for files or 0700 for directories. The host can restrict access further. If a policy is unsupported, DefaultPermissions accepts host defaults. Do not make this substitution when private access is required.</p>
+<p>The permissions of a new file or directory. They are applied as it is created, so there is no moment when others have more access. Existing files keep theirs.</p>
+<ul>
+  <li><code>Private</code>: only the owner has access. On POSIX this requests 0600 for  files or 0700 for directories.</li>
+  <li><code>DefaultPermissions</code>: whatever the host gives a new file.</li>
+  <li><code>WithMode(mode)</code>: these permission bits, on POSIX.</li>
+</ul>
+<p>The host can restrict access further, as the umask does. If a policy is unsupported, <code>DefaultPermissions</code> accepts host defaults. Do not make this substitution when private access is required.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type CreationMode
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -268,6 +274,13 @@ Try
 </ul>
 <a id="type-filekind"></a>
 <h3><a href="#filekind" name="filekind" class="anchor"><span class="anchor-link"></span></a><code>FileKind</code></h3>
+<p>What an entry of a directory is.</p>
+<ul>
+  <li><code>File</code>: a regular file.</li>
+  <li><code>Dir</code>: a directory.</li>
+  <li><code>Symlink</code>: a symbolic link, whatever it points to.</li>
+  <li><code>Other</code>: anything else, such as a socket or a device.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type FileKind
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -279,6 +292,13 @@ Try
 </ul>
 <a id="type-filestat"></a>
 <h3><a href="#filestat" name="filestat" class="anchor"><span class="anchor-link"></span></a><code>FileStat</code></h3>
+<p>What the host knows about a file, a directory or another entry at one moment.</p>
+<ul>
+  <li><code>kind</code>: what it is.</li>
+  <li><code>size_bytes</code>: the length of a regular file in bytes. For anything else  it depends on the host.</li>
+  <li><code>mtime</code>: when the contents last changed.</li>
+  <li><code>posix_mode</code>: its permission bits, or <code>None</code> on a host that has none.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type FileStat
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -287,6 +307,16 @@ Try
 </ul>
 <a id="type-openmode"></a>
 <h3><a href="#openmode" name="openmode" class="anchor"><span class="anchor-link"></span></a><code>OpenMode</code></h3>
+<p>What a file is opened for.</p>
+<ul>
+  <li><code>Read</code>: read from the start. The file must exist.</li>
+  <li><code>WriteExisting</code>: write from the start. The file must exist.</li>
+  <li><code>ReadWriteExisting</code>: read and write from the start. The file must exist.</li>
+  <li><code>AppendExisting</code>: write at the end. The file must exist.</li>
+  <li><code>AppendOrCreate(permissions)</code>: write at the end. A missing file is  created with <code>permissions</code>.</li>
+  <li><code>CreateNew(permissions)</code>: create the file with <code>permissions</code> and write  it. The name must not be in use.</li>
+</ul>
+<p>A missing file gives <code>NotFound</code>, and <code>CreateNew</code> on a name in use gives <code>AlreadyExists</code>. No mode empties an existing file. Call <code>truncate</code> for that, or <code>replace_file</code> to change the contents in one step.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type OpenMode
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -300,10 +330,16 @@ Try
 </ul>
 <a id="type-posixmode"></a>
 <h3><a href="#posixmode" name="posixmode" class="anchor"><span class="anchor-link"></span></a><code>PosixMode</code></h3>
+<p>The permission bits of a file or a directory on POSIX: a number from 0 through 4095, usually written in octal. The low nine bits say whether the owner, the group and everyone else can read, write and execute. The three above them are the special bits. Make one with <code>int_to_PosixMode</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type PosixMode
 </code></pre>
 <a id="type-renamemode"></a>
 <h3><a href="#renamemode" name="renamemode" class="anchor"><span class="anchor-link"></span></a><code>RenameMode</code></h3>
+<p>What <code>rename</code> does when the new name is already in use.</p>
+<ul>
+  <li><code>NoReplace</code>: fail with <code>AlreadyExists</code> and change nothing.</li>
+  <li><code>ReplaceExisting</code>: replace the old entry in one atomic step.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type RenameMode
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -313,6 +349,11 @@ Try
 </ul>
 <a id="type-tempfile"></a>
 <h3><a href="#tempfile" name="tempfile" class="anchor"><span class="anchor-link"></span></a><code>TempFile</code></h3>
+<p>A new temporary file.</p>
+<ul>
+  <li><code>path</code>: its name.</li>
+  <li><code>handle</code>: the handle that created it, open for reading and writing.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type TempFile
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -322,43 +363,65 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-canonicalize"></a>
 <h3><a href="#canonicalize" name="canonicalize" class="anchor"><span class="anchor-link"></span></a><code>canonicalize</code></h3>
-<p>Resolve symlinks, &ldquo;.&rdquo; and &ldquo;..&rdquo; to an absolute path. A missing component or dangling link gives NotFound. Use this snapshot for display or a cache key. A later lookup can resolve elsewhere. For confinement, open a trusted directory and descend with *_at. For identity use same_file.</p>
+<p>Succeeds with the absolute path of what <code>path</code> names, with symlinks, <code>.</code> and <code>..</code> resolved. A missing component or dangling link gives <code>NotFound</code>.</p>
+<p>Use this snapshot for display or a cache key. A later lookup can resolve elsewhere. For confinement, open a trusted directory and descend with the <code>_at</code> functions. For identity use <code>same_file</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def canonicalize(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
 <a id="value-create-dir"></a>
 <h3><a href="#create-dir" name="create-dir" class="anchor"><span class="anchor-link"></span></a><code>create_dir</code></h3>
-<p>Create one directory. An existing entry is an error. If the mode is unsupported, <code>create_dir(path, DefaultPermissions)</code> accepts host defaults. This is unsuitable when private access is required.</p>
+<p>Creates the directory <code>path</code> with these <code>permissions</code>. Its parent must exist. A name in use gives <code>AlreadyExists</code>, even if it is a directory. To create the parents too, use <code>ensure_dirs</code>.</p>
+<p>If the mode is unsupported, <code>create_dir(path, DefaultPermissions)</code> accepts host defaults. This is unsuitable when private access is required.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_dir(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-create-dir-at"></a>
 <h3><a href="#create-dir-at" name="create-dir-at" class="anchor"><span class="anchor-link"></span></a><code>create_dir_at</code></h3>
-<p>Create one child in the open directory. If unsupported, use <code>create_dir(path_join(base, name), permissions)</code> for a validated name under a trusted stable base. Parent lookup can follow symlinks.</p>
+<p>Creates a directory in an open directory.</p>
+<ul>
+  <li><code>dir</code>: the open directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the new directory in <code>dir</code>. It must satisfy  <code>is_file_name</code>. A name in use gives <code>AlreadyExists</code>.</li>
+  <li><code>permissions</code>: the permissions of the new directory.</li>
+</ul>
+<p>If unsupported, use <code>create_dir(path_join(base, name), permissions)</code> for a validated name under a trusted stable base. Parent lookup can follow symlinks.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-create-file"></a>
 <h3><a href="#create-file" name="create-file" class="anchor"><span class="anchor-link"></span></a><code>create_file</code></h3>
-<p>Create exclusively. If the requested permissions are unsupported, <code>create_file(path, DefaultPermissions)</code> retains exclusivity but uses host defaults. Keep the error if privacy or no-follow open is required.</p>
+<p>Creates the file <code>path</code> with these <code>permissions</code> and succeeds with a handle for writing it. If the name is already in use, even by a symlink, it fails with <code>AlreadyExists</code>. This is <code>open_file</code> with <code>CreateNew</code>, and the caller must <code>close</code> the handle.</p>
+<p>If the requested permissions are unsupported, <code>create_file(path, DefaultPermissions)</code> retains exclusivity but uses host defaults. Keep the error if privacy or no-follow open is required.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_file(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-create-file-at"></a>
 <h3><a href="#create-file-at" name="create-file-at" class="anchor"><span class="anchor-link"></span></a><code>create_file_at</code></h3>
-<p>Create one child exclusively. If unsupported, use <code>create_file(path_join(base, name), permissions)</code> for a validated name under a trusted stable base. The parent can change between lookups.</p>
+<p>Creates a file in an open directory and succeeds with a handle for writing it, which the caller must <code>close</code>.</p>
+<ul>
+  <li><code>dir</code>: the directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the file in <code>dir</code>. It must satisfy <code>is_file_name</code>. A  name in use gives <code>AlreadyExists</code>.</li>
+  <li><code>permissions</code>: the permissions of the new file.</li>
+</ul>
+<p>If unsupported, use <code>create_file(path_join(base, name), permissions)</code> for a validated name under a trusted stable base. The parent can change between lookups.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-create-hard-link"></a>
 <h3><a href="#create-hard-link" name="create-hard-link" class="anchor"><span class="anchor-link"></span></a><code>create_hard_link</code></h3>
-<p>Create a second name for an existing file or symlink. A symlink itself gets the new name. Directories are errors, a name in use gives AlreadyExists and crossing filesystems gives CrossDeviceLink. Never replaces a name.</p>
+<p>Gives the file <code>existing</code> the second name <code>link</code>. Both names then stand for the same file, so writing through one shows in the other, and removing one leaves the other.</p>
+<p>If <code>existing</code> is a symlink, the symlink itself gets the new name. Directories are errors, a name in use gives <code>AlreadyExists</code> and crossing filesystems gives <code>CrossDeviceLink</code>. It never replaces a name.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_hard_link(existing: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-create-hard-link-at"></a>
 <h3><a href="#create-hard-link-at" name="create-hard-link-at" class="anchor"><span class="anchor-link"></span></a><code>create_hard_link_at</code></h3>
-<p>Link one child into an open directory. If unsupported, create_hard_link resolves both parents again and requires trusted, stable paths.</p>
+<p>Gives a file a second name, as <code>create_hard_link</code> does, using open directories.</p>
+<ul>
+  <li><code>existing_dir</code>, <code>existing_name</code>: the directory and name of the file.</li>
+  <li><code>link_dir</code>, <code>link_name</code>: the directory and name to add. The directory  can be the same one.</li>
+</ul>
+<p>Both names must satisfy <code>is_file_name</code>.</p>
+<p>If unsupported, <code>create_hard_link</code> resolves both parents again and requires trusted, stable paths.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_hard_link_at(
     existing_dir: Bosatsu/IO/Handle::Handle,
@@ -369,149 +432,210 @@ Try
 </code></pre>
 <a id="value-create-symlink"></a>
 <h3><a href="#create-symlink" name="create-symlink" class="anchor"><span class="anchor-link"></span></a><code>create_symlink</code></h3>
-<p>Create a symlink exclusively. The target is stored byte for byte and may be missing. A relative target is interpreted from the link&rsquo;s directory when followed. Use a trusted parent path. An existing entry is AlreadyExists.</p>
+<p>Creates a symbolic link.</p>
+<ul>
+  <li><code>target</code>: what the link points to. It is stored byte for byte and may be  missing. A relative target is interpreted from the link&rsquo;s directory when  followed, not from the working directory.</li>
+  <li><code>link</code>: the name of the link. A name in use gives <code>AlreadyExists</code>.</li>
+</ul>
+<p>Use a trusted parent path.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_symlink(target: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-create-symlink-at"></a>
 <h3><a href="#create-symlink-at" name="create-symlink-at" class="anchor"><span class="anchor-link"></span></a><code>create_symlink_at</code></h3>
-<p>Create one link in an open directory. Only name must be a single ordinary file name. The target can be absolute or contain parent components.</p>
+<p>Creates a symbolic link in an open directory.</p>
+<ul>
+  <li><code>dir</code>: the directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the link in <code>dir</code>. It must satisfy <code>is_file_name</code>.</li>
+  <li><code>target</code>: what the link points to. It can be absolute or contain parent  components.</li>
+</ul>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_symlink_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, target: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-create-temp-dir"></a>
 <h3><a href="#create-temp-dir" name="create-temp-dir" class="anchor"><span class="anchor-link"></span></a><code>create_temp_dir</code></h3>
-<p>Create a private temporary directory. If unsupported, use <code>create_dir(path, DefaultPermissions)</code> for a caller-chosen name only when the host defaults are acceptable. This gives no privacy guarantee.</p>
+<p>Creates a new empty directory with a name nobody can guess, which only the owner can access. Succeeds with its path. The caller must remove it, for example with <code>remove_tree</code>.</p>
+<ul>
+  <li><code>dir</code>: the directory to create it in, or <code>None</code> for the host&rsquo;s directory  for temporary files.</li>
+  <li><code>prefix</code>: text to start the name with. It can be empty. A slash, a  backslash or a control character gives <code>InvalidArgument</code>.</li>
+</ul>
+<p>If unsupported, use <code>create_dir(path, DefaultPermissions)</code> for a caller-chosen name only when the host defaults are acceptable. This gives no privacy guarantee.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_temp_dir(dir: Option[Bosatsu/IO/Path::Path], prefix: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
 <a id="value-create-temp-file"></a>
 <h3><a href="#create-temp-file" name="create-temp-file" class="anchor"><span class="anchor-link"></span></a><code>create_temp_file</code></h3>
-<p>Create a private file and return its original read/write handle. If suffixes are unsupported, pass an empty suffix. If private creation is unsupported, keep sensitive data in memory. For non-sensitive output use <code>create_file(path, DefaultPermissions)</code> with a caller-chosen name.</p>
+<p>Creates a new empty file with a name nobody can guess, which only the owner can access.</p>
+<ul>
+  <li><code>dir</code>: the directory to create it in, or <code>None</code> for the host&rsquo;s directory  for temporary files.</li>
+  <li><code>prefix</code>: text to start the name with. It can be empty.</li>
+  <li><code>suffix</code>: text to end the name with, such as <code>.json</code>. It can be empty.</li>
+</ul>
+<p>Succeeds with the path and a handle open for reading and writing. The caller must close the handle and remove the file. <code>with_temp_file</code> does both. A slash, a backslash or a control character in <code>prefix</code> or <code>suffix</code> gives <code>InvalidArgument</code>.</p>
+<p>If suffixes are unsupported, pass an empty suffix. If private creation is unsupported, keep sensitive data in memory. For non-sensitive output use <code>create_file(path, DefaultPermissions)</code> with a caller-chosen name.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="#type-tempfile"><code>TempFile</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def create_temp_file(dir: Option[Bosatsu/IO/Path::Path], prefix: String, suffix: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, TempFile]
 </code></pre>
 <a id="value-ensure-dirs"></a>
 <h3><a href="#ensure-dirs" name="ensure-dirs" class="anchor"><span class="anchor-link"></span></a><code>ensure_dirs</code></h3>
-<p>Create missing directories by ordinary path lookup, following directory symlinks. Use trusted paths only. Existing permissions stay unchanged. If the mode is unsupported, <code>ensure_dirs(path, DefaultPermissions)</code> accepts host defaults. Use <code>ensure_dirs_no_follow</code> to reject symlinks.</p>
+<p>Creates the directory <code>path</code> and any of its parents that are missing. It succeeds if they already exist, and leaves their permissions unchanged. New ones get <code>permissions</code>. A path with a <code>..</code> component is rejected before anything is created, and an IO error can leave some of the directories in place.</p>
+<p>It uses ordinary path lookup and follows directory symlinks, so use trusted paths only. If the mode is unsupported, <code>ensure_dirs(path, DefaultPermissions)</code> accepts host defaults. Use <code>ensure_dirs_no_follow</code> to reject symlinks.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def ensure_dirs(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-ensure-dirs-no-follow"></a>
 <h3><a href="#ensure-dirs-no-follow" name="ensure-dirs-no-follow" class="anchor"><span class="anchor-link"></span></a><code>ensure_dirs_no_follow</code></h3>
-<p>Create missing directories through open parents without following symlinks. If unsupported, use <code>ensure_dirs(path, permissions)</code> only when the whole path is trusted and following links is acceptable. Both operations reject parent traversal and can leave partial progress.</p>
+<p>Creates the directory <code>path</code> and any of its parents that are missing, as <code>ensure_dirs</code> does, but fails if any component is a symlink. New directories get <code>permissions</code>. It goes down through open parents, so a directory replaced meanwhile cannot redirect it.</p>
+<p>If unsupported, use <code>ensure_dirs(path, permissions)</code> only when the whole path is trusted and following links is acceptable. Both operations reject parent traversal and can leave partial progress.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def ensure_dirs_no_follow(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-int-to-posixmode"></a>
 <h3><a href="#int-to-posixmode" name="int-to-posixmode" class="anchor"><span class="anchor-link"></span></a><code>int_to_PosixMode</code></h3>
+<p>Returns <code>Some</code> of the mode with these <code>bits</code>, or <code>None</code> if <code>bits</code> is not from 0 through 4095. For example, <code>int_to_PosixMode(0o644)</code> lets the owner write and everyone read.</p>
 <p>references: <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-posixmode"><code>PosixMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_PosixMode(bits: Int) -&gt; Option[PosixMode]
 </code></pre>
 <a id="value-list-dir"></a>
 <h3><a href="#list-dir" name="list-dir" class="anchor"><span class="anchor-link"></span></a><code>list_dir</code></h3>
-<p>List joined paths in native spelling order. This is the portable directory listing operation. Entries may change before a later lookup. On hosts without filesystem IO, take a list of paths as input.</p>
+<p>Succeeds with the entries of the directory <code>path</code>, each joined to <code>path</code>, so they can be opened directly. They are sorted by the bytes of their names, and <code>.</code> and <code>..</code> are left out.</p>
+<p>This is the portable directory listing operation. Entries may change before a later lookup. On hosts without filesystem IO, take a list of paths as input.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def list_dir(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[Bosatsu/IO/Path::Path]]
 </code></pre>
 <a id="value-list-dir-at"></a>
 <h3><a href="#list-dir-at" name="list-dir-at" class="anchor"><span class="anchor-link"></span></a><code>list_dir_at</code></h3>
-<p>List bare names relative to an open directory. If unsupported, use <code>list_dir(base)</code> with the original trusted path. It resolves the base again and returns joined paths instead of bare names.</p>
+<p>Succeeds with the names of the entries of the open directory <code>dir</code>. They are bare names, for the <code>_at</code> functions. They are sorted by their bytes, and <code>.</code> and <code>..</code> are left out.</p>
+<p>If unsupported, use <code>list_dir(base)</code> with the original trusted path. It resolves the base again and returns joined paths instead of bare names.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def list_dir_at(dir: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[Bosatsu/IO/Path::Path]]
 </code></pre>
 <a id="value-open-at"></a>
 <h3><a href="#open-at" name="open-at" class="anchor"><span class="anchor-link"></span></a><code>open_at</code></h3>
-<p>Open one child through a directory handle. If unsupported, use <code>open_file(path_join(base, name), mode)</code> only with a trusted stable base and a validated name. Ancestors are resolved again.</p>
+<p>Opens a file in an open directory. It works even if the directory has moved, and never follows a symlink.</p>
+<ul>
+  <li><code>dir</code>: the directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the file in <code>dir</code>. It must satisfy <code>is_file_name</code>,  or the result is <code>InvalidArgument</code>.</li>
+  <li><code>mode</code>: what to open it for.</li>
+</ul>
+<p>Succeeds with a handle that the caller must <code>close</code>.</p>
+<p>If unsupported, use <code>open_file(path_join(base, name), mode)</code> only with a trusted stable base and a validated name. Ancestors are resolved again.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mode: OpenMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-open-dir"></a>
 <h3><a href="#open-dir" name="open-dir" class="anchor"><span class="anchor-link"></span></a><code>open_dir</code></h3>
-<p>Open a directory without following a final symlink. If directory handles are unsupported, use <code>list_dir(path)</code> to enumerate by name or <code>stat(path)</code> to inspect the entry. Neither pins the directory.</p>
+<p>Opens the directory <code>path</code> and succeeds with a handle for the <code>_at</code> functions. The handle keeps standing for the same directory if it is renamed. If <code>path</code> itself is a symlink, it fails. The caller must <code>close</code> the handle. Prefer <code>with_dir</code>.</p>
+<p>If directory handles are unsupported, use <code>list_dir(path)</code> to enumerate by name or <code>stat(path)</code> to inspect the entry. Neither pins the directory.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_dir(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-open-dir-at"></a>
 <h3><a href="#open-dir-at" name="open-dir-at" class="anchor"><span class="anchor-link"></span></a><code>open_dir_at</code></h3>
-<p>Open one child directory. If unsupported, use <code>list_dir(path_join(base, name))</code> to enumerate a validated child under a trusted stable base. Path lookup can follow symlinks.</p>
+<p>Opens the directory <code>name</code> in the open directory <code>dir</code> and succeeds with its handle, which the caller must <code>close</code>. It does not follow a symlink. <code>name</code> must satisfy <code>is_file_name</code>. Going down one name at a time this way cannot leave the first directory.</p>
+<p>If unsupported, use <code>list_dir(path_join(base, name))</code> to enumerate a validated child under a trusted stable base. Path lookup can follow symlinks.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-open-file"></a>
 <h3><a href="#open-file" name="open-file" class="anchor"><span class="anchor-link"></span></a><code>open_file</code></h3>
-<p>Open a file without following a final symlink. If a creation mode is unsupported, use <code>DefaultPermissions</code> only when host defaults are acceptable. If no-follow opens are unavailable, or the file is a link, use <code>open_file_follow</code> on a trusted path. Never check, then open. The caller owns the handle and must <code>close</code> it. Prefer <code>with_file</code>, which closes on every exit, including cancellation.</p>
+<p>Opens the file <code>path</code> for what <code>mode</code> says and succeeds with its handle. If <code>path</code> itself is a symlink, it fails. Symlinks earlier in the path are followed.</p>
+<p>The caller owns the handle and must <code>close</code> it. Prefer <code>with_file</code>, which closes on every exit, including cancellation.</p>
+<p>If a creation mode is unsupported, use <code>DefaultPermissions</code> only when host defaults are acceptable. If no-follow opens are unavailable, or the file is a link, use <code>open_file_follow</code> on a trusted path. Never check, then open.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_file(path: Bosatsu/IO/Path::Path, mode: OpenMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-open-file-follow"></a>
 <h3><a href="#open-file-follow" name="open-file-follow" class="anchor"><span class="anchor-link"></span></a><code>open_file_follow</code></h3>
-<p>Open a file by ordinary path lookup, following symlinks including a final one, as Bazel test data needs. Use trusted paths only: whoever can replace an entry on the path can redirect the open. <code>CreateNew</code> still fails on an existing link; <code>AppendOrCreate</code> follows a dangling one.</p>
+<p>Opens the file <code>path</code> for what <code>mode</code> says and succeeds with its handle, as <code>open_file</code> does, but follows symlinks including a final one, as Bazel test data needs. The caller must <code>close</code> the handle.</p>
+<p>Use trusted paths only: whoever can replace an entry on the path can redirect the open. <code>CreateNew</code> still fails on an existing link; <code>AppendOrCreate</code> follows a dangling one.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def open_file_follow(path: Bosatsu/IO/Path::Path, mode: OpenMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 </code></pre>
 <a id="value-posix-mode-to-int"></a>
 <h3><a href="#posix-mode-to-int" name="posix-mode-to-int" class="anchor"><span class="anchor-link"></span></a><code>posix_mode_to_Int</code></h3>
+<p>Returns the bits of <code>mode</code>, from 0 through 4095.</p>
 <p>references: <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="#type-posixmode"><code>PosixMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def posix_mode_to_Int(mode: PosixMode) -&gt; Int
 </code></pre>
 <a id="value-read-link"></a>
 <h3><a href="#read-link" name="read-link" class="anchor"><span class="anchor-link"></span></a><code>read_link</code></h3>
-<p>Read the stored target, including the bytes of a dangling link. A non-link yields InvalidArgument. Use a trusted parent path. The result describes the entry at the time of the read and confers no authority to follow it.</p>
+<p>Succeeds with the target stored in the symlink <code>link</code>, byte for byte, also when the target is missing. An entry that is not a symlink gives <code>InvalidArgument</code>.</p>
+<p>Use a trusted parent path. The result describes the entry at the time of the read and confers no authority to follow it.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def read_link(link: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
 <a id="value-read-link-at"></a>
 <h3><a href="#read-link-at" name="read-link-at" class="anchor"><span class="anchor-link"></span></a><code>read_link_at</code></h3>
-<p>Read one link relative to an open directory. If the host cannot perform a descriptor-relative lookup, both symlink operations with _at are Unsupported.</p>
+<p>Succeeds with the target stored in the symlink <code>name</code> of the open directory <code>dir</code>, as <code>read_link</code> does. <code>name</code> must satisfy <code>is_file_name</code>.</p>
+<p>If the host cannot perform a descriptor-relative lookup, both symlink operations with <code>_at</code> are <code>Unsupported</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def read_link_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
 <a id="value-remove-dir"></a>
 <h3><a href="#remove-dir" name="remove-dir" class="anchor"><span class="anchor-link"></span></a><code>remove_dir</code></h3>
-<p>Remove an empty directory. If typed removal is unsupported, leave it in place. Use <code>list_dir(path)</code> to report its contents. Listing first cannot make a later untyped deletion safe.</p>
+<p>Removes the directory <code>path</code>, which must be empty. A directory with entries gives <code>NotEmpty</code>. To remove the entries too, use <code>remove_tree</code>.</p>
+<p>If typed removal is unsupported, leave it in place. Use <code>list_dir(path)</code> to report its contents. Listing first cannot make a later untyped deletion safe.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_dir(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-remove-dir-at"></a>
 <h3><a href="#remove-dir-at" name="remove-dir-at" class="anchor"><span class="anchor-link"></span></a><code>remove_dir_at</code></h3>
-<p>Remove one empty child directory. If unsupported, use <code>remove_dir(path_join(base, name))</code> for a validated name under a trusted stable base. It resolves the parent again.</p>
+<p>Removes the empty directory <code>name</code> from the open directory <code>dir</code>, as <code>remove_dir</code> does. <code>name</code> must satisfy <code>is_file_name</code>.</p>
+<p>If unsupported, use <code>remove_dir(path_join(base, name))</code> for a validated name under a trusted stable base. It resolves the parent again.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-remove-file"></a>
 <h3><a href="#remove-file" name="remove-file" class="anchor"><span class="anchor-link"></span></a><code>remove_file</code></h3>
-<p>Unlink a file or symlink. If typed removal is unsupported, leave the entry in place. <code>stat(path)</code> can inspect it but cannot authorize a later deletion safely.</p>
+<p>Removes the name <code>path</code> of a file or a symlink. A symlink is removed itself and not its target. A directory is an error. Handles that have the file open keep working on POSIX.</p>
+<p>If typed removal is unsupported, leave the entry in place. <code>stat(path)</code> can inspect it but cannot authorize a later deletion safely.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_file(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-remove-file-at"></a>
 <h3><a href="#remove-file-at" name="remove-file-at" class="anchor"><span class="anchor-link"></span></a><code>remove_file_at</code></h3>
-<p>Unlink one child. If unsupported, use <code>remove_file(path_join(base, name))</code> only for a validated name and trusted stable base. It resolves the parent again. If typed removal is unavailable, leave the entry intact.</p>
+<p>Removes the file or symlink <code>name</code> from the open directory <code>dir</code>, as <code>remove_file</code> does. <code>name</code> must satisfy <code>is_file_name</code>.</p>
+<p>If unsupported, use <code>remove_file(path_join(base, name))</code> only for a validated name and trusted stable base. It resolves the parent again. If typed removal is unavailable, leave the entry intact.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-remove-tree"></a>
 <h3><a href="#remove-tree" name="remove-tree" class="anchor"><span class="anchor-link"></span></a><code>remove_tree</code></h3>
-<p>Remove a directory and its contents without descending through links. If unsupported, use <code>remove_dir(path)</code> for an empty directory or <code>remove_file</code> for known individual files under trusted stable paths. There is no safe portable recursive fallback. Partial removal is possible.</p>
+<p>Removes the directory <code>path</code> with everything in it. Symlinks inside are removed themselves and never followed. <code>path</code> must be a directory, and a filesystem root is rejected. Partial removal is possible if it fails.</p>
+<p>If unsupported, use <code>remove_dir(path)</code> for an empty directory or <code>remove_file</code> for known individual files under trusted stable paths. There is no safe portable recursive fallback.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_tree(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-remove-tree-at"></a>
 <h3><a href="#remove-tree-at" name="remove-tree-at" class="anchor"><span class="anchor-link"></span></a><code>remove_tree_at</code></h3>
-<p>Remove a directory tree relative to an open parent without descending through symlinks. If unsupported, use <code>remove_dir</code> for a known empty directory under a trusted stable path. No portable recursive substitute has this safety property. A failure can leave a partially removed tree.</p>
+<p>Removes the directory <code>name</code>, with everything in it, from the open directory <code>dir</code>. Symlinks inside are removed themselves and never followed. <code>name</code> must satisfy <code>is_file_name</code>.</p>
+<p>A failure can leave a partially removed tree. If unsupported, use <code>remove_dir</code> for a known empty directory under a trusted stable path. No portable recursive substitute has this safety property.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_tree_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-rename"></a>
 <h3><a href="#rename" name="rename" class="anchor"><span class="anchor-link"></span></a><code>rename</code></h3>
-<p>Move an entry atomically. If <code>NoReplace</code> is unsupported, use <code>create_file(dst, permissions)</code> to reserve fresh output exclusively when a move is unnecessary. Choose <code>ReplaceExisting</code> only if overwriting is acceptable. There is no portable atomic move without overwrite.</p>
+<p>Moves an entry to another name in one atomic step, so others see the old name or the new one and never a partial move.</p>
+<ul>
+  <li><code>src</code>: the current name. A symlink is moved itself.</li>
+  <li><code>dst</code>: the new name. It must be on the same filesystem, or the result is  <code>CrossDeviceLink</code>.</li>
+  <li><code>mode</code>: what to do if <code>dst</code> is already in use.</li>
+</ul>
+<p>If <code>NoReplace</code> is unsupported, use <code>create_file(dst, permissions)</code> to reserve fresh output exclusively when a move is unnecessary. Choose <code>ReplaceExisting</code> only if overwriting is acceptable. There is no portable atomic move without overwrite.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-renamemode"><code>RenameMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def rename(src: Bosatsu/IO/Path::Path, dst: Bosatsu/IO/Path::Path, mode: RenameMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-rename-at"></a>
 <h3><a href="#rename-at" name="rename-at" class="anchor"><span class="anchor-link"></span></a><code>rename_at</code></h3>
-<p>Move an entry between open parents. If unsupported and overwriting is acceptable, use <code>rename(src, dst, ReplaceExisting)</code> on a single filesystem with trusted stable parents and validated names. For exclusive new output choose <code>create_file</code>. Never emulate <code>NoReplace</code> with an existence check.</p>
+<p>Moves an entry in one atomic step, as <code>rename</code> does, using open directories.</p>
+<ul>
+  <li><code>src_dir</code>, <code>src_name</code>: the directory and current name of the entry.</li>
+  <li><code>dst_dir</code>, <code>dst_name</code>: the directory and name to move it to. The  directory can be the same one.</li>
+  <li><code>mode</code>: what to do if the new name is already in use.</li>
+</ul>
+<p>Both names must satisfy <code>is_file_name</code>.</p>
+<p>If unsupported and overwriting is acceptable, use <code>rename(src, dst, ReplaceExisting)</code> on a single filesystem with trusted stable parents and validated names. For exclusive new output choose <code>create_file</code>. Never emulate <code>NoReplace</code> with an existence check.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-renamemode"><code>RenameMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def rename_at(
     src_dir: Bosatsu/IO/Handle::Handle,
@@ -523,7 +647,15 @@ Try
 </code></pre>
 <a id="value-replace-file"></a>
 <h3><a href="#replace-file" name="replace-file" class="anchor"><span class="anchor-link"></span></a><code>replace_file</code></h3>
-<p>Stage beside the destination, then atomically replace its entry. Keep the parent path stable and control the staging name throughout. If atomic replacement is unsupported, <code>with_new_file</code> can write a fresh name, visible during writing. Never retry a writer automatically. Use <code>replace_file_at</code> to pin the directory across operations. Atomic replacement alone does not ensure crash durability. If the writer fails or is canceled, the staging entry is removed and the destination keeps its old contents. A cancellation that arrives while the rename is in flight lets it finish, so the program can end as canceled with the new contents in place.</p>
+<p>Replaces the contents of a file in one step. Anyone who opens it sees all of the old contents or all of the new ones.</p>
+<ul>
+  <li><code>path</code>: the file to replace. It need not exist. If it is a symlink, the  link is replaced and not its target.</li>
+  <li><code>permissions</code>: the permissions of the new file. Those of the old one are  not kept.</li>
+  <li><code>write</code>: takes a handle and returns the program that writes all of the  new contents. Its value is the result.</li>
+</ul>
+<p>It writes to a new file beside the destination, then atomically replaces its entry. If the writer fails or is canceled, the staging entry is removed and the destination keeps its old contents. A cancellation that arrives while the rename is in flight lets it finish, so the program can end as canceled with the new contents in place.</p>
+<p>Keep the parent path stable and control the staging name throughout. Use <code>replace_file_at</code> to pin the directory across operations. Atomic replacement alone does not ensure crash durability.</p>
+<p>If atomic replacement is unsupported, <code>with_new_file</code> can write a fresh name, visible during writing. Never retry a writer automatically.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def replace_file[a](
     path: Bosatsu/IO/Path::Path,
@@ -533,7 +665,14 @@ Try
 </code></pre>
 <a id="value-replace-file-at"></a>
 <h3><a href="#replace-file-at" name="replace-file-at" class="anchor"><span class="anchor-link"></span></a><code>replace_file_at</code></h3>
-<p>Publish after writing, flushing and closing in the open directory. Protect the staging entry. Publication alone does not ensure crash durability. If relative IO is unsupported, use <code>replace_file(path_join(base, name), permissions, write)</code> only with a validated name and a trusted stable base. Choose before running the writer.</p>
+<p>Replaces the contents of a file in an open directory in one step, as <code>replace_file</code> does. It keeps using the same directory even if that is renamed meanwhile.</p>
+<ul>
+  <li><code>dir</code>: the directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the file in <code>dir</code>. It must satisfy <code>is_file_name</code>.  The file need not exist.</li>
+  <li><code>permissions</code>: the permissions of the new file.</li>
+  <li><code>write</code>: takes a handle and returns the program that writes all of the  new contents. Its value is the result.</li>
+</ul>
+<p>Protect the staging entry. Publication alone does not ensure crash durability. If relative IO is unsupported, use <code>replace_file(path_join(base, name), permissions, write)</code> only with a validated name and a trusted stable base. Choose before running the writer.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def replace_file_at[a](
     dir: Bosatsu/IO/Handle::Handle,
@@ -544,67 +683,83 @@ Try
 </code></pre>
 <a id="value-same-file"></a>
 <h3><a href="#same-file" name="same-file" class="anchor"><span class="anchor-link"></span></a><code>same_file</code></h3>
-<p>Compare the identities of two open objects. If unsupported, reuse one handle for both operations. For a spelling comparison only, use <code>cmp_Path</code>. No portable comparison of paths establishes file identity.</p>
+<p>Succeeds with <code>True</code> if <code>left</code> and <code>right</code> have the same file or directory open, even if they were opened by different names.</p>
+<p>If unsupported, reuse one handle for both operations. For a spelling comparison only, use <code>cmp_Path</code>. No portable comparison of paths establishes file identity.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def same_file(left: Bosatsu/IO/Handle::Handle, right: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bool]
 </code></pre>
 <a id="value-seek"></a>
 <h3><a href="#seek" name="seek" class="anchor"><span class="anchor-link"></span></a><code>seek</code></h3>
-<p>Set an absolute byte offset on a seekable file. If unsupported, consume bytes sequentially with <code>read_bytes</code>. To revisit data, keep the bytes you need. Streams have no portable rewind operation.</p>
+<p>Moves the position of the file <code>h</code>, where the next read or write starts, to <code>offset</code> bytes from the start. A negative <code>offset</code> gives <code>InvalidArgument</code>.</p>
+<p>If unsupported, consume bytes sequentially with <code>read_bytes</code>. To revisit data, keep the bytes you need. Streams have no portable rewind operation.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def seek(h: Bosatsu/IO/Handle::Handle, offset: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-set-mode"></a>
 <h3><a href="#set-mode" name="set-mode" class="anchor"><span class="anchor-link"></span></a><code>set_mode</code></h3>
-<p>Change the mode of this open object. If unsupported, choose <code>Private</code> or <code>WithMode</code> at creation on POSIX. There is no portable way to change permissions on an existing object without risking a different lookup.</p>
+<p>Changes the permission bits of the object that <code>h</code> has open to <code>mode</code>.</p>
+<p>If unsupported, choose <code>Private</code> or <code>WithMode</code> at creation on POSIX. There is no portable way to change permissions on an existing object without risking a different lookup.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-posixmode"><code>PosixMode</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_mode(h: Bosatsu/IO/Handle::Handle, mode: PosixMode) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-set-mtime"></a>
 <h3><a href="#set-mtime" name="set-mtime" class="anchor"><span class="anchor-link"></span></a><code>set_mtime</code></h3>
-<p>Change the open object&rsquo;s modification time, preserving its access time. The host can round the time (by up to two seconds on some filesystems). An unrepresentable time gives InvalidArgument. If unsupported, as for regular files on the JVM, use set_mtime_at with the open parent.</p>
+<p>Sets the modification time of the object that <code>h</code> has open to <code>mtime</code>. The access time does not change. The host can round the time (by up to two seconds on some filesystems). An unrepresentable time gives <code>InvalidArgument</code>.</p>
+<p>If unsupported, as for regular files on the JVM, use <code>set_mtime_at</code> with the open parent.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Time.html#type-instant"><code>Bosatsu/IO/Time::Instant</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_mtime(h: Bosatsu/IO/Handle::Handle, mtime: Bosatsu/IO/Time::Instant) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-set-mtime-at"></a>
 <h3><a href="#set-mtime-at" name="set-mtime-at" class="anchor"><span class="anchor-link"></span></a><code>set_mtime_at</code></h3>
-<p>Change one child&rsquo;s modification time. A final symlink is itself the object changed. If the host cannot do this safely, return Unsupported.</p>
+<p>Sets the modification time of one entry of an open directory.</p>
+<ul>
+  <li><code>dir</code>: the directory, from <code>open_dir</code> or <code>with_dir</code>.</li>
+  <li><code>name</code>: the name of the entry in <code>dir</code>. It must satisfy <code>is_file_name</code>.  A symlink is changed itself and not followed.</li>
+  <li><code>mtime</code>: the new time, which the host can round.</li>
+</ul>
+<p>If the host cannot do this safely, it returns <code>Unsupported</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="Time.html#type-instant"><code>Bosatsu/IO/Time::Instant</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_mtime_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mtime: Bosatsu/IO/Time::Instant) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-stat"></a>
 <h3><a href="#stat" name="stat" class="anchor"><span class="anchor-link"></span></a><code>stat</code></h3>
-<p>Inspect the current entry, including a final symlink. Missing entries yield <code>None</code>. This portable snapshot cannot guarantee a later lookup will resolve to the same object. Without filesystem IO, functions such as <code>path_file_name</code> can inspect the spelling only.</p>
+<p>Succeeds with <code>Some</code> of the metadata of the entry <code>path</code>, or <code>None</code> if there is no such entry. A final symlink is described itself and not followed.</p>
+<p>This portable snapshot cannot guarantee a later lookup will resolve to the same object. Without filesystem IO, functions such as <code>path_file_name</code> can inspect the spelling only.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-filestat"><code>FileStat</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def stat(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[FileStat]]
 </code></pre>
 <a id="value-stat-at"></a>
 <h3><a href="#stat-at" name="stat-at" class="anchor"><span class="anchor-link"></span></a><code>stat_at</code></h3>
-<p>Inspect one child relative to an open directory. If unsupported, use <code>stat(path_join(base, name))</code> for a validated name under a trusted stable base. The lookup can observe a different parent.</p>
+<p>Succeeds with <code>Some</code> of the metadata of the entry <code>name</code> of the open directory <code>dir</code>, or <code>None</code> if there is no such entry. A symlink is described itself and not followed. <code>name</code> must satisfy <code>is_file_name</code>.</p>
+<p>If unsupported, use <code>stat(path_join(base, name))</code> for a validated name under a trusted stable base. The lookup can observe a different parent.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-filestat"><code>FileStat</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def stat_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[FileStat]]
 </code></pre>
 <a id="value-stat-handle"></a>
 <h3><a href="#stat-handle" name="stat-handle" class="anchor"><span class="anchor-link"></span></a><code>stat_handle</code></h3>
-<p>Read metadata from the open object. If unsupported (including regular files on the JVM), use <code>stat(path)</code> for a snapshot of the current entry. A concurrent rename can make that snapshot describe a different object.</p>
+<p>Succeeds with the metadata of the object that <code>h</code> has open, even if it has since been renamed.</p>
+<p>If unsupported (including regular files on the JVM), use <code>stat(path)</code> for a snapshot of the current entry. A concurrent rename can make that snapshot describe a different object.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-filestat"><code>FileStat</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def stat_handle(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, FileStat]
 </code></pre>
 <a id="value-sync"></a>
 <h3><a href="#sync" name="sync" class="anchor"><span class="anchor-link"></span></a><code>sync</code></h3>
-<p>Request filesystem synchronization. Directory sync can be unsupported. For a writable stream, <code>flush</code> drains runtime buffers only. There is no portable substitute for durable storage or directory synchronization.</p>
+<p>Asks the host to put everything written to <code>h</code> on the storage device, and waits for it. For a directory, that is its list of names. Directory sync can be unsupported.</p>
+<p>For a writable stream, <code>flush</code> drains runtime buffers only. There is no portable substitute for durable storage or directory synchronization.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sync(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-truncate"></a>
 <h3><a href="#truncate" name="truncate" class="anchor"><span class="anchor-link"></span></a><code>truncate</code></h3>
-<p>Change the length of a writable file while preserving the cursor. The JVM supports shrinking only. If extension is unsupported, sequential <code>write_bytes</code> can add data at EOF when you control the file and cursor. For fresh output use <code>with_new_file</code>, which creates a different object.</p>
+<p>Changes the length of the writable file <code>h</code> to <code>size</code> bytes. A shorter length drops the end of the file, and a longer one adds zero bytes. The position does not move. A negative <code>size</code> gives <code>InvalidArgument</code>.</p>
+<p>The JVM supports shrinking only. If extension is unsupported, sequential <code>write_bytes</code> can add data at EOF when you control the file and cursor. For fresh output use <code>with_new_file</code>, which creates a different object.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def truncate(h: Bosatsu/IO/Handle::Handle, size: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-with-dir"></a>
 <h3><a href="#with-dir" name="with-dir" class="anchor"><span class="anchor-link"></span></a><code>with_dir</code></h3>
-<p>Lend a directory handle and close it on either result. If opening directories is unsupported, use <code>list_dir(path)</code> on a trusted path and work with the returned paths. This gives up stable parent identity.</p>
+<p>Opens the directory <code>path</code> as <code>open_dir</code> does, passes the handle to <code>use</code> and closes it when the program that <code>use</code> returns has finished, failed or been canceled. The value of that program is the result.</p>
+<p>If opening directories is unsupported, use <code>list_dir(path)</code> on a trusted path and work with the returned paths. This gives up stable parent identity.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_dir[a](
     path: Bosatsu/IO/Path::Path,
@@ -613,7 +768,13 @@ Try
 </code></pre>
 <a id="value-with-file"></a>
 <h3><a href="#with-file" name="with-file" class="anchor"><span class="anchor-link"></span></a><code>with_file</code></h3>
-<p>Open, lend and close a file. The close runs when use returns, fails or is canceled. For unsupported creation permissions, choose <code>DefaultPermissions</code> only if appropriate. There is no portable substitute for no-follow open. Never replay a callback on failure.</p>
+<p>Opens a file, lends it to a program and closes it. The close runs when the program returns, fails or is canceled.</p>
+<ul>
+  <li><code>path</code>: the file to open, as <code>open_file</code> does.</li>
+  <li><code>mode</code>: what to open it for.</li>
+  <li><code>use</code>: takes the handle and returns the program that needs it. It must  not close the handle. Its value is the result.</li>
+</ul>
+<p>For unsupported creation permissions, choose <code>DefaultPermissions</code> only if appropriate. There is no portable substitute for no-follow open. Never replay a callback on failure.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_file[a](
     path: Bosatsu/IO/Path::Path,
@@ -623,7 +784,13 @@ Try
 </code></pre>
 <a id="value-with-file-follow"></a>
 <h3><a href="#with-file-follow" name="with-file-follow" class="anchor"><span class="anchor-link"></span></a><code>with_file_follow</code></h3>
-<p>Open with <code>open_file_follow</code>, lend and close the handle. Use trusted paths only. Never replay a callback on failure.</p>
+<p>Opens a file, lends it to a program and closes it, as <code>with_file</code> does, but follows a final symlink.</p>
+<ul>
+  <li><code>path</code>: the file to open, as <code>open_file_follow</code> does. Use trusted paths  only.</li>
+  <li><code>mode</code>: what to open it for.</li>
+  <li><code>use</code>: takes the handle and returns the program that needs it. It must  not close the handle. Its value is the result.</li>
+</ul>
+<p>Never replay a callback on failure.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-openmode"><code>OpenMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_file_follow[a](
     path: Bosatsu/IO/Path::Path,
@@ -633,7 +800,14 @@ Try
 </code></pre>
 <a id="value-with-new-file"></a>
 <h3><a href="#with-new-file" name="with-new-file" class="anchor"><span class="anchor-link"></span></a><code>with_new_file</code></h3>
-<p>Create exclusively and close after use. If the creation mode is unsupported, <code>with_new_file(path, DefaultPermissions, use)</code> accepts host defaults. An error from use or cleanup can leave a file behind.</p>
+<p>Creates a file, lends it to a program for writing and closes it.</p>
+<ul>
+  <li><code>path</code>: the file to create. A name in use gives <code>AlreadyExists</code>.</li>
+  <li><code>permissions</code>: the permissions of the new file.</li>
+  <li><code>use</code>: takes the handle and returns the program that writes it. Its  value is the result.</li>
+</ul>
+<p>Others can see the file while it is being written, and an error from <code>use</code> or cleanup can leave it behind. Use <code>replace_file</code> if readers must only see the finished file.</p>
+<p>If the creation mode is unsupported, <code>with_new_file(path, DefaultPermissions, use)</code> accepts host defaults.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-creationmode"><code>CreationMode</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_new_file[a](
     path: Bosatsu/IO/Path::Path,
@@ -643,7 +817,13 @@ Try
 </code></pre>
 <a id="value-with-temp-file"></a>
 <h3><a href="#with-temp-file" name="with-temp-file" class="anchor"><span class="anchor-link"></span></a><code>with_temp_file</code></h3>
-<p>Close and unlink a private temporary file after use, also when use fails or is canceled. Control its name until cleanup. Pass an empty suffix if suffixes are unsupported. If private creation or typed removal is unavailable, keep intermediate data in <code>Bytes</code>. No portable disk alternative guarantees private access.</p>
+<p>Creates a private temporary file, lends it to a program, and closes and removes it when the program returns, fails or is canceled.</p>
+<ul>
+  <li><code>dir</code>, <code>prefix</code>, <code>suffix</code>: where to create the file and how to name it,  as in <code>create_temp_file</code>.</li>
+  <li><code>use</code>: takes the path and handle and returns the program that needs  them. Its value is the result.</li>
+</ul>
+<p>Do not rename or remove the file inside <code>use</code>, and use a directory where nobody else can replace it. Pass an empty suffix if suffixes are unsupported.</p>
+<p>If private creation or typed removal is unavailable, keep intermediate data in <code>Bytes</code>. No portable disk alternative guarantees private access.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="#type-tempfile"><code>TempFile</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_temp_file[a](
     dir: Option[Bosatsu/IO/Path::Path],

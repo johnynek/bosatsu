@@ -222,6 +222,11 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-main"></a>
 <h3><a href="#main" name="main" class="anchor"><span class="anchor-link"></span></a><code>Main</code></h3>
+<p>The entry point of an executable. Define a top-level value <code>Main(run)</code> and select it when you build or run the program.</p>
+<ul>
+  <li><code>run</code>: takes the command-line arguments and returns the program to run.  The program cannot fail, so handle every error inside it, for example  with <code>recover</code> or <code>show_error</code>. Its <code>Int</code> is the exit code of the  process, and 0 means success.</li>
+</ul>
+<p>Whether the list of arguments starts with the name of the program depends on the backend. It does in an executable built with C and under <code>bosatsu eval --run</code>. It does not in generated Python.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Main
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -230,10 +235,23 @@ Try
 </ul>
 <a id="type-prog"></a>
 <h3><a href="#prog-err-res-" name="prog-err-res-" class="anchor"><span class="anchor-link"></span></a><code>Prog[err, res]</code></h3>
+<p>A program that can read files, use a clock, change a <code>Var</code> or have other effects. When it runs, it either succeeds with a value of type <code>res</code> or fails with an error of type <code>err</code>. It can also be canceled (see <code>Outcome</code> in <code>Bosatsu/Prog/Concurrent</code>).</p>
+<p>A <code>Prog</code> is an ordinary value, and building one has no effect. The effects happen when the runtime runs the <code>Prog</code> inside <code>Main</code> or <code>ProgTest</code>, and they happen again each time it is run. Put programs in order with <code>await</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def copy_line() -&gt; Prog[IOError, Unit]:
+  line &lt;- read_line.await()
+  match line:
+    case Some(text): println(text)
+    case None: unit
+</code></pre>
+<p>A program that cannot fail has a type such as <code>forall e. Prog[e, Int]</code>, which fits wherever any error type is needed.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Prog[err: +*, res: +*]
 </code></pre>
 <a id="type-progtest"></a>
 <h3><a href="#progtest" name="progtest" class="anchor"><span class="anchor-link"></span></a><code>ProgTest</code></h3>
+<p>A test that needs effects. <code>bosatsu test</code> runs the last top-level <code>ProgTest</code> of a package, and then no plain <code>Test</code> may follow it.</p>
+<ul>
+  <li><code>test_fn</code>: takes a list of arguments, which is empty under most test  runners, and returns the program to run. The program cannot fail, so  turn an unexpected error into a failing <code>Assertion</code>. Its <code>Test</code> holds  the results.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type ProgTest
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -242,105 +260,138 @@ Try
 </ul>
 <a id="type-var"></a>
 <h3><a href="#var-a-" name="var-a-" class="anchor"><span class="anchor-link"></span></a><code>Var[a]</code></h3>
-<p>Var is an effectful mutable cell. The type parameter is invariant.</p>
+<p>A cell that holds one value of type <code>a</code> and that programs can change. Make one with <code>new_var</code>. The functions that use a cell each return a <code>Prog</code>, so nothing is read or written until that program runs.</p>
+<p>Each operation is atomic, also when several fibers share the cell. Two operations in a row are not: another fiber can change the cell between a <code>get</code> and a <code>set</code>. Use <code>update</code>, <code>modify</code> or one of their relatives for a change that depends on the old value.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Var[a: *]
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-await"></a>
 <h3><a href="#await" name="await" class="anchor"><span class="anchor-link"></span></a><code>await</code></h3>
+<p>Returns a program that runs <code>p</code>, passes its value to <code>fn</code> and then runs the program that <code>fn</code> returns. If <code>p</code> fails, <code>fn</code> is not called and the whole fails with that error.</p>
+<p>It is made for <code>&lt;-</code>. In <code>x &lt;- p.await()</code>, the lines that follow are the body of <code>fn</code>, with <code>x</code> as its argument.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def await[a, b, c](p: Prog[a, b], fn: b -&gt; Prog[a, c]) -&gt; Prog[a, c]
 </code></pre>
 <a id="value-get"></a>
 <h3><a href="#get" name="get" class="anchor"><span class="anchor-link"></span></a><code>get</code></h3>
-<p>Read the current value in the cell.</p>
+<p>Returns a program that reads the current value of the cell <code>v</code>.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get[a](v: Var[a]) -&gt; forall e: *. Prog[e, a]
 </code></pre>
 <a id="value-get-and-update"></a>
 <h3><a href="#get-and-update" name="get-and-update" class="anchor"><span class="anchor-link"></span></a><code>get_and_update</code></h3>
-<p>Update a cell and return the previous value.</p>
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the old value. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_and_update[a](v: Var[a], fn: a -&gt; a) -&gt; forall b: *. Prog[b, a]
 </code></pre>
 <a id="value-ignore-error"></a>
 <h3><a href="#ignore-error" name="ignore-error" class="anchor"><span class="anchor-link"></span></a><code>ignore_error</code></h3>
+<p>Returns a program that runs <code>prog</code> and succeeds with <code>default</code> if it fails. The error is lost, and the result can never fail.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def ignore_error[a, b](prog: Prog[a, b], default: b) -&gt; forall a: *. Prog[a, b]
 </code></pre>
 <a id="value-map"></a>
 <h3><a href="#map" name="map" class="anchor"><span class="anchor-link"></span></a><code>map</code></h3>
+<p>Returns a program that runs <code>prog</code> and succeeds with <code>fn</code> of its value. If <code>prog</code> fails, the program fails with the same error and <code>fn</code> is not called.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map[a, b, c](prog: Prog[a, b], fn: b -&gt; c) -&gt; Prog[a, c]
 </code></pre>
 <a id="value-map-error"></a>
 <h3><a href="#map-error" name="map-error" class="anchor"><span class="anchor-link"></span></a><code>map_error</code></h3>
+<p>Returns a program that runs <code>prog</code> and, if it fails, fails with <code>fn</code> of its error. A success is unchanged. Use it to give programs with different errors one error type.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map_error[a, b, c](prog: Prog[a, b], fn: a -&gt; c) -&gt; Prog[c, b]
 </code></pre>
 <a id="value-modify"></a>
 <h3><a href="#modify" name="modify" class="anchor"><span class="anchor-link"></span></a><code>modify</code></h3>
-<p>Update a cell and discard the projected result.</p>
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def modify[a](v: Var[a], fn: a -&gt; a) -&gt; forall a: *. Prog[a, ()]
 </code></pre>
 <a id="value-new-var"></a>
 <h3><a href="#new-var" name="new-var" class="anchor"><span class="anchor-link"></span></a><code>new_var</code></h3>
-<p>Allocate a fresh cell when the Prog is executed.</p>
+<p>Returns a program that makes a new <code>Var</code> holding <code>a</code>. Each run makes a separate cell.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def new_var[a](a: a) -&gt; forall e: *. Prog[e, Var[a]]
 </code></pre>
 <a id="value-observe"></a>
 <h3><a href="#observe" name="observe" class="anchor"><span class="anchor-link"></span></a><code>observe</code></h3>
+<p>Returns a program that takes <code>a</code> and does nothing with it. Use it in a benchmark, so that the computation of <code>a</code> counts as used and is not removed.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def observe[a](a: a) -&gt; forall err: *. Prog[err, ()]
 </code></pre>
 <a id="value-pure"></a>
 <h3><a href="#pure" name="pure" class="anchor"><span class="anchor-link"></span></a><code>pure</code></h3>
+<p>Returns a program that has no effects and succeeds with <code>a</code>.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def pure[err, res](a: res) -&gt; Prog[err, res]
 </code></pre>
 <a id="value-raise-error"></a>
 <h3><a href="#raise-error" name="raise-error" class="anchor"><span class="anchor-link"></span></a><code>raise_error</code></h3>
+<p>Returns a program that has no effects and fails with <code>e</code>. The steps after it are skipped, up to the nearest <code>recover</code>.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def raise_error[err, res](e: err) -&gt; Prog[err, res]
 </code></pre>
 <a id="value-recover"></a>
 <h3><a href="#recover" name="recover" class="anchor"><span class="anchor-link"></span></a><code>recover</code></h3>
+<p>Returns a program that runs <code>prog</code> and handles a failure.</p>
+<ul>
+  <li><code>prog</code>: the program to run. If it succeeds, its value is the result.</li>
+  <li><code>fn</code>: called with the error if <code>prog</code> fails. The program it returns runs  next, and its result is the result of the whole.</li>
+</ul>
+<p>The effects that <code>prog</code> had before it failed are not undone. <code>fn</code> is not called when the program is canceled, so use <code>bracket</code> from <code>Bosatsu/Prog/Concurrent</code> to release a resource.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def recover[err, res, err1](prog: Prog[err, res], fn: err -&gt; Prog[err1, res]) -&gt; Prog[err1, res]
 </code></pre>
 <a id="value-recursive"></a>
 <h3><a href="#recursive" name="recursive" class="anchor"><span class="anchor-link"></span></a><code>recursive</code></h3>
+<p>Makes a function that can call itself from inside a program, for loops whose length is not known in advance, such as reading until the end of a file.</p>
+<ul>
+  <li><code>fn</code>: takes the function being defined and returns its body. The body  calls that function to go around again.</li>
+</ul>
+<p>Returns the finished function. A loop can run any number of times without overflowing the stack, and nothing checks that it ends. This one runs <code>step</code> until it returns <code>False</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def repeat(step: Prog[IOError, Bool]) -&gt; Prog[IOError, Unit]:
+  recursive(again -&gt; _ -&gt; (
+    more &lt;- step.await()
+    if more: again(())
+    else: unit
+  ))(())
+</code></pre>
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def recursive[a, b, c](fn: (a -&gt; Prog[b, c]) -&gt; a -&gt; Prog[b, c]) -&gt; a -&gt; Prog[b, c]
 </code></pre>
 <a id="value-set"></a>
 <h3><a href="#set" name="set" class="anchor"><span class="anchor-link"></span></a><code>set</code></h3>
-<p>Store a new value in the cell and return ().</p>
+<p>Returns a program that stores <code>value</code> in the cell <code>v</code>. The old value is lost. Use <code>swap</code> to get it back.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set[a](v: Var[a], value: a) -&gt; forall e: *. Prog[e, ()]
 </code></pre>
 <a id="value-swap"></a>
 <h3><a href="#swap" name="swap" class="anchor"><span class="anchor-link"></span></a><code>swap</code></h3>
-<p>Store a new value in the cell and return the previous value.</p>
+<p>Returns a program that stores <code>new_value</code> in the cell <code>v</code> and succeeds with the value it replaced, in one atomic step.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def swap[a](v: Var[a], new_value: a) -&gt; forall e: *. Prog[e, a]
 </code></pre>
 <a id="value-unit"></a>
 <h3><a href="#unit" name="unit" class="anchor"><span class="anchor-link"></span></a><code>unit</code></h3>
+<p>The program that has no effects and succeeds with <code>()</code>. Use it where a program is needed and there is nothing to do.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">unit: forall a: *. Prog[a, ()]
 </code></pre>
 <a id="value-update"></a>
 <h3><a href="#update" name="update" class="anchor"><span class="anchor-link"></span></a><code>update</code></h3>
-<p>Atomically transform the current value. On some runtimes fn may be retried.</p>
+<p>Changes the value of a cell and computes a result, in one atomic step.</p>
+<ul>
+  <li><code>v</code>: the cell.</li>
+  <li><code>fn</code>: called with the current value. It returns a pair of the new value  for the cell and the result of the program.</li>
+</ul>
+<p>Returns a program that succeeds with the second item of that pair. Some runtimes call <code>fn</code> more than once when fibers compete for the cell, but only one result is stored.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def update[a, b](v: Var[a], fn: a -&gt; (a, b)) -&gt; forall e: *. Prog[e, b]
 </code></pre>
 <a id="value-update-and-get"></a>
 <h3><a href="#update-and-get" name="update-and-get" class="anchor"><span class="anchor-link"></span></a><code>update_and_get</code></h3>
-<p>Update a cell and return the new value.</p>
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the new value. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def update_and_get[a](v: Var[a], fn: a -&gt; a) -&gt; forall b: *. Prog[b, a]
 </code></pre>

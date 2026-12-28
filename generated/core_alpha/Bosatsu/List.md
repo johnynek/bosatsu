@@ -22,7 +22,8 @@ source code:
 
 ### `any_List`
 
-Stop at the first True. An empty list returns False.
+Returns `True` if at least one item of `flags` is `True`. It stops at the
+first one. The result for an empty list is `False`.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
@@ -34,6 +35,9 @@ def any_List(flags: List[Bool]) -> Bool
 
 ### `drop_List`
 
+Returns `xs` without its first `n` items. Returns all of `xs` if `n` is
+zero or negative and `[]` if it has fewer than `n` items.
+
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list)
 
 ```bosatsu
@@ -43,6 +47,11 @@ def drop_List[a](xs: List[a], n: Int) -> List[a]
 <a id="value-eq-list"></a>
 
 ### `eq_List`
+
+Returns `True` if the lists `a` and `b` have the same length and `fn`
+returns `True` for the items at every position. The first group of
+arguments makes an equality function for one type of item, as in
+`eq_List(eq_Int)([1, 2], [1, 2])`.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
@@ -54,6 +63,9 @@ def eq_List[a](fn: (a, a) -> Bool) -> (List[a], List[a]) -> Bool
 
 ### `exists_List`
 
+Returns `True` if `pred` returns `True` for at least one item of `xs`. It
+stops at the first such item. The result for an empty list is `False`.
+
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
@@ -64,7 +76,8 @@ def exists_List[a](xs: List[a], pred: a -> Bool) -> Bool
 
 ### `find_List`
 
-Stop at the first match.
+Returns `Some` of the first item of `xs` for which `pred` returns `True`,
+or `None` if there is none. It stops at the first match.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option)
 
@@ -76,6 +89,10 @@ def find_List[a](xs: List[a], pred: a -> Bool) -> Option[a]
 
 ### `for_all_List`
 
+Returns `True` if `pred` returns `True` for every item of `xs`. It stops
+at the first item for which it does not. The result for an empty list is
+`True`.
+
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
@@ -85,6 +102,10 @@ def for_all_List[a](xs: List[a], pred: a -> Bool) -> Bool
 <a id="value-get-list"></a>
 
 ### `get_List`
+
+Returns `Some` of the item of `xs` at index `idx`, where the first item
+has index 0. Returns `None` if `idx` is negative or not less than the
+length. It takes time proportional to `idx`.
 
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option)
 
@@ -96,7 +117,10 @@ def get_List[a](xs: List[a], idx: Int) -> Option[a]
 
 ### `partition_List`
 
-Keep input order on both sides, with matches first.
+Separates the items of `xs` by `pred`. Returns a pair: the items for which
+`pred` returns `True`, then the items for which it returns `False`. Both
+lists keep the original order, and every item of `xs` is in exactly one of
+them. `pred` is called once for each item.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
 
@@ -108,6 +132,10 @@ def partition_List[a](xs: List[a], pred: a -> Bool) -> (List[a], List[a])
 
 ### `set_List`
 
+Returns `Some` of `xs` with the item at index `idx` replaced by `value`,
+where the first item has index 0. The other items and the length do not
+change. Returns `None` if `idx` is negative or not less than the length.
+
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option)
 
 ```bosatsu
@@ -118,7 +146,10 @@ def set_List[a](xs: List[a], idx: Int, value: a) -> Option[List[a]]
 
 ### `sort_List`
 
-Stable merge sort. Consume contiguous runs so ties always go to the left.
+Returns the items of `xs` in increasing order according to `cmp`, which
+compares two items as `cmp_Int` does and must be a total order. The sort
+is stable: items that compare `EQ` keep their original order. For a list
+of length n it makes on the order of n log n comparisons.
 
 references: [`Comparison`](Predef.html#type-comparison), [`List`](Predef.html#type-list)
 
@@ -130,7 +161,9 @@ def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]
 
 ### `split_at_List`
 
-Clamp n to the length of xs and share the unconsumed suffix.
+Splits `xs` after its first `n` items. Returns the pair of those items and
+the rest, so `concat` of the two is `xs`. If `n` is zero or negative, the
+first list is empty. If `n` is at least the length of `xs`, the second is.
 
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
 
@@ -142,6 +175,9 @@ def split_at_List[a](xs: List[a], n: Int) -> (List[a], List[a])
 
 ### `take_List`
 
+Returns the first `n` items of `xs`, in order. Returns `[]` if `n` is zero
+or negative and all of `xs` if it has fewer than `n` items.
+
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list)
 
 ```bosatsu
@@ -152,7 +188,9 @@ def take_List[a](xs: List[a], n: Int) -> List[a]
 
 ### `zip_List`
 
-Stop when either list runs out.
+Pairs the items of two lists. Returns `[(l1, r1), (l2, r2), ...]`, where
+`l1` is the first item of `left` and `r1` the first of `right`. It stops
+when either list runs out, so the length is that of the shorter one.
 
 references: [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)
 

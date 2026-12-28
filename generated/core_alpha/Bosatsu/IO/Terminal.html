@@ -207,7 +207,12 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-colorchoice"></a>
 <h3><a href="#colorchoice" name="colorchoice" class="anchor"><span class="anchor-link"></span></a><code>ColorChoice</code></h3>
-<p>What the user asked for, usually from a &ndash;color flag.</p>
+<p>What the user asked for, usually from a &ndash;color flag. <code>use_color</code> turns it into a decision.</p>
+<ul>
+  <li><code>Auto</code>: use color when the output looks able to show it.</li>
+  <li><code>Always</code>: use color.</li>
+  <li><code>Never</code>: do not use color.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type ColorChoice
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -218,7 +223,12 @@ Try
 </ul>
 <a id="type-terminalsize"></a>
 <h3><a href="#terminalsize" name="terminalsize" class="anchor"><span class="anchor-link"></span></a><code>TerminalSize</code></h3>
-<p>Both fields are at least 1 in a value the runtime returns.</p>
+<p>The size of a terminal, counted in characters.</p>
+<ul>
+  <li><code>columns</code>: the width.</li>
+  <li><code>rows</code>: the height.</li>
+</ul>
+<p>Both are at least 1 in a value the runtime returns.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type TerminalSize
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -228,25 +238,37 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-display-width"></a>
 <h3><a href="#display-width" name="display-width" class="anchor"><span class="anchor-link"></span></a><code>display_width</code></h3>
-<p>The width to wrap or truncate to when writing to <code>out</code>: a positive integer in COLUMNS if set, else the terminal&rsquo;s width, else <code>default</code>. An exported COLUMNS is a deliberate override, so it comes first, as in Python&rsquo;s shutil.get_terminal_size. A failure to read either source counts as that source having no answer.</p>
+<p>Chooses the width, in characters, to wrap or truncate text to.</p>
+<ul>
+  <li><code>out</code>: the handle that will be written.</li>
+  <li><code>default</code>: the width to use when nothing else gives one.</li>
+</ul>
+<p>Succeeds with the positive integer in the environment variable <code>COLUMNS</code> if there is one, else the width of the terminal behind <code>out</code>, else <code>default</code>. An exported <code>COLUMNS</code> is a deliberate override, so it comes first, as in Python&rsquo;s <code>shutil.get_terminal_size</code>. A failure to read either source counts as that source having no answer.</p>
 <p>references: <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def display_width(out: Bosatsu/IO/Handle::Handle, default: Int) -&gt; forall e: *. Bosatsu/Prog::Prog[e, Int]
 </code></pre>
 <a id="value-is-terminal"></a>
 <h3><a href="#is-terminal" name="is-terminal" class="anchor"><span class="anchor-link"></span></a><code>is_terminal</code></h3>
-<p>Whether this handle is connected to a terminal. Ask about the handle you are going to read or write: stdout can be a terminal when stderr is a file. BadFileDescriptor for a closed handle. Unsupported when the backend cannot answer for this handle, which on the JVM is most of them. To decide about color, call use_color, which never fails.</p>
+<p>Succeeds with <code>True</code> if <code>h</code> is connected to a terminal. Ask about the handle you are going to read or write: stdout can be a terminal when stderr is a file.</p>
+<p>It fails with <code>BadFileDescriptor</code> for a closed handle, and with <code>Unsupported</code> when the backend cannot answer for this handle, which on the JVM is most of them. To decide about color, call <code>use_color</code>, which never fails.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_terminal(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bool]
 </code></pre>
 <a id="value-terminal-size"></a>
 <h3><a href="#terminal-size" name="terminal-size" class="anchor"><span class="anchor-link"></span></a><code>terminal_size</code></h3>
-<p>The size of the terminal behind this handle. None when the handle is not a terminal or the terminal reports no size, as some do inside CI. The answer is a snapshot. Ask again before each redraw; the query is cheap. BadFileDescriptor for a closed handle. Unsupported when the backend cannot ask about this handle. To choose a width to wrap to, call display_width, which never fails.</p>
+<p>Succeeds with <code>Some</code> of the size of the terminal behind <code>h</code>, or <code>None</code> when <code>h</code> is not a terminal or the terminal reports no size, as some do inside CI. The answer is a snapshot. Ask again before each redraw; the query is cheap.</p>
+<p>It fails with <code>BadFileDescriptor</code> for a closed handle, and with <code>Unsupported</code> when the backend cannot ask about this handle. To choose a width to wrap to, call <code>display_width</code>, which never fails.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-terminalsize"><code>TerminalSize</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def terminal_size(h: Bosatsu/IO/Handle::Handle) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[TerminalSize]]
 </code></pre>
 <a id="value-use-color"></a>
 <h3><a href="#use-color" name="use-color" class="anchor"><span class="anchor-link"></span></a><code>use_color</code></h3>
-<p>Whether to write color and other escape sequences to <code>out</code>. Always and Never are obeyed. Auto is True only if NO_COLOR is unset or empty, TERM is not &ldquo;dumb&rdquo;, and <code>out</code> is a terminal. Any failure to find out is False: when in doubt, write plain text.</p>
+<p>Decides whether to write color and other escape sequences.</p>
+<ul>
+  <li><code>out</code>: the handle that will be written.</li>
+  <li><code>choice</code>: what the user asked for.</li>
+</ul>
+<p>Succeeds with <code>True</code> to use color. <code>Always</code> and <code>Never</code> are obeyed. <code>Auto</code> gives <code>True</code> only if <code>NO_COLOR</code> is unset or empty, <code>TERM</code> is not <code>dumb</code>, and <code>out</code> is a terminal. Any failure to find out gives <code>False</code>: when in doubt, write plain text.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="Handle.html#type-handle"><code>Bosatsu/IO/Handle::Handle</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-colorchoice"><code>ColorChoice</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def use_color(out: Bosatsu/IO/Handle::Handle, choice: ColorChoice) -&gt; forall e: *. Bosatsu/Prog::Prog[e, Bool]
 </code></pre>

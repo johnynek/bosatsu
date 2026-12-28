@@ -24,6 +24,9 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/Prog`](../Prog.
 
 ### `Duration`
 
+A length of time, to the nanosecond. It can be negative. Make one with
+`seconds_to_Duration`, `millis_to_Duration` or `nanos_to_Duration`.
+
 ```bosatsu
 type Duration
 ```
@@ -32,7 +35,12 @@ type Duration
 
 ### `Instant`
 
-Opaque outside this package because constructors are not exported.
+A point in time, to the nanosecond, on the clock that `now_wall` reads. It
+is stored as the number of nanoseconds since the start of 1970 in UTC.
+`FileStat` has one for the time a file was changed.
+
+An `Instant` is opaque: there is no function here to read or build one. To
+measure how long something takes, use `now_mono`.
 
 ```bosatsu
 type Instant
@@ -44,6 +52,8 @@ type Instant
 
 ### `duration_to_nanos`
 
+Returns the length of `d` in nanoseconds. It is exact.
+
 references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
@@ -53,6 +63,8 @@ def duration_to_nanos(d: Duration) -> Int
 <a id="value-millis-to-duration"></a>
 
 ### `millis_to_Duration`
+
+Returns a duration of `millis` milliseconds.
 
 references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
@@ -64,6 +76,8 @@ def millis_to_Duration(millis: Int) -> Duration
 
 ### `nanos_to_Duration`
 
+Returns a duration of `nanos` nanoseconds.
+
 references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
 ```bosatsu
@@ -73,6 +87,11 @@ def nanos_to_Duration(nanos: Int) -> Duration
 <a id="value-now-mono"></a>
 
 ### `now_mono`
+
+Succeeds with a reading of a clock that never goes back. It counts from an
+arbitrary moment, so only the difference between two readings in one run
+means anything. Subtract their `duration_to_nanos` to measure elapsed
+time.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Duration`](#type-duration)
 
@@ -84,6 +103,9 @@ now_mono: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Duration]
 
 ### `now_wall`
 
+Succeeds with the current date and time by the host's clock. That clock
+can be set, so a later reading can be earlier than this one.
+
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Instant`](#type-instant)
 
 ```bosatsu
@@ -93,6 +115,8 @@ now_wall: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Instant]
 <a id="value-seconds-to-duration"></a>
 
 ### `seconds_to_Duration`
+
+Returns a duration of `seconds` seconds.
 
 references: [`Duration`](#type-duration), [`Int`](../Predef.html#type-int)
 
@@ -104,7 +128,8 @@ def seconds_to_Duration(seconds: Int) -> Duration
 
 ### `sleep`
 
-Park this fiber for at least d. A zero or negative d returns at once.
+Returns a program that waits for at least `d` and succeeds with `()`.
+Other fibers run meanwhile. A zero or negative `d` returns at once.
 
 references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Duration`](#type-duration), [`Unit`](../Predef.html#type-unit)
 
@@ -116,16 +141,22 @@ def sleep(d: Duration) -> forall e: *. Bosatsu/Prog::Prog[e, ()]
 
 ### `timeout`
 
-Start a timer when this program runs. After limit, request cancellation
-of prog. A zero or negative limit makes the timer ready immediately.
-The program still runs and may finish before cancellation reaches it.
-Return None if prog was canceled, or Some(value) if it finished, even
-while stopping. Errors, including release failures, are raised.
-The limit bounds the cancellation request. The caller still waits for
-a safe point and all releases. Pure code is never interrupted, and
-uncancelable regions, bracket acquisition and release can delay return.
-C can withdraw parked IO. On JVM, Node and Python a blocking host call
-holds up the timer too. Use sleep, joins, cede or compute to give other
+Runs `prog` and cancels it if it takes too long.
+
+- `prog`: the program to run.
+- `limit`: how long to wait before requesting cancellation, counted from
+  when this program runs. Zero or less makes the timer ready immediately.
+  `prog` still runs then, and may finish before cancellation reaches it.
+
+Succeeds with `None` if `prog` was canceled, or `Some(value)` if it
+finished, even while stopping. Errors, including release failures, are
+raised.
+
+The limit bounds the cancellation request. The caller still waits for a
+safe point and all releases. Pure code is never interrupted, and
+uncancelable regions, bracket acquisition and release can delay return. C
+can withdraw parked IO. On JVM, Node and Python a blocking host call holds
+up the timer too. Use `sleep`, joins, `cede` or `compute` to give other
 fibers a turn.
 
 references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Duration`](#type-duration), [`Option`](../Predef.html#type-option)
@@ -139,8 +170,16 @@ def timeout[a,
 
 ### `timeout_or`
 
-As timeout, but run on_timeout if the limit cancels prog. Its effects
-start only after prog has released. The fallback has no time limit of
+Runs `prog` as `timeout` does, and runs another program if it was
+canceled.
+
+- `prog`: the program to run.
+- `limit`: how long to wait before requesting cancellation of `prog`.
+- `on_timeout`: the program to run if the limit cancels `prog`. Use
+  `raise_error` here to make a timeout an error.
+
+Succeeds with the value of `prog` or of `on_timeout`. The effects of
+`on_timeout` start only after `prog` has released. It has no time limit of
 its own and can be canceled by the caller.
 
 references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Duration`](#type-duration)

@@ -226,155 +226,182 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-char-dict"></a>
 <h3><a href="#char-dict" name="char-dict" class="anchor"><span class="anchor-link"></span></a><code>char_Dict</code></h3>
+<p>An empty dictionary with <code>Char</code> keys, ordered by code point.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">char_Dict: forall a: *. Dict[Char, a]
 </code></pre>
 <a id="value-char-list-to-int-list"></a>
 <h3><a href="#char-list-to-int-list" name="char-list-to-int-list" class="anchor"><span class="anchor-link"></span></a><code>char_List_to_Int_List</code></h3>
+<p>Returns the Unicode code point of each character in <code>chars</code>, in order.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_List_to_Int_List(chars: List[Char]) -&gt; List[Int]
 </code></pre>
 <a id="value-char-to-int"></a>
 <h3><a href="#char-to-int" name="char-to-int" class="anchor"><span class="anchor-link"></span></a><code>char_to_Int</code></h3>
+<p>Returns the Unicode code point of <code>c</code>. This is <code>char_to_Int</code> from Predef.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_to_Int(c: Char) -&gt; Int
 </code></pre>
 <a id="value-cmp-char"></a>
 <h3><a href="#cmp-char" name="cmp-char" class="anchor"><span class="anchor-link"></span></a><code>cmp_Char</code></h3>
+<p>Compares <code>a</code> with <code>b</code> by Unicode code point. This is <code>cmp_Char</code> from Predef.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Char(a: Char, b: Char) -&gt; Comparison
 </code></pre>
 <a id="value-eq-ignore-ascii-case"></a>
 <h3><a href="#eq-ignore-ascii-case" name="eq-ignore-ascii-case" class="anchor"><span class="anchor-link"></span></a><code>eq_ignore_ascii_case</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> are the same character, or are the same ASCII letter in different cases. Case still matters for letters that are not ASCII.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_ignore_ascii_case(left: Char, right: Char) -&gt; Bool
 </code></pre>
 <a id="value-from-digit"></a>
 <h3><a href="#from-digit" name="from-digit" class="anchor"><span class="anchor-link"></span></a><code>from_digit</code></h3>
-<p>Supported radix range is 2..36 inclusive.</p>
+<p>Returns <code>Some</code> of the character for <code>digit</code> in base <code>radix</code>, using lowercase letters for 10 through 35. Returns <code>None</code> if <code>digit</code> is negative or not less than <code>radix</code>, or if <code>radix</code> is not from 2 through 36. <code>to_digit</code> with the same <code>radix</code> turns the character back into <code>digit</code>.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def from_digit(digit: Int, radix: Int) -&gt; Option[Char]
 </code></pre>
 <a id="value-int-list-to-char-list"></a>
 <h3><a href="#int-list-to-char-list" name="int-list-to-char-list" class="anchor"><span class="anchor-link"></span></a><code>int_List_to_Char_List</code></h3>
+<p>Converts each Unicode code point in <code>code_points</code> to its character. Returns <code>Some</code> of a list of the same length, or <code>None</code> if any item is not a code point that <code>int_to_Char</code> accepts.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_List_to_Char_List(code_points: List[Int]) -&gt; Option[List[Char]]
 </code></pre>
 <a id="value-int-list-to-string"></a>
 <h3><a href="#int-list-to-string" name="int-list-to-string" class="anchor"><span class="anchor-link"></span></a><code>int_List_to_String</code></h3>
+<p>Returns <code>Some</code> of the string whose characters have the Unicode code points in <code>code_points</code>, in order. Returns <code>None</code> if any item is not a code point that <code>int_to_Char</code> accepts.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_List_to_String(code_points: List[Int]) -&gt; Option[String]
 </code></pre>
 <a id="value-int-to-char"></a>
 <h3><a href="#int-to-char" name="int-to-char" class="anchor"><span class="anchor-link"></span></a><code>int_to_Char</code></h3>
+<p>Returns <code>Some</code> of the character with Unicode code point <code>code_point</code>, or <code>None</code> if <code>is_scalar_value(code_point)</code> is <code>False</code>. This is <code>int_to_Char</code> from Predef.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_Char(code_point: Int) -&gt; Option[Char]
 </code></pre>
 <a id="value-is-ascii"></a>
 <h3><a href="#is-ascii" name="is-ascii" class="anchor"><span class="anchor-link"></span></a><code>is_ascii</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII character, with a code point from 0 through 127.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-alnum"></a>
 <h3><a href="#is-ascii-alnum" name="is-ascii-alnum" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_alnum</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII letter or digit.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_alnum(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-alpha"></a>
 <h3><a href="#is-ascii-alpha" name="is-ascii-alpha" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_alpha</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII letter, in either case.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_alpha(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-control"></a>
 <h3><a href="#is-ascii-control" name="is-ascii-control" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_control</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII control character, with a code point from 0 through 31 or equal to 127. That includes tab and line feed.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_control(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-digit"></a>
 <h3><a href="#is-ascii-digit" name="is-ascii-digit" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_digit</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is one of the ASCII digits <code>0</code> through <code>9</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_digit(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-hex"></a>
 <h3><a href="#is-ascii-hex" name="is-ascii-hex" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_hex</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII hexadecimal digit: <code>0</code> through <code>9</code>, <code>a</code> through <code>f</code> or <code>A</code> through <code>F</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_hex(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-lower"></a>
 <h3><a href="#is-ascii-lower" name="is-ascii-lower" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_lower</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is one of the lowercase ASCII letters <code>a</code> through <code>z</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_lower(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-punctuation"></a>
 <h3><a href="#is-ascii-punctuation" name="is-ascii-punctuation" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_punctuation</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is an ASCII character that prints and is not a space, a letter or a digit. That includes symbols such as <code>$</code> and <code>+</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_punctuation(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-upper"></a>
 <h3><a href="#is-ascii-upper" name="is-ascii-upper" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_upper</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is one of the uppercase ASCII letters <code>A</code> through <code>Z</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_upper(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-ascii-whitespace"></a>
 <h3><a href="#is-ascii-whitespace" name="is-ascii-whitespace" class="anchor"><span class="anchor-link"></span></a><code>is_ascii_whitespace</code></h3>
+<p>Returns <code>True</code> if <code>c</code> is a space or one of the ASCII characters with code points 9 through 13: tab, line feed, vertical tab, form feed and carriage return.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_ascii_whitespace(c: Char) -&gt; Bool
 </code></pre>
 <a id="value-is-scalar-value"></a>
 <h3><a href="#is-scalar-value" name="is-scalar-value" class="anchor"><span class="anchor-link"></span></a><code>is_scalar_value</code></h3>
-<p>Unicode scalar value = [0, 0x10FFFF] excluding UTF-16 surrogate code points.</p>
+<p>Returns <code>True</code> if <code>code_point</code> is a Unicode scalar value, which is the code point of some <code>Char</code>. Those are the integers from 0 through 0x10FFFF except the UTF-16 surrogates, 0xD800 through 0xDFFF.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_scalar_value(code_point: Int) -&gt; Bool
 </code></pre>
 <a id="value-last-string"></a>
 <h3><a href="#last-string" name="last-string" class="anchor"><span class="anchor-link"></span></a><code>last_String</code></h3>
+<p>Returns <code>Some</code> of the last character of <code>s</code>, or <code>None</code> if <code>s</code> is empty.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def last_String(s: String) -&gt; Option[Char]
 </code></pre>
 <a id="value-max-value-char"></a>
 <h3><a href="#max-value-char" name="max-value-char" class="anchor"><span class="anchor-link"></span></a><code>max_value_Char</code></h3>
+<p>The character with the greatest code point, 0x10FFFF.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">max_value_Char: Char
 </code></pre>
 <a id="value-range-char"></a>
 <h3><a href="#range-char" name="range-char" class="anchor"><span class="anchor-link"></span></a><code>range_Char</code></h3>
-<p>Returns chars in the half-open interval [start, end), ordered by code point. Build candidate code points with a comprehension, then drop invalid values.</p>
+<p>Returns the characters from <code>start</code> up to but not including <code>end</code>, ordered by code point: <code>range_Char(.&#39;a&#39;, .&#39;d&#39;)</code> is <code>[.&#39;a&#39;, .&#39;b&#39;, .&#39;c&#39;]</code>. Returns <code>[]</code> if <code>start</code> is not before <code>end</code>. The result skips the surrogate code points, which are not characters.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def range_Char(start: Char, end: Char) -&gt; List[Char]
 </code></pre>
 <a id="value-string-to-char"></a>
 <h3><a href="#string-to-char" name="string-to-char" class="anchor"><span class="anchor-link"></span></a><code>string_to_Char</code></h3>
+<p>Returns <code>Some</code> of the only character of <code>s</code>, or <code>None</code> if <code>s</code> is empty or has more than one.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Char(s: String) -&gt; Option[Char]
 </code></pre>
 <a id="value-string-to-char-list"></a>
 <h3><a href="#string-to-char-list" name="string-to-char-list" class="anchor"><span class="anchor-link"></span></a><code>string_to_Char_List</code></h3>
+<p>Returns the characters of <code>s</code>, in order. The length of the result is <code>length_String(s)</code>, and <code>char_List_to_String</code> turns it back into <code>s</code>.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Char_List(s: String) -&gt; List[Char]
 </code></pre>
 <a id="value-string-to-int-list"></a>
 <h3><a href="#string-to-int-list" name="string-to-int-list" class="anchor"><span class="anchor-link"></span></a><code>string_to_Int_List</code></h3>
+<p>Returns the Unicode code point of each character of <code>s</code>, in order. <code>int_List_to_String</code> turns the result back into <code>Some(s)</code>.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Int_List(s: String) -&gt; List[Int]
 </code></pre>
 <a id="value-to-ascii-lower-case"></a>
 <h3><a href="#to-ascii-lower-case" name="to-ascii-lower-case" class="anchor"><span class="anchor-link"></span></a><code>to_ascii_lower_case</code></h3>
+<p>Returns the lowercase form of <code>c</code> if it is one of <code>A</code> through <code>Z</code>. Returns any other character unchanged, including letters that are not ASCII.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def to_ascii_lower_case(c: Char) -&gt; Char
 </code></pre>
 <a id="value-to-ascii-upper-case"></a>
 <h3><a href="#to-ascii-upper-case" name="to-ascii-upper-case" class="anchor"><span class="anchor-link"></span></a><code>to_ascii_upper_case</code></h3>
+<p>Returns the uppercase form of <code>c</code> if it is one of <code>a</code> through <code>z</code>. Returns any other character unchanged, including letters that are not ASCII.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def to_ascii_upper_case(c: Char) -&gt; Char
 </code></pre>
 <a id="value-to-digit"></a>
 <h3><a href="#to-digit" name="to-digit" class="anchor"><span class="anchor-link"></span></a><code>to_digit</code></h3>
-<p>Supported radix range is 2..36 inclusive.</p>
+<p>Reads <code>c</code> as one digit in base <code>radix</code>. The letters <code>a</code> through <code>z</code>, in either case, stand for 10 through 35.</p>
+<p>Returns <code>Some</code> of the value of the digit, which is at least 0 and less than <code>radix</code>. Returns <code>None</code> if <code>c</code> is not a digit in that base or if <code>radix</code> is not from 2 through 36.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def to_digit(c: Char, radix: Int) -&gt; Option[Int]
 </code></pre>
 <a id="value-utf8-length"></a>
 <h3><a href="#utf8-length" name="utf8-length" class="anchor"><span class="anchor-link"></span></a><code>utf8_length</code></h3>
+<p>Returns the number of bytes in the UTF-8 encoding of <code>c</code>, from 1 through 4.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def utf8_length(c: Char) -&gt; Int
 </code></pre>

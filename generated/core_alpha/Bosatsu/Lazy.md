@@ -18,6 +18,9 @@ source code:
 
 ### `Lazy[a]`
 
+A value of type `a` that is computed the first time it is needed and then
+remembered. Make one with `lazy` and read it with `get_Lazy`.
+
 ```bosatsu
 type Lazy[a: +*]
 ```
@@ -28,6 +31,11 @@ type Lazy[a: +*]
 
 ### `get_Lazy`
 
+Returns the value of `l`. The first call computes it and stores it, and
+every later call returns the stored value. If several threads make the
+first call at once, the function can run more than once, but every caller
+gets the same stored value.
+
 references: [`Lazy`](#type-lazy)
 
 ```bosatsu
@@ -37,6 +45,9 @@ def get_Lazy[a](l: Lazy[a]) -> a
 <a id="value-lazy"></a>
 
 ### `lazy`
+
+Returns a `Lazy` that computes its value by calling `fn`. This does not
+call `fn`. The first `get_Lazy` does.
 
 references: [`Lazy`](#type-lazy), [`Unit`](Predef.html#type-unit)
 

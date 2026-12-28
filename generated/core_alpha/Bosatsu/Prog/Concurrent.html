@@ -215,12 +215,24 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-fiber"></a>
 <h3><a href="#fiber-e-a-" name="fiber-e-a-" class="anchor"><span class="anchor-link"></span></a><code>Fiber[e, a]</code></h3>
-<p>One execution of a Prog. A handle can outlive the execution it names.</p>
+<p>One running or finished execution of a program that can fail with <code>e</code> or succeed with <code>a</code>. <code>with_fiber</code> starts one. Pass it to <code>join</code> to wait for it or to <code>cancel</code> to stop it. A handle can outlive the execution it names.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fiber[e: +*, a: +*]
 </code></pre>
 <a id="type-joinerror"></a>
 <h3><a href="#joinerror" name="joinerror" class="anchor"><span class="anchor-link"></span></a><code>JoinError</code></h3>
-<p>Why <code>join</code> or <code>cancel</code> refused to wait. CyclicJoin means the wait would leave a fiber waiting, directly or through other waits, for itself, so it could never end. A refused wait changes nothing, and a refused <code>cancel</code> sends no request. Pure values cannot form a cycle, and without <code>Var</code> neither could waits. A fiber&rsquo;s handle exists only after that fiber&rsquo;s program was built, so it could reach only code started later, never the fiber itself or the scopes around it. <code>Var</code> breaks that. A parent can store a child&rsquo;s handle in a <code>Var</code> the child reads, and the child can then wait for itself. Two fibers can exchange handles the same way and wait for each other. So the runtime checks each wait before parking the caller. With the check, no group of fibers can be stuck waiting only on each other, because joins are the only way one fiber waits for another. A program can still fail to finish for other reasons: a loop that polls a <code>Var</code> forever, a read from a peer that never writes, or a fiber parked until another fiber cancels it, when that fiber never does. A wait is cyclic when the target already waits for the caller: - the target is the caller, as when a fiber cancels itself, - the target is a scope the caller runs inside, since a scope waits for  its children before it finishes, - or the target waits for the caller through a chain of joins and  scopes.</p>
+<p>Why <code>join</code> or <code>cancel</code> refused to wait.</p>
+<ul>
+  <li><code>CyclicJoin</code>: the wait would leave a fiber waiting, directly or through  other waits, for itself, so it could never end.</li>
+</ul>
+<p>A refused wait changes nothing, and a refused <code>cancel</code> sends no request.</p>
+<p>Pure values cannot form a cycle, and without <code>Var</code> neither could waits. A fiber&rsquo;s handle exists only after that fiber&rsquo;s program was built, so it could reach only code started later, never the fiber itself or the scopes around it. <code>Var</code> breaks that. A parent can store a child&rsquo;s handle in a <code>Var</code> the child reads, and the child can then wait for itself. Two fibers can exchange handles the same way and wait for each other. So the runtime checks each wait before parking the caller.</p>
+<p>With the check, no group of fibers can be stuck waiting only on each other, because joins are the only way one fiber waits for another. A program can still fail to finish for other reasons: a loop that polls a <code>Var</code> forever, a read from a peer that never writes, or a fiber parked until another fiber cancels it, when that fiber never does.</p>
+<p>A wait is cyclic when the target already waits for the caller:</p>
+<ul>
+  <li>the target is the caller, as when a fiber cancels itself,</li>
+  <li>the target is a scope the caller runs inside, since a scope waits for  its children before it finishes,</li>
+  <li>or the target waits for the caller through a chain of joins and scopes.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type JoinError
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -229,7 +241,21 @@ Try
 </ul>
 <a id="type-outcome"></a>
 <h3><a href="#outcome-e-a-" name="outcome-e-a-" class="anchor"><span class="anchor-link"></span></a><code>Outcome[e, a]</code></h3>
-<p>How one execution of a Prog ended. Cancellation is a third way for a program to end, beside a value and a typed error. It is a request to stop at the next safe point. <code>cancel</code> sends one, <code>race</code> and <code>both</code> send one to the program they no longer need, and every scope sends one to its unfinished children as it exits. Since <code>recover</code> cannot see cancellation, an acquire, <code>recover</code>, release sequence written by hand leaks its resource when a request arrives between the acquire and the release. Use <code>bracket</code> for anything that must be released. These rules hold on every backend: - A canceled program takes no further steps of its own. Cancellation  is not an error of type <code>e</code>, so no <code>recover</code> handler sees it. A  handler still runs for an error that a release raises on the way out. - The releases registered with <code>bracket</code>, and the scopes of <code>with_fiber</code>,  <code>both</code> and <code>race</code>, do run, innermost first. Then the program ends as  <code>Canceled</code>. - A request is acted on between steps: before an effect starts, when a  waiting program resumes and at <code>cede</code>. A pure function is never  interrupted, so a long one should be split with <code>cede</code>. There is no  bound on how long a request takes. - Failure takes precedence. A program that fails while it is stopping  ends as <code>Errored</code>, and a finished program keeps the outcome it has.</p>
+<p>How one execution of a Prog ended.</p>
+<ul>
+  <li><code>Canceled</code>: it was asked to stop and did, so it has no value.</li>
+  <li><code>Errored(error)</code>: it failed with this typed error.</li>
+  <li><code>Succeeded(value)</code>: it finished with this value.</li>
+</ul>
+<p>Cancellation is a third way for a program to end, beside a value and a typed error. It is a request to stop at the next safe point. <code>cancel</code> sends one, <code>race</code> and <code>both</code> send one to the program they no longer need, and every scope sends one to its unfinished children as it exits.</p>
+<p>Since <code>recover</code> cannot see cancellation, an acquire, <code>recover</code>, release sequence written by hand leaks its resource when a request arrives between the acquire and the release. Use <code>bracket</code> for anything that must be released.</p>
+<p>These rules hold on every backend:</p>
+<ul>
+  <li>A canceled program takes no further steps of its own. Cancellation is  not an error of type <code>e</code>, so no <code>recover</code> handler sees it. A handler  still runs for an error that a release raises on the way out.</li>
+  <li>The releases registered with <code>bracket</code>, and the scopes of <code>with_fiber</code>,  <code>both</code> and <code>race</code>, do run, innermost first. Then the program ends as  <code>Canceled</code>.</li>
+  <li>A request is acted on between steps: before an effect starts, when a  waiting program resumes and at <code>cede</code>. A pure function is never  interrupted, so a long one should be split with <code>cede</code>. There is no  bound on how long a request takes.</li>
+  <li>Failure takes precedence. A program that fails while it is stopping ends  as <code>Errored</code>, and a finished program keeps the outcome it has.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Outcome[e: +*, a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -241,7 +267,12 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-both"></a>
 <h3><a href="#both" name="both" class="anchor"><span class="anchor-link"></span></a><code>both</code></h3>
-<p>Run both programs and return both values in argument order. The first failure cancels the other program, and both returns after that program has stopped and released.</p>
+<p>Runs two programs at the same time and succeeds with both values.</p>
+<ul>
+  <li><code>left</code>, <code>right</code>: the programs to run. The result is the pair of their  values, in this order.</li>
+  <li><code>combine_errors</code>: makes one error of two when both programs fail.</li>
+</ul>
+<p>The first failure cancels the other program, and <code>both</code> returns after that program has stopped and released.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def both[a,
     b,
@@ -250,7 +281,8 @@ Try
 </code></pre>
 <a id="value-both-outcomes"></a>
 <h3><a href="#both-outcomes" name="both-outcomes" class="anchor"><span class="anchor-link"></span></a><code>both_outcomes</code></h3>
-<p>Run both programs and wait for both, even when one fails. Outcomes are in argument order. Each program keeps its own error type, and a failure of either one is data in its outcome. both_outcomes itself cannot fail, so it needs no way to combine errors. If both_outcomes is canceled it stops both programs, waits for them and ends as <code>Canceled</code>. Nobody receives the pair then, so a failure of either program, including a failed release, is not reported. Use <code>both</code> where such a failure must reach the caller.</p>
+<p>Runs <code>left</code> and <code>right</code> at the same time and waits for both, even when one fails. Succeeds with the pair of the outcome of <code>left</code> and the outcome of <code>right</code>. Each program keeps its own error type, and a failure of either one is data in its outcome. <code>both_outcomes</code> itself cannot fail, so it needs no way to combine errors.</p>
+<p>If <code>both_outcomes</code> is canceled it stops both programs, waits for them and ends as <code>Canceled</code>. Nobody receives the pair then, so a failure of either program, including a failed release, is not reported. Use <code>both</code> where such a failure must reach the caller.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-outcome"><code>Outcome</code></a>, <a href="../Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def both_outcomes[a,
     b,
@@ -260,7 +292,14 @@ Try
 </code></pre>
 <a id="value-bracket"></a>
 <h3><a href="#bracket" name="bracket" class="anchor"><span class="anchor-link"></span></a><code>bracket</code></h3>
-<p>Run use with an acquired resource and release it exactly once, whether use succeeds, fails or is canceled. Once programs can be canceled this is the only way to guarantee a release. Keep acquire short, since a protected acquire that waits cannot be canceled. Keep the resource inside use: a copy that escapes through the result or a Var is released by the time anyone reads it.</p>
+<p>Runs a program with an acquired resource and releases it exactly once, whether the program succeeds, fails or is canceled. Once programs can be canceled this is the only way to guarantee a release.</p>
+<ul>
+  <li><code>acquire</code>: makes the resource. If it fails, nothing else runs and its  error is the result.</li>
+  <li><code>use</code>: takes the resource and returns the program that needs it. Its  value is the result.</li>
+  <li><code>release</code>: takes the resource and returns the program that frees it.</li>
+  <li><code>combine_errors</code>: if <code>use</code> fails with <code>first</code> and <code>release</code> with  <code>second</code>, the error is <code>combine_errors(first, second)</code>.</li>
+</ul>
+<p>Keep <code>acquire</code> short, since a protected acquire that waits cannot be canceled. Keep the resource inside <code>use</code>: a copy that escapes through the result or a <code>Var</code> is released by the time anyone reads it.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_reader[a](
   path: Path, use: Handle -&gt; Prog[IOError, a]
 ) -&gt; Prog[IOError, a]:
@@ -268,12 +307,19 @@ Try
     MultipleErrors(&quot;closing handle&quot;, first, second)
   )
 </code></pre>
-<p>The sequence below is not a substitute. A request that arrives during use ends the program without running the handler or the last close:</p>
+<p>The sequence below is not a substitute. A request that arrives during <code>use</code> ends the program without running the handler or the last close:</p>
 <pre class="prettyprint"><code class="language-bosatsu">h &lt;- open_file(path, Read).await()
 result &lt;- recover(use(h), err -&gt; close(h).await(_ -&gt; raise_error(err))).await()
 _ &lt;- close(h).await()
 </code></pre>
-<p>What bracket guarantees: - acquire and release are protected. A request that arrives during  either one waits until it has finished, so a resource is never held  without its release registered and a release is never cut short. - A request already pending skips acquire, and nothing is owed. One that  arrives during acquire skips use and goes straight to release. - use is not protected, so it can be canceled at its safe points. - Nested brackets release innermost first. A failing release does not  skip the ones outside it. - If use fails with <code>first</code> and release with <code>second</code>, the result is  combine_errors(first, second). A release failure alone is raised as  it is, also when use was canceled.</p>
+<p>What <code>bracket</code> guarantees:</p>
+<ul>
+  <li><code>acquire</code> and <code>release</code> are protected. A request that arrives during  either one waits until it has finished, so a resource is never held  without its release registered and a release is never cut short.</li>
+  <li>A request already pending skips <code>acquire</code>, and nothing is owed. One that  arrives during <code>acquire</code> skips <code>use</code> and goes straight to <code>release</code>.</li>
+  <li><code>use</code> is not protected, so it can be canceled at its safe points.</li>
+  <li>Nested brackets release innermost first. A failing release does not skip  the ones outside it.</li>
+  <li>A failure of <code>release</code> alone is raised as it is, also when <code>use</code> was  canceled.</li>
+</ul>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def bracket[a, b, c](
     acquire: Bosatsu/Prog::Prog[a, b],
@@ -284,13 +330,15 @@ _ &lt;- close(h).await()
 </code></pre>
 <a id="value-cancel"></a>
 <h3><a href="#cancel" name="cancel" class="anchor"><span class="anchor-link"></span></a><code>cancel</code></h3>
-<p>Ask a borrowed fiber to stop, then wait for its actual outcome, which is published only after its brackets and scopes have released. Completion may have won the race, so the outcome need not be Canceled. A cancel that fails with CyclicJoin, such as one aimed at the caller&rsquo;s own fiber, sends no request.</p>
+<p>Returns a program that asks <code>fiber</code> to stop, waits for it to end and succeeds with its actual outcome. The outcome is published only after the brackets and scopes of the fiber have released. Completion may have won the race, so the outcome need not be <code>Canceled</code>.</p>
+<p>A cancel that fails with <code>CyclicJoin</code>, such as one aimed at the caller&rsquo;s own fiber, sends no request.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-fiber"><code>Fiber</code></a>, <a href="#type-joinerror"><code>JoinError</code></a>, <a href="#type-outcome"><code>Outcome</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cancel[a, b](fiber: Fiber[a, b]) -&gt; Bosatsu/Prog::Prog[JoinError, Outcome[a, b]]
 </code></pre>
 <a id="value-cancel-when"></a>
 <h3><a href="#cancel-when" name="cancel-when" class="anchor"><span class="anchor-link"></span></a><code>cancel_when</code></h3>
-<p>Run prog until trigger finishes. Return Some(value) if prog finishes, even if it finishes while being stopped. Return None if the trigger wins and prog is canceled. When prog finishes first, stop the trigger. Both programs have stopped and released before cancel_when returns. An error from prog, including a release failure during cancellation, takes precedence. The trigger cannot fail.</p>
+<p>Runs <code>prog</code> until it finishes or <code>trigger</code> does. Succeeds with <code>Some(value)</code> if <code>prog</code> finishes, even if it finishes while being stopped. Succeeds with <code>None</code> if <code>trigger</code> finishes first and <code>prog</code> is canceled. When <code>prog</code> finishes first, <code>trigger</code> is stopped.</p>
+<p>Both programs have stopped and released before <code>cancel_when</code> returns. An error from <code>prog</code>, including a release failure during cancellation, takes precedence. The trigger cannot fail.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cancel_when[a,
     b
@@ -298,25 +346,33 @@ _ &lt;- close(h).await()
 </code></pre>
 <a id="value-cede"></a>
 <h3><a href="#cede" name="cede" class="anchor"><span class="anchor-link"></span></a><code>cede</code></h3>
-<p>Go to the back of the ready queue so other fibers and IO can run. A pending cancellation request is acted on here.</p>
+<p>A program that goes to the back of the ready queue so other fibers and IO can run, and then succeeds with <code>()</code>. A pending cancellation request is acted on here.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">cede: forall e: *. Bosatsu/Prog::Prog[e, ()]
 </code></pre>
 <a id="value-compute"></a>
 <h3><a href="#compute" name="compute" class="anchor"><span class="anchor-link"></span></a><code>compute</code></h3>
-<p>Defer a pure function until the program runs. The calling fiber waits for the value. Where the backend has compute workers the thunk runs on one of them. The C runner starts up to one worker for each available CPU, or the number in the environment variable <code>BOSATSU_WORKER_THREADS</code> when that is a positive integer. The other runners evaluate the thunk on the fiber&rsquo;s own thread. A running thunk is never interrupted. A caller canceled meanwhile waits for the thunk to return, discards the value and then stops. A thunk still waiting for a worker when the request arrives never runs.</p>
+<p>Returns a program that calls <code>thunk</code> when it runs and succeeds with the result. Use it for a long pure computation. The calling fiber waits for the value while other fibers can run.</p>
+<p>Where the backend has compute workers the thunk runs on one of them. The C runner starts up to one worker for each available CPU, or the number in the environment variable <code>BOSATSU_WORKER_THREADS</code> when that is a positive integer. The other runners evaluate the thunk on the fiber&rsquo;s own thread.</p>
+<p>A running thunk is never interrupted. A caller canceled meanwhile waits for the thunk to return, discards the value and then stops. A thunk still waiting for a worker when the request arrives never runs.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def compute[a](thunk: () -&gt; a) -&gt; forall e: *. Bosatsu/Prog::Prog[e, a]
 </code></pre>
 <a id="value-join"></a>
 <h3><a href="#join" name="join" class="anchor"><span class="anchor-link"></span></a><code>join</code></h3>
-<p>Wait for a borrowed fiber and return its immutable outcome. A wait that would close a cycle fails with CyclicJoin and changes nothing.</p>
+<p>Returns a program that waits for <code>fiber</code> to end and succeeds with its outcome. An error in the fiber is data in the outcome and does not fail the caller. The outcome never changes, so joining a finished fiber again gives the same one at once.</p>
+<p>A wait that would close a cycle fails with <code>CyclicJoin</code> and changes nothing.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-fiber"><code>Fiber</code></a>, <a href="#type-joinerror"><code>JoinError</code></a>, <a href="#type-outcome"><code>Outcome</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def join[a, b](fiber: Fiber[a, b]) -&gt; Bosatsu/Prog::Prog[JoinError, Outcome[a, b]]
 </code></pre>
 <a id="value-race"></a>
 <h3><a href="#race" name="race" class="anchor"><span class="anchor-link"></span></a><code>race</code></h3>
-<p>Return the first published outcome, including an error, and cancel the loser. race returns after the loser has stopped and released, and an error from the loser, such as a failed release, overrides a winning success.</p>
+<p>Runs two programs at the same time and keeps the result of the one that finishes first.</p>
+<ul>
+  <li><code>left</code>, <code>right</code>: the programs to run.</li>
+  <li><code>combine_errors</code>: makes one error of two when both programs fail.</li>
+</ul>
+<p>Returns the first published outcome, including an error, and cancels the loser. <code>race</code> returns after the loser has stopped and released, and an error from the loser, such as a failed release, overrides a winning success.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def race[a,
     b
@@ -324,19 +380,33 @@ _ &lt;- close(h).await()
 </code></pre>
 <a id="value-uncancelable"></a>
 <h3><a href="#uncancelable" name="uncancelable" class="anchor"><span class="anchor-link"></span></a><code>uncancelable</code></h3>
-<p>Run prog without acting on cancellation inside it, so prog either does not start or runs to its end: - A request already pending skips prog, as it skips any next step. - A request that arrives while prog runs waits until prog has finished.  The value is then discarded and the caller ends as <code>Canceled</code>. - An error from prog is raised either way, since failure takes  precedence. - The request does not reach fibers started inside prog until prog has  finished. Use it for a step that must not be cut in half, such as a commit and the note that it happened. Record what a later release needs inside the block, because a canceled caller never sees the value:</p>
+<p>Runs <code>prog</code> without acting on cancellation inside it, so <code>prog</code> either does not start or runs to its end. Its value or error is the result.</p>
+<ul>
+  <li>A request already pending skips <code>prog</code>, as it skips any next step.</li>
+  <li>A request that arrives while <code>prog</code> runs waits until <code>prog</code> has  finished. The value is then discarded and the caller ends as <code>Canceled</code>.</li>
+  <li>An error from <code>prog</code> is raised either way, since failure takes  precedence.</li>
+  <li>The request does not reach fibers started inside <code>prog</code> until <code>prog</code> has  finished.</li>
+</ul>
+<p>Use it for a step that must not be cut in half, such as a commit and the note that it happened. Record what a later release needs inside the block, because a canceled caller never sees the value:</p>
 <pre class="prettyprint"><code class="language-bosatsu">uncancelable((
   _ &lt;- rename(tmp, target, ReplaceExisting).await()
   set(state, Published)
 ))
 </code></pre>
-<p>Keep prog short. Nothing inside it restores cancellation, so a block that waits forever makes its fiber impossible to stop. It releases nothing: hold a resource with <code>bracket</code>. It is the same protection as a bracket&rsquo;s acquire, with no release owed.</p>
+<p>Keep <code>prog</code> short. Nothing inside it restores cancellation, so a block that waits forever makes its fiber impossible to stop. It releases nothing: hold a resource with <code>bracket</code>. It is the same protection as a bracket&rsquo;s acquire, with no release owed.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def uncancelable[a, b](prog: Bosatsu/Prog::Prog[a, b]) -&gt; Bosatsu/Prog::Prog[a, b]
 </code></pre>
 <a id="value-with-fiber"></a>
 <h3><a href="#with-fiber" name="with-fiber" class="anchor"><span class="anchor-link"></span></a><code>with_fiber</code></h3>
-<p>Run child beside use, which borrows its fiber. On every exit the scope requests cancellation of unfinished work and joins the child, so the child and its brackets are finished before with_fiber returns. A failed child fails the scope even if use never joined it. A handle that escapes use stays valid and names the finished execution.</p>
+<p>Runs one program beside another.</p>
+<ul>
+  <li><code>child</code>: the program to start in a new fiber.</li>
+  <li><code>use</code>: takes the fiber of <code>child</code> and returns the program to run at the  same time. Its value is the result. It can <code>join</code> or <code>cancel</code> the fiber,  or leave it alone.</li>
+  <li><code>combine_errors</code>: makes one error of two when both programs fail.</li>
+</ul>
+<p>On every exit the scope requests cancellation of unfinished work and joins the child, so the child and its brackets are finished before <code>with_fiber</code> returns. If <code>use</code> returns first, a child that is still running is canceled. Join it inside <code>use</code> to let it finish.</p>
+<p>A failed child fails the scope even if <code>use</code> never joined it. A handle that escapes <code>use</code> stays valid and names the finished execution.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-fiber"><code>Fiber</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def with_fiber[a, b, c](
     child: Bosatsu/Prog::Prog[a, b],

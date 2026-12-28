@@ -234,85 +234,118 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-bytes"></a>
 <h3><a href="#bytes" name="bytes" class="anchor"><span class="anchor-link"></span></a><code>Bytes</code></h3>
-<p>An immutable sequence of bytes. Like Array, it is indexed by Int64, and reading a byte gives an Int64 from 0 through 255, so a loop over Bytes never has to build an Int. The Int conversions below say so in their names.</p>
+<p>An immutable sequence of bytes. Like <code>Array</code>, it is indexed by <code>Int64</code>, from 0 through <code>length_Bytes(bytes)</code> minus 1. Reading a byte gives an <code>Int64</code> from 0 through 255, so a loop over <code>Bytes</code> never has to build an <code>Int</code>. The <code>Int</code> conversions below say so in their names.</p>
+<p>Reading a byte, taking the length and slicing take constant time. A result too long for the host to hold fails like running out of memory.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Bytes
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-bytes-to-int-array"></a>
 <h3><a href="#bytes-to-int-array" name="bytes-to-int-array" class="anchor"><span class="anchor-link"></span></a><code>bytes_to_Int_Array</code></h3>
+<p>Returns the value of each byte of <code>bytes</code>, in order. Every item is from 0 through 255, and <code>int_Array_to_Bytes</code> turns the result back into <code>bytes</code>.</p>
 <p>references: <a href="Array.html#type-array"><code>Bosatsu/Array::Array</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def bytes_to_Int_Array(bytes: Bytes) -&gt; Bosatsu/Array::Array[Int]
 </code></pre>
 <a id="value-bytes-to-int-list"></a>
 <h3><a href="#bytes-to-int-list" name="bytes-to-int-list" class="anchor"><span class="anchor-link"></span></a><code>bytes_to_Int_List</code></h3>
+<p>Returns the value of each byte of <code>bytes</code>, in order. Every item is from 0 through 255, and <code>int_List_to_Bytes</code> turns the result back into <code>bytes</code>.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def bytes_to_Int_List(bytes: Bytes) -&gt; List[Int]
 </code></pre>
 <a id="value-bytes-to-hex-string"></a>
 <h3><a href="#bytes-to-hex-string" name="bytes-to-hex-string" class="anchor"><span class="anchor-link"></span></a><code>bytes_to_hex_String</code></h3>
-<p>Two lowercase hex digits per byte, high digit first. For example, bytes_to_hex_String(int_List_to_Bytes([0, 171, 255])) is &ldquo;00abff&rdquo;. A result too long for the host String fails like running out of memory.</p>
+<p>Returns <code>bytes</code> as text, with two lowercase hex digits for each byte, high digit first. The bytes 0, 171 and 255 give <code>&quot;00abff&quot;</code>. The length of the result is twice that of <code>bytes</code>. A result too long for the host String fails like running out of memory.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def bytes_to_hex_String(bytes: Bytes) -&gt; String
 </code></pre>
 <a id="value-cmp-bytes"></a>
 <h3><a href="#cmp-bytes" name="cmp-bytes" class="anchor"><span class="anchor-link"></span></a><code>cmp_Bytes</code></h3>
-<p>Compare unsigned bytes lexicographically. A proper prefix sorts first.</p>
+<p>Compares <code>left</code> with <code>right</code> one byte at a time, as unsigned numbers. The first difference decides. If one is a prefix of the other, the shorter one comes first.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Bytes(left: Bytes, right: Bytes) -&gt; Comparison
 </code></pre>
 <a id="value-concat-all-bytes"></a>
 <h3><a href="#concat-all-bytes" name="concat-all-bytes" class="anchor"><span class="anchor-link"></span></a><code>concat_all_Bytes</code></h3>
+<p>Returns the bytes of every item of <code>chunks</code>, in order, as one sequence. An empty list gives <code>empty_Bytes</code>. Joining a whole list at once is faster than joining two chunks at a time.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def concat_all_Bytes(chunks: List[Bytes]) -&gt; Bytes
 </code></pre>
 <a id="value-empty-bytes"></a>
 <h3><a href="#empty-bytes" name="empty-bytes" class="anchor"><span class="anchor-link"></span></a><code>empty_Bytes</code></h3>
+<p>The sequence with no bytes.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">empty_Bytes: Bytes
 </code></pre>
 <a id="value-ends-with-bytes"></a>
 <h3><a href="#ends-with-bytes" name="ends-with-bytes" class="anchor"><span class="anchor-link"></span></a><code>ends_with_Bytes</code></h3>
+<p>Returns <code>True</code> if the last bytes of <code>bytes</code> are those of <code>suffix</code>. An empty <code>suffix</code> always matches.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -&gt; Bool
 </code></pre>
 <a id="value-eq-bytes"></a>
 <h3><a href="#eq-bytes" name="eq-bytes" class="anchor"><span class="anchor-link"></span></a><code>eq_Bytes</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> hold the same bytes in the same order.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Bytes(left: Bytes, right: Bytes) -&gt; Bool
 </code></pre>
 <a id="value-foldl-bytes"></a>
 <h3><a href="#foldl-bytes" name="foldl-bytes" class="anchor"><span class="anchor-link"></span></a><code>foldl_Bytes</code></h3>
+<p>Folds bytes from the first to the last.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to fold.</li>
+  <li><code>init</code>: the starting accumulator.</li>
+  <li><code>fn</code>: takes the accumulator so far and the next byte, from 0 through  255, and returns the new accumulator.</li>
+</ul>
+<p>Returns the last accumulator, or <code>init</code> if <code>bytes</code> is empty.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Bosatsu/Num/Int64::Int64) -&gt; a) -&gt; a
 </code></pre>
 <a id="value-foldr-bytes"></a>
 <h3><a href="#foldr-bytes" name="foldr-bytes" class="anchor"><span class="anchor-link"></span></a><code>foldr_Bytes</code></h3>
-<p>Fold from the right: fn takes the unsigned byte, then the result for the bytes after it. The arguments are in the order of foldr_Array.</p>
+<p>Folds bytes from the last to the first.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to fold.</li>
+  <li><code>fn</code>: takes a byte, from 0 through 255, and the result for the bytes  after it, and returns the result that includes the byte.</li>
+  <li><code>init</code>: the result for no bytes.</li>
+</ul>
+<p>Returns the result that includes every byte, or <code>init</code> if <code>bytes</code> is empty.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldr_Bytes[a](bytes: Bytes, fn: (Bosatsu/Num/Int64::Int64, a) -&gt; a, init: a) -&gt; a
 </code></pre>
 <a id="value-get-bytes"></a>
 <h3><a href="#get-bytes" name="get-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_Bytes</code></h3>
+<p>Returns <code>Some</code> of the byte of <code>bytes</code> at <code>idx</code>, from 0 through 255, or <code>None</code> if <code>idx</code> is out of range.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-get-be32-bytes"></a>
 <h3><a href="#get-be32-bytes" name="get-be32-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_be32_Bytes</code></h3>
+<p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one big-endian number: the byte at <code>idx</code> is the most significant. Returns <code>Some</code> of a number from 0 through 0xffffffff, or <code>None</code> if the four bytes are not all in range.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_be32_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-get-be32-or-bytes"></a>
 <h3><a href="#get-be32-or-bytes" name="get-be32-or-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_be32_or_Bytes</code></h3>
+<p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one big-endian number: the byte at <code>idx</code> is the most significant. The bytes 1, 2, 3 and 4 read at 0 give 0x01020304.</p>
+<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>i64(-1)</code>, marks a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_be32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-get-be64-bytes"></a>
 <h3><a href="#get-be64-bytes" name="get-be64-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_be64_Bytes</code></h3>
+<p>Reads the eight bytes of <code>bytes</code> that start at <code>idx</code> as the bits of one <code>Int64</code>, in big-endian order: the byte at <code>idx</code> is the most significant. Returns <code>Some</code> of the number, which is negative when the most significant byte is 128 or more, or <code>None</code> if the eight bytes are not all in range.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_be64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-get-be64-map-bytes"></a>
 <h3><a href="#get-be64-map-bytes" name="get-be64-map-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_be64_map_Bytes</code></h3>
+<p>Reads the eight bytes of <code>bytes</code> that start at <code>idx</code> as the bits of one <code>Int64</code>, in big-endian order: the byte at <code>idx</code> is the most significant.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to read.</li>
+  <li><code>idx</code>: the index of the first of the eight bytes.</li>
+  <li><code>default</code>: called with <code>idx</code> if the eight bytes are not all in range.</li>
+  <li><code>fn</code>: called with the number otherwise. It is negative when the most  significant byte is 128 or more.</li>
+</ul>
+<p>Returns the result of the one function it calls. Every <code>Int64</code> is a possible read, so no single <code>Int64</code> could mark a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_be64_map_Bytes[a](
     bytes: Bytes,
@@ -323,23 +356,33 @@ Try
 </code></pre>
 <a id="value-get-le32-bytes"></a>
 <h3><a href="#get-le32-bytes" name="get-le32-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_le32_Bytes</code></h3>
+<p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one little-endian number: the byte at <code>idx</code> is the least significant. Returns <code>Some</code> of a number from 0 through 0xffffffff, or <code>None</code> if the four bytes are not all in range.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_le32_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-get-le32-or-bytes"></a>
 <h3><a href="#get-le32-or-bytes" name="get-le32-or-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_le32_or_Bytes</code></h3>
-<p>Read the 4 or 8 bytes that start at idx as one number. In the le (little-endian) readers the byte at idx is the least significant, and in the be (big-endian) readers it is the most significant. For example, on the bytes [1, 2, 3, 4], get_le32_or_Bytes at 0 is 0x04030201 and get_be32_or_Bytes at 0 is 0x01020304. Four bytes give a number from 0 through 0xffffffff. If they are not all in range the result is default, so a default outside that range, such as i64(-1), marks a miss.</p>
+<p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one little-endian number: the byte at <code>idx</code> is the least significant. The bytes 1, 2, 3 and 4 read at 0 give 0x04030201.</p>
+<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>i64(-1)</code>, marks a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_le32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-get-le64-bytes"></a>
 <h3><a href="#get-le64-bytes" name="get-le64-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_le64_Bytes</code></h3>
+<p>Reads the eight bytes of <code>bytes</code> that start at <code>idx</code> as the bits of one <code>Int64</code>, in little-endian order: the byte at <code>idx</code> is the least significant. Returns <code>Some</code> of the number, which is negative when the most significant byte is 128 or more, or <code>None</code> if the eight bytes are not all in range.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_le64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-get-le64-map-bytes"></a>
 <h3><a href="#get-le64-map-bytes" name="get-le64-map-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_le64_map_Bytes</code></h3>
-<p>Eight bytes give the bits of an Int64, which is negative when the most significant byte is 128 or more. Every Int64 is a possible read, so no Int64 can mark a miss: on a hit the result is fn of the number, and if the bytes are not all in range it is default(idx), as in get_map_Bytes.</p>
+<p>Reads the eight bytes of <code>bytes</code> that start at <code>idx</code> as the bits of one <code>Int64</code>, in little-endian order: the byte at <code>idx</code> is the least significant.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to read.</li>
+  <li><code>idx</code>: the index of the first of the eight bytes.</li>
+  <li><code>default</code>: called with <code>idx</code> if the eight bytes are not all in range.</li>
+  <li><code>fn</code>: called with the number otherwise. It is negative when the most  significant byte is 128 or more.</li>
+</ul>
+<p>Returns the result of the one function it calls. Every <code>Int64</code> is a possible read, so no single <code>Int64</code> could mark a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_le64_map_Bytes[a](
     bytes: Bytes,
@@ -350,7 +393,14 @@ Try
 </code></pre>
 <a id="value-get-map-bytes"></a>
 <h3><a href="#get-map-bytes" name="get-map-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_map_Bytes</code></h3>
-<p>On a miss, call default with the original index, even for a slice. On a hit, call only fn with the unsigned byte.</p>
+<p>Reads one byte and transforms it, without building an <code>Option</code>.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to read.</li>
+  <li><code>idx</code>: the index to read.</li>
+  <li><code>default</code>: called with <code>idx</code> if it is out of range.</li>
+  <li><code>fn</code>: called with the byte, from 0 through 255, if <code>idx</code> is in range.</li>
+</ul>
+<p>Returns the result of the one function it calls.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_map_Bytes[a](
     bytes: Bytes,
@@ -361,6 +411,7 @@ Try
 </code></pre>
 <a id="value-get-or-bytes"></a>
 <h3><a href="#get-or-bytes" name="get-or-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_or_Bytes</code></h3>
+<p>Returns the byte of <code>bytes</code> at <code>idx</code>, from 0 through 255, or <code>default(idx)</code> if <code>idx</code> is out of range. <code>default</code> is called only in that case.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_or_Bytes(
     bytes: Bytes,
@@ -370,60 +421,79 @@ Try
 </code></pre>
 <a id="value-index-in-range-bytes"></a>
 <h3><a href="#index-in-range-bytes" name="index-in-range-bytes" class="anchor"><span class="anchor-link"></span></a><code>index_in_range_Bytes</code></h3>
+<p>Returns <code>True</code> if <code>idx</code> is the index of a byte of <code>bytes</code>: at least 0 and less than <code>length_Bytes(bytes)</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def index_in_range_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Bool
 </code></pre>
 <a id="value-index-of-bytes"></a>
 <h3><a href="#index-of-bytes" name="index-of-bytes" class="anchor"><span class="anchor-link"></span></a><code>index_of_Bytes</code></h3>
-<p>Find the first occurrence at or after start. Clamp start to the range from zero to the length inclusive. An empty needle matches there.</p>
+<p>Finds <code>needle</code> in <code>bytes</code>.</p>
+<ul>
+  <li><code>bytes</code>: the bytes to search.</li>
+  <li><code>needle</code>: the bytes to find.</li>
+  <li><code>start</code>: the first index where a match may begin. A negative <code>start</code>  counts as 0 and one past the length counts as the length.</li>
+</ul>
+<p>Returns <code>Some</code> of the smallest index at or after <code>start</code> where <code>needle</code> begins, or <code>None</code> if there is none. An empty <code>needle</code> matches at <code>start</code>.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Bosatsu/Num/Int64::Int64) -&gt; Option[Bosatsu/Num/Int64::Int64]
 </code></pre>
 <a id="value-int-array-to-bytes"></a>
 <h3><a href="#int-array-to-bytes" name="int-array-to-bytes" class="anchor"><span class="anchor-link"></span></a><code>int_Array_to_Bytes</code></h3>
+<p>Returns one byte for each item of <code>ints</code>, in order, keeping the low eight bits of each, as <code>int_List_to_Bytes</code> does.</p>
 <p>references: <a href="Array.html#type-array"><code>Bosatsu/Array::Array</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_Array_to_Bytes(ints: Bosatsu/Array::Array[Int]) -&gt; Bytes
 </code></pre>
 <a id="value-int-list-to-bytes"></a>
 <h3><a href="#int-list-to-bytes" name="int-list-to-bytes" class="anchor"><span class="anchor-link"></span></a><code>int_List_to_Bytes</code></h3>
-<p>Keep the low eight bits of each input. For example, [-1, 256] encodes the two bytes [255, 0]. The inverse conversions return unsigned values.</p>
+<p>Returns one byte for each item of <code>ints</code>, in order, keeping the low eight bits of each. For example, <code>[-1, 256]</code> encodes the two bytes 255 and 0.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_List_to_Bytes(ints: List[Int]) -&gt; Bytes
 </code></pre>
 <a id="value-length-bytes"></a>
 <h3><a href="#length-bytes" name="length-bytes" class="anchor"><span class="anchor-link"></span></a><code>length_Bytes</code></h3>
+<p>Returns the number of bytes in <code>bytes</code>, which is never negative. It takes constant time.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def length_Bytes(bytes: Bytes) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-slice-bytes"></a>
 <h3><a href="#slice-bytes" name="slice-bytes" class="anchor"><span class="anchor-link"></span></a><code>slice_Bytes</code></h3>
-<p>The bytes from start up to end. A negative start counts as zero and an end past the length counts as the length. Any other range that holds no byte, such as a negative end, gives empty_Bytes.</p>
+<p>Returns the bytes from index <code>start</code> up to but not including <code>end</code>, in constant time. A negative <code>start</code> counts as 0 and an <code>end</code> past the length counts as the length. If that leaves nothing, as when <code>start</code> is not less than <code>end</code>, the result is <code>empty_Bytes</code>.</p>
+<p>The index <code>start</code> of <code>bytes</code> is index 0 of the result. The result shares the storage of <code>bytes</code>, so a small slice keeps all of it in memory.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def slice_Bytes(bytes: Bytes, start: Bosatsu/Num/Int64::Int64, end: Bosatsu/Num/Int64::Int64) -&gt; Bytes
 </code></pre>
 <a id="value-starts-with-bytes"></a>
 <h3><a href="#starts-with-bytes" name="starts-with-bytes" class="anchor"><span class="anchor-link"></span></a><code>starts_with_Bytes</code></h3>
+<p>Returns <code>True</code> if the first bytes of <code>bytes</code> are those of <code>prefix</code>. An empty <code>prefix</code> always matches.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -&gt; Bool
 </code></pre>
 <a id="value-string-to-utf8-bytes"></a>
 <h3><a href="#string-to-utf8-bytes" name="string-to-utf8-bytes" class="anchor"><span class="anchor-link"></span></a><code>string_to_utf8_Bytes</code></h3>
+<p>Returns the UTF-8 encoding of <code>str</code>, with no byte order mark added. <code>utf8_Bytes_to_String</code> turns it back into <code>Some(str)</code>.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_utf8_Bytes(str: String) -&gt; Bytes
 </code></pre>
 <a id="value-tabulate-bytes"></a>
 <h3><a href="#tabulate-bytes" name="tabulate-bytes" class="anchor"><span class="anchor-link"></span></a><code>tabulate_Bytes</code></h3>
-<p>The n bytes fn(0) through fn(n - 1), keeping the low eight bits of each result. A count of zero or less gives empty_Bytes.</p>
+<p>Builds bytes from a function of the index.</p>
+<ul>
+  <li><code>n</code>: the length of the result. Zero or less gives <code>empty_Bytes</code>.</li>
+  <li><code>fn</code>: called once for each index from 0 through <code>n</code> minus 1, in  increasing order. Only the low eight bits of its result are kept.</li>
+</ul>
+<p>Returns the bytes <code>fn(0)</code>, <code>fn(1)</code> and so on.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def tabulate_Bytes(n: Bosatsu/Num/Int64::Int64, fn: Bosatsu/Num/Int64::Int64 -&gt; Bosatsu/Num/Int64::Int64) -&gt; Bytes
 </code></pre>
 <a id="value-utf8-bytes-to-string"></a>
 <h3><a href="#utf8-bytes-to-string" name="utf8-bytes-to-string" class="anchor"><span class="anchor-link"></span></a><code>utf8_Bytes_to_String</code></h3>
+<p>Decodes <code>bytes</code> as UTF-8. Returns <code>Some</code> of the string if all of <code>bytes</code> is valid UTF-8 and <code>None</code> otherwise. Invalid bytes are never replaced or skipped.</p>
 <p>references: <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def utf8_Bytes_to_String(bytes: Bytes) -&gt; Option[String]
 </code></pre>
 <a id="value-utf8-char-at"></a>
 <h3><a href="#utf8-char-at" name="utf8-char-at" class="anchor"><span class="anchor-link"></span></a><code>utf8_Char_at</code></h3>
+<p>Decodes the UTF-8 character whose encoding starts at the byte index <code>idx</code> of <code>bytes</code>. Returns <code>None</code> if <code>idx</code> is out of range, is in the middle of a character or starts an encoding that is invalid or cut short. <code>utf8_length</code> from <code>Bosatsu/Char</code> tells how many bytes to skip to reach the next character.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a>, <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def utf8_Char_at(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Char]
 </code></pre>

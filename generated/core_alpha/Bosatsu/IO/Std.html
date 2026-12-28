@@ -204,43 +204,49 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-print"></a>
 <h3><a href="#print" name="print" class="anchor"><span class="anchor-link"></span></a><code>print</code></h3>
-<p>Write text to standard output. Without host streams, return the text to the caller.</p>
+<p>Writes <code>str</code> to standard output with nothing added, and flushes it.</p>
+<p>Without host streams, return the text to the caller.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def print(str: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-print-err"></a>
 <h3><a href="#print-err" name="print-err" class="anchor"><span class="anchor-link"></span></a><code>print_err</code></h3>
-<p>Write text to standard error. Without stderr, return the diagnostic to the caller.</p>
+<p>Writes <code>str</code> to standard error with nothing added, and flushes it.</p>
+<p>Without stderr, return the diagnostic to the caller.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def print_err(str: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-print-errln"></a>
 <h3><a href="#print-errln" name="print-errln" class="anchor"><span class="anchor-link"></span></a><code>print_errln</code></h3>
-<p>Write a string plus newline to standard error. Without stderr, return the diagnostic with its newline to the caller.</p>
+<p>Writes <code>str</code> and a newline to standard error, and flushes it.</p>
+<p>Without stderr, return the diagnostic with its newline to the caller.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def print_errln(str: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-println"></a>
 <h3><a href="#println" name="println" class="anchor"><span class="anchor-link"></span></a><code>println</code></h3>
-<p>Write a string plus newline to standard output. Without host streams, return the text with its newline to the caller.</p>
+<p>Writes <code>str</code> and a newline to standard output, and flushes it.</p>
+<p>Without host streams, return the text with its newline to the caller.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-string"><code>String</code></a>, <a href="../Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def println(str: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 </code></pre>
 <a id="value-read-all-stdin"></a>
 <h3><a href="#read-all-stdin" name="read-all-stdin" class="anchor"><span class="anchor-link"></span></a><code>read_all_stdin</code></h3>
-<p>Read all UTF-8 text from stdin until EOF. Without stdin, accept a String as input.</p>
+<p>Reads all the text left on standard input, up to its end. Newlines are kept as they are, and an empty input gives <code>&quot;&quot;</code>. Bytes that are not valid UTF-8 give <code>InvalidUtf8</code>.</p>
+<p>Without stdin, accept a String as input.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">read_all_stdin: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 </code></pre>
 <a id="value-read-line"></a>
 <h3><a href="#read-line" name="read-line" class="anchor"><span class="anchor-link"></span></a><code>read_line</code></h3>
-<p>Read a single line from stdin. Returns None only if EOF is reached before reading any characters. Without stdin, split a supplied String with partition_String.</p>
+<p>Reads one line from standard input. Succeeds with <code>Some</code> of the line, without its newline or the carriage return before that. An empty line gives <code>Some(&quot;&quot;)</code>. Succeeds with <code>None</code> only if the input ends before any characters are read, so a last line without a newline is still returned. Bytes that are not valid UTF-8 give <code>InvalidUtf8</code>.</p>
+<p>Without stdin, split a supplied String with <code>partition_String</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">read_line: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 </code></pre>
 <a id="value-show-error"></a>
 <h3><a href="#show-error" name="show-error" class="anchor"><span class="anchor-link"></span></a><code>show_error</code></h3>
-<p>Render IOError to stderr and recover with a default value.</p>
+<p>Runs <code>prog</code> and succeeds with its value. If it fails, writes the error to standard error as one line, using <code>error_to_String</code>, and succeeds with <code>default</code>. The result cannot fail, so it is a simple way to turn the errors of a program into an exit code for <code>Main</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def show_error[a
 ](prog: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, a], default: a) -&gt; forall b: *. Bosatsu/Prog::Prog[b, a]

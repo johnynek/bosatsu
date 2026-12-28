@@ -202,35 +202,43 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-cmp-option"></a>
 <h3><a href="#cmp-option" name="cmp-option" class="anchor"><span class="anchor-link"></span></a><code>cmp_Option</code></h3>
-<p>None sorts before any present value.</p>
+<p>Compares <code>left</code> with <code>right</code>. <code>None</code> comes before any <code>Some</code>, two <code>None</code> values are <code>EQ</code> and two <code>Some</code> values compare as <code>cmp</code> compares what they hold. The first group of arguments makes a comparison for one type of value, as in <code>cmp_Option(cmp_Int)(left, right)</code>. If <code>cmp</code> is a total order, so is the result.</p>
 <p>references: <a href="Predef.html#type-comparison"><code>Comparison</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Option[a](cmp: (a, a) -&gt; Comparison) -&gt; (Option[a], Option[a]) -&gt; Comparison
 </code></pre>
 <a id="value-eq-option"></a>
 <h3><a href="#eq-option" name="eq-option" class="anchor"><span class="anchor-link"></span></a><code>eq_Option</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> are both <code>None</code>, or are both <code>Some</code> and <code>eq</code> returns <code>True</code> for their values. The first group of arguments makes an equality function for one type of value, as in <code>eq_Option(eq_Int)(left, right)</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Option[a](eq: (a, a) -&gt; Bool) -&gt; (Option[a], Option[a]) -&gt; Bool
 </code></pre>
 <a id="value-get-or-option"></a>
 <h3><a href="#get-or-option" name="get-or-option" class="anchor"><span class="anchor-link"></span></a><code>get_or_Option</code></h3>
-<p>Evaluate default only when the value is absent.</p>
+<p>Returns <code>x</code> if <code>opt</code> is <code>Some(x)</code>, or <code>default()</code> if <code>opt</code> is <code>None</code>. <code>default</code> is called only in the second case.</p>
 <p>references: <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_or_Option[a](opt: Option[a], default: () -&gt; a) -&gt; a
 </code></pre>
 <a id="value-if-some"></a>
 <h3><a href="#if-some" name="if-some" class="anchor"><span class="anchor-link"></span></a><code>if_Some</code></h3>
-<p>Chain an optional computation with &lt;-, skipping fn for None.</p>
+<p>Continues with the value of <code>opt</code>, if there is one. Returns <code>fn(x)</code> if <code>opt</code> is <code>Some(x)</code>, or <code>None</code> if <code>opt</code> is <code>None</code>. <code>fn</code> is called only when there is a value.</p>
+<p>Use it with <code>&lt;-</code> to chain steps that can each fail. The chain stops at the first <code>None</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def add_strings(a: String, b: String) -&gt; Option[Int]:
+  x &lt;- string_to_Int(a).if_Some()
+  y &lt;- string_to_Int(b).if_Some()
+  Some(add(x, y))
+</code></pre>
 <p>references: <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def if_Some[a, b](opt: Option[a], fn: a -&gt; Option[b]) -&gt; Option[b]
 </code></pre>
 <a id="value-map-option"></a>
 <h3><a href="#map-option" name="map-option" class="anchor"><span class="anchor-link"></span></a><code>map_Option</code></h3>
+<p>Returns <code>Some(fn(x))</code> if <code>opt</code> is <code>Some(x)</code>, or <code>None</code> if <code>opt</code> is <code>None</code>. <code>fn</code> is called only when there is a value.</p>
 <p>references: <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map_Option[a, b](opt: Option[a], fn: a -&gt; b) -&gt; Option[b]
 </code></pre>
 <a id="value-or-else-option"></a>
 <h3><a href="#or-else-option" name="or-else-option" class="anchor"><span class="anchor-link"></span></a><code>or_else_Option</code></h3>
-<p>Evaluate alternative only when the value is absent.</p>
+<p>Returns <code>opt</code> if it is a <code>Some</code>, or <code>alternative()</code> if <code>opt</code> is <code>None</code>. <code>alternative</code> is called only in the second case.</p>
 <p>references: <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def or_else_Option[a](opt: Option[a], alternative: () -&gt; Option[a]) -&gt; Option[a]
 </code></pre>

@@ -20,8 +20,13 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/IO/Error`](Erro
 
 ### `random_below`
 
-A uniform Int in [0, bound). Nonpositive bounds give InvalidArgument.
-Out-of-range draws are retried to avoid modulo bias.
+Returns a program that succeeds with a random integer from 0 through
+`bound` minus 1 each time it runs. Every value is equally likely, and
+`bound` can be of any size. A `bound` of zero or less gives
+`InvalidArgument`.
+
+It draws from `random_bytes` and tries again when a draw is out of range,
+which avoids modulo bias.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int)
 
@@ -33,11 +38,13 @@ def random_below(bound: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, In
 
 ### `random_bytes`
 
-Exactly count bytes from the host's cryptographic generator, suitable
-for tokens, keys and unguessable names. Zero returns empty_Bytes.
-Counts outside 0 through 2^31 - 1 give InvalidArgument. A host without
-a cryptographic generator gives Unsupported and never substitutes a
-weaker source.
+Returns a program that succeeds with exactly `count` new random bytes each
+time it runs. They come from the host's cryptographic generator, which is
+suitable for tokens, keys and unguessable names.
+
+A `count` of zero gives `empty_Bytes`. A `count` outside 0 through 2^31 -
+1 gives `InvalidArgument`. A host without a cryptographic generator gives
+`Unsupported` and never substitutes a weaker source.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int)
 
@@ -49,8 +56,12 @@ def random_bytes(count: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bo
 
 ### `random_hex`
 
-2 * byte_count lowercase hex digits. A result too long for the host
-String fails like running out of memory, as in bytes_to_hex_String.
+Returns a program that succeeds with `byte_count` new random bytes,
+written as 2 * `byte_count` lowercase hex digits. The limits and errors
+are those of `random_bytes`.
+
+A result too long for the host String fails like running out of memory, as
+in `bytes_to_hex_String`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`String`](../Predef.html#type-string)
 

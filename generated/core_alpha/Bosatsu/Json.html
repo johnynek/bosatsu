@@ -207,6 +207,16 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-json"></a>
 <h3><a href="#json" name="json" class="anchor"><span class="anchor-link"></span></a><code>Json</code></h3>
+<p>A JSON value.</p>
+<ul>
+  <li><code>JNull</code>: <code>null</code>.</li>
+  <li><code>JBool(value)</code>: <code>true</code> or <code>false</code>.</li>
+  <li><code>JString(value)</code>: a string, without its quotes or escapes.</li>
+  <li><code>JInt(value)</code>: a number written without a fraction or an exponent, of  any size.</li>
+  <li><code>JFloat(value)</code>: any other number. NaN and the infinities, which JSON  cannot write as numbers, are written as strings.</li>
+  <li><code>JArray(items)</code>: an array.</li>
+  <li><code>JObject(items)</code>: an object, as pairs of a key and a value in the order  they were written. It can hold the same key more than once.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Json
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -221,6 +231,11 @@ Try
 </ul>
 <a id="type-nullable"></a>
 <h3><a href="#nullable-a-" name="nullable-a-" class="anchor"><span class="anchor-link"></span></a><code>Nullable[a]</code></h3>
+<p>A JSON value that can be <code>null</code>.</p>
+<ul>
+  <li><code>Null</code>: the value is <code>null</code>.</li>
+  <li><code>NonNull(value)</code>: the value is not <code>null</code>.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Nullable[a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -230,6 +245,12 @@ Try
 </ul>
 <a id="type-optional"></a>
 <h3><a href="#optional-a-" name="optional-a-" class="anchor"><span class="anchor-link"></span></a><code>Optional[a]</code></h3>
+<p>A field that can be left out of a JSON object. Use it as the type of a field of a struct or enum that <code>bosatsu json</code> reads or writes.</p>
+<ul>
+  <li><code>Missing</code>: the object has no such key.</li>
+  <li><code>Set(value)</code>: the object has the key with this value.</li>
+</ul>
+<p>Anywhere else, <code>Optional[a]</code> is encoded as <code>Option[a]</code> is, usually with <code>null</code> for <code>Missing</code>. To allow a key that is present with the value <code>null</code>, use <code>Optional[Nullable[a]]</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Optional[a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -240,22 +261,27 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-eq-json"></a>
 <h3><a href="#eq-json" name="eq-json" class="anchor"><span class="anchor-link"></span></a><code>eq_Json</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> are the same JSON value. The order of the keys of an object matters. A <code>JInt</code> never equals a <code>JFloat</code>, even when they are the same number. Two <code>JFloat</code> values are compared with <code>eq_Float64</code>, so NaN equals NaN.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-json"><code>Json</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Json(left: Json, right: Json) -&gt; Bool
 </code></pre>
 <a id="value-parse-json"></a>
 <h3><a href="#parse-json" name="parse-json" class="anchor"><span class="anchor-link"></span></a><code>parse_Json</code></h3>
+<p>Parses all of <code>s</code> as one JSON document. Returns <code>Some</code> of the value, or <code>None</code> if <code>s</code> is not valid JSON or has anything but whitespace after the value. Nesting can be as deep as memory allows.</p>
+<p>A number without a fraction or an exponent becomes a <code>JInt</code> and any other number a <code>JFloat</code>, rounded to the nearest <code>Float64</code>. A string that <code>string_to_Float64</code> reads as NaN or an infinity, such as <code>&quot;NaN&quot;</code> or <code>&quot;Infinity&quot;</code>, becomes a <code>JFloat</code>, because that is how <code>render_Json</code> writes one. The order of the keys of an object is kept, and so are repeated keys.</p>
 <p>references: <a href="#type-json"><code>Json</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def parse_Json(s: String) -&gt; Option[Json]
 </code></pre>
 <a id="value-render-json"></a>
 <h3><a href="#render-json" name="render-json" class="anchor"><span class="anchor-link"></span></a><code>render_Json</code></h3>
+<p>Returns <code>j</code> as compact JSON text, with no whitespace between tokens. Object keys are written in the order they are stored.</p>
+<p><code>parse_Json</code> reads the text back as a value equal to <code>j</code>. The one exception is a <code>JString</code> that spells NaN or an infinity, which comes back as a <code>JFloat</code>.</p>
 <p>references: <a href="#type-json"><code>Json</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def render_Json(j: Json) -&gt; String
 </code></pre>
 <a id="value-render-json-to-list"></a>
 <h3><a href="#render-json-to-list" name="render-json-to-list" class="anchor"><span class="anchor-link"></span></a><code>render_Json_to_List</code></h3>
-<p>Returns JSON fragments in output order so callers can write them individually.</p>
+<p>Returns the text of <code>j</code> in pieces that, joined in order, are <code>render_Json(j)</code>. Write the pieces one at a time to avoid building one large string.</p>
 <p>references: <a href="#type-json"><code>Json</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def render_Json_to_List(j: Json) -&gt; List[String]
 </code></pre>

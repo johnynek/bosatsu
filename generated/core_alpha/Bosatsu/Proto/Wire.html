@@ -241,7 +241,14 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-fieldvalue"></a>
 <h3><a href="#fieldvalue" name="fieldvalue" class="anchor"><span class="anchor-link"></span></a><code>FieldValue</code></h3>
-<p>Numeric wire values carry bit patterns. In particular uint64 and fixed64 use the high bit of Int64 too. Field numbers are Int. Byte offsets are Int64, as Bytes indexes are, so the readers below build no Int per byte.</p>
+<p>The value of one field of an encoded Protobuf message. The case tells how the field was written, which is its wire type.</p>
+<ul>
+  <li><code>Varint(bits)</code>: a variable-length integer, used for <code>int32</code>, <code>int64</code>,  <code>uint32</code>, <code>uint64</code>, <code>sint32</code>, <code>sint64</code>, <code>bool</code> and enums.</li>
+  <li><code>Fixed64(bits)</code>: eight bytes, used for <code>fixed64</code>, <code>sfixed64</code> and  <code>double</code>.</li>
+  <li><code>LengthDelimited(payload)</code>: a count of bytes and then the bytes, used  for strings, bytes, nested messages and packed repeated fields.</li>
+  <li><code>Fixed32(bits)</code>: four bytes, used for <code>fixed32</code>, <code>sfixed32</code> and <code>float</code>.  The value is from 0 through 0xffffffff.</li>
+</ul>
+<p>The wire type does not say which of those types the schema has. Pass <code>bits</code> to the function for that type, such as <code>decode_sint32</code>. The bits are a pattern and not a signed number: <code>uint64</code> and <code>fixed64</code> use the high bit of the <code>Int64</code> too.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type FieldValue
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -254,197 +261,254 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-decode-bool"></a>
 <h3><a href="#decode-bool" name="decode-bool" class="anchor"><span class="anchor-link"></span></a><code>decode_bool</code></h3>
+<p>Returns the <code>bool</code> that the <code>Varint</code> value <code>bits</code> encodes: <code>False</code> if <code>bits</code> is 0 and <code>True</code> for anything else.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_bool(bits: Bosatsu/Num/Int64::Int64) -&gt; Bool
 </code></pre>
 <a id="value-decode-double"></a>
 <h3><a href="#decode-double" name="decode-double" class="anchor"><span class="anchor-link"></span></a><code>decode_double</code></h3>
+<p>Returns the <code>double</code> that the <code>Fixed64</code> value <code>bits</code> encodes, reading <code>bits</code> as an IEEE 754 binary64 number.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_double(bits: Bosatsu/Num/Int64::Int64) -&gt; Float64
 </code></pre>
 <a id="value-decode-enum"></a>
 <h3><a href="#decode-enum" name="decode-enum" class="anchor"><span class="anchor-link"></span></a><code>decode_enum</code></h3>
+<p>Returns the number of the enum case that the <code>Varint</code> value <code>bits</code> encodes, as <code>decode_int32</code> does. The number need not be one that the schema names.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_enum(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-fields"></a>
 <h3><a href="#decode-fields" name="decode-fields" class="anchor"><span class="anchor-link"></span></a><code>decode_fields</code></h3>
+<p>Splits an encoded message into its fields. Returns <code>Some</code> of the number and value of each field, in the order they were written. Repeated fields and fields the schema does not know are all kept.</p>
+<p>Returns <code>None</code> if <code>bytes</code> is not a valid message: it ends in the middle of a field, a field number is not from 1 through 0x1fffffff, a variable-length integer does not fit in 64 bits, or a field uses a wire type that <code>FieldValue</code> does not have. Those include the deprecated groups.</p>
+<p>An empty <code>bytes</code> is a message with no fields. Each <code>LengthDelimited</code> payload shares the storage of <code>bytes</code>.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="#type-fieldvalue"><code>FieldValue</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_fields(bytes: Bosatsu/Bytes::Bytes) -&gt; Option[List[(Int, FieldValue)]]
 </code></pre>
 <a id="value-decode-fixed32"></a>
 <h3><a href="#decode-fixed32" name="decode-fixed32" class="anchor"><span class="anchor-link"></span></a><code>decode_fixed32</code></h3>
+<p>Returns the <code>fixed32</code> that the <code>Fixed32</code> value <code>bits</code> encodes: its low 32 bits, from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_fixed32(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-fixed64"></a>
 <h3><a href="#decode-fixed64" name="decode-fixed64" class="anchor"><span class="anchor-link"></span></a><code>decode_fixed64</code></h3>
+<p>Returns the <code>fixed64</code> that the <code>Fixed64</code> value <code>bits</code> encodes, which is <code>bits</code> itself. A number of 2^63 or more is a negative <code>Int64</code> with the same bits.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_fixed64(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-float"></a>
 <h3><a href="#decode-float" name="decode-float" class="anchor"><span class="anchor-link"></span></a><code>decode_float</code></h3>
+<p>Returns the <code>float</code> that the <code>Fixed32</code> value <code>bits</code> encodes, reading its low 32 bits as an IEEE 754 binary32 number. Every <code>float</code> is also a <code>Float64</code>, so nothing is rounded.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_float(bits: Bosatsu/Num/Int64::Int64) -&gt; Float64
 </code></pre>
 <a id="value-decode-int32"></a>
 <h3><a href="#decode-int32" name="decode-int32" class="anchor"><span class="anchor-link"></span></a><code>decode_int32</code></h3>
+<p>Returns the <code>int32</code> that the <code>Varint</code> value <code>bits</code> encodes: its low 32 bits as a signed number, from -2^31 through 2^31 - 1.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_int32(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-int64"></a>
 <h3><a href="#decode-int64" name="decode-int64" class="anchor"><span class="anchor-link"></span></a><code>decode_int64</code></h3>
+<p>Returns the <code>int64</code> that the <code>Varint</code> value <code>bits</code> encodes, which is <code>bits</code> itself.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_int64(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-packed-fixed32"></a>
 <h3><a href="#decode-packed-fixed32" name="decode-packed-fixed32" class="anchor"><span class="anchor-link"></span></a><code>decode_packed_fixed32</code></h3>
+<p>Reads the payload of a packed repeated field of four-byte items. Returns <code>Some</code> of the bits of each item, in order, each from 0 through 0xffffffff. Returns <code>None</code> if the length of <code>bytes</code> is not a multiple of 4. Pass each item to the function for its type, such as <code>decode_float</code>.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_packed_fixed32(bytes: Bosatsu/Bytes::Bytes) -&gt; Option[List[Bosatsu/Num/Int64::Int64]]
 </code></pre>
 <a id="value-decode-packed-fixed64"></a>
 <h3><a href="#decode-packed-fixed64" name="decode-packed-fixed64" class="anchor"><span class="anchor-link"></span></a><code>decode_packed_fixed64</code></h3>
+<p>Reads the payload of a packed repeated field of eight-byte items. Returns <code>Some</code> of the bits of each item, in order, or <code>None</code> if the length of <code>bytes</code> is not a multiple of 8. Pass each item to the function for its type, such as <code>decode_double</code>.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_packed_fixed64(bytes: Bosatsu/Bytes::Bytes) -&gt; Option[List[Bosatsu/Num/Int64::Int64]]
 </code></pre>
 <a id="value-decode-packed-varints"></a>
 <h3><a href="#decode-packed-varints" name="decode-packed-varints" class="anchor"><span class="anchor-link"></span></a><code>decode_packed_varints</code></h3>
+<p>Reads the payload of a packed repeated field of variable-length integers. Returns <code>Some</code> of the bits of each item, in order, or <code>None</code> if <code>bytes</code> ends in the middle of an item or an item does not fit in 64 bits. Pass each item to the function for its type, such as <code>decode_int32</code>.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_packed_varints(bytes: Bosatsu/Bytes::Bytes) -&gt; Option[List[Bosatsu/Num/Int64::Int64]]
 </code></pre>
 <a id="value-decode-sfixed32"></a>
 <h3><a href="#decode-sfixed32" name="decode-sfixed32" class="anchor"><span class="anchor-link"></span></a><code>decode_sfixed32</code></h3>
+<p>Returns the <code>sfixed32</code> that the <code>Fixed32</code> value <code>bits</code> encodes: its low 32 bits as a signed number, from -2^31 through 2^31 - 1.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_sfixed32(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-sfixed64"></a>
 <h3><a href="#decode-sfixed64" name="decode-sfixed64" class="anchor"><span class="anchor-link"></span></a><code>decode_sfixed64</code></h3>
+<p>Returns the <code>sfixed64</code> that the <code>Fixed64</code> value <code>bits</code> encodes, which is <code>bits</code> itself.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_sfixed64(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-sint32"></a>
 <h3><a href="#decode-sint32" name="decode-sint32" class="anchor"><span class="anchor-link"></span></a><code>decode_sint32</code></h3>
+<p>Returns the <code>sint32</code> that the <code>Varint</code> value <code>bits</code> encodes, by undoing the ZigZag code of <code>encode_sint32</code> on its low 32 bits. The result is from -2^31 through 2^31 - 1.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_sint32(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-sint64"></a>
 <h3><a href="#decode-sint64" name="decode-sint64" class="anchor"><span class="anchor-link"></span></a><code>decode_sint64</code></h3>
+<p>Returns the <code>sint64</code> that the <code>Varint</code> value <code>bits</code> encodes, by undoing the ZigZag code of <code>encode_sint64</code>.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_sint64(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-uint32"></a>
 <h3><a href="#decode-uint32" name="decode-uint32" class="anchor"><span class="anchor-link"></span></a><code>decode_uint32</code></h3>
+<p>Returns the <code>uint32</code> that the <code>Varint</code> value <code>bits</code> encodes: its low 32 bits, from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_uint32(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-decode-uint64"></a>
 <h3><a href="#decode-uint64" name="decode-uint64" class="anchor"><span class="anchor-link"></span></a><code>decode_uint64</code></h3>
+<p>Returns the <code>uint64</code> that the <code>Varint</code> value <code>bits</code> encodes, which is <code>bits</code> itself. A number of 2^63 or more is a negative <code>Int64</code> with the same bits.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def decode_uint64(bits: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-bool"></a>
 <h3><a href="#encode-bool" name="encode-bool" class="anchor"><span class="anchor-link"></span></a><code>encode_bool</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as a <code>bool</code>: 1 for <code>True</code> and 0 for <code>False</code>.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_bool(value: Bool) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-double-bits"></a>
 <h3><a href="#encode-double-bits" name="encode-double-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_double_bits</code></h3>
+<p>Returns the bits for <code>field_fixed64</code> that encode <code>value</code> as a <code>double</code>: its IEEE 754 binary64 form.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_double_bits(value: Float64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-enum"></a>
 <h3><a href="#encode-enum" name="encode-enum" class="anchor"><span class="anchor-link"></span></a><code>encode_enum</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode the number <code>value</code> of an enum case. Protobuf writes an enum as an <code>int32</code>, so this is <code>encode_int32</code>.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_enum(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-fixed32"></a>
 <h3><a href="#encode-fixed32" name="encode-fixed32" class="anchor"><span class="anchor-link"></span></a><code>encode_fixed32</code></h3>
+<p>Returns the low 32 bits of <code>value</code> as four bytes, the least significant first. Higher bits are ignored.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_fixed32(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-encode-fixed32-bits"></a>
 <h3><a href="#encode-fixed32-bits" name="encode-fixed32-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_fixed32_bits</code></h3>
+<p>Returns the bits for <code>field_fixed32</code> that encode <code>value</code> as a <code>fixed32</code>: its low 32 bits, from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_fixed32_bits(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-fixed64"></a>
 <h3><a href="#encode-fixed64" name="encode-fixed64" class="anchor"><span class="anchor-link"></span></a><code>encode_fixed64</code></h3>
+<p>Returns <code>value</code> as eight bytes, the least significant first.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_fixed64(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-encode-fixed64-bits"></a>
 <h3><a href="#encode-fixed64-bits" name="encode-fixed64-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_fixed64_bits</code></h3>
+<p>Returns the bits for <code>field_fixed64</code> that encode <code>value</code> as a <code>fixed64</code>, which are <code>value</code> itself. A number of 2^63 or more is a negative <code>Int64</code> with the same bits.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_fixed64_bits(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-float-bits"></a>
 <h3><a href="#encode-float-bits" name="encode-float-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_float_bits</code></h3>
+<p>Returns the bits for <code>field_fixed32</code> that encode <code>value</code> as a <code>float</code>: the IEEE 754 binary32 form of the nearest binary32 number, from 0 through 0xffffffff. A finite <code>value</code> too large for a <code>float</code> becomes an infinity.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_float_bits(value: Float64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-int32"></a>
 <h3><a href="#encode-int32" name="encode-int32" class="anchor"><span class="anchor-link"></span></a><code>encode_int32</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as an <code>int32</code>. They are the low 32 bits of <code>value</code> with the sign extended to 64 bits, as Protobuf requires, so a negative number takes ten bytes. <code>encode_sint32</code> is shorter for those.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_int32(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-int64"></a>
 <h3><a href="#encode-int64" name="encode-int64" class="anchor"><span class="anchor-link"></span></a><code>encode_int64</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as an <code>int64</code>, which are <code>value</code> itself. A negative number takes ten bytes. <code>encode_sint64</code> is shorter for those.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_int64(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-sfixed32-bits"></a>
 <h3><a href="#encode-sfixed32-bits" name="encode-sfixed32-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_sfixed32_bits</code></h3>
+<p>Returns the bits for <code>field_fixed32</code> that encode <code>value</code> as an <code>sfixed32</code>: its low 32 bits, from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_sfixed32_bits(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-sfixed64-bits"></a>
 <h3><a href="#encode-sfixed64-bits" name="encode-sfixed64-bits" class="anchor"><span class="anchor-link"></span></a><code>encode_sfixed64_bits</code></h3>
+<p>Returns the bits for <code>field_fixed64</code> that encode <code>value</code> as an <code>sfixed64</code>, which are <code>value</code> itself.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_sfixed64_bits(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-sint32"></a>
 <h3><a href="#encode-sint32" name="encode-sint32" class="anchor"><span class="anchor-link"></span></a><code>encode_sint32</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as a <code>sint32</code>. It uses the ZigZag code on the low 32 bits of <code>value</code>: 0, -1, 1 and -2 become 0, 1, 2 and 3. A number near zero is then short, whatever its sign. The result is from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_sint32(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-sint64"></a>
 <h3><a href="#encode-sint64" name="encode-sint64" class="anchor"><span class="anchor-link"></span></a><code>encode_sint64</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as a <code>sint64</code>. It uses the ZigZag code: 0, -1, 1 and -2 become 0, 1, 2 and 3. A number near zero is then short, whatever its sign.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_sint64(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-uint32"></a>
 <h3><a href="#encode-uint32" name="encode-uint32" class="anchor"><span class="anchor-link"></span></a><code>encode_uint32</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as a <code>uint32</code>: its low 32 bits, from 0 through 0xffffffff.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_uint32(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-uint64"></a>
 <h3><a href="#encode-uint64" name="encode-uint64" class="anchor"><span class="anchor-link"></span></a><code>encode_uint64</code></h3>
+<p>Returns the bits for <code>field_varint</code> that encode <code>value</code> as a <code>uint64</code>, which are <code>value</code> itself. A number of 2^63 or more is a negative <code>Int64</code> with the same bits.</p>
 <p>references: <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_uint64(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-encode-varint-u64"></a>
 <h3><a href="#encode-varint-u64" name="encode-varint-u64" class="anchor"><span class="anchor-link"></span></a><code>encode_varint_u64</code></h3>
+<p>Returns <code>value</code> as a variable-length integer: seven bits to a byte, the least significant first. It reads <code>value</code> as unsigned, so the result has from 1 through 10 bytes, and always 10 if <code>value</code> is negative.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def encode_varint_u64(value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-field-fixed32"></a>
 <h3><a href="#field-fixed32" name="field-fixed32" class="anchor"><span class="anchor-link"></span></a><code>field_fixed32</code></h3>
+<p>Returns one encoded field that holds four bytes: the key and then <code>encode_fixed32(value)</code>.</p>
+<ul>
+  <li><code>field_number</code>: the number of the field in the schema. It must be from 1  through 0x1fffffff, which is not checked.</li>
+  <li><code>value</code>: the bits to write, such as the result of <code>encode_float_bits</code>.</li>
+</ul>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def field_fixed32(field_number: Int, value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-field-fixed64"></a>
 <h3><a href="#field-fixed64" name="field-fixed64" class="anchor"><span class="anchor-link"></span></a><code>field_fixed64</code></h3>
+<p>Returns one encoded field that holds eight bytes: the key and then <code>encode_fixed64(value)</code>.</p>
+<ul>
+  <li><code>field_number</code>: the number of the field in the schema. It must be from 1  through 0x1fffffff, which is not checked.</li>
+  <li><code>value</code>: the bits to write, such as the result of <code>encode_double_bits</code>.</li>
+</ul>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def field_fixed64(field_number: Int, value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-field-length-delimited"></a>
 <h3><a href="#field-length-delimited" name="field-length-delimited" class="anchor"><span class="anchor-link"></span></a><code>field_length_delimited</code></h3>
-<p>An unrepresentable field fails before concatenation. Emitting an empty result would silently drop the field from the enclosing message.</p>
+<p>Returns one encoded field that holds a sequence of bytes: the key, the length of <code>payload</code> and then <code>payload</code>.</p>
+<ul>
+  <li><code>field_number</code>: the number of the field in the schema. It must be from 1  through 0x1fffffff, which is not checked.</li>
+  <li><code>payload</code>: the UTF-8 bytes of a string, plain bytes, an encoded message,  or the joined values of a packed repeated field.</li>
+</ul>
+<p>Protobuf limits a payload to 0x7fffffff bytes. A longer one fails at runtime, because returning an empty result would silently drop the field from its message.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def field_length_delimited(field_number: Int, payload: Bosatsu/Bytes::Bytes) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-field-varint"></a>
 <h3><a href="#field-varint" name="field-varint" class="anchor"><span class="anchor-link"></span></a><code>field_varint</code></h3>
+<p>Returns one encoded field that holds a variable-length integer: the key and then <code>encode_varint_u64(value)</code>.</p>
+<ul>
+  <li><code>field_number</code>: the number of the field in the schema. It must be from 1  through 0x1fffffff, which is not checked.</li>
+  <li><code>value</code>: the bits to write. Get them from the function for the type of  the field, such as <code>encode_int32</code> or <code>encode_bool</code>.</li>
+</ul>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def field_varint(field_number: Int, value: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>

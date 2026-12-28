@@ -215,82 +215,92 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-path"></a>
 <h3><a href="#path" name="path" class="anchor"><span class="anchor-link"></span></a><code>Path</code></h3>
-<p>Opaque outside this package because constructor is not exported. POSIX paths contain arbitrary non-NUL bytes. Windows paths use the supported Unicode subset of Win32 syntax, with slash separators.</p>
+<p>The name of a file or a directory, as the host spells it. It is never empty and never contains a NUL. A <code>Path</code> is only a name: making one does not touch the filesystem, and nothing need exist there.</p>
+<p>Make one with <code>string_to_Path</code> or <code>bytes_to_Path</code>, which check their input, or with <code>path_join</code>. POSIX paths contain arbitrary non-NUL bytes, so a path need not be text. Windows paths use the supported Unicode subset of Win32 syntax, with slash separators.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Path
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-bytes-to-path"></a>
 <h3><a href="#bytes-to-path" name="bytes-to-path" class="anchor"><span class="anchor-link"></span></a><code>bytes_to_Path</code></h3>
-<p>On POSIX return None only for empty input or an embedded NUL. On Windows also return None for invalid UTF-8 or a path rejected by string_to_portable_Path. No filesystem access is involved.</p>
+<p>Reads <code>bytes</code> as a path. On POSIX it returns <code>None</code> only for empty input or an embedded NUL. On Windows it also returns <code>None</code> for invalid UTF-8 or a path that <code>string_to_portable_Path</code> rejects. <code>path_to_Bytes</code> gives the bytes back. No filesystem access is involved.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def bytes_to_Path(bytes: Bosatsu/Bytes::Bytes) -&gt; Option[Path]
 </code></pre>
 <a id="value-cmp-path"></a>
 <h3><a href="#cmp-path" name="cmp-path" class="anchor"><span class="anchor-link"></span></a><code>cmp_Path</code></h3>
+<p>Compares the spellings of <code>left</code> and <code>right</code>, byte by byte. It is a total order. <code>EQ</code> means that the bytes are the same, not that the paths name the same file: <code>a/b</code> and <code>a//b</code> differ here. To compare open files, use <code>same_file</code> in <code>Bosatsu/IO/File</code>.</p>
 <p>references: <a href="../Predef.html#type-comparison"><code>Comparison</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Path(left: Path, right: Path) -&gt; Comparison
 </code></pre>
 <a id="value-is-absolute"></a>
 <h3><a href="#is-absolute" name="is-absolute" class="anchor"><span class="anchor-link"></span></a><code>is_absolute</code></h3>
-<p>Classify the stored path lexically using the host&rsquo;s path syntax.</p>
+<p>Returns <code>True</code> if <code>path</code> starts at a root and does not depend on the working directory. It looks only at the spelling, using the host&rsquo;s path syntax.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_absolute(path: Path) -&gt; Bool
 </code></pre>
 <a id="value-is-file-name"></a>
 <h3><a href="#is-file-name" name="is-file-name" class="anchor"><span class="anchor-link"></span></a><code>is_file_name</code></h3>
-<p>Validate the whole input. Taking its basename would accept &ldquo;../child&rdquo;.</p>
+<p>Returns <code>True</code> if all of <code>path</code> is one ordinary file name, which cannot lead out of the directory it is used in. That excludes <code>.</code>, <code>..</code>, anything with a slash and, on Windows, a drive prefix. The functions of <code>Bosatsu/IO/File</code> whose names end in <code>_at</code> need such a name.</p>
+<p>Check the whole input. Taking its basename first would accept <code>../child</code>.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_file_name(path: Path) -&gt; Bool
 </code></pre>
 <a id="value-path-display"></a>
 <h3><a href="#path-display" name="path-display" class="anchor"><span class="anchor-link"></span></a><code>path_display</code></h3>
-<p>For diagnostics only. Even valid text can contain a newline or the literal characters &lsquo;\xff&rsquo;. Escape controls and backslashes so these stay on one line and a literal &lsquo;\xff&rsquo; is distinct from the byte 255.</p>
+<p>Returns text that shows <code>path</code> to a person. It works for every path. Control characters, backslashes and bytes that are not UTF-8 are escaped, as in <code>\x0a</code>, so the result stays on one line and different paths look different.</p>
+<p>It is for diagnostics only. Reading the result back with <code>string_to_Path</code> can give a different path.</p>
 <p>references: <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_display(path: Path) -&gt; String
 </code></pre>
 <a id="value-path-file-name"></a>
 <h3><a href="#path-file-name" name="path-file-name" class="anchor"><span class="anchor-link"></span></a><code>path_file_name</code></h3>
-<p>Return the last nonempty component, including &ldquo;.&rdquo; or &ldquo;..&rdquo;, or None for a root. The component need not contain valid UTF-8.</p>
+<p>Returns <code>Some</code> of the last nonempty component of <code>path</code>, including <code>.</code> or <code>..</code>, or <code>None</code> for a root. Slashes at the end are ignored. The component need not contain valid UTF-8.</p>
 <p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_file_name(path: Path) -&gt; Option[Path]
 </code></pre>
 <a id="value-path-join"></a>
 <h3><a href="#path-join" name="path-join" class="anchor"><span class="anchor-link"></span></a><code>path_join</code></h3>
+<p>Returns the path that <code>child</code> names when it is read relative to <code>base</code>. That is <code>base</code>, a <code>/</code> unless <code>base</code> ends in one, and then <code>child</code>. If <code>child</code> is absolute, it is the result and <code>base</code> is ignored.</p>
+<p>It works on the spelling only and keeps <code>.</code> and <code>..</code>, so the result can be outside <code>base</code>. If <code>child</code> comes from someone you do not trust, check it with <code>is_file_name</code> first.</p>
 <p>references: <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_join(base: Path, child: Path) -&gt; Path
 </code></pre>
 <a id="value-path-parent"></a>
 <h3><a href="#path-parent" name="path-parent" class="anchor"><span class="anchor-link"></span></a><code>path_parent</code></h3>
-<p>Drop the last nonempty component. Return None for roots and for a single relative component, including &ldquo;.&rdquo; or &ldquo;..&rdquo;. This is a lexical operation. &ldquo;../foo&rdquo; has parent &ldquo;..&rdquo; and &ldquo;foo/..&rdquo; has parent &ldquo;foo&rdquo;. There is no IO to resolve symlinks or determine a canonical parent.</p>
+<p>Returns <code>Some</code> of <code>path</code> without its last nonempty component, or <code>None</code> for a root and for a single relative component, including <code>.</code> or <code>..</code>.</p>
+<p>This is a lexical operation. <code>../foo</code> has parent <code>..</code> and <code>foo/..</code> has parent <code>foo</code>. There is no IO to resolve symlinks or determine a canonical parent.</p>
 <p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_parent(path: Path) -&gt; Option[Path]
 </code></pre>
 <a id="value-path-sep"></a>
 <h3><a href="#path-sep" name="path-sep" class="anchor"><span class="anchor-link"></span></a><code>path_sep</code></h3>
-<p>The host separator is exactly &ldquo;\&rdquo; on Windows and &ldquo;/&rdquo; on POSIX. Stored paths use &ldquo;/&rdquo; as their separator on both. On POSIX a backslash is a literal byte in a file name.</p>
+<p>The separator between the parts of a path on this host: exactly <code>\</code> on Windows and <code>/</code> on POSIX.</p>
+<p>A stored <code>Path</code> uses <code>/</code> on both. On POSIX a backslash is a literal byte in a file name.</p>
 <p>references: <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">path_sep: String
 </code></pre>
 <a id="value-path-to-bytes"></a>
 <h3><a href="#path-to-bytes" name="path-to-bytes" class="anchor"><span class="anchor-link"></span></a><code>path_to_Bytes</code></h3>
+<p>Returns the bytes of <code>path</code> as they are stored, with <code>/</code> between components. They are never empty and never contain a zero byte.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="#type-path"><code>Path</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_to_Bytes(path: Path) -&gt; Bosatsu/Bytes::Bytes
 </code></pre>
 <a id="value-path-to-string"></a>
 <h3><a href="#path-to-string" name="path-to-string" class="anchor"><span class="anchor-link"></span></a><code>path_to_String</code></h3>
-<p>Return None exactly when the stored bytes are not valid UTF-8.</p>
+<p>Returns <code>Some</code> of the text of <code>path</code>, or <code>None</code> exactly when the stored bytes are not valid UTF-8. To show any path to a person, use <code>path_display</code>.</p>
 <p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def path_to_String(path: Path) -&gt; Option[String]
 </code></pre>
 <a id="value-string-to-path"></a>
 <h3><a href="#string-to-path" name="string-to-path" class="anchor"><span class="anchor-link"></span></a><code>string_to_Path</code></h3>
-<p>On POSIX encode as UTF-8 and return None only for empty input or NUL. On Windows use string_to_portable_Path and its rejection rules.</p>
+<p>Reads <code>s</code> as a path on this host. On POSIX it encodes <code>s</code> as UTF-8 and returns <code>None</code> only for empty input or a NUL. On Windows it follows the rules of <code>string_to_portable_Path</code>.</p>
 <p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Path(s: String) -&gt; Option[Path]
 </code></pre>
 <a id="value-string-to-portable-path"></a>
 <h3><a href="#string-to-portable-path" name="string-to-portable-path" class="anchor"><span class="anchor-link"></span></a><code>string_to_portable_Path</code></h3>
-<p>Treat both slash and backslash as separators on every host. Return None for empty input, ASCII controls below 32, device namespaces, drive-relative paths, incomplete UNC paths, or forbidden components (reserved device names, forbidden characters or a trailing space or dot, except &ldquo;.&rdquo; and &ldquo;..&rdquo;).</p>
+<p>Reads <code>s</code> as a path that is valid on Windows and POSIX alike. Both slash and backslash are separators on every host, and the result uses slashes.</p>
+<p>Returns <code>Some</code> of the path, or <code>None</code> for empty input, ASCII controls below 32, device namespaces, drive-relative paths, incomplete UNC paths, or forbidden components. Those are reserved device names, forbidden characters or a trailing space or dot, except <code>.</code> and <code>..</code>.</p>
 <p>references: <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-path"><code>Path</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_portable_Path(s: String) -&gt; Option[Path]
 </code></pre>

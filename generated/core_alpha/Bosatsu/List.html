@@ -209,72 +209,79 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-any-list"></a>
 <h3><a href="#any-list" name="any-list" class="anchor"><span class="anchor-link"></span></a><code>any_List</code></h3>
-<p>Stop at the first True. An empty list returns False.</p>
+<p>Returns <code>True</code> if at least one item of <code>flags</code> is <code>True</code>. It stops at the first one. The result for an empty list is <code>False</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def any_List(flags: List[Bool]) -&gt; Bool
 </code></pre>
 <a id="value-drop-list"></a>
 <h3><a href="#drop-list" name="drop-list" class="anchor"><span class="anchor-link"></span></a><code>drop_List</code></h3>
+<p>Returns <code>xs</code> without its first <code>n</code> items. Returns all of <code>xs</code> if <code>n</code> is zero or negative and <code>[]</code> if it has fewer than <code>n</code> items.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def drop_List[a](xs: List[a], n: Int) -&gt; List[a]
 </code></pre>
 <a id="value-eq-list"></a>
 <h3><a href="#eq-list" name="eq-list" class="anchor"><span class="anchor-link"></span></a><code>eq_List</code></h3>
+<p>Returns <code>True</code> if the lists <code>a</code> and <code>b</code> have the same length and <code>fn</code> returns <code>True</code> for the items at every position. The first group of arguments makes an equality function for one type of item, as in <code>eq_List(eq_Int)([1, 2], [1, 2])</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_List[a](fn: (a, a) -&gt; Bool) -&gt; (List[a], List[a]) -&gt; Bool
 </code></pre>
 <a id="value-exists-list"></a>
 <h3><a href="#exists-list" name="exists-list" class="anchor"><span class="anchor-link"></span></a><code>exists_List</code></h3>
+<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for at least one item of <code>xs</code>. It stops at the first such item. The result for an empty list is <code>False</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def exists_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
 </code></pre>
 <a id="value-find-list"></a>
 <h3><a href="#find-list" name="find-list" class="anchor"><span class="anchor-link"></span></a><code>find_List</code></h3>
-<p>Stop at the first match.</p>
+<p>Returns <code>Some</code> of the first item of <code>xs</code> for which <code>pred</code> returns <code>True</code>, or <code>None</code> if there is none. It stops at the first match.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def find_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Option[a]
 </code></pre>
 <a id="value-for-all-list"></a>
 <h3><a href="#for-all-list" name="for-all-list" class="anchor"><span class="anchor-link"></span></a><code>for_all_List</code></h3>
+<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for every item of <code>xs</code>. It stops at the first item for which it does not. The result for an empty list is <code>True</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def for_all_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
 </code></pre>
 <a id="value-get-list"></a>
 <h3><a href="#get-list" name="get-list" class="anchor"><span class="anchor-link"></span></a><code>get_List</code></h3>
+<p>Returns <code>Some</code> of the item of <code>xs</code> at index <code>idx</code>, where the first item has index 0. Returns <code>None</code> if <code>idx</code> is negative or not less than the length. It takes time proportional to <code>idx</code>.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_List[a](xs: List[a], idx: Int) -&gt; Option[a]
 </code></pre>
 <a id="value-partition-list"></a>
 <h3><a href="#partition-list" name="partition-list" class="anchor"><span class="anchor-link"></span></a><code>partition_List</code></h3>
-<p>Keep input order on both sides, with matches first.</p>
+<p>Separates the items of <code>xs</code> by <code>pred</code>. Returns a pair: the items for which <code>pred</code> returns <code>True</code>, then the items for which it returns <code>False</code>. Both lists keep the original order, and every item of <code>xs</code> is in exactly one of them. <code>pred</code> is called once for each item.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def partition_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; (List[a], List[a])
 </code></pre>
 <a id="value-set-list"></a>
 <h3><a href="#set-list" name="set-list" class="anchor"><span class="anchor-link"></span></a><code>set_List</code></h3>
+<p>Returns <code>Some</code> of <code>xs</code> with the item at index <code>idx</code> replaced by <code>value</code>, where the first item has index 0. The other items and the length do not change. Returns <code>None</code> if <code>idx</code> is negative or not less than the length.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_List[a](xs: List[a], idx: Int, value: a) -&gt; Option[List[a]]
 </code></pre>
 <a id="value-sort-list"></a>
 <h3><a href="#sort-list" name="sort-list" class="anchor"><span class="anchor-link"></span></a><code>sort_List</code></h3>
-<p>Stable merge sort. Consume contiguous runs so ties always go to the left.</p>
+<p>Returns the items of <code>xs</code> in increasing order according to <code>cmp</code>, which compares two items as <code>cmp_Int</code> does and must be a total order. The sort is stable: items that compare <code>EQ</code> keep their original order. For a list of length n it makes on the order of n log n comparisons.</p>
 <p>references: <a href="Predef.html#type-comparison"><code>Comparison</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sort_List[a](xs: List[a], cmp: (a, a) -&gt; Comparison) -&gt; List[a]
 </code></pre>
 <a id="value-split-at-list"></a>
 <h3><a href="#split-at-list" name="split-at-list" class="anchor"><span class="anchor-link"></span></a><code>split_at_List</code></h3>
-<p>Clamp n to the length of xs and share the unconsumed suffix.</p>
+<p>Splits <code>xs</code> after its first <code>n</code> items. Returns the pair of those items and the rest, so <code>concat</code> of the two is <code>xs</code>. If <code>n</code> is zero or negative, the first list is empty. If <code>n</code> is at least the length of <code>xs</code>, the second is.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def split_at_List[a](xs: List[a], n: Int) -&gt; (List[a], List[a])
 </code></pre>
 <a id="value-take-list"></a>
 <h3><a href="#take-list" name="take-list" class="anchor"><span class="anchor-link"></span></a><code>take_List</code></h3>
+<p>Returns the first <code>n</code> items of <code>xs</code>, in order. Returns <code>[]</code> if <code>n</code> is zero or negative and all of <code>xs</code> if it has fewer than <code>n</code> items.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def take_List[a](xs: List[a], n: Int) -&gt; List[a]
 </code></pre>
 <a id="value-zip-list"></a>
 <h3><a href="#zip-list" name="zip-list" class="anchor"><span class="anchor-link"></span></a><code>zip_List</code></h3>
-<p>Stop when either list runs out.</p>
+<p>Pairs the items of two lists. Returns <code>[(l1, r1), (l2, r2), ...]</code>, where <code>l1</code> is the first item of <code>left</code> and <code>r1</code> the first of <code>right</code>. It stops when either list runs out, so the length is that of the shorter one.</p>
 <p>references: <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def zip_List[a, b](left: List[a], right: List[b]) -&gt; List[(a, b)]
 </code></pre>

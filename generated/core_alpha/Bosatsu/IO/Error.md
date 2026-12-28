@@ -19,10 +19,47 @@ source code:
 
 ### `IOError`
 
-Unsupported means the requested operation or guarantee is unavailable.
-Choose a weaker operation up front only when its guarantees suffice.
-Effects can already have happened, including in a callback or cleanup.
-MultipleErrors preserves both failures in the order they occurred.
+Why an IO operation failed. Every case but `MultipleErrors` is a single
+error, and `context` says what the operation was doing or which path it
+was using. `context` is text for a person to read. Match on the case to
+choose what to do.
+
+- `NotFound(context)`: the file, directory or program does not exist.
+- `AccessDenied(context)`: the host refused permission.
+- `AlreadyExists(context)`: the name to create is already in use.
+- `NotDirectory(context)`: a directory was needed and something else was
+  found.
+- `IsDirectory(context)`: a file was needed and a directory was found.
+- `NotEmpty(context)`: the directory to remove still has entries.
+- `TooManyOpenFiles(context)`: the process or the host has no more
+  handles.
+- `ReadOnlyFileSystem(context)`: the filesystem cannot be changed.
+- `CrossDeviceLink(context)`: a move or a hard link would cross
+  filesystems.
+- `NoSpace(context)`: the device is full.
+- `QuotaExceeded(context)`: the user has used all the space they may use.
+- `NameTooLong(context)`: a path or one of its parts is too long for the
+  host.
+- `InvalidArgument(context)`: an argument is not one the operation
+  accepts.
+- `InvalidUtf8(context)`: bytes that had to be text are not valid UTF-8.
+- `BadFileDescriptor(context)`: the handle is closed, or was not opened
+  for this use.
+- `Interrupted(context)`: a signal interrupted the operation.
+- `WouldBlock(context)`: the operation would have to wait on a handle that
+  does not allow it.
+- `TimedOut(context)`: time ran out.
+- `BrokenPipe(context)`: nothing is reading the other end.
+- `Unsupported(context)`: this host or backend cannot do the operation or
+  cannot give a guarantee it makes.
+- `Other(context, code, message)`: any other error, with the host's own
+  number and text for it.
+- `MultipleErrors(context, first, second)`: two failures, in the order
+  they happened. Either one can be a `MultipleErrors` too.
+
+After `Unsupported`, choose a weaker operation only if its guarantees are
+enough, and choose it before you start. Effects can already have happened
+when an error arrives, including in a callback or in cleanup.
 
 ```bosatsu
 type IOError
@@ -59,6 +96,12 @@ type IOError
 
 ### `error_to_String`
 
+Returns a description of `err` for a person to read, such as
+`not found: config.json`. It has no newline at the end. A `MultipleErrors`
+shows its context and then both errors in brackets, as in
+`write [no space left on device: file, access denied: dir]`. Do not match
+on the text, which can change.
+
 references: [`IOError`](#type-ioerror), [`String`](../Predef.html#type-string)
 
 ```bosatsu
@@ -69,6 +112,11 @@ def error_to_String(err: IOError) -> String
 
 ### `first_error`
 
+Returns the error that happened first. If `err` is a `MultipleErrors`,
+that is the first of its first error, and so on down. Otherwise it is
+`err` itself. The result is never a `MultipleErrors`, so it is safe to
+match on for a decision.
+
 references: [`IOError`](#type-ioerror)
 
 ```bosatsu
@@ -78,6 +126,11 @@ def first_error(err: IOError) -> IOError
 <a id="value-flatten-errors"></a>
 
 ### `flatten_errors`
+
+Returns every single error inside `err`, in the order they happened, as
+the pair of the first one and a list of the rest. A single error gives
+`(err, [])`. No error in the result is a `MultipleErrors`, and the
+contexts of those are dropped. It works at any depth of nesting.
 
 references: [`IOError`](#type-ioerror), [`List`](../Predef.html#type-list), [`Tuple2`](../Predef.html#type-tuple2)
 

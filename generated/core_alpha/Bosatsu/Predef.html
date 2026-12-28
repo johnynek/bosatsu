@@ -343,6 +343,7 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-bool"></a>
 <h3><a href="#bool" name="bool" class="anchor"><span class="anchor-link"></span></a><code>Bool</code></h3>
+<p>A truth value, <code>False</code> or <code>True</code>. It is the type of the condition in <code>if</code> and of a <code>matches</code> expression.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Bool
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -352,11 +353,18 @@ Try
 </ul>
 <a id="type-char"></a>
 <h3><a href="#char" name="char" class="anchor"><span class="anchor-link"></span></a><code>Char</code></h3>
+<p>One Unicode scalar value, written <code>.&#39;x&#39;</code>. That is any code point from 0 through 0x10FFFF except the UTF-16 surrogates, 0xD800 through 0xDFFF. A symbol that a reader sees as one character, such as some emoji, can take several. See <code>Bosatsu/Char</code> for more functions.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Char
 </code></pre>
 <a id="type-comparison"></a>
 <h3><a href="#comparison" name="comparison" class="anchor"><span class="anchor-link"></span></a><code>Comparison</code></h3>
-<p>Standardize notion of ordering</p>
+<p>How a left value compares with a right one.</p>
+<ul>
+  <li><code>LT</code>: the left value comes first.</li>
+  <li><code>EQ</code>: neither comes first.</li>
+  <li><code>GT</code>: the right value comes first.</li>
+</ul>
+<p>The functions named <code>cmp_T</code> return it. Test a result with a pattern, as in <code>cmp_Int(a, b) matches LT | EQ</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Comparison
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -367,55 +375,68 @@ Try
 </ul>
 <a id="type-dict"></a>
 <h3><a href="#dict-k-v-" name="dict-k-v-" class="anchor"><span class="anchor-link"></span></a><code>Dict[k, v]</code></h3>
-<p>Standard dictionaries</p>
+<p>An immutable dictionary from keys of type <code>k</code> to values of type <code>v</code>. <code>{&quot;a&quot;: 1, &quot;b&quot;: 2}</code> makes one with <code>String</code> keys. For other keys, start from <code>empty_Dict</code>.</p>
+<p>Each key appears once, and the entries are kept in the order of the <code>Order</code> the dictionary was made with. <code>add_key</code>, <code>get_key</code> and <code>remove_key</code> take time proportional to the logarithm of the number of entries. An update returns a new dictionary that shares most of the old one, which does not change.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Dict[k: *, v: +*]
 </code></pre>
 <a id="type-float64"></a>
 <h3><a href="#float64" name="float64" class="anchor"><span class="anchor-link"></span></a><code>Float64</code></h3>
+<p>An IEEE 754 binary64 floating-point number. Literals have a decimal point or an exponent, as in <code>1.5</code>. Infinity is <code>∞</code>, negative infinity is <code>-∞</code> and not-a-number is <code>.NaN</code>. <code>Bosatsu/Num/Float64</code> has more functions, including conversions.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Float64
 </code></pre>
 <a id="type-fn1"></a>
 <h3><a href="#fn1-i0-z-" name="fn1-i0-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn1[i0, z]</code></h3>
+<p>The type of a function from one argument of type <code>i0</code> to a result of type <code>z</code>, written <code>i0 -&gt; z</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn1[i0: -*, z: +*]
 </code></pre>
 <a id="type-fn2"></a>
 <h3><a href="#fn2-i0-i1-z-" name="fn2-i0-i1-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn2[i0, i1, z]</code></h3>
+<p>The type of a function of 2 arguments with a result of type <code>z</code>, written <code>(i0, i1) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn2[i0: -*, i1: -*, z: +*]
 </code></pre>
 <a id="type-fn3"></a>
 <h3><a href="#fn3-i0-i1-i2-z-" name="fn3-i0-i1-i2-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn3[i0, i1, i2, z]</code></h3>
+<p>The type of a function of 3 arguments with a result of type <code>z</code>, written <code>(i0, i1, i2) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn3[i0: -*, i1: -*, i2: -*, z: +*]
 </code></pre>
 <a id="type-fn4"></a>
 <h3><a href="#fn4-i0-i1-i2-i3-z-" name="fn4-i0-i1-i2-i3-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn4[i0, i1, i2, i3, z]</code></h3>
+<p>The type of a function of 4 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i3) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn4[i0: -*, i1: -*, i2: -*, i3: -*, z: +*]
 </code></pre>
 <a id="type-fn5"></a>
 <h3><a href="#fn5-i0-i1-i2-i3-i4-z-" name="fn5-i0-i1-i2-i3-i4-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn5[i0, i1, i2, i3, i4, z]</code></h3>
+<p>The type of a function of 5 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i4) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn5[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, z: +*]
 </code></pre>
 <a id="type-fn6"></a>
 <h3><a href="#fn6-i0-i1-i2-i3-i4-i5-z-" name="fn6-i0-i1-i2-i3-i4-i5-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn6[i0, i1, i2, i3, i4, i5, z]</code></h3>
+<p>The type of a function of 6 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i5) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn6[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, z: +*]
 </code></pre>
 <a id="type-fn7"></a>
 <h3><a href="#fn7-i0-i1-i2-i3-i4-i5-i6-z-" name="fn7-i0-i1-i2-i3-i4-i5-i6-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn7[i0, i1, i2, i3, i4, i5, i6, z]</code></h3>
+<p>The type of a function of 7 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i6) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn7[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, z: +*]
 </code></pre>
 <a id="type-fn8"></a>
 <h3><a href="#fn8-i0-i1-i2-i3-i4-i5-i6-i7-z-" name="fn8-i0-i1-i2-i3-i4-i5-i6-i7-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn8[i0, i1, i2, i3, i4, i5, i6, i7, z]</code></h3>
+<p>The type of a function of 8 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i7) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn8[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, z: +*]
 </code></pre>
 <a id="type-fn9"></a>
 <h3><a href="#fn9-i0-i1-i2-i3-i4-i5-i6-i7-i8-z-" name="fn9-i0-i1-i2-i3-i4-i5-i6-i7-i8-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn9[i0, i1, i2, i3, i4, i5, i6, i7, i8, z]</code></h3>
+<p>The type of a function of 9 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i8) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn9[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*, z: +*]
 </code></pre>
 <a id="type-fn10"></a>
 <h3><a href="#fn10-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-z-" name="fn10-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn10[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, z]</code></h3>
+<p>The type of a function of 10 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i9) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn10[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*, i9: -*, z: +*]
 </code></pre>
 <a id="type-fn11"></a>
 <h3><a href="#fn11-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-z-" name="fn11-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn11[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, z]</code></h3>
+<p>The type of a function of 11 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i10) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn11[i0: -*,
     i1: -*,
     i2: -*,
@@ -431,6 +452,7 @@ Try
 </code></pre>
 <a id="type-fn12"></a>
 <h3><a href="#fn12-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-z-" name="fn12-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn12[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, z]</code></h3>
+<p>The type of a function of 12 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i11) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn12[i0: -*,
     i1: -*,
     i2: -*,
@@ -447,6 +469,7 @@ Try
 </code></pre>
 <a id="type-fn13"></a>
 <h3><a href="#fn13-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-z-" name="fn13-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn13[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, z]</code></h3>
+<p>The type of a function of 13 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i12) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn13[i0: -*,
     i1: -*,
     i2: -*,
@@ -464,6 +487,7 @@ Try
 </code></pre>
 <a id="type-fn14"></a>
 <h3><a href="#fn14-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-z-" name="fn14-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn14[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, z]</code></h3>
+<p>The type of a function of 14 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i13) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn14[i0: -*,
     i1: -*,
     i2: -*,
@@ -482,6 +506,7 @@ Try
 </code></pre>
 <a id="type-fn15"></a>
 <h3><a href="#fn15-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-z-" name="fn15-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn15[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, z]</code></h3>
+<p>The type of a function of 15 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i14) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn15[i0: -*,
     i1: -*,
     i2: -*,
@@ -501,6 +526,7 @@ Try
 </code></pre>
 <a id="type-fn16"></a>
 <h3><a href="#fn16-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-z-" name="fn16-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn16[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, z]</code></h3>
+<p>The type of a function of 16 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i15) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn16[i0: -*,
     i1: -*,
     i2: -*,
@@ -521,6 +547,7 @@ Try
 </code></pre>
 <a id="type-fn17"></a>
 <h3><a href="#fn17-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-z-" name="fn17-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn17[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, z]</code></h3>
+<p>The type of a function of 17 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i16) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn17[i0: -*,
     i1: -*,
     i2: -*,
@@ -542,6 +569,7 @@ Try
 </code></pre>
 <a id="type-fn18"></a>
 <h3><a href="#fn18-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-z-" name="fn18-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn18[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, z]</code></h3>
+<p>The type of a function of 18 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i17) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn18[i0: -*,
     i1: -*,
     i2: -*,
@@ -564,6 +592,7 @@ Try
 </code></pre>
 <a id="type-fn19"></a>
 <h3><a href="#fn19-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-z-" name="fn19-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn19[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, z]</code></h3>
+<p>The type of a function of 19 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i18) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn19[i0: -*,
     i1: -*,
     i2: -*,
@@ -587,6 +616,7 @@ Try
 </code></pre>
 <a id="type-fn20"></a>
 <h3><a href="#fn20-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-z-" name="fn20-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn20[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, z]</code></h3>
+<p>The type of a function of 20 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i19) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn20[i0: -*,
     i1: -*,
     i2: -*,
@@ -611,6 +641,7 @@ Try
 </code></pre>
 <a id="type-fn21"></a>
 <h3><a href="#fn21-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-z-" name="fn21-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn21[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, z]</code></h3>
+<p>The type of a function of 21 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i20) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn21[i0: -*,
     i1: -*,
     i2: -*,
@@ -636,6 +667,7 @@ Try
 </code></pre>
 <a id="type-fn22"></a>
 <h3><a href="#fn22-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-z-" name="fn22-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn22[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, z]</code></h3>
+<p>The type of a function of 22 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i21) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn22[i0: -*,
     i1: -*,
     i2: -*,
@@ -662,6 +694,7 @@ Try
 </code></pre>
 <a id="type-fn23"></a>
 <h3><a href="#fn23-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-z-" name="fn23-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn23[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, z]</code></h3>
+<p>The type of a function of 23 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i22) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn23[i0: -*,
     i1: -*,
     i2: -*,
@@ -689,6 +722,7 @@ Try
 </code></pre>
 <a id="type-fn24"></a>
 <h3><a href="#fn24-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-z-" name="fn24-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn24[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, z]</code></h3>
+<p>The type of a function of 24 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i23) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn24[i0: -*,
     i1: -*,
     i2: -*,
@@ -717,6 +751,7 @@ Try
 </code></pre>
 <a id="type-fn25"></a>
 <h3><a href="#fn25-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-z-" name="fn25-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn25[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, z]</code></h3>
+<p>The type of a function of 25 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i24) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn25[i0: -*,
     i1: -*,
     i2: -*,
@@ -746,6 +781,7 @@ Try
 </code></pre>
 <a id="type-fn26"></a>
 <h3><a href="#fn26-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-z-" name="fn26-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn26[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, z]</code></h3>
+<p>The type of a function of 26 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i25) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn26[i0: -*,
     i1: -*,
     i2: -*,
@@ -776,6 +812,7 @@ Try
 </code></pre>
 <a id="type-fn27"></a>
 <h3><a href="#fn27-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-z-" name="fn27-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn27[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, z]</code></h3>
+<p>The type of a function of 27 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i26) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn27[i0: -*,
     i1: -*,
     i2: -*,
@@ -807,6 +844,7 @@ Try
 </code></pre>
 <a id="type-fn28"></a>
 <h3><a href="#fn28-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-z-" name="fn28-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn28[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, z]</code></h3>
+<p>The type of a function of 28 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i27) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn28[i0: -*,
     i1: -*,
     i2: -*,
@@ -839,6 +877,7 @@ Try
 </code></pre>
 <a id="type-fn29"></a>
 <h3><a href="#fn29-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-z-" name="fn29-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn29[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, z]</code></h3>
+<p>The type of a function of 29 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i28) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn29[i0: -*,
     i1: -*,
     i2: -*,
@@ -872,6 +911,7 @@ Try
 </code></pre>
 <a id="type-fn30"></a>
 <h3><a href="#fn30-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-z-" name="fn30-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn30[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, z]</code></h3>
+<p>The type of a function of 30 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i29) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn30[i0: -*,
     i1: -*,
     i2: -*,
@@ -906,6 +946,7 @@ Try
 </code></pre>
 <a id="type-fn31"></a>
 <h3><a href="#fn31-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-z-" name="fn31-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn31[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, z]</code></h3>
+<p>The type of a function of 31 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i30) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn31[i0: -*,
     i1: -*,
     i2: -*,
@@ -941,6 +982,7 @@ Try
 </code></pre>
 <a id="type-fn32"></a>
 <h3><a href="#fn32-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-i31-z-" name="fn32-i0-i1-i2-i3-i4-i5-i6-i7-i8-i9-i10-i11-i12-i13-i14-i15-i16-i17-i18-i19-i20-i21-i22-i23-i24-i25-i26-i27-i28-i29-i30-i31-z-" class="anchor"><span class="anchor-link"></span></a><code>Fn32[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, i31, z]</code></h3>
+<p>The type of a function of 32 arguments with a result of type <code>z</code>, written <code>(i0, i1, ..., i31) -&gt; z</code>. Functions have at most 32 arguments.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Fn32[i0: -*,
     i1: -*,
     i2: -*,
@@ -977,12 +1019,17 @@ Try
 </code></pre>
 <a id="type-int"></a>
 <h3><a href="#int" name="int" class="anchor"><span class="anchor-link"></span></a><code>Int</code></h3>
-<p>Int functions</p>
+<p>An integer of any size. Arithmetic is exact and never overflows. Write literals in decimal, as in <code>42</code> and <code>-7</code>, or in base 16, 8 or 2, as in <code>0xff</code>, <code>0o17</code> and <code>0b101</code>. An underscore between digits is ignored, as in <code>1_000_000</code>. For 64-bit words that wrap, see <code>Bosatsu/Num/Int64</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Int
 </code></pre>
 <a id="type-list"></a>
 <h3><a href="#list-a-" name="list-a-" class="anchor"><span class="anchor-link"></span></a><code>List[a]</code></h3>
-<p>Support for built-in lists</p>
+<p>An immutable linked list, written <code>[]</code> or <code>[a, b, c]</code>.</p>
+<ul>
+  <li><code>EmptyList</code>: the list with no items, also written <code>[]</code>.</li>
+  <li><code>NonEmptyList(head, tail)</code>: the first item and the list of the items  after it, also written <code>[head, *tail]</code>.</li>
+</ul>
+<p>Adding an item to the front takes constant time and shares the old list. Reaching an item or the end takes time proportional to its position. Use <code>Bosatsu/Array</code> for fast access by index and <code>Bosatsu/List</code> for more functions on lists.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type List[a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -992,6 +1039,12 @@ Try
 </ul>
 <a id="type-option"></a>
 <h3><a href="#option-a-" name="option-a-" class="anchor"><span class="anchor-link"></span></a><code>Option[a]</code></h3>
+<p>A value that may be missing. It is the usual result of a lookup or a conversion that can fail.</p>
+<ul>
+  <li><code>None</code>: there is no value.</li>
+  <li><code>Some(v)</code>: the value <code>v</code>.</li>
+</ul>
+<p><code>Bosatsu/Option</code> has functions to transform and combine options.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Option[a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1001,6 +1054,8 @@ Try
 </ul>
 <a id="type-order"></a>
 <h3><a href="#order-a-" name="order-a-" class="anchor"><span class="anchor-link"></span></a><code>Order[a]</code></h3>
+<p>A way to order values of type <code>a</code>, used to build a <code>Dict</code>. <code>to_Fn(left, right)</code> compares two values, as <code>cmp_Int</code> does.</p>
+<p>The function must be a total order. Swapping its arguments swaps <code>LT</code> and <code>GT</code>, a value compares <code>EQ</code> with itself, and if <code>x</code> is not after <code>y</code> and <code>y</code> is not after <code>z</code>, then <code>x</code> is not after <code>z</code>. The compiler cannot check this, and a <code>Dict</code> built with any other function can lose its keys.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Order[a: -*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1009,12 +1064,18 @@ Try
 </ul>
 <a id="type-string"></a>
 <h3><a href="#string" name="string" class="anchor"><span class="anchor-link"></span></a><code>String</code></h3>
-<p>String functions</p>
+<p>An immutable sequence of Unicode characters, written <code>&quot;hello&quot;</code>. <code>&quot;${name}&quot;</code> inside a string inserts the <code>String</code> called <code>name</code>, and <code>&quot;$.{c}&quot;</code> inserts the <code>Char</code> called <code>c</code>. The same forms work in patterns.</p>
+<p>Strings are measured in <code>Char</code> values, not in bytes. For UTF-8 bytes, see <code>Bosatsu/Bytes</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type String
 </code></pre>
 <a id="type-test"></a>
 <h3><a href="#test" name="test" class="anchor"><span class="anchor-link"></span></a><code>Test</code></h3>
-<p>Support for built-in testing:</p>
+<p>A test result, or a named group of them. <code>bosatsu test</code> runs the last top-level <code>Test</code> in a package.</p>
+<ul>
+  <li><code>Assertion(value, message)</code>: one check. It passes if <code>value</code> is <code>True</code>.  <code>message</code> says what was checked and is shown if it fails.</li>
+  <li><code>TestSuite(name, tests)</code>: a group that passes if everything in <code>tests</code>  passes.</li>
+</ul>
+<p>For a test that needs effects, use <code>ProgTest</code> from <code>Bosatsu/Prog</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Test
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1024,6 +1085,7 @@ Try
 </ul>
 <a id="type-tuple1"></a>
 <h3><a href="#tuple1-a-" name="tuple1-a-" class="anchor"><span class="anchor-link"></span></a><code>Tuple1[a]</code></h3>
+<p>A tuple of one item, written <code>(item1,)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple1[a: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1032,6 +1094,7 @@ Try
 </ul>
 <a id="type-tuple2"></a>
 <h3><a href="#tuple2-a-b-" name="tuple2-a-b-" class="anchor"><span class="anchor-link"></span></a><code>Tuple2[a, b]</code></h3>
+<p>A tuple of 2 items, written <code>(item1, item2)</code>. Match on it with the same syntax, as in <code>(a, b) = pair</code>. Predef has tuples of up to 32 items.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple2[a: +*, b: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1040,6 +1103,7 @@ Try
 </ul>
 <a id="type-tuple3"></a>
 <h3><a href="#tuple3-a-b-c-" name="tuple3-a-b-c-" class="anchor"><span class="anchor-link"></span></a><code>Tuple3[a, b, c]</code></h3>
+<p>A tuple of 3 items, written <code>(item1, item2, item3)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple3[a: +*, b: +*, c: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1048,6 +1112,7 @@ Try
 </ul>
 <a id="type-tuple4"></a>
 <h3><a href="#tuple4-a-b-c-d-" name="tuple4-a-b-c-d-" class="anchor"><span class="anchor-link"></span></a><code>Tuple4[a, b, c, d]</code></h3>
+<p>A tuple of 4 items, written <code>(item1, item2, ..., item4)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple4[a: +*, b: +*, c: +*, d: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1056,6 +1121,7 @@ Try
 </ul>
 <a id="type-tuple5"></a>
 <h3><a href="#tuple5-a-b-c-d-e-" name="tuple5-a-b-c-d-e-" class="anchor"><span class="anchor-link"></span></a><code>Tuple5[a, b, c, d, e]</code></h3>
+<p>A tuple of 5 items, written <code>(item1, item2, ..., item5)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1064,6 +1130,7 @@ Try
 </ul>
 <a id="type-tuple6"></a>
 <h3><a href="#tuple6-a-b-c-d-e-f-" name="tuple6-a-b-c-d-e-f-" class="anchor"><span class="anchor-link"></span></a><code>Tuple6[a, b, c, d, e, f]</code></h3>
+<p>A tuple of 6 items, written <code>(item1, item2, ..., item6)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1072,6 +1139,7 @@ Try
 </ul>
 <a id="type-tuple7"></a>
 <h3><a href="#tuple7-a-b-c-d-e-f-g-" name="tuple7-a-b-c-d-e-f-g-" class="anchor"><span class="anchor-link"></span></a><code>Tuple7[a, b, c, d, e, f, g]</code></h3>
+<p>A tuple of 7 items, written <code>(item1, item2, ..., item7)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1080,6 +1148,7 @@ Try
 </ul>
 <a id="type-tuple8"></a>
 <h3><a href="#tuple8-a-b-c-d-e-f-g-h-" name="tuple8-a-b-c-d-e-f-g-h-" class="anchor"><span class="anchor-link"></span></a><code>Tuple8[a, b, c, d, e, f, g, h]</code></h3>
+<p>A tuple of 8 items, written <code>(item1, item2, ..., item8)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1088,6 +1157,7 @@ Try
 </ul>
 <a id="type-tuple9"></a>
 <h3><a href="#tuple9-a-b-c-d-e-f-g-h-i-" name="tuple9-a-b-c-d-e-f-g-h-i-" class="anchor"><span class="anchor-link"></span></a><code>Tuple9[a, b, c, d, e, f, g, h, i]</code></h3>
+<p>A tuple of 9 items, written <code>(item1, item2, ..., item9)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1096,6 +1166,7 @@ Try
 </ul>
 <a id="type-tuple10"></a>
 <h3><a href="#tuple10-a-b-c-d-e-f-g-h-i-j-" name="tuple10-a-b-c-d-e-f-g-h-i-j-" class="anchor"><span class="anchor-link"></span></a><code>Tuple10[a, b, c, d, e, f, g, h, i, j]</code></h3>
+<p>A tuple of 10 items, written <code>(item1, item2, ..., item10)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1104,6 +1175,7 @@ Try
 </ul>
 <a id="type-tuple11"></a>
 <h3><a href="#tuple11-a-b-c-d-e-f-g-h-i-j-k-" name="tuple11-a-b-c-d-e-f-g-h-i-j-k-" class="anchor"><span class="anchor-link"></span></a><code>Tuple11[a, b, c, d, e, f, g, h, i, j, k]</code></h3>
+<p>A tuple of 11 items, written <code>(item1, item2, ..., item11)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1112,6 +1184,7 @@ Try
 </ul>
 <a id="type-tuple12"></a>
 <h3><a href="#tuple12-a-b-c-d-e-f-g-h-i-j-k-l-" name="tuple12-a-b-c-d-e-f-g-h-i-j-k-l-" class="anchor"><span class="anchor-link"></span></a><code>Tuple12[a, b, c, d, e, f, g, h, i, j, k, l]</code></h3>
+<p>A tuple of 12 items, written <code>(item1, item2, ..., item12)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*]
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1120,6 +1193,7 @@ Try
 </ul>
 <a id="type-tuple13"></a>
 <h3><a href="#tuple13-a-b-c-d-e-f-g-h-i-j-k-l-m-" name="tuple13-a-b-c-d-e-f-g-h-i-j-k-l-m-" class="anchor"><span class="anchor-link"></span></a><code>Tuple13[a, b, c, d, e, f, g, h, i, j, k, l, m]</code></h3>
+<p>A tuple of 13 items, written <code>(item1, item2, ..., item13)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple13[a: +*,
     b: +*,
     c: +*,
@@ -1140,6 +1214,7 @@ Try
 </ul>
 <a id="type-tuple14"></a>
 <h3><a href="#tuple14-a-b-c-d-e-f-g-h-i-j-k-l-m-n-" name="tuple14-a-b-c-d-e-f-g-h-i-j-k-l-m-n-" class="anchor"><span class="anchor-link"></span></a><code>Tuple14[a, b, c, d, e, f, g, h, i, j, k, l, m, n]</code></h3>
+<p>A tuple of 14 items, written <code>(item1, item2, ..., item14)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple14[a: +*,
     b: +*,
     c: +*,
@@ -1161,6 +1236,7 @@ Try
 </ul>
 <a id="type-tuple15"></a>
 <h3><a href="#tuple15-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-" name="tuple15-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-" class="anchor"><span class="anchor-link"></span></a><code>Tuple15[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]</code></h3>
+<p>A tuple of 15 items, written <code>(item1, item2, ..., item15)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple15[a: +*,
     b: +*,
     c: +*,
@@ -1183,6 +1259,7 @@ Try
 </ul>
 <a id="type-tuple16"></a>
 <h3><a href="#tuple16-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-" name="tuple16-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-" class="anchor"><span class="anchor-link"></span></a><code>Tuple16[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]</code></h3>
+<p>A tuple of 16 items, written <code>(item1, item2, ..., item16)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple16[a: +*,
     b: +*,
     c: +*,
@@ -1206,6 +1283,7 @@ Try
 </ul>
 <a id="type-tuple17"></a>
 <h3><a href="#tuple17-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-" name="tuple17-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-" class="anchor"><span class="anchor-link"></span></a><code>Tuple17[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q]</code></h3>
+<p>A tuple of 17 items, written <code>(item1, item2, ..., item17)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple17[a: +*,
     b: +*,
     c: +*,
@@ -1230,6 +1308,7 @@ Try
 </ul>
 <a id="type-tuple18"></a>
 <h3><a href="#tuple18-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-" name="tuple18-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-" class="anchor"><span class="anchor-link"></span></a><code>Tuple18[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r]</code></h3>
+<p>A tuple of 18 items, written <code>(item1, item2, ..., item18)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple18[a: +*,
     b: +*,
     c: +*,
@@ -1255,6 +1334,7 @@ Try
 </ul>
 <a id="type-tuple19"></a>
 <h3><a href="#tuple19-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-" name="tuple19-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-" class="anchor"><span class="anchor-link"></span></a><code>Tuple19[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]</code></h3>
+<p>A tuple of 19 items, written <code>(item1, item2, ..., item19)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple19[a: +*,
     b: +*,
     c: +*,
@@ -1281,6 +1361,7 @@ Try
 </ul>
 <a id="type-tuple20"></a>
 <h3><a href="#tuple20-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-" name="tuple20-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-" class="anchor"><span class="anchor-link"></span></a><code>Tuple20[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]</code></h3>
+<p>A tuple of 20 items, written <code>(item1, item2, ..., item20)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple20[a: +*,
     b: +*,
     c: +*,
@@ -1308,6 +1389,7 @@ Try
 </ul>
 <a id="type-tuple21"></a>
 <h3><a href="#tuple21-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-" name="tuple21-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-" class="anchor"><span class="anchor-link"></span></a><code>Tuple21[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u]</code></h3>
+<p>A tuple of 21 items, written <code>(item1, item2, ..., item21)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple21[a: +*,
     b: +*,
     c: +*,
@@ -1336,6 +1418,7 @@ Try
 </ul>
 <a id="type-tuple22"></a>
 <h3><a href="#tuple22-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-" name="tuple22-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-" class="anchor"><span class="anchor-link"></span></a><code>Tuple22[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v]</code></h3>
+<p>A tuple of 22 items, written <code>(item1, item2, ..., item22)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple22[a: +*,
     b: +*,
     c: +*,
@@ -1365,6 +1448,7 @@ Try
 </ul>
 <a id="type-tuple23"></a>
 <h3><a href="#tuple23-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-" name="tuple23-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-" class="anchor"><span class="anchor-link"></span></a><code>Tuple23[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w]</code></h3>
+<p>A tuple of 23 items, written <code>(item1, item2, ..., item23)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple23[a: +*,
     b: +*,
     c: +*,
@@ -1395,6 +1479,7 @@ Try
 </ul>
 <a id="type-tuple24"></a>
 <h3><a href="#tuple24-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-" name="tuple24-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-" class="anchor"><span class="anchor-link"></span></a><code>Tuple24[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x]</code></h3>
+<p>A tuple of 24 items, written <code>(item1, item2, ..., item24)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple24[a: +*,
     b: +*,
     c: +*,
@@ -1426,6 +1511,7 @@ Try
 </ul>
 <a id="type-tuple25"></a>
 <h3><a href="#tuple25-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-" name="tuple25-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-" class="anchor"><span class="anchor-link"></span></a><code>Tuple25[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y]</code></h3>
+<p>A tuple of 25 items, written <code>(item1, item2, ..., item25)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple25[a: +*,
     b: +*,
     c: +*,
@@ -1458,6 +1544,7 @@ Try
 </ul>
 <a id="type-tuple26"></a>
 <h3><a href="#tuple26-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-" name="tuple26-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-" class="anchor"><span class="anchor-link"></span></a><code>Tuple26[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]</code></h3>
+<p>A tuple of 26 items, written <code>(item1, item2, ..., item26)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple26[a: +*,
     b: +*,
     c: +*,
@@ -1491,6 +1578,7 @@ Try
 </ul>
 <a id="type-tuple27"></a>
 <h3><a href="#tuple27-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-" name="tuple27-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple27[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0]</code></h3>
+<p>A tuple of 27 items, written <code>(item1, item2, ..., item27)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple27[a: +*,
     b: +*,
     c: +*,
@@ -1525,6 +1613,7 @@ Try
 </ul>
 <a id="type-tuple28"></a>
 <h3><a href="#tuple28-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-" name="tuple28-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple28[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0]</code></h3>
+<p>A tuple of 28 items, written <code>(item1, item2, ..., item28)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple28[a: +*,
     b: +*,
     c: +*,
@@ -1560,6 +1649,7 @@ Try
 </ul>
 <a id="type-tuple29"></a>
 <h3><a href="#tuple29-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-" name="tuple29-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple29[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0]</code></h3>
+<p>A tuple of 29 items, written <code>(item1, item2, ..., item29)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple29[a: +*,
     b: +*,
     c: +*,
@@ -1596,6 +1686,7 @@ Try
 </ul>
 <a id="type-tuple30"></a>
 <h3><a href="#tuple30-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-" name="tuple30-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple30[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0]</code></h3>
+<p>A tuple of 30 items, written <code>(item1, item2, ..., item30)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple30[a: +*,
     b: +*,
     c: +*,
@@ -1633,6 +1724,7 @@ Try
 </ul>
 <a id="type-tuple31"></a>
 <h3><a href="#tuple31-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-" name="tuple31-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple31[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0]</code></h3>
+<p>A tuple of 31 items, written <code>(item1, item2, ..., item31)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple31[a: +*,
     b: +*,
     c: +*,
@@ -1671,6 +1763,7 @@ Try
 </ul>
 <a id="type-tuple32"></a>
 <h3><a href="#tuple32-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-f0-" name="tuple32-a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t-u-v-w-x-y-z-a0-b0-c0-d0-e0-f0-" class="anchor"><span class="anchor-link"></span></a><code>Tuple32[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0, f0]</code></h3>
+<p>A tuple of 32 items, written <code>(item1, item2, ..., item32)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple32[a: +*,
     b: +*,
     c: +*,
@@ -1710,6 +1803,7 @@ Try
 </ul>
 <a id="type-unit"></a>
 <h3><a href="#unit" name="unit" class="anchor"><span class="anchor-link"></span></a><code>Unit</code></h3>
+<p>The type with exactly one value, written <code>()</code>. It is the result of an effect run only for what it does, such as <code>Prog[err, Unit]</code>, and the argument of a function that needs no input: <code>() -&gt; a</code> is the same type as <code>Unit -&gt; a</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Unit
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -1719,404 +1813,437 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-add"></a>
 <h3><a href="#add" name="add" class="anchor"><span class="anchor-link"></span></a><code>add</code></h3>
-<p>Integer addition.</p>
+<p>Returns the sum of <code>a</code> and <code>b</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def add(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-add-key"></a>
 <h3><a href="#add-key" name="add-key" class="anchor"><span class="anchor-link"></span></a><code>add_key</code></h3>
-<p>Insert or replace a key/value pair.</p>
+<p>Returns <code>dict</code> with <code>key</code> set to <code>value</code>. If <code>key</code> was already present, the new key and value replace the old ones. Every other entry is unchanged, and <code>get_key</code> with this <code>key</code> on the result gives <code>Some(value)</code>.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def add_key[a, b](dict: Dict[a, b], key: a, value: b) -&gt; Dict[a, b]
 </code></pre>
 <a id="value-addf"></a>
 <h3><a href="#addf" name="addf" class="anchor"><span class="anchor-link"></span></a><code>addf</code></h3>
-<p>Floating-point addition.</p>
+<p>Returns the floating-point sum of <code>a</code> and <code>b</code>, rounded to the nearest <code>Float64</code>.</p>
 <p>references: <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def addf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-and"></a>
 <h3><a href="#and" name="and" class="anchor"><span class="anchor-link"></span></a><code>and</code></h3>
-<p>Boolean conjunction.</p>
+<p>Boolean conjunction. Returns <code>True</code> if both <code>x</code> and <code>y</code> are <code>True</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def and(x: Bool, y: Bool) -&gt; Bool
 </code></pre>
 <a id="value-and-int"></a>
 <h3><a href="#and-int" name="and-int" class="anchor"><span class="anchor-link"></span></a><code>and_Int</code></h3>
-<p>Bitwise AND.</p>
+<p>Returns the bitwise AND of <code>a</code> and <code>b</code>. The bitwise functions treat a negative <code>Int</code> as two&rsquo;s complement with an endless run of one bits on the left.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def and_Int(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-build-list"></a>
 <h3><a href="#build-list" name="build-list" class="anchor"><span class="anchor-link"></span></a><code>build_List</code></h3>
-<p>Build a list from a right-fold style builder.</p>
+<p>Builds a list by calling <code>fn(cons, nil)</code>, where <code>cons(item, rest)</code> puts one item in front of a list and <code>nil</code> is the empty list. The type of <code>fn</code> hides that it is building a list, so it can make its result only from those two arguments.</p>
+<p>Returns the list <code>fn</code> describes: <code>build_List((cons, nil) -&gt; cons(1, cons(2, nil)))</code> is <code>[1, 2]</code>. For every such <code>fn</code>, <code>foldr_List(build_List(fn), f, z)</code> equals <code>fn(f, z)</code>.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def build_List[a](fn: forall b: *. ((a, b) -&gt; b, b) -&gt; b) -&gt; List[a]
 </code></pre>
 <a id="value-char-list-to-string"></a>
 <h3><a href="#char-list-to-string" name="char-list-to-string" class="anchor"><span class="anchor-link"></span></a><code>char_List_to_String</code></h3>
-<p>Concatenate a list of characters into a string.</p>
+<p>Returns the string made of the characters in <code>chars</code>, in order. An empty list gives <code>&quot;&quot;</code>.</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-list"><code>List</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_List_to_String(chars: List[Char]) -&gt; String
 </code></pre>
 <a id="value-char-to-int"></a>
 <h3><a href="#char-to-int" name="char-to-int" class="anchor"><span class="anchor-link"></span></a><code>char_to_Int</code></h3>
-<p>Unicode code point value for a character.</p>
+<p>Returns the Unicode code point of <code>c</code>, so <code>char_to_Int(.&#39;A&#39;)</code> is 65. The result is from 0 through 0x10FFFF and never a surrogate, and <code>int_to_Char</code> turns it back into <code>c</code>.</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_to_Int(c: Char) -&gt; Int
 </code></pre>
 <a id="value-char-to-string"></a>
 <h3><a href="#char-to-string" name="char-to-string" class="anchor"><span class="anchor-link"></span></a><code>char_to_String</code></h3>
-<p>Convert a character to a one-character string.</p>
+<p>Returns the string that holds only the character <code>c</code>.</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_to_String(c: Char) -&gt; String
 </code></pre>
 <a id="value-clear-dict"></a>
 <h3><a href="#clear-dict" name="clear-dict" class="anchor"><span class="anchor-link"></span></a><code>clear_Dict</code></h3>
-<p>Remove all entries while preserving key ordering.</p>
+<p>Returns a dictionary with no entries that orders its keys as <code>dict</code> does.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def clear_Dict[a, b](dict: Dict[a, b]) -&gt; Dict[a, b]
 </code></pre>
 <a id="value-cmp-bool"></a>
 <h3><a href="#cmp-bool" name="cmp-bool" class="anchor"><span class="anchor-link"></span></a><code>cmp_Bool</code></h3>
+<p>Compares <code>left</code> with <code>right</code>, with <code>False</code> before <code>True</code>. Returns <code>LT</code> if <code>left</code> comes first, <code>EQ</code> if they are the same and <code>GT</code> if <code>right</code> comes first.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Bool(left: Bool, right: Bool) -&gt; Comparison
 </code></pre>
 <a id="value-cmp-char"></a>
 <h3><a href="#cmp-char" name="cmp-char" class="anchor"><span class="anchor-link"></span></a><code>cmp_Char</code></h3>
-<p>Total character comparison in Unicode code-point order.</p>
+<p>Compares <code>c0</code> with <code>c1</code> by Unicode code point.</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Char(c0: Char, c1: Char) -&gt; Comparison
 </code></pre>
 <a id="value-cmp-comparison"></a>
 <h3><a href="#cmp-comparison" name="cmp-comparison" class="anchor"><span class="anchor-link"></span></a><code>cmp_Comparison</code></h3>
+<p>Compares <code>left</code> with <code>right</code>, in the order <code>LT</code>, <code>EQ</code>, <code>GT</code>.</p>
 <p>references: <a href="#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Comparison(left: Comparison, right: Comparison) -&gt; Comparison
 </code></pre>
 <a id="value-cmp-float64"></a>
 <h3><a href="#cmp-float64" name="cmp-float64" class="anchor"><span class="anchor-link"></span></a><code>cmp_Float64</code></h3>
-<p>Total Float64 comparison where all <code>.NaN</code> values are equal and ordered before non-<code>.NaN</code> values.</p>
+<p>Compares <code>a</code> with <code>b</code> in a total order, so it can sort values and order a <code>Dict</code>. All <code>.NaN</code> values are equal and come before every other value, and <code>-0.0</code> equals <code>0.0</code>.</p>
 <p>references: <a href="#type-comparison"><code>Comparison</code></a>, <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Float64(a: Float64, b: Float64) -&gt; Comparison
 </code></pre>
 <a id="value-cmp-int"></a>
 <h3><a href="#cmp-int" name="cmp-int" class="anchor"><span class="anchor-link"></span></a><code>cmp_Int</code></h3>
-<p>Total integer comparison.</p>
+<p>Compares <code>a</code> with <code>b</code> as integers. Returns <code>LT</code> if <code>a &lt; b</code>, <code>EQ</code> if they are equal and <code>GT</code> if <code>a &gt; b</code>.</p>
 <p>references: <a href="#type-comparison"><code>Comparison</code></a>, <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Int(a: Int, b: Int) -&gt; Comparison
 </code></pre>
 <a id="value-cmp-string"></a>
 <h3><a href="#cmp-string" name="cmp-string" class="anchor"><span class="anchor-link"></span></a><code>cmp_String</code></h3>
-<p>Total string comparison in Unicode code-point order.</p>
+<p>Compares <code>str0</code> with <code>str1</code> one character at a time, by Unicode code point. The first difference decides. If one string is a prefix of the other, the shorter one comes first. This is not the alphabetical order of any language.</p>
 <p>references: <a href="#type-comparison"><code>Comparison</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_String(str0: String, str1: String) -&gt; Comparison
 </code></pre>
 <a id="value-concat"></a>
 <h3><a href="#concat" name="concat" class="anchor"><span class="anchor-link"></span></a><code>concat</code></h3>
-<p>Append <code>front</code> and <code>back</code>.</p>
+<p>Returns the items of <code>front</code> followed by the items of <code>back</code>, both in their original order. <code>[*front, *back]</code> means the same. The result shares <code>back</code>, so the cost depends only on the length of <code>front</code>.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def concat[a](front: List[a], back: List[a]) -&gt; List[a]
 </code></pre>
 <a id="value-concat-string"></a>
 <h3><a href="#concat-string" name="concat-string" class="anchor"><span class="anchor-link"></span></a><code>concat_String</code></h3>
-<p>Concatenate a list of strings.</p>
+<p>Returns the strings in <code>items</code> joined in order with nothing between them. An empty list gives <code>&quot;&quot;</code>. Joining a whole list at once is faster than joining two strings at a time.</p>
 <p>references: <a href="#type-list"><code>List</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def concat_String(items: List[String]) -&gt; String
 </code></pre>
 <a id="value-div"></a>
 <h3><a href="#div" name="div" class="anchor"><span class="anchor-link"></span></a><code>div</code></h3>
-<p>Integer division rounded toward negative infinity; total with <code>div(a, 0) == 0</code>.</p>
+<p>Returns <code>a</code> divided by <code>b</code>, rounded toward negative infinity, so <code>div(-7, 2)</code> is <code>-4</code>. It is total: <code>div(a, 0) == 0</code>. For every <code>a</code> and <code>b</code>, <code>a</code> equals <code>b * div(a, b) + mod_Int(a, b)</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def div(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-div-mod"></a>
 <h3><a href="#div-mod" name="div-mod" class="anchor"><span class="anchor-link"></span></a><code>div_mod</code></h3>
-<p>Integer division and modulus computed together; total with <code>div_mod(a, 0) == (0, a)</code>.</p>
+<p>Returns the pair <code>(div(a, b), mod_Int(a, b))</code>, computed together. It is total: <code>div_mod(a, 0) == (0, a)</code>. If the result is <code>(q, r)</code>, then <code>a</code> equals <code>b * q + r</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def div_mod(a: Int, b: Int) -&gt; (Int, Int)
 </code></pre>
 <a id="value-divf"></a>
 <h3><a href="#divf" name="divf" class="anchor"><span class="anchor-link"></span></a><code>divf</code></h3>
-<p>IEEE754 floating-point division; unlike <code>div</code>, dividing by <code>0.0</code> yields <code>∞</code>, <code>-∞</code>, or <code>.NaN</code>.</p>
+<p>Returns <code>a</code> divided by <code>b</code> in floating point, following IEEE 754. Unlike <code>div</code>, dividing by <code>0.0</code> yields <code>∞</code>, <code>-∞</code>, or <code>.NaN</code>.</p>
 <p>references: <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def divf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-empty-dict"></a>
 <h3><a href="#empty-dict" name="empty-dict" class="anchor"><span class="anchor-link"></span></a><code>empty_Dict</code></h3>
-<p>Create an empty dictionary using <code>comp</code> for key ordering.</p>
+<p>Returns a dictionary with no entries whose keys are ordered by <code>comp</code>. Two keys that <code>comp</code> says are <code>EQ</code> are the same key. Every dictionary made from this one by adding and removing keys uses the same order.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a>, <a href="#type-order"><code>Order</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def empty_Dict[a](comp: Order[a]) -&gt; forall b: *. Dict[a, b]
 </code></pre>
 <a id="value-eq-bool"></a>
 <h3><a href="#eq-bool" name="eq-bool" class="anchor"><span class="anchor-link"></span></a><code>eq_Bool</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> are the same <code>Bool</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Bool(left: Bool, right: Bool) -&gt; Bool
 </code></pre>
 <a id="value-eq-char"></a>
 <h3><a href="#eq-char" name="eq-char" class="anchor"><span class="anchor-link"></span></a><code>eq_Char</code></h3>
-<p>Character equality.</p>
+<p>Returns <code>True</code> if <code>c0</code> and <code>c1</code> are the same character.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-char"><code>Char</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Char(c0: Char, c1: Char) -&gt; Bool
 </code></pre>
 <a id="value-eq-comparison"></a>
 <h3><a href="#eq-comparison" name="eq-comparison" class="anchor"><span class="anchor-link"></span></a><code>eq_Comparison</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> are the same <code>Comparison</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Comparison(left: Comparison, right: Comparison) -&gt; Bool
 </code></pre>
 <a id="value-eq-float64"></a>
 <h3><a href="#eq-float64" name="eq-float64" class="anchor"><span class="anchor-link"></span></a><code>eq_Float64</code></h3>
-<p>Float64 equality where <code>-0.0 == 0.0</code> and all <code>.NaN</code> values are equal.</p>
+<p>Returns <code>True</code> if <code>a</code> and <code>b</code> are equal in the order of <code>cmp_Float64</code>. So <code>-0.0 == 0.0</code>, and unlike in IEEE 754 all <code>.NaN</code> values are equal.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Float64(a: Float64, b: Float64) -&gt; Bool
 </code></pre>
 <a id="value-eq-int"></a>
 <h3><a href="#eq-int" name="eq-int" class="anchor"><span class="anchor-link"></span></a><code>eq_Int</code></h3>
-<p>Integer equality.</p>
+<p>Returns <code>True</code> if <code>a</code> and <code>b</code> are the same integer.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Int(a: Int, b: Int) -&gt; Bool
 </code></pre>
 <a id="value-eq-string"></a>
 <h3><a href="#eq-string" name="eq-string" class="anchor"><span class="anchor-link"></span></a><code>eq_String</code></h3>
+<p>Returns <code>True</code> if <code>str0</code> and <code>str1</code> hold the same characters in the same order. Nothing is normalized, so two ways to write the same accented letter can be unequal.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_String(str0: String, str1: String) -&gt; Bool
 </code></pre>
 <a id="value-flat-map-list"></a>
 <h3><a href="#flat-map-list" name="flat-map-list" class="anchor"><span class="anchor-link"></span></a><code>flat_map_List</code></h3>
-<p>Map each item to a list and flatten the result.</p>
+<p>Calls <code>fn</code> on each item of <code>lst</code> and joins the lists it returns, in order. Returns <code>[]</code> if <code>lst</code> is empty or every call returns <code>[]</code>.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def flat_map_List[a, b](lst: List[a], fn: a -&gt; List[b]) -&gt; List[b]
 </code></pre>
 <a id="value-foldl-list"></a>
 <h3><a href="#foldl-list" name="foldl-list" class="anchor"><span class="anchor-link"></span></a><code>foldl_List</code></h3>
 <p>Left fold over a list. Supports the deforestation rewrite: foldr_List(build_List(g), f, x) =&gt; g(f, x) See &ldquo;A Shortcut to Deforestation&rdquo; by Gill et. al.</p>
+<p>Folds a list from left to right.</p>
+<ul>
+  <li><code>lst</code>: the items to fold.</li>
+  <li><code>item</code>: the starting accumulator.</li>
+  <li><code>fn</code>: takes the accumulator so far and the next item, and returns the  new accumulator.</li>
+</ul>
+<p>Returns the last accumulator, <code>fn(... fn(fn(item, x1), x2) ..., xn)</code> for the list <code>[x1, x2, ..., xn]</code>, or <code>item</code> if the list is empty. It runs in constant stack space.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldl_List[a, b](lst: List[a], item: b, fn: (b, a) -&gt; b) -&gt; b
 </code></pre>
 <a id="value-foldr-list"></a>
 <h3><a href="#foldr-list" name="foldr-list" class="anchor"><span class="anchor-link"></span></a><code>foldr_List</code></h3>
-<p>Fold a list from right to left.</p>
+<p>Folds a list from right to left.</p>
+<ul>
+  <li><code>list</code>: the items to fold.</li>
+  <li><code>fn</code>: takes an item and the result for all the items after it, and  returns the result that includes the item.</li>
+  <li><code>acc</code>: the result for the empty list.</li>
+</ul>
+<p>Returns <code>fn(x1, fn(x2, ... fn(xn, acc)))</code> for the list <code>[x1, x2, ..., xn]</code>. It uses stack space proportional to the length of the list, so prefer <code>foldl_List</code> for long lists.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldr_List[a, b](list: List[a], fn: (a, b) -&gt; b, acc: b) -&gt; b
 </code></pre>
 <a id="value-gcd-int"></a>
 <h3><a href="#gcd-int" name="gcd-int" class="anchor"><span class="anchor-link"></span></a><code>gcd_Int</code></h3>
-<p>Greatest common divisor for two integers.</p>
+<p>Returns the greatest common divisor of <code>a</code> and <code>b</code>, which is the largest integer that divides both. <code>gcd_Int(a, 0)</code> is <code>a</code>. If neither argument is negative, neither is the result. Otherwise the result has the sign of <code>b</code>, or the sign of <code>a</code> if <code>b</code> is 0, so <code>gcd_Int(-4, -3)</code> is <code>-1</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def gcd_Int(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-get-key"></a>
 <h3><a href="#get-key" name="get-key" class="anchor"><span class="anchor-link"></span></a><code>get_key</code></h3>
-<p>Look up the value associated with <code>key</code>.</p>
+<p>Returns <code>Some</code> of the value stored for <code>key</code> in <code>dict</code>, or <code>None</code> if <code>key</code> is not present.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a>, <a href="#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_key[a, b](dict: Dict[a, b], key: a) -&gt; Option[b]
 </code></pre>
 <a id="value-implies"></a>
 <h3><a href="#implies" name="implies" class="anchor"><span class="anchor-link"></span></a><code>implies</code></h3>
-<p>Boolean implication.</p>
+<p>Boolean implication. Returns <code>False</code> only if <code>x</code> is <code>True</code> and <code>y</code> is <code>False</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def implies(x: Bool, y: Bool) -&gt; Bool
 </code></pre>
 <a id="value-int-dict"></a>
 <h3><a href="#int-dict" name="int-dict" class="anchor"><span class="anchor-link"></span></a><code>int_Dict</code></h3>
-<p>An empty dictionary ordered by integer keys.</p>
+<p>An empty dictionary with <code>Int</code> keys, ordered by <code>cmp_Int</code>.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a>, <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">int_Dict: forall a: *. Dict[Int, a]
 </code></pre>
 <a id="value-int-to-char"></a>
 <h3><a href="#int-to-char" name="int-to-char" class="anchor"><span class="anchor-link"></span></a><code>int_to_Char</code></h3>
-<p>Convert a Unicode code point to a character.</p>
+<p>Returns <code>Some</code> of the character with Unicode code point <code>code_point</code>. Returns <code>None</code> if there is no such character, because <code>code_point</code> is negative, is above 0x10FFFF or is a surrogate (0xD800 through 0xDFFF).</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-int"><code>Int</code></a>, <a href="#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_Char(code_point: Int) -&gt; Option[Char]
 </code></pre>
 <a id="value-int-to-string"></a>
 <h3><a href="#int-to-string" name="int-to-string" class="anchor"><span class="anchor-link"></span></a><code>int_to_String</code></h3>
-<p>Convert an integer to its base-10 string form.</p>
+<p>Returns <code>i</code> in base 10, with a leading <code>-</code> if it is negative and no leading zeros. <code>string_to_Int</code> turns the result back into <code>Some(i)</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_String(i: Int) -&gt; String
 </code></pre>
 <a id="value-items"></a>
 <h3><a href="#items" name="items" class="anchor"><span class="anchor-link"></span></a><code>items</code></h3>
-<p>Return dictionary items in key order.</p>
+<p>Returns the entries of <code>dict</code> as <code>(key, value)</code> pairs. The keys are in increasing order and none appears twice.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a>, <a href="#type-list"><code>List</code></a>, <a href="#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def items[a, b](dict: Dict[a, b]) -&gt; List[(a, b)]
 </code></pre>
 <a id="value-length-list"></a>
 <h3><a href="#length-list" name="length-list" class="anchor"><span class="anchor-link"></span></a><code>length_List</code></h3>
-<p>Count the number of items in a list.</p>
+<p>Returns the number of items in <code>lst</code>. The result is never negative. It walks the whole list, so it takes time proportional to that length.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def length_List[a](lst: List[a]) -&gt; Int
 </code></pre>
 <a id="value-length-string"></a>
 <h3><a href="#length-string" name="length-string" class="anchor"><span class="anchor-link"></span></a><code>length_String</code></h3>
-<p>Count Unicode code points in a string.</p>
+<p>Returns the number of Unicode code points in <code>s</code>, which is the number of <code>Char</code> values. The result is never negative. It walks the whole string, so it takes time proportional to that length.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def length_String(s: String) -&gt; Int
 </code></pre>
 <a id="value-map-list"></a>
 <h3><a href="#map-list" name="map-list" class="anchor"><span class="anchor-link"></span></a><code>map_List</code></h3>
-<p>Map each item in <code>lst</code> with <code>fn</code>.</p>
+<p>Returns a list of the same length as <code>lst</code> that holds <code>fn(item)</code> for each <code>item</code>, in the same order.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map_List[a, b](lst: List[a], fn: a -&gt; b) -&gt; List[b]
 </code></pre>
 <a id="value-mod-int"></a>
 <h3><a href="#mod-int" name="mod-int" class="anchor"><span class="anchor-link"></span></a><code>mod_Int</code></h3>
-<p>Integer modulus paired with <code>div</code>; total with <code>mod_Int(a, 0) == a</code>.</p>
+<p>Returns the remainder that goes with <code>div(a, mod)</code>. If <code>mod</code> is not 0, the result is either 0 or has the sign of <code>mod</code>, and it is closer to 0 than <code>mod</code> is: <code>mod_Int(-7, 2)</code> is <code>1</code> and <code>mod_Int(7, -2)</code> is <code>-1</code>. It is total: <code>mod_Int(a, 0) == a</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mod_Int(a: Int, mod: Int) -&gt; Int
 </code></pre>
 <a id="value-mul"></a>
 <h3><a href="#mul" name="mul" class="anchor"><span class="anchor-link"></span></a><code>mul</code></h3>
-<p>Integer multiplication.</p>
+<p>Returns the product of <code>a</code> and <code>b</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mul(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-mulf"></a>
 <h3><a href="#mulf" name="mulf" class="anchor"><span class="anchor-link"></span></a><code>mulf</code></h3>
-<p>Floating-point multiplication.</p>
+<p>Returns the floating-point product of <code>a</code> and <code>b</code>, rounded to the nearest <code>Float64</code>.</p>
 <p>references: <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mulf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-not"></a>
 <h3><a href="#not" name="not" class="anchor"><span class="anchor-link"></span></a><code>not</code></h3>
-<p>Boolean negation.</p>
+<p>Boolean negation. Returns <code>False</code> if <code>x</code> is <code>True</code> and <code>True</code> if <code>x</code> is <code>False</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def not(x: Bool) -&gt; Bool
 </code></pre>
 <a id="value-not-int"></a>
 <h3><a href="#not-int" name="not-int" class="anchor"><span class="anchor-link"></span></a><code>not_Int</code></h3>
-<p>Bitwise NOT.</p>
+<p>Returns <code>a</code> with every bit flipped. In two&rsquo;s complement that is <code>-a - 1</code>, so <code>not_Int(0)</code> is <code>-1</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def not_Int(a: Int) -&gt; Int
 </code></pre>
 <a id="value-or"></a>
 <h3><a href="#or" name="or" class="anchor"><span class="anchor-link"></span></a><code>or</code></h3>
-<p>Boolean disjunction.</p>
+<p>Boolean disjunction. Returns <code>True</code> if at least one of <code>x</code> and <code>y</code> is <code>True</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def or(x: Bool, y: Bool) -&gt; Bool
 </code></pre>
 <a id="value-or-int"></a>
 <h3><a href="#or-int" name="or-int" class="anchor"><span class="anchor-link"></span></a><code>or_Int</code></h3>
-<p>Bitwise OR.</p>
+<p>Returns the bitwise OR of <code>a</code> and <code>b</code>, in two&rsquo;s complement as for <code>and_Int</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def or_Int(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-partition-string"></a>
 <h3><a href="#partition-string" name="partition-string" class="anchor"><span class="anchor-link"></span></a><code>partition_String</code></h3>
-<p>if this returns Some((a, b)) then arg == concat_String([a, sep, b]) a and b are always proper substrings, so partition_String(a, &quot;&quot;) == None this matches from the left, so partition_String(a, sep) == None</p>
+<p>Splits <code>arg</code> around the first place where <code>sep</code> occurs. If this returns <code>Some((a, b))</code>, then:</p>
+<ul>
+  <li><code>arg</code> equals <code>concat_String([a, sep, b])</code>.</li>
+  <li><code>a</code> does not contain <code>sep</code>, so <code>partition_String(a, sep)</code> is <code>None</code>.</li>
+  <li><code>a</code> and <code>b</code> are both shorter than <code>arg</code>. Either can be empty.</li>
+</ul>
+<p>Returns <code>None</code> if <code>sep</code> does not occur in <code>arg</code> or if <code>sep</code> is <code>&quot;&quot;</code>.</p>
 <p>references: <a href="#type-option"><code>Option</code></a>, <a href="#type-string"><code>String</code></a>, <a href="#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def partition_String(arg: String, sep: String) -&gt; Option[(String, String)]
 </code></pre>
 <a id="value-popcount-int"></a>
 <h3><a href="#popcount-int" name="popcount-int" class="anchor"><span class="anchor-link"></span></a><code>popcount_Int</code></h3>
-<p>Number of bits that differ from the sign bit.</p>
+<p>Returns the number of bits of <code>a</code> that differ from its sign bit. That is the number of one bits if <code>a &gt;= 0</code> and the number of zero bits if <code>a &lt; 0</code>. The result is never negative, and <code>popcount_Int(a)</code> equals <code>popcount_Int(not_Int(a))</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def popcount_Int(a: Int) -&gt; Int
 </code></pre>
 <a id="value-range"></a>
 <h3><a href="#range" name="range" class="anchor"><span class="anchor-link"></span></a><code>range</code></h3>
-<p>Build <code>[0, 1, ..., exclusiveUpper - 1]</code>.</p>
+<p>Returns the integers from 0 up to but not including <code>exclusiveUpper</code>, in increasing order: <code>range(3)</code> is <code>[0, 1, 2]</code>. Returns <code>[]</code> if <code>exclusiveUpper</code> is zero or negative. Otherwise the length of the result is <code>exclusiveUpper</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def range(exclusiveUpper: Int) -&gt; List[Int]
 </code></pre>
 <a id="value-remove-key"></a>
 <h3><a href="#remove-key" name="remove-key" class="anchor"><span class="anchor-link"></span></a><code>remove_key</code></h3>
-<p>Remove a key from the dictionary (no-op if missing).</p>
+<p>Returns <code>dict</code> without the entry for <code>key</code>. Every other entry is unchanged. If <code>key</code> is not present, the result has the same entries as <code>dict</code>.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_key[a, b](dict: Dict[a, b], key: a) -&gt; Dict[a, b]
 </code></pre>
 <a id="value-replicate-list"></a>
 <h3><a href="#replicate-list" name="replicate-list" class="anchor"><span class="anchor-link"></span></a><code>replicate_List</code></h3>
-<p>Repeat <code>item</code> <code>cnt</code> times.</p>
+<p>Returns a list of <code>cnt</code> copies of <code>item</code>, or <code>[]</code> if <code>cnt</code> is zero or negative.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def replicate_List[a](item: a, cnt: Int) -&gt; List[a]
 </code></pre>
 <a id="value-reverse"></a>
 <h3><a href="#reverse" name="reverse" class="anchor"><span class="anchor-link"></span></a><code>reverse</code></h3>
-<p>Reverse a list.</p>
+<p>Returns the items of <code>as</code> in the opposite order.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def reverse[a](as: List[a]) -&gt; List[a]
 </code></pre>
 <a id="value-reverse-concat"></a>
 <h3><a href="#reverse-concat" name="reverse-concat" class="anchor"><span class="anchor-link"></span></a><code>reverse_concat</code></h3>
-<p>Reverse <code>front</code> and prepend it to <code>back</code>.</p>
+<p>Returns the items of <code>front</code> in reverse order followed by the items of <code>back</code>: <code>reverse_concat([1, 2], [3])</code> is <code>[2, 1, 3]</code>. The result shares <code>back</code>, so the cost depends only on the length of <code>front</code>.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def reverse_concat[a](front: List[a], back: List[a]) -&gt; List[a]
 </code></pre>
 <a id="value-rpartition-string"></a>
 <h3><a href="#rpartition-string" name="rpartition-string" class="anchor"><span class="anchor-link"></span></a><code>rpartition_String</code></h3>
-<p>if this returns Some((a, b)) then arg == concat_String([a, sep, b]) a and b are always proper substrings, so rpartition_String(a, &quot;&quot;) == None this matches from the right, so partition_String(b, sep) == None</p>
+<p>Splits <code>arg</code> around the last place where <code>sep</code> occurs. If this returns <code>Some((a, b))</code>, then:</p>
+<ul>
+  <li><code>arg</code> equals <code>concat_String([a, sep, b])</code>.</li>
+  <li><code>b</code> does not contain <code>sep</code>, so <code>partition_String(b, sep)</code> is <code>None</code>.</li>
+  <li><code>a</code> and <code>b</code> are both shorter than <code>arg</code>. Either can be empty.</li>
+</ul>
+<p>Returns <code>None</code> if <code>sep</code> does not occur in <code>arg</code> or if <code>sep</code> is <code>&quot;&quot;</code>.</p>
 <p>references: <a href="#type-option"><code>Option</code></a>, <a href="#type-string"><code>String</code></a>, <a href="#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def rpartition_String(arg: String, sep: String) -&gt; Option[(String, String)]
 </code></pre>
 <a id="value-shift-left-int"></a>
 <h3><a href="#shift-left-int" name="shift-left-int" class="anchor"><span class="anchor-link"></span></a><code>shift_left_Int</code></h3>
-<p>Bitwise left shift: arg * 2^shift. A negative shift is a right shift by -shift. Shifting 0 gives 0 for any shift. A left shift of a nonzero value by n needs about n bits, so a shift too large to hold in memory fails at runtime, as building any value that is too large does.</p>
+<p>Returns <code>arg</code> shifted left by <code>shift</code> bits, which is <code>arg</code> times 2 to the power <code>shift</code>. A negative <code>shift</code> is a right shift by <code>-shift</code>. Shifting 0 gives 0 for any <code>shift</code>.</p>
+<p>A left shift of a nonzero value by n needs about n bits, so a shift too large to hold in memory fails at runtime, as building any value that is too large does.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_left_Int(arg: Int, shift: Int) -&gt; Int
 </code></pre>
 <a id="value-shift-right-int"></a>
 <h3><a href="#shift-right-int" name="shift-right-int" class="anchor"><span class="anchor-link"></span></a><code>shift_right_Int</code></h3>
-<p>Bitwise right shift: arg / 2^shift, rounded toward negative infinity, so a shift past every bit gives 0 for arg &gt;= 0 and -1 for arg &lt; 0. A negative shift is a left shift by -shift (see shift_left_Int).</p>
+<p>Returns <code>arg</code> shifted right by <code>shift</code> bits, which is <code>arg</code> divided by 2 to the power <code>shift</code> and rounded toward negative infinity. A shift past every bit gives 0 for <code>arg &gt;= 0</code> and -1 for <code>arg &lt; 0</code>. A negative <code>shift</code> is a left shift by <code>-shift</code> (see <code>shift_left_Int</code>).</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def shift_right_Int(arg: Int, shift: Int) -&gt; Int
 </code></pre>
 <a id="value-string-dict"></a>
 <h3><a href="#string-dict" name="string-dict" class="anchor"><span class="anchor-link"></span></a><code>string_Dict</code></h3>
-<p>An empty dictionary ordered by string keys, equivalent to {}.</p>
+<p>An empty dictionary with <code>String</code> keys, ordered by <code>cmp_String</code>. It is equivalent to <code>{}</code>.</p>
 <p>references: <a href="#type-dict"><code>Dict</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">string_Dict: forall a: *. Dict[String, a]
 </code></pre>
 <a id="value-string-order"></a>
 <h3><a href="#string-order" name="string-order" class="anchor"><span class="anchor-link"></span></a><code>string_Order</code></h3>
-<p>Ordering instance for strings.</p>
+<p>The <code>Order</code> of <code>cmp_String</code>. The dictionary literal <code>{}</code> uses it.</p>
 <p>references: <a href="#type-order"><code>Order</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">string_Order: Order[String]
 </code></pre>
 <a id="value-string-to-int"></a>
 <h3><a href="#string-to-int" name="string-to-int" class="anchor"><span class="anchor-link"></span></a><code>string_to_Int</code></h3>
-<p>Parse a base-10 integer from a string: an optional &ldquo;-&rdquo; then one or more ASCII digits 0-9, and nothing else (no &ldquo;+&rdquo;, spaces, or other scripts&rsquo; digits).</p>
+<p>Parses <code>s</code> as a base-10 integer: an optional <code>-</code> and then one or more ASCII digits 0-9. Returns <code>None</code> for anything else, including <code>&quot;&quot;</code>, a <code>+</code>, spaces and the digits of other scripts. Leading zeros are allowed.</p>
 <p>references: <a href="#type-int"><code>Int</code></a>, <a href="#type-option"><code>Option</code></a>, <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Int(s: String) -&gt; Option[Int]
 </code></pre>
 <a id="value-sub"></a>
 <h3><a href="#sub" name="sub" class="anchor"><span class="anchor-link"></span></a><code>sub</code></h3>
-<p>Integer subtraction.</p>
+<p>Returns <code>a</code> minus <code>b</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sub(a: Int, b: Int) -&gt; Int
 </code></pre>
 <a id="value-subf"></a>
 <h3><a href="#subf" name="subf" class="anchor"><span class="anchor-link"></span></a><code>subf</code></h3>
-<p>Floating-point subtraction.</p>
+<p>Returns <code>a</code> minus <code>b</code> in floating point, rounded to the nearest <code>Float64</code>.</p>
 <p>references: <a href="#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def subf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-tail-or-empty-string"></a>
 <h3><a href="#tail-or-empty-string" name="tail-or-empty-string" class="anchor"><span class="anchor-link"></span></a><code>tail_or_empty_String</code></h3>
-<p>if arg is empty this returns &quot;&quot;, otherwise it drops exactly one codepoint (equivalent to the tail from uncons_String, but without constructing Option/Tuple)</p>
+<p>Returns <code>arg</code> without its first character, or <code>&quot;&quot;</code> if <code>arg</code> is empty. This is the second item of <code>uncons_String(arg)</code>, without the cost of building the <code>Option</code> and the tuple.</p>
 <p>references: <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def tail_or_empty_String(arg: String) -&gt; String
 </code></pre>
 <a id="value-trace"></a>
 <h3><a href="#trace" name="trace" class="anchor"><span class="anchor-link"></span></a><code>trace</code></h3>
-<p>Emit a debug trace prefixed with <code>prefix</code>, then return <code>item</code>.</p>
+<p>Returns <code>item</code> unchanged, and prints a line that starts with <code>prefix</code> to standard output when it is evaluated. The evaluator and generated Python also print <code>item</code> on that line. Compiled C prints only <code>prefix</code>.</p>
+<p>Use it for debugging only. The compiler treats it as a pure function, so do not count on when or how often the line is printed. For output that a program relies on, use <code>Bosatsu/IO/Std</code>.</p>
 <p>references: <a href="#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def trace[a](prefix: String, item: a) -&gt; a
 </code></pre>
 <a id="value-uncons-string"></a>
 <h3><a href="#uncons-string" name="uncons-string" class="anchor"><span class="anchor-link"></span></a><code>uncons_String</code></h3>
-<p>if this returns Some((h, t)) then arg == concat_String([char_to_String(h), t]) h is exactly one codepoint and t is the remaining suffix</p>
+<p>Splits off the first character of <code>arg</code>. Returns <code>None</code> if <code>arg</code> is <code>&quot;&quot;</code>. If this returns <code>Some((h, t))</code>, then <code>h</code> is exactly one code point, <code>t</code> is the rest of the string and <code>arg</code> equals <code>concat_String([char_to_String(h), t])</code>.</p>
 <p>references: <a href="#type-char"><code>Char</code></a>, <a href="#type-option"><code>Option</code></a>, <a href="#type-string"><code>String</code></a>, <a href="#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def uncons_String(arg: String) -&gt; Option[(Char, String)]
 </code></pre>
 <a id="value-xor"></a>
 <h3><a href="#xor" name="xor" class="anchor"><span class="anchor-link"></span></a><code>xor</code></h3>
-<p>Boolean exclusive or.</p>
+<p>Boolean exclusive or. Returns <code>True</code> if exactly one of <code>x</code> and <code>y</code> is <code>True</code>.</p>
 <p>references: <a href="#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def xor(x: Bool, y: Bool) -&gt; Bool
 </code></pre>
 <a id="value-xor-int"></a>
 <h3><a href="#xor-int" name="xor-int" class="anchor"><span class="anchor-link"></span></a><code>xor_Int</code></h3>
-<p>Bitwise XOR.</p>
+<p>Returns the bitwise exclusive OR of <code>a</code> and <code>b</code>, in two&rsquo;s complement as for <code>and_Int</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def xor_Int(a: Int, b: Int) -&gt; Int
 </code></pre>

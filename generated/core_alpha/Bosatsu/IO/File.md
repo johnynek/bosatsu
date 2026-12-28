@@ -44,10 +44,18 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 
 ### `CreationMode`
 
-Apply permissions at creation. On POSIX, Private requests 0600 for
-files or 0700 for directories. The host can restrict access further.
-If a policy is unsupported, DefaultPermissions accepts host defaults.
-Do not make this substitution when private access is required.
+The permissions of a new file or directory. They are applied as it is
+created, so there is no moment when others have more access. Existing
+files keep theirs.
+
+- `Private`: only the owner has access. On POSIX this requests 0600 for
+  files or 0700 for directories.
+- `DefaultPermissions`: whatever the host gives a new file.
+- `WithMode(mode)`: these permission bits, on POSIX.
+
+The host can restrict access further, as the umask does. If a policy is
+unsupported, `DefaultPermissions` accepts host defaults. Do not make this
+substitution when private access is required.
 
 ```bosatsu
 type CreationMode
@@ -62,6 +70,13 @@ type CreationMode
 <a id="type-filekind"></a>
 
 ### `FileKind`
+
+What an entry of a directory is.
+
+- `File`: a regular file.
+- `Dir`: a directory.
+- `Symlink`: a symbolic link, whatever it points to.
+- `Other`: anything else, such as a socket or a device.
 
 ```bosatsu
 type FileKind
@@ -78,6 +93,15 @@ type FileKind
 
 ### `FileStat`
 
+What the host knows about a file, a directory or another entry at one
+moment.
+
+- `kind`: what it is.
+- `size_bytes`: the length of a regular file in bytes. For anything else
+  it depends on the host.
+- `mtime`: when the contents last changed.
+- `posix_mode`: its permission bits, or `None` on a host that has none.
+
 ```bosatsu
 type FileStat
 ```
@@ -89,6 +113,21 @@ type FileStat
 <a id="type-openmode"></a>
 
 ### `OpenMode`
+
+What a file is opened for.
+
+- `Read`: read from the start. The file must exist.
+- `WriteExisting`: write from the start. The file must exist.
+- `ReadWriteExisting`: read and write from the start. The file must exist.
+- `AppendExisting`: write at the end. The file must exist.
+- `AppendOrCreate(permissions)`: write at the end. A missing file is
+  created with `permissions`.
+- `CreateNew(permissions)`: create the file with `permissions` and write
+  it. The name must not be in use.
+
+A missing file gives `NotFound`, and `CreateNew` on a name in use gives
+`AlreadyExists`. No mode empties an existing file. Call `truncate` for
+that, or `replace_file` to change the contents in one step.
 
 ```bosatsu
 type OpenMode
@@ -107,6 +146,11 @@ type OpenMode
 
 ### `PosixMode`
 
+The permission bits of a file or a directory on POSIX: a number from 0
+through 4095, usually written in octal. The low nine bits say whether the
+owner, the group and everyone else can read, write and execute. The three
+above them are the special bits. Make one with `int_to_PosixMode`.
+
 ```bosatsu
 type PosixMode
 ```
@@ -114,6 +158,11 @@ type PosixMode
 <a id="type-renamemode"></a>
 
 ### `RenameMode`
+
+What `rename` does when the new name is already in use.
+
+- `NoReplace`: fail with `AlreadyExists` and change nothing.
+- `ReplaceExisting`: replace the old entry in one atomic step.
 
 ```bosatsu
 type RenameMode
@@ -127,6 +176,11 @@ type RenameMode
 <a id="type-tempfile"></a>
 
 ### `TempFile`
+
+A new temporary file.
+
+- `path`: its name.
+- `handle`: the handle that created it, open for reading and writing.
 
 ```bosatsu
 type TempFile
@@ -142,10 +196,12 @@ type TempFile
 
 ### `canonicalize`
 
-Resolve symlinks, "." and ".." to an absolute path. A missing component
-or dangling link gives NotFound. Use this snapshot for display or a cache
-key. A later lookup can resolve elsewhere. For confinement, open a trusted
-directory and descend with *_at. For identity use same_file.
+Succeeds with the absolute path of what `path` names, with symlinks, `.`
+and `..` resolved. A missing component or dangling link gives `NotFound`.
+
+Use this snapshot for display or a cache key. A later lookup can resolve
+elsewhere. For confinement, open a trusted directory and descend with the
+`_at` functions. For identity use `same_file`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -157,9 +213,12 @@ def canonicalize(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/E
 
 ### `create_dir`
 
-Create one directory. An existing entry is an error. If the mode is
-unsupported, `create_dir(path, DefaultPermissions)` accepts host
-defaults. This is unsuitable when private access is required.
+Creates the directory `path` with these `permissions`. Its parent must
+exist. A name in use gives `AlreadyExists`, even if it is a directory. To
+create the parents too, use `ensure_dirs`.
+
+If the mode is unsupported, `create_dir(path, DefaultPermissions)` accepts
+host defaults. This is unsuitable when private access is required.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode), [`Unit`](../Predef.html#type-unit)
 
@@ -171,9 +230,16 @@ def create_dir(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosats
 
 ### `create_dir_at`
 
-Create one child in the open directory. If unsupported, use
-`create_dir(path_join(base, name), permissions)` for a validated name
-under a trusted stable base. Parent lookup can follow symlinks.
+Creates a directory in an open directory.
+
+- `dir`: the open directory, from `open_dir` or `with_dir`.
+- `name`: the name of the new directory in `dir`. It must satisfy
+  `is_file_name`. A name in use gives `AlreadyExists`.
+- `permissions`: the permissions of the new directory.
+
+If unsupported, use `create_dir(path_join(base, name), permissions)` for a
+validated name under a trusted stable base. Parent lookup can follow
+symlinks.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode), [`Unit`](../Predef.html#type-unit)
 
@@ -185,9 +251,14 @@ def create_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, p
 
 ### `create_file`
 
-Create exclusively. If the requested permissions are unsupported,
-`create_file(path, DefaultPermissions)` retains exclusivity but uses
-host defaults. Keep the error if privacy or no-follow open is required.
+Creates the file `path` with these `permissions` and succeeds with a
+handle for writing it. If the name is already in use, even by a symlink,
+it fails with `AlreadyExists`. This is `open_file` with `CreateNew`, and
+the caller must `close` the handle.
+
+If the requested permissions are unsupported,
+`create_file(path, DefaultPermissions)` retains exclusivity but uses host
+defaults. Keep the error if privacy or no-follow open is required.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -199,9 +270,17 @@ def create_file(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosat
 
 ### `create_file_at`
 
-Create one child exclusively. If unsupported, use
-`create_file(path_join(base, name), permissions)` for a validated name
-under a trusted stable base. The parent can change between lookups.
+Creates a file in an open directory and succeeds with a handle for writing
+it, which the caller must `close`.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the file in `dir`. It must satisfy `is_file_name`. A
+  name in use gives `AlreadyExists`.
+- `permissions`: the permissions of the new file.
+
+If unsupported, use `create_file(path_join(base, name), permissions)` for
+a validated name under a trusted stable base. The parent can change
+between lookups.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -213,9 +292,13 @@ def create_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, 
 
 ### `create_hard_link`
 
-Create a second name for an existing file or symlink. A symlink itself
-gets the new name. Directories are errors, a name in use gives AlreadyExists
-and crossing filesystems gives CrossDeviceLink. Never replaces a name.
+Gives the file `existing` the second name `link`. Both names then stand
+for the same file, so writing through one shows in the other, and removing
+one leaves the other.
+
+If `existing` is a symlink, the symlink itself gets the new name.
+Directories are errors, a name in use gives `AlreadyExists` and crossing
+filesystems gives `CrossDeviceLink`. It never replaces a name.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -227,8 +310,17 @@ def create_hard_link(existing: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Pat
 
 ### `create_hard_link_at`
 
-Link one child into an open directory. If unsupported, create_hard_link
-resolves both parents again and requires trusted, stable paths.
+Gives a file a second name, as `create_hard_link` does, using open
+directories.
+
+- `existing_dir`, `existing_name`: the directory and name of the file.
+- `link_dir`, `link_name`: the directory and name to add. The directory
+  can be the same one.
+
+Both names must satisfy `is_file_name`.
+
+If unsupported, `create_hard_link` resolves both parents again and
+requires trusted, stable paths.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -245,9 +337,14 @@ def create_hard_link_at(
 
 ### `create_symlink`
 
-Create a symlink exclusively. The target is stored byte for byte and may
-be missing. A relative target is interpreted from the link's directory
-when followed. Use a trusted parent path. An existing entry is AlreadyExists.
+Creates a symbolic link.
+
+- `target`: what the link points to. It is stored byte for byte and may be
+  missing. A relative target is interpreted from the link's directory when
+  followed, not from the working directory.
+- `link`: the name of the link. A name in use gives `AlreadyExists`.
+
+Use a trusted parent path.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -259,8 +356,12 @@ def create_symlink(target: Bosatsu/IO/Path::Path, link: Bosatsu/IO/Path::Path) -
 
 ### `create_symlink_at`
 
-Create one link in an open directory. Only name must be a single ordinary
-file name. The target can be absolute or contain parent components.
+Creates a symbolic link in an open directory.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the link in `dir`. It must satisfy `is_file_name`.
+- `target`: what the link points to. It can be absolute or contain parent
+  components.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -272,9 +373,18 @@ def create_symlink_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Pat
 
 ### `create_temp_dir`
 
-Create a private temporary directory. If unsupported, use
-`create_dir(path, DefaultPermissions)` for a caller-chosen name only
-when the host defaults are acceptable. This gives no privacy guarantee.
+Creates a new empty directory with a name nobody can guess, which only the
+owner can access. Succeeds with its path. The caller must remove it, for
+example with `remove_tree`.
+
+- `dir`: the directory to create it in, or `None` for the host's directory
+  for temporary files.
+- `prefix`: text to start the name with. It can be empty. A slash, a
+  backslash or a control character gives `InvalidArgument`.
+
+If unsupported, use `create_dir(path, DefaultPermissions)` for a
+caller-chosen name only when the host defaults are acceptable. This gives
+no privacy guarantee.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
 
@@ -286,10 +396,22 @@ def create_temp_dir(dir: Option[Bosatsu/IO/Path::Path], prefix: String) -> Bosat
 
 ### `create_temp_file`
 
-Create a private file and return its original read/write handle.
-If suffixes are unsupported, pass an empty suffix. If private creation
-is unsupported, keep sensitive data in memory. For non-sensitive output
-use `create_file(path, DefaultPermissions)` with a caller-chosen name.
+Creates a new empty file with a name nobody can guess, which only the
+owner can access.
+
+- `dir`: the directory to create it in, or `None` for the host's directory
+  for temporary files.
+- `prefix`: text to start the name with. It can be empty.
+- `suffix`: text to end the name with, such as `.json`. It can be empty.
+
+Succeeds with the path and a handle open for reading and writing. The
+caller must close the handle and remove the file. `with_temp_file` does
+both. A slash, a backslash or a control character in `prefix` or `suffix`
+gives `InvalidArgument`.
+
+If suffixes are unsupported, pass an empty suffix. If private creation is
+unsupported, keep sensitive data in memory. For non-sensitive output use
+`create_file(path, DefaultPermissions)` with a caller-chosen name.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string), [`TempFile`](#type-tempfile)
 
@@ -301,10 +423,16 @@ def create_temp_file(dir: Option[Bosatsu/IO/Path::Path], prefix: String, suffix:
 
 ### `ensure_dirs`
 
-Create missing directories by ordinary path lookup, following directory
-symlinks. Use trusted paths only. Existing permissions stay unchanged.
-If the mode is unsupported, `ensure_dirs(path, DefaultPermissions)`
-accepts host defaults. Use `ensure_dirs_no_follow` to reject symlinks.
+Creates the directory `path` and any of its parents that are missing. It
+succeeds if they already exist, and leaves their permissions unchanged.
+New ones get `permissions`. A path with a `..` component is rejected
+before anything is created, and an IO error can leave some of the
+directories in place.
+
+It uses ordinary path lookup and follows directory symlinks, so use
+trusted paths only. If the mode is unsupported,
+`ensure_dirs(path, DefaultPermissions)` accepts host defaults. Use
+`ensure_dirs_no_follow` to reject symlinks.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode), [`Unit`](../Predef.html#type-unit)
 
@@ -316,10 +444,14 @@ def ensure_dirs(path: Bosatsu/IO/Path::Path, permissions: CreationMode) -> Bosat
 
 ### `ensure_dirs_no_follow`
 
-Create missing directories through open parents without following
-symlinks. If unsupported, use `ensure_dirs(path, permissions)` only
-when the whole path is trusted and following links is acceptable.
-Both operations reject parent traversal and can leave partial progress.
+Creates the directory `path` and any of its parents that are missing, as
+`ensure_dirs` does, but fails if any component is a symlink. New
+directories get `permissions`. It goes down through open parents, so a
+directory replaced meanwhile cannot redirect it.
+
+If unsupported, use `ensure_dirs(path, permissions)` only when the whole
+path is trusted and following links is acceptable. Both operations reject
+parent traversal and can leave partial progress.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode), [`Unit`](../Predef.html#type-unit)
 
@@ -331,6 +463,10 @@ def ensure_dirs_no_follow(path: Bosatsu/IO/Path::Path, permissions: CreationMode
 
 ### `int_to_PosixMode`
 
+Returns `Some` of the mode with these `bits`, or `None` if `bits` is not
+from 0 through 4095. For example, `int_to_PosixMode(0o644)` lets the owner
+write and everyone read.
+
 references: [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option), [`PosixMode`](#type-posixmode)
 
 ```bosatsu
@@ -341,9 +477,13 @@ def int_to_PosixMode(bits: Int) -> Option[PosixMode]
 
 ### `list_dir`
 
-List joined paths in native spelling order. This is the portable
-directory listing operation. Entries may change before a later lookup.
-On hosts without filesystem IO, take a list of paths as input.
+Succeeds with the entries of the directory `path`, each joined to `path`,
+so they can be opened directly. They are sorted by the bytes of their
+names, and `.` and `..` are left out.
+
+This is the portable directory listing operation. Entries may change
+before a later lookup. On hosts without filesystem IO, take a list of
+paths as input.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list)
 
@@ -355,9 +495,12 @@ def list_dir(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error
 
 ### `list_dir_at`
 
-List bare names relative to an open directory. If unsupported, use
-`list_dir(base)` with the original trusted path. It resolves the base
-again and returns joined paths instead of bare names.
+Succeeds with the names of the entries of the open directory `dir`. They
+are bare names, for the `_at` functions. They are sorted by their bytes,
+and `.` and `..` are left out.
+
+If unsupported, use `list_dir(base)` with the original trusted path. It
+resolves the base again and returns joined paths instead of bare names.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list)
 
@@ -369,9 +512,18 @@ def list_dir_at(dir: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO
 
 ### `open_at`
 
-Open one child through a directory handle. If unsupported, use
-`open_file(path_join(base, name), mode)` only with a trusted stable
-base and a validated name. Ancestors are resolved again.
+Opens a file in an open directory. It works even if the directory has
+moved, and never follows a symlink.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the file in `dir`. It must satisfy `is_file_name`,
+  or the result is `InvalidArgument`.
+- `mode`: what to open it for.
+
+Succeeds with a handle that the caller must `close`.
+
+If unsupported, use `open_file(path_join(base, name), mode)` only with a
+trusted stable base and a validated name. Ancestors are resolved again.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -383,9 +535,13 @@ def open_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mode: O
 
 ### `open_dir`
 
-Open a directory without following a final symlink. If directory
-handles are unsupported, use `list_dir(path)` to enumerate by name
-or `stat(path)` to inspect the entry. Neither pins the directory.
+Opens the directory `path` and succeeds with a handle for the `_at`
+functions. The handle keeps standing for the same directory if it is
+renamed. If `path` itself is a symlink, it fails. The caller must `close`
+the handle. Prefer `with_dir`.
+
+If directory handles are unsupported, use `list_dir(path)` to enumerate by
+name or `stat(path)` to inspect the entry. Neither pins the directory.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -397,9 +553,14 @@ def open_dir(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error
 
 ### `open_dir_at`
 
-Open one child directory. If unsupported, use
-`list_dir(path_join(base, name))` to enumerate a validated child
-under a trusted stable base. Path lookup can follow symlinks.
+Opens the directory `name` in the open directory `dir` and succeeds with
+its handle, which the caller must `close`. It does not follow a symlink.
+`name` must satisfy `is_file_name`. Going down one name at a time this way
+cannot leave the first directory.
+
+If unsupported, use `list_dir(path_join(base, name))` to enumerate a
+validated child under a trusted stable base. Path lookup can follow
+symlinks.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -411,12 +572,17 @@ def open_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -> 
 
 ### `open_file`
 
-Open a file without following a final symlink. If a creation mode
-is unsupported, use `DefaultPermissions` only when host defaults are
-acceptable. If no-follow opens are unavailable, or the file is a link,
-use `open_file_follow` on a trusted path. Never check, then open.
-The caller owns the handle and must `close` it. Prefer `with_file`,
-which closes on every exit, including cancellation.
+Opens the file `path` for what `mode` says and succeeds with its handle.
+If `path` itself is a symlink, it fails. Symlinks earlier in the path are
+followed.
+
+The caller owns the handle and must `close` it. Prefer `with_file`, which
+closes on every exit, including cancellation.
+
+If a creation mode is unsupported, use `DefaultPermissions` only when host
+defaults are acceptable. If no-follow opens are unavailable, or the file
+is a link, use `open_file_follow` on a trusted path. Never check, then
+open.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -428,10 +594,13 @@ def open_file(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog
 
 ### `open_file_follow`
 
-Open a file by ordinary path lookup, following symlinks including a
-final one, as Bazel test data needs. Use trusted paths only: whoever
-can replace an entry on the path can redirect the open. `CreateNew`
-still fails on an existing link; `AppendOrCreate` follows a dangling one.
+Opens the file `path` for what `mode` says and succeeds with its handle,
+as `open_file` does, but follows symlinks including a final one, as Bazel
+test data needs. The caller must `close` the handle.
+
+Use trusted paths only: whoever can replace an entry on the path can
+redirect the open. `CreateNew` still fails on an existing link;
+`AppendOrCreate` follows a dangling one.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -443,6 +612,8 @@ def open_file_follow(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Pro
 
 ### `posix_mode_to_Int`
 
+Returns the bits of `mode`, from 0 through 4095.
+
 references: [`Int`](../Predef.html#type-int), [`PosixMode`](#type-posixmode)
 
 ```bosatsu
@@ -453,9 +624,12 @@ def posix_mode_to_Int(mode: PosixMode) -> Int
 
 ### `read_link`
 
-Read the stored target, including the bytes of a dangling link. A non-link
-yields InvalidArgument. Use a trusted parent path. The result describes
-the entry at the time of the read and confers no authority to follow it.
+Succeeds with the target stored in the symlink `link`, byte for byte, also
+when the target is missing. An entry that is not a symlink gives
+`InvalidArgument`.
+
+Use a trusted parent path. The result describes the entry at the time of
+the read and confers no authority to follow it.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -467,8 +641,11 @@ def read_link(link: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Erro
 
 ### `read_link_at`
 
-Read one link relative to an open directory. If the host cannot perform a
-descriptor-relative lookup, both symlink operations with _at are Unsupported.
+Succeeds with the target stored in the symlink `name` of the open
+directory `dir`, as `read_link` does. `name` must satisfy `is_file_name`.
+
+If the host cannot perform a descriptor-relative lookup, both symlink
+operations with `_at` are `Unsupported`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -480,9 +657,12 @@ def read_link_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) ->
 
 ### `remove_dir`
 
-Remove an empty directory. If typed removal is unsupported, leave it
-in place. Use `list_dir(path)` to report its contents. Listing first
-cannot make a later untyped deletion safe.
+Removes the directory `path`, which must be empty. A directory with
+entries gives `NotEmpty`. To remove the entries too, use `remove_tree`.
+
+If typed removal is unsupported, leave it in place. Use `list_dir(path)`
+to report its contents. Listing first cannot make a later untyped deletion
+safe.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -494,9 +674,11 @@ def remove_dir(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Err
 
 ### `remove_dir_at`
 
-Remove one empty child directory. If unsupported, use
-`remove_dir(path_join(base, name))` for a validated name under a
-trusted stable base. It resolves the parent again.
+Removes the empty directory `name` from the open directory `dir`, as
+`remove_dir` does. `name` must satisfy `is_file_name`.
+
+If unsupported, use `remove_dir(path_join(base, name))` for a validated
+name under a trusted stable base. It resolves the parent again.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -508,9 +690,12 @@ def remove_dir_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -
 
 ### `remove_file`
 
-Unlink a file or symlink. If typed removal is unsupported, leave the
-entry in place. `stat(path)` can inspect it but cannot authorize a
-later deletion safely.
+Removes the name `path` of a file or a symlink. A symlink is removed
+itself and not its target. A directory is an error. Handles that have the
+file open keep working on POSIX.
+
+If typed removal is unsupported, leave the entry in place. `stat(path)`
+can inspect it but cannot authorize a later deletion safely.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -522,9 +707,12 @@ def remove_file(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Er
 
 ### `remove_file_at`
 
-Unlink one child. If unsupported, use `remove_file(path_join(base, name))`
-only for a validated name and trusted stable base. It resolves the
-parent again. If typed removal is unavailable, leave the entry intact.
+Removes the file or symlink `name` from the open directory `dir`, as
+`remove_file` does. `name` must satisfy `is_file_name`.
+
+If unsupported, use `remove_file(path_join(base, name))` only for a
+validated name and trusted stable base. It resolves the parent again. If
+typed removal is unavailable, leave the entry intact.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -536,10 +724,13 @@ def remove_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) 
 
 ### `remove_tree`
 
-Remove a directory and its contents without descending through links.
+Removes the directory `path` with everything in it. Symlinks inside are
+removed themselves and never followed. `path` must be a directory, and a
+filesystem root is rejected. Partial removal is possible if it fails.
+
 If unsupported, use `remove_dir(path)` for an empty directory or
-`remove_file` for known individual files under trusted stable paths.
-There is no safe portable recursive fallback. Partial removal is possible.
+`remove_file` for known individual files under trusted stable paths. There
+is no safe portable recursive fallback.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -551,10 +742,13 @@ def remove_tree(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Er
 
 ### `remove_tree_at`
 
-Remove a directory tree relative to an open parent without descending
-through symlinks. If unsupported, use `remove_dir` for a known empty
-directory under a trusted stable path. No portable recursive substitute
-has this safety property. A failure can leave a partially removed tree.
+Removes the directory `name`, with everything in it, from the open
+directory `dir`. Symlinks inside are removed themselves and never
+followed. `name` must satisfy `is_file_name`.
+
+A failure can leave a partially removed tree. If unsupported, use
+`remove_dir` for a known empty directory under a trusted stable path. No
+portable recursive substitute has this safety property.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -566,10 +760,18 @@ def remove_tree_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) 
 
 ### `rename`
 
-Move an entry atomically. If `NoReplace` is unsupported, use
-`create_file(dst, permissions)` to reserve fresh output exclusively
-when a move is unnecessary. Choose `ReplaceExisting` only if overwriting
-is acceptable. There is no portable atomic move without overwrite.
+Moves an entry to another name in one atomic step, so others see the old
+name or the new one and never a partial move.
+
+- `src`: the current name. A symlink is moved itself.
+- `dst`: the new name. It must be on the same filesystem, or the result is
+  `CrossDeviceLink`.
+- `mode`: what to do if `dst` is already in use.
+
+If `NoReplace` is unsupported, use `create_file(dst, permissions)` to
+reserve fresh output exclusively when a move is unnecessary. Choose
+`ReplaceExisting` only if overwriting is acceptable. There is no portable
+atomic move without overwrite.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`RenameMode`](#type-renamemode), [`Unit`](../Predef.html#type-unit)
 
@@ -581,11 +783,20 @@ def rename(src: Bosatsu/IO/Path::Path, dst: Bosatsu/IO/Path::Path, mode: RenameM
 
 ### `rename_at`
 
-Move an entry between open parents. If unsupported and overwriting
-is acceptable, use `rename(src, dst, ReplaceExisting)` on a single
-filesystem with trusted stable parents and validated names. For
-exclusive new output choose `create_file`. Never emulate `NoReplace`
-with an existence check.
+Moves an entry in one atomic step, as `rename` does, using open
+directories.
+
+- `src_dir`, `src_name`: the directory and current name of the entry.
+- `dst_dir`, `dst_name`: the directory and name to move it to. The
+  directory can be the same one.
+- `mode`: what to do if the new name is already in use.
+
+Both names must satisfy `is_file_name`.
+
+If unsupported and overwriting is acceptable, use
+`rename(src, dst, ReplaceExisting)` on a single filesystem with trusted
+stable parents and validated names. For exclusive new output choose
+`create_file`. Never emulate `NoReplace` with an existence check.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`RenameMode`](#type-renamemode), [`Unit`](../Predef.html#type-unit)
 
@@ -603,16 +814,28 @@ def rename_at(
 
 ### `replace_file`
 
-Stage beside the destination, then atomically replace its entry.
-Keep the parent path stable and control the staging name throughout.
+Replaces the contents of a file in one step. Anyone who opens it sees all
+of the old contents or all of the new ones.
+
+- `path`: the file to replace. It need not exist. If it is a symlink, the
+  link is replaced and not its target.
+- `permissions`: the permissions of the new file. Those of the old one are
+  not kept.
+- `write`: takes a handle and returns the program that writes all of the
+  new contents. Its value is the result.
+
+It writes to a new file beside the destination, then atomically replaces
+its entry. If the writer fails or is canceled, the staging entry is
+removed and the destination keeps its old contents. A cancellation that
+arrives while the rename is in flight lets it finish, so the program can
+end as canceled with the new contents in place.
+
+Keep the parent path stable and control the staging name throughout. Use
+`replace_file_at` to pin the directory across operations. Atomic
+replacement alone does not ensure crash durability.
+
 If atomic replacement is unsupported, `with_new_file` can write a fresh
 name, visible during writing. Never retry a writer automatically.
-Use `replace_file_at` to pin the directory across operations.
-Atomic replacement alone does not ensure crash durability.
-If the writer fails or is canceled, the staging entry is removed and the
-destination keeps its old contents. A cancellation that arrives while
-the rename is in flight lets it finish, so the program can end as
-canceled with the new contents in place.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -628,11 +851,22 @@ def replace_file[a](
 
 ### `replace_file_at`
 
-Publish after writing, flushing and closing in the open directory.
+Replaces the contents of a file in an open directory in one step, as
+`replace_file` does. It keeps using the same directory even if that is
+renamed meanwhile.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the file in `dir`. It must satisfy `is_file_name`.
+  The file need not exist.
+- `permissions`: the permissions of the new file.
+- `write`: takes a handle and returns the program that writes all of the
+  new contents. Its value is the result.
+
 Protect the staging entry. Publication alone does not ensure crash
 durability. If relative IO is unsupported, use
 `replace_file(path_join(base, name), permissions, write)` only with a
-validated name and a trusted stable base. Choose before running the writer.
+validated name and a trusted stable base. Choose before running the
+writer.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -649,9 +883,12 @@ def replace_file_at[a](
 
 ### `same_file`
 
-Compare the identities of two open objects. If unsupported, reuse one
-handle for both operations. For a spelling comparison only, use
-`cmp_Path`. No portable comparison of paths establishes file identity.
+Succeeds with `True` if `left` and `right` have the same file or directory
+open, even if they were opened by different names.
+
+If unsupported, reuse one handle for both operations. For a spelling
+comparison only, use `cmp_Path`. No portable comparison of paths
+establishes file identity.
 
 references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -663,9 +900,12 @@ def same_file(left: Bosatsu/IO/Handle::Handle, right: Bosatsu/IO/Handle::Handle)
 
 ### `seek`
 
-Set an absolute byte offset on a seekable file. If unsupported, consume
-bytes sequentially with `read_bytes`. To revisit data, keep the bytes
-you need. Streams have no portable rewind operation.
+Moves the position of the file `h`, where the next read or write starts,
+to `offset` bytes from the start. A negative `offset` gives
+`InvalidArgument`.
+
+If unsupported, consume bytes sequentially with `read_bytes`. To revisit
+data, keep the bytes you need. Streams have no portable rewind operation.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int), [`Unit`](../Predef.html#type-unit)
 
@@ -677,9 +917,11 @@ def seek(h: Bosatsu/IO/Handle::Handle, offset: Int) -> Bosatsu/Prog::Prog[Bosats
 
 ### `set_mode`
 
-Change the mode of this open object. If unsupported, choose `Private`
-or `WithMode` at creation on POSIX. There is no portable way to change
-permissions on an existing object without risking a different lookup.
+Changes the permission bits of the object that `h` has open to `mode`.
+
+If unsupported, choose `Private` or `WithMode` at creation on POSIX. There
+is no portable way to change permissions on an existing object without
+risking a different lookup.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`PosixMode`](#type-posixmode), [`Unit`](../Predef.html#type-unit)
 
@@ -691,10 +933,13 @@ def set_mode(h: Bosatsu/IO/Handle::Handle, mode: PosixMode) -> Bosatsu/Prog::Pro
 
 ### `set_mtime`
 
-Change the open object's modification time, preserving its access time.
-The host can round the time (by up to two seconds on some filesystems).
-An unrepresentable time gives InvalidArgument. If unsupported, as for
-regular files on the JVM, use set_mtime_at with the open parent.
+Sets the modification time of the object that `h` has open to `mtime`. The
+access time does not change. The host can round the time (by up to two
+seconds on some filesystems). An unrepresentable time gives
+`InvalidArgument`.
+
+If unsupported, as for regular files on the JVM, use `set_mtime_at` with
+the open parent.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Time::Instant`](Time.html#type-instant), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -706,8 +951,14 @@ def set_mtime(h: Bosatsu/IO/Handle::Handle, mtime: Bosatsu/IO/Time::Instant) -> 
 
 ### `set_mtime_at`
 
-Change one child's modification time. A final symlink is itself the
-object changed. If the host cannot do this safely, return Unsupported.
+Sets the modification time of one entry of an open directory.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the entry in `dir`. It must satisfy `is_file_name`.
+  A symlink is changed itself and not followed.
+- `mtime`: the new time, which the host can round.
+
+If the host cannot do this safely, it returns `Unsupported`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/IO/Time::Instant`](Time.html#type-instant), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Unit`](../Predef.html#type-unit)
 
@@ -719,10 +970,13 @@ def set_mtime_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mt
 
 ### `stat`
 
-Inspect the current entry, including a final symlink. Missing entries
-yield `None`. This portable snapshot cannot guarantee a later lookup
-will resolve to the same object. Without filesystem IO, functions such
-as `path_file_name` can inspect the spelling only.
+Succeeds with `Some` of the metadata of the entry `path`, or `None` if
+there is no such entry. A final symlink is described itself and not
+followed.
+
+This portable snapshot cannot guarantee a later lookup will resolve to the
+same object. Without filesystem IO, functions such as `path_file_name` can
+inspect the spelling only.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`FileStat`](#type-filestat), [`Option`](../Predef.html#type-option)
 
@@ -734,9 +988,12 @@ def stat(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IO
 
 ### `stat_at`
 
-Inspect one child relative to an open directory. If unsupported, use
-`stat(path_join(base, name))` for a validated name under a trusted
-stable base. The lookup can observe a different parent.
+Succeeds with `Some` of the metadata of the entry `name` of the open
+directory `dir`, or `None` if there is no such entry. A symlink is
+described itself and not followed. `name` must satisfy `is_file_name`.
+
+If unsupported, use `stat(path_join(base, name))` for a validated name
+under a trusted stable base. The lookup can observe a different parent.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`FileStat`](#type-filestat), [`Option`](../Predef.html#type-option)
 
@@ -748,9 +1005,12 @@ def stat_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path) -> Bosa
 
 ### `stat_handle`
 
-Read metadata from the open object. If unsupported (including regular
-files on the JVM), use `stat(path)` for a snapshot of the current entry.
-A concurrent rename can make that snapshot describe a different object.
+Succeeds with the metadata of the object that `h` has open, even if it has
+since been renamed.
+
+If unsupported (including regular files on the JVM), use `stat(path)` for
+a snapshot of the current entry. A concurrent rename can make that
+snapshot describe a different object.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`FileStat`](#type-filestat)
 
@@ -762,7 +1022,10 @@ def stat_handle(h: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/E
 
 ### `sync`
 
-Request filesystem synchronization. Directory sync can be unsupported.
+Asks the host to put everything written to `h` on the storage device, and
+waits for it. For a directory, that is its list of names. Directory sync
+can be unsupported.
+
 For a writable stream, `flush` drains runtime buffers only. There is no
 portable substitute for durable storage or directory synchronization.
 
@@ -776,8 +1039,11 @@ def sync(h: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::I
 
 ### `truncate`
 
-Change the length of a writable file while preserving the cursor. The
-JVM supports shrinking only. If extension is unsupported, sequential
+Changes the length of the writable file `h` to `size` bytes. A shorter
+length drops the end of the file, and a longer one adds zero bytes. The
+position does not move. A negative `size` gives `InvalidArgument`.
+
+The JVM supports shrinking only. If extension is unsupported, sequential
 `write_bytes` can add data at EOF when you control the file and cursor.
 For fresh output use `with_new_file`, which creates a different object.
 
@@ -791,9 +1057,13 @@ def truncate(h: Bosatsu/IO/Handle::Handle, size: Int) -> Bosatsu/Prog::Prog[Bosa
 
 ### `with_dir`
 
-Lend a directory handle and close it on either result. If opening
-directories is unsupported, use `list_dir(path)` on a trusted path
-and work with the returned paths. This gives up stable parent identity.
+Opens the directory `path` as `open_dir` does, passes the handle to `use`
+and closes it when the program that `use` returns has finished, failed or
+been canceled. The value of that program is the result.
+
+If opening directories is unsupported, use `list_dir(path)` on a trusted
+path and work with the returned paths. This gives up stable parent
+identity.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -808,10 +1078,17 @@ def with_dir[a](
 
 ### `with_file`
 
-Open, lend and close a file. The close runs when use returns, fails
-or is canceled. For unsupported creation permissions,
-choose `DefaultPermissions` only if appropriate. There is no portable
-substitute for no-follow open. Never replay a callback on failure.
+Opens a file, lends it to a program and closes it. The close runs when the
+program returns, fails or is canceled.
+
+- `path`: the file to open, as `open_file` does.
+- `mode`: what to open it for.
+- `use`: takes the handle and returns the program that needs it. It must
+  not close the handle. Its value is the result.
+
+For unsupported creation permissions, choose `DefaultPermissions` only if
+appropriate. There is no portable substitute for no-follow open. Never
+replay a callback on failure.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -827,8 +1104,16 @@ def with_file[a](
 
 ### `with_file_follow`
 
-Open with `open_file_follow`, lend and close the handle. Use trusted
-paths only. Never replay a callback on failure.
+Opens a file, lends it to a program and closes it, as `with_file` does,
+but follows a final symlink.
+
+- `path`: the file to open, as `open_file_follow` does. Use trusted paths
+  only.
+- `mode`: what to open it for.
+- `use`: takes the handle and returns the program that needs it. It must
+  not close the handle. Its value is the result.
+
+Never replay a callback on failure.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
 
@@ -844,9 +1129,19 @@ def with_file_follow[a](
 
 ### `with_new_file`
 
-Create exclusively and close after use. If the creation mode is
-unsupported, `with_new_file(path, DefaultPermissions, use)` accepts
-host defaults. An error from use or cleanup can leave a file behind.
+Creates a file, lends it to a program for writing and closes it.
+
+- `path`: the file to create. A name in use gives `AlreadyExists`.
+- `permissions`: the permissions of the new file.
+- `use`: takes the handle and returns the program that writes it. Its
+  value is the result.
+
+Others can see the file while it is being written, and an error from `use`
+or cleanup can leave it behind. Use `replace_file` if readers must only
+see the finished file.
+
+If the creation mode is unsupported,
+`with_new_file(path, DefaultPermissions, use)` accepts host defaults.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`CreationMode`](#type-creationmode)
 
@@ -862,9 +1157,18 @@ def with_new_file[a](
 
 ### `with_temp_file`
 
-Close and unlink a private temporary file after use, also when use fails
-or is canceled. Control its name until cleanup. Pass an empty suffix if
-suffixes are unsupported.
+Creates a private temporary file, lends it to a program, and closes and
+removes it when the program returns, fails or is canceled.
+
+- `dir`, `prefix`, `suffix`: where to create the file and how to name it,
+  as in `create_temp_file`.
+- `use`: takes the path and handle and returns the program that needs
+  them. Its value is the result.
+
+Do not rename or remove the file inside `use`, and use a directory where
+nobody else can replace it. Pass an empty suffix if suffixes are
+unsupported.
+
 If private creation or typed removal is unavailable, keep intermediate
 data in `Bytes`. No portable disk alternative guarantees private access.
 

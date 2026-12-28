@@ -245,87 +245,131 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-array"></a>
 <h3><a href="#array-a-" name="array-a-" class="anchor"><span class="anchor-link"></span></a><code>Array[a]</code></h3>
+<p>An immutable sequence of items with fast access by index. Indexes are <code>Int64</code> values from 0 through <code>length_Array(ary)</code> minus 1.</p>
+<p>Reading an item, taking the length and slicing take constant time. A function that returns a changed array copies the items and leaves its argument as it was, so building an array one <code>append_Array</code> at a time is slow. Build it with <code>tabulate_Array</code> or <code>list_to_Array</code> instead.</p>
+<p>An index out of range is never an error by itself. Each function says what it does with one. A result too long for the host to hold fails like running out of memory.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Array[a: +*]
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-append-array"></a>
 <h3><a href="#append-array" name="append-array" class="anchor"><span class="anchor-link"></span></a><code>append_Array</code></h3>
+<p>Returns <code>ary</code> with <code>item</code> added at the end, which makes it one longer. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def append_Array[a](ary: Array[a], item: a) -&gt; Array[a]
 </code></pre>
 <a id="value-array-to-list"></a>
 <h3><a href="#array-to-list" name="array-to-list" class="anchor"><span class="anchor-link"></span></a><code>array_to_List</code></h3>
+<p>Returns a list of the items of <code>ary</code>, in the same order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def array_to_List[a](ary: Array[a]) -&gt; List[a]
 </code></pre>
 <a id="value-char-array-to-int-array"></a>
 <h3><a href="#char-array-to-int-array" name="char-array-to-int-array" class="anchor"><span class="anchor-link"></span></a><code>char_Array_to_Int_Array</code></h3>
+<p>Returns the Unicode code point of each character in <code>chars</code>, in order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_Array_to_Int_Array(chars: Array[Char]) -&gt; Array[Int]
 </code></pre>
 <a id="value-char-array-to-string"></a>
 <h3><a href="#char-array-to-string" name="char-array-to-string" class="anchor"><span class="anchor-link"></span></a><code>char_Array_to_String</code></h3>
+<p>Returns the string made of the characters in <code>chars</code>, in order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_Array_to_String(chars: Array[Char]) -&gt; String
 </code></pre>
 <a id="value-concat-all-array"></a>
 <h3><a href="#concat-all-array" name="concat-all-array" class="anchor"><span class="anchor-link"></span></a><code>concat_all_Array</code></h3>
+<p>Returns the items of every array in <code>arrays</code>, in order, as one array. An empty list gives <code>empty_Array</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def concat_all_Array[a](arrays: List[Array[a]]) -&gt; Array[a]
 </code></pre>
 <a id="value-dotf-array"></a>
 <h3><a href="#dotf-array" name="dotf-array" class="anchor"><span class="anchor-link"></span></a><code>dotf_Array</code></h3>
+<p>Returns the dot product of <code>left</code> and <code>right</code>: the sum of the products of the items at each index, up to the length of the shorter array. It adds from the first index to the last. Returns <code>0.0</code> if either array is empty.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def dotf_Array(left: Array[Float64], right: Array[Float64]) -&gt; Float64
 </code></pre>
 <a id="value-empty-array"></a>
 <h3><a href="#empty-array" name="empty-array" class="anchor"><span class="anchor-link"></span></a><code>empty_Array</code></h3>
+<p>The array with no items.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">empty_Array: forall a: *. Array[a]
 </code></pre>
 <a id="value-eq-array"></a>
 <h3><a href="#eq-array" name="eq-array" class="anchor"><span class="anchor-link"></span></a><code>eq_Array</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> have the same length and <code>eq_a</code> returns <code>True</code> for the items at every index. The first group of arguments makes an equality function for one type of item, as in <code>eq_Array(eq_Int)(left, right)</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Array[a](eq_a: (a, a) -&gt; Bool) -&gt; (Array[a], Array[a]) -&gt; Bool
 </code></pre>
 <a id="value-filter-array"></a>
 <h3><a href="#filter-array" name="filter-array" class="anchor"><span class="anchor-link"></span></a><code>filter_Array</code></h3>
+<p>Returns an array of the items of <code>ary</code> for which <code>fn</code> returns <code>True</code>, in their original order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-bool"><code>Bool</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def filter_Array[a](ary: Array[a], fn: a -&gt; Bool) -&gt; Array[a]
 </code></pre>
 <a id="value-flat-map-array"></a>
 <h3><a href="#flat-map-array" name="flat-map-array" class="anchor"><span class="anchor-link"></span></a><code>flat_map_Array</code></h3>
+<p>Calls <code>fn</code> on each item of <code>ary</code> and returns the arrays it gives joined into one, in order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def flat_map_Array[a, b](ary: Array[a], fn: a -&gt; Array[b]) -&gt; Array[b]
 </code></pre>
 <a id="value-flatten-array"></a>
 <h3><a href="#flatten-array" name="flatten-array" class="anchor"><span class="anchor-link"></span></a><code>flatten_Array</code></h3>
+<p>Returns the items of every array in <code>arrays</code>, in order, as one array. <code>concat_all_Array</code> does the same for a list of arrays.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def flatten_Array[a](arrays: Array[Array[a]]) -&gt; Array[a]
 </code></pre>
 <a id="value-foldl-array"></a>
 <h3><a href="#foldl-array" name="foldl-array" class="anchor"><span class="anchor-link"></span></a><code>foldl_Array</code></h3>
+<p>Folds an array from the first item to the last.</p>
+<ul>
+  <li><code>ary</code>: the items to fold.</li>
+  <li><code>init</code>: the starting accumulator.</li>
+  <li><code>fn</code>: takes the accumulator so far and the next item, and returns the  new accumulator.</li>
+</ul>
+<p>Returns the last accumulator, or <code>init</code> if <code>ary</code> is empty.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -&gt; b) -&gt; b
 </code></pre>
 <a id="value-foldl-with-index-array"></a>
 <h3><a href="#foldl-with-index-array" name="foldl-with-index-array" class="anchor"><span class="anchor-link"></span></a><code>foldl_with_index_Array</code></h3>
+<p>Folds an array from the first item to the last, as <code>foldl_Array</code> does, and also gives <code>fn</code> the index of each item.</p>
+<ul>
+  <li><code>ary</code>: the items to fold.</li>
+  <li><code>init</code>: the starting accumulator.</li>
+  <li><code>fn</code>: takes the accumulator so far, the next item and its index, and  returns the new accumulator.</li>
+</ul>
+<p>Returns the last accumulator, or <code>init</code> if <code>ary</code> is empty. The indexes are those of <code>ary</code>, starting at 0, also when <code>ary</code> is a slice.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldl_with_index_Array[a,
     b](ary: Array[a], init: b, fn: (b, a, Bosatsu/Num/Int64::Int64) -&gt; b) -&gt; b
 </code></pre>
 <a id="value-foldr-array"></a>
 <h3><a href="#foldr-array" name="foldr-array" class="anchor"><span class="anchor-link"></span></a><code>foldr_Array</code></h3>
+<p>Folds an array from the last item to the first.</p>
+<ul>
+  <li><code>ary</code>: the items to fold.</li>
+  <li><code>fn</code>: takes an item and the result for the items after it, and returns  the result that includes the item.</li>
+  <li><code>init</code>: the result for no items.</li>
+</ul>
+<p>Returns the result that includes every item, or <code>init</code> if <code>ary</code> is empty. Unlike <code>foldr_List</code>, it runs in constant stack space.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldr_Array[a, b](ary: Array[a], fn: (a, b) -&gt; b, init: b) -&gt; b
 </code></pre>
 <a id="value-get-array"></a>
 <h3><a href="#get-array" name="get-array" class="anchor"><span class="anchor-link"></span></a><code>get_Array</code></h3>
+<p>Returns <code>Some</code> of the item of <code>ary</code> at <code>idx</code>, or <code>None</code> if <code>idx</code> is out of range.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -&gt; Option[a]
 </code></pre>
 <a id="value-get-map-array"></a>
 <h3><a href="#get-map-array" name="get-map-array" class="anchor"><span class="anchor-link"></span></a><code>get_map_Array</code></h3>
+<p>Reads one item and transforms it, without building an <code>Option</code>.</p>
+<ul>
+  <li><code>ary</code>: the array to read.</li>
+  <li><code>idx</code>: the index to read.</li>
+  <li><code>default</code>: called with <code>idx</code> if it is out of range.</li>
+  <li><code>fn</code>: called with the item if <code>idx</code> is in range.</li>
+</ul>
+<p>Returns the result of the one function it calls.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_map_Array[a,
     b
@@ -333,140 +377,177 @@ Try
 </code></pre>
 <a id="value-get-or-array"></a>
 <h3><a href="#get-or-array" name="get-or-array" class="anchor"><span class="anchor-link"></span></a><code>get_or_Array</code></h3>
+<p>Returns the item of <code>ary</code> at <code>idx</code>, or <code>default(idx)</code> if <code>idx</code> is out of range. <code>default</code> is called only in that case.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_or_Array[a
 ](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64 -&gt; a) -&gt; a
 </code></pre>
 <a id="value-index-in-range-array"></a>
 <h3><a href="#index-in-range-array" name="index-in-range-array" class="anchor"><span class="anchor-link"></span></a><code>index_in_range_Array</code></h3>
+<p>Returns <code>True</code> if <code>idx</code> is the index of an item of <code>ary</code>: at least 0 and less than <code>length_Array(ary)</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def index_in_range_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -&gt; Bool
 </code></pre>
 <a id="value-insert-array"></a>
 <h3><a href="#insert-array" name="insert-array" class="anchor"><span class="anchor-link"></span></a><code>insert_Array</code></h3>
-<p>Insert before idx. An index equal to the length appends.</p>
+<p>Returns <code>Some</code> of <code>ary</code> with <code>item</code> inserted before the item at <code>idx</code>, which makes it one longer. An <code>idx</code> equal to the length appends. Returns <code>None</code> if <code>idx</code> is negative or more than the length. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def insert_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, item: a) -&gt; Option[Array[a]]
 </code></pre>
 <a id="value-insert-or-self-array"></a>
 <h3><a href="#insert-or-self-array" name="insert-or-self-array" class="anchor"><span class="anchor-link"></span></a><code>insert_or_self_Array</code></h3>
-<p>Single-element updates. Each copies the array once. An index out of range returns ary unchanged, as set_or_self_Array does. An insert also accepts length_Array(ary), which appends.</p>
+<p>Returns <code>ary</code> with <code>item</code> inserted before the item at <code>idx</code>, so that the result has <code>item</code> at <code>idx</code> and is one longer. If <code>idx</code> equals <code>length_Array(ary)</code>, <code>item</code> goes at the end. Any other index out of range returns <code>ary</code> unchanged. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def insert_or_self_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, item: a) -&gt; Array[a]
 </code></pre>
 <a id="value-int-array-to-char-array"></a>
 <h3><a href="#int-array-to-char-array" name="int-array-to-char-array" class="anchor"><span class="anchor-link"></span></a><code>int_Array_to_Char_Array</code></h3>
+<p>Converts each Unicode code point in <code>code_points</code> to its character. Returns <code>Some</code> of an array of the same length, or <code>None</code> if any item is not a code point that <code>int_to_Char</code> accepts.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_Array_to_Char_Array(code_points: Array[Int]) -&gt; Option[Array[Char]]
 </code></pre>
 <a id="value-int-array-to-string"></a>
 <h3><a href="#int-array-to-string" name="int-array-to-string" class="anchor"><span class="anchor-link"></span></a><code>int_Array_to_String</code></h3>
+<p>Returns <code>Some</code> of the string whose characters have the Unicode code points in <code>code_points</code>, in order. Returns <code>None</code> if any item is not a code point that <code>int_to_Char</code> accepts.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_Array_to_String(code_points: Array[Int]) -&gt; Option[String]
 </code></pre>
 <a id="value-length-array"></a>
 <h3><a href="#length-array" name="length-array" class="anchor"><span class="anchor-link"></span></a><code>length_Array</code></h3>
+<p>Returns the number of items in <code>ary</code>, which is never negative. It takes constant time.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def length_Array[a](ary: Array[a]) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
 <a id="value-list-to-array"></a>
 <h3><a href="#list-to-array" name="list-to-array" class="anchor"><span class="anchor-link"></span></a><code>list_to_Array</code></h3>
+<p>Returns an array of the items of <code>xs</code>, in the same order. <code>array_to_List</code> turns it back into the same list.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def list_to_Array[a](xs: List[a]) -&gt; Array[a]
 </code></pre>
 <a id="value-map-array"></a>
 <h3><a href="#map-array" name="map-array" class="anchor"><span class="anchor-link"></span></a><code>map_Array</code></h3>
+<p>Returns an array of the same length as <code>ary</code> whose item at each index is <code>fn</code> of the item of <code>ary</code> at that index.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map_Array[a, b](ary: Array[a], fn: a -&gt; b) -&gt; Array[b]
 </code></pre>
 <a id="value-map-with-index-array"></a>
 <h3><a href="#map-with-index-array" name="map-with-index-array" class="anchor"><span class="anchor-link"></span></a><code>map_with_index_Array</code></h3>
+<p>Returns an array of the same length as <code>ary</code> whose item at each index <code>i</code> is <code>fn(item, i)</code>, where <code>item</code> is the item of <code>ary</code> at <code>i</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def map_with_index_Array[a, b](ary: Array[a], fn: (a, Bosatsu/Num/Int64::Int64) -&gt; b) -&gt; Array[b]
 </code></pre>
 <a id="value-range-array"></a>
 <h3><a href="#range-array" name="range-array" class="anchor"><span class="anchor-link"></span></a><code>range_Array</code></h3>
+<p>Returns the integers from 0 through <code>n</code> minus 1, in increasing order: <code>range_Array(3)</code> holds 0, 1 and 2. Returns <code>empty_Array</code> if <code>n</code> is zero or negative.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def range_Array(n: Int) -&gt; Array[Int]
 </code></pre>
 <a id="value-range-from-array"></a>
 <h3><a href="#range-from-array" name="range-from-array" class="anchor"><span class="anchor-link"></span></a><code>range_from_Array</code></h3>
+<p>Returns the <code>n</code> integers that start at <code>start</code>, in increasing order: <code>range_from_Array(5, 3)</code> holds 5, 6 and 7. Note that <code>n</code> is a count and not an end. Returns <code>empty_Array</code> if <code>n</code> is zero or negative.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def range_from_Array(start: Int, n: Int) -&gt; Array[Int]
 </code></pre>
 <a id="value-remove-array"></a>
 <h3><a href="#remove-array" name="remove-array" class="anchor"><span class="anchor-link"></span></a><code>remove_Array</code></h3>
+<p>Returns <code>Some</code> of <code>ary</code> without the item at <code>idx</code>, which makes it one shorter, or <code>None</code> if <code>idx</code> is out of range. The other items keep their order. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -&gt; Option[Array[a]]
 </code></pre>
 <a id="value-remove-or-self-array"></a>
 <h3><a href="#remove-or-self-array" name="remove-or-self-array" class="anchor"><span class="anchor-link"></span></a><code>remove_or_self_Array</code></h3>
+<p>Returns <code>ary</code> without the item at <code>idx</code>, which makes it one shorter, or <code>ary</code> unchanged if <code>idx</code> is out of range. The other items keep their order. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def remove_or_self_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64) -&gt; Array[a]
 </code></pre>
 <a id="value-reverse-array"></a>
 <h3><a href="#reverse-array" name="reverse-array" class="anchor"><span class="anchor-link"></span></a><code>reverse_Array</code></h3>
+<p>Returns the items of <code>ary</code> in the opposite order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def reverse_Array[a](ary: Array[a]) -&gt; Array[a]
 </code></pre>
 <a id="value-set-array"></a>
 <h3><a href="#set-array" name="set-array" class="anchor"><span class="anchor-link"></span></a><code>set_Array</code></h3>
+<p>Returns <code>Some</code> of <code>ary</code> with the item at <code>idx</code> replaced by <code>value</code>, or <code>None</code> if <code>idx</code> is out of range. The length does not change. It copies the array once.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, value: a) -&gt; Option[Array[a]]
 </code></pre>
 <a id="value-set-or-self-array"></a>
 <h3><a href="#set-or-self-array" name="set-or-self-array" class="anchor"><span class="anchor-link"></span></a><code>set_or_self_Array</code></h3>
+<p>Returns <code>ary</code> with the item at <code>idx</code> replaced by <code>value</code>, or <code>ary</code> unchanged if <code>idx</code> is out of range. The length never changes. It copies the array once. Use <code>set_Array</code> to find out whether <code>idx</code> was in range.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def set_or_self_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, value: a) -&gt; Array[a]
 </code></pre>
 <a id="value-slice-array"></a>
 <h3><a href="#slice-array" name="slice-array" class="anchor"><span class="anchor-link"></span></a><code>slice_Array</code></h3>
+<p>Returns the items from index <code>start</code> up to but not including <code>end</code>, in constant time. A negative <code>start</code> counts as 0 and an <code>end</code> past the length counts as the length. If that leaves nothing, as when <code>start</code> is not less than <code>end</code>, the result is <code>empty_Array</code>.</p>
+<p>The index <code>start</code> of <code>ary</code> is index 0 of the result. The result shares the storage of <code>ary</code>, so a small slice keeps the whole array in memory.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def slice_Array[a
 ](ary: Array[a], start: Bosatsu/Num/Int64::Int64, end: Bosatsu/Num/Int64::Int64) -&gt; Array[a]
 </code></pre>
 <a id="value-sort-array"></a>
 <h3><a href="#sort-array" name="sort-array" class="anchor"><span class="anchor-link"></span></a><code>sort_Array</code></h3>
+<p>Returns the items of <code>ary</code> in increasing order according to <code>fn</code>, which compares two items as <code>cmp_Int</code> does and must be a total order. The sort is stable: items that compare <code>EQ</code> keep their original order.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-comparison"><code>Comparison</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sort_Array[a](ary: Array[a], fn: (a, a) -&gt; Comparison) -&gt; Array[a]
 </code></pre>
 <a id="value-string-to-char-array"></a>
 <h3><a href="#string-to-char-array" name="string-to-char-array" class="anchor"><span class="anchor-link"></span></a><code>string_to_Char_Array</code></h3>
+<p>Returns the characters of <code>s</code>, in order. The length of the result is <code>length_String(s)</code>, and <code>char_Array_to_String</code> turns it back into <code>s</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Char_Array(s: String) -&gt; Array[Char]
 </code></pre>
 <a id="value-string-to-int-array"></a>
 <h3><a href="#string-to-int-array" name="string-to-int-array" class="anchor"><span class="anchor-link"></span></a><code>string_to_Int_Array</code></h3>
+<p>Returns the Unicode code point of each character of <code>s</code>, in order. For the bytes of its UTF-8 encoding, use <code>string_to_utf8_Bytes</code> from <code>Bosatsu/Bytes</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Int_Array(s: String) -&gt; Array[Int]
 </code></pre>
 <a id="value-sumf-array"></a>
 <h3><a href="#sumf-array" name="sumf-array" class="anchor"><span class="anchor-link"></span></a><code>sumf_Array</code></h3>
+<p>Returns the sum of the items of <code>ary</code>, or <code>0.0</code> if it is empty. It adds from the first item to the last, which fixes how the result is rounded.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sumf_Array(ary: Array[Float64]) -&gt; Float64
 </code></pre>
 <a id="value-sumsqf-array"></a>
 <h3><a href="#sumsqf-array" name="sumsqf-array" class="anchor"><span class="anchor-link"></span></a><code>sumsqf_Array</code></h3>
+<p>Returns the sum of the square of each item of <code>ary</code>, or <code>0.0</code> if it is empty. It adds from the first item to the last. Every finite result is at least 0.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sumsqf_Array(ary: Array[Float64]) -&gt; Float64
 </code></pre>
 <a id="value-tabulate-array"></a>
 <h3><a href="#tabulate-array" name="tabulate-array" class="anchor"><span class="anchor-link"></span></a><code>tabulate_Array</code></h3>
+<p>Builds an array from a function of the index.</p>
+<ul>
+  <li><code>n</code>: the length of the result. Zero or less gives <code>empty_Array</code>.</li>
+  <li><code>fn</code>: called once for each index from 0 through <code>n</code> minus 1, in  increasing order.</li>
+</ul>
+<p>Returns the array whose item at each index <code>i</code> is <code>fn(i)</code>.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def tabulate_Array[a](n: Bosatsu/Num/Int64::Int64, fn: Bosatsu/Num/Int64::Int64 -&gt; a) -&gt; Array[a]
 </code></pre>
 <a id="value-zip-foldl-array"></a>
 <h3><a href="#zip-foldl-array" name="zip-foldl-array" class="anchor"><span class="anchor-link"></span></a><code>zip_foldl_Array</code></h3>
+<p>Folds two arrays together from the first index to the last.</p>
+<ul>
+  <li><code>left</code>, <code>right</code>: the arrays to read. Extra items in the longer one are  ignored.</li>
+  <li><code>init</code>: the starting accumulator.</li>
+  <li><code>fn</code>: takes the accumulator so far and the items of <code>left</code> and <code>right</code>  at the next index, and returns the new accumulator.</li>
+</ul>
+<p>Returns the last accumulator, or <code>init</code> if either array is empty.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def zip_foldl_Array[a, b, c](left: Array[a], right: Array[b], init: c, fn: (c, a, b) -&gt; c) -&gt; c
 </code></pre>
 <a id="value-zip-map-array"></a>
 <h3><a href="#zip-map-array" name="zip-map-array" class="anchor"><span class="anchor-link"></span></a><code>zip_map_Array</code></h3>
+<p>Combines two arrays index by index. Returns the array whose item at each index is <code>fn(l, r)</code>, where <code>l</code> and <code>r</code> are the items of <code>left</code> and <code>right</code> at that index. Its length is that of the shorter array. Extra items in the longer one are ignored.</p>
 <p>references: <a href="#type-array"><code>Array</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def zip_map_Array[a, b, c](left: Array[a], right: Array[b], fn: (a, b) -&gt; c) -&gt; Array[c]
 </code></pre>
 <a id="value-zip-sumf-array"></a>
 <h3><a href="#zip-sumf-array" name="zip-sumf-array" class="anchor"><span class="anchor-link"></span></a><code>zip_sumf_Array</code></h3>
+<p>Returns the sum of <code>fn(l, r)</code> over the items <code>l</code> of <code>left</code> and <code>r</code> of <code>right</code> at each index, up to the length of the shorter array. It adds from the first index to the last, which fixes how the result is rounded. Returns <code>0.0</code> if either array is empty.</p>
 <p>references: <a href="#type-array"><code>Array</code></a>, <a href="Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -&gt; Float64) -&gt; Float64
 </code></pre>

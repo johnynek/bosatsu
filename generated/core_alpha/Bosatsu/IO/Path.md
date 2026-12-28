@@ -26,9 +26,14 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html)
 
 ### `Path`
 
-Opaque outside this package because constructor is not exported.
-POSIX paths contain arbitrary non-NUL bytes. Windows paths use the
-supported Unicode subset of Win32 syntax, with slash separators.
+The name of a file or a directory, as the host spells it. It is never
+empty and never contains a NUL. A `Path` is only a name: making one does
+not touch the filesystem, and nothing need exist there.
+
+Make one with `string_to_Path` or `bytes_to_Path`, which check their
+input, or with `path_join`. POSIX paths contain arbitrary non-NUL bytes,
+so a path need not be text. Windows paths use the supported Unicode subset
+of Win32 syntax, with slash separators.
 
 ```bosatsu
 type Path
@@ -40,9 +45,10 @@ type Path
 
 ### `bytes_to_Path`
 
-On POSIX return None only for empty input or an embedded NUL.
-On Windows also return None for invalid UTF-8 or a path rejected by
-string_to_portable_Path. No filesystem access is involved.
+Reads `bytes` as a path. On POSIX it returns `None` only for empty input
+or an embedded NUL. On Windows it also returns `None` for invalid UTF-8 or
+a path that `string_to_portable_Path` rejects. `path_to_Bytes` gives the
+bytes back. No filesystem access is involved.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Option`](../Predef.html#type-option), [`Path`](#type-path)
 
@@ -54,6 +60,11 @@ def bytes_to_Path(bytes: Bosatsu/Bytes::Bytes) -> Option[Path]
 
 ### `cmp_Path`
 
+Compares the spellings of `left` and `right`, byte by byte. It is a total
+order. `EQ` means that the bytes are the same, not that the paths name the
+same file: `a/b` and `a//b` differ here. To compare open files, use
+`same_file` in `Bosatsu/IO/File`.
+
 references: [`Comparison`](../Predef.html#type-comparison), [`Path`](#type-path)
 
 ```bosatsu
@@ -64,7 +75,9 @@ def cmp_Path(left: Path, right: Path) -> Comparison
 
 ### `is_absolute`
 
-Classify the stored path lexically using the host's path syntax.
+Returns `True` if `path` starts at a root and does not depend on the
+working directory. It looks only at the spelling, using the host's path
+syntax.
 
 references: [`Bool`](../Predef.html#type-bool), [`Path`](#type-path)
 
@@ -76,7 +89,12 @@ def is_absolute(path: Path) -> Bool
 
 ### `is_file_name`
 
-Validate the whole input. Taking its basename would accept "../child".
+Returns `True` if all of `path` is one ordinary file name, which cannot
+lead out of the directory it is used in. That excludes `.`, `..`, anything
+with a slash and, on Windows, a drive prefix. The functions of
+`Bosatsu/IO/File` whose names end in `_at` need such a name.
+
+Check the whole input. Taking its basename first would accept `../child`.
 
 references: [`Bool`](../Predef.html#type-bool), [`Path`](#type-path)
 
@@ -88,9 +106,13 @@ def is_file_name(path: Path) -> Bool
 
 ### `path_display`
 
-For diagnostics only. Even valid text can contain a newline or the
-literal characters '\xff'. Escape controls and backslashes so these
-stay on one line and a literal '\xff' is distinct from the byte 255.
+Returns text that shows `path` to a person. It works for every path.
+Control characters, backslashes and bytes that are not UTF-8 are escaped,
+as in `\x0a`, so the result stays on one line and different paths look
+different.
+
+It is for diagnostics only. Reading the result back with `string_to_Path`
+can give a different path.
 
 references: [`Path`](#type-path), [`String`](../Predef.html#type-string)
 
@@ -102,8 +124,9 @@ def path_display(path: Path) -> String
 
 ### `path_file_name`
 
-Return the last nonempty component, including "." or "..", or None
-for a root. The component need not contain valid UTF-8.
+Returns `Some` of the last nonempty component of `path`, including `.` or
+`..`, or `None` for a root. Slashes at the end are ignored. The component
+need not contain valid UTF-8.
 
 references: [`Option`](../Predef.html#type-option), [`Path`](#type-path)
 
@@ -115,6 +138,14 @@ def path_file_name(path: Path) -> Option[Path]
 
 ### `path_join`
 
+Returns the path that `child` names when it is read relative to `base`.
+That is `base`, a `/` unless `base` ends in one, and then `child`. If
+`child` is absolute, it is the result and `base` is ignored.
+
+It works on the spelling only and keeps `.` and `..`, so the result can be
+outside `base`. If `child` comes from someone you do not trust, check it
+with `is_file_name` first.
+
 references: [`Path`](#type-path)
 
 ```bosatsu
@@ -125,10 +156,12 @@ def path_join(base: Path, child: Path) -> Path
 
 ### `path_parent`
 
-Drop the last nonempty component. Return None for roots and for a
-single relative component, including "." or "..". This is a lexical operation.
-"../foo" has parent ".." and "foo/.." has parent "foo". There is no IO
-to resolve symlinks or determine a canonical parent.
+Returns `Some` of `path` without its last nonempty component, or `None`
+for a root and for a single relative component, including `.` or `..`.
+
+This is a lexical operation. `../foo` has parent `..` and `foo/..` has
+parent `foo`. There is no IO to resolve symlinks or determine a canonical
+parent.
 
 references: [`Option`](../Predef.html#type-option), [`Path`](#type-path)
 
@@ -140,9 +173,11 @@ def path_parent(path: Path) -> Option[Path]
 
 ### `path_sep`
 
-The host separator is exactly "\\" on Windows and "/" on POSIX.
-Stored paths use "/" as their separator on both. On POSIX a backslash
-is a literal byte in a file name.
+The separator between the parts of a path on this host: exactly `\` on
+Windows and `/` on POSIX.
+
+A stored `Path` uses `/` on both. On POSIX a backslash is a literal byte
+in a file name.
 
 references: [`String`](../Predef.html#type-string)
 
@@ -154,6 +189,9 @@ path_sep: String
 
 ### `path_to_Bytes`
 
+Returns the bytes of `path` as they are stored, with `/` between
+components. They are never empty and never contain a zero byte.
+
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Path`](#type-path)
 
 ```bosatsu
@@ -164,7 +202,9 @@ def path_to_Bytes(path: Path) -> Bosatsu/Bytes::Bytes
 
 ### `path_to_String`
 
-Return None exactly when the stored bytes are not valid UTF-8.
+Returns `Some` of the text of `path`, or `None` exactly when the stored
+bytes are not valid UTF-8. To show any path to a person, use
+`path_display`.
 
 references: [`Option`](../Predef.html#type-option), [`Path`](#type-path), [`String`](../Predef.html#type-string)
 
@@ -176,8 +216,9 @@ def path_to_String(path: Path) -> Option[String]
 
 ### `string_to_Path`
 
-On POSIX encode as UTF-8 and return None only for empty input or NUL.
-On Windows use string_to_portable_Path and its rejection rules.
+Reads `s` as a path on this host. On POSIX it encodes `s` as UTF-8 and
+returns `None` only for empty input or a NUL. On Windows it follows the
+rules of `string_to_portable_Path`.
 
 references: [`Option`](../Predef.html#type-option), [`Path`](#type-path), [`String`](../Predef.html#type-string)
 
@@ -189,10 +230,13 @@ def string_to_Path(s: String) -> Option[Path]
 
 ### `string_to_portable_Path`
 
-Treat both slash and backslash as separators on every host. Return None
-for empty input, ASCII controls below 32, device namespaces, drive-relative
-paths, incomplete UNC paths, or forbidden components (reserved device
-names, forbidden characters or a trailing space or dot, except "." and "..").
+Reads `s` as a path that is valid on Windows and POSIX alike. Both slash
+and backslash are separators on every host, and the result uses slashes.
+
+Returns `Some` of the path, or `None` for empty input, ASCII controls
+below 32, device namespaces, drive-relative paths, incomplete UNC paths,
+or forbidden components. Those are reserved device names, forbidden
+characters or a trailing space or dot, except `.` and `..`.
 
 references: [`Option`](../Predef.html#type-option), [`Path`](#type-path), [`String`](../Predef.html#type-string)
 

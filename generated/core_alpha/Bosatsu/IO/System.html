@@ -213,7 +213,12 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-architecture"></a>
 <h3><a href="#architecture" name="architecture" class="anchor"><span class="anchor-link"></span></a><code>Architecture</code></h3>
-<p>OtherArch carries the host&rsquo;s own spelling, as OtherOs does.</p>
+<p>A family of processors.</p>
+<ul>
+  <li><code>Amd64</code>: 64-bit x86, also called x86_64 or x64.</li>
+  <li><code>Arm64</code>: 64-bit ARM, also called aarch64.</li>
+  <li><code>OtherArch(name)</code>: any other one. <code>name</code> is the host&rsquo;s own spelling,  which differs between backends on one machine.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Architecture
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -224,7 +229,12 @@ Try
 </ul>
 <a id="type-operatingsystem"></a>
 <h3><a href="#operatingsystem" name="operatingsystem" class="anchor"><span class="anchor-link"></span></a><code>OperatingSystem</code></h3>
-<p>OtherOs carries the host&rsquo;s own spelling of its name, which differs between backends on one machine. Match on the named cases.</p>
+<p>A family of operating systems.</p>
+<ul>
+  <li><code>Linux</code>, <code>MacOs</code>, <code>Windows</code>: the systems with a name of their own here.</li>
+  <li><code>OtherOs(name)</code>: any other one. <code>name</code> is the host&rsquo;s own spelling, which  differs between backends on one machine.</li>
+</ul>
+<p>Match on the named cases.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type OperatingSystem
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -236,6 +246,11 @@ Try
 </ul>
 <a id="type-platform"></a>
 <h3><a href="#platform" name="platform" class="anchor"><span class="anchor-link"></span></a><code>Platform</code></h3>
+<p>What a program is running on.</p>
+<ul>
+  <li><code>os</code>: the operating system.</li>
+  <li><code>arch</code>: the architecture of the processor, as the runtime reports it.</li>
+</ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Platform
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
@@ -245,7 +260,8 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-absolute-path"></a>
 <h3><a href="#absolute-path" name="absolute-path" class="anchor"><span class="anchor-link"></span></a><code>absolute_path</code></h3>
-<p>Return an absolute path unchanged without reading the working directory. Join a relative path to the working directory lexically. Preserve &ldquo;..&rdquo; because removing it can change where a symlinked path leads.</p>
+<p>Succeeds with an absolute spelling of <code>path</code>. A path that is already absolute is returned unchanged, without reading the working directory. A relative one is joined to <code>working_dir</code>, which can fail.</p>
+<p>It does not check that anything exists there. It keeps <code>..</code>, because removing it can change where a symlinked path leads. <code>canonicalize</code> in <code>Bosatsu/IO/File</code> resolves links.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="Path.html#type-path"><code>Bosatsu/IO/Path::Path</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def absolute_path(path: Bosatsu/IO/Path::Path) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Path::Path]
 </code></pre>
@@ -257,13 +273,15 @@ Try
 </code></pre>
 <a id="value-env-names"></a>
 <h3><a href="#env-names" name="env-names" class="anchor"><span class="anchor-link"></span></a><code>env_names</code></h3>
-<p>List environment variable names. When enumeration is unsupported (as in the Node evaluator), use <code>get_env(name)</code> for each known key. This cannot discover unknown keys.</p>
+<p>Succeeds with the names of all environment variables, in no particular order.</p>
+<p>When enumeration is unsupported (as in the Node evaluator), use <code>get_env(name)</code> for each known key. This cannot discover unknown keys.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
 </code></pre>
 <a id="value-get-env"></a>
 <h3><a href="#get-env" name="get-env" class="anchor"><span class="anchor-link"></span></a><code>get_env</code></h3>
-<p>Read one environment variable by name. Hosts without an environment can pass configuration as an explicit argument instead.</p>
+<p>Reads the environment variable called <code>name</code>. Succeeds with <code>Some</code> of its value, which can be empty, or <code>None</code> if it is not set. A value that is not text gives <code>InvalidUtf8</code>.</p>
+<p>Hosts without an environment can pass configuration as an explicit argument instead.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_env(name: String) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[String]]
 </code></pre>
@@ -281,7 +299,7 @@ Try
 </code></pre>
 <a id="value-platform"></a>
 <h3><a href="#platform" name="platform" class="anchor"><span class="anchor-link"></span></a><code>platform</code></h3>
-<p>The platform this program is running on. It is an effect and not a constant because a package can be evaluated on one machine at build time and run on another.</p>
+<p>Succeeds with the platform this program is running on. It is an effect and not a constant because a package can be evaluated on one machine at build time and run on another.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-platform"><code>Platform</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">platform: forall a: *. Bosatsu/Prog::Prog[a, Platform]
 </code></pre>

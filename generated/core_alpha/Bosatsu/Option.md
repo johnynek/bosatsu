@@ -19,7 +19,11 @@ source code:
 
 ### `cmp_Option`
 
-None sorts before any present value.
+Compares `left` with `right`. `None` comes before any `Some`, two `None`
+values are `EQ` and two `Some` values compare as `cmp` compares what they
+hold. The first group of arguments makes a comparison for one type of
+value, as in `cmp_Option(cmp_Int)(left, right)`. If `cmp` is a total
+order, so is the result.
 
 references: [`Comparison`](Predef.html#type-comparison), [`Option`](Predef.html#type-option)
 
@@ -31,6 +35,11 @@ def cmp_Option[a](cmp: (a, a) -> Comparison) -> (Option[a], Option[a]) -> Compar
 
 ### `eq_Option`
 
+Returns `True` if `left` and `right` are both `None`, or are both `Some`
+and `eq` returns `True` for their values. The first group of arguments
+makes an equality function for one type of value, as in
+`eq_Option(eq_Int)(left, right)`.
+
 references: [`Bool`](Predef.html#type-bool), [`Option`](Predef.html#type-option)
 
 ```bosatsu
@@ -41,7 +50,8 @@ def eq_Option[a](eq: (a, a) -> Bool) -> (Option[a], Option[a]) -> Bool
 
 ### `get_or_Option`
 
-Evaluate default only when the value is absent.
+Returns `x` if `opt` is `Some(x)`, or `default()` if `opt` is `None`.
+`default` is called only in the second case.
 
 references: [`Option`](Predef.html#type-option), [`Unit`](Predef.html#type-unit)
 
@@ -53,7 +63,18 @@ def get_or_Option[a](opt: Option[a], default: () -> a) -> a
 
 ### `if_Some`
 
-Chain an optional computation with <-, skipping fn for None.
+Continues with the value of `opt`, if there is one. Returns `fn(x)` if
+`opt` is `Some(x)`, or `None` if `opt` is `None`. `fn` is called only when
+there is a value.
+
+Use it with `<-` to chain steps that can each fail. The chain stops at the
+first `None`:
+```bosatsu
+def add_strings(a: String, b: String) -> Option[Int]:
+  x <- string_to_Int(a).if_Some()
+  y <- string_to_Int(b).if_Some()
+  Some(add(x, y))
+```
 
 references: [`Option`](Predef.html#type-option)
 
@@ -65,6 +86,9 @@ def if_Some[a, b](opt: Option[a], fn: a -> Option[b]) -> Option[b]
 
 ### `map_Option`
 
+Returns `Some(fn(x))` if `opt` is `Some(x)`, or `None` if `opt` is `None`.
+`fn` is called only when there is a value.
+
 references: [`Option`](Predef.html#type-option)
 
 ```bosatsu
@@ -75,7 +99,8 @@ def map_Option[a, b](opt: Option[a], fn: a -> b) -> Option[b]
 
 ### `or_else_Option`
 
-Evaluate alternative only when the value is absent.
+Returns `opt` if it is a `Some`, or `alternative()` if `opt` is `None`.
+`alternative` is called only in the second case.
 
 references: [`Option`](Predef.html#type-option), [`Unit`](Predef.html#type-unit)
 

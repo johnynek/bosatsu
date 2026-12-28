@@ -21,7 +21,12 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 
 ### `ColorChoice`
 
-What the user asked for, usually from a --color flag.
+What the user asked for, usually from a --color flag. `use_color` turns it
+into a decision.
+
+- `Auto`: use color when the output looks able to show it.
+- `Always`: use color.
+- `Never`: do not use color.
 
 ```bosatsu
 type ColorChoice
@@ -37,7 +42,12 @@ type ColorChoice
 
 ### `TerminalSize`
 
-Both fields are at least 1 in a value the runtime returns.
+The size of a terminal, counted in characters.
+
+- `columns`: the width.
+- `rows`: the height.
+
+Both are at least 1 in a value the runtime returns.
 
 ```bosatsu
 type TerminalSize
@@ -53,11 +63,16 @@ type TerminalSize
 
 ### `display_width`
 
-The width to wrap or truncate to when writing to `out`: a positive
-integer in COLUMNS if set, else the terminal's width, else `default`.
-An exported COLUMNS is a deliberate override, so it comes first, as in
-Python's shutil.get_terminal_size. A failure to read either source
-counts as that source having no answer.
+Chooses the width, in characters, to wrap or truncate text to.
+
+- `out`: the handle that will be written.
+- `default`: the width to use when nothing else gives one.
+
+Succeeds with the positive integer in the environment variable `COLUMNS`
+if there is one, else the width of the terminal behind `out`, else
+`default`. An exported `COLUMNS` is a deliberate override, so it comes
+first, as in Python's `shutil.get_terminal_size`. A failure to read either
+source counts as that source having no answer.
 
 references: [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Int`](../Predef.html#type-int)
 
@@ -69,11 +84,14 @@ def display_width(out: Bosatsu/IO/Handle::Handle, default: Int) -> forall e: *. 
 
 ### `is_terminal`
 
-Whether this handle is connected to a terminal. Ask about the handle
-you are going to read or write: stdout can be a terminal when stderr is
-a file. BadFileDescriptor for a closed handle. Unsupported when the
-backend cannot answer for this handle, which on the JVM is most of them.
-To decide about color, call use_color, which never fails.
+Succeeds with `True` if `h` is connected to a terminal. Ask about the
+handle you are going to read or write: stdout can be a terminal when
+stderr is a file.
+
+It fails with `BadFileDescriptor` for a closed handle, and with
+`Unsupported` when the backend cannot answer for this handle, which on the
+JVM is most of them. To decide about color, call `use_color`, which never
+fails.
 
 references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -85,12 +103,14 @@ def is_terminal(h: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/E
 
 ### `terminal_size`
 
-The size of the terminal behind this handle. None when the handle is
-not a terminal or the terminal reports no size, as some do inside CI.
-The answer is a snapshot. Ask again before each redraw; the query is
-cheap. BadFileDescriptor for a closed handle. Unsupported when the
-backend cannot ask about this handle. To choose a width to wrap to,
-call display_width, which never fails.
+Succeeds with `Some` of the size of the terminal behind `h`, or `None`
+when `h` is not a terminal or the terminal reports no size, as some do
+inside CI. The answer is a snapshot. Ask again before each redraw; the
+query is cheap.
+
+It fails with `BadFileDescriptor` for a closed handle, and with
+`Unsupported` when the backend cannot ask about this handle. To choose a
+width to wrap to, call `display_width`, which never fails.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`TerminalSize`](#type-terminalsize)
 
@@ -102,10 +122,15 @@ def terminal_size(h: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO
 
 ### `use_color`
 
-Whether to write color and other escape sequences to `out`.
-Always and Never are obeyed. Auto is True only if NO_COLOR is unset or
-empty, TERM is not "dumb", and `out` is a terminal. Any failure to find
-out is False: when in doubt, write plain text.
+Decides whether to write color and other escape sequences.
+
+- `out`: the handle that will be written.
+- `choice`: what the user asked for.
+
+Succeeds with `True` to use color. `Always` and `Never` are obeyed. `Auto`
+gives `True` only if `NO_COLOR` is unset or empty, `TERM` is not `dumb`,
+and `out` is a terminal. Any failure to find out gives `False`: when in
+doubt, write plain text.
 
 references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`ColorChoice`](#type-colorchoice)
 

@@ -62,6 +62,9 @@ github.base_url=
 
 ### `Bool`
 
+A truth value, `False` or `True`. It is the type of the condition in `if`
+and of a `matches` expression.
+
 ```bosatsu
 type Bool
 ```
@@ -75,6 +78,11 @@ type Bool
 
 ### `Char`
 
+One Unicode scalar value, written `.'x'`. That is any code point from 0
+through 0x10FFFF except the UTF-16 surrogates, 0xD800 through 0xDFFF. A
+symbol that a reader sees as one character, such as some emoji, can take
+several. See `Bosatsu/Char` for more functions.
+
 ```bosatsu
 type Char
 ```
@@ -83,7 +91,14 @@ type Char
 
 ### `Comparison`
 
-Standardize notion of ordering
+How a left value compares with a right one.
+
+- `LT`: the left value comes first.
+- `EQ`: neither comes first.
+- `GT`: the right value comes first.
+
+The functions named `cmp_T` return it. Test a result with a pattern, as in
+`cmp_Int(a, b) matches LT | EQ`.
 
 ```bosatsu
 type Comparison
@@ -99,7 +114,15 @@ type Comparison
 
 ### `Dict[k, v]`
 
-Standard dictionaries
+An immutable dictionary from keys of type `k` to values of type `v`.
+`{"a": 1, "b": 2}` makes one with `String` keys. For other keys, start
+from `empty_Dict`.
+
+Each key appears once, and the entries are kept in the order of the
+`Order` the dictionary was made with. `add_key`, `get_key` and
+`remove_key` take time proportional to the logarithm of the number of
+entries. An update returns a new dictionary that shares most of the old
+one, which does not change.
 
 ```bosatsu
 type Dict[k: *, v: +*]
@@ -109,6 +132,11 @@ type Dict[k: *, v: +*]
 
 ### `Float64`
 
+An IEEE 754 binary64 floating-point number. Literals have a decimal point
+or an exponent, as in `1.5`. Infinity is `∞`, negative infinity is `-∞`
+and not-a-number is `.NaN`. `Bosatsu/Num/Float64` has more functions,
+including conversions.
+
 ```bosatsu
 type Float64
 ```
@@ -116,6 +144,9 @@ type Float64
 <a id="type-fn1"></a>
 
 ### `Fn1[i0, z]`
+
+The type of a function from one argument of type `i0` to a result of
+type `z`, written `i0 -> z`.
 
 ```bosatsu
 type Fn1[i0: -*, z: +*]
@@ -125,6 +156,9 @@ type Fn1[i0: -*, z: +*]
 
 ### `Fn2[i0, i1, z]`
 
+The type of a function of 2 arguments with a result of type `z`,
+written `(i0, i1) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn2[i0: -*, i1: -*, z: +*]
 ```
@@ -132,6 +166,9 @@ type Fn2[i0: -*, i1: -*, z: +*]
 <a id="type-fn3"></a>
 
 ### `Fn3[i0, i1, i2, z]`
+
+The type of a function of 3 arguments with a result of type `z`,
+written `(i0, i1, i2) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn3[i0: -*, i1: -*, i2: -*, z: +*]
@@ -141,6 +178,9 @@ type Fn3[i0: -*, i1: -*, i2: -*, z: +*]
 
 ### `Fn4[i0, i1, i2, i3, z]`
 
+The type of a function of 4 arguments with a result of type `z`,
+written `(i0, i1, ..., i3) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn4[i0: -*, i1: -*, i2: -*, i3: -*, z: +*]
 ```
@@ -148,6 +188,9 @@ type Fn4[i0: -*, i1: -*, i2: -*, i3: -*, z: +*]
 <a id="type-fn5"></a>
 
 ### `Fn5[i0, i1, i2, i3, i4, z]`
+
+The type of a function of 5 arguments with a result of type `z`,
+written `(i0, i1, ..., i4) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn5[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, z: +*]
@@ -157,6 +200,9 @@ type Fn5[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, z: +*]
 
 ### `Fn6[i0, i1, i2, i3, i4, i5, z]`
 
+The type of a function of 6 arguments with a result of type `z`,
+written `(i0, i1, ..., i5) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn6[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, z: +*]
 ```
@@ -164,6 +210,9 @@ type Fn6[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, z: +*]
 <a id="type-fn7"></a>
 
 ### `Fn7[i0, i1, i2, i3, i4, i5, i6, z]`
+
+The type of a function of 7 arguments with a result of type `z`,
+written `(i0, i1, ..., i6) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn7[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, z: +*]
@@ -173,6 +222,9 @@ type Fn7[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, z: +*]
 
 ### `Fn8[i0, i1, i2, i3, i4, i5, i6, i7, z]`
 
+The type of a function of 8 arguments with a result of type `z`,
+written `(i0, i1, ..., i7) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn8[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, z: +*]
 ```
@@ -180,6 +232,9 @@ type Fn8[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, z: +*]
 <a id="type-fn9"></a>
 
 ### `Fn9[i0, i1, i2, i3, i4, i5, i6, i7, i8, z]`
+
+The type of a function of 9 arguments with a result of type `z`,
+written `(i0, i1, ..., i8) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn9[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*, z: +*]
@@ -189,6 +244,9 @@ type Fn9[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*,
 
 ### `Fn10[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, z]`
 
+The type of a function of 10 arguments with a result of type `z`,
+written `(i0, i1, ..., i9) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn10[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*, i9: -*, z: +*]
 ```
@@ -196,6 +254,9 @@ type Fn10[i0: -*, i1: -*, i2: -*, i3: -*, i4: -*, i5: -*, i6: -*, i7: -*, i8: -*
 <a id="type-fn11"></a>
 
 ### `Fn11[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, z]`
+
+The type of a function of 11 arguments with a result of type `z`,
+written `(i0, i1, ..., i10) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn11[i0: -*,
@@ -215,6 +276,9 @@ type Fn11[i0: -*,
 <a id="type-fn12"></a>
 
 ### `Fn12[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, z]`
+
+The type of a function of 12 arguments with a result of type `z`,
+written `(i0, i1, ..., i11) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn12[i0: -*,
@@ -236,6 +300,9 @@ type Fn12[i0: -*,
 
 ### `Fn13[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, z]`
 
+The type of a function of 13 arguments with a result of type `z`,
+written `(i0, i1, ..., i12) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn13[i0: -*,
     i1: -*,
@@ -256,6 +323,9 @@ type Fn13[i0: -*,
 <a id="type-fn14"></a>
 
 ### `Fn14[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, z]`
+
+The type of a function of 14 arguments with a result of type `z`,
+written `(i0, i1, ..., i13) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn14[i0: -*,
@@ -279,6 +349,9 @@ type Fn14[i0: -*,
 
 ### `Fn15[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, z]`
 
+The type of a function of 15 arguments with a result of type `z`,
+written `(i0, i1, ..., i14) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn15[i0: -*,
     i1: -*,
@@ -301,6 +374,9 @@ type Fn15[i0: -*,
 <a id="type-fn16"></a>
 
 ### `Fn16[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, z]`
+
+The type of a function of 16 arguments with a result of type `z`,
+written `(i0, i1, ..., i15) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn16[i0: -*,
@@ -326,6 +402,9 @@ type Fn16[i0: -*,
 
 ### `Fn17[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, z]`
 
+The type of a function of 17 arguments with a result of type `z`,
+written `(i0, i1, ..., i16) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn17[i0: -*,
     i1: -*,
@@ -350,6 +429,9 @@ type Fn17[i0: -*,
 <a id="type-fn18"></a>
 
 ### `Fn18[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, z]`
+
+The type of a function of 18 arguments with a result of type `z`,
+written `(i0, i1, ..., i17) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn18[i0: -*,
@@ -377,6 +459,9 @@ type Fn18[i0: -*,
 
 ### `Fn19[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, z]`
 
+The type of a function of 19 arguments with a result of type `z`,
+written `(i0, i1, ..., i18) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn19[i0: -*,
     i1: -*,
@@ -403,6 +488,9 @@ type Fn19[i0: -*,
 <a id="type-fn20"></a>
 
 ### `Fn20[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, z]`
+
+The type of a function of 20 arguments with a result of type `z`,
+written `(i0, i1, ..., i19) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn20[i0: -*,
@@ -432,6 +520,9 @@ type Fn20[i0: -*,
 
 ### `Fn21[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, z]`
 
+The type of a function of 21 arguments with a result of type `z`,
+written `(i0, i1, ..., i20) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn21[i0: -*,
     i1: -*,
@@ -460,6 +551,9 @@ type Fn21[i0: -*,
 <a id="type-fn22"></a>
 
 ### `Fn22[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, z]`
+
+The type of a function of 22 arguments with a result of type `z`,
+written `(i0, i1, ..., i21) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn22[i0: -*,
@@ -491,6 +585,9 @@ type Fn22[i0: -*,
 
 ### `Fn23[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, z]`
 
+The type of a function of 23 arguments with a result of type `z`,
+written `(i0, i1, ..., i22) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn23[i0: -*,
     i1: -*,
@@ -521,6 +618,9 @@ type Fn23[i0: -*,
 <a id="type-fn24"></a>
 
 ### `Fn24[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, z]`
+
+The type of a function of 24 arguments with a result of type `z`,
+written `(i0, i1, ..., i23) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn24[i0: -*,
@@ -554,6 +654,9 @@ type Fn24[i0: -*,
 
 ### `Fn25[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, z]`
 
+The type of a function of 25 arguments with a result of type `z`,
+written `(i0, i1, ..., i24) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn25[i0: -*,
     i1: -*,
@@ -586,6 +689,9 @@ type Fn25[i0: -*,
 <a id="type-fn26"></a>
 
 ### `Fn26[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, z]`
+
+The type of a function of 26 arguments with a result of type `z`,
+written `(i0, i1, ..., i25) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn26[i0: -*,
@@ -621,6 +727,9 @@ type Fn26[i0: -*,
 
 ### `Fn27[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, z]`
 
+The type of a function of 27 arguments with a result of type `z`,
+written `(i0, i1, ..., i26) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn27[i0: -*,
     i1: -*,
@@ -655,6 +764,9 @@ type Fn27[i0: -*,
 <a id="type-fn28"></a>
 
 ### `Fn28[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, z]`
+
+The type of a function of 28 arguments with a result of type `z`,
+written `(i0, i1, ..., i27) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn28[i0: -*,
@@ -692,6 +804,9 @@ type Fn28[i0: -*,
 
 ### `Fn29[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, z]`
 
+The type of a function of 29 arguments with a result of type `z`,
+written `(i0, i1, ..., i28) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn29[i0: -*,
     i1: -*,
@@ -728,6 +843,9 @@ type Fn29[i0: -*,
 <a id="type-fn30"></a>
 
 ### `Fn30[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, z]`
+
+The type of a function of 30 arguments with a result of type `z`,
+written `(i0, i1, ..., i29) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn30[i0: -*,
@@ -767,6 +885,9 @@ type Fn30[i0: -*,
 
 ### `Fn31[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, z]`
 
+The type of a function of 31 arguments with a result of type `z`,
+written `(i0, i1, ..., i30) -> z`. Functions have at most 32 arguments.
+
 ```bosatsu
 type Fn31[i0: -*,
     i1: -*,
@@ -805,6 +926,9 @@ type Fn31[i0: -*,
 <a id="type-fn32"></a>
 
 ### `Fn32[i0, i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i17, i18, i19, i20, i21, i22, i23, i24, i25, i26, i27, i28, i29, i30, i31, z]`
+
+The type of a function of 32 arguments with a result of type `z`,
+written `(i0, i1, ..., i31) -> z`. Functions have at most 32 arguments.
 
 ```bosatsu
 type Fn32[i0: -*,
@@ -846,7 +970,10 @@ type Fn32[i0: -*,
 
 ### `Int`
 
-Int functions
+An integer of any size. Arithmetic is exact and never overflows. Write
+literals in decimal, as in `42` and `-7`, or in base 16, 8 or 2, as in
+`0xff`, `0o17` and `0b101`. An underscore between digits is ignored, as in
+`1_000_000`. For 64-bit words that wrap, see `Bosatsu/Num/Int64`.
 
 ```bosatsu
 type Int
@@ -856,7 +983,16 @@ type Int
 
 ### `List[a]`
 
-Support for built-in lists
+An immutable linked list, written `[]` or `[a, b, c]`.
+
+- `EmptyList`: the list with no items, also written `[]`.
+- `NonEmptyList(head, tail)`: the first item and the list of the items
+  after it, also written `[head, *tail]`.
+
+Adding an item to the front takes constant time and shares the old list.
+Reaching an item or the end takes time proportional to its position. Use
+`Bosatsu/Array` for fast access by index and `Bosatsu/List` for more
+functions on lists.
 
 ```bosatsu
 type List[a: +*]
@@ -871,6 +1007,14 @@ type List[a: +*]
 
 ### `Option[a]`
 
+A value that may be missing. It is the usual result of a lookup or a
+conversion that can fail.
+
+- `None`: there is no value.
+- `Some(v)`: the value `v`.
+
+`Bosatsu/Option` has functions to transform and combine options.
+
 ```bosatsu
 type Option[a: +*]
 ```
@@ -884,6 +1028,14 @@ type Option[a: +*]
 
 ### `Order[a]`
 
+A way to order values of type `a`, used to build a `Dict`.
+`to_Fn(left, right)` compares two values, as `cmp_Int` does.
+
+The function must be a total order. Swapping its arguments swaps `LT` and
+`GT`, a value compares `EQ` with itself, and if `x` is not after `y` and
+`y` is not after `z`, then `x` is not after `z`. The compiler cannot check
+this, and a `Dict` built with any other function can lose its keys.
+
 ```bosatsu
 type Order[a: -*]
 ```
@@ -896,7 +1048,12 @@ type Order[a: -*]
 
 ### `String`
 
-String functions
+An immutable sequence of Unicode characters, written `"hello"`.
+`"${name}"` inside a string inserts the `String` called `name`, and
+`"$.{c}"` inserts the `Char` called `c`. The same forms work in patterns.
+
+Strings are measured in `Char` values, not in bytes. For UTF-8 bytes, see
+`Bosatsu/Bytes`.
 
 ```bosatsu
 type String
@@ -906,7 +1063,15 @@ type String
 
 ### `Test`
 
-Support for built-in testing:
+A test result, or a named group of them. `bosatsu test` runs the last
+top-level `Test` in a package.
+
+- `Assertion(value, message)`: one check. It passes if `value` is `True`.
+  `message` says what was checked and is shown if it fails.
+- `TestSuite(name, tests)`: a group that passes if everything in `tests`
+  passes.
+
+For a test that needs effects, use `ProgTest` from `Bosatsu/Prog`.
 
 ```bosatsu
 type Test
@@ -921,6 +1086,8 @@ type Test
 
 ### `Tuple1[a]`
 
+A tuple of one item, written `(item1,)`.
+
 ```bosatsu
 type Tuple1[a: +*]
 ```
@@ -932,6 +1099,9 @@ type Tuple1[a: +*]
 <a id="type-tuple2"></a>
 
 ### `Tuple2[a, b]`
+
+A tuple of 2 items, written `(item1, item2)`. Match on it with the same
+syntax, as in `(a, b) = pair`. Predef has tuples of up to 32 items.
 
 ```bosatsu
 type Tuple2[a: +*, b: +*]
@@ -945,6 +1115,8 @@ type Tuple2[a: +*, b: +*]
 
 ### `Tuple3[a, b, c]`
 
+A tuple of 3 items, written `(item1, item2, item3)`.
+
 ```bosatsu
 type Tuple3[a: +*, b: +*, c: +*]
 ```
@@ -956,6 +1128,8 @@ type Tuple3[a: +*, b: +*, c: +*]
 <a id="type-tuple4"></a>
 
 ### `Tuple4[a, b, c, d]`
+
+A tuple of 4 items, written `(item1, item2, ..., item4)`.
 
 ```bosatsu
 type Tuple4[a: +*, b: +*, c: +*, d: +*]
@@ -969,6 +1143,8 @@ type Tuple4[a: +*, b: +*, c: +*, d: +*]
 
 ### `Tuple5[a, b, c, d, e]`
 
+A tuple of 5 items, written `(item1, item2, ..., item5)`.
+
 ```bosatsu
 type Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*]
 ```
@@ -980,6 +1156,8 @@ type Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*]
 <a id="type-tuple6"></a>
 
 ### `Tuple6[a, b, c, d, e, f]`
+
+A tuple of 6 items, written `(item1, item2, ..., item6)`.
 
 ```bosatsu
 type Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*]
@@ -993,6 +1171,8 @@ type Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*]
 
 ### `Tuple7[a, b, c, d, e, f, g]`
 
+A tuple of 7 items, written `(item1, item2, ..., item7)`.
+
 ```bosatsu
 type Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*]
 ```
@@ -1004,6 +1184,8 @@ type Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*]
 <a id="type-tuple8"></a>
 
 ### `Tuple8[a, b, c, d, e, f, g, h]`
+
+A tuple of 8 items, written `(item1, item2, ..., item8)`.
 
 ```bosatsu
 type Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*]
@@ -1017,6 +1199,8 @@ type Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*]
 
 ### `Tuple9[a, b, c, d, e, f, g, h, i]`
 
+A tuple of 9 items, written `(item1, item2, ..., item9)`.
+
 ```bosatsu
 type Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*]
 ```
@@ -1028,6 +1212,8 @@ type Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*]
 <a id="type-tuple10"></a>
 
 ### `Tuple10[a, b, c, d, e, f, g, h, i, j]`
+
+A tuple of 10 items, written `(item1, item2, ..., item10)`.
 
 ```bosatsu
 type Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*]
@@ -1051,6 +1237,8 @@ type Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +
 <a id="type-tuple11"></a>
 
 ### `Tuple11[a, b, c, d, e, f, g, h, i, j, k]`
+
+A tuple of 11 items, written `(item1, item2, ..., item11)`.
 
 ```bosatsu
 type Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*]
@@ -1076,6 +1264,8 @@ type Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +
 
 ### `Tuple12[a, b, c, d, e, f, g, h, i, j, k, l]`
 
+A tuple of 12 items, written `(item1, item2, ..., item12)`.
+
 ```bosatsu
 type Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*]
 ```
@@ -1100,6 +1290,8 @@ type Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +
 <a id="type-tuple13"></a>
 
 ### `Tuple13[a, b, c, d, e, f, g, h, i, j, k, l, m]`
+
+A tuple of 13 items, written `(item1, item2, ..., item13)`.
 
 ```bosatsu
 type Tuple13[a: +*,
@@ -1138,6 +1330,8 @@ type Tuple13[a: +*,
 <a id="type-tuple14"></a>
 
 ### `Tuple14[a, b, c, d, e, f, g, h, i, j, k, l, m, n]`
+
+A tuple of 14 items, written `(item1, item2, ..., item14)`.
 
 ```bosatsu
 type Tuple14[a: +*,
@@ -1178,6 +1372,8 @@ type Tuple14[a: +*,
 <a id="type-tuple15"></a>
 
 ### `Tuple15[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]`
+
+A tuple of 15 items, written `(item1, item2, ..., item15)`.
 
 ```bosatsu
 type Tuple15[a: +*,
@@ -1220,6 +1416,8 @@ type Tuple15[a: +*,
 <a id="type-tuple16"></a>
 
 ### `Tuple16[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]`
+
+A tuple of 16 items, written `(item1, item2, ..., item16)`.
 
 ```bosatsu
 type Tuple16[a: +*,
@@ -1264,6 +1462,8 @@ type Tuple16[a: +*,
 <a id="type-tuple17"></a>
 
 ### `Tuple17[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q]`
+
+A tuple of 17 items, written `(item1, item2, ..., item17)`.
 
 ```bosatsu
 type Tuple17[a: +*,
@@ -1310,6 +1510,8 @@ type Tuple17[a: +*,
 <a id="type-tuple18"></a>
 
 ### `Tuple18[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r]`
+
+A tuple of 18 items, written `(item1, item2, ..., item18)`.
 
 ```bosatsu
 type Tuple18[a: +*,
@@ -1358,6 +1560,8 @@ type Tuple18[a: +*,
 <a id="type-tuple19"></a>
 
 ### `Tuple19[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s]`
+
+A tuple of 19 items, written `(item1, item2, ..., item19)`.
 
 ```bosatsu
 type Tuple19[a: +*,
@@ -1408,6 +1612,8 @@ type Tuple19[a: +*,
 <a id="type-tuple20"></a>
 
 ### `Tuple20[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t]`
+
+A tuple of 20 items, written `(item1, item2, ..., item20)`.
 
 ```bosatsu
 type Tuple20[a: +*,
@@ -1460,6 +1666,8 @@ type Tuple20[a: +*,
 <a id="type-tuple21"></a>
 
 ### `Tuple21[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u]`
+
+A tuple of 21 items, written `(item1, item2, ..., item21)`.
 
 ```bosatsu
 type Tuple21[a: +*,
@@ -1514,6 +1722,8 @@ type Tuple21[a: +*,
 <a id="type-tuple22"></a>
 
 ### `Tuple22[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v]`
+
+A tuple of 22 items, written `(item1, item2, ..., item22)`.
 
 ```bosatsu
 type Tuple22[a: +*,
@@ -1570,6 +1780,8 @@ type Tuple22[a: +*,
 <a id="type-tuple23"></a>
 
 ### `Tuple23[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w]`
+
+A tuple of 23 items, written `(item1, item2, ..., item23)`.
 
 ```bosatsu
 type Tuple23[a: +*,
@@ -1628,6 +1840,8 @@ type Tuple23[a: +*,
 <a id="type-tuple24"></a>
 
 ### `Tuple24[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x]`
+
+A tuple of 24 items, written `(item1, item2, ..., item24)`.
 
 ```bosatsu
 type Tuple24[a: +*,
@@ -1688,6 +1902,8 @@ type Tuple24[a: +*,
 <a id="type-tuple25"></a>
 
 ### `Tuple25[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y]`
+
+A tuple of 25 items, written `(item1, item2, ..., item25)`.
 
 ```bosatsu
 type Tuple25[a: +*,
@@ -1750,6 +1966,8 @@ type Tuple25[a: +*,
 <a id="type-tuple26"></a>
 
 ### `Tuple26[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]`
+
+A tuple of 26 items, written `(item1, item2, ..., item26)`.
 
 ```bosatsu
 type Tuple26[a: +*,
@@ -1814,6 +2032,8 @@ type Tuple26[a: +*,
 <a id="type-tuple27"></a>
 
 ### `Tuple27[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0]`
+
+A tuple of 27 items, written `(item1, item2, ..., item27)`.
 
 ```bosatsu
 type Tuple27[a: +*,
@@ -1880,6 +2100,8 @@ type Tuple27[a: +*,
 <a id="type-tuple28"></a>
 
 ### `Tuple28[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0]`
+
+A tuple of 28 items, written `(item1, item2, ..., item28)`.
 
 ```bosatsu
 type Tuple28[a: +*,
@@ -1948,6 +2170,8 @@ type Tuple28[a: +*,
 <a id="type-tuple29"></a>
 
 ### `Tuple29[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0]`
+
+A tuple of 29 items, written `(item1, item2, ..., item29)`.
 
 ```bosatsu
 type Tuple29[a: +*,
@@ -2018,6 +2242,8 @@ type Tuple29[a: +*,
 <a id="type-tuple30"></a>
 
 ### `Tuple30[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0]`
+
+A tuple of 30 items, written `(item1, item2, ..., item30)`.
 
 ```bosatsu
 type Tuple30[a: +*,
@@ -2090,6 +2316,8 @@ type Tuple30[a: +*,
 <a id="type-tuple31"></a>
 
 ### `Tuple31[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0]`
+
+A tuple of 31 items, written `(item1, item2, ..., item31)`.
 
 ```bosatsu
 type Tuple31[a: +*,
@@ -2164,6 +2392,8 @@ type Tuple31[a: +*,
 <a id="type-tuple32"></a>
 
 ### `Tuple32[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z, a0, b0, c0, d0, e0, f0]`
+
+A tuple of 32 items, written `(item1, item2, ..., item32)`.
 
 ```bosatsu
 type Tuple32[a: +*,
@@ -2241,6 +2471,11 @@ type Tuple32[a: +*,
 
 ### `Unit`
 
+The type with exactly one value, written `()`. It is the result of an
+effect run only for what it does, such as `Prog[err, Unit]`, and the
+argument of a function that needs no input: `() -> a` is the same type as
+`Unit -> a`.
+
 ```bosatsu
 type Unit
 ```
@@ -2255,7 +2490,7 @@ type Unit
 
 ### `add`
 
-Integer addition.
+Returns the sum of `a` and `b`.
 
 references: [`Int`](#type-int)
 
@@ -2267,7 +2502,10 @@ def add(a: Int, b: Int) -> Int
 
 ### `add_key`
 
-Insert or replace a key/value pair.
+Returns `dict` with `key` set to `value`. If `key` was already present,
+the new key and value replace the old ones. Every other entry is
+unchanged, and `get_key` with this `key` on the result gives
+`Some(value)`.
 
 references: [`Dict`](#type-dict)
 
@@ -2279,7 +2517,8 @@ def add_key[a, b](dict: Dict[a, b], key: a, value: b) -> Dict[a, b]
 
 ### `addf`
 
-Floating-point addition.
+Returns the floating-point sum of `a` and `b`, rounded to the nearest
+`Float64`.
 
 references: [`Float64`](#type-float64)
 
@@ -2291,7 +2530,7 @@ def addf(a: Float64, b: Float64) -> Float64
 
 ### `and`
 
-Boolean conjunction.
+Boolean conjunction. Returns `True` if both `x` and `y` are `True`.
 
 references: [`Bool`](#type-bool)
 
@@ -2303,7 +2542,9 @@ def and(x: Bool, y: Bool) -> Bool
 
 ### `and_Int`
 
-Bitwise AND.
+Returns the bitwise AND of `a` and `b`. The bitwise functions treat a
+negative `Int` as two's complement with an endless run of one bits on the
+left.
 
 references: [`Int`](#type-int)
 
@@ -2315,7 +2556,14 @@ def and_Int(a: Int, b: Int) -> Int
 
 ### `build_List`
 
-Build a list from a right-fold style builder.
+Builds a list by calling `fn(cons, nil)`, where `cons(item, rest)` puts
+one item in front of a list and `nil` is the empty list. The type of `fn`
+hides that it is building a list, so it can make its result only from
+those two arguments.
+
+Returns the list `fn` describes:
+`build_List((cons, nil) -> cons(1, cons(2, nil)))` is `[1, 2]`. For every
+such `fn`, `foldr_List(build_List(fn), f, z)` equals `fn(f, z)`.
 
 references: [`List`](#type-list)
 
@@ -2327,7 +2575,8 @@ def build_List[a](fn: forall b: *. ((a, b) -> b, b) -> b) -> List[a]
 
 ### `char_List_to_String`
 
-Concatenate a list of characters into a string.
+Returns the string made of the characters in `chars`, in order. An empty
+list gives `""`.
 
 references: [`Char`](#type-char), [`List`](#type-list), [`String`](#type-string)
 
@@ -2339,7 +2588,9 @@ def char_List_to_String(chars: List[Char]) -> String
 
 ### `char_to_Int`
 
-Unicode code point value for a character.
+Returns the Unicode code point of `c`, so `char_to_Int(.'A')` is 65. The
+result is from 0 through 0x10FFFF and never a surrogate, and `int_to_Char`
+turns it back into `c`.
 
 references: [`Char`](#type-char), [`Int`](#type-int)
 
@@ -2351,7 +2602,7 @@ def char_to_Int(c: Char) -> Int
 
 ### `char_to_String`
 
-Convert a character to a one-character string.
+Returns the string that holds only the character `c`.
 
 references: [`Char`](#type-char), [`String`](#type-string)
 
@@ -2363,7 +2614,7 @@ def char_to_String(c: Char) -> String
 
 ### `clear_Dict`
 
-Remove all entries while preserving key ordering.
+Returns a dictionary with no entries that orders its keys as `dict` does.
 
 references: [`Dict`](#type-dict)
 
@@ -2375,6 +2626,10 @@ def clear_Dict[a, b](dict: Dict[a, b]) -> Dict[a, b]
 
 ### `cmp_Bool`
 
+Compares `left` with `right`, with `False` before `True`. Returns `LT` if
+`left` comes first, `EQ` if they are the same and `GT` if `right` comes
+first.
+
 references: [`Bool`](#type-bool), [`Comparison`](#type-comparison)
 
 ```bosatsu
@@ -2385,7 +2640,7 @@ def cmp_Bool(left: Bool, right: Bool) -> Comparison
 
 ### `cmp_Char`
 
-Total character comparison in Unicode code-point order.
+Compares `c0` with `c1` by Unicode code point.
 
 references: [`Char`](#type-char), [`Comparison`](#type-comparison)
 
@@ -2397,6 +2652,8 @@ def cmp_Char(c0: Char, c1: Char) -> Comparison
 
 ### `cmp_Comparison`
 
+Compares `left` with `right`, in the order `LT`, `EQ`, `GT`.
+
 references: [`Comparison`](#type-comparison)
 
 ```bosatsu
@@ -2407,7 +2664,9 @@ def cmp_Comparison(left: Comparison, right: Comparison) -> Comparison
 
 ### `cmp_Float64`
 
-Total Float64 comparison where all `.NaN` values are equal and ordered before non-`.NaN` values.
+Compares `a` with `b` in a total order, so it can sort values and order a
+`Dict`. All `.NaN` values are equal and come before every other value, and
+`-0.0` equals `0.0`.
 
 references: [`Comparison`](#type-comparison), [`Float64`](#type-float64)
 
@@ -2419,7 +2678,8 @@ def cmp_Float64(a: Float64, b: Float64) -> Comparison
 
 ### `cmp_Int`
 
-Total integer comparison.
+Compares `a` with `b` as integers. Returns `LT` if `a < b`, `EQ` if they
+are equal and `GT` if `a > b`.
 
 references: [`Comparison`](#type-comparison), [`Int`](#type-int)
 
@@ -2431,7 +2691,10 @@ def cmp_Int(a: Int, b: Int) -> Comparison
 
 ### `cmp_String`
 
-Total string comparison in Unicode code-point order.
+Compares `str0` with `str1` one character at a time, by Unicode code
+point. The first difference decides. If one string is a prefix of the
+other, the shorter one comes first. This is not the alphabetical order of
+any language.
 
 references: [`Comparison`](#type-comparison), [`String`](#type-string)
 
@@ -2443,7 +2706,9 @@ def cmp_String(str0: String, str1: String) -> Comparison
 
 ### `concat`
 
-Append `front` and `back`.
+Returns the items of `front` followed by the items of `back`, both in
+their original order. `[*front, *back]` means the same. The result shares
+`back`, so the cost depends only on the length of `front`.
 
 references: [`List`](#type-list)
 
@@ -2455,7 +2720,9 @@ def concat[a](front: List[a], back: List[a]) -> List[a]
 
 ### `concat_String`
 
-Concatenate a list of strings.
+Returns the strings in `items` joined in order with nothing between them.
+An empty list gives `""`. Joining a whole list at once is faster than
+joining two strings at a time.
 
 references: [`List`](#type-list), [`String`](#type-string)
 
@@ -2467,7 +2734,9 @@ def concat_String(items: List[String]) -> String
 
 ### `div`
 
-Integer division rounded toward negative infinity; total with `div(a, 0) == 0`.
+Returns `a` divided by `b`, rounded toward negative infinity, so
+`div(-7, 2)` is `-4`. It is total: `div(a, 0) == 0`. For every `a` and
+`b`, `a` equals `b * div(a, b) + mod_Int(a, b)`.
 
 references: [`Int`](#type-int)
 
@@ -2479,7 +2748,9 @@ def div(a: Int, b: Int) -> Int
 
 ### `div_mod`
 
-Integer division and modulus computed together; total with `div_mod(a, 0) == (0, a)`.
+Returns the pair `(div(a, b), mod_Int(a, b))`, computed together. It is
+total: `div_mod(a, 0) == (0, a)`. If the result is `(q, r)`, then `a`
+equals `b * q + r`.
 
 references: [`Int`](#type-int), [`Tuple2`](#type-tuple2)
 
@@ -2491,7 +2762,8 @@ def div_mod(a: Int, b: Int) -> (Int, Int)
 
 ### `divf`
 
-IEEE754 floating-point division; unlike `div`, dividing by `0.0` yields `∞`, `-∞`, or `.NaN`.
+Returns `a` divided by `b` in floating point, following IEEE 754. Unlike
+`div`, dividing by `0.0` yields `∞`, `-∞`, or `.NaN`.
 
 references: [`Float64`](#type-float64)
 
@@ -2503,7 +2775,9 @@ def divf(a: Float64, b: Float64) -> Float64
 
 ### `empty_Dict`
 
-Create an empty dictionary using `comp` for key ordering.
+Returns a dictionary with no entries whose keys are ordered by `comp`. Two
+keys that `comp` says are `EQ` are the same key. Every dictionary made
+from this one by adding and removing keys uses the same order.
 
 references: [`Dict`](#type-dict), [`Order`](#type-order)
 
@@ -2515,6 +2789,8 @@ def empty_Dict[a](comp: Order[a]) -> forall b: *. Dict[a, b]
 
 ### `eq_Bool`
 
+Returns `True` if `left` and `right` are the same `Bool`.
+
 references: [`Bool`](#type-bool)
 
 ```bosatsu
@@ -2525,7 +2801,7 @@ def eq_Bool(left: Bool, right: Bool) -> Bool
 
 ### `eq_Char`
 
-Character equality.
+Returns `True` if `c0` and `c1` are the same character.
 
 references: [`Bool`](#type-bool), [`Char`](#type-char)
 
@@ -2537,6 +2813,8 @@ def eq_Char(c0: Char, c1: Char) -> Bool
 
 ### `eq_Comparison`
 
+Returns `True` if `left` and `right` are the same `Comparison`.
+
 references: [`Bool`](#type-bool), [`Comparison`](#type-comparison)
 
 ```bosatsu
@@ -2547,7 +2825,8 @@ def eq_Comparison(left: Comparison, right: Comparison) -> Bool
 
 ### `eq_Float64`
 
-Float64 equality where `-0.0 == 0.0` and all `.NaN` values are equal.
+Returns `True` if `a` and `b` are equal in the order of `cmp_Float64`. So
+`-0.0 == 0.0`, and unlike in IEEE 754 all `.NaN` values are equal.
 
 references: [`Bool`](#type-bool), [`Float64`](#type-float64)
 
@@ -2559,7 +2838,7 @@ def eq_Float64(a: Float64, b: Float64) -> Bool
 
 ### `eq_Int`
 
-Integer equality.
+Returns `True` if `a` and `b` are the same integer.
 
 references: [`Bool`](#type-bool), [`Int`](#type-int)
 
@@ -2571,6 +2850,10 @@ def eq_Int(a: Int, b: Int) -> Bool
 
 ### `eq_String`
 
+Returns `True` if `str0` and `str1` hold the same characters in the same
+order. Nothing is normalized, so two ways to write the same accented
+letter can be unequal.
+
 references: [`Bool`](#type-bool), [`String`](#type-string)
 
 ```bosatsu
@@ -2581,7 +2864,8 @@ def eq_String(str0: String, str1: String) -> Bool
 
 ### `flat_map_List`
 
-Map each item to a list and flatten the result.
+Calls `fn` on each item of `lst` and joins the lists it returns, in order.
+Returns `[]` if `lst` is empty or every call returns `[]`.
 
 references: [`List`](#type-list)
 
@@ -2598,6 +2882,17 @@ Supports the deforestation rewrite:
 foldr_List(build_List(g), f, x) => g(f, x)
 See "A Shortcut to Deforestation" by Gill et. al.
 
+Folds a list from left to right.
+
+- `lst`: the items to fold.
+- `item`: the starting accumulator.
+- `fn`: takes the accumulator so far and the next item, and returns the
+  new accumulator.
+
+Returns the last accumulator, `fn(... fn(fn(item, x1), x2) ..., xn)` for
+the list `[x1, x2, ..., xn]`, or `item` if the list is empty. It runs in
+constant stack space.
+
 references: [`List`](#type-list)
 
 ```bosatsu
@@ -2608,7 +2903,16 @@ def foldl_List[a, b](lst: List[a], item: b, fn: (b, a) -> b) -> b
 
 ### `foldr_List`
 
-Fold a list from right to left.
+Folds a list from right to left.
+
+- `list`: the items to fold.
+- `fn`: takes an item and the result for all the items after it, and
+  returns the result that includes the item.
+- `acc`: the result for the empty list.
+
+Returns `fn(x1, fn(x2, ... fn(xn, acc)))` for the list
+`[x1, x2, ..., xn]`. It uses stack space proportional to the length of the
+list, so prefer `foldl_List` for long lists.
 
 references: [`List`](#type-list)
 
@@ -2620,7 +2924,10 @@ def foldr_List[a, b](list: List[a], fn: (a, b) -> b, acc: b) -> b
 
 ### `gcd_Int`
 
-Greatest common divisor for two integers.
+Returns the greatest common divisor of `a` and `b`, which is the largest
+integer that divides both. `gcd_Int(a, 0)` is `a`. If neither argument is
+negative, neither is the result. Otherwise the result has the sign of `b`,
+or the sign of `a` if `b` is 0, so `gcd_Int(-4, -3)` is `-1`.
 
 references: [`Int`](#type-int)
 
@@ -2632,7 +2939,8 @@ def gcd_Int(a: Int, b: Int) -> Int
 
 ### `get_key`
 
-Look up the value associated with `key`.
+Returns `Some` of the value stored for `key` in `dict`, or `None` if `key`
+is not present.
 
 references: [`Dict`](#type-dict), [`Option`](#type-option)
 
@@ -2644,7 +2952,8 @@ def get_key[a, b](dict: Dict[a, b], key: a) -> Option[b]
 
 ### `implies`
 
-Boolean implication.
+Boolean implication. Returns `False` only if `x` is `True` and `y` is
+`False`.
 
 references: [`Bool`](#type-bool)
 
@@ -2656,7 +2965,7 @@ def implies(x: Bool, y: Bool) -> Bool
 
 ### `int_Dict`
 
-An empty dictionary ordered by integer keys.
+An empty dictionary with `Int` keys, ordered by `cmp_Int`.
 
 references: [`Dict`](#type-dict), [`Int`](#type-int)
 
@@ -2668,7 +2977,9 @@ int_Dict: forall a: *. Dict[Int, a]
 
 ### `int_to_Char`
 
-Convert a Unicode code point to a character.
+Returns `Some` of the character with Unicode code point `code_point`.
+Returns `None` if there is no such character, because `code_point` is
+negative, is above 0x10FFFF or is a surrogate (0xD800 through 0xDFFF).
 
 references: [`Char`](#type-char), [`Int`](#type-int), [`Option`](#type-option)
 
@@ -2680,7 +2991,8 @@ def int_to_Char(code_point: Int) -> Option[Char]
 
 ### `int_to_String`
 
-Convert an integer to its base-10 string form.
+Returns `i` in base 10, with a leading `-` if it is negative and no
+leading zeros. `string_to_Int` turns the result back into `Some(i)`.
 
 references: [`Int`](#type-int), [`String`](#type-string)
 
@@ -2692,7 +3004,8 @@ def int_to_String(i: Int) -> String
 
 ### `items`
 
-Return dictionary items in key order.
+Returns the entries of `dict` as `(key, value)` pairs. The keys are in
+increasing order and none appears twice.
 
 references: [`Dict`](#type-dict), [`List`](#type-list), [`Tuple2`](#type-tuple2)
 
@@ -2704,7 +3017,8 @@ def items[a, b](dict: Dict[a, b]) -> List[(a, b)]
 
 ### `length_List`
 
-Count the number of items in a list.
+Returns the number of items in `lst`. The result is never negative. It
+walks the whole list, so it takes time proportional to that length.
 
 references: [`Int`](#type-int), [`List`](#type-list)
 
@@ -2716,7 +3030,9 @@ def length_List[a](lst: List[a]) -> Int
 
 ### `length_String`
 
-Count Unicode code points in a string.
+Returns the number of Unicode code points in `s`, which is the number of
+`Char` values. The result is never negative. It walks the whole string, so
+it takes time proportional to that length.
 
 references: [`Int`](#type-int), [`String`](#type-string)
 
@@ -2728,7 +3044,8 @@ def length_String(s: String) -> Int
 
 ### `map_List`
 
-Map each item in `lst` with `fn`.
+Returns a list of the same length as `lst` that holds `fn(item)` for each
+`item`, in the same order.
 
 references: [`List`](#type-list)
 
@@ -2740,7 +3057,10 @@ def map_List[a, b](lst: List[a], fn: a -> b) -> List[b]
 
 ### `mod_Int`
 
-Integer modulus paired with `div`; total with `mod_Int(a, 0) == a`.
+Returns the remainder that goes with `div(a, mod)`. If `mod` is not 0, the
+result is either 0 or has the sign of `mod`, and it is closer to 0 than
+`mod` is: `mod_Int(-7, 2)` is `1` and `mod_Int(7, -2)` is `-1`. It is
+total: `mod_Int(a, 0) == a`.
 
 references: [`Int`](#type-int)
 
@@ -2752,7 +3072,7 @@ def mod_Int(a: Int, mod: Int) -> Int
 
 ### `mul`
 
-Integer multiplication.
+Returns the product of `a` and `b`.
 
 references: [`Int`](#type-int)
 
@@ -2764,7 +3084,8 @@ def mul(a: Int, b: Int) -> Int
 
 ### `mulf`
 
-Floating-point multiplication.
+Returns the floating-point product of `a` and `b`, rounded to the nearest
+`Float64`.
 
 references: [`Float64`](#type-float64)
 
@@ -2776,7 +3097,8 @@ def mulf(a: Float64, b: Float64) -> Float64
 
 ### `not`
 
-Boolean negation.
+Boolean negation. Returns `False` if `x` is `True` and `True` if `x` is
+`False`.
 
 references: [`Bool`](#type-bool)
 
@@ -2788,7 +3110,8 @@ def not(x: Bool) -> Bool
 
 ### `not_Int`
 
-Bitwise NOT.
+Returns `a` with every bit flipped. In two's complement that is `-a - 1`,
+so `not_Int(0)` is `-1`.
 
 references: [`Int`](#type-int)
 
@@ -2800,7 +3123,8 @@ def not_Int(a: Int) -> Int
 
 ### `or`
 
-Boolean disjunction.
+Boolean disjunction. Returns `True` if at least one of `x` and `y` is
+`True`.
 
 references: [`Bool`](#type-bool)
 
@@ -2812,7 +3136,8 @@ def or(x: Bool, y: Bool) -> Bool
 
 ### `or_Int`
 
-Bitwise OR.
+Returns the bitwise OR of `a` and `b`, in two's complement as for
+`and_Int`.
 
 references: [`Int`](#type-int)
 
@@ -2824,9 +3149,14 @@ def or_Int(a: Int, b: Int) -> Int
 
 ### `partition_String`
 
-if this returns Some((a, b)) then arg == concat_String([a, sep, b])
-a and b are always proper substrings, so partition_String(a, "") == None
-this matches from the left, so partition_String(a, sep) == None
+Splits `arg` around the first place where `sep` occurs. If this returns
+`Some((a, b))`, then:
+
+- `arg` equals `concat_String([a, sep, b])`.
+- `a` does not contain `sep`, so `partition_String(a, sep)` is `None`.
+- `a` and `b` are both shorter than `arg`. Either can be empty.
+
+Returns `None` if `sep` does not occur in `arg` or if `sep` is `""`.
 
 references: [`Option`](#type-option), [`String`](#type-string), [`Tuple2`](#type-tuple2)
 
@@ -2838,7 +3168,10 @@ def partition_String(arg: String, sep: String) -> Option[(String, String)]
 
 ### `popcount_Int`
 
-Number of bits that differ from the sign bit.
+Returns the number of bits of `a` that differ from its sign bit. That is
+the number of one bits if `a >= 0` and the number of zero bits if `a < 0`.
+The result is never negative, and `popcount_Int(a)` equals
+`popcount_Int(not_Int(a))`.
 
 references: [`Int`](#type-int)
 
@@ -2850,7 +3183,10 @@ def popcount_Int(a: Int) -> Int
 
 ### `range`
 
-Build `[0, 1, ..., exclusiveUpper - 1]`.
+Returns the integers from 0 up to but not including `exclusiveUpper`, in
+increasing order: `range(3)` is `[0, 1, 2]`. Returns `[]` if
+`exclusiveUpper` is zero or negative. Otherwise the length of the result
+is `exclusiveUpper`.
 
 references: [`Int`](#type-int), [`List`](#type-list)
 
@@ -2862,7 +3198,9 @@ def range(exclusiveUpper: Int) -> List[Int]
 
 ### `remove_key`
 
-Remove a key from the dictionary (no-op if missing).
+Returns `dict` without the entry for `key`. Every other entry is
+unchanged. If `key` is not present, the result has the same entries as
+`dict`.
 
 references: [`Dict`](#type-dict)
 
@@ -2874,7 +3212,8 @@ def remove_key[a, b](dict: Dict[a, b], key: a) -> Dict[a, b]
 
 ### `replicate_List`
 
-Repeat `item` `cnt` times.
+Returns a list of `cnt` copies of `item`, or `[]` if `cnt` is zero or
+negative.
 
 references: [`Int`](#type-int), [`List`](#type-list)
 
@@ -2886,7 +3225,7 @@ def replicate_List[a](item: a, cnt: Int) -> List[a]
 
 ### `reverse`
 
-Reverse a list.
+Returns the items of `as` in the opposite order.
 
 references: [`List`](#type-list)
 
@@ -2898,7 +3237,9 @@ def reverse[a](as: List[a]) -> List[a]
 
 ### `reverse_concat`
 
-Reverse `front` and prepend it to `back`.
+Returns the items of `front` in reverse order followed by the items of
+`back`: `reverse_concat([1, 2], [3])` is `[2, 1, 3]`. The result shares
+`back`, so the cost depends only on the length of `front`.
 
 references: [`List`](#type-list)
 
@@ -2910,9 +3251,14 @@ def reverse_concat[a](front: List[a], back: List[a]) -> List[a]
 
 ### `rpartition_String`
 
-if this returns Some((a, b)) then arg == concat_String([a, sep, b])
-a and b are always proper substrings, so rpartition_String(a, "") == None
-this matches from the right, so partition_String(b, sep) == None
+Splits `arg` around the last place where `sep` occurs. If this returns
+`Some((a, b))`, then:
+
+- `arg` equals `concat_String([a, sep, b])`.
+- `b` does not contain `sep`, so `partition_String(b, sep)` is `None`.
+- `a` and `b` are both shorter than `arg`. Either can be empty.
+
+Returns `None` if `sep` does not occur in `arg` or if `sep` is `""`.
 
 references: [`Option`](#type-option), [`String`](#type-string), [`Tuple2`](#type-tuple2)
 
@@ -2924,10 +3270,13 @@ def rpartition_String(arg: String, sep: String) -> Option[(String, String)]
 
 ### `shift_left_Int`
 
-Bitwise left shift: arg * 2^shift. A negative shift is a right shift by
--shift. Shifting 0 gives 0 for any shift. A left shift of a nonzero value
-by n needs about n bits, so a shift too large to hold in memory fails at
-runtime, as building any value that is too large does.
+Returns `arg` shifted left by `shift` bits, which is `arg` times 2 to the
+power `shift`. A negative `shift` is a right shift by `-shift`. Shifting 0
+gives 0 for any `shift`.
+
+A left shift of a nonzero value by n needs about n bits, so a shift too
+large to hold in memory fails at runtime, as building any value that is
+too large does.
 
 references: [`Int`](#type-int)
 
@@ -2939,9 +3288,10 @@ def shift_left_Int(arg: Int, shift: Int) -> Int
 
 ### `shift_right_Int`
 
-Bitwise right shift: arg / 2^shift, rounded toward negative infinity, so a
-shift past every bit gives 0 for arg >= 0 and -1 for arg < 0. A negative
-shift is a left shift by -shift (see shift_left_Int).
+Returns `arg` shifted right by `shift` bits, which is `arg` divided by 2
+to the power `shift` and rounded toward negative infinity. A shift past
+every bit gives 0 for `arg >= 0` and -1 for `arg < 0`. A negative `shift`
+is a left shift by `-shift` (see `shift_left_Int`).
 
 references: [`Int`](#type-int)
 
@@ -2953,7 +3303,8 @@ def shift_right_Int(arg: Int, shift: Int) -> Int
 
 ### `string_Dict`
 
-An empty dictionary ordered by string keys, equivalent to {}.
+An empty dictionary with `String` keys, ordered by `cmp_String`. It is
+equivalent to `{}`.
 
 references: [`Dict`](#type-dict), [`String`](#type-string)
 
@@ -2965,7 +3316,7 @@ string_Dict: forall a: *. Dict[String, a]
 
 ### `string_Order`
 
-Ordering instance for strings.
+The `Order` of `cmp_String`. The dictionary literal `{}` uses it.
 
 references: [`Order`](#type-order), [`String`](#type-string)
 
@@ -2977,8 +3328,9 @@ string_Order: Order[String]
 
 ### `string_to_Int`
 
-Parse a base-10 integer from a string: an optional "-" then one or more
-ASCII digits 0-9, and nothing else (no "+", spaces, or other scripts' digits).
+Parses `s` as a base-10 integer: an optional `-` and then one or more
+ASCII digits 0-9. Returns `None` for anything else, including `""`, a `+`,
+spaces and the digits of other scripts. Leading zeros are allowed.
 
 references: [`Int`](#type-int), [`Option`](#type-option), [`String`](#type-string)
 
@@ -2990,7 +3342,7 @@ def string_to_Int(s: String) -> Option[Int]
 
 ### `sub`
 
-Integer subtraction.
+Returns `a` minus `b`.
 
 references: [`Int`](#type-int)
 
@@ -3002,7 +3354,7 @@ def sub(a: Int, b: Int) -> Int
 
 ### `subf`
 
-Floating-point subtraction.
+Returns `a` minus `b` in floating point, rounded to the nearest `Float64`.
 
 references: [`Float64`](#type-float64)
 
@@ -3014,8 +3366,9 @@ def subf(a: Float64, b: Float64) -> Float64
 
 ### `tail_or_empty_String`
 
-if arg is empty this returns "", otherwise it drops exactly one codepoint
-(equivalent to the tail from uncons_String, but without constructing Option/Tuple)
+Returns `arg` without its first character, or `""` if `arg` is empty. This
+is the second item of `uncons_String(arg)`, without the cost of building
+the `Option` and the tuple.
 
 references: [`String`](#type-string)
 
@@ -3027,7 +3380,13 @@ def tail_or_empty_String(arg: String) -> String
 
 ### `trace`
 
-Emit a debug trace prefixed with `prefix`, then return `item`.
+Returns `item` unchanged, and prints a line that starts with `prefix` to
+standard output when it is evaluated. The evaluator and generated Python
+also print `item` on that line. Compiled C prints only `prefix`.
+
+Use it for debugging only. The compiler treats it as a pure function, so
+do not count on when or how often the line is printed. For output that a
+program relies on, use `Bosatsu/IO/Std`.
 
 references: [`String`](#type-string)
 
@@ -3039,8 +3398,10 @@ def trace[a](prefix: String, item: a) -> a
 
 ### `uncons_String`
 
-if this returns Some((h, t)) then arg == concat_String([char_to_String(h), t])
-h is exactly one codepoint and t is the remaining suffix
+Splits off the first character of `arg`. Returns `None` if `arg` is `""`.
+If this returns `Some((h, t))`, then `h` is exactly one code point, `t` is
+the rest of the string and `arg` equals
+`concat_String([char_to_String(h), t])`.
 
 references: [`Char`](#type-char), [`Option`](#type-option), [`String`](#type-string), [`Tuple2`](#type-tuple2)
 
@@ -3052,7 +3413,8 @@ def uncons_String(arg: String) -> Option[(Char, String)]
 
 ### `xor`
 
-Boolean exclusive or.
+Boolean exclusive or. Returns `True` if exactly one of `x` and `y` is
+`True`.
 
 references: [`Bool`](#type-bool)
 
@@ -3064,7 +3426,8 @@ def xor(x: Bool, y: Bool) -> Bool
 
 ### `xor_Int`
 
-Bitwise XOR.
+Returns the bitwise exclusive OR of `a` and `b`, in two's complement as
+for `and_Int`.
 
 references: [`Int`](#type-int)
 

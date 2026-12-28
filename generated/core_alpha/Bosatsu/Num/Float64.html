@@ -235,228 +235,274 @@ Try
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Float64.bosatsu"><code>test_workspace/Float64.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-abs"><code>abs</code></a>, <a href="#value-acos"><code>acos</code></a>, <a href="#value-addf"><code>addf</code></a>, <a href="#value-asin"><code>asin</code></a>, <a href="#value-atan"><code>atan</code></a>, <a href="#value-atan2"><code>atan2</code></a>, <a href="#value-ceil"><code>ceil</code></a>, <a href="#value-cmp-float64"><code>cmp_Float64</code></a>, <a href="#value-copy-sign"><code>copy_sign</code></a>, <a href="#value-cos"><code>cos</code></a>, <a href="#value-cosh"><code>cosh</code></a>, <a href="#value-divf"><code>divf</code></a>, <a href="#value-eq-float64"><code>eq_Float64</code></a>, <a href="#value-exp"><code>exp</code></a>, <a href="#value-float32-bits-to-float64"><code>float32_bits_to_Float64</code></a>, <a href="#value-float64-dict"><code>float64_Dict</code></a>, <a href="#value-float64-bits-to-int"><code>float64_bits_to_Int</code></a>, <a href="#value-float64-to-int"><code>float64_to_Int</code></a>, <a href="#value-float64-to-string"><code>float64_to_String</code></a>, <a href="#value-float64-to-float32-bits"><code>float64_to_float32_bits</code></a>, <a href="#value-floor"><code>floor</code></a>, <a href="#value-hypot"><code>hypot</code></a>, <a href="#value-inf"><code>inf</code></a>, <a href="#value-int-bits-to-float64"><code>int_bits_to_Float64</code></a>, <a href="#value-int-to-float64"><code>int_to_Float64</code></a>, <a href="#value-is-finite"><code>is_finite</code></a>, <a href="#value-is-infinite"><code>is_infinite</code></a>, <a href="#value-is-nan"><code>is_nan</code></a>, <a href="#value-log"><code>log</code></a>, <a href="#value-log10"><code>log10</code></a>, <a href="#value-mulf"><code>mulf</code></a>, <a href="#value-neg-inf"><code>neg_inf</code></a>, <a href="#value-operator"><code>operator *</code></a>, <a href="#value-operator"><code>operator +</code></a>, <a href="#value-operator"><code>operator -</code></a>, <a href="#value-operator"><code>operator /</code></a>, <a href="#value-pow"><code>pow</code></a>, <a href="#value-sin"><code>sin</code></a>, <a href="#value-sinh"><code>sinh</code></a>, <a href="#value-sqrt"><code>sqrt</code></a>, <a href="#value-string-to-float64"><code>string_to_Float64</code></a>, <a href="#value-subf"><code>subf</code></a>, <a href="#value-tan"><code>tan</code></a>, <a href="#value-tanh"><code>tanh</code></a></li>
+  <li>Values: <a href="#value-abs"><code>abs</code></a>, <a href="#value-acos"><code>acos</code></a>, <a href="#value-addf"><code>addf</code></a>, <a href="#value-asin"><code>asin</code></a>, <a href="#value-atan"><code>atan</code></a>, <a href="#value-atan2"><code>atan2</code></a>, <a href="#value-ceil"><code>ceil</code></a>, <a href="#value-cmp-float64"><code>cmp_Float64</code></a>, <a href="#value-copy-sign"><code>copy_sign</code></a>, <a href="#value-cos"><code>cos</code></a>, <a href="#value-cosh"><code>cosh</code></a>, <a href="#value-divf"><code>divf</code></a>, <a href="#value-eq-float64"><code>eq_Float64</code></a>, <a href="#value-exp"><code>exp</code></a>, <a href="#value-float32-bits-to-float64"><code>float32_bits_to_Float64</code></a>, <a href="#value-float64-dict"><code>float64_Dict</code></a>, <a href="#value-float64-bits-to-int"><code>float64_bits_to_Int</code></a>, <a href="#value-float64-to-int"><code>float64_to_Int</code></a>, <a href="#value-float64-to-string"><code>float64_to_String</code></a>, <a href="#value-float64-to-float32-bits"><code>float64_to_float32_bits</code></a>, <a href="#value-floor"><code>floor</code></a>, <a href="#value-hypot"><code>hypot</code></a>, <a href="#value-inf"><code>inf</code></a>, <a href="#value-int-bits-to-float64"><code>int_bits_to_Float64</code></a>, <a href="#value-int-to-float64"><code>int_to_Float64</code></a>, <a href="#value-is-finite"><code>is_finite</code></a>, <a href="#value-is-infinite"><code>is_infinite</code></a>, <a href="#value-is-nan"><code>is_nan</code></a>, <a href="#value-log"><code>log</code></a>, <a href="#value-log10"><code>log10</code></a>, <a href="#value-mulf"><code>mulf</code></a>, <a href="#value-neg-inf"><code>neg_inf</code></a>, <a href="#value-operator-2a"><code>operator *</code></a>, <a href="#value-operator-2b"><code>operator +</code></a>, <a href="#value-operator-2d"><code>operator -</code></a>, <a href="#value-operator-2f"><code>operator /</code></a>, <a href="#value-pow"><code>pow</code></a>, <a href="#value-sin"><code>sin</code></a>, <a href="#value-sinh"><code>sinh</code></a>, <a href="#value-sqrt"><code>sqrt</code></a>, <a href="#value-string-to-float64"><code>string_to_Float64</code></a>, <a href="#value-subf"><code>subf</code></a>, <a href="#value-tan"><code>tan</code></a>, <a href="#value-tanh"><code>tanh</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-abs"></a>
 <h3><a href="#abs" name="abs" class="anchor"><span class="anchor-link"></span></a><code>abs</code></h3>
+<p>Returns the absolute value of <code>x</code>: <code>x</code> with its sign removed. <code>abs(-0.0)</code> is <code>0.0</code>, <code>abs(-∞)</code> is <code>∞</code> and <code>abs(.NaN)</code> is <code>.NaN</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def abs(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-acos"></a>
 <h3><a href="#acos" name="acos" class="anchor"><span class="anchor-link"></span></a><code>acos</code></h3>
+<p>Returns the arc cosine of <code>x</code>: the angle in radians, from 0 through π, whose cosine is <code>x</code>. Returns <code>.NaN</code> if <code>x</code> is less than -1 or greater than 1.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def acos(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-addf"></a>
 <h3><a href="#addf" name="addf" class="anchor"><span class="anchor-link"></span></a><code>addf</code></h3>
+<p>Returns the floating-point sum of <code>a</code> and <code>b</code>, rounded to the nearest <code>Float64</code>. This is <code>addf</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def addf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-asin"></a>
 <h3><a href="#asin" name="asin" class="anchor"><span class="anchor-link"></span></a><code>asin</code></h3>
+<p>Returns the arc sine of <code>x</code>: the angle in radians, from -π/2 through π/2, whose sine is <code>x</code>. Returns <code>.NaN</code> if <code>x</code> is less than -1 or greater than 1.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def asin(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-atan"></a>
 <h3><a href="#atan" name="atan" class="anchor"><span class="anchor-link"></span></a><code>atan</code></h3>
+<p>Returns the arc tangent of <code>x</code>: the angle in radians, from -π/2 through π/2, whose tangent is <code>x</code>. Use <code>atan2</code> to get the angle of a point.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def atan(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-atan2"></a>
 <h3><a href="#atan2" name="atan2" class="anchor"><span class="anchor-link"></span></a><code>atan2</code></h3>
+<p>Returns the angle in radians, from -π through π, between the positive x axis and the point <code>(x, y)</code>. Note that <code>y</code> is the first argument. The signs of <code>y</code> and <code>x</code> select the quadrant, so <code>atan2(1.0, 1.0)</code> is π/4 and <code>atan2(-1.0, -1.0)</code> is -3π/4.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def atan2(y: Float64, x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-ceil"></a>
 <h3><a href="#ceil" name="ceil" class="anchor"><span class="anchor-link"></span></a><code>ceil</code></h3>
+<p>Returns the smallest integer that is not less than <code>x</code>, as a <code>Float64</code>: <code>ceil(1.2)</code> is <code>2.0</code> and <code>ceil(-1.2)</code> is <code>-1.0</code>. NaN and the infinities are returned unchanged.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def ceil(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-cmp-float64"></a>
 <h3><a href="#cmp-float64" name="cmp-float64" class="anchor"><span class="anchor-link"></span></a><code>cmp_Float64</code></h3>
+<p>Compares <code>a</code> with <code>b</code> in a total order, so it can sort values and order a <code>Dict</code>. All NaN values are equal and come before every other value, and <code>-0.0</code> equals <code>0.0</code>. This is <code>cmp_Float64</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-comparison"><code>Comparison</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cmp_Float64(a: Float64, b: Float64) -&gt; Comparison
 </code></pre>
 <a id="value-copy-sign"></a>
 <h3><a href="#copy-sign" name="copy-sign" class="anchor"><span class="anchor-link"></span></a><code>copy_sign</code></h3>
+<p>Returns a number with the magnitude of <code>x</code> and the sign of <code>sign</code>. The sign of a zero counts, so <code>copy_sign(3.0, -0.0)</code> is <code>-3.0</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def copy_sign(x: Float64, sign: Float64) -&gt; Float64
 </code></pre>
 <a id="value-cos"></a>
 <h3><a href="#cos" name="cos" class="anchor"><span class="anchor-link"></span></a><code>cos</code></h3>
+<p>Returns the cosine of the angle <code>x</code>, which is in radians. The result is from -1 through 1, or <code>.NaN</code> if <code>x</code> is NaN or an infinity.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cos(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-cosh"></a>
 <h3><a href="#cosh" name="cosh" class="anchor"><span class="anchor-link"></span></a><code>cosh</code></h3>
+<p>Returns the hyperbolic cosine of <code>x</code>, which is <code>(exp(x) + exp(-x)) / 2</code>. The result is at least 1, or <code>.NaN</code> if <code>x</code> is NaN. It is <code>∞</code> if the exact result is too large for a <code>Float64</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def cosh(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-divf"></a>
 <h3><a href="#divf" name="divf" class="anchor"><span class="anchor-link"></span></a><code>divf</code></h3>
+<p>Returns <code>a</code> divided by <code>b</code> in floating point, rounded to the nearest <code>Float64</code>. Dividing by <code>0.0</code> gives <code>∞</code>, <code>-∞</code> or <code>.NaN</code>, as IEEE 754 requires. This is <code>divf</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def divf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-eq-float64"></a>
 <h3><a href="#eq-float64" name="eq-float64" class="anchor"><span class="anchor-link"></span></a><code>eq_Float64</code></h3>
+<p>Returns <code>True</code> if <code>a</code> and <code>b</code> are equal in the order of <code>cmp_Float64</code>. So <code>-0.0</code> equals <code>0.0</code>, and unlike in IEEE 754 all NaN values are equal. This is <code>eq_Float64</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Float64(a: Float64, b: Float64) -&gt; Bool
 </code></pre>
 <a id="value-exp"></a>
 <h3><a href="#exp" name="exp" class="anchor"><span class="anchor-link"></span></a><code>exp</code></h3>
+<p>Returns e to the power <code>x</code>. The result is never negative. It is <code>∞</code> if the exact result is too large for a <code>Float64</code> and <code>0.0</code> if it is too small.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def exp(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-float32-bits-to-float64"></a>
 <h3><a href="#float32-bits-to-float64" name="float32-bits-to-float64" class="anchor"><span class="anchor-link"></span></a><code>float32_bits_to_Float64</code></h3>
+<p>Returns the number whose IEEE 754 binary32 form is the low 32 bits of <code>x</code>. Higher bits of <code>x</code> are ignored. Every binary32 number is also a <code>Float64</code>, so nothing is rounded. The result does not depend on the byte order of the machine.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float32_bits_to_Float64(x: Int) -&gt; Float64
 </code></pre>
 <a id="value-float64-dict"></a>
 <h3><a href="#float64-dict" name="float64-dict" class="anchor"><span class="anchor-link"></span></a><code>float64_Dict</code></h3>
+<p>An empty dictionary with <code>Float64</code> keys, ordered by <code>cmp_Float64</code>. All NaN values are one key, and so are <code>-0.0</code> and <code>0.0</code>.</p>
 <p>references: <a href="../Predef.html#type-dict"><code>Dict</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">float64_Dict: forall a: *. Dict[Float64, a]
 </code></pre>
 <a id="value-float64-bits-to-int"></a>
 <h3><a href="#float64-bits-to-int" name="float64-bits-to-int" class="anchor"><span class="anchor-link"></span></a><code>float64_bits_to_Int</code></h3>
-<p>These functions convert between Float64 values and IEEE754 bit patterns in Int. Endianness is handled when bytes are written/read in wire codecs; these are pure bit-pattern conversions and are stable across machine endianness.</p>
+<p>Returns the 64 bits of the IEEE 754 binary64 form of <code>x</code> as an unsigned number, from 0 through 2^64 - 1. Bit 63, the highest, is the sign. <code>int_bits_to_Float64</code> converts back.</p>
+<p>This is about bits and not about bytes, so the result does not depend on the byte order of the machine. <code>float64_bits_to_Int64</code> in <code>Bosatsu/Num/Int64</code> returns the same bits as an <code>Int64</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_bits_to_Int(x: Float64) -&gt; Int
 </code></pre>
 <a id="value-float64-to-int"></a>
 <h3><a href="#float64-to-int" name="float64-to-int" class="anchor"><span class="anchor-link"></span></a><code>float64_to_Int</code></h3>
+<p>Returns <code>Some</code> of the integer nearest to <code>f</code>, or <code>None</code> if <code>f</code> is NaN or an infinity. A tie goes to the even integer: 2.5 gives 2 and 3.5 gives 4. To round down or up, apply <code>floor</code> or <code>ceil</code> first.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_to_Int(f: Float64) -&gt; Option[Int]
 </code></pre>
 <a id="value-float64-to-string"></a>
 <h3><a href="#float64-to-string" name="float64-to-string" class="anchor"><span class="anchor-link"></span></a><code>float64_to_String</code></h3>
+<p>Returns <code>x</code> as decimal text. <code>string_to_Float64</code> turns the text back into the same number.</p>
+<p>A finite number always has a decimal point or an exponent, so <code>1.0</code> never prints as <code>1</code>. The number of digits can differ between backends, so do not compare the text to test for equality. The infinities print as <code>∞</code> and <code>-∞</code>. NaN prints as <code>NaN:0x</code> and the 16 hex digits of its bits.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_to_String(x: Float64) -&gt; String
 </code></pre>
 <a id="value-float64-to-float32-bits"></a>
 <h3><a href="#float64-to-float32-bits" name="float64-to-float32-bits" class="anchor"><span class="anchor-link"></span></a><code>float64_to_float32_bits</code></h3>
+<p>Rounds <code>x</code> to the nearest binary32 number and returns the 32 bits of its IEEE 754 form as an unsigned number, from 0 through 2^32 - 1. A finite <code>x</code> too large for binary32 rounds to the infinity of the same sign. The result does not depend on the byte order of the machine.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def float64_to_float32_bits(x: Float64) -&gt; Int
 </code></pre>
 <a id="value-floor"></a>
 <h3><a href="#floor" name="floor" class="anchor"><span class="anchor-link"></span></a><code>floor</code></h3>
+<p>Returns the largest integer that is not greater than <code>x</code>, as a <code>Float64</code>: <code>floor(1.8)</code> is <code>1.0</code> and <code>floor(-1.2)</code> is <code>-2.0</code>. NaN and the infinities are returned unchanged.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def floor(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-hypot"></a>
 <h3><a href="#hypot" name="hypot" class="anchor"><span class="anchor-link"></span></a><code>hypot</code></h3>
+<p>Returns the square root of <code>x * x + y * y</code>, which is the length of the vector <code>(x, y)</code>. It avoids the overflow that computing the squares could cause. The result is never negative, and it is <code>∞</code> if either argument is an infinity, even if the other is NaN.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def hypot(x: Float64, y: Float64) -&gt; Float64
 </code></pre>
 <a id="value-inf"></a>
 <h3><a href="#inf" name="inf" class="anchor"><span class="anchor-link"></span></a><code>inf</code></h3>
+<p>Positive infinity, which is also written <code>∞</code>. It is greater than every other <code>Float64</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">inf: Float64
 </code></pre>
 <a id="value-int-bits-to-float64"></a>
 <h3><a href="#int-bits-to-float64" name="int-bits-to-float64" class="anchor"><span class="anchor-link"></span></a><code>int_bits_to_Float64</code></h3>
+<p>Returns the number whose IEEE 754 binary64 form is the low 64 bits of <code>int</code>. Higher bits are ignored. It is the inverse of <code>float64_bits_to_Int</code>, except that a platform may change the bits of a NaN.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_bits_to_Float64(int: Int) -&gt; Float64
 </code></pre>
 <a id="value-int-to-float64"></a>
 <h3><a href="#int-to-float64" name="int-to-float64" class="anchor"><span class="anchor-link"></span></a><code>int_to_Float64</code></h3>
+<p>Returns the <code>Float64</code> nearest to <code>i</code>, with ties going to the one whose last bit is 0. It is exact if the absolute value of <code>i</code> is at most 2^53. An <code>i</code> too large for a <code>Float64</code> gives <code>∞</code> or <code>-∞</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def int_to_Float64(i: Int) -&gt; Float64
 </code></pre>
 <a id="value-is-finite"></a>
 <h3><a href="#is-finite" name="is-finite" class="anchor"><span class="anchor-link"></span></a><code>is_finite</code></h3>
+<p>Returns <code>True</code> if <code>x</code> is neither NaN nor an infinity.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_finite(x: Float64) -&gt; Bool
 </code></pre>
 <a id="value-is-infinite"></a>
 <h3><a href="#is-infinite" name="is-infinite" class="anchor"><span class="anchor-link"></span></a><code>is_infinite</code></h3>
+<p>Returns <code>True</code> if <code>x</code> is <code>∞</code> or <code>-∞</code>.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_infinite(x: Float64) -&gt; Bool
 </code></pre>
 <a id="value-is-nan"></a>
 <h3><a href="#is-nan" name="is-nan" class="anchor"><span class="anchor-link"></span></a><code>is_nan</code></h3>
+<p>Returns <code>True</code> if <code>x</code> is not-a-number. <code>eq_Float64(x, .NaN)</code> returns the same.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_nan(x: Float64) -&gt; Bool
 </code></pre>
 <a id="value-log"></a>
 <h3><a href="#log" name="log" class="anchor"><span class="anchor-link"></span></a><code>log</code></h3>
+<p>Returns the natural logarithm of <code>x</code>. Returns <code>-∞</code> if <code>x</code> is zero and <code>.NaN</code> if <code>x</code> is negative.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def log(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-log10"></a>
 <h3><a href="#log10" name="log10" class="anchor"><span class="anchor-link"></span></a><code>log10</code></h3>
+<p>Returns the base-10 logarithm of <code>x</code>. Returns <code>-∞</code> if <code>x</code> is zero and <code>.NaN</code> if <code>x</code> is negative.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def log10(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-mulf"></a>
 <h3><a href="#mulf" name="mulf" class="anchor"><span class="anchor-link"></span></a><code>mulf</code></h3>
+<p>Returns the floating-point product of <code>a</code> and <code>b</code>, rounded to the nearest <code>Float64</code>. This is <code>mulf</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def mulf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-neg-inf"></a>
 <h3><a href="#neg-inf" name="neg-inf" class="anchor"><span class="anchor-link"></span></a><code>neg_inf</code></h3>
+<p>Negative infinity, which is also written <code>-∞</code>. It is less than every other <code>Float64</code> except NaN, which <code>cmp_Float64</code> puts first.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">neg_inf: Float64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2a"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator *</code></h3>
+<p>Returns <code>mulf(a, b)</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator *(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2b"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator +</code></h3>
+<p>Returns <code>addf(a, b)</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator +(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2d"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator -</code></h3>
+<p>Returns <code>subf(a, b)</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator -(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
-<a id="value-operator"></a>
+<a id="value-operator-2f"></a>
 <h3><a href="#operator-" name="operator-" class="anchor"><span class="anchor-link"></span></a><code>operator /</code></h3>
+<p>Returns <code>divf(a, b)</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def operator /(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-pow"></a>
 <h3><a href="#pow" name="pow" class="anchor"><span class="anchor-link"></span></a><code>pow</code></h3>
-<p>pow follows C99 (IEEE 754) on every backend: pow(1.0, y) is 1.0 for every y, .NaN and ±∞ included, pow(-1.0, ±∞) is 1.0, and pow(x, 0.0) is 1.0 for every x.</p>
+<p>Returns <code>x</code> to the power <code>y</code>. A negative finite <code>x</code> with a finite <code>y</code> that is not an integer gives <code>.NaN</code>.</p>
+<p>It follows C99 (IEEE 754) on every backend: <code>pow(1.0, y)</code> is <code>1.0</code> for every <code>y</code>, <code>.NaN</code> and <code>±∞</code> included, <code>pow(-1.0, ±∞)</code> is <code>1.0</code>, and <code>pow(x, 0.0)</code> is <code>1.0</code> for every <code>x</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def pow(x: Float64, y: Float64) -&gt; Float64
 </code></pre>
 <a id="value-sin"></a>
 <h3><a href="#sin" name="sin" class="anchor"><span class="anchor-link"></span></a><code>sin</code></h3>
+<p>Returns the sine of the angle <code>x</code>, which is in radians. The result is from -1 through 1, or <code>.NaN</code> if <code>x</code> is NaN or an infinity.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sin(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-sinh"></a>
 <h3><a href="#sinh" name="sinh" class="anchor"><span class="anchor-link"></span></a><code>sinh</code></h3>
+<p>Returns the hyperbolic sine of <code>x</code>, which is <code>(exp(x) - exp(-x)) / 2</code>. It is an infinity if the exact result is too large for a <code>Float64</code>.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sinh(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-sqrt"></a>
 <h3><a href="#sqrt" name="sqrt" class="anchor"><span class="anchor-link"></span></a><code>sqrt</code></h3>
+<p>Returns the square root of <code>x</code>, rounded to the nearest <code>Float64</code>. Returns <code>.NaN</code> if <code>x</code> is less than zero.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def sqrt(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-string-to-float64"></a>
 <h3><a href="#string-to-float64" name="string-to-float64" class="anchor"><span class="anchor-link"></span></a><code>string_to_Float64</code></h3>
+<p>Reads all of <code>s</code> as a decimal number, such as <code>&quot;12&quot;</code>, <code>&quot;-1.5&quot;</code> or <code>&quot;6.02e23&quot;</code>. Returns <code>Some</code> of the nearest <code>Float64</code>, or <code>None</code> if <code>s</code> is not a number. A number too large for a <code>Float64</code> gives an infinity.</p>
+<p>An underscore between digits is ignored, as in a literal. It also reads everything <code>float64_to_String</code> returns, and <code>NaN</code>, <code>.NaN</code>, <code>Infinity</code> and <code>∞</code>. Whether it accepts spaces around the number or other host spellings depends on the backend.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def string_to_Float64(s: String) -&gt; Option[Float64]
 </code></pre>
 <a id="value-subf"></a>
 <h3><a href="#subf" name="subf" class="anchor"><span class="anchor-link"></span></a><code>subf</code></h3>
+<p>Returns <code>a</code> minus <code>b</code> in floating point, rounded to the nearest <code>Float64</code>. This is <code>subf</code> from Predef.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def subf(a: Float64, b: Float64) -&gt; Float64
 </code></pre>
 <a id="value-tan"></a>
 <h3><a href="#tan" name="tan" class="anchor"><span class="anchor-link"></span></a><code>tan</code></h3>
+<p>Returns the tangent of the angle <code>x</code>, which is in radians. Returns <code>.NaN</code> if <code>x</code> is NaN or an infinity.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def tan(x: Float64) -&gt; Float64
 </code></pre>
 <a id="value-tanh"></a>
 <h3><a href="#tanh" name="tanh" class="anchor"><span class="anchor-link"></span></a><code>tanh</code></h3>
+<p>Returns the hyperbolic tangent of <code>x</code>, which is <code>sinh(x) / cosh(x)</code>. The result is from -1 through 1, or <code>.NaN</code> if <code>x</code> is NaN.</p>
 <p>references: <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def tanh(x: Float64) -&gt; Float64
 </code></pre>

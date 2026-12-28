@@ -24,6 +24,15 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/IO/Error`](Erro
 
 ### `Handle`
 
+An open resource of the host, such as a file, a directory, a pipe or a
+standard stream. Functions such as `open_file` in `Bosatsu/IO/File` return
+one, and whoever owns it must close it. `with_handle` does that on every
+exit.
+
+Using a handle after it is closed gives `BadFileDescriptor`, and so does
+reading one that is open only for writing or writing one that is open only
+for reading.
+
 ```bosatsu
 type Handle
 ```
@@ -34,12 +43,15 @@ type Handle
 
 ### `close`
 
-Release an owned handle. Repeated close is harmless. Without host
-streams, use in-memory values that need no close. Never ignore a
-close failure on a real resource.
-A handle the program opened and never closed is closed when the run
-ends. That only bounds the leak, and a close that fails then fails the
-run. Use `with_handle` or a scope built on it to close at the right time.
+Writes out anything still buffered for `h` and releases it. Do not use `h`
+afterward. Repeated close is harmless. Never ignore a close failure on a
+real resource, because it can mean that written data was lost.
+
+A handle the program opened and never closed is closed when the run ends.
+That only bounds the leak, and a close that fails then fails the run. Use
+`with_handle` or a scope built on it to close at the right time.
+
+Without host streams, use in-memory values that need no close.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
 
@@ -51,8 +63,21 @@ def close(h: Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 
 ### `copy_bytes`
 
-Transfer up to max_total bytes, or to EOF for None. Without streams,
-pass the original `Bytes` or a bounded `slice_Bytes` to the recipient.
+Copies bytes from one handle to another without holding them all in
+memory.
+
+- `src`: the handle to read.
+- `dst`: the handle to write.
+- `chunk_size`: how many bytes to move at a time, such as 65536. It
+  affects speed and not the result. Zero or less gives `InvalidArgument`.
+- `max_total`: `Some` of the most bytes to copy, or `None` to copy to the
+  end of the input. A negative limit gives `InvalidArgument`.
+
+Succeeds with the number of bytes copied. With a limit, that is less than
+the limit only if the input ended first.
+
+Without streams, pass the original `Bytes` or a bounded `slice_Bytes` to
+the recipient.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option)
 
@@ -64,8 +89,11 @@ def copy_bytes(src: Handle, dst: Handle, chunk_size: Int, max_total: Option[Int]
 
 ### `flush`
 
-Drain runtime buffers. Without streams, pass buffered bytes directly
-to the caller. There is no portable way to flush an unsupported device.
+Sends what is still in the runtime's buffers for `h` to the host. It does
+not make a file durable. Use `sync` in `Bosatsu/IO/File` for that.
+
+Without streams, pass buffered bytes directly to the caller. There is no
+portable way to flush an unsupported device.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
 
@@ -77,8 +105,18 @@ def flush(h: Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, ()]
 
 ### `read_all_bytes`
 
-Read to EOF. Without host streams, accept the input as `Bytes`,
-or use `concat_all_Bytes` on chunks already in memory.
+Reads everything that is left.
+
+- `h`: the handle to read.
+- `chunk_size`: how many bytes to ask the host for at a time, such as
+  65536. It affects speed and not the result. Zero or less gives
+  `InvalidArgument`.
+
+Succeeds with every byte up to the end of the input, or `empty_Bytes` if
+there are none. The bytes must fit in memory.
+
+Without host streams, accept the input as `Bytes`, or use
+`concat_all_Bytes` on chunks already in memory.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int)
 
@@ -90,8 +128,18 @@ def read_all_bytes(h: Handle, chunk_size: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/
 
 ### `read_bytes`
 
-Read at most max_bytes. On hosts without streams, accept `Bytes`
-as input and use `slice_Bytes` to select a range.
+Reads some bytes.
+
+- `h`: the handle to read.
+- `max_bytes`: the most bytes to return. Zero or less gives
+  `InvalidArgument`.
+
+Succeeds with `Some` of at least one byte, or `None` at the end of the
+input. It can return fewer bytes than `max_bytes` before the end, so
+repeat until `None`, or use `read_all_bytes`, to read everything.
+
+On hosts without streams, accept `Bytes` as input and use `slice_Bytes` to
+select a range.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option)
 
@@ -103,9 +151,19 @@ def read_bytes(h: Handle, max_bytes: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error
 
 ### `read_utf8`
 
-Read up to max_chars Unicode scalars (one to four bytes each). Use a
-positive limit. Short reads are legal, so repeat until None for EOF.
-Without host streams, decode a complete in-memory buffer with `utf8_Bytes_to_String`.
+Reads some UTF-8 text.
+
+- `h`: the handle to read.
+- `max_chars`: the most characters to return. A character takes one to
+  four bytes. Zero or less gives `InvalidArgument`.
+
+Succeeds with `Some` of at least one character, or `None` at the end of
+the input. It can return fewer characters than `max_chars` before the end,
+so repeat until `None` to read everything. Bytes that are not valid UTF-8
+give `InvalidUtf8`.
+
+Without host streams, decode a complete in-memory buffer with
+`utf8_Bytes_to_String`.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Int`](../Predef.html#type-int), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
 
@@ -117,6 +175,9 @@ def read_utf8(h: Handle, max_chars: Int) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error:
 
 ### `stderr`
 
+The standard error of this process. The program does not own it and need
+not close it.
+
 references: [`Handle`](#type-handle)
 
 ```bosatsu
@@ -126,6 +187,9 @@ stderr: Handle
 <a id="value-stdin"></a>
 
 ### `stdin`
+
+The standard input of this process. The program does not own it and need
+not close it.
 
 references: [`Handle`](#type-handle)
 
@@ -137,6 +201,9 @@ stdin: Handle
 
 ### `stdout`
 
+The standard output of this process. The program does not own it and need
+not close it. Output can be buffered until `flush`.
+
 references: [`Handle`](#type-handle)
 
 ```bosatsu
@@ -147,11 +214,18 @@ stdout: Handle
 
 ### `with_handle`
 
-Acquire ownership once per execution and close the handle on every
-exit: when use returns, when it fails and when it is canceled. A
-callback only borrows the handle. If use fails with `first` and the
+Lends an owned handle to a program and closes it on every exit: when the
+program returns, when it fails and when it is canceled.
+
+- `acquire`: opens the handle, such as `open_file(path, Read)`. It runs
+  once each time the result runs. If it fails, nothing else happens.
+- `use`: takes the handle and returns the program that needs it. It only
+  borrows the handle and must not close it.
+
+Succeeds with the value of `use`. If `use` fails with `first` and the
 close with `second`, the error is
 `MultipleErrors("closing handle", first, second)`.
+
 If the host lacks streams, work directly with `Bytes`. An unsupported
 operation in the callback or cleanup may follow successful effects.
 
@@ -168,8 +242,11 @@ def with_handle[a](
 
 ### `write_bytes`
 
-Write bytes. Without host streams, return the bytes to the caller
-or collect chunks with `concat_all_Bytes`.
+Writes all of `bytes` to `h`. They can stay in a buffer until `flush` or
+`close`.
+
+Without host streams, return the bytes to the caller or collect chunks
+with `concat_all_Bytes`.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`Unit`](../Predef.html#type-unit)
 
@@ -181,8 +258,11 @@ def write_bytes(h: Handle, bytes: Bosatsu/Bytes::Bytes) -> Bosatsu/Prog::Prog[Bo
 
 ### `write_utf8`
 
-Write UTF-8. Without host streams, return `string_to_utf8_Bytes(s)`
-to the caller for delivery.
+Writes all of `s` to `h` as UTF-8. The text can stay in a buffer until
+`flush` or `close`.
+
+Without host streams, return `string_to_utf8_Bytes(s)` to the caller for
+delivery.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Handle`](#type-handle), [`String`](../Predef.html#type-string), [`Unit`](../Predef.html#type-unit)
 

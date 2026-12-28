@@ -200,19 +200,22 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-random-below"></a>
 <h3><a href="#random-below" name="random-below" class="anchor"><span class="anchor-link"></span></a><code>random_below</code></h3>
-<p>A uniform Int in [0, bound). Nonpositive bounds give InvalidArgument. Out-of-range draws are retried to avoid modulo bias.</p>
+<p>Returns a program that succeeds with a random integer from 0 through <code>bound</code> minus 1 each time it runs. Every value is equally likely, and <code>bound</code> can be of any size. A <code>bound</code> of zero or less gives <code>InvalidArgument</code>.</p>
+<p>It draws from <code>random_bytes</code> and tries again when a draw is out of range, which avoids modulo bias.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def random_below(bound: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Int]
 </code></pre>
 <a id="value-random-bytes"></a>
 <h3><a href="#random-bytes" name="random-bytes" class="anchor"><span class="anchor-link"></span></a><code>random_bytes</code></h3>
-<p>Exactly count bytes from the host&rsquo;s cryptographic generator, suitable for tokens, keys and unguessable names. Zero returns empty_Bytes. Counts outside 0 through 2^31 - 1 give InvalidArgument. A host without a cryptographic generator gives Unsupported and never substitutes a weaker source.</p>
+<p>Returns a program that succeeds with exactly <code>count</code> new random bytes each time it runs. They come from the host&rsquo;s cryptographic generator, which is suitable for tokens, keys and unguessable names.</p>
+<p>A <code>count</code> of zero gives <code>empty_Bytes</code>. A <code>count</code> outside 0 through 2^31 - 1 gives <code>InvalidArgument</code>. A host without a cryptographic generator gives <code>Unsupported</code> and never substitutes a weaker source.</p>
 <p>references: <a href="../Bytes.html#type-bytes"><code>Bosatsu/Bytes::Bytes</code></a>, <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def random_bytes(count: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Bytes::Bytes]
 </code></pre>
 <a id="value-random-hex"></a>
 <h3><a href="#random-hex" name="random-hex" class="anchor"><span class="anchor-link"></span></a><code>random_hex</code></h3>
-<p>2 * byte_count lowercase hex digits. A result too long for the host String fails like running out of memory, as in bytes_to_hex_String.</p>
+<p>Returns a program that succeeds with <code>byte_count</code> new random bytes, written as 2 * <code>byte_count</code> lowercase hex digits. The limits and errors are those of <code>random_bytes</code>.</p>
+<p>A result too long for the host String fails like running out of memory, as in <code>bytes_to_hex_String</code>.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def random_hex(byte_count: Int) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 </code></pre>

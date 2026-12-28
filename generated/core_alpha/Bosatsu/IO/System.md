@@ -25,7 +25,12 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Path`](Path.
 
 ### `Architecture`
 
-OtherArch carries the host's own spelling, as OtherOs does.
+A family of processors.
+
+- `Amd64`: 64-bit x86, also called x86_64 or x64.
+- `Arm64`: 64-bit ARM, also called aarch64.
+- `OtherArch(name)`: any other one. `name` is the host's own spelling,
+  which differs between backends on one machine.
 
 ```bosatsu
 type Architecture
@@ -41,8 +46,13 @@ type Architecture
 
 ### `OperatingSystem`
 
-OtherOs carries the host's own spelling of its name, which differs
-between backends on one machine. Match on the named cases.
+A family of operating systems.
+
+- `Linux`, `MacOs`, `Windows`: the systems with a name of their own here.
+- `OtherOs(name)`: any other one. `name` is the host's own spelling, which
+  differs between backends on one machine.
+
+Match on the named cases.
 
 ```bosatsu
 type OperatingSystem
@@ -59,6 +69,11 @@ type OperatingSystem
 
 ### `Platform`
 
+What a program is running on.
+
+- `os`: the operating system.
+- `arch`: the architecture of the processor, as the runtime reports it.
+
 ```bosatsu
 type Platform
 ```
@@ -73,9 +88,13 @@ type Platform
 
 ### `absolute_path`
 
-Return an absolute path unchanged without reading the working directory.
-Join a relative path to the working directory lexically. Preserve ".."
-because removing it can change where a symlinked path leads.
+Succeeds with an absolute spelling of `path`. A path that is already
+absolute is returned unchanged, without reading the working directory. A
+relative one is joined to `working_dir`, which can fail.
+
+It does not check that anything exists there. It keeps `..`, because
+removing it can change where a symlinked path leads. `canonicalize` in
+`Bosatsu/IO/File` resolves links.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog)
 
@@ -101,9 +120,11 @@ available_parallelism: forall e: *. Bosatsu/Prog::Prog[e, Int]
 
 ### `env_names`
 
-List environment variable names. When enumeration is unsupported
-(as in the Node evaluator), use `get_env(name)` for each known key.
-This cannot discover unknown keys.
+Succeeds with the names of all environment variables, in no particular
+order.
+
+When enumeration is unsupported (as in the Node evaluator), use
+`get_env(name)` for each known key. This cannot discover unknown keys.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list), [`String`](../Predef.html#type-string)
 
@@ -115,8 +136,12 @@ env_names: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[String]]
 
 ### `get_env`
 
-Read one environment variable by name. Hosts without an environment
-can pass configuration as an explicit argument instead.
+Reads the environment variable called `name`. Succeeds with `Some` of its
+value, which can be empty, or `None` if it is not set. A value that is not
+text gives `InvalidUtf8`.
+
+Hosts without an environment can pass configuration as an explicit
+argument instead.
 
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Option`](../Predef.html#type-option), [`String`](../Predef.html#type-string)
 
@@ -155,9 +180,9 @@ hostname: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 
 ### `platform`
 
-The platform this program is running on. It is an effect and not a
-constant because a package can be evaluated on one machine at build time
-and run on another.
+Succeeds with the platform this program is running on. It is an effect and
+not a constant because a package can be evaluated on one machine at build
+time and run on another.
 
 references: [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`Platform`](#type-platform)
 

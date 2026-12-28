@@ -203,16 +203,19 @@ Try
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-lazy"></a>
 <h3><a href="#lazy-a-" name="lazy-a-" class="anchor"><span class="anchor-link"></span></a><code>Lazy[a]</code></h3>
+<p>A value of type <code>a</code> that is computed the first time it is needed and then remembered. Make one with <code>lazy</code> and read it with <code>get_Lazy</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Lazy[a: +*]
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-get-lazy"></a>
 <h3><a href="#get-lazy" name="get-lazy" class="anchor"><span class="anchor-link"></span></a><code>get_Lazy</code></h3>
+<p>Returns the value of <code>l</code>. The first call computes it and stores it, and every later call returns the stored value. If several threads make the first call at once, the function can run more than once, but every caller gets the same stored value.</p>
 <p>references: <a href="#type-lazy"><code>Lazy</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_Lazy[a](l: Lazy[a]) -&gt; a
 </code></pre>
 <a id="value-lazy"></a>
 <h3><a href="#lazy" name="lazy" class="anchor"><span class="anchor-link"></span></a><code>lazy</code></h3>
+<p>Returns a <code>Lazy</code> that computes its value by calling <code>fn</code>. This does not call <code>fn</code>. The first <code>get_Lazy</code> does.</p>
 <p>references: <a href="#type-lazy"><code>Lazy</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def lazy[a](fn: () -&gt; a) -&gt; Lazy[a]
 </code></pre>
