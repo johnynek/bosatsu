@@ -27,6 +27,9 @@ All three guides use [Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releas
 3. [Publish on GitHub](publishing.html). Organize the repository, run CI
    and distribute a versioned library with its checksum.
 
+For a specific command or setting, see the [command-line reference](cli.html)
+and [project configuration](project_configuration.html).
+
 ## Use Bazel
 
 If Bazel already manages your build, [build the same shop](bazel.html)
