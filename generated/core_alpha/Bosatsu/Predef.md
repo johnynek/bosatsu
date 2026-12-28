@@ -41,7 +41,7 @@ github.base_url=
 [`eq_Float64`](#value-eq-float64), [`eq_Int`](#value-eq-int), [`eq_String`](#value-eq-string),
 [`flat_map_List`](#value-flat-map-list), [`foldl_List`](#value-foldl-list),
 [`foldr_List`](#value-foldr-list), [`gcd_Int`](#value-gcd-int), [`get_key`](#value-get-key),
-[`implies`](#value-implies), [`int_to_Char`](#value-int-to-char),
+[`implies`](#value-implies), [`int_Dict`](#value-int-dict), [`int_to_Char`](#value-int-to-char),
 [`int_to_String`](#value-int-to-string), [`items`](#value-items),
 [`length_List`](#value-length-list), [`length_String`](#value-length-string),
 [`map_List`](#value-map-list), [`mod_Int`](#value-mod-int), [`mul`](#value-mul),
@@ -51,10 +51,10 @@ github.base_url=
 [`replicate_List`](#value-replicate-list), [`reverse`](#value-reverse),
 [`reverse_concat`](#value-reverse-concat), [`rpartition_String`](#value-rpartition-string),
 [`shift_left_Int`](#value-shift-left-int), [`shift_right_Int`](#value-shift-right-int),
-[`string_Order`](#value-string-order), [`string_to_Int`](#value-string-to-int), [`sub`](#value-sub),
-[`subf`](#value-subf), [`tail_or_empty_String`](#value-tail-or-empty-string),
-[`trace`](#value-trace), [`uncons_String`](#value-uncons-string), [`xor`](#value-xor),
-[`xor_Int`](#value-xor-int)
+[`string_Dict`](#value-string-dict), [`string_Order`](#value-string-order),
+[`string_to_Int`](#value-string-to-int), [`sub`](#value-sub), [`subf`](#value-subf),
+[`tail_or_empty_String`](#value-tail-or-empty-string), [`trace`](#value-trace),
+[`uncons_String`](#value-uncons-string), [`xor`](#value-xor), [`xor_Int`](#value-xor-int)
 
 ## Types
 
@@ -2652,6 +2652,18 @@ references: [`Bool`](#type-bool)
 def implies(x: Bool, y: Bool) -> Bool
 ```
 
+<a id="value-int-dict"></a>
+
+### `int_Dict`
+
+An empty dictionary ordered by integer keys.
+
+references: [`Dict`](#type-dict), [`Int`](#type-int)
+
+```bosatsu
+int_Dict: forall a: *. Dict[Int, a]
+```
+
 <a id="value-int-to-char"></a>
 
 ### `int_to_Char`
@@ -2935,6 +2947,18 @@ references: [`Int`](#type-int)
 
 ```bosatsu
 def shift_right_Int(arg: Int, shift: Int) -> Int
+```
+
+<a id="value-string-dict"></a>
+
+### `string_Dict`
+
+An empty dictionary ordered by string keys, equivalent to {}.
+
+references: [`Dict`](#type-dict), [`String`](#type-string)
+
+```bosatsu
+string_Dict: forall a: *. Dict[String, a]
 ```
 
 <a id="value-string-order"></a>

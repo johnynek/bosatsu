@@ -9,7 +9,7 @@ source code:
 
 ## Index
 
-- Values: [`char_List_to_Int_List`](#value-char-list-to-int-list),
+- Values: [`char_Dict`](#value-char-dict), [`char_List_to_Int_List`](#value-char-list-to-int-list),
 [`char_to_Int`](#value-char-to-int), [`cmp_Char`](#value-cmp-char),
 [`eq_ignore_ascii_case`](#value-eq-ignore-ascii-case), [`from_digit`](#value-from-digit),
 [`int_List_to_Char_List`](#value-int-list-to-char-list),
@@ -28,6 +28,16 @@ source code:
 [`utf8_length`](#value-utf8-length)
 
 ## Values
+
+<a id="value-char-dict"></a>
+
+### `char_Dict`
+
+references: [`Char`](Predef.html#type-char), [`Dict`](Predef.html#type-dict)
+
+```bosatsu
+char_Dict: forall a: *. Dict[Char, a]
+```
 
 <a id="value-char-list-to-int-list"></a>
 

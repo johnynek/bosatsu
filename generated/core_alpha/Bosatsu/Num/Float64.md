@@ -14,8 +14,8 @@ source code:
 [`cmp_Float64`](#value-cmp-float64), [`copy_sign`](#value-copy-sign), [`cos`](#value-cos),
 [`cosh`](#value-cosh), [`divf`](#value-divf), [`eq_Float64`](#value-eq-float64),
 [`exp`](#value-exp), [`float32_bits_to_Float64`](#value-float32-bits-to-float64),
-[`float64_bits_to_Int`](#value-float64-bits-to-int), [`float64_to_Int`](#value-float64-to-int),
-[`float64_to_String`](#value-float64-to-string),
+[`float64_Dict`](#value-float64-dict), [`float64_bits_to_Int`](#value-float64-bits-to-int),
+[`float64_to_Int`](#value-float64-to-int), [`float64_to_String`](#value-float64-to-string),
 [`float64_to_float32_bits`](#value-float64-to-float32-bits), [`floor`](#value-floor),
 [`hypot`](#value-hypot), [`inf`](#value-inf), [`int_bits_to_Float64`](#value-int-bits-to-float64),
 [`int_to_Float64`](#value-int-to-float64), [`is_finite`](#value-is-finite),
@@ -176,6 +176,16 @@ references: [`Float64`](../Predef.html#type-float64), [`Int`](../Predef.html#typ
 
 ```bosatsu
 def float32_bits_to_Float64(x: Int) -> Float64
+```
+
+<a id="value-float64-dict"></a>
+
+### `float64_Dict`
+
+references: [`Dict`](../Predef.html#type-dict), [`Float64`](../Predef.html#type-float64)
+
+```bosatsu
+float64_Dict: forall a: *. Dict[Float64, a]
 ```
 
 <a id="value-float64-bits-to-int"></a>

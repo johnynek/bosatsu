@@ -13,7 +13,7 @@ source code:
 - Values: [`add_Int64`](#value-add-int64), [`and_Int64`](#value-and-int64),
 [`cmp_Int64`](#value-cmp-int64), [`div_Int64`](#value-div-int64), [`eq_Int64`](#value-eq-int64),
 [`float64_bits_to_Int64`](#value-float64-bits-to-int64),
-[`float64_to_Int64`](#value-float64-to-int64),
+[`float64_to_Int64`](#value-float64-to-int64), [`int64_Dict`](#value-int64-dict),
 [`int64_bits_to_Float64`](#value-int64-bits-to-float64),
 [`int64_to_Float64`](#value-int64-to-float64), [`int64_to_Int`](#value-int64-to-int),
 [`int_low_bits_to_Int64`](#value-int-low-bits-to-int64), [`int_to_Int64`](#value-int-to-int64),
@@ -126,6 +126,16 @@ references: [`Float64`](../Predef.html#type-float64), [`Int64`](#type-int64), [`
 
 ```bosatsu
 def float64_to_Int64(f: Float64) -> Option[Int64]
+```
+
+<a id="value-int64-dict"></a>
+
+### `int64_Dict`
+
+references: [`Dict`](../Predef.html#type-dict), [`Int64`](#type-int64)
+
+```bosatsu
+int64_Dict: forall a: *. Dict[Int64, a]
 ```
 
 <a id="value-int64-bits-to-float64"></a>
