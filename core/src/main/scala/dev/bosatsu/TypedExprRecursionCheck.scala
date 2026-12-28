@@ -1327,32 +1327,38 @@ object TypedExprRecursionCheck {
         // $COVERAGE-ON$
       }
 
-    // The last check of a def whose body passed: a `loop` must have its
-    // recursive calls in tail position.
+    // In f(x)(y), the inner application is in function position. Only a
+    // binding with matching parameter groups can turn the whole call into
+    // one loop step. Cached trees may already use Recur with no free f.
+    private def tailRecursive[A](
+        fnname: Bindable,
+        expr: TypedExpr[A],
+        calls: SelfCallKind
+    ): Boolean =
+      if (
+        asAnnotatedLambda(expr).flatMap(lam => asAnnotatedLambda(lam.expr)).nonEmpty &&
+        !expr.notFree(fnname)
+      ) TypedExprLoopRecurLowering.canLowerGroupedLoop(fnname, expr)
+      else calls == SelfCallKind.TailCall
+
+    // Check tail position only after the termination check has passed.
     private def successfulDefResult(
         fnname: Bindable,
-        body: TypedExpr[Declaration],
+        expr: TypedExpr[Declaration],
         finalState: FinalDefState
     ): Checked[Unit] =
       finalState match {
-        case InDef(_, _, _, _, _, _, _, _, _, _) =>
+        case InDefRecurred(_, _, recur) if recur.kind == Declaration.MatchKind.Loop =>
+          val calls = SelfCallKind(fnname, expr)
+          if (calls == SelfCallKind.NoCall || tailRecursive(fnname, expr, calls))
+            unitValid
+          else
+            Validated.invalidNec(
+              RecursionCheck.LoopRequiresTailRecursion(fnname, recur.region)
+            )
+        case _ =>
+          // A tail-recursive recur or a missing call is a lint (see bindingOwnLints).
           unitValid
-        case InDefRecurred(_, _, recur) =>
-          val selfCallKind = SelfCallKind(fnname, body)
-          recur.kind match {
-            case Declaration.MatchKind.Loop
-                if selfCallKind == SelfCallKind.NonTailCall =>
-              Validated.invalidNec(
-                RecursionCheck.LoopRequiresTailRecursion(
-                  fnname,
-                  recur.region
-                )
-              )
-            case _ =>
-              // a recur whose calls are all tail calls, or that has no
-              // call, is a lint (see bindingOwnLints)
-              unitValid
-          }
       }
 
     private case class LintHeader[A](
@@ -1449,8 +1455,9 @@ object TypedExprRecursionCheck {
                   calledNamesInBranches(currentPackage, header.branches)
                 )
               ) :: Nil
-          case SelfCallKind.TailCall
-              if header.kind == Declaration.MatchKind.Recur =>
+          case calls
+              if header.kind == Declaration.MatchKind.Recur &&
+                tailRecursive(fnname, expr, calls) =>
             RecursionCheck.TailRecursiveRecur(fnname, header.region) :: Nil
           case _ =>
             Nil
@@ -6156,7 +6163,7 @@ object TypedExprRecursionCheck {
             currentPackage,
             state,
             fnname,
-            expr.getType,
+            expr,
             typedArgs,
             body,
             sourceArgPatterns,
@@ -6165,7 +6172,7 @@ object TypedExprRecursionCheck {
           )
       }
 
-    // The check of the def `fnname` of type `fnType`, with parameters
+    // The check of the def `fnname` given by `expr`, with parameters
     // `typedArgs` and body `body`, written at `state`.
     //
     // `summary` is set for a top-level def whose flow summary is recorded
@@ -6174,7 +6181,7 @@ object TypedExprRecursionCheck {
         currentPackage: PackageName,
         state: State,
         fnname: Bindable,
-        fnType: Type,
+        expr: TypedExpr[Declaration],
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
         body: TypedExpr[Declaration],
         sourceArgPatterns: Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]],
@@ -6194,7 +6201,7 @@ object TypedExprRecursionCheck {
         fnname,
         typedArgs,
         sourceArgs,
-        fnType,
+        expr.getType,
         inheritedTypes,
         paramFacts
       )
@@ -6221,7 +6228,7 @@ object TypedExprRecursionCheck {
           .andThen { case (state2, _) =>
             successfulDefResult(
               fnname,
-              body,
+              expr,
               finalDefState(state2)
             )
           }
@@ -6334,7 +6341,7 @@ object TypedExprRecursionCheck {
               currentPackage,
               top,
               name,
-              expr.getType,
+              expr,
               typedArgs,
               body,
               sourceArgs,

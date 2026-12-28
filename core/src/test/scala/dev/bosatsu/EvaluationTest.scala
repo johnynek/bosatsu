@@ -1469,6 +1469,49 @@ main = plus(1, 2)
 """)) { case _: PackageError.TypeErrorIn => () }
   }
 
+  test("issue 2764: grouped list equality runs in constant stack space") {
+    runBosatsuTest(
+      List("""
+package Check/Eq0
+
+def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
+  loop (a, b):
+    case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
+    case ([], []): True
+    else: False
+
+same = eq_List(eq_Int)
+test = TestSuite("Eq0", [
+  Assertion(eq_List(eq_Int)([1, 2], [1, 2]), "Eq0"),
+  Assertion(same(range(100000), range(100000)), "long lists"),
+  Assertion(same([1, 2], [1, 3]) matches False, "different elements"),
+  Assertion(same([1], [1, 2]) matches False, "different lengths"),
+])
+"""),
+      "Check/Eq0",
+      4
+    )
+  }
+
+  test("issue 2764: a local grouped loop recomputes lets from changing arguments") {
+    evalTest(
+      List("""
+def total(xs: List[Int]) -> Int:
+  def go(acc: Int)(item: Int)(rest: List[Int]) -> Int:
+    next = acc.add(item)
+    loop rest:
+      case []: next
+      case [h, *tail]: go(next)(h)(tail)
+
+  go(0)(0)(xs)
+
+main = total([2, 3, 4])
+"""),
+      "Package0",
+      VInt(9)
+    )
+  }
+
   test("structual recursion is allowed") {
     evalTest(
       List("""

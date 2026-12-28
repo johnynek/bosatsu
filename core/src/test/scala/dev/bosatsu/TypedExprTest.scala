@@ -3608,6 +3608,117 @@ main = match Some(1):
     assert(hasMatchGuard(lowered), lowered.reprString)
   }
 
+  test("issue 2764: grouped tail calls lower to a loop over all arguments") {
+    val (lowered, normalized) = inferLoweredAndNormalizedExpr(
+      """
+      def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
+        loop (a, b):
+          case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
+          case ([], []): True
+          else: False
+      """,
+      "eq_List"
+    )
+
+    assertEquals(
+      count(lowered) { case TypedExpr.Loop(args, _, _) => args.length == 3 },
+      1,
+      lowered.reprString
+    )
+    assertEquals(
+      count(lowered) { case TypedExpr.Recur(args, _, _) => args.length == 3 },
+      1,
+      lowered.reprString
+    )
+    val name = Identifier.Name("eq_List")
+    List(lowered, normalized).foreach { expr =>
+      TestUtils.assertValid(expr)
+      assertEquals(SelfCallKind(name, expr), SelfCallKind.NoCall)
+      assertEquals(
+        SelfCallKind.afterLoopRecurLowering(name, expr),
+        SelfCallKind.TailCall,
+        expr.reprString
+      )
+    }
+  }
+
+  test("issue 2764: only a flat helper is limited by function arity") {
+    val names = (0 until Type.FnType.MaxSize).map(i => s"x$i")
+    val params = names.map(n => s"$n: Int").mkString(", ")
+    val args = names.mkString(", ")
+    def lower(kind: String, after: String) =
+      inferLoweredAndNormalizedExpr(
+        s"""
+        def go($params)(xs: List[Int]) -> Int:
+          $kind xs:
+            case []: x0
+            case [_, *tail]: go($args)(tail)$after
+        """,
+        "go"
+      )._1
+
+    val tail = lower("loop", "")
+    TestUtils.assertValid(tail)
+    assertEquals(count(tail) {
+      case TypedExpr.Loop(slots, _, _) => slots.length == names.length + 1
+    }, 1)
+
+    val nonTail = lower("recur", ".add(1)")
+    TestUtils.assertValid(nonTail)
+    assertEquals(SelfCallKind(Identifier.Name("go"), nonTail), SelfCallKind.NonTailCall)
+  }
+
+  test("issue 2764: an independent nested loop keeps its own recur target") {
+    val (lowered, normalized) = inferLoweredAndNormalizedExpr(
+      """
+      def total(acc: Int)(xss: List[List[Int]]) -> Int:
+        def sum(xs: List[Int], a: Int) -> Int:
+          loop xs:
+            case []: a
+            case [h, *t]: sum(t, a.add(h))
+
+        loop xss:
+          case []: acc
+          case [h, *t]: total(sum(h, acc))(t)
+      """,
+      "total"
+    )
+    TestUtils.assertValid(lowered)
+    TestUtils.assertValid(normalized)
+    assertEquals(count(lowered) { case TypedExpr.Loop(_, _, _) => true }, 2)
+    assertEquals(count(lowered) { case TypedExpr.Recur(_, _, _) => true }, 2)
+    assert(lowered.notFree(Identifier.Name("total")), lowered.reprString)
+  }
+
+  test("issue 2764: grouped calls evaluate an earlier binding before the prefix") {
+    def check(kind: String, step: String): Unit = {
+      val (_, normalized) = inferLoweredAndNormalizedExpr(
+        s"""
+        def go(xs: List[Int], acc: Int)(item: Int) -> Int:
+          $kind xs:
+            case []: acc.add(item)
+            case [h, *tail]:
+              $step
+        """,
+        "go"
+      )
+      TestUtils.assertValid(normalized)
+      // Inlining the binding into the last argument would run "prefix" first.
+      val bindings = count(normalized) {
+        case TypedExpr.Let(_, TypedExpr.App(_, args, _, _), _, _, _) =>
+          args.head match {
+            case TypedExpr.Literal(Lit.Str("argument"), _, _) => true
+            case _ => false
+          }
+      }
+      assertEquals(bindings, 1, normalized.reprString)
+    }
+
+    check("loop", """x = trace("argument", h)
+              go(tail, trace("prefix", acc))(x)""")
+    check("recur", """(x -> go(tail, trace("prefix", acc))(x))(trace("argument", h))""")
+  }
+
   test("loop/recur lowering handles issue 1727 eta-expanded grouped calls") {
     val fName = Identifier.Name("f")
     val fnArgName = Identifier.Name("fn")
@@ -3714,6 +3825,26 @@ main = match Some(1):
     assert(hasLoop(lowered), lowered.reprString)
     assertEquals(SelfCallKind(fName, lowered), SelfCallKind.NoCall)
     TestUtils.assertValid(lowered)
+  }
+
+  test("issue 2764: a let between groups must not capture a changing parameter") {
+    // f(0)(1) returns 1. Hoisting saved = x out of the loop would return 0.
+    val inner = Type.Fun(intTpe, intTpe)
+    val f = varTE("f", Type.Fun(intTpe, inner))
+    val body = TypedExpr.Match(
+      varTE("y", intTpe),
+      NonEmptyList.of(
+        branch(Pattern.Literal(Lit.fromInt(0)), varTE("saved", intTpe)),
+        branch(Pattern.WildCard, app(app(f, int(1), inner), int(0), intTpe))
+      ),
+      ()
+    )
+    val rhs = lam("x", intTpe,
+      let("saved", varTE("x", intTpe), lam("y", intTpe, body))
+    )
+    val root = letrec("f", rhs, app(app(f, int(0), inner), int(1), intTpe))
+    TestUtils.assertValid(root)
+    assertEquals(TypedExprLoopRecurLowering.lower(root), None)
   }
 
   test("loop/recur lowering supports lets between grouped lambda args") {
