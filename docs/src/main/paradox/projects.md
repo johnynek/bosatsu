@@ -1,37 +1,42 @@
 # Build projects
 
 @@@ index
+* [Build a library](library.md)
+* [Use a dependency](dependencies.md)
+* [Publish on GitHub](publishing.md)
+* [Build with Bazel](bazel.md)
 * [Compiler commands for build tools](build_tools.md)
 @@@
 
-For a new project, the Bosatsu CLI can manage libraries and dependencies.
-If your repository already uses Bazel, you can keep its build graph and
-declare Bosatsu targets alongside the rest of your code.
+Build a delivery library and a separate shop that uses it. Both the
+standalone CLI and Bazel should produce the same receipt.
+
+```json
+{"shipping": 5}
+```
 
 ## Use the standalone CLI
 
-[Create and test a library](getting_started.html) with the launcher in
-your repository. In the quickstart, `.bosatsu_version` selects the compiler
-version and `src/mylib_conf.json` sets the library's own version.
+The CLI manages packages, downloads dependencies and checks releases.
+All three guides use [Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releases/tag/v0.0.71).
 
-Two choices determine what another library can use. The package's
-[`export` declaration](language_guide.html#packages) names its public types
-and values. The library's `exported_packages` lists which packages to share.
-See [Zafu's library configuration](https://github.com/johnynek/zafu/blob/main/src/zafu_conf.json)
-for an example with several packages.
+1. [Build a library](library.html). Split the quickstart into two packages
+   and choose the API that other projects can see.
+2. [Use a dependency](dependencies.html). Install the library in a separate
+   repository and generate the receipt. You can do this entirely locally.
+3. [Publish on GitHub](publishing.html). Organize the repository, run CI
+   and distribute a versioned library with its checksum.
 
 ## Use Bazel
 
-Follow the [Bazel rules](https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md)
-to select a toolchain and group source files with `bosatsu_packages`.
-The [published library instructions](https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md#using-published-libraries)
-cover explicit imports and pinning dependencies with a lockfile.
-[Gazelle](https://github.com/johnynek/bosatsu/tree/main/rules_bosatsu_gazelle)
-can generate BUILD files for local packages.
+If Bazel already manages your build, [build the same shop](bazel.html)
+with a dependency lock, a native test and a command-line program. Start
+with the [local library](library.html#serve-a-trial-release) or a GitHub
+release. You can skip the standalone consumer.
 
-The rules on `main` require a compiler newer than the quickstart's
-0.0.71 for `bosatsu_test` and `bosatsu_binary`. Check the toolchain
-requirements before copying a build.
+The Bazel tutorial pins a development compiler and matching rules.
+The [GitHub Actions job](bazel.html#run-bazel-on-github) checks that
+the committed lock still matches the declared dependencies.
 
 ## Integrate another build system
 

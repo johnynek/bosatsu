@@ -15,6 +15,34 @@ document.querySelectorAll("article a.anchor").forEach(link => {
 });
 document.querySelector(".sections a.active")?.setAttribute("aria-current", "page");
 
+// Paradox puts snippet controls inside <pre>. Keep them outside the source
+// so they don't get highlighted or scroll away with a long line.
+document.querySelectorAll("pre > .copy-snippet").forEach(button => {
+  const pre = button.parentElement;
+  const code = pre.querySelector("code");
+  const source = pre.querySelector(".go-to-source");
+  const tools = document.createElement("div");
+  tools.className = "snippet-tools";
+  pre.before(tools);
+  if (source) {
+    source.textContent = source.pathname.split("/").pop();
+    tools.append(source);
+  }
+  tools.append(button);
+  button.hidden = !navigator.clipboard;
+  button.textContent = "Copy";
+  button.setAttribute("aria-live", "polite");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+});
+
 // Extend Paradox's bundled highlighter for Bosatsu's Python-like syntax.
 PR.registerLangHandler(PR.sourceDecorator({
   keywords: "as case def elif else enum export external for from if import in " +

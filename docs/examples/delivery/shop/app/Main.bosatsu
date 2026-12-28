@@ -1,0 +1,12 @@
+package Shop/Main
+
+from Bosatsu/IO/Std import println, show_error
+from Bosatsu/Prog import Main, await, pure
+from Shop/Checkout import Quote, receipt
+
+def run():
+  Quote(cost) = receipt
+  _ <- println("Shipping costs ${int_to_String(cost)}").await()
+  pure(0)
+
+main = Main(_ -> show_error(run(), 1))
