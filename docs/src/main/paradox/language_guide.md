@@ -278,6 +278,12 @@ greeting = (
 )
 ```
 
+For `Prog`, [`await`](generated/core_alpha/Bosatsu/Prog.html#value-await)
+is the operation called `flatMap` in Scala and `>>=` in Haskell.
+It passes a successful result to the continuation and propagates a
+failure without calling it. The `<-` syntax also works with other
+functions.
+
 List `flat_map_List` example:
 ```
 pair_sums = (
@@ -409,7 +415,8 @@ def len(lst):
     case [_, *tail]: len(tail).add(1)
 ```
 
-Tail-recursive style is common:
+This version leaves one addition on the call stack per element. A long
+list can exhaust the stack. Prefer an accumulator and `loop` here.
 ```
 def len(lst):
   def loop(acc, lst):
@@ -420,9 +427,11 @@ def len(lst):
   loop(0, lst)
 ```
 
-`loop` enforces that all recursive self-calls are in tail position. `recur`
-keeps the same termination checks but allows valid non-tail recursion. Use
-`match` when the branch structure is not recursive at all.
+`loop` requires tail calls and compiles the self-recursion into a
+constant-stack loop. `recur` keeps the termination checks and allows
+non-tail calls. Generally reserve direct non-tail recursion for depths
+at most logarithmic in the size of one argument, as with a balanced tree.
+For deeper traversals, see [stack space and termination](recursion.html#stack-space-and-termination).
 
 `recur` can also follow delayed values. If a branch binds `th: () -> T` or
 `l: Lazy[T]`, then `th()` and `get_Lazy(l)` are treated like smaller children
@@ -479,9 +488,9 @@ Most loops are either:
 1. structural recursion on subvalues (like a list tail or tree branch), or
 1. explicit fuel recursion on a decreasing `Nat`.
 
-Choose `loop` when you want the compiler to require tail recursion. Choose
-`recur` when the algorithm is terminating but not tail-recursive. Use `match`
-when there is no recursive self-call.
+Prefer `loop` for constant-stack iteration. Before using `recur`, check
+[how deep the calls can get](recursion.html#stack-space-and-termination).
+Use `match` when there is no recursive self-call.
 
 When a loop tests a condition on its parameters, use an `if` branch to
 test it directly. The test contributes to the termination proof.

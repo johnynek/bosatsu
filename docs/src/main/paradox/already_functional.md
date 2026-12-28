@@ -81,16 +81,31 @@ nonempty case, `rest` is the tail of `xs`, one element shorter. The
 accumulator can grow because the compiler checks progress on `xs`.
 
 - `loop` requires self-calls in tail position. The addition finishes
-  before the call.
-- Use `recur` when work remains after a self-call. Here `add` still
+  before the call, so each iteration can reuse the same stack frame.
+- `recur` permits work after a self-call. Here each pending `add`
   needs the result of `sum_recur(rest)`.
 - Use `match` for ordinary case analysis with no self-call.
 
 Try changing `sum_recur(rest)` to `sum_recur([x, *rest])`. The argument
 has the right type, but you've rebuilt the entire input. The compiler
 reports that the argument isn't smaller.
-[Recursion in Bosatsu](recursion.html) covers trees, integers and
-algorithms where the decreasing argument takes more thought.
+
+## Budget for stack space
+
+Both original functions terminate, but the call stack is finite.
+`sum_recur` can leave one addition waiting per list element. On a long
+list it can overflow the stack. **Use `sum_loop` or `foldl_List` for
+this sum.** Both use constant stack space.
+
+As a rule of thumb, use `recur` for direct non-tail calls only when
+the maximum depth is at most logarithmic in the size of one argument.
+A traversal of a balanced binary tree can visit all `n` nodes
+while keeping only `O(log n)` calls active. A skewed tree can go `n`
+levels deep.
+
+For deeper recursion that doesn't fit a loop, you can often defer
+pure calls with `Bosatsu/Eval` or sequence effectful steps with
+`Bosatsu/Prog`. [See how to keep the call stack bounded](recursion.html#stack-space-and-termination).
 
 ## Put the checkout together
 
@@ -127,9 +142,12 @@ when running it might wait for input indefinitely.
 
 In a project with the core library, `_ <- println("paid").await()`
 followed by `pure(0)` expands to `await(println("paid"), _ -> pure(0))`.
-Just as with `map_List`, the function decides what to do with the
-continuation. [`await`](generated/core_alpha/Bosatsu/Prog.html#value-await)
-sequences the next step on success.
+[`await`](generated/core_alpha/Bosatsu/Prog.html#value-await) is the
+`Prog` name for Scala's `flatMap` or Haskell's `>>=` (bind). Read
+`p.await(f)` as `p.flatMap(f)` or `p >>= f`. When `p` succeeds, its
+result goes to `f`, which returns the next program. If `p` fails, the
+error propagates and `f` is skipped. The `<-` syntax supplies the
+continuation, just as it did for `map_List`.
 
 [`Main`](generated/core_alpha/Bosatsu/Prog.html#type-main) wraps a
 function from command-line arguments to a program that returns an
