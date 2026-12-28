@@ -327,6 +327,7 @@ struct WorkflowJobs(
   proofChecks: WorkflowJobsNeedsRunStepsTimeout,
   testPY: WorkflowJobsTestPY,
   testJS: WorkflowJobsTestJS,
+  jsuiEditor: WorkflowJobsNeedsRunStepsTimeout,
   testWithCoverageReport: WorkflowJobsTestWithCoverageReport,
   buildWithGraal: WorkflowJobsNeedsRunStepsStrategy,
   testWithNode: WorkflowJobsNeedsRunStepsStrategy,
@@ -522,6 +523,26 @@ workflow =
         ],
         java_strategy_17,
         timeout_minutes_default,
+      ),
+      # The tests run the build the site is deployed from: the tree-sitter
+      # grammar compiled to WebAssembly, and the editor's script.
+      WorkflowJobsNeedsRunStepsTimeout(
+        needs_test,
+        runner_ubuntu_latest,
+        [
+          checkout_v2_step,
+          Step {
+            name: Set("build and test the playground editor"),
+            run: Set(cat_lines([
+              "cd jsui/editor",
+              "npm ci",
+              "npm run check",
+              "npm test",
+              "",
+            ])),
+          },
+        ],
+        15,
       ),
       WorkflowJobsTestWithCoverageReport(
         needs_test,

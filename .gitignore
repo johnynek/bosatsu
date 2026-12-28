@@ -47,6 +47,7 @@ node_modules/
 project/metals.sbt
 project/project/*
 jsui/bosatsu_ui.js
+jsui/editor/dist/
 
 c_runtime/*.o
 c_runtime/*.a

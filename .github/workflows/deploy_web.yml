@@ -26,6 +26,7 @@ jobs:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           sbt "jsuiJS/fullLinkJS; docs/paradox"
+          (cd jsui/editor && npm ci && npm run build)
           mkdir web_deploy
           mkdir web_deploy/compiler
           cp -a docs/target/paradox/site/main/* web_deploy
@@ -37,6 +38,9 @@ jobs:
             exit 1
           fi
           cp "$bundle_path" web_deploy/compiler/bosatsu_ui.js
+          cp jsui/editor/dist/bosatsu_editor.js web_deploy/compiler/
+          cp jsui/editor/dist/tree-sitter.wasm web_deploy/compiler/
+          cp jsui/editor/dist/tree-sitter-bosatsu.wasm web_deploy/compiler/
 
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v3

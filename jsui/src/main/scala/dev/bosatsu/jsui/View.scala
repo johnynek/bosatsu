@@ -2,9 +2,11 @@ package dev.bosatsu.jsui
 
 import cats.syntax.all._
 import dev.bosatsu.CompilerBuildInfo
-import ff4s.Dsl
+import ff4s.{Dsl, HtmlAttr}
+import ff4s.codecs.StringAsIsCodec
 import org.scalajs.dom.{
   Event,
+  HTMLElement,
   HTMLInputElement,
   HTMLSelectElement,
   HTMLTextAreaElement
@@ -30,6 +32,15 @@ trait View { dsl: Dsl[State, Action] =>
         case box: HTMLInputElement => Some(box.value)
         case _                     => None
       }
+
+    // The code editor: an element that jsui/editor defines. It shows an
+    // editor in place of the text box inside it, and tells that box, which is
+    // still the one this page listens to, each change. Where it has not been
+    // defined the box is all there is.
+    val codeEditor = htmlTag[HTMLElement]("bosatsu-editor", false)
+
+    // What a screen reader calls a control that has no label to be seen.
+    val ariaLabel = HtmlAttr("aria-label", StringAsIsCodec)
 
     def chosen(ev: Event): Option[String] =
       ev.target match {
@@ -305,21 +316,24 @@ trait View { dsl: Dsl[State, Action] =>
         cls := "pane editor-pane",
         tabs(project),
         mismatchBar(project),
-        textArea(
-          // One box for each package of each branch, so the text in it is
-          // only ever what was typed there: like the prompt's box, it is
+        codeEditor(
+          // One editor for each package of each branch, so the text in it is
+          // only ever what was typed there: like the prompt's box, its box is
           // given its first text and then left to the browser. A package
           // keeps its undo history and place while it stays in front under
           // one name.
           key := show"${state.workspace.current}:${project.active}",
-          cls := "code",
-          spellCheck := false,
-          autoComplete := "off",
-          placeholder := "Type or paste Bosatsu here.",
-          onInput := (ev => typedInArea(ev).map(Action.CodeEntered(_))),
-          // The text inside the tag is what the box starts with. The browser
-          // stops reading it once the box has been typed in.
-          project.activeText
+          textArea(
+            cls := "code",
+            spellCheck := false,
+            autoComplete := "off",
+            placeholder := "Type or paste Bosatsu here.",
+            ariaLabel := show"Source of package ${project.active}",
+            onInput := (ev => typedInArea(ev).map(Action.CodeEntered(_))),
+            // The text inside the tag is what the box starts with. The
+            // browser stops reading it once the box has been typed in.
+            project.activeText
+          )
         )
       )
     }
