@@ -48,6 +48,10 @@ Bosatsu
   </ul></li>
   <li><a href="projects.html" class="active page">Build projects</a>
   <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
     <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
@@ -92,19 +96,25 @@ Bosatsu
 </ul></nav>
 <article>
 <h1><a href="#build-projects" name="build-projects" class="anchor"><span class="anchor-link"></span></a>Build projects</h1>
-<p>For a new project, the Bosatsu CLI can manage libraries and dependencies. If your repository already uses Bazel, you can keep its build graph and declare Bosatsu targets alongside the rest of your code.</p>
+<p>Build a delivery library and a separate shop that uses it. Both the standalone CLI and Bazel should produce the same receipt.</p>
+<pre class="prettyprint"><code class="language-json">{&quot;shipping&quot;: 5}
+</code></pre>
 <h2><a href="#use-the-standalone-cli" name="use-the-standalone-cli" class="anchor"><span class="anchor-link"></span></a>Use the standalone CLI</h2>
-<p><a href="getting_started.html">Create and test a library</a> with the launcher in your repository. In the quickstart, <code>.bosatsu_version</code> selects the compiler version and <code>src/mylib_conf.json</code> sets the library&rsquo;s own version.</p>
-<p>Two choices determine what another library can use. The package&rsquo;s <a href="language_guide.html#packages"><code>export</code> declaration</a> names its public types and values. The library&rsquo;s <code>exported_packages</code> lists which packages to share. See <a href="https://github.com/johnynek/zafu/blob/main/src/zafu_conf.json">Zafu&rsquo;s library configuration</a> for an example with several packages.</p>
+<p>The CLI manages packages, downloads dependencies and checks releases. All three guides use <a href="https://github.com/johnynek/bosatsu/releases/tag/v0.0.71">Bosatsu 0.0.71</a>.</p>
+<ol>
+  <li><a href="library.html">Build a library</a>. Split the quickstart into two packages  and choose the API that other projects can see.</li>
+  <li><a href="dependencies.html">Use a dependency</a>. Install the library in a separate  repository and generate the receipt. You can do this entirely locally.</li>
+  <li><a href="publishing.html">Publish on GitHub</a>. Organize the repository, run CI  and distribute a versioned library with its checksum.</li>
+</ol>
 <h2><a href="#use-bazel" name="use-bazel" class="anchor"><span class="anchor-link"></span></a>Use Bazel</h2>
-<p>Follow the <a href="https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md">Bazel rules</a> to select a toolchain and group source files with <code>bosatsu_packages</code>. The <a href="https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md#using-published-libraries">published library instructions</a> cover explicit imports and pinning dependencies with a lockfile. <a href="https://github.com/johnynek/bosatsu/tree/main/rules_bosatsu_gazelle">Gazelle</a> can generate BUILD files for local packages.</p>
-<p>The rules on <code>main</code> require a compiler newer than the quickstart&rsquo;s 0.0.71 for <code>bosatsu_test</code> and <code>bosatsu_binary</code>. Check the toolchain requirements before copying a build.</p>
+<p>If Bazel already manages your build, <a href="bazel.html">build the same shop</a> with a dependency lock, a native test and a command-line program. Start with the <a href="library.html#serve-a-trial-release">local library</a> or a GitHub release. You can skip the standalone consumer.</p>
+<p>The Bazel tutorial pins a development compiler and matching rules. The <a href="bazel.html#run-bazel-on-github">GitHub Actions job</a> checks that the committed lock still matches the declared dependencies.</p>
 <h2><a href="#integrate-another-build-system" name="integrate-another-build-system" class="anchor"><span class="anchor-link"></span></a>Integrate another build system</h2>
 <p>Use the <a href="build_tools.html">compiler commands for build tools</a> to read package headers, compile a group of files and pass its interface to a downstream group. These commands take explicit inputs so your build system can decide what to rebuild.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/projects.md">Page source</a>
-<span>Next <a href="build_tools.html">Compiler commands for build tools</a></span>
+<span>Next <a href="library.html">Build a library</a></span>
 </footer>
 </main>
 </div>

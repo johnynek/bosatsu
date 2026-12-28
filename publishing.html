@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publish on GitHub · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/publishing.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="active page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="publishing.html#publish-on-github" class="header">Publish on GitHub</a>
+  <ul>
+    <li><a href="publishing.html#set-up-the-repository" class="header">Set up the repository</a></li>
+    <li><a href="publishing.html#run-ci-on-pull-requests" class="header">Run CI on pull requests</a></li>
+    <li><a href="publishing.html#prepare-the-first-release" class="header">Prepare the first release</a></li>
+    <li><a href="publishing.html#upload-the-exact-files" class="header">Upload the exact files</a></li>
+    <li><a href="publishing.html#install-the-release" class="header">Install the release</a></li>
+    <li><a href="publishing.html#check-the-next-version" class="header">Check the next version</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="projects.html">Build projects</a></li>
+  <li>Publish on GitHub</li>
+</ul></nav>
+<article>
+<h1><a href="#publish-on-github" name="publish-on-github" class="anchor"><span class="anchor-link"></span></a>Publish on GitHub</h1>
+<p>Start with the <a href="library.html">two-package library</a>. This guide uses GitHub Actions to validate changes and the GitHub CLI to upload a release from a reviewed commit. Until the upload step, all library files stay local.</p>
+<h2><a href="#set-up-the-repository" name="set-up-the-repository" class="anchor"><span class="anchor-link"></span></a>Set up the repository</h2>
+<p>Create an empty GitHub repository named <code>my-bosatsu-project</code> with <code>main</code> as the default branch. Use a public repository so the examples can download assets without credentials. Replace <code>OWNER</code> below with your GitHub account or organization. Set <code>repo_uri</code> in <code>src/mylib_conf.json</code> to <code>https://github.com/OWNER/my-bosatsu-project.git</code>.</p>
+<p>Organize the project like this. Keep the executable bit on the launcher.</p>
+<pre class="prettyprint"><code class="nocode">my-bosatsu-project/
+  .github/workflows/ci.yml
+  .bosatsu_version
+  .gitignore
+  bosatsu
+  bosatsu_libs.json
+  src/
+    mylib_conf.json
+    MyLib/
+      Delivery.bosatsu
+      Rates.bosatsu
+</code></pre>
+<ul>
+  <li>Commit the launcher and <code>.bosatsu_version</code> so CI and contributors use  the same compiler. Each machine chooses its own <code>.bosatsu_platform</code>.</li>
+  <li>Commit the library map, configuration and sources. Keep tests in  the packages they exercise so they can check private helpers.</li>
+  <li>Ignore <code>.bosatsu_platform</code>, <code>.bosatsuc/</code> and <code>dist/</code>. They contain a  machine choice, local downloads and build output.</li>
+</ul>
+<h2><a href="#run-ci-on-pull-requests" name="run-ci-on-pull-requests" class="anchor"><span class="anchor-link"></span></a>Run CI on pull requests</h2>
+<p>Save the following as <code>.github/workflows/ci.yml</code>. The job uses the native Linux compiler and the build tools on the Ubuntu runner. It needs read access to source. It has no release credentials.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/library/.github/workflows/ci.yml" target="_blank" title="Go to snippet source">source</a><code class="language-yaml">name: Library
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned CLI and runtime
+        run: |
+          echo native &gt; .bosatsu_platform
+          ./bosatsu --fetch
+      - name: Check, test and validate the release
+        run: |
+          ./bosatsu fetch
+          ./bosatsu check
+          ./bosatsu test
+          ./bosatsu doc --exclude_private_packages --outdir dist/api
+          ./bosatsu publish --dry-run --outdir dist/check
+          git diff --exit-code -- src/mylib_conf.json</code></pre>
+<p>The first fetch installs the compiler and runtime. The second fetch downloads library dependencies and any previous release needed for the compatibility check. The final step checks that the dry run left the tracked version history unchanged.</p>
+<p>From the library root, commit the configuration and workflow. For a new local repository with no remote, push the first branch as follows.</p>
+<pre class="prettyprint"><code class="language-sh">git add .github/workflows/ci.yml src/mylib_conf.json
+git commit -m &quot;Check the library on GitHub&quot;
+git branch -M main
+git remote add origin https://github.com/OWNER/my-bosatsu-project.git
+git push -u origin main
+</code></pre>
+<p>Check the <strong>Library</strong> run in the Actions tab. After it passes, you can require the <code>verify</code> job on pull requests to <code>main</code>. The <a href="bazel.html#run-bazel-on-github">Bazel consumer</a> has a separate job.</p>
+<h2><a href="#prepare-the-first-release" name="prepare-the-first-release" class="anchor"><span class="anchor-link"></span></a>Prepare the first release</h2>
+<p>Install <a href="https://cli.github.com/">GitHub CLI</a> and <a href="https://github.com/BLAKE3-team/BLAKE3/tree/master/b3sum"><code>b3sum</code></a>. Authenticate with <code>gh auth login</code> using an account that can publish releases. Start at the tested commit on <code>main</code>. Check <code>git status --short</code> for uncommitted files and verify that <code>next_version</code> is <code>0.1.0</code>.</p>
+<pre class="prettyprint"><code class="language-sh">version=0.1.0
+tag=&quot;v$version&quot;
+sha=$(git rev-parse HEAD)
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+base=&quot;https://github.com/$repo/releases/download/$tag/&quot;
+asset=&quot;mylib-$tag.bosatsu_lib&quot;
+
+./bosatsu fetch
+./bosatsu check
+./bosatsu test
+./bosatsu publish --outdir dist/release --git_sha &quot;$sha&quot; --uri-base &quot;$base&quot;
+(cd dist/release &amp;&amp; b3sum &quot;$asset&quot; &gt; &quot;$asset.b3&quot;)
+git diff -- src/mylib_conf.json
+</code></pre>
+<p><code>publish</code> creates a local library file. The trailing slash lets the publisher append the filename to the download URL. In the diff, check that <code>previous</code> records version <code>0.1.0</code>, its BLAKE3 digest and the full asset URL, and that <code>next_version</code> advanced to <code>0.1.1</code>.</p>
+<h2><a href="#upload-the-exact-files" name="upload-the-exact-files" class="anchor"><span class="anchor-link"></span></a>Upload the exact files</h2>
+<p>In the same shell, create the GitHub release. This command creates the tag on the commit you built. Use a fresh tag for each version.</p>
+<pre class="prettyprint"><code class="language-sh">gh release create &quot;$tag&quot; --target &quot;$sha&quot; --title &quot;$tag&quot; --generate-notes \
+  &quot;dist/release/$asset&quot; &quot;dist/release/$asset.b3&quot;
+</code></pre>
+<p>Check that the release contains both files. If the upload fails, keep the files and inspect the release before retrying. Running <code>publish</code> again now targets the <strong>next</strong> version.</p>
+<p>After the upload, commit the updated <code>src/mylib_conf.json</code> in a follow-up pull request. A clean build can now fetch <code>previous</code> from the URL you just made available. A tag-only workflow that discards the runner&rsquo;s working tree would lose this history unless it saves the updated file.</p>
+<h2><a href="#install-the-release" name="install-the-release" class="anchor"><span class="anchor-link"></span></a>Install the release</h2>
+<p>In the <a href="dependencies.html">shop</a>, use the public release URL in place of the trial server. Compare the checksum with the one published by the library author. Here the checksum file has one line from <code>b3sum</code>.</p>
+<pre class="prettyprint"><code class="language-sh">base=https://github.com/OWNER/my-bosatsu-project/releases/download/v0.1.0
+asset=mylib-v0.1.0.bosatsu_lib
+curl -fLsS &quot;$base/$asset.b3&quot; -o &quot;$asset.b3&quot;
+digest=$(cut -d&#39; &#39; -f1 &quot;$asset.b3&quot;)
+./bosatsu deps add --dep mylib --version 0.1.0 \
+  --hash &quot;blake3:$digest&quot; --uri &quot;$base/$asset&quot;
+./bosatsu fetch --cas_dir &quot;$(mktemp -d)&quot;
+./bosatsu test
+</code></pre>
+<p>Review <code>./bosatsu deps list</code> and commit <code>src/shop_conf.json</code> with the public URL. Fetching with an empty store checks the download even when your usual store already has the bytes.</p>
+<h2><a href="#check-the-next-version" name="check-the-next-version" class="anchor"><span class="anchor-link"></span></a>Check the next version</h2>
+<p>In the library, try removing <code>fee</code> from the export list while keeping the function and its callers. Run <code>./bosatsu publish --dry-run --outdir dist/check</code>. With the previous release available, the compiler reports a removed binding and asks for <code>1.0.0</code> to accept this breaking change. Restore the export to continue with a patch release. For intentional API changes, choose the appropriate <code>next_version</code> and rerun validation before tagging.</p>
+<p>For a larger project, compare Zafu&rsquo;s <a href="https://github.com/johnynek/zafu/blob/main/src/zafu_conf.json">library configuration</a>, <a href="https://github.com/johnynek/zafu/blob/main/.github/workflows/docs-pages.yml">documentation job</a> and <a href="https://github.com/johnynek/zafu/blob/main/.github/workflows/release.yml">tag workflow</a>. Zafu pins its own compiler. Use the top-level commands above for 0.0.71.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/publishing.md">Page source</a>
+<span>Next <a href="bazel.html">Build with Bazel</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

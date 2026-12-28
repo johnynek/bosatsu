@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build a library · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/library.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="active page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="library.html#build-a-library" class="header">Build a library</a>
+  <ul>
+    <li><a href="library.html#split-the-packages" class="header">Split the packages</a></li>
+    <li><a href="library.html#choose-the-public-api" class="header">Choose the public API</a></li>
+    <li><a href="library.html#serve-a-trial-release" class="header">Serve a trial release</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="projects.html">Build projects</a></li>
+  <li>Build a library</li>
+</ul></nav>
+<article>
+<h1><a href="#build-a-library" name="build-a-library" class="anchor"><span class="anchor-link"></span></a>Build a library</h1>
+<p>A shop needs to calculate delivery fees. It should be able to call <code>fee(Shipping)</code> without knowing where the price comes from. We&rsquo;ll keep the rates in an internal package and publish only <code>MyLib/Delivery</code>.</p>
+<p>Start with the <a href="getting_started.html">quickstart</a> through the first passing test. Work in <code>my-bosatsu-project</code> with Bosatsu 0.0.71. The examples here use only Predef. You can compare your files with the <a href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/library">example sources</a>.</p>
+<h2><a href="#split-the-packages" name="split-the-packages" class="anchor"><span class="anchor-link"></span></a>Split the packages</h2>
+<p>Create <code>src/MyLib/Rates.bosatsu</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/library/src/MyLib/Rates.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Rates
+
+export shipping_fee
+
+shipping_fee = 5</code></pre>
+<p>Replace <code>src/MyLib/Delivery.bosatsu</code> with the following file. The price now comes from an explicit import. The test stays next to the function.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/library/src/MyLib/Delivery.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Delivery
+
+from MyLib/Rates import shipping_fee
+
+export (Delivery(), fee, quote)
+
+enum Delivery: Pickup, Shipping
+
+def fee(delivery: Delivery) -&gt; Int:
+  match delivery:
+    case Pickup: 0
+    case Shipping: shipping_fee
+
+quote = fee(Shipping)
+
+test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
+<p><code>export shipping_fee</code> lets another package import that value. <code>Delivery()</code> exports the type and its constructors, so clients can write <code>Shipping</code> and <code>Pickup</code>. Exporting just <code>Delivery</code> would let clients name the type while keeping the constructors private.</p>
+<h2><a href="#choose-the-public-api" name="choose-the-public-api" class="anchor"><span class="anchor-link"></span></a>Choose the public API</h2>
+<p>The quickstart&rsquo;s <code>init</code> registered the library <code>mylib</code> in <code>bosatsu_libs.json</code> and created <code>src/mylib_conf.json</code>. In that configuration, replace <code>&quot;exported_packages&quot;: []</code> with the public package list below. Keep your own <code>repo_uri</code> if you supplied one.</p>
+<pre class="prettyprint"><code class="language-json">{
+  &quot;name&quot;: &quot;mylib&quot;,
+  &quot;repo_uri&quot;: &quot;https://example.com/my-bosatsu-project.git&quot;,
+  &quot;next_version&quot;: &quot;0.1.0&quot;,
+  &quot;exported_packages&quot;: [&quot;MyLib/Delivery&quot;],
+  &quot;all_packages&quot;: [&quot;.*&quot;]
+}
+</code></pre>
+<p>The <code>all_packages</code> pattern includes both packages in the library. Only <code>MyLib/Delivery</code> appears in <code>exported_packages</code>. A consumer can import <code>fee</code> but cannot import <code>MyLib/Rates</code> directly. The type of <code>fee</code> mentions only <code>Delivery</code> and <code>Int</code>, so the internal package also stays out of the public signature.</p>
+<p>Run the following from the repository root.</p>
+<pre class="prettyprint"><code class="language-sh">echo &#39;dist/&#39; &gt;&gt; .gitignore
+./bosatsu check
+./bosatsu eval --main MyLib/Delivery::quote
+./bosatsu test
+./bosatsu doc --exclude_private_packages --outdir dist/api
+</code></pre>
+<p>Expect a quote of 5 and one passing test. Open <code>dist/api/MyLib/Delivery.md</code> to see what a client can use. There should be no page for <code>MyLib/Rates</code>.</p>
+<h2><a href="#serve-a-trial-release" name="serve-a-trial-release" class="anchor"><span class="anchor-link"></span></a>Serve a trial release</h2>
+<p>Commit the sources first. By default the publisher records the current Git commit. Run this in a clean checkout so the commit identifies the code you actually built.</p>
+<pre class="prettyprint"><code class="language-sh">git add .gitignore .bosatsu_version bosatsu bosatsu_libs.json src
+git commit -m &quot;Define delivery fees&quot;
+./bosatsu publish --dry-run --outdir dist/check
+</code></pre>
+<p>A dry run performs the release checks and writes a usable <code>dist/check/mylib-v0.1.0.bosatsu_lib</code>. It leaves the version history and local library store untouched. If you already committed these files, skip the commit step.</p>
+<p>Serve just that output directory in a terminal on your machine.</p>
+<pre class="prettyprint"><code class="language-sh">python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/check
+</code></pre>
+<p>Leave the server running. In another terminal, <a href="dependencies.html">use the library from a separate project</a> or <a href="bazel.html">build the shop with Bazel</a>. Stop the server with Ctrl-C when you&rsquo;re done. For a URL other people can use, <a href="publishing.html">publish a GitHub release</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/library.md">Page source</a>
+<span>Next <a href="dependencies.html">Use a dependency</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

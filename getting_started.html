@@ -48,6 +48,10 @@ Bosatsu
   </ul></li>
   <li><a href="projects.html" class="page">Build projects</a>
   <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
     <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
@@ -151,7 +155,8 @@ test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)
 <h2><a href="#next-steps" name="next-steps" class="anchor"><span class="anchor-link"></span></a>Next steps</h2>
 <p>Commit the launcher, <code>.bosatsu_version</code>, <code>.gitignore</code>, <code>bosatsu_libs.json</code> and <code>src/</code>. On another machine, choose a platform in <code>.bosatsu_platform</code> and run <code>./bosatsu --fetch</code> before testing.</p>
 <ul>
-  <li><a href="projects.html">Build a project</a> with the standalone CLI or Bazel, or  <a href="learn.html">explore the language</a> through short examples.</li>
+  <li><a href="library.html">Turn the delivery example into a library</a>, then use it  with the <a href="dependencies.html">standalone CLI</a> or <a href="bazel.html">Bazel</a>.</li>
+  <li><a href="publishing.html">Set up GitHub Actions and publish a release</a> or  <a href="learn.html">explore the language</a> through short examples.</li>
   <li>Run <code>./bosatsu --help</code> to explore project commands and  <code>./bosatsu init --help</code> for initialization options such as <code>--repo_root</code>.</li>
   <li>With a development build, use <a href="debugging_with_show.html"><code>show --summary</code></a>  to list the exports, selected test and final value in <code>MyLib/Delivery</code>.</li>
   <li>For a debug runtime, use <code>./bosatsu c-runtime install --profile debug</code>.  The installer honors <code>CC</code>, <code>CFLAGS</code>, <code>CPPFLAGS</code>, <code>LDFLAGS</code> and <code>LIBS</code>.</li>

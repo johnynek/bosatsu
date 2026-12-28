@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build with Bazel · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/bazel.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="active page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="bazel.html#build-with-bazel" class="header">Build with Bazel</a>
+  <ul>
+    <li><a href="bazel.html#set-up-the-workspace" class="header">Set up the workspace</a></li>
+    <li><a href="bazel.html#import-and-lock-the-library" class="header">Import and lock the library</a></li>
+    <li><a href="bazel.html#connect-source-files-and-targets" class="header">Connect source files and targets</a></li>
+    <li><a href="bazel.html#build-test-and-run" class="header">Build, test and run</a></li>
+    <li><a href="bazel.html#run-bazel-on-github" class="header">Run Bazel on GitHub</a></li>
+    <li><a href="bazel.html#update-a-dependency" class="header">Update a dependency</a></li>
+    <li><a href="bazel.html#import-one-release-explicitly" class="header">Import one release explicitly</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="projects.html">Build projects</a></li>
+  <li>Build with Bazel</li>
+</ul></nav>
+<article>
+<h1><a href="#build-with-bazel" name="build-with-bazel" class="anchor"><span class="anchor-link"></span></a>Build with Bazel</h1>
+<p>Use Bazel to import the delivery library, generate the shop&rsquo;s receipt, run a native test and build a program. You can start from the <a href="library.html#serve-a-trial-release">local release</a> with the server running or use a <a href="publishing.html">published release</a>.</p>
+<p><strong>Version boundary.</strong> The 0.0.71 launcher can produce this library. The Bazel consumer needs a newer compiler for dependency locking, native tests and binaries. The example builds the compiler, core library and C runtime inputs from <a href="https://github.com/johnynek/bosatsu/commit/d51c5a051a27414b80002c9a435d1b54ea3d1228">one pinned Bosatsu revision</a>. Allow time and network access for the first build.</p>
+<h2><a href="#set-up-the-workspace" name="set-up-the-workspace" class="anchor"><span class="anchor-link"></span></a>Set up the workspace</h2>
+<p>Install Git, Bash, Python 3.10 or later, a JDK (17 or 21), sbt, a C toolchain and <a href="https://github.com/bazelbuild/bazelisk">Bazelisk</a> as <code>bazel</code>. Use Linux x86-64 or macOS on Apple silicon. The example pins Bazel 9.2.0 in <code>.bazelversion</code>.</p>
+<p>Copy the <a href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop">shop example</a> to a new directory. With a Bosatsu source checkout, run these commands from its root.</p>
+<pre class="prettyprint"><code class="language-sh">cp -R docs/examples/delivery/shop ../bazel-shop
+cd ../bazel-shop
+git init
+bash prepare.sh
+</code></pre>
+<p>The files you maintain are organized like this.</p>
+<pre class="prettyprint"><code class="nocode">bazel-shop/
+  .bazelversion
+  .bazelignore
+  .gitignore
+  .github/workflows/ci.yml
+  MODULE.bazel
+  BUILD.bazel
+  prepare.sh
+  src/Shop/Checkout.bosatsu
+  app/Main.bosatsu
+</code></pre>
+<p><a href="https://github.com/johnynek/bosatsu/blob/main/docs/examples/delivery/shop/prepare.sh"><code>prepare.sh</code></a> checks out the pinned source in <code>.bosatsu-src/</code>. It builds the compiler JAR, publishes core from a temporary copy and archives the matching runtime. It writes a manifest and its SHA-256 pin, then generates <code>toolchain.MODULE.bazel</code> to register <code>@bosatsu_toolchains//:compiler</code>. These local files are ignored. Rebuild them on each fresh checkout.</p>
+<h2><a href="#import-and-lock-the-library" name="import-and-lock-the-library" class="anchor"><span class="anchor-link"></span></a>Import and lock the library</h2>
+<p>Open <code>MODULE.bazel</code>. The override points at the rules from the same checkout as the compiler. The rest of the file declares the library you want to use.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop/MODULE.bazel" target="_blank" title="Go to snippet source">source</a><code class="language-starlark">module(name = &quot;shop&quot;)
+
+bazel_dep(name = &quot;rules_bosatsu&quot;)
+local_path_override(module_name = &quot;rules_bosatsu&quot;, path = &quot;.bosatsu-src/rules_bosatsu&quot;)
+include(&quot;//:toolchain.MODULE.bazel&quot;)
+
+imports = use_extension(&quot;@rules_bosatsu//:extensions.bzl&quot;, &quot;bosatsu_imports&quot;)
+imports.lock(file = &quot;//:bosatsu_lock.json&quot;)
+imports.dep(
+    name = &quot;mylib&quot;,
+    version = &quot;0.1.0&quot;,
+    uris = [&quot;http://127.0.0.1:8765/mylib-v0.1.0.bosatsu_lib&quot;],
+)
+use_repo(imports, &quot;bosatsu_deps&quot;)</code></pre>
+<p>Keep the loopback URL for the local exercise. For GitHub, replace it with the full HTTPS URL of the release asset. You can also supply the publisher&rsquo;s <code>sha256</code> or <code>blake3</code> on <code>imports.dep</code>. Use the 64 lowercase hex digits alone, omitting the standalone CLI&rsquo;s <code>blake3:</code> prefix. Without a digest, the first pin trusts the bytes at that URL.</p>
+<pre class="prettyprint"><code class="language-sh">bazel run @bosatsu_deps//:pin
+bazel run @bosatsu_deps//:pin -- --check
+</code></pre>
+<p>The first command runs <code>tool lock</code> to resolve the requested libraries and their public and private dependencies. It creates <code>bosatsu_lock.json</code>. Review the version, URLs and hashes under <code>libraries.mylib_0</code>. The second command checks freshness without rewriting the file.</p>
+<p>The suffix in <code>@bosatsu_deps//:mylib_0</code> is the <strong>major</strong> version of <code>0.1.0</code>. Add a separate <code>imports.dep</code> for each library you import directly, even if it already appears as a transitive dependency. The toolchain supplies core. It needs no <code>imports.dep</code> entry.</p>
+<h2><a href="#connect-source-files-and-targets" name="connect-source-files-and-targets" class="anchor"><span class="anchor-link"></span></a>Connect source files and targets</h2>
+<p><code>src/Shop/Checkout.bosatsu</code> is the <a href="dependencies.html#generate-the-receipt">same package</a> used by the standalone CLI. Bazel gets its dependency from <code>MODULE.bazel</code> and the lock, independently of the standalone <code>src/shop_conf.json</code>.</p>
+<p>The second package, <code>app/Main.bosatsu</code>, prints the price.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop/app/Main.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Main
+
+from Bosatsu/IO/Std import println, show_error
+from Bosatsu/Prog import Main, await, pure
+from Shop/Checkout import Quote, receipt
+
+def run():
+  Quote(cost) = receipt
+  _ &lt;- println(&quot;Shipping costs ${int_to_String(cost)}&quot;).await()
+  pure(0)
+
+main = Main(_ -&gt; show_error(run(), 1))</code></pre>
+<p>The root <code>BUILD.bazel</code> describes both groups and the outputs you can request.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop/BUILD.bazel" target="_blank" title="Go to snippet source">source</a><code class="language-starlark">load(&quot;@rules_bosatsu//:defs.bzl&quot;, &quot;bosatsu_binary&quot;, &quot;bosatsu_json&quot;, &quot;bosatsu_packages&quot;, &quot;bosatsu_test&quot;)
+
+bosatsu_packages(
+    name = &quot;checkout&quot;,
+    srcs = [&quot;src/Shop/Checkout.bosatsu&quot;],
+    deps = [&quot;@bosatsu_deps//:mylib_0&quot;],
+)
+
+bosatsu_json(
+    name = &quot;receipt&quot;,
+    deps = [&quot;:checkout&quot;],
+    main = &quot;Shop/Checkout::receipt&quot;,
+)
+
+bosatsu_test(
+    name = &quot;checkout_test&quot;,
+    packages = &quot;:checkout&quot;,
+)
+
+bosatsu_packages(
+    name = &quot;app&quot;,
+    srcs = [&quot;app/Main.bosatsu&quot;],
+    deps = [&quot;:checkout&quot;, &quot;@bosatsu_toolchains//:core&quot;],
+)
+
+bosatsu_binary(
+    name = &quot;shop&quot;,
+    packages = &quot;:app&quot;,
+    main_package = &quot;Shop/Main&quot;,
+)</code></pre>
+<ul>
+  <li><code>bosatsu_packages</code> builds a group of sources. List direct imports from  other groups in <code>deps</code>. The checkout gets <code>MyLib/Delivery</code> from the  locked library. The app imports the checkout and two core packages.</li>
+  <li>If a public signature exposes a type from another group, use  <code>exposes</code> in Bosatsu and list that provider in the group&rsquo;s <code>exports</code>.  A direct import also belongs in <code>deps</code>. Predef is implicit.</li>
+  <li><code>bosatsu_test</code> runs tests in its own group. Give a dependency group  its own test target to run its tests. The binary selects the  package whose final value is a <code>Main</code>.</li>
+</ul>
+<h2><a href="#build-test-and-run" name="build-test-and-run" class="anchor"><span class="anchor-link"></span></a>Build, test and run</h2>
+<pre class="prettyprint"><code class="language-sh">bazel build //:receipt
+cat bazel-bin/receipt.json
+bazel test //:checkout_test --test_output=errors
+bazel run //:shop
+</code></pre>
+<p>Expect a JSON object with <code>&quot;shipping&quot;: 5</code>, one passing test target and a program that prints <code>Shipping costs 5</code>. If a user-wide Bazel configuration sends local tools to an incompatible remote executor, try <code>bazel --ignore_all_rc_files run //:shop</code> to isolate the build.</p>
+<h2><a href="#run-bazel-on-github" name="run-bazel-on-github" class="anchor"><span class="anchor-link"></span></a>Run Bazel on GitHub</h2>
+<p>Before pushing, replace the loopback URL with the <a href="publishing.html#upload-the-exact-files">GitHub asset URL</a>, run the pin again and repeat the build. A hosted runner cannot reach your local server.</p>
+<p>If the trial and published files came from different commits, the same version can have different bytes. The pin will reject that replacement. For this single-dependency exercise, verify the GitHub checksum, put it in <code>imports.dep</code>, move the trial lock aside and pin again. In a shared project, publish a new version for changed code. Recreating a lock would also trust new bytes for every other unpinned dependency.</p>
+<p>Commit the files above and <strong>both</strong> locks. <code>MODULE.bazel.lock</code> records Bazel&rsquo;s module resolution. <code>bosatsu_lock.json</code> pins Bosatsu libraries and the toolchain&rsquo;s core. The standalone CLI configuration is unnecessary for this workspace.</p>
+<p>Use the <a href="publishing.html#run-ci-on-pull-requests">same GitHub setup</a> with a new repository named <code>bazel-shop</code>. Stage the workspace from its root.</p>
+<pre class="prettyprint"><code class="language-sh">git add .bazelversion .bazelignore .gitignore .github/workflows/ci.yml
+git add MODULE.bazel MODULE.bazel.lock bosatsu_lock.json BUILD.bazel prepare.sh src app
+git commit -m &quot;Build and test the shop with Bazel&quot;
+</code></pre>
+<p>The included <code>.github/workflows/ci.yml</code> builds the same toolchain on a fresh runner and checks the committed Bosatsu lock before testing.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop/.github/workflows/ci.yml" target="_blank" title="Go to snippet source">source</a><code class="language-yaml">name: Bazel
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: &#39;17&#39;
+      - uses: sbt/setup-sbt@v1
+      - name: Build the development toolchain
+        run: bash prepare.sh
+      - name: Install Bazelisk
+        run: |
+          curl -fLsS -o &quot;$RUNNER_TEMP/bazel&quot; \
+            https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          echo &quot;37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  $RUNNER_TEMP/bazel&quot; | sha256sum -c -
+          chmod +x &quot;$RUNNER_TEMP/bazel&quot;
+          echo &quot;$RUNNER_TEMP&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
+      - name: Verify pins and build the shop
+        run: |
+          bazel run @bosatsu_deps//:pin -- --check
+          bazel build //:receipt //:shop
+          bazel test //:checkout_test --test_output=errors
+          jq -e &#39;.shipping == 5&#39; bazel-bin/receipt.json</code></pre>
+<h2><a href="#update-a-dependency" name="update-a-dependency" class="anchor"><span class="anchor-link"></span></a>Update a dependency</h2>
+<p>Edit the version, URLs and any digest in <code>imports.dep</code>, run the pin and review the lock diff. A stale lock fails <code>--check</code>. If a transitive edge requires a newer version of a direct dependency, update the request explicitly. If core changed, confirm the toolchain revision and pin again. Investigate a hash mismatch before trusting replacement bytes.</p>
+<h2><a href="#import-one-release-explicitly" name="import-one-release-explicitly" class="anchor"><span class="anchor-link"></span></a>Import one release explicitly</h2>
+<p>If you already maintain every dependency edge in <code>MODULE.bazel</code>, you can skip the Bosatsu lock. For this library, keep the <code>imports = use_extension(...)</code> line and replace everything below it with the following. Substitute the 64 lowercase hex digits from <code>shasum -a 256 mylib-v0.1.0.bosatsu_lib</code> in the directory containing the asset.</p>
+<pre class="prettyprint"><code class="language-starlark">imports.library(
+    name = &quot;mylib&quot;,
+    version = &quot;0.1.0&quot;,
+    uris = [&quot;http://127.0.0.1:8765/mylib-v0.1.0.bosatsu_lib&quot;],
+    sha256 = &quot;&lt;SHA-256 of your library file&gt;&quot;,
+)
+use_repo(imports, &quot;mylib&quot;)
+</code></pre>
+<p>Change the checkout group&rsquo;s dependency to <code>@mylib//:lib</code> and build <code>//:receipt</code> again. With this configuration, omit the pin step in CI and use the published URL for a hosted runner. If the library itself has dependencies, declare them too and list the public edges in <code>exports</code> and the private edges in <code>deps</code>.</p>
+<p>See the <a href="https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md#using-published-libraries">published library rules</a> for vendored files with <code>bosatsu_import</code>. <a href="https://github.com/johnynek/bosatsu/tree/main/rules_bosatsu_gazelle">Gazelle</a> can maintain BUILD files for local groups.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/bazel.md">Page source</a>
+<span>Next <a href="build_tools.html">Compiler commands for build tools</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

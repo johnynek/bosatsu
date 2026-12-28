@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Use a dependency · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/dependencies.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="active page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="dependencies.html#use-a-dependency" class="header">Use a dependency</a>
+  <ul>
+    <li><a href="dependencies.html#create-the-consumer" class="header">Create the consumer</a></li>
+    <li><a href="dependencies.html#pin-and-fetch-the-library" class="header">Pin and fetch the library</a></li>
+    <li><a href="dependencies.html#generate-the-receipt" class="header">Generate the receipt</a></li>
+    <li><a href="dependencies.html#decide-who-needs-the-dependency" class="header">Decide who needs the dependency</a></li>
+    <li><a href="dependencies.html#try-a-published-library" class="header">Try a published library</a></li>
+    <li><a href="dependencies.html#update-or-remove-a-dependency" class="header">Update or remove a dependency</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="projects.html">Build projects</a></li>
+  <li>Use a dependency</li>
+</ul></nav>
+<article>
+<h1><a href="#use-a-dependency" name="use-a-dependency" class="anchor"><span class="anchor-link"></span></a>Use a dependency</h1>
+<p>This shop will import <code>MyLib/Delivery</code> from a versioned library and render a receipt. Leave the <a href="library.html#serve-a-trial-release">trial release server</a> running. You&rsquo;ll also need <a href="https://github.com/BLAKE3-team/BLAKE3/tree/master/b3sum"><code>b3sum</code></a> to compute the BLAKE3 digest of your own file.</p>
+<h2><a href="#create-the-consumer" name="create-the-consumer" class="anchor"><span class="anchor-link"></span></a>Create the consumer</h2>
+<p>Start in the directory <strong>containing</strong> <code>my-bosatsu-project</code>. Create a sibling repository so the consumer can&rsquo;t accidentally use the library&rsquo;s source files.</p>
+<pre class="prettyprint"><code class="language-sh">mkdir shop
+cd shop
+git init
+cp ../my-bosatsu-project/bosatsu .
+cp ../my-bosatsu-project/.bosatsu_version .
+echo native &gt; .bosatsu_platform
+printf &#39;%s\n&#39; .bosatsu_platform .bosatsuc/ dist/ &gt; .gitignore
+./bosatsu --fetch
+mkdir -p src/Shop
+./bosatsu init --name shop --src_root src --version 0.1.0 \
+  --repo_uri https://example.com/shop.git
+</code></pre>
+<p>As in the <a href="getting_started.html">quickstart</a>, choose the launcher platform for your machine.</p>
+<h2><a href="#pin-and-fetch-the-library" name="pin-and-fetch-the-library" class="anchor"><span class="anchor-link"></span></a>Pin and fetch the library</h2>
+<p>Use the file you built to compute its hash. A different commit can produce different bytes for the same version.</p>
+<pre class="prettyprint"><code class="language-sh">asset=mylib-v0.1.0.bosatsu_lib
+digest=$(b3sum &quot;../my-bosatsu-project/dist/check/$asset&quot; | cut -d&#39; &#39; -f1)
+./bosatsu deps add --dep mylib --version 0.1.0 \
+  --hash &quot;blake3:$digest&quot; --uri &quot;http://127.0.0.1:8765/$asset&quot;
+./bosatsu deps list
+</code></pre>
+<p><code>deps add</code> downloads the library, verifies it and records a private dependency in <code>src/shop_conf.json</code>. To edit the configuration offline, add <code>--no-fetch</code> and run <code>./bosatsu fetch</code> when the server is available. Use HTTP for this exercise. The 0.0.71 dependency downloader rejects a local <code>file://</code> URL.</p>
+<p>To check that a clean machine could fetch the dependency, use a fresh content-addressed store. If the hash check fails, compare the downloaded asset with the publisher&rsquo;s checksum and verify the version and URL.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu fetch --cas_dir &quot;$(mktemp -d)&quot;
+</code></pre>
+<h2><a href="#generate-the-receipt" name="generate-the-receipt" class="anchor"><span class="anchor-link"></span></a>Generate the receipt</h2>
+<p>Save this as <code>src/Shop/Checkout.bosatsu</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/delivery/shop/src/Shop/Checkout.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Checkout
+
+from MyLib/Delivery import Shipping, fee
+
+export (Quote(), receipt)
+
+struct Quote(shipping: Int)
+
+cost = fee(Shipping)
+receipt = Quote(cost)
+test = Assertion(cost.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
+<pre class="prettyprint"><code class="language-sh">./bosatsu check
+./bosatsu test
+./bosatsu json write --main Shop/Checkout::receipt
+</code></pre>
+<p>The test passes and the JSON contains the fee from the other repository.</p>
+<pre class="prettyprint"><code class="language-json">{
+  &quot;shipping&quot;: 5
+}
+</code></pre>
+<h2><a href="#decide-who-needs-the-dependency" name="decide-who-needs-the-dependency" class="anchor"><span class="anchor-link"></span></a>Decide who needs the dependency</h2>
+<p>The shop uses <code>Shipping</code> in the implementation and exposes only an integer field in <code>Quote</code>. A private dependency is sufficient. If the shop becomes a library that returns a delivery option, three declarations work together.</p>
+<ol>
+  <li>List <code>Shop/Checkout</code> in the shop&rsquo;s <code>exported_packages</code>.</li>
+  <li>Add <code>selected</code> to its package exports, put <code>exposes MyLib/Delivery</code>  immediately after the export declaration and define <code>selected = Shipping</code>.  The inferred type of <code>selected</code> is now part of the public API.</li>
+  <li>Repeat the same <code>deps add</code> command with <code>--public</code> so consumers can  resolve that type. With a private dependency, <code>check</code> rejects the  escaping package name.</li>
+</ol>
+<p>Keep the original private version for the rest of the tutorial.</p>
+<h2><a href="#try-a-published-library" name="try-a-published-library" class="anchor"><span class="anchor-link"></span></a>Try a published library</h2>
+<p>For an example that downloads directly from GitHub, add the core library that ships with Bosatsu 0.0.71. Predef is implicit, but <code>Bosatsu/Json</code> comes from <code>core_alpha</code>.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu deps add --dep core_alpha --version 9.0.2 \
+  --hash blake3:8fc1f5f98a3589ffc96f8d995d5e77bbb0a60c4aa1f31240ed462066839ff752 \
+  --uri https://github.com/johnynek/bosatsu/releases/download/v0.0.71/core_alpha-v9.0.2.bosatsu_lib
+</code></pre>
+<p>The compiler checks for unused dependencies. Before running <code>check</code> again, save this second test in <code>src/Shop/ReceiptTest.bosatsu</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Shop/ReceiptTest
+
+from Bosatsu/Json import parse_Json
+
+test = Assertion(parse_Json(&#39;{&quot;shipping&quot;: 5}&#39;) matches Some(_), &quot;valid JSON&quot;)
+</code></pre>
+<p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code>. Both packages should pass. To return to the original example, remove the new test file and run <code>./bosatsu deps remove --dep core_alpha</code>.</p>
+<h2><a href="#update-or-remove-a-dependency" name="update-or-remove-a-dependency" class="anchor"><span class="anchor-link"></span></a>Update or remove a dependency</h2>
+<p>For an upgrade, repeat <code>deps add</code> with the new version, hash and URL, review the diff in <code>src/shop_conf.json</code>, then run <code>check</code> and <code>test</code>. Use <code>./bosatsu deps list --json</code> to inspect the recorded dependencies. Once the last import is gone, run <code>./bosatsu deps remove --dep mylib</code>.</p>
+<p>Before sharing the shop, replace the loopback URL with the <a href="publishing.html#install-the-release">GitHub release URL</a> and commit the updated configuration. Another checkout needs the launcher, <code>./bosatsu --fetch</code> to install it and <code>./bosatsu fetch</code> for dependencies.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/dependencies.md">Page source</a>
+<span>Next <a href="publishing.html">Publish on GitHub</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>
