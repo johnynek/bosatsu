@@ -42,6 +42,13 @@ trait View { dsl: Dsl[State, Action] =>
     // What a screen reader calls a control that has no label to be seen.
     val ariaLabel = HtmlAttr("aria-label", StringAsIsCodec)
 
+    // Whether a button that stands for a choice is the one chosen.
+    val ariaPressed = HtmlAttr("aria-pressed", StringAsIsCodec)
+
+    // A control that does nothing for now, but keeps its place in the order
+    // the keyboard visits, which a disabled one loses.
+    val ariaDisabled = HtmlAttr("aria-disabled", StringAsIsCodec)
+
     def chosen(ev: Event): Option[String] =
       ev.target match {
         case menu: HTMLSelectElement => Some(menu.value)
@@ -56,9 +63,51 @@ trait View { dsl: Dsl[State, Action] =>
 
     def cmdName(cmd: Cmd): String =
       cmd match {
-        case Cmd.Eval => "Evaluate"
-        case Cmd.Test => "Test"
-        case Cmd.Show => "Show"
+        case Cmd.Eval       => "Evaluate"
+        case Cmd.Test       => "Test"
+        case Cmd.Inspect(_) => "Inspect"
+      }
+
+    def stageName(inspection: Inspection): String =
+      inspection match {
+        case Inspection.Typed(_)     => "Typed AST"
+        case Inspection.Matchless(_) => "Matchless"
+        case Inspection.C            => "C"
+        case Inspection.Python       => "Python"
+      }
+
+    def levelName(level: Inspection.Level): String =
+      level match {
+        case Inspection.Level.Optimized   => "optimized"
+        case Inspection.Level.Unoptimized => "unoptimized"
+      }
+
+    // What is shown, for a reader who has not met the stage.
+    def stageNote(inspection: Inspection): String =
+      inspection match {
+        case Inspection.Typed(Inspection.Level.Optimized) =>
+          "The package in front after type checking and the optimizing passes: each expression with its type."
+        case Inspection.Typed(Inspection.Level.Unoptimized) =>
+          "The package in front as the type checker left it: each expression with its type."
+        case Inspection.Matchless(Inspection.Level.Optimized) =>
+          "The package in front as Matchless, the code the back ends compile: a pattern match is tests and branches."
+        case Inspection.Matchless(Inspection.Level.Unoptimized) =>
+          "The package in front as Matchless with every optional pass off: the type checker's tree, lowered, with only the cleanup the lowering always does."
+        case Inspection.C =>
+          "The C program that runs every package's tests, so it needs a package with a test. It holds what the tests use."
+        case Inspection.Python =>
+          "The Python module of the package in front."
+      }
+
+    // A control that opens a prompt which could only be refused is greyed,
+    // and says why: `otherwise` is what it says when it can be used.
+    def refusal(prompt: Prompt, workspace: Workspace): Option[Update.Refusal] =
+      Update.submission(prompt, workspace).left.toOption
+
+    def reason(refused: Option[Update.Refusal], otherwise: String): String =
+      refused match {
+        case Some(why) => why.message.capitalize
+        case None      => otherwise
       }
 
     def runButton(cmd: Cmd, style: String, state: State) =
@@ -71,6 +120,9 @@ trait View { dsl: Dsl[State, Action] =>
 
     def topBar(state: State) = {
       val workspace = state.workspace
+      val keepsBranch = refusal(Prompt.DeleteBranch, workspace)
+      val deleteBranch =
+        reason(keepsBranch, show"Delete the branch ${workspace.current}")
       headerTag(
         key := "topbar",
         cls := "topbar",
@@ -114,18 +166,27 @@ trait View { dsl: Dsl[State, Action] =>
               )
             )
           ),
-          if (workspace.others.isEmpty) empty
-          else
-            button(
-              cls := "quiet",
-              "Delete",
-              onClick := (_ => Some(Action.OpenPrompt(Prompt.DeleteBranch)))
-            )
+          // There is always a branch to work on, so the only one stays.
+          button(
+            cls := "quiet",
+            "Delete",
+            disabled := keepsBranch.isDefined,
+            title := deleteBranch,
+            ariaLabel := deleteBranch,
+            onClick := (_ => Some(Action.OpenPrompt(Prompt.DeleteBranch)))
+          )
         ),
         div(cls := "spacer"),
+        a(
+          cls := "guide",
+          href := View.languageGuide,
+          target := "_blank",
+          rel := "noopener",
+          "Language guide"
+        ),
         div(
           cls := "run-buttons",
-          runButton(Cmd.Show, "quiet", state),
+          runButton(Cmd.Inspect(state.inspection), "quiet", state),
           runButton(Cmd.Eval, "quiet", state),
           runButton(Cmd.Test, "primary", state)
         )
@@ -259,7 +320,11 @@ trait View { dsl: Dsl[State, Action] =>
           )
       }
 
-    def tabs(project: Project) =
+    def tabs(workspace: Workspace) = {
+      val project = workspace.project
+      val keepsPackage = refusal(Prompt.DeletePackage(project.active), workspace)
+      val deletePackage =
+        reason(keepsPackage, show"Delete the package ${project.active}")
       div(
         key := "tabs",
         cls := "tabs",
@@ -279,17 +344,19 @@ trait View { dsl: Dsl[State, Action] =>
           onClick := (_ => Some(Action.OpenPrompt(Prompt.NewPackage(""))))
         ),
         div(cls := "spacer"),
-        if (project.others.isEmpty) empty
-        else
-          button(
-            cls := "tab remove",
-            title := show"Delete the package ${project.active}",
-            "Delete",
-            onClick := (_ =>
-              Some(Action.OpenPrompt(Prompt.DeletePackage(project.active)))
-            )
+        // Like a branch's: a project always has a package.
+        button(
+          cls := "tab remove",
+          disabled := keepsPackage.isDefined,
+          title := deletePackage,
+          ariaLabel := deletePackage,
+          "Delete",
+          onClick := (_ =>
+            Some(Action.OpenPrompt(Prompt.DeletePackage(project.active)))
           )
+        )
       )
+    }
 
     def mismatchBar(project: Project) =
       project.mismatch match {
@@ -314,7 +381,7 @@ trait View { dsl: Dsl[State, Action] =>
       sectionTag(
         key := "editor",
         cls := "pane editor-pane",
-        tabs(project),
+        tabs(state.workspace),
         mismatchBar(project),
         codeEditor(
           // One editor for each package of each branch, so the text in it is
@@ -345,6 +412,44 @@ trait View { dsl: Dsl[State, Action] =>
         case Ansi.Style.Green => "green"
       }
 
+    // The stages to choose from, and for a stage that has levels, the
+    // levels. Choosing one inspects it; choosing the one shown inspects the
+    // package as it is now.
+    def inspectBar(shown: Inspection, state: State) = {
+      def choice(label: String, of: Inspection.Choice) =
+        button(
+          cls := (if (of.shown) "choice shown" else "choice"),
+          ariaPressed := of.shown.toString,
+          // While the compiler is busy a choice asks for a run that is not
+          // started. It is not `disabled`, which would take the keyboard
+          // away from the choice just made.
+          ariaDisabled := busy(state.run).toString,
+          label,
+          onClick := (_ => Some(Action.Run(Cmd.Inspect(of.inspection))))
+        )
+
+      val levels = shown.levelChoices
+      div(
+        key := "inspect",
+        cls := "inspect",
+        div(
+          cls := "choices",
+          role := "group",
+          ariaLabel := "Stage of compiling",
+          shown.stageChoices.map(of => choice(stageName(of.inspection), of))
+        ),
+        if (levels.isEmpty) empty
+        else
+          div(
+            cls := "choices",
+            role := "group",
+            ariaLabel := "Optimizing passes",
+            levels.map { case (level, of) => choice(levelName(level), of) }
+          ),
+        span(cls := "inspect-note", stageNote(shown))
+      )
+    }
+
     def outputPane(state: State) = {
       val (heading, status, statusClass, body) =
         state.run match {
@@ -355,7 +460,7 @@ trait View { dsl: Dsl[State, Action] =>
               "status",
               div(
                 cls := "output-empty",
-                "Test runs every package's tests. Evaluate and Show are about the package in front."
+                "Test runs every package's tests. Evaluate is about the package in front. Inspect shows stages of compiling: the typed AST, Matchless and Python of the package in front, and the C program of the tests."
               )
             )
           case Run.Running(cmd) =>
@@ -377,13 +482,17 @@ trait View { dsl: Dsl[State, Action] =>
               cmdName(cmd),
               s"$word in ${duration.toMillis} ms",
               style,
-              // What the compiler printed is only ever text in the page.
-              pre(
-                cls := "output",
-                Ansi.parse(result.output).map { segment =>
-                  span(cls := styleClass(segment.style), segment.text)
-                }
-              )
+              // A package with nothing in it has, for one, an empty module.
+              if (result.output.isEmpty)
+                div(cls := "output-empty", "The compiler's answer is empty.")
+              else
+                // What the compiler printed is only ever text in the page.
+                pre(
+                  cls := "output",
+                  Ansi.parse(result.output).map { segment =>
+                    span(cls := styleClass(segment.style), segment.text)
+                  }
+                )
             )
         }
 
@@ -395,6 +504,10 @@ trait View { dsl: Dsl[State, Action] =>
           span(cls := "pane-title", heading),
           span(cls := statusClass, status)
         ),
+        state.run.inspected match {
+          case Some(shown) => inspectBar(shown, state)
+          case None        => empty
+        },
         body
       )
     }
@@ -449,4 +562,11 @@ trait View { dsl: Dsl[State, Action] =>
       )
     }
   }
+}
+
+object View {
+
+  /** Where the language is taught, for a reader who came to the page first. */
+  val languageGuide: String =
+    "https://johnynek.github.io/bosatsu/language_guide.html"
 }

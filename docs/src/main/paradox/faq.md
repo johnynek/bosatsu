@@ -13,12 +13,13 @@ or see [how Bosatsu compares with other languages](why_bosatsu.html#how-does-bos
 ### What runs in the browser?
 
 The [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
-works with a single source file and the built-in
+works with the packages you write in its tabs and the built-in
 [Predef](generated/core_alpha/Bosatsu/Predef.html). Click **evaluate**
-to see the final value and its type, or **test** to run the package's
-test. Both [introductory tours](learn.html) work there.
-Use a [local project](getting_started.html) for multiple files,
-library dependencies and command-line programs.
+to see the final value and its type, **test** to run the packages'
+tests, or **inspect** to see the typed tree, Matchless, C and Python
+the compiler makes. Both [introductory tours](learn.html) work there.
+Use a [local project](getting_started.html) for library dependencies
+and command-line programs.
 
 ### Which format should I generate?
 

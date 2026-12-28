@@ -605,6 +605,108 @@ class UpdateTest extends munit.ScalaCheckSuite {
     }
   }
 
+  property("what is inspected next is the last inspection the compiler was asked for") {
+    forAll(Gens.workspace, Gen.listOf(Gens.action)) { (workspace, actions) =>
+      val start = saved(workspace)
+      val (end, asked) = actions.foldLeft((start, start.inspection)) {
+        case ((state, last), action) =>
+          val (next, effects) = Update(action, state)
+          val inspections = effects.collect {
+            case Effect.RunCommand(Cmd.Inspect(what), _, _) => what
+          }
+          (next, inspections.lastOption.getOrElse(last))
+      }
+      assertEquals(end.inspection, asked)
+    }
+  }
+
+  test("the page remembers what was inspected, through other runs") {
+    assertEquals(starting.inspection, Inspection.first)
+    val matchless = Inspection.Matchless(Inspection.Level.Unoptimized)
+    val (inspecting, effects) =
+      after(starting, Action.Run(Cmd.Inspect(matchless)))
+    assertEquals(inspecting.inspection, matchless)
+    assertEquals(inspecting.run, Run.Running(Cmd.Inspect(matchless)))
+    assertEquals(inspecting.run.inspected, Some(matchless))
+    effects match {
+      case Effect.RunCommand(Cmd.Inspect(asked), project, _) :: Nil =>
+        assertEquals(asked, matchless)
+        assertEquals(project, demo)
+      case other => fail(s"expected one run, got: $other")
+    }
+    // One that could not start, because the compiler is busy, is not it.
+    val (busy, none) = after(inspecting, Action.Run(Cmd.Inspect(Inspection.C)))
+    assertEquals(busy.inspection, matchless)
+    assertEquals(none, Nil)
+
+    val (inspected, _) = after(
+      inspecting,
+      Action.CmdCompleted(Cmd.Inspect(matchless), passed, 7.millis, marked)
+    )
+    assertEquals(inspected.run.inspected, Some(matchless))
+
+    val (tested, _) = after(
+      inspected,
+      Action.Run(Cmd.Test),
+      Action.CmdCompleted(Cmd.Test, passed, 7.millis, marked)
+    )
+    assertEquals(tested.run, Run.Finished(Cmd.Test, passed, 7.millis))
+    assertEquals(tested.inspection, matchless)
+    // What is shown is the test's answer, though the page still remembers.
+    assertEquals(tested.run.inspected, None)
+  }
+
+  test("only an inspection that was asked for here, and not left, is shown") {
+    val matchless = Inspection.Matchless(Inspection.Level.Optimized)
+    assertEquals(starting.run.inspected, None)
+    assertEquals(Run.Running(Cmd.Eval).inspected, None)
+    assertEquals(Run.Finished(Cmd.Test, passed, 7.millis).inspected, None)
+    val (forked, _) = after(
+      starting,
+      Action.OpenPrompt(Prompt.ForkBranch("idea")),
+      Action.PromptSubmitted,
+      Action.Run(Cmd.Inspect(matchless))
+    )
+    assertEquals(forked.run.inspected, Some(matchless))
+    val (left, _) = after(forked, Action.SwitchBranch(BranchName.main))
+    assertEquals(left.run, Run.Abandoned(Cmd.Inspect(matchless)))
+    assertEquals(left.run.inspected, None)
+  }
+
+  property("a branch or a package can be deleted when it is not the only one") {
+    forAll(Gens.workspace) { workspace =>
+      // The page greys a Delete whose prompt could only be refused.
+      assertEquals(
+        Update.submission(Prompt.DeleteBranch, workspace).isRight,
+        workspace.names.size > 1
+      )
+      val project = workspace.project
+      assertEquals(
+        Update
+          .submission(Prompt.DeletePackage(project.active), workspace)
+          .isRight,
+        project.names.size > 1
+      )
+    }
+  }
+
+  test("why the only branch or package stays is said in words") {
+    def refused(prompt: Prompt, workspace: Workspace): String =
+      Update.submission(prompt, workspace) match {
+        case Left(why) => why.message
+        case Right(_)  => fail(s"expected a refusal of $prompt")
+      }
+    val lone = Workspace.single(BranchName.main, Project.blank)
+    assertEquals(
+      refused(Prompt.DeleteBranch, lone),
+      "the only branch cannot be deleted"
+    )
+    assertEquals(
+      refused(Prompt.DeletePackage(lone.project.active), lone),
+      "a branch keeps at least one package"
+    )
+  }
+
   test("an answer nobody asked for shows nothing") {
     val (state, effects) =
       after(starting, Action.CmdCompleted(Cmd.Test, passed, 7.millis, marked))

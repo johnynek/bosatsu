@@ -238,7 +238,13 @@ object Update {
           case Run.Running(_) | Run.Abandoned(_) => (state, Nil)
           case Run.Idle | Run.Finished(_, _, _)  =>
             (
-              state.copy(run = Run.Running(cmd)),
+              state.copy(
+                run = Run.Running(cmd),
+                inspection = cmd match {
+                  case Cmd.Inspect(asked)  => asked
+                  case Cmd.Eval | Cmd.Test => state.inspection
+                }
+              ),
               Effect.RunCommand(
                 cmd,
                 state.workspace.project,

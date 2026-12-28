@@ -10070,6 +10070,30 @@ main = 0
     }
   }
 
+  test("transpile says what it cannot generate as an error of the command") {
+    val input = "Lone.bosatsu"
+    def refused(src: String, generator: List[String]): Option[String] =
+      runWithFiles(List(Chain.one(input) -> src))(
+        List("tool", "transpile", "--input", input) ::: generator
+      ) match {
+        case Right(out) => fail(s"expected an error, got: $out")
+        // The message is all a caller with no error stream has to show.
+        case Left(err) => module.mainExceptionToString(err)
+      }
+
+    assertEquals(
+      refused("package Lone\n\nx = 1\n", List("c", "--test", "--outdir", "out")),
+      Some("no tests found in: Bosatsu/Predef, Lone\nusing regexes: .*")
+    )
+    assertEquals(
+      refused(
+        "package Lone\n\nexternal def twice(x: Int) -> Int\n\ny = twice(2)\n",
+        List("python", "--outdir", "out")
+      ),
+      Some("Missing external values:\n    package Lone [twice]")
+    )
+  }
+
   test("build defaults to tree-shaking unused external packages") {
     val progSrc =
       """package Bosatsu/Prog

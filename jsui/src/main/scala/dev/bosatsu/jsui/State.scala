@@ -5,6 +5,9 @@ import scala.concurrent.duration.FiniteDuration
 
 /** Everything the page shows and remembers.
   *
+  * @param inspection
+  *   the last inspection the compiler was asked for, which is the one the
+  *   page asks for when it is not told which
   * @param notice
   *   shown until dismissed
   * @param fileSystem
@@ -13,6 +16,7 @@ import scala.concurrent.duration.FiniteDuration
 final case class State(
     workspace: Workspace,
     run: State.Run,
+    inspection: Inspection,
     prompt: State.Prompt,
     notice: Option[State.Notice],
     saving: State.Saving,
@@ -31,6 +35,16 @@ object State {
       */
     case Abandoned(cmd: Cmd)
     case Finished(cmd: Cmd, result: Compiler.Result, duration: FiniteDuration)
+
+    /** The inspection the page is waiting for or showing: none while it
+      * waits for or shows anything else, and none for a run it has left.
+      */
+    def inspected: Option[Inspection] =
+      this match {
+        case Running(Cmd.Inspect(what))        => Some(what)
+        case Finished(Cmd.Inspect(what), _, _) => Some(what)
+        case Idle | Running(_) | Abandoned(_) | Finished(_, _, _) => None
+      }
   }
 
   /** The one question the page can have open at a time. */
@@ -88,6 +102,7 @@ object State {
     State(
       workspace,
       Run.Idle,
+      Inspection.first,
       Prompt.Closed,
       notice,
       saving,

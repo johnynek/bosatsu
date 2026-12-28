@@ -3,6 +3,8 @@ package dev.bosatsu.jsui
 import cats.data.Chain
 import cats.syntax.all._
 import dev.bosatsu.{CompilerBuildInfo, MemoryMain, PackageName, Test, rankn}
+import dev.bosatsu.codegen.python.PythonGen
+import dev.bosatsu.matchless.Pass
 import dev.bosatsu.tool.{Output, ShowEdn}
 import org.typelevel.paiges.Doc
 
@@ -20,14 +22,18 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
       case None          => s"unknown error: $err"
     }
 
-  private def rendered(out: Output[Chain[String]]): Result =
-    out match {
-      case Output.EvaluationResult(_, tpe, resDoc) =>
+  private def rendered(
+      cmd: Cmd,
+      project: Project,
+      out: Output[Chain[String]]
+  ): Result =
+    (cmd, out) match {
+      case (_, Output.EvaluationResult(_, tpe, resDoc)) =>
         val tDoc = rankn.Type.fullyResolvedDocument.document(tpe)
         val doc =
           resDoc.value + (Doc.lineOrEmpty + Doc.text(": ") + tDoc).nested(4)
         Result.Succeeded(doc.render(width))
-      case Output.TestOutput(resMap, color, quiet) =>
+      case (_, Output.TestOutput(resMap, color, quiet)) =>
         // The command leaves out packages with no test, so that only a
         // project with no test at all has nothing to report.
         if (resMap.isEmpty) Result.Succeeded(noTests)
@@ -39,9 +45,15 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
           if (report.fails == 0) Result.Succeeded(text)
           else Result.Failed(text)
         }
-      case Output.ShowOutput(show, _) =>
+      case (_, Output.ShowOutput(show, _)) =>
         Result.Succeeded(ShowEdn.showDoc(show).render(width))
-      case other =>
+      // A generator answers with every file it would write. The page shows
+      // one of them.
+      case (Cmd.Inspect(Inspection.C), Output.TranspileOut(files)) =>
+        generated(files, cProgram)
+      case (Cmd.Inspect(Inspection.Python), Output.TranspileOut(files)) =>
+        generated(files, pythonModule(frontName(project)))
+      case (_, other) =>
         Result.Failed(s"internal error. got unexpected result: $other")
     }
 
@@ -64,7 +76,7 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
         Either
           .catchNonFatal(
             memoryMain.runIn(start)(args(cmd, project)).map {
-              case (after, out) => (after, rendered(out))
+              case (after, out) => (after, rendered(cmd, project, out))
             }
           )
           .flatten match {
@@ -96,6 +108,38 @@ object Compiler {
 
   private val sourceDir: Chain[String] = Chain.one("src")
   private val cacheDir: String = "cache"
+
+  // Where a generator is told to write. Nothing is written: a run answers
+  // with the files, by the paths they would have.
+  private val generatedDir: Chain[String] = Chain.one("generated")
+  private val cFile: String = "tests.c"
+
+  /** Where the C generator files the tests' program. */
+  val cProgram: Chain[String] = generatedDir :+ cFile
+
+  /** Where the Python generator files a package's module: in a directory for
+    * each part of its name, as the generator spells a part. Today it spells
+    * every part a package can have as it is written; asking it keeps this the
+    * path it uses if that changes.
+    */
+  def pythonModule(name: PackageName): Chain[String] =
+    generatedDir ++
+      Chain.fromSeq(name.parts.toList.map(PythonGen.escapeModule(_).name)) :+
+      "__init__.py"
+
+  /** The one of a generator's `files` the page shows, which is the one at
+    * `path`.
+    */
+  def generated(files: List[(Chain[String], Doc)], path: Chain[String]): Result =
+    files.collectFirst { case (written, doc) if written === path => doc } match {
+      case Some(doc) => Result.Succeeded(doc.render(width))
+      case None      =>
+        Result.Failed(
+          s"internal error. ${pathArg(path)} was not generated, only: ${files
+              .map { case (written, _) => pathArg(written) }
+              .mkString(", ")}"
+        )
+    }
 
   /** Where a package's source is written for the compiler. */
   def sourcePath(name: PackageName): Chain[String] =
@@ -133,22 +177,62 @@ object Compiler {
       )
     }
 
-  /** The command line for `cmd`. Every package is an input; evaluating and
-    * showing are about the package in front, by the name the compiler knows it
-    * by: the one its `package` line gives, or the one it is filed under when
-    * it has no such line.
+  /** The name the compiler knows the package in front by: the one its
+    * `package` line gives, or the one it is filed under when it has no such
+    * line.
+    */
+  private def frontName(project: Project): PackageName =
+    Project.declaredName(project.activeText).getOrElse(project.active)
+
+  // Unoptimized, the typed tree is the one the type checker made.
+  private def typedPassArgs(level: Inspection.Level): List[String] =
+    level match {
+      case Inspection.Level.Optimized   => Nil
+      case Inspection.Level.Unoptimized => "--no-opt" :: Nil
+    }
+
+  // Matchless has optional passes of its own. With every one of them off,
+  // what is shown is the lowering of the typed tree and the cleanup the
+  // lowering always does.
+  private def matchlessPassArgs(level: Inspection.Level): List[String] =
+    level match {
+      case Inspection.Level.Optimized   => Nil
+      case Inspection.Level.Unoptimized =>
+        Pass.ordered.flatMap { pass =>
+          "--disable-matchless-pass" :: pass.cliName :: Nil
+        }
+    }
+
+  /** The command line for `cmd`. Every package is an input. Evaluating is
+    * about the package in front, and so is inspecting, but for the C, which
+    * is every package's tests as one program.
     */
   def args(cmd: Cmd, project: Project): List[String] = {
     val inputs = project.names.toList.flatMap { name =>
       "--input" :: pathArg(sourcePath(name)) :: Nil
     }
     val common = inputs ::: List("--cache_dir", cacheDir, "--color", "ansi")
-    val front =
-      Project.declaredName(project.activeText).getOrElse(project.active).asString
+    val front = frontName(project).asString
+    val outDir = "--outdir" :: pathArg(generatedDir) :: Nil
     cmd match {
       case Cmd.Eval => "tool" :: "eval" :: "--main" :: front :: common
       case Cmd.Test => "tool" :: "test" :: common
-      case Cmd.Show => "tool" :: "show" :: "--package" :: front :: common
+      case Cmd.Inspect(inspection) =>
+        inspection match {
+          case Inspection.Typed(level) =>
+            ("tool" :: "show" :: "--package" :: front :: common) :::
+              typedPassArgs(level)
+          case Inspection.Matchless(level) =>
+            ("tool" :: "show" :: "--package" :: front :: "--ir" :: "matchless" :: common) :::
+              typedPassArgs(level) ::: matchlessPassArgs(level)
+          // A generator's own options follow its name, after the options
+          // every command takes.
+          case Inspection.C =>
+            ("tool" :: "transpile" :: common) :::
+              ("c" :: "--test" :: "--output" :: cFile :: outDir)
+          case Inspection.Python =>
+            ("tool" :: "transpile" :: common) ::: ("python" :: outDir)
+        }
     }
   }
 }
