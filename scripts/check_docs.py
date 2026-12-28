@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from html.parser import HTMLParser
@@ -335,6 +336,67 @@ def check_introductions():
         subprocess.run([*test, "--input", str(path)], check=True)
 
 
+def check_cli_reference():
+    # The CLI prints one usage line per command and exits nonzero for --help.
+    commands = set()
+    for args in ([], ["tool"]):
+        help_text = subprocess.run(
+            ["./bosatsuj", *args, "--help"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        ).stdout
+        names = re.findall(r"^ +bosatsu ((?:tool )?[\w-]+)$", help_text, re.M)
+        if not names:
+            raise SystemExit(f"Could not read compiler commands from help: {help_text}")
+        commands.update(names)
+
+    reference = (SOURCE / "cli.md").read_text(encoding="utf-8")
+    documented = set(re.findall(r"^(?:- )?`((?:tool )?[a-z][\w-]*)` ", reference, re.M))
+    if documented != commands:
+        raise SystemExit(
+            f"cli.md: missing {sorted(commands - documented)}, "
+            f"unknown {sorted(documented - commands)}"
+        )
+
+
+def check_project_reference():
+    registry, config, addition = examples(SOURCE / "project_configuration.md", "json")
+    (program,) = examples(SOURCE / "platforms.md")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "src"
+        shutil.copytree("docs/examples/delivery/library/src", src)
+        (root / "bosatsu_libs.json").write_text(registry, encoding="utf-8")
+        library = src / "mylib_conf.json"
+        library.write_text(config, encoding="utf-8")
+        out = root / "api"
+        subprocess.run([
+            "./bosatsuj", "doc", "--repo_root", tmp, "--name", "mylib",
+            "--exclude_private_packages", "--outdir", str(out),
+        ], check=True)
+        if list(out.rglob("*.md")) != [out / "MyLib" / "Delivery.md"]:
+            raise SystemExit("Expected only the public MyLib/Delivery API")
+
+        # Round-trip the documented pin without downloading a release in CI.
+        deps = json.loads(addition)
+        pin = deps["private_deps"]["core_alpha"]
+        subprocess.run([
+            "./bosatsuj", "deps", "add", "--repo_root", tmp, "--no-fetch",
+            "--dep", "core_alpha", "--version", pin["version"],
+            "--hash", pin["hashes"][0], "--uri", pin["uris"][0],
+        ], check=True)
+        if json.loads(library.read_text()) != {**json.loads(config), **deps}:
+            raise SystemExit("Unexpected library configuration after deps add")
+
+        # Run the program against the checkout's core sources.
+        (src / "Main.bosatsu").write_text(program, encoding="utf-8")
+        output = subprocess.check_output([
+            "./bosatsuj", "tool", "eval", "--main", "App/Main", "--run",
+            "--input_all_subdir", str(src), "--input_all_subdir", "test_workspace",
+        ], text=True)
+        if output.strip() != "Shipping costs 5":
+            raise SystemExit(f"Unexpected platforms.md output: {output}")
+
+
 if __name__ == "__main__":
     check_site()
     check_guide_packages()
@@ -343,3 +405,5 @@ if __name__ == "__main__":
     check_quickstart()
     check_browser_lesson()
     check_introductions()
+    check_cli_reference()
+    check_project_reference()

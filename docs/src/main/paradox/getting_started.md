@@ -33,6 +33,8 @@ downloads the compiler and installs the matching C runtime under
 `.bosatsuc/`. The first build may take a few minutes.
 
 Later, use `./bosatsu fetch` without the dashes to fetch library dependencies.
+See [Platforms and outputs](platforms.html#install-only-what-you-need)
+if you only need the compiler or want to run tests in the evaluator.
 
 ## Create a library
 
