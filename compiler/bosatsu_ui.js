@@ -388080,7 +388080,7 @@ $p.LR = (function() {
   return $bL(this.b9d, this.b9e);
 });
 $p.cv = (function() {
-  return (("invalid recursion on " + this.aQ2.b9()) + ". Consider replacing `match` with `recur`.");
+  return (("invalid recursion on " + this.aQ2.b9()) + ". Consider replacing `match` with `loop` if all recursive calls are in tail position, or with `recur` if work remains after a recursive call. Both forms must still pass the termination check.");
 });
 function $isArrayOf_Ldev_bosatsu_RecursionCheck$InvalidRecursion(obj, depth) {
   return (!(!(((obj && obj.$classData) && (obj.$classData.D === depth)) && obj.$classData.B.n.yR)));
@@ -522410,9 +522410,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.auv = null;
   this.c1j = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.a1x = "0.0.0+1-c5a0ea90-SNAPSHOT";
+  this.a1x = "0.0.0+1-360672ac-SNAPSHOT";
   this.bgQ = "3.8.2";
-  this.aaS = new $c_s_Some("c5a0ea90317ccc11c2801a1a1b87dab5693002e9");
+  this.aaS = new $c_s_Some("360672acdc7498f01675be6c4b1a2d7644fa9b29");
   this.auv = "";
   this.c1j = ((((((("version: " + this.a1x) + ", scalaVersion: ") + this.bgQ) + ", gitHeadCommit: ") + this.aaS) + ", cRuntimeArchiveHash: ") + this.auv);
 }
