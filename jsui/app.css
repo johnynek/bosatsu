@@ -14,6 +14,13 @@
   --green: #2b8a3e;
   --warn-bg: #fff4d6;
   --warn-text: #6b4700;
+  --syn-keyword: #7c3aed;
+  --syn-type: #0f766e;
+  --syn-string: #15803d;
+  --syn-number: #b45309;
+  --syn-comment: #6b7280;
+  --syn-operator: #475569;
+  --syn-punctuation: #64748b;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
@@ -32,6 +39,13 @@
     --green: #69db7c;
     --warn-bg: #3a2f10;
     --warn-text: #ffd97a;
+    --syn-keyword: #c4b5fd;
+    --syn-type: #5eead4;
+    --syn-string: #86efac;
+    --syn-number: #fdba74;
+    --syn-comment: #8b93a3;
+    --syn-operator: #cbd5e1;
+    --syn-punctuation: #94a3b8;
   }
 }
 
@@ -201,6 +215,18 @@ select, input[type="text"] {
   font-family: var(--sans);
 }
 
+/* The code box is a text box until bosatsu_editor.js has made the
+   <bosatsu-editor> around it an editor, and stays one if that script cannot
+   be loaded. The editor takes its font and spacing from the same numbers, in
+   jsui/editor/src/editor.ts. */
+bosatsu-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 textarea.code {
   flex: 1;
   min-height: 0;
@@ -218,6 +244,23 @@ textarea.code {
 }
 
 textarea.code:focus-visible { outline: none; }
+
+/* --- syntax colors: a class for each capture of the highlight query in
+   syntax/tree-sitter-bosatsu/queries/highlights.scm. A capture such as
+   `string.special` has the classes of `string` too, so a rule here covers the
+   captures under it. --- */
+
+.tok-keyword { color: var(--syn-keyword); }
+.tok-type { color: var(--syn-type); }
+/* Names are the color of the text. The grammar cannot yet tell a name being
+   defined from one being used, and gives no token at all to a dotted name
+   such as `x.add`, which a color would set apart from its neighbours. */
+.tok-variable { color: var(--text); }
+.tok-number { color: var(--syn-number); }
+.tok-string { color: var(--syn-string); }
+.tok-comment { color: var(--syn-comment); font-style: italic; }
+.tok-operator { color: var(--syn-operator); }
+.tok-punctuation { color: var(--syn-punctuation); }
 
 .pane-head {
   display: flex;

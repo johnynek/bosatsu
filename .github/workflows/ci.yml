@@ -143,6 +143,20 @@ jobs:
         java:
           - '17'
     timeout-minutes: 30
+  jsuiEditor:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: "actions/checkout@v2.1.0"
+      # The tests run the build the site is deployed from: the tree-sitter
+      # grammar compiled to WebAssembly, and the editor's script.
+      - name: "build and test the playground editor"
+        working-directory: jsui/editor
+        run: |
+          npm ci
+          npm run check
+          npm test
+    timeout-minutes: 15
   testWithCoverageReport:
     needs: test
     runs-on: ubuntu-latest
