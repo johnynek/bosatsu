@@ -113,13 +113,14 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
             globals.map(_.name),
             Set[Identifier](Identifier.Operator(op), Identifier.Operator("++"))
           )
-          assertEquals(errors.length, 1L)
-          val err = errors.head
+          val expected = if (op == "**") count.toLong else 1L
+          assertEquals(errors.length, expected)
+          val err = errors.last
           assertEquals(err.region.start, source.lastIndexOf("++"))
           assert(err.message.contains(s"(a $op b) ++ c"))
           assert(err.message.contains(s"a $op (b ++ c)"))
           assert(err.message.length < 256)
-        case _ => fail(s"expected one recoverable conflict after $count occurrences of $op")
+        case _ => fail(s"expected recoverable conflicts after $count occurrences of $op")
       }
     }
   }
@@ -146,9 +147,7 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       "a +> b <+ c",
       "a <* b + c *> d",
       "a <+ b *> c",
-      "a **> b ** c <** d",
-      "a << b >> c",
-      "a << b >>> c",
+      "a **> (b ** c) <+ d",
       "a <* (b *> c)",
       "(a <+ b) +> c"
     ).foreach { expr =>
@@ -173,7 +172,101 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
     check("<*", "b <*> c <$> d", "*>")
     check("<*", "b ** c", "/>")
     check("<+", "b * c <+> d", "+>")
-    check("<**", "b ** c", "**>")
+  }
+
+  test("shifts and powers require explicit grouping at ambiguous boundaries") {
+    def check(first: String, second: String, reason: String): Unit = {
+      val code = s"main = a $first b $second c\n"
+      val errors = conversionErrors(code)
+      assertEquals(errors.size, 1, code)
+      val error = errors.head
+      assertEquals(error.region.start, code.lastIndexOf(second), code)
+      assertEquals(error.region.end, error.region.start + second.length, code)
+      assert(error.message.contains(reason), error.message)
+      List(s"(a $first b) $second c", s"a $first (b $second c)").foreach { fix =>
+        assert(error.message.contains(fix), error.message)
+        assertEquals(conversionErrors(s"main = $fix\n"), Nil, fix)
+      }
+    }
+
+    check("**", "**", "Powers")
+    check("<**>", "|**|", "Powers")
+    check("**.", "**>", "Powers")
+    check("<<", "<<", "Shifts")
+    check(">>", ">>", "Shifts")
+    check("<<", ">>", "Shifts")
+    check(">>", "<<", "Shifts")
+    check("|<<|", ">>.", "Shifts")
+    check("<>>>", "<<<", "Shifts")
+    check("<<", "<<.", "Shifts")
+    List("+", "-", "*", "/", "//", "%", "**", "<+>", "|*|", "-.", "<*", "<$>").foreach {
+      op =>
+        check("<<", op, "shifts and arithmetic")
+        check(op, ">>", "shifts and arithmetic")
+    }
+  }
+
+  test("a minus on the base of a power needs parentheses, even for negative zero") {
+    List("-2", "-0", "-0xA", "-0.0", "-.5", "-1e3", "-∞").foreach { base =>
+      List("**", "<**>", "**.").foreach { op =>
+        val code = s"main = $base $op 2\n"
+        val errors = conversionErrors(code)
+        assertEquals(errors.size, 1, code)
+        assertEquals(errors.head.region.start, code.indexOf(op), code)
+        assert(errors.head.message.contains("negative literal"), code)
+        assertEquals(conversionErrors(s"main = ($base) $op 2\n"), Nil, code)
+      }
+    }
+    val int = conversionErrors("main = -2 ** 2\n").head.message
+    assert(int.contains("(-2) ** 2"), int)
+    assert(int.contains("sub(0, 2 ** 2)"), int)
+    val float = conversionErrors("main = -0.0 **. x\n").head.message
+    assert(float.contains("(-0.0) **. x"), float)
+    assert(float.contains("subf(0.0, 0.0 **. x)"), float)
+  }
+
+  test("report each conflicting edge of a shift or power in one conversion") {
+    val code = """first = a + b << c - d
+                 |second = -2 ** 3 ** 4
+                 |""".stripMargin
+    convertProgramResult(code) match {
+      case Ior.Both(errors, program) =>
+        assertEquals(program.lets.length, 2)
+        assertEquals(
+          errors.toList.map(_.region.start),
+          List(
+            code.indexOf("<<"),
+            code.indexOf("-"),
+            code.indexOf("**"),
+            code.lastIndexOf("**")
+          )
+        )
+        val fixes = errors.toList.flatMap(_.message.linesIterator.filter(_.startsWith("    ")))
+        assertEquals(fixes.size, 8)
+        fixes.foreach { fix =>
+          assertEquals(conversionErrors(s"main = ${fix.trim}\n"), Nil, fix)
+        }
+      case _ => fail("expected four recoverable conflicts")
+    }
+  }
+
+  test("only unparenthesized shift and power neighbors are restricted") {
+    List(
+      "(a << b) << c",
+      "a >> (b >>. c)",
+      "a << b & c >> d",
+      "a << b == c >> d",
+      "a ** b * c ** d",
+      "a ** -2",
+      "a ** ((-2) ** b)",
+      "a / b / c",
+      "a | b & c",
+      "a & b == c",
+      "a && b || c",
+      "a || b && c"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
   }
 
   test("angle order checks are stack safe and recover across a long chain") {

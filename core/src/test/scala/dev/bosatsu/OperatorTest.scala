@@ -30,10 +30,11 @@ class OperatorTest extends ParserTestBase {
     parseSame("1&2^3&4", "(1 & 2) ^ (3 & 4)")
     parseSame("1 < 2 & 3", "1 < (2 & 3)")
     parseSame("1 | 2 <= 3", "(1 | 2) <= 3")
-    parseSame("1 << 2 >> 3", "(1 << 2) >> 3")
-    parseSame("1 << 2 + 3 >> 4", "(1 << (2 + 3)) >> 4")
-    parseSame("1 ** 2 ** 3", "1 ** (2 ** 3)")
-    parseSame("-2 ** 2", "(-2) ** 2")
+    parseSame("a | b & c", "a | (b & c)")
+    parseSame("a & b == c", "(a & b) == c")
+    parseSame("a && b || c", "(a && b) || c")
+    parseSame("1 << 2 & 3", "(1 << 2) & 3")
+    parseSame("24 / 6 / 2", "(24 / 6) / 2")
     parseSame("1 / 2 ** 3", "1 / (2 ** 3)")
     parseSame("1 * 2 // 3 % 4", "((1 * 2) // 3) % 4")
     parseSame("a < b && c == d || e", "((a < b) && (c == d)) || e")
@@ -65,12 +66,38 @@ class OperatorTest extends ParserTestBase {
     parseSame("1+.2", "1 +. 2")
     parseSame("a <*> b + c", "(a <*> b) + c")
     parseSame("a + b -. c", "(a + b) -. c")
-    parseSame("a <**> b |**| c **. d", "a <**> (b |**| (c **. d))")
+    parseSame("a <**> b * c **. d", "(a <**> b) * (c **. d)")
     parseSame("a |+| b <-> c *. d", "(a |+| b) <-> (c *. d)")
     parseSame("a +> b <* c <+ d", "(a +> (b <* c)) <+ d")
-    parseSame("a **> b <** c <**> d", "a **> (b <** (c <**> d))")
     parseSame("f<$>x<*>y<*z", "((f <$> x) <*> y) <* z")
     parseSame("a + f <$> b ** c", "a + (f <$> (b ** c))")
+  }
+
+  test("explicit grouping resolves shifts and powers, and boolean and bitwise mixes still work") {
+    val source = """operator << = shift_left_Int
+                   |operator >> = shift_right_Int
+                   |operator - = sub
+                   |operator / = div
+                   |operator & = and_Int
+                   |operator | = or_Int
+                   |operator == = eq_Int
+                   |operator && = (a, b) -> b if a else False
+                   |operator || = (a, b) -> True if a else b
+                   |def operator **(n, e):
+                   |  foldl_List(range(e), 1, (p, _) -> mul(p, n))
+                   |main = [
+                   |  (1 << 2) >> 3, 1 << (2 >> 3),
+                   |  (1 << 3) - 1, 1 << (3 - 1),
+                   |  (2 ** 3) ** 2, 2 ** (3 ** 2),
+                   |  (-2) ** 2, sub(0, 2 ** 2),
+                   |  24 / 6 / 2, 1 | 2 & 4,
+                   |  1 if 6 & 3 == 2 || False && False else 0
+                   |]
+                   |""".stripMargin
+    assertEquals(
+      TestUtils.evalUnnormalizedMain(source),
+      Value.VList(List(0, 1, 7, 4, 64, 512, 4, -4, 2, 1, 1).map(Value.VInt(_)))
+    )
   }
 
   test("applicative operators group left and support surrounding delimiters") {

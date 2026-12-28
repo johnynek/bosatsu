@@ -904,7 +904,7 @@ object Declaration {
           )
         case Lambda(args, body) =>
           Lambda(args, body.replaceRegions(r))(using r)
-        case Literal(lit)              => Literal(lit)(using r)
+        case l: Literal                => new Literal(l.lit)(r, l.hasLeadingMinus)
         case Match(rec, arg, branches) =>
           Match(
             rec,
@@ -1129,8 +1129,17 @@ object Declaration {
   case class Lambda(args: NonEmptyList[Pattern.Parsed], body: Declaration)(
       implicit val region: Region
   ) extends NonBinding
-  case class Literal(lit: Lit)(using val region: Region) extends NonBinding {
+  // The minus is syntax even when the parsed value loses it (e.g. -0).
+  // Like the region, it does not participate in literal equality.
+  case class Literal(lit: Lit)(
+      val region: Region,
+      private[bosatsu] val hasLeadingMinus: Boolean
+  ) extends NonBinding {
     override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
+  }
+  object Literal {
+    def apply(lit: Lit)(using region: Region): Literal =
+      new Literal(lit)(region, hasLeadingMinus = false)
   }
 
   enum MatchBranchHeader derives CanEqual {
@@ -1702,11 +1711,12 @@ object Declaration {
       .region
       .map { case (r, (l, base)) => DictDecl(l, base)(using r) }
 
-  val lits: P[Literal] =
-    (Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser).region
-      .map { case (r, l) =>
-        Literal(l)(using r)
-      }
+  val lits: P[Literal] = {
+    val literal = Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser
+    (P.char('-').peek.?.with1 ~ literal).region.map { case (r, (minus, l)) =>
+      new Literal(l)(r, minus.isDefined)
+    }
+  }
 
   // the modes of the NonBinding parser
   sealed abstract private class ParseMode(

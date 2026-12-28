@@ -130,9 +130,9 @@ The function you bind to that spelling determines what it computes.
 For example, with `operator / = div`, `3 * 5 / 2` groups as `(3 * 5) / 2`
 and gives the integer `7`.
 
-Each row below binds more tightly than the rows below it. Operators
-on the same row group to the left except for powers, which group to
-the right, and comparisons, which require parentheses when chained.
+Each row binds more tightly than the rows below it. Operators on the
+same row group to the left, so `a / b / c` means `(a / b) / c`.
+Powers, shifts and comparisons require parentheses when chained.
 
 ```text
 **                               power
@@ -155,22 +155,36 @@ All operators are ordinary two-argument functions. You still need to
 define or import each spelling, and `&&` and `||` have no special
 short-circuit behavior.
 
-Calls bind more tightly than infix operators, and the conditional
-`x if condition else y` binds more loosely. A sign on a number is part
-of the literal, so `-2 ** 2` groups as `(-2) ** 2`.
+Like multiplication before addition, AND binds more tightly than OR.
+Both `a | b & c` and `a || b && c` group the last two operands first.
+Bitwise operations also bind more tightly than comparisons, so
+`flags & mask == mask` means `(flags & mask) == mask`.
 
-For example, `a ** b ** c` means `a ** (b ** c)`, while `1 << 2 >> 3`
-means `(1 << 2) >> 3`. To check two bounds, write
-`low < x && x < high` with suitable operators in scope.
-Bosatsu rejects both `low < x < high` and `a === b === c`. If you mean
-to pass one comparison's result to another, group it explicitly, as in
-`(x < y) == flag`.
+Calls bind more tightly than infix operators, and the conditional
+`x if condition else y` binds more loosely.
+
+#### When parentheses are required
+
+- **Shifts.** Write `(a << b) << c` or `a << (b << c)`, even when the
+  direction stays the same. Also group a [shift next to arithmetic](compiler_errors.html#shifts-and-arithmetic)
+  on either side, including powers. For example, `(1 << 3) - 1` gives
+  `7` and `1 << (3 - 1)` gives `4` with integer shifts and subtraction.
+  A looser operator separates shifts, so `a << b == c >> d` is valid.
+- **Powers.** Choose `(a ** b) ** c` or `a ** (b ** c)`. For a
+  [negative literal](compiler_errors.html#negative-power-base), write
+  `(-2) ** 2` to square the negative number or `sub(0, 2 ** 2)` to
+  negate the integer result. A negative exponent such as `x ** -2`
+  needs no extra grouping.
+- **Comparisons.** Bosatsu rejects `low < x < high` and `a === b === c`.
+  To check two bounds, write `low < x && x < high`. To compare a
+  comparison's result with another value, write `(x < y) == flag`.
 
 #### Custom operators
 
 You can wrap a spelling from the table in angle brackets or vertical
 bars, or append a dot. The new name inherits the same precedence and
-grouping. Each name has its own binding, so you can mix families.
+parenthesis requirements. For example, `a <**> b **. c` needs grouping.
+Each name has its own binding, so you can mix families.
 
 ```bosatsu
 package Demo/Operators

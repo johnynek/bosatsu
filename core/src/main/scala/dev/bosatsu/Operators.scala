@@ -4,7 +4,7 @@ import cats.parse.{Parser => P}
 
 object Operators {
 
-  import Declaration.{ApplyOp, NonBinding}
+  import Declaration.{ApplyOp, Literal, NonBinding}
   import Parser.Combinators
 
   private enum Angle derives CanEqual {
@@ -65,45 +65,64 @@ object Operators {
     (first.ordinal < second.ordinal || (first == Power && second == Power))
   }
 
-  private[bosatsu] enum Conflict derives CanEqual {
-    case Unrelated, ChainedComparison, ReversedAngles
+  private[bosatsu] enum Reason derives CanEqual {
+    case Unrelated, ChainedComparison, ReversedAngles, ChainedPower,
+      ChainedShift, ShiftArithmetic
   }
 
-  // Within a level, op> must precede <op. On a left-associated chain look
-  // back from each op>; on a power chain look forward from each <op. Stop
-  // at the nearest one-sided angle so the scans never overlap.
+  private[bosatsu] enum Conflict {
+    case Pair(first: ApplyOp, reason: Reason, second: ApplyOp)
+    case NegativeBase(base: Literal)
+  }
+
+  // Powers, shifts and comparisons cannot chain. Other levels associate left.
+  // Stop at the nearest one-sided angle so the scans never overlap.
   @annotation.tailrec
   private def reversedAngle(expr: NonBinding, level: Precedence): Option[ApplyOp] =
     expr match {
       case op: ApplyOp =>
         val other = rule(op.op.asString)
         if (other.level != level) None
-        else if (other.angle == Angle.Plain)
-          reversedAngle(if (level == Precedence.Power) op.right else op.left, level)
-        else if (level == Precedence.Power) Option.when(other.angle == Angle.Trailing)(op)
+        else if (other.angle == Angle.Plain) reversedAngle(op.left, level)
         else Option.when(other.angle == Angle.Leading)(op)
       case _ => None
     }
 
-  private[bosatsu] def conflict(
-      node: ApplyOp
-  ): Option[(ApplyOp, Conflict, ApplyOp)] = {
+  // Parentheses end an infix tree. Check both edges: a shift may have
+  // arithmetic on either side, and power chains nest on the right.
+  private[bosatsu] def conflicts(node: ApplyOp): List[Conflict] = {
+    import Conflict.*
     import Precedence.*
     val here = rule(node.op.asString)
+    val right = node.right match {
+      case next: ApplyOp if here.level == Power && rule(next.op.asString).level == Power =>
+        Pair(node, Reason.ChainedPower, next) :: Nil
+      case next: ApplyOp if here.level == Shift =>
+        // Only arithmetic binds tighter than a shift.
+        Pair(node, Reason.ShiftArithmetic, next) :: Nil
+      case _ => Nil
+    }
     node.left match {
       case prev: ApplyOp =>
-        val before = rule(prev.op.asString)
-        if (here.level == Unknown || before.level == Unknown) {
-          if (prev.op == node.op) None
-          else Some((prev, Conflict.Unrelated, node))
-        } else if (here.level == Comparison && before.level == Comparison)
-          Some((prev, Conflict.ChainedComparison, node))
-        else if (here.angle == Angle.Trailing && here.level != Power)
-          reversedAngle(prev, here.level).map((_, Conflict.ReversedAngles, node))
-        else None
-      case _ if here.level == Power && here.angle == Angle.Leading =>
-        reversedAngle(node.right, Power).map((node, Conflict.ReversedAngles, _))
-      case _ => None
+        val before = rule(prev.op.asString).level
+        if (here.level == Unknown || before == Unknown) {
+          if (prev.op == node.op) right
+          else Pair(prev, Reason.Unrelated, node) :: right
+        } else if (here.level == Comparison && before == Comparison)
+          Pair(prev, Reason.ChainedComparison, node) :: right
+        else if (here.level == Shift && before.ordinal > Shift.ordinal)
+          Pair(prev, Reason.ShiftArithmetic, node) :: right
+        else if (here.level == Shift && before == Shift)
+          Pair(prev, Reason.ChainedShift, node) :: right
+        else if (here.angle == Angle.Trailing)
+          reversedAngle(prev, here.level) match {
+            case Some(left) => Pair(left, Reason.ReversedAngles, node) :: right
+            case None       => right
+          }
+        else right
+      case base: Literal if here.level == Power && base.hasLeadingMinus =>
+        NegativeBase(base) :: right
+      case _ => right
     }
   }
 

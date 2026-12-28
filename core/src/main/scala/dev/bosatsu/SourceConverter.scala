@@ -783,13 +783,11 @@ final class SourceConverter(
           val result = (left, right).parMapN { (l, r) =>
             Expr.buildApp(opVar, l :: r :: Nil, node)
           }
-          Operators.conflict(node) match {
-            case None => result
-            case Some((first, conflict, second)) =>
-              SourceConverter.addErrorKeepGoing(
-                result,
-                SourceConverter.AmbiguousOperators(node, first, second, conflict)
-              )
+          Operators.conflicts(node).foldLeft(result) { (acc, conflict) =>
+            SourceConverter.addErrorKeepGoing(
+              acc,
+              SourceConverter.AmbiguousOperators(node, conflict)
+            )
           }
         }
       case Binding(BindingStatement(pat, value, Padding(_, rest))) =>
@@ -3461,45 +3459,90 @@ object SourceConverter {
       extends Error
 
   object AmbiguousOperators {
+    import Operators.{Conflict, Reason}
+
     private[bosatsu] def apply(
+        node: ApplyOp,
+        conflict: Conflict
+    ): AmbiguousOperators = conflict match {
+      case Conflict.Pair(left, reason, right) =>
+        pair(node, left, right, reason)
+      case Conflict.NegativeBase(base) =>
+        val op = node.op.asString
+        val (sub, zero, sample) = base.lit match {
+          case _: Lit.Float64 => ("subf", "0.0", "2.0")
+          case _              => ("sub", "0", "2")
+        }
+        val (num, exponent, example) =
+          if (node.region.end - node.region.start > 120)
+            (sample, "n", s" These examples use -$sample and n as operands.")
+          else (base.lit.repr.stripPrefix("-"), operand(node.right), "")
+        new AmbiguousOperators(
+          node.opRegion,
+          s"""A negative literal before `$op` needs parentheses.$example
+             |To raise the negative number to a power, write
+             |    (-$num) $op $exponent
+             |To negate the result of a numeric power, write
+             |    $sub($zero, $num $op $exponent)""".stripMargin
+        )
+    }
+
+    // Both suggestions must also work when a negative base and chained
+    // powers occur together, as in -2 ** 3 ** 4.
+    private def leafDoc(expr: NonBinding): Doc =
+      expr match {
+        case l: Literal if l.hasLeadingMinus =>
+          Doc.text(s"(-${l.lit.repr.stripPrefix("-")})")
+        case _ => expr.toDoc
+      }
+
+    // Do not retain trees in the error (diagnostic deduplication hashes
+    // them), or reprint a growing prefix for every conflict in a chain.
+    private def operand(expr: NonBinding): String =
+      expr match {
+        case op: ApplyOp =>
+          op.foldInfix(leafDoc) { (inner, l, r) =>
+            Doc.char('(') + (l space Doc.text(inner.op.asString) space r) +
+              Doc.char(')')
+          }.render(80)
+        case _ => leafDoc(expr).render(80)
+      }
+
+    private def pair(
         node: ApplyOp,
         left: ApplyOp,
         right: ApplyOp,
-        conflict: Operators.Conflict
+        conflict: Reason
     ): AmbiguousOperators = {
       val first = left.op.asString
       val second = right.op.asString
+      def chained(kind: String): String = {
+        val names = if (first == second) s"`$first`" else s"`$first` and `$second`"
+        s"$kind ($names) cannot be chained without parentheses."
+      }
       val reason = conflict match {
-        case Operators.Conflict.ChainedComparison =>
-          s"Comparisons `$first` and `$second` cannot be chained without parentheses."
-        case Operators.Conflict.Unrelated =>
+        case Reason.ChainedComparison => chained("Comparisons")
+        case Reason.ChainedPower      => chained("Powers")
+        case Reason.ChainedShift      => chained("Shifts")
+        case Reason.ShiftArithmetic =>
+          s"Mixing shifts and arithmetic (`$first` and `$second`) requires parentheses."
+        case Reason.Unrelated =>
           s"The relative precedence of `$first` and `$second` is undefined."
-        case Operators.Conflict.ReversedAngles =>
+        case Reason.ReversedAngles =>
           s"`$second` cannot follow `$first` without parentheses. " +
             "At the same precedence, put one-sided `op>` operators before `<op` operators."
       }
 
-      // Do not retain trees in the error (diagnostic deduplication hashes
-      // them), or reprint a growing prefix for every conflict in a chain.
-      def operand(expr: NonBinding): String =
-        expr match {
-          case op: ApplyOp =>
-            op.foldInfix(_.toDoc) { (inner, l, r) =>
-              Doc.char('(') + (l space Doc.text(inner.op.asString) space r) +
-                Doc.char(')')
-            }.render(80)
-          case _ => expr.toDoc.render(80)
-        }
-
       // There can be other operators between the two one-sided angles.
       // Keep that entire span in both suggestions, in source order.
       def middle: String = conflict match {
-        case Operators.Conflict.ReversedAngles =>
-          node.foldInfix(_.toDoc) { (inner, l, r) =>
+        case Reason.ReversedAngles =>
+          node.foldInfix(leafDoc) { (inner, l, r) =>
             if (inner.opRegion.eqv(left.opRegion)) r
             else if (inner.opRegion.eqv(right.opRegion)) l
             else l space Doc.text(inner.op.asString) space r
           }.render(80)
+        case _ if node.opRegion.eqv(left.opRegion) => operand(right.left)
         case _ => operand(left.right)
       }
 

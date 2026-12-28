@@ -94,6 +94,55 @@ total = 2 ++ (3 * 4)
 test = Assertion(total.eq_Int(14), "multiply first")
 ```
 
+### Shifts and arithmetic
+
+```text
+Mixing shifts and arithmetic (`<<` and `-`) requires parentheses.
+```
+
+```bosatsu
+operator << = shift_left_Int
+operator - = sub
+mask = 1 << 3 - 1
+```
+
+To shift by two places, write `1 << (3 - 1)`. To set the lowest three
+bits, shift by three places first and then subtract one.
+
+```bosatsu
+operator << = shift_left_Int
+operator - = sub
+mask = (1 << 3) - 1
+
+test = Assertion(mask matches 7, "three low bits")
+```
+
+### Negative power base
+
+```text
+A negative literal before `**` needs parentheses.
+```
+
+```bosatsu
+def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -> mul(p, n))
+
+result = -2 ** 2
+```
+
+The minus sign belongs to the literal in Bosatsu. Specify whether to
+square the negative number or negate the result of squaring.
+
+```bosatsu
+def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -> mul(p, n))
+
+test = TestSuite("powers", [
+  Assertion(((-2) ** 2) matches 4, "square a negative base"),
+  Assertion(sub(0, 2 ** 2) matches -4, "negate the result")
+])
+```
+
 ### One-sided angle operators
 
 ```text

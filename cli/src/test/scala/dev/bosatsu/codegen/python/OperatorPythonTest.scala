@@ -1,6 +1,7 @@
 package dev.bosatsu.codegen.python
 
-import dev.bosatsu.{TestUtils, Value}
+import cats.data.Ior
+import dev.bosatsu.{SourceConverter, TestUtils, Value}
 import org.python.antlr.ast.{BinOp, BoolOp, Compare, Expression, Name}
 import org.python.antlr.base.{expr => PyExpr}
 import org.python.core.{CompileMode, CompilerFlags, ParserFacade, PySystemState}
@@ -40,6 +41,9 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
       s"$left $op $right"
     }
 
+  private def variantsOf(ops: List[String], mixed: List[String]): List[List[String]] =
+    ops.map(spellings).transpose :+ mixed :+ inward(ops)
+
   // Evaluate the original, each family, and a mix of families in one program.
   private def check(
       values: List[String],
@@ -48,7 +52,7 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
       binding: String => String,
       expected: Value
   ): Unit = {
-    val variants = ops.map(spellings).transpose :+ mixed :+ inward(ops)
+    val variants = variantsOf(ops, mixed)
     val aliases = variants.flatMap(_.zip(ops)).distinct.map { case (name, op) =>
       s"operator $name = ${binding(op)}"
     }
@@ -126,10 +130,19 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
     }
   }
 
-  property("all precedence levels and their families group like Python") {
+  property("operator families respect grouping restrictions and otherwise agree with Python") {
     val comparisons =
       List("<", "<=", ">", ">=", "!=", "==", "===", "=!=", "/=", "=/=")
     val binary = integers.keys.toList ::: List("/", "**", "<<", ">>", "&&", "||")
+    // An independent check on the flat token stream. Arithmetic occupies
+    // every level above shifts, so a shift/arithmetic boundary is adjacent.
+    val arithmetic = Set("+", "-", "*", "/", "//", "%", "**")
+    val shifts = Set("<<", ">>")
+    def permitted(a: String, b: String): Boolean =
+      if (shifts(a)) !shifts(b) && !arithmetic(b)
+      else if (shifts(b)) !arithmetic(a)
+      else a != "**" || b != "**"
+
     val examples = for {
       count <- terms
       ops <- Gen.listOfN(count - 1, Gen.oneOf(binary ::: comparisons))
@@ -139,17 +152,35 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
 
     forAllNoShrink(examples) { case (ops, mixed) =>
       val names = "abcdef".take(ops.length + 1).toList.map(_.toString)
-      val pythonOps = ops.map {
-        case "&&"                 => "and"
-        case "||"                 => "or"
-        case "==="                => "=="
-        case "=!=" | "/=" | "=/=" => "!="
-        case op                   => op
+      if (ops.zip(ops.tail).forall { case (a, b) => permitted(a, b) }) {
+        val pythonOps = ops.map {
+          case "&&"                 => "and"
+          case "||"                 => "or"
+          case "==="                => "=="
+          case "=!=" | "/=" | "=/=" => "!="
+          case op                   => op
+        }
+        val result = pythonTree(expression(names, pythonOps))
+        val pair = """(a, b) -> '(${a}${b})'"""
+        check(names.map(n => s"'$n'"), ops, mixed, _ => pair, Value.Str(result))
+      } else {
+        variantsOf(ops, mixed).foreach { variant =>
+          val source = s"main = ${expression(names, variant)}\n"
+          val result = SourceConverter.toProgram(
+            TestUtils.testPackage,
+            Nil,
+            TestUtils.statementsOf(source)
+          )
+          result match {
+            case Ior.Both(errors, _) =>
+              assert(errors.toChain.iterator.exists {
+                case _: SourceConverter.AmbiguousOperators => true
+                case _                                    => false
+              }, source)
+            case _ => fail(s"expected a recoverable grouping error in $source")
+          }
+        }
       }
-      val expr = expression(names, pythonOps)
-      val result = pythonTree(expr)
-      val pair = """(a, b) -> '(${a}${b})'"""
-      check(names.map(n => s"'$n'"), ops, mixed, _ => pair, Value.Str(result))
     }
   }
 }
