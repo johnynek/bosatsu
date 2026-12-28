@@ -10072,25 +10072,48 @@ main = 0
 
   test("transpile says what it cannot generate as an error of the command") {
     val input = "Lone.bosatsu"
+    val noTest = "package Lone\n\nx = 1\n"
+    val noValue =
+      "package Lone\n\nexternal def twice(x: Int) -> Int\n\ny = twice(2)\n"
+    val testsInC = List("c", "--test", "--outdir", "out")
+    val python = List("python", "--outdir", "out")
+    val noTestMessage =
+      "no tests found in: Bosatsu/Predef, Lone\nusing regexes: .*"
+    val noValueMessage = "Missing external values:\n    package Lone [twice]"
+
+    def command(generator: List[String]): List[String] =
+      List("tool", "transpile", "--input", input) ::: generator
+
     def refused(src: String, generator: List[String]): Option[String] =
-      runWithFiles(List(Chain.one(input) -> src))(
-        List("tool", "transpile", "--input", input) ::: generator
-      ) match {
+      runWithFiles(List(Chain.one(input) -> src))(command(generator)) match {
         case Right(out) => fail(s"expected an error, got: $out")
         // The message is all a caller with no error stream has to show.
         case Left(err) => module.mainExceptionToString(err)
       }
 
+    // What the command line leaves on standard output and standard error,
+    // and the exit code it gives.
+    def reported(
+        src: String,
+        generator: List[String]
+    ): (String, String, ExitCode) =
+      stateFromFiles(List(Chain.one(input) -> src))
+        .flatMap(runAndReportWithState(command(generator), _)) match {
+        case Right((state, exitCode)) =>
+          (state.stdOut.render(80), state.stdErr.render(80), exitCode)
+        case Left(err) => fail(err.getMessage)
+      }
+
+    assertEquals(refused(noTest, testsInC), Some(noTestMessage))
+    assertEquals(refused(noValue, python), Some(noValueMessage))
+    // The command line says the same on standard error, and nothing else.
     assertEquals(
-      refused("package Lone\n\nx = 1\n", List("c", "--test", "--outdir", "out")),
-      Some("no tests found in: Bosatsu/Predef, Lone\nusing regexes: .*")
+      reported(noTest, testsInC),
+      ("", noTestMessage + "\n", ExitCode.Error)
     )
     assertEquals(
-      refused(
-        "package Lone\n\nexternal def twice(x: Int) -> Int\n\ny = twice(2)\n",
-        List("python", "--outdir", "out")
-      ),
-      Some("Missing external values:\n    package Lone [twice]")
+      reported(noValue, python),
+      ("", noValueMessage + "\n", ExitCode.Error)
     )
   }
 
