@@ -384245,7 +384245,7 @@ $p.ru = (function(sourceMap, errColor) {
     }
     var $x_3 = h;
   }
-  return $x_6.cE7($x_5, new $c_Lcats_data_NonEmptyList($x_4, $x_3), sourceMap, errColor, (this.Nv.q.b() ? new $c_sci_$colon$colon((("add '" + this.Nv.p.aq.b9()) + "' to exports"), new $c_sci_$colon$colon("rebind it as `_ = <expr>`", new $c_sci_$colon$colon("use it from `tests` (reachable from the final value of type Bosatsu::Test)", new $c_sci_$colon$colon("use it from `main` (reachable from the final non-test value)", $m_sci_Nil$())))) : new $c_sci_$colon$colon("add needed values to exports", new $c_sci_$colon$colon("rebind intentionally unused values as `_ = <expr>`", new $c_sci_$colon$colon("use them from `tests` (reachable from the final value of type Bosatsu::Test)", new $c_sci_$colon$colon("use them from `main` (reachable from the final non-test value)", $m_sci_Nil$()))))));
+  return $x_6.cE7($x_5, new $c_Lcats_data_NonEmptyList($x_4, $x_3), sourceMap, errColor, (this.Nv.q.b() ? new $c_sci_$colon$colon((("add '" + this.Nv.p.aq.b9()) + "' to exports"), new $c_sci_$colon$colon("rebind it as `_ = <expr>`", new $c_sci_$colon$colon("use it from the selected test value (if any)", new $c_sci_$colon$colon("use it from the final top-level value in source order (which may be a test)", $m_sci_Nil$())))) : new $c_sci_$colon$colon("add needed values to exports", new $c_sci_$colon$colon("rebind intentionally unused values as `_ = <expr>`", new $c_sci_$colon$colon("use them from the selected test value (if any)", new $c_sci_$colon$colon("use them from the final top-level value in source order (which may be a test)", $m_sci_Nil$()))))));
 });
 function $isArrayOf_Ldev_bosatsu_PackageError$UnusedLets(obj, depth) {
   return (!(!(((obj && obj.$classData) && (obj.$classData.D === depth)) && obj.$classData.B.n.xr)));
@@ -522410,9 +522410,9 @@ function $c_Ldev_bosatsu_BuildInfo$() {
   this.auv = null;
   this.c1j = null;
   $n_Ldev_bosatsu_BuildInfo$ = this;
-  this.a1x = "0.0.0+1-33daaa6f-SNAPSHOT";
+  this.a1x = "0.0.0+1-c5a0ea90-SNAPSHOT";
   this.bgQ = "3.8.2";
-  this.aaS = new $c_s_Some("33daaa6fe7ca36ea1f094477f2cca826457100d9");
+  this.aaS = new $c_s_Some("c5a0ea90317ccc11c2801a1a1b87dab5693002e9");
   this.auv = "";
   this.c1j = ((((((("version: " + this.a1x) + ", scalaVersion: ") + this.bgQ) + ", gitHeadCommit: ") + this.aaS) + ", cRuntimeArchiveHash: ") + this.auv);
 }
