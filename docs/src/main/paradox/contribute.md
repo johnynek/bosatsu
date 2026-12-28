@@ -38,7 +38,9 @@ Edit the Markdown in [docs/src/main/paradox](https://github.com/johnynek/bosatsu
 To add a page, link it from the parent section's `@@@ index` block.
 Label each fenced block with its language so the site can highlight it.
 Use `bosatsu` for source, `sh` for shell commands and `text` for output.
-The build generates the Core API from the library sources.
+The build generates the Core API from the library sources. Python 3
+indexes the rendered articles for search. The checks use Node.js to
+test the same search code that runs in the browser.
 
 ```sh
 sbt docs/paradox
@@ -46,6 +48,10 @@ python3 scripts/check_docs.py
 ```
 
 Open `docs/target/paradox/site/main/index.html` to preview the result.
+Press `/` to search for a section heading or a name such as
+`Bosatsu/Prog::await`. The index loads locally when you open search.
+Use the arrow keys to move between results, Enter to follow a link
+and Escape to return to the page.
 
 ## Releases and automation
 
