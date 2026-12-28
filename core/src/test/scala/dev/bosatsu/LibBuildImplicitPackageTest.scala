@@ -30,7 +30,7 @@ class LibBuildImplicitPackageTest extends FunSuite {
         Left(new Exception(s"got help: $help on command: $cmd"))
       case Right(io) =>
         for {
-          state <- MemoryMain.State.from[ErrorOr](baseFiles)
+          state <- MemoryMain.State.from[ErrorOr](baseFiles, Nil, Nil)
           res <- io.run(state)
         } yield res
     }
@@ -82,7 +82,7 @@ main = Main(0)
         "MyLib/Fib"
       )
 
-    module.runWith(baseFiles)(cmd) match {
+    module.runWith(baseFiles, Nil, Nil)(cmd) match {
       case Right(Output.Basic(_, _)) => ()
       case Right(other)              => fail(s"unexpected output: $other")
       case Left(err)                 => fail(errMsg(err))
@@ -101,7 +101,7 @@ main = Main(0)
         "MyLib/Fbi"
       )
 
-    module.runWith(baseFiles)(cmd) match {
+    module.runWith(baseFiles, Nil, Nil)(cmd) match {
       case Right(out) =>
         fail(s"expected failure, got output: $out")
       case Left(err) =>
@@ -130,7 +130,7 @@ main = Main(0)
         "Does/NotExist"
       )
 
-    module.runWith(baseFiles)(cmd) match {
+    module.runWith(baseFiles, Nil, Nil)(cmd) match {
       case Right(out) =>
         fail(s"expected failure, got output: $out")
       case Left(err) =>

@@ -343,13 +343,16 @@ object CompilerApi {
       platformIO: PlatformIO[F, Path],
       v: ValidatedNel[PathParseError[Path], A],
       color: Colorize
-  ): F[A] =
+  ): F[A] = {
+    import platformIO.showPath
+
     v match {
       case Validated.Valid(a) =>
         platformIO.moduleIOMonad.pure(a)
       case Validated.Invalid(errs) =>
         platformIO.moduleIOMonad.raiseError(ParseErrors(errs, color))
     }
+  }
 
   private def partitionDiagnostics(
       errors: List[PackageError]
@@ -1332,7 +1335,9 @@ object CompilerApi {
     CliException(messageString, fullDoc)
   }
 
-  private def ParseErrors[Path](
+  // A path is shown as its platform shows it: one that is not a file system's
+  // own, such as the memory platform's, has no other readable form.
+  private def ParseErrors[Path: Show](
       errors: NonEmptyList[PathParseError[Path]],
       color: Colorize
   ): CliException & Exception = {
@@ -1344,7 +1349,7 @@ object CompilerApi {
           val (r, c) = pf.locations.toLineCol(pf.position).get
           val ctx = pf.showContext(color)
           List(
-            s"failed to parse $path:${r + 1}:${c + 1}",
+            show"failed to parse $path:${r + 1}:${c + 1}",
             ctx.render(80)
           )
         case PathParseError.FileError(path, err) =>
@@ -1352,10 +1357,10 @@ object CompilerApi {
             case e
                 if e.getClass.getName == "java.nio.file.NoSuchFileException" =>
               // This class isn't present in scalajs, use the String
-              List(s"file not found: $path")
+              List(show"file not found: $path")
             case _ =>
               List(
-                s"failed to parse $path",
+                show"failed to parse $path",
                 err.getMessage,
                 err.getClass.toString
               )
