@@ -106,6 +106,8 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
@@ -144,6 +146,7 @@ Bosatsu
     <ul>
       <li><a href="faq.html#when-would-i-choose-bosatsu-" class="header">When would I choose Bosatsu?</a></li>
       <li><a href="faq.html#what-runs-in-the-browser-" class="header">What runs in the browser?</a></li>
+      <li><a href="faq.html#how-do-i-read-a-compiler-error-" class="header">How do I read a compiler error?</a></li>
       <li><a href="faq.html#which-format-should-i-generate-" class="header">Which format should I generate?</a></li>
       <li><a href="faq.html#do-i-need-bazel-" class="header">Do I need Bazel?</a></li>
       <li><a href="faq.html#can-i-use-python-libraries-directly-" class="header">Can I use Python libraries directly?</a></li>
@@ -179,7 +182,9 @@ Bosatsu
 <h3><a href="#when-would-i-choose-bosatsu-" name="when-would-i-choose-bosatsu-" class="anchor"><span class="anchor-link"></span></a>When would I choose Bosatsu?</h3>
 <p>Consider it when you want the compiler to help you find missing cases as requirements change. If you add a delivery method, you probably want to revisit pricing. A function that lists each method in a <code>match</code> makes that easy to check. <a href="start.html">Try the change</a> or see <a href="why_bosatsu.html#how-does-bosatsu-compare-">how Bosatsu compares with other languages</a>.</p>
 <h3><a href="#what-runs-in-the-browser-" name="what-runs-in-the-browser-" class="anchor"><span class="anchor-link"></span></a>What runs in the browser?</h3>
-<p>The <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> works with a single source file and the built-in <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>. Click <strong>evaluate</strong> to see the final value and its type, or <strong>test</strong> to run the package&rsquo;s test. Both <a href="learn.html">introductory tours</a> work there. Use a <a href="getting_started.html">local project</a> for multiple files, library dependencies and command-line programs.</p>
+<p>The <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> provides <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a> and a tab for each package. <strong>Evaluate</strong> shows the active package&rsquo;s final value and its type. <strong>Test</strong> runs tests across all packages. Both <a href="learn.html">introductory tours</a> work there. Use a <a href="getting_started.html">local project</a> for library dependencies and command-line programs.</p>
+<h3><a href="#how-do-i-read-a-compiler-error-" name="how-do-i-read-a-compiler-error-" class="anchor"><span class="anchor-link"></span></a>How do I read a compiler error?</h3>
+<p>Start with the first location and the expression marked with <code>^</code>. <a href="compiler_errors.html">Common compiler errors</a> pairs messages with examples and tested fixes. The <a href="glossary.html">glossary</a> explains the terms in the messages.</p>
 <h3><a href="#which-format-should-i-generate-" name="which-format-should-i-generate-" class="anchor"><span class="anchor-link"></span></a>Which format should I generate?</h3>
 <p>Start with what the next program reads. For a text file, you can <a href="generating_json.html#write-json">write JSON</a> and <a href="generating_json.html#write-yaml">write YAML</a> from the same record. If another team gives you a <code>.proto</code> file, use it to generate Bosatsu types, then <a href="generating_protobuf.html#encode-a-message">encode a protobuf message</a> with the generated functions. The schema supplies field numbers and wire types that a record&rsquo;s field names alone can&rsquo;t tell you.</p>
 <h3><a href="#do-i-need-bazel-" name="do-i-need-bazel-" class="anchor"><span class="anchor-link"></span></a>Do I need Bazel?</h3>

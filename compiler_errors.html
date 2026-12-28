@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Common compiler errors · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/compiler_errors.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html" class="active page">Common compiler errors</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="compiler_errors.html#common-compiler-errors" class="header">Common compiler errors</a>
+  <ul>
+    <li><a href="compiler_errors.html#syntax-and-names" class="header">Syntax and names</a>
+    <ul>
+      <li><a href="compiler_errors.html#failed-to-parse" class="header">Failed to parse</a></li>
+      <li><a href="compiler_errors.html#unknown-name" class="header">Unknown name</a></li>
+      <li><a href="compiler_errors.html#unused-value" class="header">Unused value</a></li>
+      <li><a href="compiler_errors.html#shadowed-binding" class="header">Shadowed binding</a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html#types-and-calls" class="header">Types and calls</a>
+    <ul>
+      <li><a href="compiler_errors.html#type-mismatch-in-call" class="header">Type mismatch in call</a></li>
+      <li><a href="compiler_errors.html#branch-result-type-mismatch" class="header">Branch result type mismatch</a></li>
+      <li><a href="compiler_errors.html#wrong-number-of-arguments" class="header">Wrong number of arguments</a></li>
+      <li><a href="compiler_errors.html#constructor-arguments" class="header">Constructor arguments</a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html#patterns-and-recursion" class="header">Patterns and recursion</a>
+    <ul>
+      <li><a href="compiler_errors.html#non-total-match" class="header">Non-total match</a></li>
+      <li><a href="compiler_errors.html#not-lexicographically-smaller" class="header">Not lexicographically smaller</a></li>
+      <li><a href="compiler_errors.html#tail-position" class="header">Tail position</a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html#package-interfaces" class="header">Package interfaces</a>
+    <ul>
+      <li><a href="compiler_errors.html#unexported-type" class="header">Unexported type</a></li>
+      <li><a href="compiler_errors.html#exposes-mismatch" class="header">Exposes mismatch</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="reference.html">Reference</a></li>
+  <li>Common compiler errors</li>
+</ul></nav>
+<article>
+<h1><a href="#common-compiler-errors" name="common-compiler-errors" class="anchor"><span class="anchor-link"></span></a>Common compiler errors</h1>
+<p>Run <code>./bosatsu check</code> from the root of your <a href="getting_started.html">project</a>. Start at the file, line and column in the first error. The caret (<code>^</code>) points to the expression the compiler was checking. If you see two locations, compare the types or definitions at both.</p>
+<ul>
+  <li><strong>Syntax and names</strong> · <a href="#failed-to-parse">Failed to parse</a> · <a href="#unknown-name">Unknown name</a> · <a href="#unused-value">Unused value</a> · <a href="#shadowed-binding">Shadowed binding</a></li>
+  <li><strong>Types and calls</strong> · <a href="#type-mismatch-in-call">Type mismatch in call</a> · <a href="#branch-result-type-mismatch">Branch result type mismatch</a> · <a href="#wrong-number-of-arguments">Wrong number of arguments</a> · <a href="#constructor-arguments">Constructor arguments</a></li>
+  <li><strong>Patterns and recursion</strong> · <a href="#non-total-match">Non-total match</a> · <a href="#not-lexicographically-smaller">Not lexicographically smaller</a> · <a href="#tail-position">Tail position</a></li>
+  <li><strong>Package interfaces</strong> · <a href="#unexported-type">Unexported type</a> · <a href="#exposes-mismatch"><code>exposes</code> mismatch</a></li>
+</ul>
+<p>Each example shows a message from the development compiler, the code that triggers it and a replacement with a test. Wording can vary by release. Try one block at a time in a fresh <a href="https://johnynek.github.io/bosatsu/compiler/">browser editor</a>. Choose <strong>Evaluate</strong> for the first block, then replace it and choose <strong>Test</strong>. The last example uses the two packages from the library tutorial.</p>
+<h2><a href="#syntax-and-names" name="syntax-and-names" class="anchor"><span class="anchor-link"></span></a>Syntax and names</h2>
+<h3><a href="#failed-to-parse" name="failed-to-parse" class="anchor"><span class="anchor-link"></span></a>Failed to parse</h3>
+<pre class="prettyprint"><code class="nocode">failed to parse
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">shipping_fee = 5  # credits
+</code></pre>
+<p>In a fresh browser tab the location ends in <code>:3:19</code>. The browser supplies the package header and a blank line, so the first line you typed is line 3. Column 19 is the <code>#</code>. The parser has read <code>5</code> and expects the line to end. Put the comment on its own line. If the caret points to the start of a new line instead, check the preceding line for a missing colon or closing parenthesis and check the indentation.</p>
+<pre class="prettyprint"><code class="language-bosatsu"># Delivery fees are in credits.
+shipping_fee = 5
+
+test = Assertion(shipping_fee.eq_Int(5), &quot;shipping fee&quot;)
+</code></pre>
+<h3><a href="#unknown-name" name="unknown-name" class="anchor"><span class="anchor-link"></span></a>Unknown name</h3>
+<pre class="prettyprint"><code class="nocode">Unknown name `operator +`.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">bill = 12 + 5
+</code></pre>
+<p>For a name like <code>shipping_fee</code>, check the spelling, the scope of the <a href="glossary.html#names-and-values">binding</a> and the imports at the top of the file. The same rule applies to operators. Here <code>+</code> needs a definition. For integers, use <code>add</code> from <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a> or give it the infix spelling used in the expression.</p>
+<pre class="prettyprint"><code class="language-bosatsu">operator + = add
+bill = 12 + 5
+
+test = Assertion(bill.eq_Int(17), &quot;price plus shipping&quot;)
+</code></pre>
+<p>If the name is <code>todo</code>, the <a href="language_guide.html#type-check-only-todo">placeholder</a> is available only in relaxed check modes. Implement the function before running tests.</p>
+<h3><a href="#unused-value" name="unused-value" class="anchor"><span class="anchor-link"></span></a>Unused value</h3>
+<pre class="prettyprint"><code class="nocode">unused value &#39;quote&#39;
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">quote = 5
+test = Assertion(5.eq_Int(5), &quot;shipping&quot;)
+</code></pre>
+<p>The test compares two constants. It would still pass if the quote changed. Use the value you meant to check.</p>
+<pre class="prettyprint"><code class="language-bosatsu">quote = 5
+test = Assertion(quote.eq_Int(5), &quot;shipping&quot;)
+</code></pre>
+<p>At the top level, Bosatsu follows references from exports, the selected test and the final value. Here <code>test</code> is both the selected test and the final value. Delete dead helpers. Export a name only when clients should use it. See <a href="debugging_with_eval.html#finding-values-to-inspect">how to find those entry points</a>.</p>
+<h3><a href="#shadowed-binding" name="shadowed-binding" class="anchor"><span class="anchor-link"></span></a>Shadowed binding</h3>
+<pre class="prettyprint"><code class="nocode">shadowed binding `price` changes type.
+previous type: Int
+current type: String
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def label(price: Int) -&gt; String:
+  price = int_to_String(price)
+  price
+</code></pre>
+<p>The second <code>price</code> hides the parameter. A local binding that <a href="glossary.html#names-and-values">shadows a name</a> here must keep its type. Give the text a different name if you need both values. If the text is the result, return it directly.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def label(price: Int) -&gt; String:
+  int_to_String(price)
+
+test = Assertion(label(5) matches &quot;5&quot;, &quot;price label&quot;)
+</code></pre>
+<h2><a href="#types-and-calls" name="types-and-calls" class="anchor"><span class="anchor-link"></span></a>Types and calls</h2>
+<h3><a href="#type-mismatch-in-call" name="type-mismatch-in-call" class="anchor"><span class="anchor-link"></span></a>Type mismatch in call</h3>
+<pre class="prettyprint"><code class="nocode">type mismatch in call to Bosatsu/Predef::add, argument 2 of 2:
+expected: Int
+found: String
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">bill = add(12, &quot;5&quot;)
+</code></pre>
+<p>Read <code>argument 2 of 2</code> as the second input to <code>add</code>. Its signature is <code>(Int, Int) -&gt; Int</code>. The quotes make <code>&quot;5&quot;</code> a <code>String</code>. Use an integer literal for arithmetic. For text from a user, <a href="generated/core_alpha/Bosatsu/Predef.html#value-string-to-int"><code>string_to_Int</code></a> returns <code>Option[Int]</code>. Handle <code>None</code> when the input isn&rsquo;t a number.</p>
+<pre class="prettyprint"><code class="language-bosatsu">bill = add(12, 5)
+
+test = Assertion(bill.eq_Int(17), &quot;bill&quot;)
+</code></pre>
+<h3><a href="#branch-result-type-mismatch" name="branch-result-type-mismatch" class="anchor"><span class="anchor-link"></span></a>Branch result type mismatch</h3>
+<pre class="prettyprint"><code class="nocode">match branch result type mismatch:
+expected branch type: Int
+found branch type: String
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def fee(pickup: Bool) -&gt; Int:
+  if pickup: 0
+  else: &quot;5&quot;
+</code></pre>
+<p>An <code>if</code> can produce a message about a <code>match</code>. Both expressions select one result, and every branch must agree on its type. The annotation promises callers an <code>Int</code>. Keep both prices numeric and format the result only when you display it.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def fee(pickup: Bool) -&gt; Int:
+  if pickup: 0
+  else: 5
+
+test = Assertion((fee(True), fee(False)) matches (0, 5), &quot;fees&quot;)
+</code></pre>
+<h3><a href="#wrong-number-of-arguments" name="wrong-number-of-arguments" class="anchor"><span class="anchor-link"></span></a>Wrong number of arguments</h3>
+<pre class="prettyprint"><code class="nocode">function with 2 arguments
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">prices = (12, 5)
+bill = add(prices)
+</code></pre>
+<p>The compiler points to <code>add</code> and then to <code>prices</code>. The function has <a href="glossary.html#functions-and-types">arity</a> two. A pair counts as one argument, even when it holds two integers. Unpack it at the call site.</p>
+<pre class="prettyprint"><code class="language-bosatsu">prices = (12, 5)
+(subtotal, shipping) = prices
+bill = add(subtotal, shipping)
+
+test = Assertion(bill.eq_Int(17), &quot;bill from pair&quot;)
+</code></pre>
+<h3><a href="#constructor-arguments" name="constructor-arguments" class="anchor"><span class="anchor-link"></span></a>Constructor arguments</h3>
+<pre class="prettyprint"><code class="nocode">Quote is a constructor that takes 2 arguments, but this call passes one argument.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">struct Quote(price: Int, fee: Int = 5)
+
+quote = Quote(12)
+</code></pre>
+<p>A positional call needs every argument, including <code>fee</code>. Use <a href="language_guide.html#structs">record syntax</a> to take the default, or write <code>Quote(12, 5)</code> to supply both fields explicitly.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Quote(price: Int, fee: Int = 5)
+
+quote = Quote { price: 12 }
+
+test = Assertion(quote matches Quote(12, 5), &quot;default fee&quot;)
+</code></pre>
+<h2><a href="#patterns-and-recursion" name="patterns-and-recursion" class="anchor"><span class="anchor-link"></span></a>Patterns and recursion</h2>
+<h3><a href="#non-total-match" name="non-total-match" class="anchor"><span class="anchor-link"></span></a>Non-total match</h3>
+<pre class="prettyprint"><code class="nocode">non-total match, missing: Some(_)
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def credit(amount: Option[Int]) -&gt; Int:
+  match amount:
+    case Some(n) if cmp_Int(n, 0) matches GT: n
+    case None: 0
+</code></pre>
+<p>Try <code>Some(-1)</code>. It matches the pattern but fails the <a href="glossary.html#patterns-and-recursion">guard</a>. The compiler still needs a result for that input. Handle the remaining <code>Some</code> values with an unguarded case.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def credit(amount: Option[Int]) -&gt; Int:
+  match amount:
+    case Some(n) if cmp_Int(n, 0) matches GT: n
+    case Some(_) | None: 0
+
+test = Assertion(credit(Some(-1)).eq_Int(0), &quot;negative credit&quot;)
+</code></pre>
+<p>If the missing case names a new variant such as <code>Express</code>, give it <a href="start.html#set-the-price">its own price</a>. An <a href="idiomatic_bosatsu.html#decide-whether-to-include-a-fallback">unconditional fallback</a> would silently set the price of future variants too.</p>
+<h3><a href="#not-lexicographically-smaller" name="not-lexicographically-smaller" class="anchor"><span class="anchor-link"></span></a>Not lexicographically smaller</h3>
+<pre class="prettyprint"><code class="nocode">recursive call to last is not lexicographically smaller on recur target (items).
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def last(items: List[Int]) -&gt; Option[Int]:
+  loop items:
+    case []: None
+    case [x]: Some(x)
+    case [_, *_]: last(items)
+</code></pre>
+<p><code>last([2, 5])</code> would call itself with <code>[2, 5]</code> again. Bind the tail and pass it to the next call. For a single target, “smaller” here means a shorter list. For <a href="recursion.html#the-recur-form">multiple targets</a>, the first one that changes must decrease.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def last(items: List[Int]) -&gt; Option[Int]:
+  loop items:
+    case []: None
+    case [x]: Some(x)
+    case [_, *rest]: last(rest)
+
+test = Assertion(last([2, 5]) matches Some(5), &quot;last item&quot;)
+</code></pre>
+<p>If you started with <code>match items:</code>, you may see <code>invalid recursion</code> and a suggestion to use <code>recur</code>. Here the recursive call already gives the branch&rsquo;s result. Use <code>loop</code> directly.</p>
+<h3><a href="#tail-position" name="tail-position" class="anchor"><span class="anchor-link"></span></a>Tail position</h3>
+<pre class="prettyprint"><code class="nocode">loop requires all recursive calls to total to be in tail position.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def total(prices: List[Int]) -&gt; Int:
+  loop prices:
+    case []: 0
+    case [price, *rest]: price.add(total(rest))
+</code></pre>
+<p>The list gets shorter, but each call still has an addition waiting. A <code>loop</code> must return the recursive call&rsquo;s result immediately. Move the addition before the call and pass the running sum along.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def total(prices: List[Int]) -&gt; Int:
+  def go(items, acc):
+    loop items:
+      case []: acc
+      case [price, *rest]: go(rest, acc.add(price))
+
+  go(prices, 0)
+
+test = Assertion(total([12, 5]).eq_Int(17), &quot;sum&quot;)
+</code></pre>
+<p>For this sum, <code>prices.foldl_List(0, add)</code> also works. Switching to <code>recur</code> would leave one pending addition per item and could exhaust the stack. Generally reserve direct non-tail recursion for depths at most logarithmic in one argument. See <a href="recursion.html#stack-space-and-termination">stack-safe alternatives with <code>Eval</code> and <code>Prog</code></a>.</p>
+<h2><a href="#package-interfaces" name="package-interfaces" class="anchor"><span class="anchor-link"></span></a>Package interfaces</h2>
+<p>If the compiler reports <code>Unknown package</code>, check the package name and the <a href="dependencies.html#pin-and-fetch-the-library">dependencies available to the build</a>. If it finds the package but cannot import a name, check the spelling and the package&rsquo;s <a href="library.html#split-the-packages">export list</a>. The next two errors arise when publishing a name from your own package.</p>
+<h3><a href="#unexported-type" name="unexported-type" class="anchor"><span class="anchor-link"></span></a>Unexported type</h3>
+<pre class="prettyprint"><code class="nocode">export quote of type Quote has an unexported (private) type.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">export quote
+
+struct Quote(price: Int)
+quote = Quote(12)
+</code></pre>
+<p>Read the exported value&rsquo;s type. A client needs to be able to name <code>Quote</code>. Export the type alone for an <a href="glossary.html#functions-and-types">opaque type</a>, or <code>Quote()</code> if clients should also construct and match it.</p>
+<pre class="prettyprint"><code class="language-bosatsu">export Quote, quote
+
+struct Quote(price: Int)
+quote = Quote(12)
+
+test = Assertion(quote matches Quote(12), &quot;quoted price&quot;)
+</code></pre>
+<h3><a href="#exposes-mismatch" name="exposes-mismatch" class="anchor"><span class="anchor-link"></span></a>Exposes mismatch</h3>
+<pre class="prettyprint"><code class="nocode">declared `exposes` does not match the exported API.
+</code></pre>
+<p>After <a href="library.html#split-the-packages">splitting the delivery library</a>, add <code>src/MyLib/Selection.bosatsu</code> in the same project.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package MyLib/Selection
+
+from MyLib/Delivery import Shipping
+export selected
+
+selected = Shipping
+</code></pre>
+<p>The inferred type of <code>selected</code> is <code>Delivery</code>. It comes from another package, so that package is part of the public interface. Check the compiler&rsquo;s <code>missing declarations</code> and put <code>exposes</code> after <code>export</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package MyLib/Selection
+
+from MyLib/Delivery import Shipping
+export selected
+exposes MyLib/Delivery
+
+selected = Shipping
+
+test = Assertion(selected matches Shipping, &quot;default delivery&quot;)
+</code></pre>
+<p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code>. If clients only need an integer, export a price such as <code>fee(Shipping)</code> instead. That keeps <code>Delivery</code> internal to the implementation. For types from a separate library, also <a href="dependencies.html#decide-who-needs-the-dependency">check the dependency&rsquo;s visibility</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/compiler_errors.md">Page source</a>
+<span>Next <a href="glossary.html">Glossary</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

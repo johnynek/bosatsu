@@ -106,6 +106,8 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
@@ -210,6 +212,7 @@ test = Assertion(quote.eq_Int(5), &quot;shipping costs 5&quot;)
 <p><code>check</code> succeeds quietly. <code>eval</code> prints <code>5: Bosatsu/Predef::Int</code>, and <code>test</code> reports one passing test.</p>
 <p>You can <a href="debugging_with_eval.html">evaluate</a> an exported value such as <code>quote</code> or the package&rsquo;s final top-level value. Try <code>./bosatsu eval --main MyLib/Delivery</code> to inspect <code>test</code> without exporting it.</p>
 <p>Try adding <code>Express</code> to the enum and run <code>./bosatsu check</code> again. The compiler reports <code>non-total match, missing: Express</code>. Add <code>case Express: 10</code> alongside the other cases and rerun the tests.</p>
+<p>If another message comes up, look up the wording in <a href="compiler_errors.html">Common compiler errors</a>.</p>
 <h2><a href="#next-steps" name="next-steps" class="anchor"><span class="anchor-link"></span></a>Next steps</h2>
 <p>Commit the launcher, <code>.bosatsu_version</code>, <code>.gitignore</code>, <code>bosatsu_libs.json</code> and <code>src/</code>. On another machine, choose a platform in <code>.bosatsu_platform</code> and run <code>./bosatsu --fetch</code> before testing.</p>
 <ul>

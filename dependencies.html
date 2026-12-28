@@ -106,6 +106,8 @@ Bosatsu
       <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
     </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
     <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
   </ul></li>
   <li><a href="contribute.html" class="page">Contribute</a>
@@ -215,7 +217,7 @@ test = Assertion(cost.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
   <li>Add <code>selected</code> to its package exports, put <code>exposes MyLib/Delivery</code>  immediately after the export declaration and define <code>selected = Shipping</code>.  The inferred type of <code>selected</code> is now part of the public API.</li>
   <li>Repeat the same <code>deps add</code> command with <code>--public</code> so consumers can  resolve that type. With a private dependency, <code>check</code> rejects the  escaping package name.</li>
 </ol>
-<p>Keep the original private version for the rest of the tutorial.</p>
+<p>For a worked example of the <a href="compiler_errors.html#exposes-mismatch"><code>exposes</code> mismatch</a>, see how the compiler identifies the export that introduced the dependency. Keep the original private version for the rest of this tutorial.</p>
 <h2><a href="#try-a-published-library" name="try-a-published-library" class="anchor"><span class="anchor-link"></span></a>Try a published library</h2>
 <p>For an example that downloads directly from GitHub, add the core library that ships with Bosatsu 0.0.71. Predef is implicit, but <code>Bosatsu/Json</code> comes from <code>core_alpha</code>.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu deps add --dep core_alpha --version 9.0.2 \
