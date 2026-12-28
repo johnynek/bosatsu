@@ -34,6 +34,20 @@ def usable_credit(credit: Option[Int]) -> Int:
 credits = [usable_credit(c) for c in [None, Some(-1), Some(5)]]
 # #guard
 
+# #callbacks
+nested = flat_map_List([12, 8], subtotal ->
+  map_List([0, 5], charge -> add(subtotal, charge))
+)
+
+totals = (
+  subtotal <- [12, 8].flat_map_List()
+  charge <- [0, 5].map_List()
+  add(subtotal, charge)
+)
+
+both_totals = (nested, totals)
+# #callbacks
+
 # #records
 struct Rates(
   standard: Int,
@@ -70,6 +84,8 @@ tests = TestSuite("shipping", [
   Assertion(fee(method, True) matches 0, "waiver"),
   Assertion(labels matches ["invalid", "empty", "one item", "2 items"], "counts"),
   Assertion(credits matches [0, 0, 5], "only positive credits apply"),
+  Assertion(both_totals matches ([12, 17, 8, 13], _), "nested callbacks"),
+  Assertion(both_totals matches (_, [12, 17, 8, 13]), "left-apply"),
   Assertion(base matches Rates { standard: 5, insurance: 0, ... }, "defaults"),
   Assertion(sale matches Rates { standard: 3, ... }, "standard changes"),
   Assertion(sale matches Rates { express: 10, overnight: 15, ... }, "keep rates"),

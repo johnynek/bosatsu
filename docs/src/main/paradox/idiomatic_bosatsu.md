@@ -47,13 +47,18 @@ plural form.
 
 @@snip [Shipping.bosatsu](../../../examples/idiomatic/Shipping.bosatsu) { #fallback type=bosatsu }
 
-The first matching branch wins. In an **indented** match, prefer these
-shorter forms when the pattern itself does no work.
+The first matching branch wins. In an **indented** `match`, `loop` or
+`recur`, prefer these shorter forms when the pattern itself does no work.
 
 | Longer form | Preferred spelling | Reason |
 |---|---|---|
 | `case _ if cmp_Int(count, 0) matches LT:` | `if cmp_Int(count, 0) matches LT:` | The condition uses a name already in scope. |
 | `case _:` | `else:` | All remaining inputs get the same treatment. |
+
+If every branch just tests a condition, use `if`, `elif` and `else`
+on their own. When you need a recursive call, keep the `loop` or
+`recur` and put the tests inside it, as in
+[`count_down`](language_guide.html#loops-with-recur-and-loop-).
 
 Keep `case` when the pattern binds a name the condition needs. Here
 the shop applies a credit only when it has a positive value.
@@ -67,6 +72,36 @@ The shorthand is specific to indented branches. Inline matches still
 use `case`. A wildcard **inside** a pattern, such as `Some(_)`,
 ignores a field while still requiring that constructor. See the
 [pattern matching rules](language_guide.html#pattern-matching).
+
+## Keep calls shallow
+
+**Prefer the form that lets you read the steps in order with the least
+nesting.** For a single call, `add(subtotal, fee)` is clear. When the
+result becomes the first argument of the next call, try
+[method syntax](language_guide.html#method-syntax).
+
+For example, `x.add(y).add(z).add(w)` is easier to follow than
+`add(x, add(y, add(z, w)))`. You can start at `x` and read straight
+across. If the chain gets long, give an intermediate result a name
+like `subtotal`.
+
+Watch the grouping. The chain expands to `add(add(add(x, y), z), w)`.
+Integer addition is commutative (you can swap operands) and associative
+(you can regroup them). Here it's associativity that keeps the sum the same.
+With subtraction, `x.sub(y).sub(z)` means `(x - y) - z`. Keep
+`sub(x, sub(y, z))` if you mean `x - (y - z)`.
+
+Use [left-apply](language_guide.html#left-apply-syntax) (`<-`) for the
+same reason when the nesting comes from callbacks. Suppose we want
+both pickup and shipping prices for each subtotal.
+
+@@snip [Shipping.bosatsu](../../../examples/idiomatic/Shipping.bosatsu) { #callbacks type=bosatsu }
+
+Both versions give `[12, 17, 8, 13]`. In the second, the dot puts the
+first argument on the left. Each `<-` passes the rest of the block as
+the final argument, a function. You can read down the page in the
+order you choose a subtotal, choose a charge and add them. For a
+single short callback, `prices.map_List(n -> n.add(5))` fits on one line.
 
 ## Prefer records for large structs
 
@@ -154,7 +189,7 @@ direct non-tail `recur` for depths at most logarithmic in the size of
 one argument, as in a balanced tree. For deeper recursion, consider
 [`Bosatsu/Eval`](generated/core_alpha/Bosatsu/Eval.html) for deferred
 pure work or [`Bosatsu/Prog`](generated/core_alpha/Bosatsu/Prog.html#value-recursive)
-for effectful steps. See [Recursion in Bosatsu](recursion.html).
+for effectful steps. See [stack space and termination](recursion.html#stack-space-and-termination).
 
 ## Review the public API
 

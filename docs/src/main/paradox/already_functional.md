@@ -54,7 +54,8 @@ If this looks like `do` notation or a Scala `for` expression, look at the
 function to the right of `<-`. Here `map_List` collects one result per
 element. With `flat_map_List` the body would have to produce a list,
 and the function would concatenate the results. The [same syntax](language_guide.html#left-apply-syntax)
-works for both.
+works for both. See [how to keep calls shallow](idiomatic_bosatsu.html#keep-calls-shallow)
+for an example with two nested callbacks.
 
 ## Show what gets smaller
 

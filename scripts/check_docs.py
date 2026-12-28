@@ -103,7 +103,13 @@ def check_guide_packages():
         for i, source in enumerate(examples(SOURCE / "language_guide.md")):
             if source.startswith("package "):
                 (Path(tmp) / f"Example{i}.bosatsu").write_text(source, encoding="utf-8")
-        # Idiomatic Bosatsu embeds sections of the tested packages via @@snip.
+        # Readers can also paste each Shipping region into a fresh browser
+        # editor. Check it without the surrounding bindings and test suite.
+        shipping = Path("docs/examples/idiomatic/Shipping.bosatsu").read_text(encoding="utf-8")
+        for name, snippet in re.findall(r"^# #(\w+)\n(.*?)^# #\1$", shipping, re.M | re.S):
+            (Path(tmp) / f"{name}.bosatsu").write_text(
+                f"package Example/{name.capitalize()}\n\n{snippet}", encoding="utf-8"
+            )
         subprocess.run(
             [
                 "./bosatsuj", "tool", "test", "--color", "none",
@@ -164,7 +170,7 @@ def check_browser_lesson():
 
 
 def check_introductions():
-    checkout, ternary, parse, forms, display, exports, receipts = examples(
+    checkout, dotted, ternary, parse, forms, display, exports, receipts = examples(
         SOURCE / "pythonistas.md"
     )
     calls, mapping, sums, step = examples(SOURCE / "already_functional.md")
@@ -173,6 +179,7 @@ def check_introductions():
 
     # Replace just the price function, then add the third delivery option.
     types, price, inputs = checkout.split("\n\n")
+    dotted_checkout = "".join(checkout.splitlines(keepends=True)[:-2]) + dotted
     conditional = checkout.replace(price, ternary)
     new_types = types.replace("Pickup, Shipping", "Pickup, Shipping, Express")
     new_inputs = inputs.replace("Order(12, Shipping)", "Order(12, Express)")
@@ -189,6 +196,7 @@ def check_introductions():
         (Path(tmp) / "Receipts.bosatsu").write_text(receipts, encoding="utf-8")
         for name, snippet, expected in [
             ("Checkout", checkout, "bill matches 25"),
+            ("Dotted", dotted_checkout, "bill matches 25"),
             ("Conditional", conditional, "bill matches 25"),
             ("Express", express, "bill matches 20"),
             ("Fixed", fixed, "bill matches 30"),

@@ -381,21 +381,25 @@ the def name is not allowed. To write a recursive def see the section on
 recursive functions below.
 
 ### Method syntax
-Bosatsu does not have methods, only functions, it does however have method
-syntax.
+Bosatsu lets you call a function with a dot. The value on the left
+becomes the first argument to the function in scope.
 
 ```bosatsu
 form1 = add(x, y)
 form2 = x.add(y)
 ```
 
-The above two forms are equivalent. `foo.bar` means pass `foo` as the first
-argument to `bar`. This scales to more arguments:
+These forms are equivalent. With a single argument, `x.f()` means
+`f(x)`. With more arguments, pass the rest inside the parentheses.
 
 ```bosatsu
 form3 = f(x, y, z)
 form4 = x.f(y, z)
 ```
+
+When one call supplies the first argument of the next, dots can
+replace nested parentheses. See [how to keep calls shallow](idiomatic_bosatsu.html#keep-calls-shallow)
+with dots and `<-`.
 
 ### Operators
 Operators are just functions whose names are written with the `operator`
@@ -982,6 +986,9 @@ def run[a](fa: FreeF[a]) -> a:
     case Mapped((prev, fn)):
       fn(run(prev))
 ```
+
+Each `Mapped` leaves a call to `fn` waiting on the stack. For long
+chains, see [how to defer pure recursion](recursion.html#defer-pure-recursion).
 
 When to use existentials:
 
