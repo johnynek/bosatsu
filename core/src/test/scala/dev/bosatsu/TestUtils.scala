@@ -432,7 +432,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "eval" :: "--main" :: mainPackS :: makeInputArgs(files)
     ) match {
       case Right(Output.EvaluationResult(got, _, gotDoc)) =>
@@ -478,7 +478,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "json" :: "write" :: "--main" :: mainPackS :: "--output" :: "-1" :: makeInputArgs(
         files
       )
@@ -502,7 +502,7 @@ object TestUtils {
       Chain.one(packageName) -> withExplicitPackage(packageName, content)
     }
 
-    module.runWith(files)(
+    module.runWith(files, Nil, Nil)(
       "tool" :: "test" :: "--test_package" :: mainPackS :: makeInputArgs(
         files
       )

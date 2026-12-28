@@ -1,7 +1,7 @@
 package dev.bosatsu
 
 import _root_.bosatsu.{TypedAst => proto}
-import cats.{Hash, MonadError}
+import cats.{Applicative, Hash, MonadError}
 import cats.data.{Chain, StateT, Validated}
 import com.monovore.decline.Argument
 import dev.bosatsu.{Bytes => ImmutableBytes}
@@ -22,19 +22,30 @@ class MemoryMain[G[_]](
 
   def runWith(
       files: Iterable[(Chain[String], String)],
-      packages: Iterable[(Chain[String], List[Package.Compiled])] = Nil,
-      interfaces: Iterable[(Chain[String], List[Package.Interface])] = Nil
+      packages: Iterable[(Chain[String], List[Package.Compiled])],
+      interfaces: Iterable[(Chain[String], List[Package.Interface])]
   )(
       cmd: List[String]
   )(implicit G: MonadError[G, Throwable]): G[Output[Chain[String]]] =
+    MemoryMain.State
+      .from(files, packages, interfaces)
+      .flatMap(runIn(_)(cmd))
+      .map(_._2)
+
+  /** Run a command in a file system that outlives it. The state that comes
+    * back holds what the command wrote, such as the libraries it downloaded
+    * and its compile cache, so a later command can start from it. The output
+    * is not reported: what reporting would write is not in that state.
+    */
+  def runIn(state: MemoryMain.State)(
+      cmd: List[String]
+  )(implicit
+      G: MonadError[G, Throwable]
+  ): G[(MemoryMain.State, Output[Chain[String]])] =
     run(cmd) match {
-      case Right(io) =>
-        for {
-          state <- MemoryMain.State.from(files, packages, interfaces)
-          res <- io.run(state)
-        } yield res._2
+      case Right(io) => io.run(state)
       case Left(msg) =>
-        G.raiseError[Output[Chain[String]]](
+        G.raiseError[(MemoryMain.State, Output[Chain[String]])](
           new Exception(s"got the help message for: $cmd: $msg")
         )
     }
@@ -45,9 +56,34 @@ object MemoryMain {
 
   /** A URI with this prefix names a file of the memory state, by its path,
     * that stands for a remote artifact: `fetchHash` downloads from it. Any
-    * other URI fails, as there is no network here.
+    * other URI goes to the platform's [[Remote]].
     */
   val memoryUriPrefix: String = "memory:"
+
+  /** What a memory platform asks for the bytes at a URI that does not name a
+    * file of its own state. A page that runs commands in an effect that can
+    * wait, which `Either` cannot, would put the browser's network here.
+    */
+  type Remote[G[_]] = String => G[Either[PlatformIO.FetchFailure, ImmutableBytes]]
+
+  /** There is no network: a URI fails or answers by the words in it, which is
+    * how a test asks for a failure. One with `hash-mismatch` serves no bytes
+    * at all, which match no expected hash.
+    */
+  def simulatedRemote[G[_]](implicit G: Applicative[G]): Remote[G] =
+    uri =>
+      G.pure(
+        if (uri.contains("hash-mismatch")) Right(ImmutableBytes.empty)
+        else if (uri.contains("404"))
+          Left(PlatformIO.FetchFailure.HttpStatus(uri, "404 Not Found"))
+        else if (uri.contains("network"))
+          Left(PlatformIO.FetchFailure.Network(uri, "connection reset by peer"))
+        else
+          Left(
+            PlatformIO.FetchFailure
+              .Network(uri, s"fetching $uri is not implemented yet.")
+          )
+      )
 
   sealed abstract class FileContent
   object FileContent {
@@ -157,8 +193,8 @@ object MemoryMain {
 
     def from[G[_]](
         files: Iterable[(Chain[String], String)],
-        packages: Iterable[(Chain[String], List[Package.Compiled])] = Nil,
-        interfaces: Iterable[(Chain[String], List[Package.Interface])] = Nil
+        packages: Iterable[(Chain[String], List[Package.Compiled])],
+        interfaces: Iterable[(Chain[String], List[Package.Interface])]
     )(implicit G: MonadError[G, Throwable]): G[State] =
       for {
         state0 <-
@@ -200,7 +236,15 @@ object MemoryMain {
   def withBuildInfo[G[_]](compilerBuildInfo: CompilerBuildInfo)(implicit
       innerMonad: MonadError[G, Throwable]
   ): MemoryMain[G] =
-    new MemoryMain(memoryPlatformIOWith[G](compilerBuildInfo))
+    withRemote[G](compilerBuildInfo, simulatedRemote[G])
+
+  def withRemote[G[_]](
+      compilerBuildInfo: CompilerBuildInfo,
+      remote: Remote[G]
+  )(implicit
+      innerMonad: MonadError[G, Throwable]
+  ): MemoryMain[G] =
+    new MemoryMain(memoryPlatformIOWithRemote[G](compilerBuildInfo, remote))
 
   def memoryPlatformIO[G[_]](implicit
       innerMonad: MonadError[G, Throwable]
@@ -208,6 +252,14 @@ object MemoryMain {
     memoryPlatformIOWith[G](CompilerBuildInfo.constant)
 
   def memoryPlatformIOWith[G[_]](compilerBuildInfo: CompilerBuildInfo)(implicit
+      innerMonad: MonadError[G, Throwable]
+  ): PlatformIO[StateF[G], Chain[String]] =
+    memoryPlatformIOWithRemote[G](compilerBuildInfo, simulatedRemote[G])
+
+  def memoryPlatformIOWithRemote[G[_]](
+      compilerBuildInfo: CompilerBuildInfo,
+      remote: Remote[G]
+  )(implicit
       innerMonad: MonadError[G, Throwable]
   ): PlatformIO[StateF[G], Chain[String]] = {
 
@@ -519,8 +571,8 @@ object MemoryMain {
             }
           }
 
-      /** The file a `memory:` URI names, or the failure a test asked for by
-        * putting its name in any other URI.
+      /** The file a `memory:` URI names, or what the remote has at any other
+        * URI.
         */
       def fetchBytes(uri: String): F[Either[PlatformIO.FetchFailure, Bytes]] =
         if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
@@ -532,48 +584,30 @@ object MemoryMain {
               )
             }
           }
-        } else moduleIOMonad.pure(Left(simulatedFailure(uri)))
+        } else StateT.liftF(remote(uri))
 
       def fetchHash[A](
           algo: Algo[A],
           hash: HashValue[A],
           path: Path,
           uri: String
-      ): F[Either[PlatformIO.FetchHashFailure, Unit]] = {
-        val expected = hash.toIdent(using algo)
-        if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
-          fetchBytes(uri).flatMap {
-            case Left(failure) => moduleIOMonad.pure(Left(failure.toHashFailure))
-            case Right(bytes)  =>
-              val found = algo.hash(bytes)
-              if (found.hex == hash.hex) writeBytes(path, bytes).as(Right(()))
-              else
-                moduleIOMonad.pure(
-                  Left(
-                    PlatformIO.FetchHashFailure
-                      .HashMismatch(uri, expected, found.toIdent(using algo))
+      ): F[Either[PlatformIO.FetchHashFailure, Unit]] =
+        fetchBytes(uri).flatMap {
+          case Left(failure) => moduleIOMonad.pure(Left(failure.toHashFailure))
+          case Right(bytes)  =>
+            val found = algo.hash(bytes)
+            if (found.hex == hash.hex) writeBytes(path, bytes).as(Right(()))
+            else
+              moduleIOMonad.pure(
+                Left(
+                  PlatformIO.FetchHashFailure.HashMismatch(
+                    uri,
+                    hash.toIdent(using algo),
+                    found.toIdent(using algo)
                   )
                 )
-          }
-        } else
-          moduleIOMonad.pure(
-            Left(
-              if (uri.contains("hash-mismatch"))
-                PlatformIO.FetchHashFailure.HashMismatch(
-                  uri,
-                  expected,
-                  s"${algo.name}:${"0" * hash.hex.length}"
-                )
-              else simulatedFailure(uri).toHashFailure
-            )
-          )
-      }
-
-      private def simulatedFailure(uri: String): PlatformIO.FetchFailure =
-        if (uri.contains("404")) PlatformIO.FetchFailure.HttpStatus(uri, "404 Not Found")
-        else if (uri.contains("network"))
-          PlatformIO.FetchFailure.Network(uri, "connection reset by peer")
-        else PlatformIO.FetchFailure.Network(uri, s"fetching $uri is not implemented yet.")
+              )
+        }
 
       def unfoldDir(path: Path): F[Option[F[List[Path]]]] =
         StateT

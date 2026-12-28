@@ -57,7 +57,7 @@ class JsApi(buildInfo: CompilerBuildInfo) {
       Chain.fromSeq(splitPath(k)) -> data
     }.toMap
 
-    module.runWith(filePaths)(
+    module.runWith(filePaths, Nil, Nil)(
       toolCommandArgs("eval" :: main ::: makeInputArgs(files.keys))
     ) match {
       case Left(err) =>
@@ -113,7 +113,7 @@ class JsApi(buildInfo: CompilerBuildInfo) {
       Chain.fromSeq(splitPath(k)) -> data
     }.toMap
 
-    module.runWith(filePaths)(
+    module.runWith(filePaths, Nil, Nil)(
       toolCommandArgs(
         "json" :: "write" :: "--output" :: "" :: main ::: makeInputArgs(
           files.keys

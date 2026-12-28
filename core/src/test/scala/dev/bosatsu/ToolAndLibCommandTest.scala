@@ -220,12 +220,12 @@ class ToolAndLibCommandTest extends FunSuite {
   private def runWithFiles(
       files: List[(Chain[String], String)]
   )(cmd: List[String]): ErrorOr[Output[Chain[String]]] =
-    module.runWith(normalizeFiles(files))(cmd)
+    module.runWith(normalizeFiles(files), Nil, Nil)(cmd)
 
   private def stateFromFiles(
       files: List[(Chain[String], String)]
   ): ErrorOr[MemoryMain.State] =
-    MemoryMain.State.from[ErrorOr](normalizeFiles(files))
+    MemoryMain.State.from[ErrorOr](normalizeFiles(files), Nil, Nil)
 
   private def typeCheckWithLintMode(
       state: MemoryMain.State,
@@ -9427,8 +9427,10 @@ main = 0
         assert(errOutput.contains("download failed (1 failure)"), errOutput)
         assert(errOutput.contains("reason=hash mismatch"), errOutput)
         assert(errOutput.contains(show"expected=$validHash2"), errOutput)
+        // The simulated remote serves no bytes for this URI: the hash found
+        // is the hash of nothing.
         assert(
-          errOutput.contains("found=blake3:0000000000000000000000000000000000000000000000000000000000000000"),
+          errOutput.contains(show"found=${Algo.hash[Algo.Blake3](Bytes.empty).toIdent}"),
           errOutput
         )
     }
