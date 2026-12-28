@@ -52,69 +52,190 @@ export (
 )
 exposes Bosatsu/Array, Bosatsu/Num/Int64
 
-# An immutable sequence of bytes. Like Array, it is indexed by Int64, and
-# reading a byte gives an Int64 from 0 through 255, so a loop over Bytes
-# never has to build an Int. The Int conversions below say so in their names.
+# An immutable sequence of bytes. Like `Array`, it is indexed by `Int64`,
+# from 0 through `length_Bytes(bytes)` minus 1. Reading a byte gives an
+# `Int64` from 0 through 255, so a loop over `Bytes` never has to build an
+# `Int`. The `Int` conversions below say so in their names.
+#
+# Reading a byte, taking the length and slicing take constant time. A result
+# too long for the host to hold fails like running out of memory.
 external type Bytes
 
+# The sequence with no bytes.
 external empty_Bytes: Bytes
-# The n bytes fn(0) through fn(n - 1), keeping the low eight bits of each
-# result. A count of zero or less gives empty_Bytes.
+
+# Builds bytes from a function of the index.
+#
+# - `n`: the length of the result. Zero or less gives `empty_Bytes`.
+# - `fn`: called once for each index from 0 through `n` minus 1, in
+#   increasing order. Only the low eight bits of its result are kept.
+#
+# Returns the bytes `fn(0)`, `fn(1)` and so on.
 external def tabulate_Bytes(n: Int64, fn: Int64 -> Int64) -> Bytes
-# Keep the low eight bits of each input. For example, [-1, 256] encodes
-# the two bytes [255, 0]. The inverse conversions return unsigned values.
+
+# Returns one byte for each item of `ints`, in order, keeping the low eight
+# bits of each. For example, `[-1, 256]` encodes the two bytes 255 and 0.
 external def int_List_to_Bytes(ints: List[Int]) -> Bytes
+
+# Returns one byte for each item of `ints`, in order, keeping the low eight
+# bits of each, as `int_List_to_Bytes` does.
 external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
+
+# Returns the value of each byte of `bytes`, in order. Every item is from 0
+# through 255, and `int_List_to_Bytes` turns the result back into `bytes`.
 external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
+
+# Returns the value of each byte of `bytes`, in order. Every item is from 0
+# through 255, and `int_Array_to_Bytes` turns the result back into `bytes`.
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
+
+# Returns the number of bytes in `bytes`, which is never negative. It takes
+# constant time.
 external def length_Bytes(bytes: Bytes) -> Int64
 
-# Two lowercase hex digits per byte, high digit first. For example,
-# bytes_to_hex_String(int_List_to_Bytes([0, 171, 255])) is "00abff".
-# A result too long for the host String fails like running out of memory.
+# Returns `bytes` as text, with two lowercase hex digits for each byte, high
+# digit first. The bytes 0, 171 and 255 give `"00abff"`. The length of the
+# result is twice that of `bytes`. A result too long for the host String
+# fails like running out of memory.
 external def bytes_to_hex_String(bytes: Bytes) -> String
 
-# Compare unsigned bytes lexicographically. A proper prefix sorts first.
+# Compares `left` with `right` one byte at a time, as unsigned numbers. The
+# first difference decides. If one is a prefix of the other, the shorter one
+# comes first.
 external def cmp_Bytes(left: Bytes, right: Bytes) -> Comparison
 
-# On a miss, call default with the original index, even for a slice.
-# On a hit, call only fn with the unsigned byte.
+# Reads one byte and transforms it, without building an `Option`.
+#
+# - `bytes`: the bytes to read.
+# - `idx`: the index to read.
+# - `default`: called with `idx` if it is out of range.
+# - `fn`: called with the byte, from 0 through 255, if `idx` is in range.
+#
+# Returns the result of the one function it calls.
 external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
+
+# Returns the byte of `bytes` at `idx`, from 0 through 255, or
+# `default(idx)` if `idx` is out of range. `default` is called only in that
+# case.
 external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
-# Read the 4 or 8 bytes that start at idx as one number. In the le
-# (little-endian) readers the byte at idx is the least significant, and in
-# the be (big-endian) readers it is the most significant. For example, on
-# the bytes [1, 2, 3, 4], get_le32_or_Bytes at 0 is 0x04030201 and
-# get_be32_or_Bytes at 0 is 0x01020304.
-# Four bytes give a number from 0 through 0xffffffff. If they are not all
-# in range the result is default, so a default outside that range, such as
-# i64(-1), marks a miss.
+
+# Reads the four bytes of `bytes` that start at `idx` as one little-endian
+# number: the byte at `idx` is the least significant. The bytes 1, 2, 3 and
+# 4 read at 0 give 0x04030201.
+#
+# Returns a number from 0 through 0xffffffff, or `default` if the four bytes
+# are not all in range. A `default` outside that range, such as `i64(-1)`,
+# marks a miss.
 external def get_le32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
+
+# Reads the four bytes of `bytes` that start at `idx` as one big-endian
+# number: the byte at `idx` is the most significant. The bytes 1, 2, 3 and 4
+# read at 0 give 0x01020304.
+#
+# Returns a number from 0 through 0xffffffff, or `default` if the four bytes
+# are not all in range. A `default` outside that range, such as `i64(-1)`,
+# marks a miss.
 external def get_be32_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
-# Eight bytes give the bits of an Int64, which is negative when the most
-# significant byte is 128 or more. Every Int64 is a possible read, so no
-# Int64 can mark a miss: on a hit the result is fn of the number, and if
-# the bytes are not all in range it is default(idx), as in get_map_Bytes.
+
+# Reads the eight bytes of `bytes` that start at `idx` as the bits of one
+# `Int64`, in little-endian order: the byte at `idx` is the least
+# significant.
+#
+# - `bytes`: the bytes to read.
+# - `idx`: the index of the first of the eight bytes.
+# - `default`: called with `idx` if the eight bytes are not all in range.
+# - `fn`: called with the number otherwise. It is negative when the most
+#   significant byte is 128 or more.
+#
+# Returns the result of the one function it calls. Every `Int64` is a
+# possible read, so no single `Int64` could mark a miss.
 external def get_le64_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
+
+# Reads the eight bytes of `bytes` that start at `idx` as the bits of one
+# `Int64`, in big-endian order: the byte at `idx` is the most significant.
+#
+# - `bytes`: the bytes to read.
+# - `idx`: the index of the first of the eight bytes.
+# - `default`: called with `idx` if the eight bytes are not all in range.
+# - `fn`: called with the number otherwise. It is negative when the most
+#   significant byte is 128 or more.
+#
+# Returns the result of the one function it calls. Every `Int64` is a
+# possible read, so no single `Int64` could mark a miss.
 external def get_be64_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
+
+# Folds bytes from the first to the last.
+#
+# - `bytes`: the bytes to fold.
+# - `init`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the next byte, from 0 through
+#   255, and returns the new accumulator.
+#
+# Returns the last accumulator, or `init` if `bytes` is empty.
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
-# Fold from the right: fn takes the unsigned byte, then the result for the
-# bytes after it. The arguments are in the order of foldr_Array.
+
+# Folds bytes from the last to the first.
+#
+# - `bytes`: the bytes to fold.
+# - `fn`: takes a byte, from 0 through 255, and the result for the bytes
+#   after it, and returns the result that includes the byte.
+# - `init`: the result for no bytes.
+#
+# Returns the result that includes every byte, or `init` if `bytes` is
+# empty.
 external def foldr_Bytes[a](bytes: Bytes, fn: (Int64, a) -> a, init: a) -> a
+
+# Returns the bytes of every item of `chunks`, in order, as one sequence. An
+# empty list gives `empty_Bytes`. Joining a whole list at once is faster
+# than joining two chunks at a time.
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
-# The bytes from start up to end. A negative start counts as zero and an
-# end past the length counts as the length. Any other range that holds no
-# byte, such as a negative end, gives empty_Bytes.
+
+# Returns the bytes from index `start` up to but not including `end`, in
+# constant time. A negative `start` counts as 0 and an `end` past the length
+# counts as the length. If that leaves nothing, as when `start` is not less
+# than `end`, the result is `empty_Bytes`.
+#
+# The index `start` of `bytes` is index 0 of the result. The result shares
+# the storage of `bytes`, so a small slice keeps all of it in memory.
 external def slice_Bytes(bytes: Bytes, start: Int64, end: Int64) -> Bytes
+
+# Returns `True` if the first bytes of `bytes` are those of `prefix`. An
+# empty `prefix` always matches.
 external def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -> Bool
+
+# Returns `True` if the last bytes of `bytes` are those of `suffix`. An
+# empty `suffix` always matches.
 external def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
-# Find the first occurrence at or after start. Clamp start to the range
-# from zero to the length inclusive. An empty needle matches there.
+
+# Finds `needle` in `bytes`.
+#
+# - `bytes`: the bytes to search.
+# - `needle`: the bytes to find.
+# - `start`: the first index where a match may begin. A negative `start`
+#   counts as 0 and one past the length counts as the length.
+#
+# Returns `Some` of the smallest index at or after `start` where `needle`
+# begins, or `None` if there is none. An empty `needle` matches at `start`.
 external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int64) -> Option[Int64]
+
+# Returns the UTF-8 encoding of `str`, with no byte order mark added.
+# `utf8_Bytes_to_String` turns it back into `Some(str)`.
 external def string_to_utf8_Bytes(str: String) -> Bytes
+
+# Decodes `bytes` as UTF-8. Returns `Some` of the string if all of `bytes`
+# is valid UTF-8 and `None` otherwise. Invalid bytes are never replaced or
+# skipped.
 external def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
+
+# Decodes the UTF-8 character whose encoding starts at the byte index `idx`
+# of `bytes`. Returns `None` if `idx` is out of range, is in the middle of a
+# character or starts an encoding that is invalid or cut short.
+# `utf8_length` from `Bosatsu/Char` tells how many bytes to skip to reach
+# the next character.
 external def utf8_Char_at(bytes: Bytes, idx: Int64) -> Option[Char]
 
+# Returns `True` if `left` and `right` hold the same bytes in the same
+# order.
 def eq_Bytes(left: Bytes, right: Bytes) -> Bool:
   cmp_Bytes(left, right) matches EQ
 
@@ -124,21 +245,42 @@ def checked32(value: Int64) -> Option[Int64]:
   if cmp_Int64(value, i64(0)) matches LT: None
   else: Some(value)
 
+# Reads the four bytes of `bytes` that start at `idx` as one little-endian
+# number: the byte at `idx` is the least significant. Returns `Some` of a
+# number from 0 through 0xffffffff, or `None` if the four bytes are not all
+# in range.
 def get_le32_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   checked32(get_le32_or_Bytes(bytes, idx, i64(-1)))
 
+# Reads the four bytes of `bytes` that start at `idx` as one big-endian
+# number: the byte at `idx` is the most significant. Returns `Some` of a
+# number from 0 through 0xffffffff, or `None` if the four bytes are not all
+# in range.
 def get_be32_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   checked32(get_be32_or_Bytes(bytes, idx, i64(-1)))
 
+# Reads the eight bytes of `bytes` that start at `idx` as the bits of one
+# `Int64`, in little-endian order: the byte at `idx` is the least
+# significant. Returns `Some` of the number, which is negative when the most
+# significant byte is 128 or more, or `None` if the eight bytes are not all
+# in range.
 def get_le64_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   get_le64_map_Bytes(bytes, idx, _ -> None, bits -> Some(bits))
 
+# Reads the eight bytes of `bytes` that start at `idx` as the bits of one
+# `Int64`, in big-endian order: the byte at `idx` is the most significant.
+# Returns `Some` of the number, which is negative when the most significant
+# byte is 128 or more, or `None` if the eight bytes are not all in range.
 def get_be64_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   get_be64_map_Bytes(bytes, idx, _ -> None, bits -> Some(bits))
 
+# Returns `Some` of the byte of `bytes` at `idx`, from 0 through 255, or
+# `None` if `idx` is out of range.
 def get_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   get_map_Bytes(bytes, idx, _ -> None, i -> Some(i))
 
+# Returns `True` if `idx` is the index of a byte of `bytes`: at least 0 and
+# less than `length_Bytes(bytes)`.
 def index_in_range_Bytes(bytes: Bytes, idx: Int64) -> Bool:
   if cmp_Int64(idx, i64(0)) matches LT:
     False

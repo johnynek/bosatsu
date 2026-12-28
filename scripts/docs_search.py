@@ -68,14 +68,12 @@ class Article(HTMLParser):
                 self.body = None
                 return
             url = self.path if tag == "h1" else f"{self.path}#{anchor}"
-            # Some sections share an anchor (e.g. overloaded numeric operators).
+            # Some sections share an anchor (e.g. a heading used twice on a page).
             # Offer one destination containing the text of the whole group.
             section = self.sections.setdefault(
                 url, dict(url=url, page=self.page, title=title, text=[])
             )
             self.body = section["text"]
-            if anchor == "value-operator":
-                section["title"] = "Operators"
 
 
 def sections(site):

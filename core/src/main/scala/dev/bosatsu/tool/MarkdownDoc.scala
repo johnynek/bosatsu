@@ -123,24 +123,48 @@ object MarkdownDoc {
   private object SourceDocs {
     val empty: SourceDocs = SourceDocs(Map.empty, Map.empty)
 
-    private def normalizeComment(lines: List[String]): List[String] = {
-      val filtered = lines
-        .map(_.replaceAll("\\s+$", ""))
-        .filterNot { line =>
-          val trimmed = line.trim
-          trimmed.isEmpty || trimmed.forall(_ == '#')
-        }
-
-      val stripSingleLeadingSpace =
-        filtered.exists(_.nonEmpty) &&
-          filtered.filter(_.nonEmpty).forall(_.startsWith(" "))
-
-      if (stripSingleLeadingSpace) {
-        filtered.map { line =>
-          if (line.nonEmpty) line.drop(1) else line
-        }
-      } else filtered
+    // A line with nothing but #s, as above and below a section title.
+    private def isRule(line: String): Boolean = {
+      val trimmed = line.trim
+      trimmed.nonEmpty && trimmed.forall(_ == '#')
     }
+
+    // Blank lines stay, since Markdown needs them to separate paragraphs and
+    // to start a list.
+    private def normalizeComment(lines: List[String]): List[String] = {
+      val trimmed = lines.map(_.replaceAll("\\s+$", ""))
+      val text = trimmed.filterNot(line => line.isEmpty || isRule(line))
+
+      if (text.nonEmpty && text.forall(_.startsWith(" ")))
+        trimmed.map(line => if (isRule(line)) line else line.drop(1))
+      else trimmed
+    }
+
+    // A title between two rules names a section of the file, so it is not part
+    // of the docs that follow it. Docs that are boxed in rules have no text
+    // after the second rule, and stay.
+    @annotation.tailrec
+    private def dropSectionTitles(lines: List[String]): List[String] =
+      lines.dropWhile(_.isEmpty) match {
+        case first :: rest if isRule(first) =>
+          rest.dropWhile(line => !isRule(line)) match {
+            case _ :: after
+                if after.exists(line => line.nonEmpty && !isRule(line)) =>
+              dropSectionTitles(after)
+            case _ => lines
+          }
+        case _ => lines
+      }
+
+    // `pending` is every comment since the last statement, as one list of
+    // normalized lines.
+    private def docLines(pending: List[String]): List[String] =
+      dropSectionTitles(pending)
+        .filterNot(isRule)
+        .dropWhile(_.isEmpty)
+        .reverse
+        .dropWhile(_.isEmpty)
+        .reverse
 
     private def paramNameFromPattern(
         pat: Pattern.Parsed
@@ -215,12 +239,10 @@ object MarkdownDoc {
             SourceDocs(valueDocs, typeDocs)
 
           case Statement.Comment(CommentStatement(message, _)) :: tail =>
-            loop(
-              tail,
-              pending ::: normalizeComment(message.toList),
-              valueDocs,
-              typeDocs
-            )
+            val lines = normalizeComment(message.toList)
+            val nextPending =
+              if (pending.isEmpty) lines else pending ::: ("" :: lines)
+            loop(tail, nextPending, valueDocs, typeDocs)
 
           case Statement.PaddingStatement(_) :: tail =>
             // Preserve pending comments over spacing so that doc blocks
@@ -229,7 +251,7 @@ object MarkdownDoc {
 
           case (value: Statement.ValueStatement) :: tail =>
             val nextInfo = ValueDocInfo(
-              comment = pending,
+              comment = docLines(pending),
               params = sourceParamNames(value)
             )
             val nextValues =
@@ -245,23 +267,25 @@ object MarkdownDoc {
             loop(tail, Nil, nextValues, typeDocs)
 
           case (tds: TypeDefinitionStatement) :: tail =>
+            val comment = docLines(pending)
             val nextTypes =
-              if (pending.isEmpty) typeDocs
+              if (comment.isEmpty) typeDocs
               else
                 typeDocs.updatedWith(tds.name) {
                   case Some(existing) => Some(existing)
-                  case None           => Some(pending)
+                  case None           => Some(comment)
                 }
 
             loop(tail, Nil, valueDocs, nextTypes)
 
           case Statement.TypeAlias(name, _, _) :: tail =>
+            val comment = docLines(pending)
             val nextTypes =
-              if (pending.isEmpty) typeDocs
+              if (comment.isEmpty) typeDocs
               else
                 typeDocs.updatedWith(name) {
                   case Some(existing) => Some(existing)
-                  case None           => Some(pending)
+                  case None           => Some(comment)
                 }
 
             loop(tail, Nil, valueDocs, nextTypes)
@@ -273,8 +297,29 @@ object MarkdownDoc {
 
   private type RenderCtx = TypeRenderer.Context
 
-  private lazy val predefSourceDocs: SourceDocs =
-    SourceDocs.fromStatements(Package.predefPackage.program)
+  // The function types are built in, so no source comment can describe them.
+  private def fnTypeDoc(arity: Int): List[String] =
+    if (arity == 1)
+      "The type of a function from one argument of type `i0` to a result of" ::
+        "type `z`, written `i0 -> z`." :: Nil
+    else {
+      val args =
+        if (arity <= 3) (0 until arity).map(i => show"i$i").mkString(", ")
+        else show"i0, i1, ..., i${arity - 1}"
+      show"The type of a function of $arity arguments with a result of type `z`," ::
+        show"written `($args) -> z`. Functions have at most ${Type.FnType.MaxSize} arguments." ::
+        Nil
+    }
+
+  private lazy val predefSourceDocs: SourceDocs = {
+    val sourceDocs = SourceDocs.fromStatements(Package.predefPackage.program)
+    val fnDocs =
+      (1 to Type.FnType.MaxSize).iterator.map { arity =>
+        Type.FnType(arity).tpe.toDefined.name.ident -> fnTypeDoc(arity)
+      }.toMap
+
+    sourceDocs.merge(SourceDocs(Map.empty, fnDocs))
+  }
 
   final private case class ConstructorDoc(
       name: Identifier.Constructor,
@@ -334,8 +379,16 @@ object MarkdownDoc {
   private def typeAnchorId(dt: DefinedType[Kind.Arg]): String =
     typeAnchorId(dt.name)
 
+  // An operator has no letters for a slug, so name it by its code points. All
+  // the operators in a package would share one anchor otherwise.
   private def valueAnchorId(name: Identifier.Bindable): String =
-    show"value-${anchorSlug(name.sourceCodeRepr)}"
+    name match {
+      case Identifier.Operator(symbols) =>
+        val codePoints = symbols.map(ch => ch.toInt.toHexString).mkString("-")
+        show"value-operator-$codePoints"
+      case _ =>
+        show"value-${anchorSlug(name.sourceCodeRepr)}"
+    }
 
   private def packageDocParts(packageName: PackageName): List[String] = {
     val parts = packageName.parts.toList

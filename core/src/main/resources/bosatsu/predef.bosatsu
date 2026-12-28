@@ -114,83 +114,190 @@ export (
   trace,
   xor,
 )
+
+# The type with exactly one value, written `()`. It is the result of an
+# effect run only for what it does, such as `Prog[err, Unit]`, and the
+# argument of a function that needs no input: `() -> a` is the same type as
+# `Unit -> a`.
 struct Unit
+
+# A tuple of one item, written `(item1,)`.
 struct Tuple1[a: +*](item1: a)
+
+# A tuple of 2 items, written `(item1, item2)`. Match on it with the same
+# syntax, as in `(a, b) = pair`. Predef has tuples of up to 32 items.
 struct Tuple2[a: +*, b: +*](item1: a, item2: b)
+
+# A tuple of 3 items, written `(item1, item2, item3)`.
 struct Tuple3[a: +*, b: +*, c: +*](item1: a, item2: b, item3: c)
+
+# A tuple of 4 items, written `(item1, item2, ..., item4)`.
 struct Tuple4[a: +*, b: +*, c: +*, d: +*](item1: a, item2: b, item3: c, item4: d)
+
+# A tuple of 5 items, written `(item1, item2, ..., item5)`.
 struct Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*](item1: a, item2: b, item3: c, item4: d, item5: e)
+
+# A tuple of 6 items, written `(item1, item2, ..., item6)`.
 struct Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f)
+
+# A tuple of 7 items, written `(item1, item2, ..., item7)`.
 struct Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g)
+
+# A tuple of 8 items, written `(item1, item2, ..., item8)`.
 struct Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h)
+
+# A tuple of 9 items, written `(item1, item2, ..., item9)`.
 struct Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i)
+
+# A tuple of 10 items, written `(item1, item2, ..., item10)`.
 struct Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j)
+
+# A tuple of 11 items, written `(item1, item2, ..., item11)`.
 struct Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k)
+
+# A tuple of 12 items, written `(item1, item2, ..., item12)`.
 struct Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l)
+
+# A tuple of 13 items, written `(item1, item2, ..., item13)`.
 struct Tuple13[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m)
+
+# A tuple of 14 items, written `(item1, item2, ..., item14)`.
 struct Tuple14[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n)
+
+# A tuple of 15 items, written `(item1, item2, ..., item15)`.
 struct Tuple15[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o)
+
+# A tuple of 16 items, written `(item1, item2, ..., item16)`.
 struct Tuple16[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p)
+
+# A tuple of 17 items, written `(item1, item2, ..., item17)`.
 struct Tuple17[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q)
+
+# A tuple of 18 items, written `(item1, item2, ..., item18)`.
 struct Tuple18[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r)
+
+# A tuple of 19 items, written `(item1, item2, ..., item19)`.
 struct Tuple19[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s)
+
+# A tuple of 20 items, written `(item1, item2, ..., item20)`.
 struct Tuple20[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t)
+
+# A tuple of 21 items, written `(item1, item2, ..., item21)`.
 struct Tuple21[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u)
+
+# A tuple of 22 items, written `(item1, item2, ..., item22)`.
 struct Tuple22[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v)
+
+# A tuple of 23 items, written `(item1, item2, ..., item23)`.
 struct Tuple23[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w)
+
+# A tuple of 24 items, written `(item1, item2, ..., item24)`.
 struct Tuple24[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x)
+
+# A tuple of 25 items, written `(item1, item2, ..., item25)`.
 struct Tuple25[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y)
+
+# A tuple of 26 items, written `(item1, item2, ..., item26)`.
 struct Tuple26[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z)
+
+# A tuple of 27 items, written `(item1, item2, ..., item27)`.
 struct Tuple27[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0)
+
+# A tuple of 28 items, written `(item1, item2, ..., item28)`.
 struct Tuple28[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*, b0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0, item28: b0)
+
+# A tuple of 29 items, written `(item1, item2, ..., item29)`.
 struct Tuple29[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*, b0: +*, c0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0, item28: b0, item29: c0)
+
+# A tuple of 30 items, written `(item1, item2, ..., item30)`.
 struct Tuple30[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*, b0: +*, c0: +*, d0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0, item28: b0, item29: c0, item30: d0)
+
+# A tuple of 31 items, written `(item1, item2, ..., item31)`.
 struct Tuple31[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*, b0: +*, c0: +*, d0: +*, e0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0, item28: b0, item29: c0, item30: d0, item31: e0)
+
+# A tuple of 32 items, written `(item1, item2, ..., item32)`.
 struct Tuple32[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*, m: +*, n: +*, o: +*, p: +*, q: +*, r: +*, s: +*, t: +*, u: +*, v: +*, w: +*, x: +*, y: +*, z: +*, a0: +*, b0: +*, c0: +*, d0: +*, e0: +*, f0: +*](item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i, item10: j, item11: k, item12: l, item13: m, item14: n, item15: o, item16: p, item17: q, item18: r, item19: s, item20: t, item21: u, item22: v, item23: w, item24: x, item25: y, item26: z, item27: a0, item28: b0, item29: c0, item30: d0, item31: e0, item32: f0)
 
+# A truth value, `False` or `True`. It is the type of the condition in `if`
+# and of a `matches` expression.
 enum Bool:
   False, True
 
+# Compares `left` with `right`, with `False` before `True`. Returns `LT` if
+# `left` comes first, `EQ` if they are the same and `GT` if `right` comes
+# first.
 def cmp_Bool(left: Bool, right: Bool) -> Comparison:
   match (left, right):
     case (False, True): LT
     case (True, False): GT
     case _: EQ
 
+# Returns `True` if `left` and `right` are the same `Bool`.
 def eq_Bool(left: Bool, right: Bool) -> Bool:
   cmp_Bool(left, right) matches EQ
 
-# Boolean conjunction.
+# Boolean conjunction. Returns `True` if both `x` and `y` are `True`.
 def and(x: Bool, y: Bool) -> Bool:
   y if x else False
 
-# Boolean disjunction.
+# Boolean disjunction. Returns `True` if at least one of `x` and `y` is
+# `True`.
 def or(x: Bool, y: Bool) -> Bool:
   True if x else y
 
-# Boolean negation.
+# Boolean negation. Returns `False` if `x` is `True` and `True` if `x` is
+# `False`.
 def not(x: Bool) -> Bool:
   False if x else True
 
-# Boolean exclusive or.
+# Boolean exclusive or. Returns `True` if exactly one of `x` and `y` is
+# `True`.
 def xor(x: Bool, y: Bool) -> Bool:
   (x, y) matches (True, False) | (False, True)
 
-# Boolean implication.
+# Boolean implication. Returns `False` only if `x` is `True` and `y` is
+# `False`.
 def implies(x: Bool, y: Bool) -> Bool:
   y if x else True
 
 #############
 # Support for built-in lists
 #############
+
+# An immutable linked list, written `[]` or `[a, b, c]`.
+#
+# - `EmptyList`: the list with no items, also written `[]`.
+# - `NonEmptyList(head, tail)`: the first item and the list of the items
+#   after it, also written `[head, *tail]`.
+#
+# Adding an item to the front takes constant time and shares the old list.
+# Reaching an item or the end takes time proportional to its position. Use
+# `Bosatsu/Array` for fast access by index and `Bosatsu/List` for more
+# functions on lists.
 enum List:
   EmptyList, NonEmptyList(head: a, tail: List[a])
 
-# Build a list from a right-fold style builder.
+# Builds a list by calling `fn(cons, nil)`, where `cons(item, rest)` puts
+# one item in front of a list and `nil` is the empty list. The type of `fn`
+# hides that it is building a list, so it can make its result only from
+# those two arguments.
+#
+# Returns the list `fn` describes:
+# `build_List((cons, nil) -> cons(1, cons(2, nil)))` is `[1, 2]`. For every
+# such `fn`, `foldr_List(build_List(fn), f, z)` equals `fn(f, z)`.
 def build_List[a](fn: forall b. (((a, b) -> b), b) -> b) -> List[a]:
     fn(NonEmptyList, [])
 
-# Fold a list from right to left.
+# Folds a list from right to left.
+#
+# - `list`: the items to fold.
+# - `fn`: takes an item and the result for all the items after it, and
+#   returns the result that includes the item.
+# - `acc`: the result for the empty list.
+#
+# Returns `fn(x1, fn(x2, ... fn(xn, acc)))` for the list
+# `[x1, x2, ..., xn]`. It uses stack space proportional to the length of the
+# list, so prefer `foldl_List` for long lists.
 def foldr_List(list: List[a], fn: (a, b) -> b, acc: b) -> b:
     def loop(list: List[a]) -> b:
         recur list:
@@ -203,6 +310,16 @@ def foldr_List(list: List[a], fn: (a, b) -> b, acc: b) -> b:
 # foldr_List(build_List(g), f, x) => g(f, x)
 # See "A Shortcut to Deforestation" by Gill et. al.
 
+# Folds a list from left to right.
+#
+# - `lst`: the items to fold.
+# - `item`: the starting accumulator.
+# - `fn`: takes the accumulator so far and the next item, and returns the
+#   new accumulator.
+#
+# Returns the last accumulator, `fn(... fn(fn(item, x1), x2) ..., xn)` for
+# the list `[x1, x2, ..., xn]`, or `item` if the list is empty. It runs in
+# constant stack space.
 def foldl_List(lst: List[a], item: b, fn: (b, a) -> b) -> b:
   # make the loop function as small as possible
   def loop(lst, item):
@@ -211,29 +328,36 @@ def foldl_List(lst: List[a], item: b, fn: (b, a) -> b) -> b:
       case [head, *tail]: loop(tail, fn(item, head))
   loop(lst, item)
 
-# Reverse `front` and prepend it to `back`.
+# Returns the items of `front` in reverse order followed by the items of
+# `back`: `reverse_concat([1, 2], [3])` is `[2, 1, 3]`. The result shares
+# `back`, so the cost depends only on the length of `front`.
 def reverse_concat(front: List[a], back: List[a]) -> List[a]:
   foldl_List(front, back, (tail, h) -> [h, *tail])
 
-# Reverse a list.
+# Returns the items of `as` in the opposite order.
 def reverse(as: List[a]) -> List[a]:
   reverse_concat(as, [])
 
-# Append `front` and `back`.
+# Returns the items of `front` followed by the items of `back`, both in
+# their original order. `[*front, *back]` means the same. The result shares
+# `back`, so the cost depends only on the length of `front`.
 def concat(front: List[a], back: List[a]) -> List[a]:
   match back:
     case []: front
     case _: reverse_concat(reverse(front), back)
 
-# Map each item in `lst` with `fn`.
+# Returns a list of the same length as `lst` that holds `fn(item)` for each
+# `item`, in the same order.
 def map_List(lst: List[a], fn: a -> b) -> List[b]:
   lst.foldl_List([], (t, a) -> [fn(a), *t]).reverse()
 
-# Map each item to a list and flatten the result.
+# Calls `fn` on each item of `lst` and joins the lists it returns, in order.
+# Returns `[]` if `lst` is empty or every call returns `[]`.
 def flat_map_List(lst: List[a], fn: a -> List[b]) -> List[b]:
   lst.foldl_List([], (t, a) -> fn(a).reverse_concat(t)).reverse()
 
-# Count the number of items in a list.
+# Returns the number of items in `lst`. The result is never negative. It
+# walks the whole list, so it takes time proportional to that length.
 def length_List(lst: List[a]) -> Int:
   def loop(rem: List[a], acc: Int) -> Int:
     loop rem:
@@ -245,9 +369,19 @@ def length_List(lst: List[a]) -> Int:
 #############
 # Standardize notion of ordering
 #############
+
+# How a left value compares with a right one.
+#
+# - `LT`: the left value comes first.
+# - `EQ`: neither comes first.
+# - `GT`: the right value comes first.
+#
+# The functions named `cmp_T` return it. Test a result with a pattern, as in
+# `cmp_Int(a, b) matches LT | EQ`.
 enum Comparison:
     LT, EQ, GT
 
+# Compares `left` with `right`, in the order `LT`, `EQ`, `GT`.
 def cmp_Comparison(left: Comparison, right: Comparison) -> Comparison:
   match (left, right):
     case (LT, LT) | (EQ, EQ) | (GT, GT): EQ
@@ -256,71 +390,147 @@ def cmp_Comparison(left: Comparison, right: Comparison) -> Comparison:
     case (EQ, GT): LT
     case (GT, _): GT
 
+# Returns `True` if `left` and `right` are the same `Comparison`.
 def eq_Comparison(left: Comparison, right: Comparison) -> Bool:
   cmp_Comparison(left, right) matches EQ
 
+# A way to order values of type `a`, used to build a `Dict`.
+# `to_Fn(left, right)` compares two values, as `cmp_Int` does.
+#
+# The function must be a total order. Swapping its arguments swaps `LT` and
+# `GT`, a value compares `EQ` with itself, and if `x` is not after `y` and
+# `y` is not after `z`, then `x` is not after `z`. The compiler cannot check
+# this, and a `Dict` built with any other function can lose its keys.
 struct Order(to_Fn: (a, a) -> Comparison)
 
+# A value that may be missing. It is the usual result of a lookup or a
+# conversion that can fail.
+#
+# - `None`: there is no value.
+# - `Some(v)`: the value `v`.
+#
+# `Bosatsu/Option` has functions to transform and combine options.
 enum Option:
   None, Some(v)
 
 #############
 # Int functions
 #############
+
+# An integer of any size. Arithmetic is exact and never overflows. Write
+# literals in decimal, as in `42` and `-7`, or in base 16, 8 or 2, as in
+# `0xff`, `0o17` and `0b101`. An underscore between digits is ignored, as in
+# `1_000_000`. For 64-bit words that wrap, see `Bosatsu/Num/Int64`.
 external type Int
+
+# An IEEE 754 binary64 floating-point number. Literals have a decimal point
+# or an exponent, as in `1.5`. Infinity is `∞`, negative infinity is `-∞`
+# and not-a-number is `.NaN`. `Bosatsu/Num/Float64` has more functions,
+# including conversions.
 external type Float64
 
-# Integer addition.
+# Returns the sum of `a` and `b`.
 external def add(a: Int, b: Int) -> Int
-# Integer subtraction.
+
+# Returns `a` minus `b`.
 external def sub(a: Int, b: Int) -> Int
-# Integer multiplication.
+
+# Returns the product of `a` and `b`.
 external def mul(a: Int, b: Int) -> Int
-# Integer division rounded toward negative infinity; total with `div(a, 0) == 0`.
+
+# Returns `a` divided by `b`, rounded toward negative infinity, so
+# `div(-7, 2)` is `-4`. It is total: `div(a, 0) == 0`. For every `a` and
+# `b`, `a` equals `b * div(a, b) + mod_Int(a, b)`.
 external def div(a: Int, b: Int) -> Int
-# Integer division and modulus computed together; total with `div_mod(a, 0) == (0, a)`.
+
+# Returns the pair `(div(a, b), mod_Int(a, b))`, computed together. It is
+# total: `div_mod(a, 0) == (0, a)`. If the result is `(q, r)`, then `a`
+# equals `b * q + r`.
 external def div_mod(a: Int, b: Int) -> (Int, Int)
-# Integer equality.
+
+# Returns `True` if `a` and `b` are the same integer.
 external def eq_Int(a: Int, b: Int) -> Bool
-# Greatest common divisor for two integers.
+
+# Returns the greatest common divisor of `a` and `b`, which is the largest
+# integer that divides both. `gcd_Int(a, 0)` is `a`. If neither argument is
+# negative, neither is the result. Otherwise the result has the sign of `b`,
+# or the sign of `a` if `b` is 0, so `gcd_Int(-4, -3)` is `-1`.
 external def gcd_Int(a: Int, b: Int) -> Int
-# Total integer comparison.
+
+# Compares `a` with `b` as integers. Returns `LT` if `a < b`, `EQ` if they
+# are equal and `GT` if `a > b`.
 external def cmp_Int(a: Int, b: Int) -> Comparison
-# Integer modulus paired with `div`; total with `mod_Int(a, 0) == a`.
+
+# Returns the remainder that goes with `div(a, mod)`. If `mod` is not 0, the
+# result is either 0 or has the sign of `mod`, and it is closer to 0 than
+# `mod` is: `mod_Int(-7, 2)` is `1` and `mod_Int(7, -2)` is `-1`. It is
+# total: `mod_Int(a, 0) == a`.
 external def mod_Int(a: Int, mod: Int) -> Int
-# Bitwise left shift: arg * 2^shift. A negative shift is a right shift by
-# -shift. Shifting 0 gives 0 for any shift. A left shift of a nonzero value
-# by n needs about n bits, so a shift too large to hold in memory fails at
-# runtime, as building any value that is too large does.
+
+# Returns `arg` shifted left by `shift` bits, which is `arg` times 2 to the
+# power `shift`. A negative `shift` is a right shift by `-shift`. Shifting 0
+# gives 0 for any `shift`.
+#
+# A left shift of a nonzero value by n needs about n bits, so a shift too
+# large to hold in memory fails at runtime, as building any value that is
+# too large does.
 external def shift_left_Int(arg: Int, shift: Int) -> Int
-# Bitwise right shift: arg / 2^shift, rounded toward negative infinity, so a
-# shift past every bit gives 0 for arg >= 0 and -1 for arg < 0. A negative
-# shift is a left shift by -shift (see shift_left_Int).
+
+# Returns `arg` shifted right by `shift` bits, which is `arg` divided by 2
+# to the power `shift` and rounded toward negative infinity. A shift past
+# every bit gives 0 for `arg >= 0` and -1 for `arg < 0`. A negative `shift`
+# is a left shift by `-shift` (see `shift_left_Int`).
 external def shift_right_Int(arg: Int, shift: Int) -> Int
-# Bitwise AND.
+
+# Returns the bitwise AND of `a` and `b`. The bitwise functions treat a
+# negative `Int` as two's complement with an endless run of one bits on the
+# left.
 external def and_Int(a: Int, b: Int) -> Int
-# Bitwise OR.
+
+# Returns the bitwise OR of `a` and `b`, in two's complement as for
+# `and_Int`.
 external def or_Int(a: Int, b: Int) -> Int
-# Bitwise XOR.
+
+# Returns the bitwise exclusive OR of `a` and `b`, in two's complement as
+# for `and_Int`.
 external def xor_Int(a: Int, b: Int) -> Int
-# Bitwise NOT.
+
+# Returns `a` with every bit flipped. In two's complement that is `-a - 1`,
+# so `not_Int(0)` is `-1`.
 external def not_Int(a: Int) -> Int
-# Number of bits that differ from the sign bit.
+
+# Returns the number of bits of `a` that differ from its sign bit. That is
+# the number of one bits if `a >= 0` and the number of zero bits if `a < 0`.
+# The result is never negative, and `popcount_Int(a)` equals
+# `popcount_Int(not_Int(a))`.
 external def popcount_Int(a: Int) -> Int
-# Floating-point addition.
+
+# Returns the floating-point sum of `a` and `b`, rounded to the nearest
+# `Float64`.
 external def addf(a: Float64, b: Float64) -> Float64
-# Floating-point subtraction.
+
+# Returns `a` minus `b` in floating point, rounded to the nearest `Float64`.
 external def subf(a: Float64, b: Float64) -> Float64
-# Floating-point multiplication.
+
+# Returns the floating-point product of `a` and `b`, rounded to the nearest
+# `Float64`.
 external def mulf(a: Float64, b: Float64) -> Float64
-# IEEE754 floating-point division; unlike `div`, dividing by `0.0` yields `∞`, `-∞`, or `.NaN`.
+
+# Returns `a` divided by `b` in floating point, following IEEE 754. Unlike
+# `div`, dividing by `0.0` yields `∞`, `-∞`, or `.NaN`.
 external def divf(a: Float64, b: Float64) -> Float64
-# Total Float64 comparison where all `.NaN` values are equal and ordered before non-`.NaN` values.
+
+# Compares `a` with `b` in a total order, so it can sort values and order a
+# `Dict`. All `.NaN` values are equal and come before every other value, and
+# `-0.0` equals `0.0`.
 external def cmp_Float64(a: Float64, b: Float64) -> Comparison
-# Float64 equality where `-0.0 == 0.0` and all `.NaN` values are equal.
+
+# Returns `True` if `a` and `b` are equal in the order of `cmp_Float64`. So
+# `-0.0 == 0.0`, and unlike in IEEE 754 all `.NaN` values are equal.
 external def eq_Float64(a: Float64, b: Float64) -> Bool
 
-# Repeat `item` `cnt` times.
+# Returns a list of `cnt` copies of `item`, or `[]` if `cnt` is zero or
+# negative.
 def replicate_List[a](item: a, cnt: Int) -> List[a]:
   def go(i: Int, acc: List[a]) -> List[a]:
     loop i:
@@ -331,7 +541,10 @@ def replicate_List[a](item: a, cnt: Int) -> List[a]:
 
   go(cnt, EmptyList)
 
-# Build `[0, 1, ..., exclusiveUpper - 1]`.
+# Returns the integers from 0 up to but not including `exclusiveUpper`, in
+# increasing order: `range(3)` is `[0, 1, 2]`. Returns `[]` if
+# `exclusiveUpper` is zero or negative. Otherwise the length of the result
+# is `exclusiveUpper`.
 def range(exclusiveUpper: Int) -> List[Int]:
   def go(i: Int, tail: List[Int]) -> List[Int]:
     loop i:
@@ -346,33 +559,67 @@ def range(exclusiveUpper: Int) -> List[Int]:
 #############
 # String functions
 #############
+
+# An immutable sequence of Unicode characters, written `"hello"`.
+# `"${name}"` inside a string inserts the `String` called `name`, and
+# `"$.{c}"` inserts the `Char` called `c`. The same forms work in patterns.
+#
+# Strings are measured in `Char` values, not in bytes. For UTF-8 bytes, see
+# `Bosatsu/Bytes`.
 external type String
+
+# One Unicode scalar value, written `.'x'`. That is any code point from 0
+# through 0x10FFFF except the UTF-16 surrogates, 0xD800 through 0xDFFF. A
+# symbol that a reader sees as one character, such as some emoji, can take
+# several. See `Bosatsu/Char` for more functions.
 external type Char
 
-# Convert a character to a one-character string.
+# Returns the string that holds only the character `c`.
 external def char_to_String(c: Char) -> String
-# Unicode code point value for a character.
+
+# Returns the Unicode code point of `c`, so `char_to_Int(.'A')` is 65. The
+# result is from 0 through 0x10FFFF and never a surrogate, and `int_to_Char`
+# turns it back into `c`.
 external def char_to_Int(c: Char) -> Int
-# Total character comparison in Unicode code-point order.
+
+# Compares `c0` with `c1` by Unicode code point.
 external def cmp_Char(c0: Char, c1: Char) -> Comparison
-# Character equality.
+
+# Returns `True` if `c0` and `c1` are the same character.
 external def eq_Char(c0: Char, c1: Char) -> Bool
-# Concatenate a list of characters into a string.
+
+# Returns the string made of the characters in `chars`, in order. An empty
+# list gives `""`.
 external def char_List_to_String(chars: List[Char]) -> String
-# Convert a Unicode code point to a character.
+
+# Returns `Some` of the character with Unicode code point `code_point`.
+# Returns `None` if there is no such character, because `code_point` is
+# negative, is above 0x10FFFF or is a surrogate (0xD800 through 0xDFFF).
 external def int_to_Char(code_point: Int) -> Option[Char]
-# Total string comparison in Unicode code-point order.
+
+# Compares `str0` with `str1` one character at a time, by Unicode code
+# point. The first difference decides. If one string is a prefix of the
+# other, the shorter one comes first. This is not the alphabetical order of
+# any language.
 external def cmp_String(str0: String, str1: String) -> Comparison
 
+# Returns `True` if `str0` and `str1` hold the same characters in the same
+# order. Nothing is normalized, so two ways to write the same accented
+# letter can be unequal.
 def eq_String(str0: String, str1: String) -> Bool:
   cmp_String(str0, str1) matches EQ
 
-# Ordering instance for strings.
+# The `Order` of `cmp_String`. The dictionary literal `{}` uses it.
 string_Order = Order(cmp_String)
-# Concatenate a list of strings.
+
+# Returns the strings in `items` joined in order with nothing between them.
+# An empty list gives `""`. Joining a whole list at once is faster than
+# joining two strings at a time.
 external def concat_String(items: List[String]) -> String
 
-# Count Unicode code points in a string.
+# Returns the number of Unicode code points in `s`, which is the number of
+# `Char` values. The result is never negative. It walks the whole string, so
+# it takes time proportional to that length.
 def length_String(s: String) -> Int:
   def loop(rest: String, acc: Int) -> Int:
     loop rest:
@@ -383,33 +630,68 @@ def length_String(s: String) -> Int:
 
   loop(s, 0)
 
-# if this returns Some((a, b)) then arg == concat_String([a, sep, b])
-# a and b are always proper substrings, so partition_String(a, "") == None
-# this matches from the left, so partition_String(a, sep) == None
+# Splits `arg` around the first place where `sep` occurs. If this returns
+# `Some((a, b))`, then:
+#
+# - `arg` equals `concat_String([a, sep, b])`.
+# - `a` does not contain `sep`, so `partition_String(a, sep)` is `None`.
+# - `a` and `b` are both shorter than `arg`. Either can be empty.
+#
+# Returns `None` if `sep` does not occur in `arg` or if `sep` is `""`.
 external def partition_String(arg: String, sep: String) -> Option[(String, String)]
-# if this returns Some((a, b)) then arg == concat_String([a, sep, b])
-# a and b are always proper substrings, so rpartition_String(a, "") == None
-# this matches from the right, so partition_String(b, sep) == None
+
+# Splits `arg` around the last place where `sep` occurs. If this returns
+# `Some((a, b))`, then:
+#
+# - `arg` equals `concat_String([a, sep, b])`.
+# - `b` does not contain `sep`, so `partition_String(b, sep)` is `None`.
+# - `a` and `b` are both shorter than `arg`. Either can be empty.
+#
+# Returns `None` if `sep` does not occur in `arg` or if `sep` is `""`.
 external def rpartition_String(arg: String, sep: String) -> Option[(String, String)]
-# if this returns Some((h, t)) then arg == concat_String([char_to_String(h), t])
-# h is exactly one codepoint and t is the remaining suffix
+
+# Splits off the first character of `arg`. Returns `None` if `arg` is `""`.
+# If this returns `Some((h, t))`, then `h` is exactly one code point, `t` is
+# the rest of the string and `arg` equals
+# `concat_String([char_to_String(h), t])`.
 external def uncons_String(arg: String) -> Option[(Char, String)]
-# if arg is empty this returns "", otherwise it drops exactly one codepoint
-# (equivalent to the tail from uncons_String, but without constructing Option/Tuple)
+
+# Returns `arg` without its first character, or `""` if `arg` is empty. This
+# is the second item of `uncons_String(arg)`, without the cost of building
+# the `Option` and the tuple.
 external def tail_or_empty_String(arg: String) -> String
 
-# Convert an integer to its base-10 string form.
+# Returns `i` in base 10, with a leading `-` if it is negative and no
+# leading zeros. `string_to_Int` turns the result back into `Some(i)`.
 external def int_to_String(i: Int) -> String
-# Parse a base-10 integer from a string: an optional "-" then one or more
-# ASCII digits 0-9, and nothing else (no "+", spaces, or other scripts' digits).
+
+# Parses `s` as a base-10 integer: an optional `-` and then one or more
+# ASCII digits 0-9. Returns `None` for anything else, including `""`, a `+`,
+# spaces and the digits of other scripts. Leading zeros are allowed.
 external def string_to_Int(s: String) -> Option[Int]
 
-# Emit a debug trace prefixed with `prefix`, then return `item`.
+# Returns `item` unchanged, and prints a line that starts with `prefix` to
+# standard output when it is evaluated. The evaluator and generated Python
+# also print `item` on that line. Compiled C prints only `prefix`.
+#
+# Use it for debugging only. The compiler treats it as a pure function, so
+# do not count on when or how often the line is printed. For output that a
+# program relies on, use `Bosatsu/IO/Std`.
 external def trace(prefix: String, item: a) -> a
 
 #############
 # Support for built-in testing:
 #############
+
+# A test result, or a named group of them. `bosatsu test` runs the last
+# top-level `Test` in a package.
+#
+# - `Assertion(value, message)`: one check. It passes if `value` is `True`.
+#   `message` says what was checked and is shown if it fails.
+# - `TestSuite(name, tests)`: a group that passes if everything in `tests`
+#   passes.
+#
+# For a test that needs effects, use `ProgTest` from `Bosatsu/Prog`.
 enum Test:
   Assertion(value: Bool, message: String)
   TestSuite(name: String, tests: List[Test])
@@ -582,27 +864,43 @@ def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -> b) -> b:
 # Standard dictionaries
 #############
 
+# An immutable dictionary from keys of type `k` to values of type `v`.
+# `{"a": 1, "b": 2}` makes one with `String` keys. For other keys, start
+# from `empty_Dict`.
+#
+# Each key appears once, and the entries are kept in the order of the
+# `Order` the dictionary was made with. `add_key`, `get_key` and
+# `remove_key` take time proportional to the logarithm of the number of
+# entries. An update returns a new dictionary that shares most of the old
+# one, which does not change.
 struct Dict[k, v: +*](order: forall a. Order[(k, a)], tree: Tree[(k, v)])
 
-# Create an empty dictionary using `comp` for key ordering.
+# Returns a dictionary with no entries whose keys are ordered by `comp`. Two
+# keys that `comp` says are `EQ` are the same key. Every dictionary made
+# from this one by adding and removing keys uses the same order.
 def empty_Dict(comp: Order[k]) -> forall v. Dict[k, v]:
     Order(fn) = comp
     pair_ord = Order(((k1, _), (k2, _)) -> fn(k1, k2))
     Dict(pair_ord, Empty)
 
-# An empty dictionary ordered by integer keys.
+# An empty dictionary with `Int` keys, ordered by `cmp_Int`.
 int_Dict: forall v. Dict[Int, v] = empty_Dict(Order(cmp_Int))
 
-# An empty dictionary ordered by string keys, equivalent to {}.
+# An empty dictionary with `String` keys, ordered by `cmp_String`. It is
+# equivalent to `{}`.
 string_Dict: forall v. Dict[String, v] = empty_Dict(string_Order)
 
-# Insert or replace a key/value pair.
+# Returns `dict` with `key` set to `value`. If `key` was already present,
+# the new key and value replace the old ones. Every other entry is
+# unchanged, and `get_key` with this `key` on the result gives
+# `Some(value)`.
 def add_key(dict: Dict[k, v], key: k, value: v) -> Dict[k, v]:
     Dict(ord, tree) = dict
     new_tree = add_item(ord, tree, (key, value))
     Dict(ord, new_tree)
 
-# Look up the value associated with `key`.
+# Returns `Some` of the value stored for `key` in `dict`, or `None` if `key`
+# is not present.
 def get_key(dict: Dict[k, v], key: k) -> Option[v]:
     Dict(ord, tree) = dict
     match tree:
@@ -613,7 +911,9 @@ def get_key(dict: Dict[k, v], key: k) -> Option[v]:
                 case None: None
         case Empty: None
 
-# Remove a key from the dictionary (no-op if missing).
+# Returns `dict` without the entry for `key`. Every other entry is
+# unchanged. If `key` is not present, the result has the same entries as
+# `dict`.
 def remove_key(dict: Dict[k, v], key: k) -> Dict[k, v]:
     Dict(ord, tree) = dict
     match tree:
@@ -623,12 +923,13 @@ def remove_key(dict: Dict[k, v], key: k) -> Dict[k, v]:
             Dict(ord, tree1)
         case Empty: dict
 
-# Return dictionary items in key order.
+# Returns the entries of `dict` as `(key, value)` pairs. The keys are in
+# increasing order and none appears twice.
 def items(dict: Dict[k, v]) -> List[(k, v)]:
     Dict(_, tree) = dict
     tree.fold_right_Tree([], (kv, tail) -> [kv, *tail])
 
-# Remove all entries while preserving key ordering.
+# Returns a dictionary with no entries that orders its keys as `dict` does.
 def clear_Dict(dict: Dict[k, v]) -> Dict[k, v]:
     Dict(ord, _) = dict
     Dict(ord, Empty)

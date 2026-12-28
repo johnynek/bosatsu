@@ -4834,6 +4834,151 @@ mode = Auto
     }
   }
 
+  // Run `tool doc` on one source file and return the page it writes.
+  private def docPage(pack: String, src: String): String = {
+    val files = List(Chain("src", pack, "Main.bosatsu") -> src)
+    val args =
+      List(
+        "tool",
+        "doc",
+        "--input",
+        show"src/$pack/Main.bosatsu",
+        "--outdir",
+        "docs"
+      )
+
+    stateFromFiles(files).flatMap(runWithState(args, _)) match {
+      case Left(err)         => fail(err.getMessage)
+      case Right((state, _)) =>
+        readStringFile(state, Chain("docs", pack, "Main.md"))
+    }
+  }
+
+  test("tool doc keeps the blank lines of a comment") {
+    val markdown = docPage(
+      "Paragraphs",
+      """export Mode(), mode, plain
+#
+# How to run.
+#
+# - `Auto`: decide later.
+#   Then run.
+#
+# ```bosatsu
+# def pick(m):
+#   m
+# ```
+#
+enum Mode:
+  Auto, Manual
+
+# First block.
+
+# Second block.
+mode = Auto
+
+#No space here
+# but one here.
+plain = 1
+"""
+    )
+
+    assert(
+      markdown.contains(
+        """### `Mode`
+          |
+          |How to run.
+          |
+          |- `Auto`: decide later.
+          |  Then run.
+          |
+          |```bosatsu
+          |def pick(m):
+          |  m
+          |```
+          |
+          |```bosatsu
+          |type Mode
+          |```""".stripMargin
+      ),
+      markdown
+    )
+    assert(
+      markdown.contains("### `mode`\n\nFirst block.\n\nSecond block.\n\n"),
+      markdown
+    )
+    assert(
+      markdown.contains("### `plain`\n\nNo space here\n but one here.\n\n"),
+      markdown
+    )
+  }
+
+  test("tool doc leaves section titles out of the docs") {
+    val markdown = docPage(
+      "Sections",
+      """export Mode(), mode, boxed, bare
+
+##########
+# First section
+##########
+
+##########
+# Second section
+##########
+
+# Mode docs.
+enum Mode:
+  Auto, Manual
+
+##########
+# Third section
+##########
+#
+mode = Auto
+
+##########
+# Boxed docs.
+##########
+boxed = 1
+
+##########
+bare = 2
+"""
+    )
+
+    assert(!markdown.contains("First section"), markdown)
+    assert(!markdown.contains("Second section"), markdown)
+    assert(markdown.contains("### `Mode`\n\nMode docs.\n\n"), markdown)
+    // A box with no text after it can only be about the next definition.
+    assert(markdown.contains("### `mode`\n\nThird section\n\n"), markdown)
+    assert(markdown.contains("### `boxed`\n\nBoxed docs.\n\n"), markdown)
+    assert(markdown.contains("### `bare`\n\nreferences:"), markdown)
+    assert(!markdown.contains("####\n"), markdown)
+  }
+
+  test("tool doc gives each operator its own anchor") {
+    val markdown = docPage(
+      "Operators",
+      """export operator +, operator <<, plus_one
+def operator +(a, b): add(a, b)
+def operator <<(a, b): shift_left_Int(a, b)
+def plus_one(a): a + 1
+"""
+    )
+
+    List(
+      "operator +" -> "value-operator-2b",
+      "operator <<" -> "value-operator-3c-3c",
+      "plus_one" -> "value-plus-one"
+    ).foreach { case (name, anchor) =>
+      assert(markdown.contains(show"[`$name`](#$anchor)"), markdown)
+      assert(
+        markdown.contains(show"<a id=\"$anchor\"></a>\n\n### `$name`"),
+        markdown
+      )
+    }
+  }
+
   test("tool doc wraps long constructor and def parameter lists") {
     val src =
       """export Massive(), build
@@ -5003,7 +5148,15 @@ main = 1
         assert(predefDoc.contains("type Int"), predefDoc)
         assert(!predefDoc.contains("type Int: *"), predefDoc)
         assert(!predefDoc.contains("type Bool: *"), predefDoc)
-        assert(predefDoc.contains("Standard dictionaries"), predefDoc)
+        assert(!predefDoc.contains("Standard dictionaries"), predefDoc)
+        assert(!predefDoc.contains("Support for built-in"), predefDoc)
+        List(
+          "to a result of\ntype `z`, written `i0 -> z`.",
+          "written `(i0, i1) -> z`.",
+          "written `(i0, i1, ..., i31) -> z`."
+        ).foreach { fnDoc =>
+          assert(predefDoc.contains(fnDoc), predefDoc)
+        }
         assert(!predefDoc.contains("############"), predefDoc)
         assert(predefDoc.contains("- `EmptyList`"), predefDoc)
         assert(

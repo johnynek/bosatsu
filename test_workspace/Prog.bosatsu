@@ -2,66 +2,178 @@ package Bosatsu/Prog
 
 export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, observe, Var, new_var, update, set, get, swap, modify, get_and_update, update_and_get, Prog, Main(), ProgTest())
 
+# A program that can read files, use a clock, change a `Var` or have other
+# effects. When it runs, it either succeeds with a value of type `res` or
+# fails with an error of type `err`. It can also be canceled (see `Outcome`
+# in `Bosatsu/Prog/Concurrent`).
+#
+# A `Prog` is an ordinary value, and building one has no effect. The effects
+# happen when the runtime runs the `Prog` inside `Main` or `ProgTest`, and
+# they happen again each time it is run. Put programs in order with `await`:
+# ```bosatsu
+# def copy_line() -> Prog[IOError, Unit]:
+#   line <- read_line.await()
+#   match line:
+#     case Some(text): println(text)
+#     case None: unit
+# ```
+#
+# A program that cannot fail has a type such as `forall e. Prog[e, Int]`,
+# which fits wherever any error type is needed.
 external type Prog[err: +*, res: +*]
 
-# Var is an effectful mutable cell. The type parameter is invariant.
+# A cell that holds one value of type `a` and that programs can change. Make
+# one with `new_var`. The functions that use a cell each return a `Prog`, so
+# nothing is read or written until that program runs.
+#
+# Each operation is atomic, also when several fibers share the cell. Two
+# operations in a row are not: another fiber can change the cell between a
+# `get` and a `set`. Use `update`, `modify` or one of their relatives for a
+# change that depends on the old value.
 external type Var[a]
 
+# Returns a program that has no effects and succeeds with `a`.
 external def pure[err, res](a: res) -> Prog[err, res]
+
+# Returns a program that has no effects and fails with `e`. The steps after
+# it are skipped, up to the nearest `recover`.
 external def raise_error[err, res](e: err) -> Prog[err, res]
 external def flat_map(prog: Prog[err, res], fn: res -> Prog[err, res1]) -> Prog[err, res1]
 
+# Returns a program that runs `prog` and succeeds with `fn` of its value. If
+# `prog` fails, the program fails with the same error and `fn` is not
+# called.
 def map(prog: Prog[err, res], fn: res -> res1) -> Prog[err, res1]:
   prog.flat_map(res -> pure(fn(res)))
 
+# Returns a program that runs `prog` and handles a failure.
+#
+# - `prog`: the program to run. If it succeeds, its value is the result.
+# - `fn`: called with the error if `prog` fails. The program it returns runs
+#   next, and its result is the result of the whole.
+#
+# The effects that `prog` had before it failed are not undone. `fn` is not
+# called when the program is canceled, so use `bracket` from
+# `Bosatsu/Prog/Concurrent` to release a resource.
 external def recover(prog: Prog[err, res], fn: err -> Prog[err1, res]) -> Prog[err1, res]
 
+# Returns a program that runs `prog` and, if it fails, fails with `fn` of
+# its error. A success is unchanged. Use it to give programs with different
+# errors one error type.
 def map_error(prog: Prog[err, res], fn: err -> err1) -> Prog[err1, res]:
   prog.recover(res -> raise_error(fn(res)))
 
+# Returns a program that runs `prog` and succeeds with `default` if it
+# fails. The error is lost, and the result can never fail.
 def ignore_error[err, res](prog: Prog[err, res], default: res) -> forall e. Prog[e, res]:
   prog.recover(_ -> pure(default))
 
 external def apply_fix(a: a,
   fn: (a -> Prog[err, b]) -> (a -> Prog[err, b])) -> Prog[err, b]
+
+# Returns a program that takes `a` and does nothing with it. Use it in a
+# benchmark, so that the computation of `a` counts as used and is not
+# removed.
 external def observe[a](a: a) -> forall err. Prog[err, Unit]
 
-# Allocate a fresh cell when the Prog is executed.
+# Returns a program that makes a new `Var` holding `a`. Each run makes a
+# separate cell.
 external def new_var[a](a: a) -> forall e. Prog[e, Var[a]]
 
-# Atomically transform the current value. On some runtimes fn may be retried.
+# Changes the value of a cell and computes a result, in one atomic step.
+#
+# - `v`: the cell.
+# - `fn`: called with the current value. It returns a pair of the new value
+#   for the cell and the result of the program.
+#
+# Returns a program that succeeds with the second item of that pair. Some
+# runtimes call `fn` more than once when fibers compete for the cell, but
+# only one result is stored.
 external def update[a, b](v: Var[a], fn: a -> (a, b)) -> forall e. Prog[e, b]
 
-# Store a new value in the cell and return ().
+# Returns a program that stores `value` in the cell `v`. The old value is
+# lost. Use `swap` to get it back.
 external def set[a](v: Var[a], value: a) -> forall e. Prog[e, Unit]
 
-# Read the current value in the cell.
+# Returns a program that reads the current value of the cell `v`.
 external def get[a](v: Var[a]) -> forall e. Prog[e, a]
 
-# Store a new value in the cell and return the previous value.
+# Returns a program that stores `new_value` in the cell `v` and succeeds
+# with the value it replaced, in one atomic step.
 external def swap[a](v: Var[a], new_value: a) -> forall e. Prog[e, a]
 
+# Returns a program that runs `p`, passes its value to `fn` and then runs
+# the program that `fn` returns. If `p` fails, `fn` is not called and the
+# whole fails with that error.
+#
+# It is made for `<-`. In `x <- p.await()`, the lines that follow are the
+# body of `fn`, with `x` as its argument.
 def await(p, fn): p.flat_map(fn)
 
+# Makes a function that can call itself from inside a program, for loops
+# whose length is not known in advance, such as reading until the end of a
+# file.
+#
+# - `fn`: takes the function being defined and returns its body. The body
+#   calls that function to go around again.
+#
+# Returns the finished function. A loop can run any number of times without
+# overflowing the stack, and nothing checks that it ends. This one runs
+# `step` until it returns `False`:
+# ```bosatsu
+# def repeat(step: Prog[IOError, Bool]) -> Prog[IOError, Unit]:
+#   recursive(again -> _ -> (
+#     more <- step.await()
+#     if more: again(())
+#     else: unit
+#   ))(())
+# ```
 def recursive(fn: (a -> Prog[err, b]) -> (a -> Prog[err, b])) -> (a -> Prog[err, b]):
   a -> apply_fix(a, fn)
 
-# Update a cell and discard the projected result.
+# Returns a program that replaces the value of the cell `v` with `fn` of it,
+# in one atomic step. Some runtimes call `fn` more than once, as `update`
+# says.
 def modify[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, Unit]:
   update(v, value -> (fn(value), ()))
 
-# Update a cell and return the previous value.
+# Returns a program that replaces the value of the cell `v` with `fn` of it,
+# in one atomic step, and succeeds with the old value. Some runtimes call
+# `fn` more than once, as `update` says.
 def get_and_update[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, a]:
   update(v, value -> (fn(value), value))
 
-# Update a cell and return the new value.
+# Returns a program that replaces the value of the cell `v` with `fn` of it,
+# in one atomic step, and succeeds with the new value. Some runtimes call
+# `fn` more than once, as `update` says.
 def update_and_get[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, a]:
   update(v, value -> (
     next = fn(value)
     (next, next)
   ))
 
+# The program that has no effects and succeeds with `()`. Use it where a
+# program is needed and there is nothing to do.
 unit: forall err. Prog[err, ()] = pure(())
 
+# The entry point of an executable. Define a top-level value `Main(run)` and
+# select it when you build or run the program.
+#
+# - `run`: takes the command-line arguments and returns the program to run.
+#   The program cannot fail, so handle every error inside it, for example
+#   with `recover` or `show_error`. Its `Int` is the exit code of the
+#   process, and 0 means success.
+#
+# Whether the list of arguments starts with the name of the program depends
+# on the backend. It does in an executable built with C and under
+# `bosatsu eval --run`. It does not in generated Python.
 struct Main(run: List[String] -> forall err. Prog[err, Int])
+
+# A test that needs effects. `bosatsu test` runs the last top-level
+# `ProgTest` of a package, and then no plain `Test` may follow it.
+#
+# - `test_fn`: takes a list of arguments, which is empty under most test
+#   runners, and returns the program to run. The program cannot fail, so
+#   turn an unexpected error into a failing `Assertion`. Its `Test` holds
+#   the results.
 struct ProgTest(test_fn: List[String] -> forall err. Prog[err, Test])

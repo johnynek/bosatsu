@@ -19,46 +19,79 @@ export (
 )
 exposes Bosatsu/IO/Error, Bosatsu/Prog
 
-# Opaque outside this package because constructors are not exported.
+# A point in time, to the nanosecond, on the clock that `now_wall` reads. It
+# is stored as the number of nanoseconds since the start of 1970 in UTC.
+# `FileStat` has one for the time a file was changed.
+#
+# An `Instant` is opaque: there is no function here to read or build one. To
+# measure how long something takes, use `now_mono`.
 struct Instant(epoch_nanos: Int)
+
+# A length of time, to the nanosecond. It can be negative. Make one with
+# `seconds_to_Duration`, `millis_to_Duration` or `nanos_to_Duration`.
 struct Duration(to_nanos: Int)
 
+# Succeeds with the current date and time by the host's clock. That clock
+# can be set, so a later reading can be earlier than this one.
 external now_wall: Prog[IOError, Instant]
+
+# Succeeds with a reading of a clock that never goes back. It counts from an
+# arbitrary moment, so only the difference between two readings in one run
+# means anything. Subtract their `duration_to_nanos` to measure elapsed
+# time.
 external now_mono: Prog[IOError, Duration]
 
-# Park this fiber for at least d. A zero or negative d returns at once.
+# Returns a program that waits for at least `d` and succeeds with `()`.
+# Other fibers run meanwhile. A zero or negative `d` returns at once.
 external def sleep(d: Duration) -> forall e. Prog[e, Unit]
 
+# Returns the length of `d` in nanoseconds. It is exact.
 def duration_to_nanos(d: Duration) -> Int:
   Duration { to_nanos } = d
   to_nanos
 
+# Returns a duration of `nanos` nanoseconds.
 def nanos_to_Duration(nanos: Int) -> Duration:
   Duration(nanos)
 
+# Returns a duration of `millis` milliseconds.
 def millis_to_Duration(millis: Int) -> Duration:
   Duration(mul(millis, 1000000))
 
+# Returns a duration of `seconds` seconds.
 def seconds_to_Duration(seconds: Int) -> Duration:
   Duration(mul(seconds, 1000000000))
 
-# Start a timer when this program runs. After limit, request cancellation
-# of prog. A zero or negative limit makes the timer ready immediately.
-# The program still runs and may finish before cancellation reaches it.
-# Return None if prog was canceled, or Some(value) if it finished, even
-# while stopping. Errors, including release failures, are raised.
+# Runs `prog` and cancels it if it takes too long.
 #
-# The limit bounds the cancellation request. The caller still waits for
-# a safe point and all releases. Pure code is never interrupted, and
-# uncancelable regions, bracket acquisition and release can delay return.
-# C can withdraw parked IO. On JVM, Node and Python a blocking host call
-# holds up the timer too. Use sleep, joins, cede or compute to give other
+# - `prog`: the program to run.
+# - `limit`: how long to wait before requesting cancellation, counted from
+#   when this program runs. Zero or less makes the timer ready immediately.
+#   `prog` still runs then, and may finish before cancellation reaches it.
+#
+# Succeeds with `None` if `prog` was canceled, or `Some(value)` if it
+# finished, even while stopping. Errors, including release failures, are
+# raised.
+#
+# The limit bounds the cancellation request. The caller still waits for a
+# safe point and all releases. Pure code is never interrupted, and
+# uncancelable regions, bracket acquisition and release can delay return. C
+# can withdraw parked IO. On JVM, Node and Python a blocking host call holds
+# up the timer too. Use `sleep`, joins, `cede` or `compute` to give other
 # fibers a turn.
 def timeout[e, a](prog: Prog[e, a], limit: Duration) -> Prog[e, Option[a]]:
   cancel_when(prog, sleep(limit))
 
-# As timeout, but run on_timeout if the limit cancels prog. Its effects
-# start only after prog has released. The fallback has no time limit of
+# Runs `prog` as `timeout` does, and runs another program if it was
+# canceled.
+#
+# - `prog`: the program to run.
+# - `limit`: how long to wait before requesting cancellation of `prog`.
+# - `on_timeout`: the program to run if the limit cancels `prog`. Use
+#   `raise_error` here to make a timeout an error.
+#
+# Succeeds with the value of `prog` or of `on_timeout`. The effects of
+# `on_timeout` start only after `prog` has released. It has no time limit of
 # its own and can be canceled by the caller.
 def timeout_or[e, a](
   prog: Prog[e, a], limit: Duration, on_timeout: Prog[e, a]
