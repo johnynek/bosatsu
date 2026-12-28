@@ -766,13 +766,13 @@ object Command {
               )
           }
           sources <- loadLibrarySources(inputNel, colorize)
+          interfaces =
+            (cs.pubDecodes ::: cs.privDecodes).flatMap(_.interfaces)
           checked <- platformIO.withEC {
             CompilerApi.typeCheckLoaded(
               platformIO,
               sources,
-              cs.pubDecodes.flatMap(_.interfaces) ::: cs.privDecodes.flatMap(
-                _.interfaces
-              ),
+              interfaces,
               colorize,
               CompileOptions.Default,
               compileCacheDirOpt
@@ -846,6 +846,7 @@ object Command {
           docs <- MarkdownDoc.generate(
             platformIO,
             compiledPacks,
+            interfaces,
             sourcePaths.toList,
             outdir,
             colorize,
