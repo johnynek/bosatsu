@@ -18,6 +18,7 @@ API = SITE / "generated/core_alpha"
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
+        self.path = path
         self.canonicals = []
         self.links = set()
         self.anchors = set()
@@ -27,6 +28,12 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        # Paradox emits a bare pre for an unlabelled fence. Even an explicit
+        # text fence gets the wrapper and opts out of highlighting with nocode.
+        if tag == "pre" and "prettyprint" not in attrs.get("class", "").split():
+            raise SystemExit(
+                f"{self.path}:{self.getpos()[0]}: label the code fence with a language or text"
+            )
         if "id" in attrs:
             self.anchors.add(attrs["id"])
         if tag == "a" and "name" in attrs:
@@ -89,6 +96,31 @@ def examples(path):
     return re.findall(r"^```bosatsu\n(.*?)^```$", markdown, re.M | re.S)
 
 
+def check_guide_packages():
+    # Check complete Language Guide packages together, including imports
+    # across examples. Other fences are fragments or intentional errors.
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, source in enumerate(examples(SOURCE / "language_guide.md")):
+            if source.startswith("package "):
+                (Path(tmp) / f"Example{i}.bosatsu").write_text(source, encoding="utf-8")
+        # Readers can also paste each Shipping region into a fresh browser
+        # editor. Check it without the surrounding bindings and test suite.
+        shipping = Path("docs/examples/idiomatic/Shipping.bosatsu").read_text(encoding="utf-8")
+        for name, snippet in re.findall(r"^# #(\w+)\n(.*?)^# #\1$", shipping, re.M | re.S):
+            (Path(tmp) / f"{name}.bosatsu").write_text(
+                f"package Example/{name.capitalize()}\n\n{snippet}", encoding="utf-8"
+            )
+        subprocess.run(
+            [
+                "./bosatsuj", "tool", "test", "--color", "none",
+                "--input_dir", tmp,
+                "--input_dir", "docs/examples/idiomatic",
+                "--input", "test_workspace/Int64.bosatsu",
+            ],
+            check=True,
+        )
+
+
 def check_quickstart():
     # Exercise the documented source with the freshly built compiler. Avoid
     # executing shell snippets or downloading release binaries in PR builds.
@@ -138,7 +170,7 @@ def check_browser_lesson():
 
 
 def check_introductions():
-    checkout, ternary, parse, forms, display, exports, receipts = examples(
+    checkout, dotted, ternary, parse, forms, display, exports, receipts = examples(
         SOURCE / "pythonistas.md"
     )
     calls, mapping, sums, step = examples(SOURCE / "already_functional.md")
@@ -147,6 +179,7 @@ def check_introductions():
 
     # Replace just the price function, then add the third delivery option.
     types, price, inputs = checkout.split("\n\n")
+    dotted_checkout = "".join(checkout.splitlines(keepends=True)[:-2]) + dotted
     conditional = checkout.replace(price, ternary)
     new_types = types.replace("Pickup, Shipping", "Pickup, Shipping, Express")
     new_inputs = inputs.replace("Order(12, Shipping)", "Order(12, Express)")
@@ -163,6 +196,7 @@ def check_introductions():
         (Path(tmp) / "Receipts.bosatsu").write_text(receipts, encoding="utf-8")
         for name, snippet, expected in [
             ("Checkout", checkout, "bill matches 25"),
+            ("Dotted", dotted_checkout, "bill matches 25"),
             ("Conditional", conditional, "bill matches 25"),
             ("Express", express, "bill matches 20"),
             ("Fixed", fixed, "bill matches 30"),
@@ -199,6 +233,7 @@ def check_introductions():
 
 if __name__ == "__main__":
     check_site()
+    check_guide_packages()
     check_quickstart()
     check_browser_lesson()
     check_introductions()

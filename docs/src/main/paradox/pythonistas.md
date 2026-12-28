@@ -50,6 +50,13 @@ prices = [price(order) for order in orders]
 bill = prices.foldl_List(0, add)
 ```
 
+Read `def price(order: Order) -> Int:` aloud. The function `price` takes
+a value `order` of type `Order` and returns an `Int`. **Capitalization
+is part of the syntax.** Names you bind to values, including functions
+and parameters, start with a lowercase letter. Type names start with
+a capital, so Python's `int` becomes `Int`. Constructors also start
+with a capital, as in `Shipping` and `Order(12, Shipping)`.
+
 - A `struct` groups fields like the dataclass. `Order(12, Shipping)`
   builds a value. The same shape on the left of `=` takes it apart,
   binding two local names. Bosatsu values are immutable.
@@ -90,10 +97,6 @@ Here are the differences to watch for as you read.
   shadow the name. It can't change the original value. To add an
   order to the front of a list, `[new_order, *orders]` builds a new
   list and leaves `orders` intact.
-- **Functions.** Bosatsu has no classes or instance methods. Use
-  `struct` for a set of fields, `enum` for a choice of variants, and
-  ordinary functions to work with either. A function returns its last
-  expression, even when it spans several lines.
 - **Branches.** Both languages use `if`, `elif` and `else`. In Python,
   the indented form is a statement. In Bosatsu, the whole block has a
   value, just like the one-line conditional. The condition must be a
@@ -103,6 +106,36 @@ Here are the differences to watch for as you read.
   format values inside braces. In Bosatsu, `"Hello, ${name}"` expects
   `name` to be a `String`. For an integer, choose a conversion such
   as `int_to_String`. For a single `Char` use `"Initial: $.{letter}"`.
+
+## Call a function with a dot
+
+The call `prices.foldl_List(0, add)` looks like a Python method call.
+Bosatsu has no instance methods. The dot passes the value on its left
+as the **first argument** to an ordinary function in scope. That works
+even for `price`, the function you just defined.
+
+| With a dot | Ordinary call |
+|---|---|
+| `order.price()` | `price(order)` |
+| `subtotal.add(5)` | `add(subtotal, 5)` |
+| `prices.foldl_List(0, add)` | `foldl_List(prices, 0, add)` |
+
+Try replacing the last two lines of the checkout with these.
+
+```bosatsu
+prices = [order.price() for order in orders]
+bill = foldl_List(prices, 0, add)
+```
+
+The bill is still `25`. The parentheses in `order.price()` are empty
+because `order` supplies the only argument. To read a field, use a
+[record pattern](idiomatic_bosatsu.html#prefer-records-for-large-structs)
+such as `Order { subtotal, ... } = order`.
+
+Use the dot when it saves you from reading nested calls inside out.
+For example, `order.price().add(5)` reads in the order you compute
+`add(price(order), 5)`. See [how to keep calls shallow](idiomatic_bosatsu.html#keep-calls-shallow)
+for longer chains and callbacks.
 
 ## Choose between `match` and a conditional
 
@@ -146,11 +179,8 @@ value and the combining function. Start at `0`, compute `add(0, 17)`,
 then `add(17, 8)`.
 For an empty list, you get the starting value back.
 
-The dot passes the list as the first argument.
-`prices.foldl_List(0, add)` means `foldl_List(prices, 0, add)`.
 Both `add` and [`foldl_List`](generated/core_alpha/Bosatsu/Predef.html#value-foldl-list)
-come from `Bosatsu/Predef`, available in every package. The same rule
-explains why `subtotal.add(fee)` and `add(subtotal, fee)` agree.
+come from `Bosatsu/Predef`, available in every package.
 
 ## Handle text from a customer
 

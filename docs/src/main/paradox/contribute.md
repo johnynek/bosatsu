@@ -36,6 +36,8 @@ See [Codecov](https://app.codecov.io/gh/johnynek/bosatsu) for coverage reports.
 
 Edit the Markdown in [docs/src/main/paradox](https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox).
 To add a page, link it from the parent section's `@@@ index` block.
+Label each fenced block with its language so the site can highlight it.
+Use `bosatsu` for source, `sh` for shell commands and `text` for output.
 The build generates the Core API from the library sources.
 
 ```sh

@@ -82,8 +82,9 @@ For example, after a successful right publication, `both` must still
 join the left. Its normal trace is `1 2 3 4 6 7 4 5`. A right failure
 instead leads to `1 2 3 6 7 4 5`. Both signal each child before either
 protected join. Canceling a parked wait omits that unfinished call.
-The fixture also checks that public `join` and `cancel` use the correct
-wait modes.
+The fixture also checks the public `join` and `cancel` wait modes, the
+result of `uncancelable` and the cleanup order when the trigger wins
+in `cancel_when`.
 
 Replay checks the observable policy for these inputs. It abstracts away
 the time spent parked, invalidated notifications and repeated schedules

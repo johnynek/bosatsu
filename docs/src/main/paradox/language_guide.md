@@ -63,10 +63,16 @@ Run tests from the repo root:
 ```
 
 ## Source files and packages
-Each file declares exactly one package at the top:
+Each file declares exactly one package at the top. Here is a package
+that exports an animal type, its constructor and a list of animals.
 
 ```bosatsu
 package Animals/Favorites
+
+export (Animal(), mammals)
+
+struct Animal(name: String)
+mammals = [Animal("elephant"), Animal("whale")]
 ```
 
 All external names must be explicitly imported, and all values are private unless
@@ -75,12 +81,12 @@ exported:
 ```bosatsu
 package Animals/Report
 
-from Animals/Favorites import mammals
+from Animals/Favorites import Animal, mammals
 export most_fav
 exposes ()
 
 most_fav = match mammals:
-  case [head, *tail]: head
+  case [Animal(name), *_]: name
   case []: "who knows?"
 ```
 
@@ -102,17 +108,19 @@ is required.
 though you can still import or rename predef names explicitly when that is
 clearer.
 
-If a package header includes `export`, it may also include one `exposes`
-declaration after the exports:
+`Animals/Report` uses `Animal` internally, but clients only see a
+`String`. Now export the list itself. Its type, `List[Animal]`, makes
+`Animals/Favorites` part of the public interface, so declare that
+dependency with `exposes` after `export`.
 
 ```bosatsu
 package Animals/Public
 
 from Animals/Favorites import mammals
-export most_fav
+export favorites
 exposes Animals/Favorites
 
-most_fav = mammals
+favorites = mammals
 ```
 
 `exposes` is checked against the typed exported API. Omitting it is the same as
@@ -125,7 +133,7 @@ name in that package as usual.
 
 ### Signed big integers
 Like Python, Bosatsu supports literal signed big integers.
-```
+```bosatsu
 x = 1
 y = 42
 z = -1024
@@ -134,13 +142,13 @@ z = -1024
 ### Unicode strings
 Bosatsu files are UTF-8 files and between `"` or `'` characters we can create any
 unicode string:
-```
+```bosatsu
 message1 = 'bar'
 message2 = "this has 'single quotes'"
 ```
 
 There is string interpolation syntax:
-```
+```bosatsu
 profile = "my favorite animal is ${animal}"
 first = "first letter: $.{letter}"
 ```
@@ -149,14 +157,14 @@ type `Char`.
 
 ### Character literals
 Characters are single Unicode codepoints written with a leading dot:
-```
+```bosatsu
 letter = .'x'
 ```
 
 ### Lists and list comprehensions
 Like Python, Bosatsu supports a syntax for literal lists:
 
-```
+```bosatsu
 favorite_animals = ["elephant", "humpback whale", "dog"]
 ```
 
@@ -164,29 +172,29 @@ Unlike Python, but like all of Bosatsu, lists are immutable values.
 In addition to ability to construct lists from items, we can also "splice" in
 other lists:
 
-```
+```bosatsu
 new_favorites = ["mammoth", *favorite_animals]
 ```
 
 We can also build lists with comprehensions:
 
-```
+```bosatsu
 squares = [mul(i, i) for i in range(10)]
 ```
 
 Just as we can build up lists literally, we can also use match to tear them down
 which we discuss more later:
 
-```
+```bosatsu
 top_animal = match new_favorites:
-  case [most_fav, *rest]: most_fav
+  case [most_fav, *_]: most_fav
   case []: "no favorites, :("
 ```
 
 ### Dictionary literals and comprehensions
 Dictionaries with `String` keys also have literals and comprehensions:
 
-```
+```bosatsu
 ages = {"mammoth": 4000, "dog": 12}
 name_lengths = {name: length_String(name) for name in favorite_animals}
 ```
@@ -197,7 +205,7 @@ compared by value, not by how they are written. A comprehension inserts in
 iteration order, and with an `if` filter it inserts only the entries the filter
 keeps. All three of these map `"k"` to `2`:
 
-```
+```bosatsu
 literal = {"k": 1, "k": 2}
 comprehension = {"k": n for n in [1, 2]}
 explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
@@ -214,7 +222,7 @@ All bindings point to immutable values, because all values are immutable in
 Bosatsu. Bindings, however, are almost like mutable variables due to the ability
 to shadow:
 
-```
+```bosatsu
 def increment_by_2(x):
   x = add(x, 1)
   x = add(x, 1)
@@ -243,7 +251,7 @@ See [Naming Bosatsu APIs](naming_conventions.html) for the decision rules.
 ### Block expressions
 You can group a sequence of bindings and defs in parentheses to produce a
 value. The last expression is the result:
-```
+```bosatsu
 result = (
   x = 1
   y = x.add(1)
@@ -257,7 +265,7 @@ Left-apply (`<-`) is syntax for continuation-style bindings inside blocks.
 A line `pat <- expr` appends the continuation lambda (`pat -> ...`) to the
 outermost function application in `expr`:
 
-```
+```bosatsu
 p <- foo(a, b)              # foo(a, b, p -> ...)
 p <- foo(a)(b)              # foo(a)(b, p -> ...)
 p <- x.await()              # await(x, p -> ...)
@@ -268,7 +276,7 @@ This is the Bosatsu form of await-style code, monadic-do notation, and Scala
 for-comprehensions.
 
 Await-style example:
-```
+```bosatsu
 from Bosatsu/Prog import await, pure
 from Bosatsu/IO/Std import println
 
@@ -285,7 +293,7 @@ failure without calling it. The `<-` syntax also works with other
 functions.
 
 List `flat_map_List` example:
-```
+```bosatsu
 pair_sums = (
   x <- [1, 2, 3].flat_map_List()
   y <- [x, x.add(10)].flat_map_List()
@@ -294,7 +302,7 @@ pair_sums = (
 ```
 
 `Option` helper example:
-```
+```bosatsu
 from Bosatsu/Option import if_Some
 
 sum_if_both_some = (oa: Option[Int], ob: Option[Int]) -> (
@@ -318,19 +326,19 @@ you want a function that returns a function, write that explicitly with a
 lambda.
 
 So, we can write:
-```
+```bosatsu
 def add_with_three(x, y):
   add(add(x, y), 3)
 ```
 
 Bosatsu has anonymous function syntax. The above is almost exactly the same as:
-```
+```bosatsu
 add_with_three = (x, y) -> add(add(x, y), 3)
 ```
 
 A few forms to know:
 
-```
+```bosatsu
 inc = x -> add(x, 1)                 # Fn1
 add2 = (x, y) -> add(x, y)           # Fn2
 add_curried = x -> y -> add(x, y)    # Fn1 returning Fn1
@@ -341,7 +349,7 @@ Note the distinction between `(x, y) -> ...` (Fn2) and `((x, y)) -> ...`
 (Fn1 that takes a tuple).
 
 Bosatsu also supports Python-style zero-arg function sugar for `Unit -> a`:
-```
+```bosatsu
 def later():
   compute()
 
@@ -349,7 +357,7 @@ value = later()
 ```
 
 These are equivalent to:
-```
+```bosatsu
 def later(()):
   compute()
 
@@ -359,7 +367,7 @@ value = later(())
 The corresponding function type is still written as `() -> a`.
 
 Function parameters are patterns, so you can destructure arguments directly:
-```
+```bosatsu
 def fst((a, _)): a
 sum = ((x, y)) -> add(x, y)
 ```
@@ -373,26 +381,30 @@ the def name is not allowed. To write a recursive def see the section on
 recursive functions below.
 
 ### Method syntax
-Bosatsu does not have methods, only functions, it does however have method
-syntax.
+Bosatsu lets you call a function with a dot. The value on the left
+becomes the first argument to the function in scope.
 
-```
+```bosatsu
 form1 = add(x, y)
 form2 = x.add(y)
 ```
 
-The above two forms are equivalent. `foo.bar` means pass `foo` as the first
-argument to `bar`. This scales to more arguments:
+These forms are equivalent. With a single argument, `x.f()` means
+`f(x)`. With more arguments, pass the rest inside the parentheses.
 
-```
+```bosatsu
 form3 = f(x, y, z)
 form4 = x.f(y, z)
 ```
 
+When one call supplies the first argument of the next, dots can
+replace nested parentheses. See [how to keep calls shallow](idiomatic_bosatsu.html#keep-calls-shallow)
+with dots and `<-`.
+
 ### Operators
 Operators are just functions whose names are written with the `operator`
 prefix, and infix expressions call those functions:
-```
+```bosatsu
 def operator +(a, b): a.add(b)
 operator == = eq_Int
 
@@ -401,14 +413,14 @@ y = 1 == 1
 ```
 
 You can also import or rename operators:
-```
+```bosatsu
 from Bosatsu/Predef import add as operator +
 ```
 
 ### Recursive functions
 Bosatsu supports recursion through `recur` and `loop`, but only in forms the
 compiler can prove terminate. A simple structural example:
-```
+```bosatsu
 def len(lst):
   recur lst:
     case []: 0
@@ -417,7 +429,7 @@ def len(lst):
 
 This version leaves one addition on the call stack per element. A long
 list can exhaust the stack. Prefer an accumulator and `loop` here.
-```
+```bosatsu
 def len(lst):
   def loop(acc, lst):
     loop lst:
@@ -462,7 +474,7 @@ def consume(s: Stream[a]) -> Stream[a]:
 
 Tuple recursion targets are also supported and checked lexicographically in the
 target order:
-```
+```bosatsu
 def ack(n: Nat, m: Nat) -> Nat:
   recur (n, m):
     case (Zero, _): Succ(m)
@@ -506,12 +518,16 @@ See [Recursion in Bosatsu](recursion.html) for detailed examples from
 `test_workspace`.
 
 ## Pattern Matching
+
+For help choosing between `if`, `matches` and `match`, see
+[Idiomatic Bosatsu](idiomatic_bosatsu.html#choose-a-branch).
+
 Bosatsu has powerful pattern matching. You can match on literal values, strings
 and lists in addition to user-defined types. Use `case` to match a pattern
 and `else` for an unconditional fallback.
 
 Here are some examples:
-```
+```bosatsu
 result0 = match "foo":
   case "baz":
     "we matched baz"
@@ -527,7 +543,7 @@ result1 = match "foo":
     "hmmm, didn't match"
 
 result2 = match ["foo", "bar"]:
-  case ["f${rest}", "baz"]:
+  case ["f${_}", "baz"]:
     "this won't match"
   case ["f${rest}", *_]:
     "we start with f followed by ${rest}"
@@ -548,7 +564,7 @@ result4 = match [False, True, True]:
 ```
 
 `match`, `recur`, and `loop` branches can also have guards.
-```
+```bosatsu
 result5 = match Some(1):
   case Some(v) if v.eq_Int(0): "zero"
   case Some(v): "non-zero ${int_to_String(v)}"
@@ -579,7 +595,7 @@ def describe(n: Int) -> String:
 
 If the whole branch guard is a `matches` condition, it behaves like a
 branch-local conditional match:
-```
+```bosatsu
 match foo:
   case (x, y) if as_even(x) matches Some(even_x):
     use(y, even_x)
@@ -602,7 +618,7 @@ guarded unless the inner `matches` is trivially guaranteed to succeed, such as
 fallback branch.
 
 A common shorthand for checking if something matches is:
-```
+```bosatsu
 long = match ["foo", "bar"]:
   case ["foo", *_]: True
   else: False
@@ -610,7 +626,7 @@ long = match ["foo", "bar"]:
 short = ["foo", "bar"] matches ["foo", *_]
 ```
 `matches` can also take a guard:
-```
+```bosatsu
 is_even = x -> x.mod_Int(2).eq_Int(0)
 contains_even = [1, 2, 3] matches [*_, x, *_] if is_even(x)
 ```
@@ -618,7 +634,7 @@ Any names bound by the pattern are only in scope inside that guard. They are
 not available after the `matches` expression itself.
 
 This also works with ternary syntax without extra parentheses:
-```
+```bosatsu
 result = xs matches [*_, x, *_] if pred(x) else fallback
 ```
 This is equivalent to `True if (xs matches [*_, x, *_] if pred(x)) else fallback`,
@@ -628,7 +644,7 @@ inner expression to make the grouping explicit.
 
 `matches` can also appear directly as the condition of `if`, `elif`, and
 ternary expressions:
-```
+```bosatsu
 if foo matches Some(a):
   use(a)
 elif bar matches Some(b):
@@ -644,13 +660,13 @@ corresponding true arm only. They are not available in later `elif` branches,
 the `else` branch, or after the whole conditional.
 
 Patterns can bind the matched value with `as`:
-```
+```bosatsu
 case Some(v) as whole: whole
 case [*_, 4 as four]: four
 ```
 
 Patterns can also be annotated with types using `pattern: Type`:
-```
+```bosatsu
 case (_: Int) as last: last
 ```
 These annotations only guide type inference; they are not runtime checks.
@@ -658,13 +674,13 @@ Bosatsu has no runtime type checks—types are fully determined at compile time.
 
 In string patterns, `${name}` binds a substring and `$.{name}` binds a single
 `Char`. Use `_` to ignore the matched part:
-```
+```bosatsu
 case "${_}$.{c}": c
 ```
 
 List patterns support "globs" using `*`. `*_` matches any (possibly empty)
 sublist, and `*name` binds that sublist. Globs can appear anywhere in the list:
-```
+```bosatsu
 case [*_, True, *_]: "contains True"
 ```
 
@@ -680,35 +696,37 @@ as two things:
 2. defining a set of constructor functions to create that type
 
 ### Structs
+
+See [when to name fields](idiomatic_bosatsu.html#prefer-records-for-large-structs)
+for examples of choosing between positional and record syntax.
+
 In the case of a `struct`, there is a single constructor function that can take
 a number of arguments which we can think of as fields to the struct. The
 constructor function has the same name as the type for `struct`s.
 
-```
+```bosatsu
 struct HashResult(as_string: String)
 
 struct File(name: String, modified_time: Int, size: Int, hash: HashResult)
 ```
 
-There are two ways to create a struct or enum value: by treating it as a
-function or as a named record. The analogy you can think of is that structs are
-either named tuples, or named dictionaries
+You can call a constructor as a function or give it named fields.
+The positional call `HashResult("...")` is easy to read with one field.
+For `File`, prefer a record so readers can distinguish the two integers.
 
-```
-my_file = File("readme.txt", 1540951025, 10240, HashResult("b9f32037daab5a0aff8e437ff1dd0f0d"))
-
-# same using record syntax
-my_file_rec = File {
+```bosatsu
+my_file = File {
   name: "readme.txt",
   modified_time: 1540951025,
   size: 10240,
   hash: HashResult("b9f32037daab5a0aff8e437ff1dd0f0d")
 }
 ```
-You can only use one syntax: all unnamed tuple-like, or all names dict-like.
+Use one form per constructor call. You can nest a positional call
+inside a record, as with `HashResult` above.
 
 Struct and enum constructors may declare default values on fields:
-```
+```bosatsu
 struct Rec(a: Int, b: Int = 10)
 ```
 Defaults are only applied when using record syntax (`Rec { ... }`), and only for
@@ -729,7 +747,7 @@ truly zero-argument constructors).
 
 Like Rust, if a value is already in scope matching a field name, we can omit
 the colon:
-```
+```bosatsu
 name = "readme.txt"
 size = 10240
 hash = HashResult("b9f32037daab5a0aff8e437ff1dd0f0d")
@@ -738,7 +756,7 @@ my_file_rec = File { name, modified_time: 1540951025, size, hash }
 ```
 
 Record syntax also supports updates from an existing value:
-```
+```bosatsu
 base = File {
   name: "readme.txt",
   modified_time: 1540951025,
@@ -759,42 +777,32 @@ Rules for record updates:
 1. At least one field must be copied from the base expression.
 1. Updates are supported on single-constructor types (for example, `struct`s).
 
-There are no methods in Bosatsu, only functions. We cannot define methods on
-`struct`s or `enum`s. The only thing we can do with a struct or enum is match it:
-```
-nm = match my_file:
-  case File(name, _, _, _): name
+To read a few fields, use a record pattern. Since `File` has just one
+constructor, the pattern covers every `File` and works in a binding.
 
-# same as the above but ignoring trailing fields
-nm = match my_file:
-  case File(name, ...): name
-
-# same as the above but using records
-nm = match my_file:
-  case File { name: n, ... }: n
-
-# same, but omit the colon to bind the field name
-nm = match my_file:
-  case File { name, ... }: name
+```bosatsu
+File { name, size: bytes, ... } = my_file
 ```
 
-All matches in Bosatsu are total: one of the branches must match.
-We support destructuring style syntax when matches are total:
-```
-File(nm, ...) = my_file
+`name` keeps its field name, `size: bytes` binds the size to `bytes`
+and `...` ignores all other fields. You can also use positional patterns.
+`File(name, ...)` takes the first field, and `File(_, _, bytes, _)`
+takes the third. Named patterns save you from counting positions.
 
-# or using record syntax to bind the name to nm
-File { name: nm, ... } = my_file
+Use the same record pattern inside a `match` when there are several
+possible shapes.
 
-# or using short record syntax binding name below this call
-File { name, ... } = my_file
+```bosatsu
+def file_name(file: Option[File]) -> String:
+  match file:
+    case Some(File { name, ... }): name
+    case None: "untitled"
 ```
-as a synonym for the above code.
 
 In the above we have added a type annotation for each field. If we omit a type
 annotation, we assume any type will do so we create a new type parameter. If we
 need to have alignment in two type parameters, we need to explicitly name them:
-```
+```bosatsu
 # Here is a Tuple with 2 items of *any* type
 struct Tuple2(fst, snd)
 
@@ -808,7 +816,7 @@ neg = Pair(1, -1)
 
 Sometimes it is important to assign type parameters in a specific order. In
 those cases we can manually write them:
-```
+```bosatsu
 # put the right side type parameter first, otherwise, we would have gotten b
 # first in left to right order.
 struct Tuple[a, b](fst: b, snd: a)
@@ -822,7 +830,7 @@ may refer to themselves in covariant positions (i.e. not in the inputs to
 functions).
 
 An example of a type that does not refer to itself in a covariant position is:
-```
+```bosatsu
 struct W(fn: W[a, b] -> a -> b)
 ```
 Here `W` is in scope inside the definition of W. The types, like packages, must
@@ -835,7 +843,7 @@ in Bosatsu (a more advanced language can allow more recursion that it can prove
 
 An important recursive type we can write is `List`. In Predef we will find a
 standard linked list:
-```
+```bosatsu
 enum List:
   EmptyList, NonEmptyList(head: a, tail: List[a])
 ```
@@ -850,7 +858,7 @@ Data-structures have two simple rules:
 A built-in family of structs are tuples, which you can think of as either lists
 with potentially a different type in each position and a statically known size,
 or as an anonymous struct. We write and match them exactly as you might imagine:
-```
+```bosatsu
 x = (1, "2", ["three"])
 # this match is total, so we can do a destructuring assignment:
 (a, b, c) = x
@@ -863,7 +871,7 @@ Tuples are also real predef types and can be named explicitly as `Tuple1` up to
 `Tuple32` (there is no `Tuple0`; `Unit` fills that role), with fields `item1`,
 `item2`, and so on. That lets you select parts of a tuple using record-style
 patterns:
-```
+```bosatsu
 Tuple3 { item2, ... } = (1, 2, 3)
 # now item2 = 2
 ```
@@ -875,7 +883,7 @@ named sum type. This is something similar to `union` in C, `sealed trait`
 subclasses in Scala, or its namesake `enum` from Rust. Perhaps the most famous
 example is below:
 
-```
+```bosatsu
 enum Option:
   None, Some(get)
 ```
@@ -884,7 +892,7 @@ There is thus one type parameter on `Option` because `Some` requires it.
 
 Consider if we want a type to be the same on two branches: we just use the same
 type parameter name. There is only one namespace per enum for such variables:
-```
+```bosatsu
 enum GoodOrBad:
   Bad(bad: a), Good(good: a)
 ```
@@ -904,7 +912,7 @@ Bosatsu is a total language, so we must check for match totality in order to
 preserve totality of our functions.
 
 Here are some examples of pattern matches:
-```
+```bosatsu
 enum Either: Left(a), Right(b)
 
 match x:
@@ -931,7 +939,7 @@ types: `a -> b` for Fn1. For higher arities, use tuple-style argument lists:
 To write a function that takes a tuple as its single argument, use an extra
 layer of parentheses in both values and types. For example:
 
-```
+```bosatsu
 # Fn1 taking a tuple
 add_tuple: ((Int, Int)) -> Int = ((x, y)) -> add(x, y)
 ```
@@ -943,7 +951,7 @@ or generic functions: `forall a. a -> List[a]`.
 You can annotate type parameters with kinds and variance. `*` is the kind of
 value types, and `* -> *` (or higher) are type constructors. Variance markers
 `+*` and `-*` mark covariant and contravariant parameters:
-```
+```bosatsu
 enum NEList[a: +*]: NEOne(head: a), NEMore(head: a, tail: NEList[a])
 struct Box[a: *](value: a)
 def map[f: * -> *, a, b](fa: f[a], fn: a -> b) -> f[b]: ...
@@ -959,7 +967,7 @@ multiple variables with commas, e.g. `exists a, b. ...`.
 
 Here is a simple example that stores an internal type but keeps it opaque in the
 public constructor:
-```
+```bosatsu
 enum Build[a: *]:
   Mapped(consume: exists b. (Build[b], b -> a))
   Map2(consume: exists b, c. (Build[b], Build[c], (b, c) -> a))
@@ -967,7 +975,7 @@ enum Build[a: *]:
 
 When you pattern match on a constructor that contains an existential, the hidden
 type is scoped to that branch, so the parts that depend on it stay consistent:
-```
+```bosatsu
 enum FreeF[a]:
   Pure(a: a)
   Mapped(tup: exists b. (FreeF[b], b -> a))
@@ -978,6 +986,9 @@ def run[a](fa: FreeF[a]) -> a:
     case Mapped((prev, fn)):
       fn(run(prev))
 ```
+
+Each `Mapped` leaves a call to `fn` waiting on the stack. For long
+chains, see [how to defer pure recursion](recursion.html#defer-pure-recursion).
 
 When to use existentials:
 
@@ -998,41 +1009,28 @@ associated functions. It also defines the built-in `Test` type with
 constructors `Assertion` and `TestSuite`.
 
 ## Packages
-All names are private unless exported. All names from external packages must be
-imported. There can be no cycles in the dependency graph of Bosatsu packages.
+Names are private unless exported. Package dependencies must be acyclic.
+See [the animal packages](#source-files-and-packages) for examples of
+`import`, `export` and `exposes`.
 
-```
-package Animals/Favorites
-export mammals, birds
+Group imports with parentheses and rename with `as`. Even an operator
+is a function you can pass to a fold.
 
-mammals = ["elephant", "whale", "dog"]
+```bosatsu
+package Shop/Totals
 
-birds = ["African grey parrot", "macaw"]
-```
-
-In some other package:
-```
-package Animals/Report
-
-from Animals/Favorites import mammals
-export most_fav
-
-most_fav = match mammals:
-  case [head, *tail]: head
-  case []: "who knows?"
-```
-
-You can group imports/exports with parentheses and rename with `as`:
-```
 from Bosatsu/Predef import (foldl_List as foldl, add as operator +)
-export (foldl)
+export total
+
+def total(prices: List[Int]) -> Int:
+  prices.foldl(0, operator +)
 ```
 
 We export types slightly differently. We can export just the type, or the type
 and the constructors. To export the type and the constructors use `Type()`
 whereas `Type` exports only the type to be visible.
 
-```
+```bosatsu
 package Great/Types
 
 export ClearOption(), OpaqueOption, foldO, noneO, someO
@@ -1078,7 +1076,7 @@ adds a small amount of friction that catches these issues early.
 
 When you intentionally want to evaluate/check something and then discard it,
 bind it to `_`:
-```
+```bosatsu
 _ = some_expression
 ```
 
@@ -1087,13 +1085,13 @@ That makes the intent explicit to readers and to the compiler.
 ## Type-check-only `todo`
 When iterating on larger changes, you may know the arguments you need but not
 yet know the final implementation. In check-only mode, Bosatsu includes:
-```
+```bosatsu
 def todo[a](a: a) -> forall b. b
 ```
 
 `todo` consumes a value (often a tuple of values you plan to use) and can stand
 in for any return type so the rest of your code can still typecheck:
-```
+```bosatsu
 def big_hard_function(a: Arg1, b: Arg2) -> Result:
   todo((a, b))
 ```
@@ -1122,12 +1120,12 @@ Bosatsu supports two test entrypoint styles:
 Common patterns in `test_workspace/*.bosatsu`:
 
 1. A single assertion:
-```
+```bosatsu
 test = Assertion(eq_Int(add(1, 1), 2), "1 + 1 == 2")
 ```
 
 1. A suite of assertions:
-```
+```bosatsu
 tests = TestSuite("math tests", [
   Assertion(eq_Int(add(1, 2), 3), "1 + 2"),
   Assertion(eq_Int(mul(3, 4), 12), "3 * 4"),
@@ -1135,7 +1133,7 @@ tests = TestSuite("math tests", [
 ```
 
 1. Nested/composed suites, including generated tests:
-```
+```bosatsu
 tests = TestSuite("all tests", [
   unit_tests,
   TestSuite("generated", [mk_test(i) for i in range(10)]),
@@ -1236,10 +1234,10 @@ Bosatsu allows recursion on `Int` when the recursion checker can prove that on
 recursive paths (for example under `cmp_Int(int_v, 0) matches GT`), the next
 recursive argument is still non-negative and strictly smaller than the current
 value. For tail recursion, use `loop`:
-```
+```bosatsu
 def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
   loop int_v:
-    case _ if cmp_Int(int_v, 0) matches GT:
+    if cmp_Int(int_v, 0) matches GT:
       (next_i, next_state) = fn(int_v, state)
       if cmp_Int(next_i, 0) matches GT:
         if cmp_Int(next_i, int_v) matches LT:
@@ -1248,7 +1246,7 @@ def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
           next_state
       else:
         next_state
-    case _:
+    else:
       state
 ```
 
@@ -1283,7 +1281,7 @@ imagine a function with type `a -> Either[a, b]` which takes an `a` and either
 returns a final `b` value or the next step `a` that we should call again. If we
 have a non-total language we could repeatedly call the function when we have
 left to build `a -> b`. In a total language, we could build a
-```
+```bosatsu
 def repeat(n: Int, fn: a -> Either[a, b]) -> (a -> Either[a, b])
 ```
 to repeat `n` times the fn unless we find a b and build a function of the same

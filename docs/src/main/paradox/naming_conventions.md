@@ -43,6 +43,9 @@ weak evidence for a rename.
 
 ## Choosing Int or Int64
 
+For a worked example at the signed limit and the index types in each
+core version, see [Idiomatic Bosatsu](idiomatic_bosatsu.html#choose-between-int-and-int64).
+
 `Int` is exact at any size. `Int64` wraps at 64 bits. On the C backend,
 `Int64` occupies one machine word. Arithmetic and bitwise operations on
 those words require no allocation. Checked conversions can allocate a

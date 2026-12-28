@@ -102,7 +102,7 @@ package Bosatsu/Prog/Concurrent
 from Bosatsu/Prog import Prog, await, map, pure, recover
 
 export (
-  Outcome(), compute, cede, both_outcomes, both, race,
+  Outcome(), compute, cede, both_outcomes, both, race, cancel_when,
   Fiber, JoinError(), join, cancel, with_fiber, bracket, uncancelable
 )
 exposes Bosatsu/Prog
@@ -397,8 +397,8 @@ def include_error[e, a, b](
     case Errored(second):
       match body:
         case Errored(first): Errored(combine(first, second))
-        case _: Errored(second)
-    case _: body
+        else: Errored(second)
+    else: body
 
 def include_errors[e, a, b, c](
   body: Outcome[e, c],
@@ -611,12 +611,12 @@ def both[e, a, b](
   def stop(first):
     match first:
       case LeftFirst(Succeeded(_)) | RightFirst(Succeeded(_)): False
-      case _: True
+      else: True
 
   def decide(first, l, r):
     match (l, r):
       case (Succeeded(x), Succeeded(y)): Succeeded((x, y))
-      case _:
+      else:
         match first:
           case LeftFirst(_): stopped(l, r, combine_errors)
           case RightFirst(_): stopped(r, l, combine_errors)
@@ -636,15 +636,38 @@ def race[e, a](
   run_pair(left, right, _ -> True, decide, (body, l, r) ->
     include_errors(body, l, r, combine_errors)
   )
+
+def cancel_when[e, a](
+  prog: Prog[e, a], trigger: forall f. Prog[f, Unit]
+) -> Prog[e, Option[a]]:
+  def decide(first, left, _):
+    match left:
+      case Succeeded(value): Succeeded(Some(value))
+      case Errored(err): Errored(err)
+      case Canceled:
+        match first:
+          case RightFirst(_): Succeeded(None)
+          case LeftFirst(_): Canceled
+
+  run_pair(prog, trigger, _ -> True, decide, (body, left, _) ->
+    match left:
+      case Errored(err): Errored(err)
+      else: body
+  )
 ```
 
-The three policies share all their scheduling and cleanup code. For
+These policies share their scheduling and cleanup code. For
 `both`, a successful first completion means keep waiting. For `race`, any
 first completion ends the wait. For `both_outcomes`, wait for both on
 every normal path. Only `finish` chooses between returning the results
 and what an interrupted scope reports. `both` and `race` pass
 `interrupted` a function that adds the children's errors. `both_outcomes`
 passes one that adds nothing, which is why its error type is free.
+
+`cancel_when` also stops at the first completion. A successful program
+gives `Some(value)`. If the trigger wins and the program is canceled,
+the caller gets `None`. A program error, including a failure during
+cleanup, takes precedence. See the [timeout examples](cli_host_io_additions_design.html).
 
 ### Ownership across a callback
 

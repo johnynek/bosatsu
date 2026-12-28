@@ -38,7 +38,7 @@ lowers to:
 ```bosatsu
 match x:
   case p: True
-  case _: False
+  else: False
 ```
 
 That lowering happens in `SourceConverter`, while the downstream compiler already supports ordinary branch guards on `match` and `recur` through `Expr.Branch.guard` and `TypedExpr.Branch.guard`.
@@ -89,7 +89,7 @@ becomes:
 ```bosatsu
 match x:
   case p if g: True
-  case _: False
+  else: False
 ```
 
 This desugaring is what gives the bound names their intended scope: they are available while checking `g`, but the overall expression still returns only `Bool`.
