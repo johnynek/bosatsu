@@ -268,16 +268,17 @@ textarea.code:focus-visible { outline: none; }
    captures under it. --- */
 
 .tok-keyword { color: var(--syn-keyword); }
-.tok-type { color: var(--syn-type); }
-/* Names are the color of the text. The grammar cannot yet tell a name being
-   defined from one being used, and gives no token at all to a dotted name
-   such as `x.add`, which a color would set apart from its neighbours. */
+.tok-type, .tok-constructor, .tok-module { color: var(--syn-type); }
+.tok-function { color: var(--accent); }
 .tok-variable { color: var(--text); }
-.tok-number { color: var(--syn-number); }
+.tok-property, .tok-variable-parameter { color: var(--syn-operator); }
+.tok-number, .tok-boolean { color: var(--syn-number); }
 .tok-string { color: var(--syn-string); }
+.tok-string-escape { color: var(--syn-number); }
 .tok-comment { color: var(--syn-comment); font-style: italic; }
 .tok-operator { color: var(--syn-operator); }
 .tok-punctuation { color: var(--syn-punctuation); }
+.tok-punctuation-special { color: var(--syn-keyword); }
 
 .pane-head {
   display: flex;

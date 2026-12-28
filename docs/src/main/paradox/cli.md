@@ -1,0 +1,152 @@
+# Command-line reference
+
+Run `./bosatsu` from your project root. Most commands read the
+[project configuration](project_configuration.html). If your build system
+already knows the input files, use [`tool` commands](#explicit-file-inputs).
+
+This reference follows `main`. The [quickstart](getting_started.html)
+pins 0.0.71. To see exactly what your copy supports, ask for help at
+any level.
+
+```sh
+./bosatsu version
+./bosatsu --help
+./bosatsu deps add --help
+```
+
+## Check, test and inspect
+
+Try these commands in the [delivery library](library.html).
+
+```sh
+./bosatsu check
+./bosatsu test --filter 'MyLib/Delivery'
+./bosatsu eval --main MyLib/Delivery::quote
+./bosatsu json write --main MyLib/Delivery::quote
+```
+
+The test checks the shipping fee. `eval` prints `5: Bosatsu/Predef::Int`
+for a reader and `json write` prints `5` for another program.
+
+- `check` type-checks the library. Use `--warn` to see postponable lint
+  errors as warnings or `--lax` to suppress them. Run a strict check in CI.
+- `test` builds and runs native tests. Both `check` and `test` accept
+  repeatable `--filter` package regular expressions. To run one exported
+  test, use `test --value Pkg::name` instead of a filter.
+  [Test discovery](language_testing.html#test-discovery) also finds
+  private tests. Even with `--warn` or `--lax`, tests reject `todo`.
+- `eval` prints a value and its type. `--main Pkg` selects the final
+  top-level value. In the example, that's the test. `--main Pkg::name`
+  selects a [specific value](debugging_with_eval.html#finding-values-to-inspect)
+  such as the exported `quote`. Add `--run` to execute a
+  `Bosatsu/Prog::Main` and return its exit code.
+- `show` prints the compiler's representation of a package, type or value.
+  Filter with `--package`, `--type` or `--value` and add `--json` for
+  tools. On **main**, [`show --summary`](debugging_with_show.html#discover-stable-values-with-summary)
+  lists exports, test and main without printing their implementations.
+
+## Set up a project
+
+- `version` prints the compiler version. `--git` prints the commit used
+  to build it. To install a missing compiler, use the
+  [launcher flag `--fetch`](platforms.html#install-only-what-you-need).
+- `init` registers a library and writes its configuration. Supply
+  `--name`, `--src_root`, `--repo_uri` and `--version` as in
+  [Create a library](getting_started.html#create-a-library).
+- `list` shows the mapping from library names to source roots in this
+  repository. If you have several libraries, select one with `--name`,
+  for example `./bosatsu check --name mylib`.
+- `deps` manages the selected library's
+  [direct dependencies](dependencies.html#pin-and-fetch-the-library).
+  `deps add` takes `--dep`, `--version`, `--hash` and `--uri`. It defaults
+  to `--private` and fetches the library unless you pass `--no-fetch`.
+  Use `--public` for a dependency exposed by your API. Run `deps add`
+  again to update a pin, `deps list --json` to inspect pins or
+  `deps remove --dep NAME` to remove one.
+- `fetch` downloads dependencies, including transitive ones, to the
+  [local store](project_configuration.html#local-files-and-overrides).
+  Run it after cloning a project or pulling changes to its dependencies.
+
+## Generate files and publish
+
+- `json` converts Bosatsu values to [JSON](generating_json.html#write-json)
+  or [YAML](generating_json.html#write-yaml). Use `json write` for a
+  value, `json apply` to call a function with a JSON array of arguments
+  or `json traverse` for an array of argument arrays. Supply JSON
+  inline with `--json_string` or from a file with `--json_input`.
+  `--yaml` changes only the output. Use `--output` to write a file.
+  For binary messages, see [Protobuf](generating_protobuf.html#encode-a-message).
+- `doc` generates Markdown API pages in `--outdir`. Include only public
+  packages with `--exclude_private_packages`. Add `--include_predef`
+  for the built-ins.
+- `build` takes a **package** with `--main_pack` or uses `default_main`.
+  For the [command-line program](platforms.html#run-the-same-program-two-ways),
+  `build --main_pack App/Main --outdir dist` writes `dist/output.c`.
+  Add `--exe_out app` to compile `dist/app`. An explicit `--output app.c`
+  writes C to `app.c` relative to the working directory, even with `--outdir`.
+- `c-runtime` provides `c-runtime install` to install the C runtime
+  matching the compiler. Both `test` and `build --exe_out` accept
+  `--cc_conf` to select a different `cc_conf.json`.
+- `publish` validates **all libraries** in the repository and writes
+  `.bosatsu_lib` files locally. Start with `--dry-run` to leave release
+  metadata unchanged. [Publish on GitHub](publishing.html) covers
+  `--git_sha`, `--uri-base` and uploading the files.
+- `assemble` builds one `.bosatsu_lib` from project configuration and
+  compiled `--packages` files. Use `--dep` for dependency libraries
+  and `--output` for the result.
+
+For example, preview the delivery library's public documentation and
+release artifact after committing the source.
+
+```sh
+./bosatsu doc --exclude_private_packages --outdir dist/api
+./bosatsu publish --dry-run --outdir dist/check
+```
+
+## Explicit file inputs
+
+`tool` groups commands for build systems. With `tool eval` and
+`tool test`, pass files with `--input`, a single directory with
+`--input_dir` or a whole source tree with `--input_all_subdir`.
+These examples work without a registered library or a C compiler.
+
+```sh
+./bosatsu tool eval --input_dir src/MyLib --main MyLib/Delivery::quote
+./bosatsu tool test --input_dir src/MyLib
+```
+
+See [Compiler commands for build tools](build_tools.html) for a complete
+compilation sequence. Entries marked **main** are newer than 0.0.71.
+
+### Work with sources
+
+- `tool check` type-checks explicit packages.
+- `tool test` runs tests in the evaluator.
+- `tool eval` evaluates a selected value.
+- `tool show` inspects compiled packages and interfaces.
+- `tool deps` emits a package dependency graph.
+- `tool doc` generates Markdown API pages.
+- `tool json` supports `write`, `apply` and `traverse` on explicit inputs.
+- `tool transpile` translates sources to [Python](transpile_python.html)
+  or C. Put input options before `python` or `c` and output options after it.
+
+### Compile a build graph
+
+- `tool headers` reads package names and imports from source files.
+- `tool validate-graph` checks package groups and imported library scopes.
+- `tool compile-packages` compiles a group and writes its interface.
+- `tool emit-c` emits C from compiled packages.
+- `tool render-json` (**main**) renders JSON from compiled packages.
+- `tool assemble` builds a library from compiled packages and explicit dependencies.
+- `tool extract-iface` extracts an interface-only `.bosatsu_ifacelib`.
+
+### Resolve inputs
+
+- `tool lock` (**main**) selects releases and records their URIs and hashes.
+  See [Build with Bazel](bazel.html) for the dependency lock workflow.
+- `tool inspect-library` verifies and inspects a pinned library.
+- `tool verify-toolchain` checks files against a manifest the launcher
+  has already authenticated.
+- `tool protoc-plugin` runs the [`protoc` plugin](generating_protobuf.html).
+- `tool generate-protobuf` (**main**) generates Bosatsu sources from
+  proto3 descriptors.

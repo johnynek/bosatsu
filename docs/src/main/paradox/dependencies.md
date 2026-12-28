@@ -90,7 +90,9 @@ work together.
    resolve that type. With a private dependency, `check` rejects the
    escaping package name.
 
-Keep the original private version for the rest of the tutorial.
+For a worked example of the [`exposes` mismatch](compiler_errors.html#exposes-mismatch),
+see how the compiler identifies the export that introduced the dependency.
+Keep the original private version for the rest of this tutorial.
 
 ## Try a published library
 

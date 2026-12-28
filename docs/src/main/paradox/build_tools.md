@@ -2,7 +2,7 @@
 
 Use `./bosatsu tool` when a build system manages individual source files,
 package groups and their dependencies. For a project managed by Bosatsu,
-use the [top-level commands](getting_started.html) instead.
+use the [top-level commands](cli.html) instead.
 
 These examples describe the development compiler. In a Bosatsu checkout,
 run `sbt cli/assembly` and use `./bosatsuj` in place of `./bosatsu`.

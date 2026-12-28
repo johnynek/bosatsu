@@ -28,7 +28,8 @@ clients name the type while keeping the constructors private.
 ## Choose the public API
 
 The quickstart's `init` registered the library `mylib` in `bosatsu_libs.json`
-and created `src/mylib_conf.json`. In that configuration, replace
+and created `src/mylib_conf.json`. In that
+[library configuration](project_configuration.html#library-configuration), replace
 `"exported_packages": []` with the public package list below. Keep
 your own `repo_uri` if you supplied one.
 
