@@ -57,14 +57,32 @@ including their private test entries. The compiler supplies Predef implicitly.
 Use a `--direct-interface` for each provider required by imports and their
 public exposures. A multi-package signature can contain other roots whose
 dependencies are unavailable. The compiler decodes only the roots this group
-needs. A private body or opaque field edit can change the implementation while
-preserving the signature bytes.
+needs.
 
 `--error-unused-interfaces` fails if a declared signature supplies none of
 the packages the group needs. For example, if the API exposes a type from a
 second provider, pass both signatures. A provider used only inside the API’s
 implementation can be omitted. Build tools can add `--interface-labels FILE`
 to include target labels in missing, ambiguous and unused dependency errors.
+
+## Separate compilation
+
+The second command compiles `Main` against `api.bosatsig` alone.
+Once the required interfaces are ready, both the standalone CLI and
+Bazel can compile independent clients in parallel.
+
+Use the signature to represent the dependency in the client's cache
+key. Changing a function body or a private field of an opaque type
+can leave the signature bytes unchanged. That edit alone won't
+invalidate the cached compilation of `Main`. The CLI's
+[package cache](project_configuration.html#local-files-and-overrides)
+uses hashes of imported interfaces and the interfaces they expose.
+
+Generating the final program still requires the implementations.
+For example, in the [Bazel shop](bazel.html#connect-source-files-and-targets),
+changing how `Shop/Checkout` computes the price can leave `Quote` and
+`receipt` unchanged in the interface. Bazel can reuse the compiled
+`Shop/Main` while rebuilding the executable with the new calculation.
 
 ## Discover values and entry points
 

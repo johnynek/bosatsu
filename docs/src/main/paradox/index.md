@@ -58,6 +58,10 @@ If the price might be unavailable, `Delivery -> Option[Int]` tells
 callers to [account for that possibility](faq.html#what-does-totality-buy-me-).
 To see the coverage check, [add express delivery](start.html).
 
+You can rely on the same type when another team publishes `fee` in
+a library. See how [safe composition](why_bosatsu.html#safe-composition)
+lets that team change its private dependencies without changing yours.
+
 Build a checkout for the shop in [Bosatsu for Pythonistas](pythonistas.html)
 or take the [functional programming tour](already_functional.html).
 

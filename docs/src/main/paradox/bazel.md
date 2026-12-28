@@ -80,6 +80,12 @@ The suffix in `@bosatsu_deps//:mylib_0` is the **major** version of
 directly, even if it already appears as a transitive dependency.
 The toolchain supplies core. It needs no `imports.dep` entry.
 
+The lock selects one release per library name and major version.
+It can substitute a newer release within a major version only if
+the recorded history leads back to the exact older release. Two
+majors can coexist [behind private dependencies](dependencies.html#the-diamond-dependency-problem)
+as long as no library sees both.
+
 ## Connect source files and targets
 
 `src/Shop/Checkout.bosatsu` is the [same package](dependencies.html#generate-the-receipt)
@@ -104,6 +110,10 @@ request.
 - `bosatsu_test` runs tests in its own group. Give a dependency group
   its own test target to run its tests. The binary selects the
   package whose final value is a `Main`.
+
+The app compiles against the checkout's [public interface](build_tools.html#separate-compilation).
+It needs no `mylib` entry in its own `deps` because the checkout
+keeps `MyLib/Delivery` private.
 
 ## Build, test and run
 

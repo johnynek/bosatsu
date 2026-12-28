@@ -94,6 +94,29 @@ For a worked example of the [`exposes` mismatch](compiler_errors.html#exposes-mi
 see how the compiler identifies the export that introduced the dependency.
 Keep the original private version for the rest of this tutorial.
 
+## The diamond dependency problem
+
+Imagine a storefront that uses two libraries, `shop` for receipts and
+`returns` for refunds. Both need `mylib`, but `returns` has upgraded
+to a release where `fee` returns `Option[Int]`.
+
+```text
+storefront
+  ├── shop    ── private ── mylib 0.1.0   fee: Delivery -> Int
+  └── returns ── private ── mylib 1.0.0   fee: Delivery -> Option[Int]
+```
+
+This is the diamond dependency problem familiar to JVM programmers.
+Choosing one version for the whole program would break one of the
+two callers. In Bosatsu each library resolves `MyLib/Delivery` in
+its own scope. Both versions can run in the same program. The
+storefront can even use 1.0.0 directly while `shop` keeps 0.1.0.
+
+The key is what crosses the library boundary. A receipt or refund
+can carry an `Int` without exposing `Delivery`. If both libraries
+exposed `Delivery`, the storefront would see two versions of
+`MyLib/Delivery`. Bosatsu rejects that conflict.
+
 ## Try a published library
 
 For an example that downloads directly from GitHub, add the core library
@@ -123,7 +146,9 @@ To return to the original example, remove the new test file and run
 
 ## Update or remove a dependency
 
-For an upgrade, repeat `deps add` with the new version, hash and URL,
+A patch or minor upgrade in the same [checked release history](publishing.html#check-the-next-version)
+preserves the API you compiled against. The shipping fee itself can
+still change. Repeat `deps add` with the new version, hash and URL,
 review the diff in `src/shop_conf.json`, then run `check` and `test`.
 Use `./bosatsu deps list --json` to inspect the recorded dependencies.
 Once the last import is gone, run `./bosatsu deps remove --dep mylib`.

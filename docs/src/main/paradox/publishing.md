@@ -134,6 +134,21 @@ your usual store already has the bytes.
 
 ## Check the next version
 
+Bosatsu's package manager enforces semantic versioning when you
+publish. It compares the exported API and public dependencies with
+the [recorded previous release](project_configuration.html#release-history).
+For `mylib` 0.1.0, here are three possible changes.
+
+| Change | Minimum next version | Effect on callers |
+| --- | --- | --- |
+| Change how `shipping_fee` is calculated | Patch, `0.1.1` | The API is unchanged. |
+| Export a new function alongside `fee` | Minor, `0.2.0` | Existing calls still compile. |
+| Add `Express` to the exported `Delivery()` enum | Major, `1.0.0` | A client's exhaustive match on `Pickup` and `Shipping` would miss a case. |
+
+That last change can break callers even though `fee` still has type
+`Delivery -> Int`. Checking the whole public interface lets clients
+compile against a compatible release without changing their source.
+
 In the library, try removing `fee` from the export list while keeping
 the function and its callers. Run `./bosatsu publish --dry-run --outdir dist/check`.
 With the previous release available, the compiler reports a removed
