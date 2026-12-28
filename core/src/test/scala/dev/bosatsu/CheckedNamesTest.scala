@@ -81,6 +81,15 @@ class CheckedNamesTest extends munit.FunSuite {
     )
   }
 
+  test("loadFileInCompile needs a string literal") {
+    assertEquals(
+      typeCheckErrors(
+        """{ val path = "README.md"; Predef.loadFileInCompile(path) }"""
+      ).map(_.message),
+      List("expected string literal, found: path")
+    )
+  }
+
   test("scanning the Predef source finds its names") {
     val names = BosatsuSourceNames.scan(predefSource, Predef.predefString) match {
       case Right(names) => names

@@ -4956,6 +4956,32 @@ bare = 2
     assert(!markdown.contains("####\n"), markdown)
   }
 
+  test("tool doc keeps the docs of a type alias off the next definition") {
+    val markdown = docPage(
+      "Aliases",
+      """export Name, Pair(), Other()
+
+# How a person is called.
+type Name = String
+
+struct Pair(a: Name, b: Name)
+
+##########
+# Section
+##########
+type Undocumented = Int
+
+# Docs of Other.
+struct Other(a: Undocumented)
+"""
+    )
+
+    assert(!markdown.contains("How a person is called."), markdown)
+    assert(!markdown.contains("Section"), markdown)
+    assert(markdown.contains("### `Pair`\n\n```bosatsu\n"), markdown)
+    assert(markdown.contains("### `Other`\n\nDocs of Other.\n\n"), markdown)
+  }
+
   test("tool doc gives each operator its own anchor") {
     val markdown = docPage(
       "Operators",
