@@ -50,14 +50,10 @@ enum Loop[b]:
     RunStack[a](a: a, stack: Stack[a, b])
     RunEval[a](e: Eval[a], stack: Stack[a, b])
 
-# Termination proof for this external loop is in:
-# lean_proofs/LeanProofs/EvalFuelExistence.lean
-external def eval_loop[a](loop: Loop[a]) -> a
-
 # Previous fuel-based implementation kept for reference:
 # def eval_loop[a](budget: Int, arg: Loop[a]) -> Option[a]:
-#     recur (budget, arg):
-#         case _ if cmp_Int(budget, 0) matches LT | EQ: None
+#     loop (budget, arg):
+#         if cmp_Int(budget, 0) matches LT | EQ: None
 #         case (_, RunEval(Pure(a), stack)):
 #             eval_loop(budget.sub(1), RunStack(eval_Leaf(a), stack))
 #         case (_, RunEval(FlatMap(prev, fn), stack)):
@@ -65,6 +61,12 @@ external def eval_loop[a](loop: Loop[a]) -> a
 #         case (_, RunStack(a, More(first, rest))):
 #             eval_loop(budget.sub(1), RunEval(first(a), rest))
 
+# Termination proof for this external loop is in:
+# lean_proofs/LeanProofs/EvalFuelExistence.lean
+external def eval_loop[a](loop: Loop[a]) -> a
+
+# Run a deferred computation. Call eval once at the outer boundary so the
+# evaluator can process pending steps without growing the call stack.
 def eval(e: Eval[a]) -> a:
     match e:
         case Pure(l): eval_Leaf(l)

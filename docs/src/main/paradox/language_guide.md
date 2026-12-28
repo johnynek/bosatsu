@@ -63,10 +63,16 @@ Run tests from the repo root:
 ```
 
 ## Source files and packages
-Each file declares exactly one package at the top:
+Each file declares exactly one package at the top. Here is a package
+that exports an animal type, its constructor and a list of animals.
 
 ```bosatsu
 package Animals/Favorites
+
+export (Animal(), mammals)
+
+struct Animal(name: String)
+mammals = [Animal("elephant"), Animal("whale")]
 ```
 
 All external names must be explicitly imported, and all values are private unless
@@ -75,12 +81,12 @@ exported:
 ```bosatsu
 package Animals/Report
 
-from Animals/Favorites import mammals
+from Animals/Favorites import Animal, mammals
 export most_fav
 exposes ()
 
 most_fav = match mammals:
-  case [head, *tail]: head
+  case [Animal(name), *_]: name
   case []: "who knows?"
 ```
 
@@ -102,17 +108,19 @@ is required.
 though you can still import or rename predef names explicitly when that is
 clearer.
 
-If a package header includes `export`, it may also include one `exposes`
-declaration after the exports:
+`Animals/Report` uses `Animal` internally, but clients only see a
+`String`. Now export the list itself. Its type, `List[Animal]`, makes
+`Animals/Favorites` part of the public interface, so declare that
+dependency with `exposes` after `export`.
 
 ```bosatsu
 package Animals/Public
 
 from Animals/Favorites import mammals
-export most_fav
+export favorites
 exposes Animals/Favorites
 
-most_fav = mammals
+favorites = mammals
 ```
 
 `exposes` is checked against the typed exported API. Omitting it is the same as
@@ -179,7 +187,7 @@ which we discuss more later:
 
 ```bosatsu
 top_animal = match new_favorites:
-  case [most_fav, *rest]: most_fav
+  case [most_fav, *_]: most_fav
   case []: "no favorites, :("
 ```
 
@@ -531,7 +539,7 @@ result1 = match "foo":
     "hmmm, didn't match"
 
 result2 = match ["foo", "bar"]:
-  case ["f${rest}", "baz"]:
+  case ["f${_}", "baz"]:
     "this won't match"
   case ["f${rest}", *_]:
     "we start with f followed by ${rest}"
@@ -698,22 +706,20 @@ struct HashResult(as_string: String)
 struct File(name: String, modified_time: Int, size: Int, hash: HashResult)
 ```
 
-There are two ways to create a struct or enum value: by treating it as a
-function or as a named record. The analogy you can think of is that structs are
-either named tuples, or named dictionaries
+You can call a constructor as a function or give it named fields.
+The positional call `HashResult("...")` is easy to read with one field.
+For `File`, prefer a record so readers can distinguish the two integers.
 
 ```bosatsu
-my_file = File("readme.txt", 1540951025, 10240, HashResult("b9f32037daab5a0aff8e437ff1dd0f0d"))
-
-# same using record syntax
-my_file_rec = File {
+my_file = File {
   name: "readme.txt",
   modified_time: 1540951025,
   size: 10240,
   hash: HashResult("b9f32037daab5a0aff8e437ff1dd0f0d")
 }
 ```
-You can only use one syntax: all unnamed tuple-like, or all names dict-like.
+Use one form per constructor call. You can nest a positional call
+inside a record, as with `HashResult` above.
 
 Struct and enum constructors may declare default values on fields:
 ```bosatsu
@@ -767,37 +773,27 @@ Rules for record updates:
 1. At least one field must be copied from the base expression.
 1. Updates are supported on single-constructor types (for example, `struct`s).
 
-There are no methods in Bosatsu, only functions. We cannot define methods on
-`struct`s or `enum`s. The only thing we can do with a struct or enum is match it:
+To read a few fields, use a record pattern. Since `File` has just one
+constructor, the pattern covers every `File` and works in a binding.
+
 ```bosatsu
-nm = match my_file:
-  case File(name, _, _, _): name
-
-# same as the above but ignoring trailing fields
-nm = match my_file:
-  case File(name, ...): name
-
-# same as the above but using records
-nm = match my_file:
-  case File { name: n, ... }: n
-
-# same, but omit the colon to bind the field name
-nm = match my_file:
-  case File { name, ... }: name
+File { name, size: bytes, ... } = my_file
 ```
 
-All matches in Bosatsu are total: one of the branches must match.
-We support destructuring style syntax when matches are total:
+`name` keeps its field name, `size: bytes` binds the size to `bytes`
+and `...` ignores all other fields. You can also use positional patterns.
+`File(name, ...)` takes the first field, and `File(_, _, bytes, _)`
+takes the third. Named patterns save you from counting positions.
+
+Use the same record pattern inside a `match` when there are several
+possible shapes.
+
 ```bosatsu
-File(nm, ...) = my_file
-
-# or using record syntax to bind the name to nm
-File { name: nm, ... } = my_file
-
-# or using short record syntax binding name below this call
-File { name, ... } = my_file
+def file_name(file: Option[File]) -> String:
+  match file:
+    case Some(File { name, ... }): name
+    case None: "untitled"
 ```
-as a synonym for the above code.
 
 In the above we have added a type annotation for each field. If we omit a type
 annotation, we assume any type will do so we create a new type parameter. If we
@@ -1006,34 +1002,21 @@ associated functions. It also defines the built-in `Test` type with
 constructors `Assertion` and `TestSuite`.
 
 ## Packages
-All names are private unless exported. All names from external packages must be
-imported. There can be no cycles in the dependency graph of Bosatsu packages.
+Names are private unless exported. Package dependencies must be acyclic.
+See [the animal packages](#source-files-and-packages) for examples of
+`import`, `export` and `exposes`.
+
+Group imports with parentheses and rename with `as`. Even an operator
+is a function you can pass to a fold.
 
 ```bosatsu
-package Animals/Favorites
-export mammals, birds
+package Shop/Totals
 
-mammals = ["elephant", "whale", "dog"]
-
-birds = ["African grey parrot", "macaw"]
-```
-
-In some other package:
-```bosatsu
-package Animals/Report
-
-from Animals/Favorites import mammals
-export most_fav
-
-most_fav = match mammals:
-  case [head, *tail]: head
-  case []: "who knows?"
-```
-
-You can group imports/exports with parentheses and rename with `as`:
-```bosatsu
 from Bosatsu/Predef import (foldl_List as foldl, add as operator +)
-export (foldl)
+export total
+
+def total(prices: List[Int]) -> Int:
+  prices.foldl(0, operator +)
 ```
 
 We export types slightly differently. We can export just the type, or the type
@@ -1247,7 +1230,7 @@ value. For tail recursion, use `loop`:
 ```bosatsu
 def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
   loop int_v:
-    case _ if cmp_Int(int_v, 0) matches GT:
+    if cmp_Int(int_v, 0) matches GT:
       (next_i, next_state) = fn(int_v, state)
       if cmp_Int(next_i, 0) matches GT:
         if cmp_Int(next_i, int_v) matches LT:
@@ -1256,7 +1239,7 @@ def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
           next_state
       else:
         next_state
-    case _:
+    else:
       state
 ```
 

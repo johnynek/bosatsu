@@ -192,7 +192,7 @@ def cancel_when[e, a](
   run_pair(prog, trigger, _ -> True, decide, (body, left, _) ->
     match left:
       case Errored(err): Errored(err)
-      case _: body
+      else: body
   )
 
 def timeout[e, a](prog: Prog[e, a], limit: Duration) -> Prog[e, Option[a]]:

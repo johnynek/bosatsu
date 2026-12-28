@@ -96,16 +96,23 @@ def examples(path):
     return re.findall(r"^```bosatsu\n(.*?)^```$", markdown, re.M | re.S)
 
 
-def check_idioms():
-    # The style guide embeds sections of these packages with Paradox @@snip.
-    subprocess.run(
-        [
-            "./bosatsuj", "tool", "test", "--color", "none",
-            "--input_dir", "docs/examples/idiomatic",
-            "--input", "test_workspace/Int64.bosatsu",
-        ],
-        check=True,
-    )
+def check_guide_packages():
+    # Check complete Language Guide packages together, including imports
+    # across examples. Other fences are fragments or intentional errors.
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, source in enumerate(examples(SOURCE / "language_guide.md")):
+            if source.startswith("package "):
+                (Path(tmp) / f"Example{i}.bosatsu").write_text(source, encoding="utf-8")
+        # Idiomatic Bosatsu embeds sections of the tested packages via @@snip.
+        subprocess.run(
+            [
+                "./bosatsuj", "tool", "test", "--color", "none",
+                "--input_dir", tmp,
+                "--input_dir", "docs/examples/idiomatic",
+                "--input", "test_workspace/Int64.bosatsu",
+            ],
+            check=True,
+        )
 
 
 def check_quickstart():
@@ -218,7 +225,7 @@ def check_introductions():
 
 if __name__ == "__main__":
     check_site()
-    check_idioms()
+    check_guide_packages()
     check_quickstart()
     check_browser_lesson()
     check_introductions()

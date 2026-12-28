@@ -104,7 +104,7 @@ encoded = encode_varint_u64(int_low_bits_to_Int64(maximum))
 test = Assertion(
   match decode_packed_varints(encoded):
     case Some([bits]): eq_Int(and_Int(int64_to_Int(bits), maximum), maximum)
-    case _: False,
+    else: False,
   "uint64 maximum"
 )
 ```

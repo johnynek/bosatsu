@@ -558,13 +558,16 @@ loops can recurse structurally on the tail string.
 len = length_String(input)
 ```
 
-From `PatternExamples.bosatsu`:
+For a long input, collect the matches in reverse order and reverse the
+list once at the end. This keeps the self-call in tail position.
 
 ```bosatsu
-def get_foos(s) -> List[String]:
-  recur s:
-    case "${_}foo: (${foo})${rest}": [foo, *get_foos(rest)]
-    case _: []
+def get_foos(s: String) -> List[String]:
+  def collect(text, found):
+    loop text:
+      case "${_}foo: (${foo})${rest}": collect(rest, [foo, *found])
+      else: reverse(found)
+  collect(s, [])
 ```
 
 ## Pattern 8: String Parsing With Length-Derived Fuel

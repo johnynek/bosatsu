@@ -56,8 +56,8 @@ This is the same well-founded argument as before, but now selected because the t
 ## Example
 ```bosatsu
 def int_loop[a](i: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
-  recur i:
-    case _ if i > 0:
+  loop i:
+    if i > 0:
       (next_i, next_state) = fn(i, state)
       if next_i > 0:
         if next_i < i:
@@ -66,7 +66,7 @@ def int_loop[a](i: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
           next_state
       else:
         next_state
-    case _:
+    else:
       state
 ```
 
@@ -85,10 +85,10 @@ def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
   if step > 0:
     def go(i: Int, acc: a) -> a:
       loop i:
-        case _ if i >= step:
+        if i >= step:
           next_i = i.sub(step)
           go(next_i, fn(next_i, acc))
-        case _:
+        else:
           acc
 
     go(top, init)

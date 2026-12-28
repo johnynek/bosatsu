@@ -397,8 +397,8 @@ def include_error[e, a, b](
     case Errored(second):
       match body:
         case Errored(first): Errored(combine(first, second))
-        case _: Errored(second)
-    case _: body
+        else: Errored(second)
+    else: body
 
 def include_errors[e, a, b, c](
   body: Outcome[e, c],
@@ -611,12 +611,12 @@ def both[e, a, b](
   def stop(first):
     match first:
       case LeftFirst(Succeeded(_)) | RightFirst(Succeeded(_)): False
-      case _: True
+      else: True
 
   def decide(first, l, r):
     match (l, r):
       case (Succeeded(x), Succeeded(y)): Succeeded((x, y))
-      case _:
+      else:
         match first:
           case LeftFirst(_): stopped(l, r, combine_errors)
           case RightFirst(_): stopped(r, l, combine_errors)

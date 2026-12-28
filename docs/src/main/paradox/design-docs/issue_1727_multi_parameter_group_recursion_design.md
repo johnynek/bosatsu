@@ -12,10 +12,10 @@ Current source shape:
 
 ```bosatsu
 def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
-  recur (a, b):
+  loop (a, b):
     case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
     case ([], []): True
-    case _: False
+    else: False
 ```
 
 Target efficiency should match the explicit helper form:
@@ -23,10 +23,10 @@ Target efficiency should match the explicit helper form:
 ```bosatsu
 def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
   def loop(fn: (a, a) -> Bool, a: List[a], b: List[a]) -> Bool:
-    recur (a, b):
+    loop (a, b):
       case ([ah, *at], [bh, *bt]) if fn(ah, bh): loop(fn, at, bt)
       case ([], []): True
-      case _: False
+      else: False
 
   loop(fn, a, b)
 ```
