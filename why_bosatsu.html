@@ -172,9 +172,11 @@ Try
   <li><a href="why_bosatsu.html#why-bosatsu-" class="header">Why Bosatsu?</a>
   <ul>
     <li><a href="why_bosatsu.html#try-changing-a-rule" class="header">Try changing a rule</a></li>
+    <li><a href="why_bosatsu.html#where-do-errors-go-" class="header">Where do errors go?</a></li>
     <li><a href="why_bosatsu.html#use-the-result" class="header">Use the result</a></li>
     <li><a href="why_bosatsu.html#what-can-i-tell-from-one-file-" class="header">What can I tell from one file?</a></li>
     <li><a href="why_bosatsu.html#how-does-bosatsu-compare-" class="header">How does Bosatsu compare?</a></li>
+    <li><a href="why_bosatsu.html#how-fast-is-the-generated-c-" class="header">How fast is the generated C?</a></li>
     <li><a href="why_bosatsu.html#when-is-bosatsu-a-poor-fit-" class="header">When is Bosatsu a poor fit?</a></li>
   </ul></li>
 </ul>
@@ -188,9 +190,12 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#why-bosatsu-" name="why-bosatsu-" class="anchor"><span class="anchor-link"></span></a>Why Bosatsu?</h1>
-<p>Bosatsu is a statically typed functional language. It helps you answer two questions when you change a rule. <strong>Did I cover every case? What can this change affect?</strong></p>
-<p>Consider a shop that runs one copy of its service in preview and three in production. Two lines of YAML are enough to describe production. Now the team adds a staging environment. Should staging inherit the production settings, or should someone choose a capacity for it?</p>
+<p><strong>What can go wrong when you call a function you&rsquo;ve never read?</strong> Suppose a library offers <code>replicas: Environment -&gt; Int</code>. In Bosatsu, you can rely on getting an integer for every environment, even if the implementation calls a hundred other functions.</p>
+<p>Two guarantees work together. <strong>Type soundness</strong> means the result has the promised type. <strong>Totality</strong> means the function must produce that result. Pure Bosatsu has no panic, exception or unchecked cast, and the compiler rejects recursion that it can&rsquo;t prove terminates.</p>
+<p>That leaves <a href="faq.html#can-a-terminating-function-still-run-out-of-resources-"><strong>resource exhaustion</strong></a>. A computation can run out of memory (OOM), including stack space, or exceed a runtime size limit. The guarantee assumes a working compiler and runtime and that any external implementations honor their contracts. It gives no deadline and can&rsquo;t tell you whether the integer is the right one.</p>
+<p>Bosatsu <a href="platforms.html#run-the-same-program-two-ways">compiles to C</a>. In a <a href="#how-fast-is-the-generated-c-">JSON parsing benchmark</a>, the generated code took roughly <strong>2–3× as long as hand-tuned C</strong> on three files from the repository.</p>
 <h2><a href="#try-changing-a-rule" name="try-changing-a-rule" class="anchor"><span class="anchor-link"></span></a>Try changing a rule</h2>
+<p>Suppose a shop runs one copy of its service in preview and three in production. What does the compiler check about that rule?</p>
 <p>Paste this package into the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> and click <strong>evaluate</strong>. Look for <code>name: &#39;shop&#39;</code> and <code>replicas: 3</code>.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/config/Config.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Config
 
@@ -210,12 +215,17 @@ test = Assertion(
 )
 
 production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</code></pre>
-<p>Try two changes, one at a time.</p>
+<p>Try these three changes in order.</p>
 <ol>
+  <li><strong>Make the function call itself forever.</strong> Replace <code>match env:</code>  with <code>loop env:</code> and <code>case Production: 3</code> with  <code>case Production: replicas(Production)</code>. Every case is covered and  the recursive call promises an <code>Int</code>. Click <strong>evaluate</strong>. The compiler  rejects the call because it repeats the same input. Undo both edits.</li>
   <li><strong>Add <code>Staging</code> to <code>Environment</code>.</strong> Click <strong>evaluate</strong> again. The  compiler reports <code>non-total match, missing: Staging</code>. Even though  the last line still asks for production, <code>replicas</code> promises an  answer for every environment. Add <code>case Staging: 2</code> to make that  decision explicit.</li>
   <li><strong>Change the production count to <code>30</code>.</strong> Evaluation succeeds. Both  <code>3</code> and <code>30</code> are integers. Click <strong>test</strong> and the assertion catches  the extra zero. Put <code>3</code> back and run the test again.</li>
 </ol>
-<p>The compiler checks that every environment has a count. The test records the count the shop actually wants. The deployment system still decides whether it has capacity to run those copies.</p>
+<p>The compiler checks that every environment gets a count. The test records the count the shop actually wants.</p>
+<h2><a href="#where-do-errors-go-" name="where-do-errors-go-" class="anchor"><span class="anchor-link"></span></a>Where do errors go?</h2>
+<p>If a user supplies the count as text, some inputs won&rsquo;t be numbers. The built-in <a href="generated/core_alpha/Bosatsu/Predef.html#value-string-to-int"><code>string_to_Int</code></a> has type <code>String -&gt; Option[Int]</code>. It returns <code>Some(3)</code> for <code>&quot;3&quot;</code> and <code>None</code> for <code>&quot;three&quot;</code>. Both are ordinary return values.</p>
+<p>To get an <code>Int</code>, the caller must decide what to do when parsing fails. It might use a default for preview. For production it might pass <code>None</code> back to the command-line tool so the tool can reject the deployment. The type keeps that choice visible across calls.</p>
+<p>Reading a file adds another possibility. The file might be missing. <a href="language_testing.html#purity-effects-and-prog"><code>Prog[err, a]</code></a> describes an action with an explicit error type. Constructing the description terminates. <a href="faq.html#can-i-write-an-interpreter-or-a-server-loop-">Running it</a> can wait for input or keep serving requests indefinitely.</p>
 <h2><a href="#use-the-result" name="use-the-result" class="anchor"><span class="anchor-link"></span></a>Use the result</h2>
 <p>Keep the decision in <code>replicas</code> and choose the output your consumer needs.</p>
 <ul>
@@ -230,6 +240,10 @@ production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</
 <p>The type <code>Environment -&gt; Int</code> tells you the function computes a number from its input. Values are immutable. Pure functions can&rsquo;t perform I/O or throw exceptions, and the compiler checks that recursive calls make progress. You can call the function in a test without setting up the deployment environment.</p>
 <p>You can also trace each name. <code>Config</code> comes from this file. <code>Int</code> and <code>Assertion</code> come from the built-in <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>. If you move <code>replicas</code> to another package, the file that uses it must name the import. See the <a href="design.html">design philosophy</a> for the reason Bosatsu is stricter about names than type annotations.</p>
 <h2><a href="#how-does-bosatsu-compare-" name="how-does-bosatsu-compare-" class="anchor"><span class="anchor-link"></span></a>How does Bosatsu compare?</h2>
+<p>Exhaustive matching is only part of the guarantee. <a href="https://doc.rust-lang.org/book/ch06-02-match.html">Rust requires exhaustive matches</a> and <a href="https://docs.scala-lang.org/scala3/reference/error-codes/E029.html">Scala can warn about missing cases</a>. The first experiment above covers every case and still fails Bosatsu&rsquo;s termination check.</p>
+<p>In <strong>Rust</strong>, a function returning an integer can still <a href="https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html">panic</a> or <a href="https://doc.rust-lang.org/reference/expressions/loop-expr.html#infinite-loops">loop forever</a>. Rust also permits operations such as <a href="https://doc.rust-lang.org/std/mem/fn.transmute.html"><code>transmute</code></a> in <code>unsafe</code> code. The programmer must ensure the bits represent a valid value of the destination type.</p>
+<p>In <strong>Haskell</strong>, every type includes <a href="https://www.haskell.org/onlinereport/haskell2010/haskellch3.html">bottom (<code>⊥</code>)</a> in its semantics. An expression of type <code>Int</code> can fail with <code>error</code> or run forever when evaluated. Pure Bosatsu has no bottom. You can&rsquo;t implement <a href="language_types.html#function-types"><code>cast: forall a, b. a -&gt; b</code></a>. The caller chooses <code>b</code>. An unrelated value of type <code>a</code> gives you no way to produce a <code>b</code>. You can&rsquo;t escape that obligation by crashing or diverging.</p>
+<p>Other familiar features can help you get started.</p>
 <table>
   <thead>
     <tr>
@@ -273,6 +287,9 @@ production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</
   </tbody>
 </table>
 <p>If you&rsquo;re comfortable with functional programming, <a href="already_functional.html">Already Functional?</a> walks through arity, sequencing and recursion in one checkout.</p>
+<h2><a href="#how-fast-is-the-generated-c-" name="how-fast-is-the-generated-c-" class="anchor"><span class="anchor-link"></span></a>How fast is the generated C?</h2>
+<p>The project compared <a href="generated/core_alpha/Bosatsu/Json.html#value-parse-json">Bosatsu&rsquo;s JSON parser</a> compiled to C with a hand-written C parser on the same inputs. The optimized build took <strong>2.35–3.45× the C reference time</strong> on three repository files. For the library configuration, the median parse took 9.19 microseconds in generated C and 3.61 in hand-written C.</p>
+<p>The ratio depends on the input. The same experiment measured 1.75× on an array of 512 short strings and 10.26× on a string with many escapes and surrogate pairs. The <a href="https://github.com/johnynek/bosatsu/blob/7dfbae842eacd2d6460a9d0b3f3b830ebac7e84a/docs/design/matchless-cursor-spike.md#end-to-end-times">measurements and reproduction steps</a> cover parsing on arm64 with Apple Clang, excluding file I/O. Benchmark your own workload when performance matters.</p>
 <h2><a href="#when-is-bosatsu-a-poor-fit-" name="when-is-bosatsu-a-poor-fit-" class="anchor"><span class="anchor-link"></span></a>When is Bosatsu a poor fit?</h2>
 <ul>
   <li><strong>A short, static file.</strong> If you only need two literal settings,  keeping the YAML may be simpler. A generator pays off when several  files share a rule or need to change together.</li>

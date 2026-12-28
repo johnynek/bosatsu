@@ -171,7 +171,7 @@ Try
 <ul>
   <li><a href="index.html#bosatsu-documentation" class="header">Bosatsu Documentation</a>
   <ul>
-    <li><a href="index.html#catch-a-missing-case" class="header">Catch a missing case</a></li>
+    <li><a href="index.html#can-this-call-fail-to-return-" class="header">Can this call fail to return?</a></li>
     <li><a href="index.html#what-can-i-build-" class="header">What can I build?</a></li>
     <li><a href="index.html#which-version-am-i-reading-" class="header">Which version am I reading?</a></li>
   </ul></li>
@@ -181,13 +181,16 @@ Try
 <main id="docs" tabindex="-1" class="home">
 <article>
 <h1><a href="#bosatsu-documentation" name="bosatsu-documentation" class="anchor"><span class="anchor-link"></span></a>Bosatsu Documentation</h1>
-<p>Bosatsu is a statically typed functional language for configuration, libraries and command-line tools. Write functions with Python-like syntax and let the compiler check that every case is covered and recursion terminates.</p>
+<p>Bosatsu is a <strong>total, statically typed functional language</strong> that compiles to C. Given enough resources, a pure function returns a value of the promised type for every input its type accepts.</p>
+<p>No call buried in that computation can panic, throw an exception, make an unchecked cast or loop forever. You can still <a href="faq.html#can-well-typed-code-crash-">run out of memory</a>. Ordinary failures are values you can handle or pass on.</p>
+<p><a href="platforms.html#run-the-same-program-two-ways">Build a native executable</a> from the same code. In the <a href="why_bosatsu.html#how-fast-is-the-generated-c-">JSON parser benchmark</a>, generated C took roughly <strong>2–3× as long as hand-tuned C</strong> on three repository files.</p>
 <p class="actions">
   <a href="why_bosatsu.html">Why Bosatsu?</a>
   <a href="getting_started.html">Install locally</a>
   <a href="language_guide.html">Language guide</a>
 </p>
-<h2><a href="#catch-a-missing-case" name="catch-a-missing-case" class="anchor"><span class="anchor-link"></span></a>Catch a missing case</h2>
+<a id="catch-a-missing-case"></a>
+<h2><a href="#can-this-call-fail-to-return-" name="can-this-call-fail-to-return-" class="anchor"><span class="anchor-link"></span></a>Can this call fail to return?</h2>
 <p>A shop offers free pickup and charges 5 for shipping. Paste this code into the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> and click <strong>evaluate</strong>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum Delivery: Pickup, Shipping
 
@@ -198,7 +201,9 @@ def fee(delivery: Delivery) -&gt; Int:
 
 quote = fee(Shipping)
 </code></pre>
-<p>The result is <code>5</code>. Add <code>Express</code> to the enum and try again. The compiler flags the missing case in <code>fee</code> even though the call still asks for <code>Shipping</code>. <a href="start.html">Finish the change and test it</a> in the browser.</p>
+<p>The result is <code>5</code>. What if someone implements shipping by asking for the shipping fee again? Change <code>match delivery:</code> to <code>loop delivery:</code> and <code>case Shipping: 5</code> to <code>case Shipping: fee(Shipping)</code>.</p>
+<p>The match still covers every case. The compiler rejects the call because the argument never gets smaller. A caller can rely on <code>Delivery -&gt; Int</code> even without reading the implementation.</p>
+<p>If the price might be unavailable, <code>Delivery -&gt; Option[Int]</code> tells callers to <a href="faq.html#what-does-totality-buy-me-">account for that possibility</a>. To see the coverage check, <a href="start.html">add express delivery</a>.</p>
 <p>Build a checkout for the shop in <a href="pythonistas.html">Bosatsu for Pythonistas</a> or take the <a href="already_functional.html">functional programming tour</a>.</p>
 <h2><a href="#what-can-i-build-" name="what-can-i-build-" class="anchor"><span class="anchor-link"></span></a>What can I build?</h2>
 <ul>

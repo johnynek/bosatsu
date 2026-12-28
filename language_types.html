@@ -200,6 +200,8 @@ Try
 add_tuple: ((Int, Int)) -&gt; Int = ((x, y)) -&gt; add(x, y)
 </code></pre>
 <p>The caller of a universally quantified function chooses the type. For example, a function of type <code>forall a. a -&gt; List[a]</code> must work for every <code>a</code>. A caller could pass an <code>Int</code> and get a <code>List[Int]</code>, or pass a <code>String</code> and get a <code>List[String]</code>.</p>
+<p>Now consider <code>cast: forall a, b. a -&gt; b</code>. The caller could pass an <code>Int</code> and demand a value of a private type whose constructors you can&rsquo;t access. Returning the input would require <code>a</code> and <code>b</code> to be the same type. A type annotation can&rsquo;t make that true. Since a <a href="language_recursion.html#note-on-totality">total function</a> must return, there&rsquo;s no implementation in pure Bosatsu.</p>
+<p>You can still convert between specific types. For example, <a href="generated/core_alpha/Bosatsu/Predef.html#value-string-to-int"><code>string_to_Int</code></a> returns <code>Option[Int]</code> so that even invalid text has a well-typed result.</p>
 <h2><a href="#kinds-and-variance-annotations" name="kinds-and-variance-annotations" class="anchor"><span class="anchor-link"></span></a>Kinds and variance annotations</h2>
 <p>You can annotate type parameters with kinds and variance. <code>*</code> is the kind of value types, and <code>* -&gt; *</code> (or higher) are type constructors. Variance markers <code>+*</code> and <code>-*</code> mark covariant and contravariant parameters. Here <code>map</code> shows the signature only.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum NEList[a: +*]: NEOne(head: a), NEMore(head: a, tail: NEList[a])

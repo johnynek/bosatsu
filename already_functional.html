@@ -189,7 +189,8 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#already-functional-" name="already-functional-" class="anchor"><span class="anchor-link"></span></a>Already Functional?</h1>
-<p>If you know Haskell, Scala or OCaml, you&rsquo;ll recognize the algebraic data types and folds. Three details change how you write the code. Functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions.</p>
+<p>If you know Haskell, Scala or OCaml, you&rsquo;ll recognize the algebraic data types and folds. The biggest difference is <strong>totality</strong>. A well-typed pure function must return, given enough resources. There&rsquo;s no bottom to inhabit an arbitrary type, so you can&rsquo;t implement <a href="language_types.html#function-types"><code>forall a, b. a -&gt; b</code></a> by throwing an exception or recursing forever.</p>
+<p>Bosatsu functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions.</p>
 <p>Open the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a>. Replace the editor contents for each example and click <strong>evaluate</strong> to see the last binding and its type.</p>
 <h2><a href="#pass-a-function" name="pass-a-function" class="anchor"><span class="anchor-link"></span></a>Pass a function</h2>
 <p>A shop adds 5 to each order it ships. For now, ship both orders.</p>
