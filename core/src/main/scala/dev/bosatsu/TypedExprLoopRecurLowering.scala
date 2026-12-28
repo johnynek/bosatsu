@@ -173,15 +173,15 @@ object TypedExprLoopRecurLowering {
       name: Bindable,
       expr: TypedExpr[A]
   ): Option[GroupedLambda[A]] = {
-    // A let between groups stays outside the loop. Reusing its initial
-    // value is sound only if it does no work, depends on no changing slot
-    // and leaves the self name and all slot initializers in scope.
+    // A let between groups stays outside the loop. Its value must be
+    // independent of the changing slots, and its binder must leave the
+    // self name and all slot initializers in scope.
     def invariantLet(
         grouped: GroupedLambda[A],
         arg: Bindable,
         value: TypedExpr[A]
     ): Boolean =
-      arg != name && value.evaluatesNothing && value.notFree(name) &&
+      arg != name && value.notFree(name) &&
         grouped.groupsRev.forall(_.forall { case (n, _) =>
           arg != n && value.notFree(n)
         })
@@ -301,14 +301,12 @@ object TypedExprLoopRecurLowering {
                         localNameOf(arg).contains(n) &&
                         arg.getType.sameAs(actual.getType)
                       }
-                // (x -> f(p)(x))(a) evaluates a before p. Moving p first
-                // must neither capture x nor reorder two computations.
+                // (x -> f(p)(x))(a) can become f(p)(a) when p does not
+                // depend on x. Both p and a may be computations.
                 if (
                   forwards &&
                   !lambdaArgNames.contains(fnName) &&
-                  prefix.forall(_.forall(arg => lambdaArgNames.forall(arg.notFree))) &&
-                  (applied.forall(_.evaluatesNothing) ||
-                    prefix.forall(_.forall(_.evaluatesNothing)))
+                  prefix.forall(_.forall(arg => lambdaArgNames.forall(arg.notFree)))
                 ) Some(prefix ++ (applied :: rest))
                 else None
               }

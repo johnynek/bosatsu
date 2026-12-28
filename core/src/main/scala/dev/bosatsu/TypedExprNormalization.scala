@@ -2092,21 +2092,6 @@ object TypedExprNormalization {
     te.freeTyVars.exists(bound)
   }
 
-  // A single use can still be too late to inline a computation. For example,
-  // x = a(); f(b(), x) must run a before b, including when a grouped call
-  // has become a flat Recur or a call to a recursive helper.
-  private def crossesCallArgument[A](name: Bindable, in: TypedExpr[A]): Boolean = {
-    def crosses(args: NonEmptyList[TypedExpr[A]]): Boolean =
-      args.iterator.takeWhile(_.notFree(name)).exists(!_.evaluatesNothing)
-
-    stripTypeWrappers(in) match {
-      case App(fn, args, _, _) =>
-        fn.notFree(name) && (!fn.evaluatesNothing || crosses(args))
-      case Recur(args, _, _) => crosses(args)
-      case _                 => false
-    }
-  }
-
   /** if the te is not in normal form, transform it into normal form
     */
   private def normalizeLetOpt[A: Eq](
@@ -2481,7 +2466,6 @@ object TypedExprNormalization {
                         val inlined =
                           if (!shouldInline) None
                           else if (isSimp) Some(substitute(arg, ex2, in1))
-                          else if (crossesCallArgument(arg, in1)) None
                           else substituteNoLambda(Map(arg -> ex2), in1)
                         inlined match {
                           case Some(il) =>

@@ -3690,33 +3690,18 @@ main = match Some(1):
     assert(lowered.notFree(Identifier.Name("total")), lowered.reprString)
   }
 
-  test("issue 2764: grouped calls evaluate an earlier binding before the prefix") {
-    def check(kind: String, step: String): Unit = {
-      val (_, normalized) = inferLoweredAndNormalizedExpr(
-        s"""
-        def go(xs: List[Int], acc: Int)(item: Int) -> Int:
-          $kind xs:
-            case []: acc.add(item)
-            case [h, *tail]:
-              $step
-        """,
-        "go"
-      )
-      TestUtils.assertValid(normalized)
-      // Inlining the binding into the last argument would run "prefix" first.
-      val bindings = count(normalized) {
-        case TypedExpr.Let(_, TypedExpr.App(_, args, _, _), _, _, _) =>
-          args.head match {
-            case TypedExpr.Literal(Lit.Str("argument"), _, _) => true
-            case _ => false
-          }
-      }
-      assertEquals(bindings, 1, normalized.reprString)
-    }
+  test("issue 2764: forwarding computed arguments lowers like a direct call") {
+    def lower(step: String): TypedExpr[Unit] =
+      checkLast(s"""#
+def go(xs: List[Int], acc: Int)(item: Int) -> Int:
+  loop xs:
+    case []: acc.add(item)
+    case [h, *tail]: $step
+""")(_.void)
 
-    check("loop", """x = trace("argument", h)
-              go(tail, trace("prefix", acc))(x)""")
-    check("recur", """(x -> go(tail, trace("prefix", acc))(x))(trace("argument", h))""")
+    val forwarded = lower("(x -> go(tail, acc.add(item))(x))(h.add(1))")
+    assert(hasLoop(forwarded), forwarded.reprString)
+    assertEquals(forwarded, lower("go(tail, acc.add(item))(h.add(1))"))
   }
 
   test("loop/recur lowering handles issue 1727 eta-expanded grouped calls") {
@@ -3847,7 +3832,7 @@ main = match Some(1):
     assertEquals(TypedExprLoopRecurLowering.lower(root), None)
   }
 
-  test("loop/recur lowering supports lets between grouped lambda args") {
+  test("issue 2764: a computed invariant can stay between parameter groups") {
     val fName = Identifier.Name("f")
     val fnArgName = Identifier.Name("fn")
     val yName = Identifier.Name("y")
@@ -3873,15 +3858,16 @@ main = match Some(1):
     val innerBody = TypedExpr.Match(
       yVar,
       NonEmptyList.of(
-        branch(Pattern.Literal(Lit.fromInt(0)), int(0)),
+        branch(Pattern.Literal(Lit.fromInt(0)), TypedExpr.Local(tmpName, intTpe, ())),
         branch(Pattern.WildCard, recurse)
       ),
       ()
     )
     val innerLam =
       TypedExpr.AnnotatedLambda(NonEmptyList.one((yName, intTpe)), innerBody, ())
+    val invariant = TypedExpr.App(PredefAdd, NonEmptyList.of(int(1), int(1)), intTpe, ())
     val withLetBetween =
-      TypedExpr.Let(tmpName, int(2), innerLam, RecursionKind.NonRecursive, ())
+      TypedExpr.Let(tmpName, invariant, innerLam, RecursionKind.NonRecursive, ())
     val expr = TypedExpr.AnnotatedLambda(
       NonEmptyList.one((fnArgName, intTpe)),
       withLetBetween,

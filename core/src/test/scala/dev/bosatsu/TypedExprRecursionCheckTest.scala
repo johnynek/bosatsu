@@ -318,27 +318,25 @@ def bad[a](value: a)(xs: List[Int]) -> Int:
 """)(msg => assert(msg.contains("loop requires all recursive calls to bad"), msg))
   }
 
-  test("issue 2764: forwarding lambdas must preserve evaluation order and types") {
-    // The argument runs before the lambda body. Flattening this call would
-    // run the trace in the first group before the trace in the argument.
-    disallowedWithMessage("""#
-def go(xs: List[Int], acc: Int)(item: Int) -> Int:
-  loop xs:
-    case []: acc.add(item)
-    case [h, *tail]:
-      (x -> go(tail, trace("prefix", acc))(x))(trace("argument", h))
-""")(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
-
+  test("issue 2764: forwarding lambdas must preserve loop slot types") {
     // x is instantiated at Int in the lambda. Passing id directly to Recur
     // instead would put a polymorphic value in a monomorphic loop slot.
-    disallowedWithMessage("""#
+    def source(kind: String): String = s"""#
 def id(x): x
 
 def go(xs: List[Int])(fn: Int -> Int) -> Int:
-  loop xs:
+  $kind xs:
     case []: fn(0)
     case [_, *tail]: ((x: forall a. a -> a) -> go(tail)(x))(id)
-""")(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
+
+main = go([2])(id)
+"""
+    disallowedWithMessage(source("loop")) { msg =>
+      assert(msg.contains("loop requires all recursive calls to go"), msg)
+    }
+    TestUtils.checkLast(source("recur")) { expr =>
+      assertEquals(expr.getType, Type.IntType)
+    }
   }
 
   test("loop rejects non-tail recursive branch results") {
