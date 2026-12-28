@@ -25,6 +25,17 @@ For example, a function of type `forall a. a -> List[a]` must work
 for every `a`. A caller could pass an `Int` and get a `List[Int]`,
 or pass a `String` and get a `List[String]`.
 
+Now consider `cast: forall a, b. a -> b`. The caller could pass an
+`Int` and demand a value of a private type whose constructors you
+can't access. Returning the input would require `a` and `b` to be
+the same type. A type annotation can't make that true. Since a
+[total function](language_recursion.html#note-on-totality) must
+return, there's no implementation in pure Bosatsu.
+
+You can still convert between specific types. For example,
+[`string_to_Int`](generated/core_alpha/Bosatsu/Predef.html#value-string-to-int)
+returns `Option[Int]` so that even invalid text has a well-typed result.
+
 ## Kinds and variance annotations
 
 You can annotate type parameters with kinds and variance. `*` is the kind of

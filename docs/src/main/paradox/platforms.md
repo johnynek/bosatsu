@@ -5,6 +5,9 @@ process and build a native executable from the same source. Choosing
 `java` in `.bosatsu_platform` only decides how the launcher starts the
 compiler. Choose the output with a [command](cli.html).
 
+For a comparison with hand-written C, see the
+[JSON parser benchmark](why_bosatsu.html#how-fast-is-the-generated-c-).
+
 ## Choose a compiler
 
 The [quickstart](getting_started.html#set-up-a-repository) uses the
