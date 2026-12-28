@@ -37,7 +37,9 @@ Bosatsu
 <ul>
   <li><a href="start.html" class="page">Start here</a>
   <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
     <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
@@ -59,7 +61,7 @@ Bosatsu
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
   <ul>
-    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
     <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
     <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
     <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
@@ -147,6 +149,7 @@ Bosatsu
 <h2><a href="#source-locality-and-determinism" name="source-locality-and-determinism" class="anchor"><span class="anchor-link"></span></a>Source Locality And Determinism</h2>
 <p>Bosatsu prefers rules that preserve source order, stable diagnostics, and deterministic interfaces. Compiler checks may be sophisticated, but they should stay anchored to the user&rsquo;s source rather than to rewritten intermediate forms.</p>
 <h2><a href="#problem-domain-for-bosatsu" name="problem-domain-for-bosatsu" class="anchor"><span class="anchor-link"></span></a>Problem domain for Bosatsu</h2>
+<p>For a worked example, see how to generate <a href="generating_json.html#write-json">JSON</a>, <a href="generating_json.html#write-yaml">YAML</a> and <a href="generating_protobuf.html#encode-a-message">protobuf messages</a> from a <a href="why_bosatsu.html#try-changing-a-rule">single deployment rule</a>.</p>
 <p>Bosatsu targets the space between general-purpose languages and data formats like JSON/YAML/TOML. It is total (all functions terminate), immutable, and has no side effects or exceptions. Functions have fixed arity (Fn1..Fn32); there is no implicit currying.</p>
 <p>The goal is similar to <a href="https://github.com/bazelbuild/starlark">Starlark</a>: a Python-like language for configuration and embedded scripting.</p>
 <h2><a href="#differences-with-starlark" name="differences-with-starlark" class="anchor"><span class="anchor-link"></span></a>Differences with Starlark</h2>

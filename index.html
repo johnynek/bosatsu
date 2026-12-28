@@ -37,7 +37,9 @@ Bosatsu
 <ul>
   <li><a href="start.html" class="page">Start here</a>
   <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
     <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
@@ -59,7 +61,7 @@ Bosatsu
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
   <ul>
-    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
     <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
     <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
     <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
@@ -97,6 +99,7 @@ Bosatsu
 <h1><a href="#bosatsu-documentation" name="bosatsu-documentation" class="anchor"><span class="anchor-link"></span></a>Bosatsu Documentation</h1>
 <p>Bosatsu is a statically typed functional language for configuration, libraries and command-line tools. Write functions with Python-like syntax and let the compiler check that every case is covered and recursion terminates.</p>
 <p class="actions">
+  <a href="why_bosatsu.html">Why Bosatsu?</a>
   <a href="getting_started.html">Install locally</a>
   <a href="language_guide.html">Language guide</a>
 </p>
@@ -115,12 +118,13 @@ quote = fee(Shipping)
 <p>Build a checkout for the shop in <a href="pythonistas.html">Bosatsu for Pythonistas</a> or take the <a href="already_functional.html">functional programming tour</a>.</p>
 <h2><a href="#what-can-i-build-" name="what-can-i-build-" class="anchor"><span class="anchor-link"></span></a>What can I build?</h2>
 <ul>
-  <li><strong>Configuration.</strong> Define a GitHub Actions workflow with typed records,  then <a href="generating_json.html">generate JSON or YAML</a>.</li>
+  <li><strong>Configuration.</strong> Write a deployment rule once, then generate  <a href="generating_json.html#write-json">JSON</a>,  <a href="generating_json.html#write-yaml">YAML</a> or a  <a href="generating_protobuf.html#encode-a-message">protobuf message</a>.</li>
   <li><strong>Libraries.</strong> <a href="projects.html">Build and distribute the delivery library</a>  with the standalone CLI or <a href="bazel.html">use Bazel</a>. See how  <a href="https://github.com/johnynek/zafu/tree/main/src/Zafu">Zafu</a> organizes  collections, parsers and command-line tools.</li>
   <li><strong>Command-line tools.</strong> Describe I/O with <a href="language_guide.html#purity-effects-and-prog"><code>Prog</code></a>  and let the runtime execute it. Zafu&rsquo;s  <a href="https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu">JSON formatter</a>  reads input, parses it and writes formatted output.</li>
 </ul>
 <h2><a href="#which-version-am-i-reading-" name="which-version-am-i-reading-" class="anchor"><span class="anchor-link"></span></a>Which version am I reading?</h2>
 <p>This site follows <code>main</code> and includes <a href="core_alpha_10.html">changes for core_alpha 10</a>. The <a href="getting_started.html">quickstart</a> uses the released <a href="https://github.com/johnynek/bosatsu/releases/tag/v0.0.71">Bosatsu 0.0.71</a> and <code>core_alpha</code> 9.0.2.</p>
+<p>See the <a href="faq.html">FAQ</a> for what runs in the browser, when to use Bazel and how to work with Python.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/index.md">Page source</a>

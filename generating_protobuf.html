@@ -37,7 +37,9 @@ Bosatsu
 <ul>
   <li><a href="start.html" class="page">Start here</a>
   <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
     <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
@@ -59,7 +61,7 @@ Bosatsu
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
   <ul>
-    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
     <li><a href="generating_protobuf.html" class="active page">Generating Protobuf from Bosatsu Values</a></li>
     <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
     <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
@@ -86,6 +88,7 @@ Bosatsu
   <li><a href="generating_protobuf.html#generating-protobuf-from-bosatsu-values" class="header">Generating Protobuf from Bosatsu Values</a>
   <ul>
     <li><a href="generating_protobuf.html#quick-start" class="header">Quick Start</a></li>
+    <li><a href="generating_protobuf.html#encode-a-message" class="header">Encode a message</a></li>
     <li><a href="generating_protobuf.html#numeric-fields" class="header">Numeric fields</a></li>
     <li><a href="generating_protobuf.html#notes" class="header">Notes</a></li>
   </ul></li>
@@ -100,7 +103,7 @@ Bosatsu
 </ul></nav>
 <article>
 <h1><a href="#generating-protobuf-from-bosatsu-values" name="generating-protobuf-from-bosatsu-values" class="anchor"><span class="anchor-link"></span></a>Generating Protobuf from Bosatsu Values</h1>
-<p>The <code>protoc-gen-bosatsu</code> plugin generates protobuf codecs for Bosatsu.</p>
+<p>Use the <code>protoc-gen-bosatsu</code> plugin when a consumer expects a binary protobuf message. You can take the same shop configuration used for <a href="generating_json.html#write-json">JSON</a> and <a href="generating_json.html#write-yaml">YAML</a> and <a href="#encode-a-message">encode it as an <code>AppConfig</code></a>.</p>
 <p>The plugin generates Bosatsu <code>struct</code>/<code>enum</code> models from <code>.proto</code> files and also emits two codec functions for each message.</p>
 <ul>
   <li><code>encode_&lt;Message&gt;: &lt;Message&gt; -&gt; Bosatsu/Bytes::Bytes</code></li>
@@ -111,14 +114,11 @@ Bosatsu
 <p>With Bazel, <code>bosatsu_protobuf</code> generates one Bosatsu package per logical proto import path. For example, <code>demo/v1/user_profile.proto</code> becomes <code>Proto/Demo/V1/UserProfile</code>. The standalone plugin below continues to use the protobuf package name.</p>
 <p>The generated codecs use <code>Bosatsu/Proto/Wire</code>, so they run in JVM eval, Python transpile, and C transpile flows without linking protobuf runtime libraries in those targets.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick Start</h2>
-<ol>
-  <li>Build the CLI assembly.</li>
-</ol>
+<p>Start in a <a href="contribute.html#work-from-a-checkout">Bosatsu checkout</a> on <code>main</code> with the protobuf compiler (<code>protoc</code>) on your path. This example uses the compiler plugin and core library from that checkout together.</p>
+<p>Build the CLI assembly.</p>
 <pre class="prettyprint"><code class="language-bash">sbt cli/assembly
 </code></pre>
-<ol>
-  <li>Run <code>protoc</code> with the Bosatsu plugin.</li>
-</ol>
+<p>Run <code>protoc</code> with the Bosatsu plugin on the <a href="https://github.com/johnynek/bosatsu/blob/main/core/src/test/resources/protobuf/config_v1.proto">example schema</a>.</p>
 <pre class="prettyprint"><code class="language-bash">generated_dir=&quot;$(mktemp -d)&quot;
 protoc \
   --plugin=protoc-gen-bosatsu=./protoc-gen-bosatsu \
@@ -127,28 +127,56 @@ protoc \
   core/src/test/resources/protobuf/config_v1.proto
 </code></pre>
 <p>The wrapper runs <code>./bosatsuj tool protoc-plugin</code>. The Node CLI also supports <code>./bosatsu_node tool protoc-plugin</code>. The protobuf package <code>config.v1</code> becomes <code>Proto/Config/V1</code>. Regenerate existing clients when upgrading to core_alpha 10 to pick up the new byte conversions and fixed-width integer types.</p>
-<ol>
-  <li>Check the generated package against the local library sources.</li>
-</ol>
+<p>Check the generated package against the local library sources.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj tool check \
   --input_all_subdir test_workspace \
   --input_all_subdir &quot;$generated_dir&quot;
 </code></pre>
-<ol>
-  <li>Decode a message and verify the encoding of its nonzero <code>replicas</code> field.  The first byte encodes field 2 with wire type 0. The second is its value.</li>
-</ol>
-<pre class="prettyprint"><code class="language-bosatsu">package ConfigExample
+<h2><a href="#encode-a-message" name="encode-a-message" class="anchor"><span class="anchor-link"></span></a>Encode a message</h2>
+<p>After the <a href="#quick-start">quick start</a>, keep the same shell open so <code>generated_dir</code> still points to the generated package. The checkout includes <a href="why_bosatsu.html#try-changing-a-rule">the shop configuration</a> and the following example in <code>docs/examples/config/</code>.</p>
+<p><code>ConfigExample</code> imports the shop&rsquo;s <code>production</code> record. The generated <code>AppConfig</code> has more fields, so we give the unused fields their proto3 defaults. The replica counts <code>1</code> and <code>3</code> both fit <code>uint32</code>. For counts from an external source, check the range before converting.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/config/ConfigExample.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package ConfigExample
 
-from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List
-from Proto/Config/V1 import encode_AppConfig, decode_AppConfig
+from MyLib/Config import Config, production
+from Proto/Config/V1 import (
+  AppConfig, AppConfigTransportNotSet, ModeUnspecified,
+  encode_AppConfig, decode_AppConfig,
+)
+from Bosatsu/Bytes import bytes_to_Int_List
+from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
 
-payload = int_List_to_Bytes([16, 3])
-roundtrip_ok = match decode_AppConfig(payload):
-  case Some(value): bytes_to_Int_List(encode_AppConfig(value)) matches [16, 3]
-  case None: False
+Config { name, replicas } = production
+message = AppConfig {
+  name,
+  replicas: int_low_bits_to_Int64(replicas),
+  weights: [],
+  mode: ModeUnspecified,
+  ratio: 0.0,
+  epsilon: 0.0,
+  labels: [],
+  transport: AppConfigTransportNotSet,
+}
 
-test = Assertion(roundtrip_ok, &quot;replicas round trip&quot;)
+payload = encode_AppConfig(message)
+octets = bytes_to_Int_List(payload)
+roundtrip = match decode_AppConfig(payload):
+  case Some(AppConfig { name: &quot;shop&quot;, replicas: n, ... }):
+    int64_to_Int(n) matches 3
+  else: False
+
+tests = TestSuite(&quot;shop config&quot;, [
+  Assertion(octets matches [10, 4, 115, 104, 111, 112, 16, 3], &quot;wire bytes&quot;),
+  Assertion(roundtrip, &quot;decode shop and its replica count&quot;),
+])</code></pre>
+<p><code>payload</code> is the binary <code>Bytes</code> value to send to the consumer. The test converts it to a list so you can see the individual bytes. <code>10, 4</code> introduces field 1 and its four bytes of text, <code>shop</code>. <code>16, 3</code> encodes field 2 and its value, three replicas.</p>
+<p>Run the tests from the checkout root.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsuj tool test \
+  --input_all_subdir test_workspace \
+  --input_all_subdir &quot;$generated_dir&quot; \
+  --input_dir docs/examples/config \
+  --test_package ConfigExample
 </code></pre>
+<p>Both tests should pass. The first checks the bytes emitted by this encoder. The second checks that decoding recovers the name and count.</p>
 <h2><a href="#numeric-fields" name="numeric-fields" class="anchor"><span class="anchor-link"></span></a>Numeric fields</h2>
 <p>The generated models and <code>Bosatsu/Proto/Wire</code> use <code>Bosatsu/Num/Int64</code> for integer values, including enum numbers and raw numeric bits. Field numbers, lengths and byte offsets still use <code>Int</code>.</p>
 <table>

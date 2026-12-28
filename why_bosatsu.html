@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why Bosatsu? · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/why_bosatsu.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="active page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="why_bosatsu.html#why-bosatsu-" class="header">Why Bosatsu?</a>
+  <ul>
+    <li><a href="why_bosatsu.html#try-changing-a-rule" class="header">Try changing a rule</a></li>
+    <li><a href="why_bosatsu.html#use-the-result" class="header">Use the result</a></li>
+    <li><a href="why_bosatsu.html#what-can-i-tell-from-one-file-" class="header">What can I tell from one file?</a></li>
+    <li><a href="why_bosatsu.html#how-does-bosatsu-compare-" class="header">How does Bosatsu compare?</a></li>
+    <li><a href="why_bosatsu.html#when-is-bosatsu-a-poor-fit-" class="header">When is Bosatsu a poor fit?</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="start.html">Start here</a></li>
+  <li>Why Bosatsu?</li>
+</ul></nav>
+<article>
+<h1><a href="#why-bosatsu-" name="why-bosatsu-" class="anchor"><span class="anchor-link"></span></a>Why Bosatsu?</h1>
+<p>Bosatsu is a statically typed functional language. It helps you answer two questions when you change a rule. <strong>Did I cover every case? What can this change affect?</strong></p>
+<p>Consider a shop that runs one copy of its service in preview and three in production. Two lines of YAML are enough to describe production. Now the team adds a staging environment. Should staging inherit the production settings, or should someone choose a capacity for it?</p>
+<h2><a href="#try-changing-a-rule" name="try-changing-a-rule" class="anchor"><span class="anchor-link"></span></a>Try changing a rule</h2>
+<p>Paste this package into the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> and click <strong>evaluate</strong>. Look for <code>name: &#39;shop&#39;</code> and <code>replicas: 3</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/config/Config.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Config
+
+export (Config(), production)
+
+enum Environment: Preview, Production
+struct Config(name: String, replicas: Int)
+
+def replicas(env: Environment) -&gt; Int:
+  match env:
+    case Preview: 1
+    case Production: 3
+
+test = Assertion(
+  replicas(Production) matches 3,
+  &quot;production needs three copies&quot;
+)
+
+production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</code></pre>
+<p>Try two changes, one at a time.</p>
+<ol>
+  <li><strong>Add <code>Staging</code> to <code>Environment</code>.</strong> Click <strong>evaluate</strong> again. The  compiler reports <code>non-total match, missing: Staging</code>. Even though  the last line still asks for production, <code>replicas</code> promises an  answer for every environment. Add <code>case Staging: 2</code> to make that  decision explicit.</li>
+  <li><strong>Change the production count to <code>30</code>.</strong> Evaluation succeeds. Both  <code>3</code> and <code>30</code> are integers. Click <strong>test</strong> and the assertion catches  the extra zero. Put <code>3</code> back and run the test again.</li>
+</ol>
+<p>The compiler checks that every environment has a count. The test records the count the shop actually wants. The deployment system still decides whether it has capacity to run those copies.</p>
+<h2><a href="#use-the-result" name="use-the-result" class="anchor"><span class="anchor-link"></span></a>Use the result</h2>
+<p>Keep the decision in <code>replicas</code> and choose the output your consumer needs.</p>
+<ul>
+  <li><a href="generating_json.html#write-json">Write JSON</a> for a service that  expects <code>{&quot;name&quot;: &quot;shop&quot;, &quot;replicas&quot;: 3}</code>.</li>
+  <li><a href="generating_json.html#write-yaml">Write YAML</a> for a deployment file  from the same <code>production</code> value.</li>
+  <li><a href="generating_protobuf.html#encode-a-message">Encode a protobuf message</a>  when another program already defines the fields in a <code>.proto</code> schema.  The example maps <code>production</code> into the generated <code>AppConfig</code> type and  checks the bytes by decoding them.</li>
+</ul>
+<p>If several teams need the rule, <a href="publishing.html">publish a library</a>. The <code>export</code> line lets clients use <code>production</code> and take a <code>Config</code> apart. To let clients compute their own configurations, you can also export <code>Environment()</code> and <code>replicas</code>.</p>
+<p>For an executable, keep the rule pure and use <a href="already_functional.html#where-effects-run"><code>Prog</code> and <code>Main</code></a> for the part that reads input or writes a file. See how <a href="https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu">Zafu&rsquo;s JSON formatter</a> separates formatting from terminal I/O.</p>
+<h2><a href="#what-can-i-tell-from-one-file-" name="what-can-i-tell-from-one-file-" class="anchor"><span class="anchor-link"></span></a>What can I tell from one file?</h2>
+<p>Imagine reviewing a change to <code>replicas</code>. Could it read an environment variable, update a global counter or wait for a network request?</p>
+<p>The type <code>Environment -&gt; Int</code> tells you the function computes a number from its input. Values are immutable. Pure functions can&rsquo;t perform I/O or throw exceptions, and the compiler checks that recursive calls make progress. You can call the function in a test without setting up the deployment environment.</p>
+<p>You can also trace each name. <code>Config</code> comes from this file. <code>Int</code> and <code>Assertion</code> come from the built-in <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>. If you move <code>replicas</code> to another package, the file that uses it must name the import. See the <a href="design.html">design philosophy</a> for the reason Bosatsu is stricter about names than type annotations.</p>
+<h2><a href="#how-does-bosatsu-compare-" name="how-does-bosatsu-compare-" class="anchor"><span class="anchor-link"></span></a>How does Bosatsu compare?</h2>
+<table>
+  <thead>
+    <tr>
+      <th>If you know </th>
+      <th>What to look for in Bosatsu </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><a href="https://docs.python.org/3/library/typing.html">Python</a> </td>
+      <td>Indentation and comprehensions carry over. Bosatsu checks types before evaluation and can infer types you leave out. Try <a href="pythonistas.html">Bosatsu for Pythonistas</a>. </td>
+    </tr>
+    <tr>
+      <td><a href="https://bazel.build/rules/language">Starlark in Bazel</a> </td>
+      <td>Both use Python-like syntax for configuration. Bosatsu checks types statically, keeps lists immutable and allows recursion when the compiler can prove it terminates. </td>
+    </tr>
+    <tr>
+      <td><a href="https://docs.dhall-lang.org/howtos/How-to-translate-recursive-code-to-Dhall.html">Dhall</a> </td>
+      <td>Both check termination. In Bosatsu you can define a recursive tree type and use <code>recur</code> directly on its children. </td>
+    </tr>
+    <tr>
+      <td><a href="https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-260003.3">Haskell</a> </td>
+      <td>Pure functions and explicit effects will feel familiar. Bosatsu functions take a fixed number of arguments. To add five to each price, pass <code>n -&gt; add(n, 5)</code> to <code>map_List</code>. </td>
+    </tr>
+    <tr>
+      <td><a href="https://docs.scala-lang.org/tour/classes.html">Scala</a> </td>
+      <td>You can chain calls with dots. In Bosatsu, <code>order.price()</code> calls the function <code>price</code> in scope. The type of <code>order</code> has no methods. </td>
+    </tr>
+    <tr>
+      <td><a href="https://doc.rust-lang.org/book/ch06-02-match.html">Rust</a> </td>
+      <td>Enums and exhaustive matches work much the same way. In Bosatsu you can reuse the original value after matching on it without managing ownership. </td>
+    </tr>
+    <tr>
+      <td><a href="https://guide.elm-lang.org/architecture/">Elm</a> </td>
+      <td>You can write a pure update function that computes a new model. Where Elm applications return commands to the runtime, Bosatsu programs describe effects with <code>Prog</code>. </td>
+    </tr>
+    <tr>
+      <td><a href="https://tour.gleam.run/functions/pipelines/">Gleam</a> </td>
+      <td>A pipeline can pass its result to the next function&rsquo;s first argument. Bosatsu puts that argument before the dot, as in <code>prices.foldl_List(0, add)</code>. </td>
+    </tr>
+  </tbody>
+</table>
+<p>If you&rsquo;re comfortable with functional programming, <a href="already_functional.html">Already Functional?</a> walks through arity, sequencing and recursion in one checkout.</p>
+<h2><a href="#when-is-bosatsu-a-poor-fit-" name="when-is-bosatsu-a-poor-fit-" class="anchor"><span class="anchor-link"></span></a>When is Bosatsu a poor fit?</h2>
+<ul>
+  <li><strong>A short, static file.</strong> If you only need two literal settings,  keeping the YAML may be simpler. A generator pays off when several  files share a rule or need to change together.</li>
+  <li><strong>A project built around a specific library.</strong> Check the  <a href="generated/core_alpha/index.html">available packages</a> first. The  ecosystem is small. If a Python SDK does most of the work, keeping  that part in Python and exchanging JSON can be easier.</li>
+  <li><strong>An algorithm whose termination argument is hard to express.</strong>  The compiler can reject a function you know terminates. You may  need to change the data structure, supply a step limit or describe  an ongoing process with <code>Prog</code>.</li>
+</ul>
+<p>Try <a href="getting_started.html">running a project locally</a> or read the <a href="faq.html">FAQ</a> for the limits of the guarantees.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/why_bosatsu.md">Page source</a>
+<span>Next <a href="getting_started.html">Getting started</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frequently asked questions · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/faq.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="active page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="faq.html#frequently-asked-questions" class="header">Frequently asked questions</a>
+  <ul>
+    <li><a href="faq.html#getting-started" class="header">Getting started</a></li>
+    <li><a href="faq.html#termination-and-effects" class="header">Termination and effects</a></li>
+    <li><a href="faq.html#reading-a-package" class="header">Reading a package</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="start.html">Start here</a></li>
+  <li>Frequently asked questions</li>
+</ul></nav>
+<article>
+<h1><a href="#frequently-asked-questions" name="frequently-asked-questions" class="anchor"><span class="anchor-link"></span></a>Frequently asked questions</h1>
+<h2><a href="#getting-started" name="getting-started" class="anchor"><span class="anchor-link"></span></a>Getting started</h2>
+<h3><a href="#when-would-i-choose-bosatsu-" name="when-would-i-choose-bosatsu-" class="anchor"><span class="anchor-link"></span></a>When would I choose Bosatsu?</h3>
+<p>Consider it when you want the compiler to help you find missing cases as requirements change. If you add a delivery method, you probably want to revisit pricing. A function that lists each method in a <code>match</code> makes that easy to check. <a href="start.html">Try the change</a> or see <a href="why_bosatsu.html#how-does-bosatsu-compare-">how Bosatsu compares with other languages</a>.</p>
+<h3><a href="#what-runs-in-the-browser-" name="what-runs-in-the-browser-" class="anchor"><span class="anchor-link"></span></a>What runs in the browser?</h3>
+<p>The <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> works with a single source file and the built-in <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>. Click <strong>evaluate</strong> to see the final value and its type, or <strong>test</strong> to run the package&rsquo;s test. Both <a href="learn.html">introductory tours</a> work there. Use a <a href="getting_started.html">local project</a> for multiple files, library dependencies and command-line programs.</p>
+<h3><a href="#which-format-should-i-generate-" name="which-format-should-i-generate-" class="anchor"><span class="anchor-link"></span></a>Which format should I generate?</h3>
+<p>Start with what the next program reads. For a text file, you can <a href="generating_json.html#write-json">write JSON</a> and <a href="generating_json.html#write-yaml">write YAML</a> from the same record. If another team gives you a <code>.proto</code> file, use it to generate Bosatsu types, then <a href="generating_protobuf.html#encode-a-message">encode a protobuf message</a> with the generated functions. The schema supplies field numbers and wire types that a record&rsquo;s field names alone can&rsquo;t tell you.</p>
+<h3><a href="#do-i-need-bazel-" name="do-i-need-bazel-" class="anchor"><span class="anchor-link"></span></a>Do I need Bazel?</h3>
+<p>The <a href="projects.html#use-the-standalone-cli">standalone CLI</a> can create a project, fetch dependencies, run tests and package a release. Use <a href="bazel.html">Bazel</a> when you want those steps in an existing build graph, for instance to rebuild a binary when a library changes. Check the compiler version at the start of each tutorial.</p>
+<h3><a href="#can-i-use-python-libraries-directly-" name="can-i-use-python-libraries-directly-" class="anchor"><span class="anchor-link"></span></a>Can I use Python libraries directly?</h3>
+<p>Bosatsu has its own types and package system. <a href="transpile_python.html">Compiling to Python</a> produces Python modules from Bosatsu source. A Bosatsu <code>import</code> still refers to a Bosatsu package. If your application already uses a Python library, one way to connect the two is to generate JSON and load it with Python&rsquo;s <code>json.load</code>.</p>
+<h2><a href="#termination-and-effects" name="termination-and-effects" class="anchor"><span class="anchor-link"></span></a>Termination and effects</h2>
+<h3><a href="#what-does-totality-buy-me-" name="what-does-totality-buy-me-" class="anchor"><span class="anchor-link"></span></a>What does totality buy me?</h3>
+<p>Suppose you ask for the first item of a list. What should you get when the list is empty? A pure function that accepts any <code>List[a]</code> has to answer that question. It can&rsquo;t throw an exception or loop forever to avoid returning a value.</p>
+<p><code>Option[a]</code> makes both answers visible to the caller. Paste this into the browser to see <code>None</code> and <code>Some(5)</code> together.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def first(items: List[a]) -&gt; Option[a]:
+  match items:
+    case []: None
+    case [head, *_]: Some(head)
+
+results = (first([]: List[Int]), first([5, 10]))
+</code></pre>
+<p>Another design is to require the first item as a separate argument. Then callers have to show that they have one. Choosing between these APIs is part of the design of your program.</p>
+<h3><a href="#can-a-terminating-function-still-run-out-of-resources-" name="can-a-terminating-function-still-run-out-of-resources-" class="anchor"><span class="anchor-link"></span></a>Can a terminating function still run out of resources?</h3>
+<p>Yes. A set of 50 items has more than a quadrillion subsets. The compiler can prove that listing them all terminates without promising that you have enough time, heap or stack to finish it.</p>
+<h3><a href="#how-do-i-replace-a-mutable-loop-" name="how-do-i-replace-a-mutable-loop-" class="anchor"><span class="anchor-link"></span></a>How do I replace a mutable loop?</h3>
+<p>Use a comprehension to build a list, a fold to combine its elements, or a <code>loop</code> with an accumulator to stop early. Each step passes the next state to the next call. The compiler checks that the call is in tail position and the arguments make progress.</p>
+<p><code>loop</code> uses constant stack space for self-calls. Generally reserve direct non-tail <code>recur</code> for depths at most logarithmic in the size of one argument, as in a balanced tree. For deeper recursion, see <a href="recursion.html#defer-pure-recursion">how to defer work with <code>Eval</code></a> and <a href="recursion.html#sequence-effects">how to sequence effects with <code>Prog</code></a>.</p>
+<h3><a href="#can-i-write-an-interpreter-or-a-server-loop-" name="can-i-write-an-interpreter-or-a-server-loop-" class="anchor"><span class="anchor-link"></span></a>Can I write an interpreter or a server loop?</h3>
+<p>Yes. Separate <strong>one step</strong> from <strong>how long to keep going</strong>. A pure interpreter can take a step budget and return either a result or a state to resume. This lets a caller pause it after 1,000 steps.</p>
+<p>For an ongoing program, use <a href="generated/core_alpha/Bosatsu/Prog.html#value-recursive"><code>recursive</code></a> from <code>Bosatsu/Prog</code> to describe a loop that reads input, handles it and waits again. Building that description terminates. Running it can block on input or continue indefinitely. <a href="already_functional.html#where-effects-run"><code>Main</code></a> connects the description to the runtime. The available I/O operations depend on the <a href="generated/core_alpha/index.html">libraries and runtime</a>.</p>
+<h2><a href="#reading-a-package" name="reading-a-package" class="anchor"><span class="anchor-link"></span></a>Reading a package</h2>
+<h3><a href="#why-do-i-have-to-import-names-when-the-compiler-can-infer-types-" name="why-do-i-have-to-import-names-when-the-compiler-can-infer-types-" class="anchor"><span class="anchor-link"></span></a>Why do I have to import names when the compiler can infer types?</h3>
+<p>An explicit import tells a reader where a definition comes from without asking an editor or running the compiler. The compiler can infer a result type from a call. If you write the type&rsquo;s name in an annotation, that name must be in scope too. The <a href="language_guide.html#source-files-and-packages">package examples</a> show when a dependency also becomes part of the public interface.</p>
+<h3><a href="#does-a-dot-call-a-method-" name="does-a-dot-call-a-method-" class="anchor"><span class="anchor-link"></span></a>Does a dot call a method?</h3>
+<p><code>order.price()</code> calls <code>price(order)</code>. Look for <code>price</code> in the current package and its imports. Bosatsu has no instance methods, so you can use this spelling even when someone else defined <code>Order</code>. The import or local definition tells you which function runs. <a href="idiomatic_bosatsu.html#keep-calls-shallow">Dots and <code>&lt;-</code></a> both help keep nested calls easy to read.</p>
+<h3><a href="#where-do-operators-come-from-" name="where-do-operators-come-from-" class="anchor"><span class="anchor-link"></span></a>Where do operators come from?</h3>
+<p>Operators are functions. <code>operator + = add</code> gives integer addition an infix spelling. There is no universal <code>==</code>. For example, two orders can have the same price and different delivery methods. Choose what equality means for your use case. See <a href="pythonistas.html#make-operations-explicit">how to define and pass operators</a>.</p>
+<h3><a href="#which-value-will-the-compiler-evaluate-" name="which-value-will-the-compiler-evaluate-" class="anchor"><span class="anchor-link"></span></a>Which value will the compiler evaluate?</h3>
+<p><code>./bosatsu eval --main MyLib/Delivery</code> selects the final top-level value, whatever its name. Use <code>MyLib/Delivery::quote</code> to choose an export by name. On the development compiler, <a href="debugging_with_show.html#discover-stable-values-with-summary"><code>show --summary</code></a> lists the exports, selected test and final value. See <a href="debugging_with_eval.html#finding-values-to-inspect">debugging with <code>eval</code></a> for the selection rules.</p>
+<h3><a href="#what-does-bosatsu-mean-" name="what-does-bosatsu-mean-" class="anchor"><span class="anchor-link"></span></a>What does Bosatsu mean?</h3>
+<p>Bosatsu (菩薩) is the Japanese word for a bodhisattva, someone who seeks enlightenment for the benefit of others. Read more about the <a href="design.html">goals of the language</a>.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/faq.md">Page source</a>
+<span>Next <a href="learn.html">Learn</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

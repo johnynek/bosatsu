@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Generating JSON from Bosatsu Values · Bosatsu Documentation</title>
+<title>Generating JSON and YAML · Bosatsu Documentation</title>
 <meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
 <link rel="canonical" href="https://johnynek.github.io/bosatsu/generating_json.html">
 <link rel="stylesheet" href="css/bosatsu.css">
@@ -37,7 +37,9 @@ Bosatsu
 <ul>
   <li><a href="start.html" class="page">Start here</a>
   <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
     <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
@@ -59,7 +61,7 @@ Bosatsu
   </ul></li>
   <li><a href="guides.html" class="page">How-to guides</a>
   <ul>
-    <li><a href="generating_json.html" class="active page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_json.html" class="active page">Generating JSON and YAML</a></li>
     <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
     <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
     <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
@@ -83,9 +85,11 @@ Bosatsu
 <details open>
 <summary>On this page</summary>
 <ul>
-  <li><a href="generating_json.html#generating-json-from-bosatsu-values" class="header">Generating JSON from Bosatsu Values</a>
+  <li><a href="generating_json.html#generating-json-and-yaml" class="header">Generating JSON and YAML</a>
   <ul>
     <li><a href="generating_json.html#quick-start" class="header">Quick start</a></li>
+    <li><a href="generating_json.html#write-json" class="header">Write JSON</a></li>
+    <li><a href="generating_json.html#write-yaml" class="header">Write YAML</a></li>
     <li><a href="generating_json.html#command-reference" class="header">Command reference</a></li>
     <li><a href="generating_json.html#encoding-shape" class="header">Encoding shape</a></li>
     <li><a href="generating_json.html#option-behavior" class="header"><code>Option</code> behavior</a></li>
@@ -100,30 +104,54 @@ Bosatsu
 <nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
   <li><a href="index.html">Bosatsu Documentation</a></li>
   <li><a href="guides.html">How-to guides</a></li>
-  <li>Generating JSON from Bosatsu Values</li>
+  <li>Generating JSON and YAML</li>
 </ul></nav>
 <article>
-<h1><a href="#generating-json-from-bosatsu-values" name="generating-json-from-bosatsu-values" class="anchor"><span class="anchor-link"></span></a>Generating JSON from Bosatsu Values</h1>
-<p>Bosatsu can be used as a typed configuration language and then rendered to JSON with <code>json</code>.</p>
-<p>This page focuses on <code>json</code> (not <code>tool json</code>).</p>
+<h1><a href="#generating-json-and-yaml" name="generating-json-and-yaml" class="anchor"><span class="anchor-link"></span></a>Generating JSON and YAML</h1>
+<p>Use <code>json write</code> to turn a Bosatsu value into a file that another program can read. The CLI uses the type of the value to choose how to encode it. If your consumer expects a <code>.proto</code> schema, see <a href="generating_protobuf.html#encode-a-message">Generating protobuf</a>.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick start</h2>
-<ol>
-  <li>Typecheck as you iterate:</li>
-</ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj check --name core_alpha
+<p>In the <a href="getting_started.html">quickstart project</a>, save the package from <a href="why_bosatsu.html#try-changing-a-rule">Why Bosatsu?</a> as <code>src/MyLib/Config.bosatsu</code>. It uses only Predef and works with 0.0.71.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/config/Config.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Config
+
+export (Config(), production)
+
+enum Environment: Preview, Production
+struct Config(name: String, replicas: Int)
+
+def replicas(env: Environment) -&gt; Int:
+  match env:
+    case Preview: 1
+    case Production: 3
+
+test = Assertion(
+  replicas(Production) matches 3,
+  &quot;production needs three copies&quot;
+)
+
+production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</code></pre>
+<p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code> from the project root. The test checks the production replica count. The commands below select the exported <code>production</code> record by its package and value name.</p>
+<h2><a href="#write-json" name="write-json" class="anchor"><span class="anchor-link"></span></a>Write JSON</h2>
+<p>With <a href="#quick-start">the shop package</a> in place, run this command.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu json write --main MyLib/Config::production
 </code></pre>
-<ol>
-  <li>Generate JSON for a value:</li>
-</ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow
+<p>The record&rsquo;s field names become object keys. The replica count stays a number.</p>
+<pre class="prettyprint"><code class="language-json">{
+  &quot;name&quot;: &quot;shop&quot;,
+  &quot;replicas&quot;: 3
+}
 </code></pre>
-<ol>
-  <li>Generate YAML output for the same value (optional):</li>
-</ol>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow --yaml
+<p>Add <code>--output shop.json</code> to write the result to a file.</p>
+<h2><a href="#write-yaml" name="write-yaml" class="anchor"><span class="anchor-link"></span></a>Write YAML</h2>
+<p>Use <code>--yaml</code> with <a href="#quick-start">the same package</a>. Only the output format changes.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu json write --main MyLib/Config::production --yaml --output shop.yaml
 </code></pre>
+<p>Open <code>shop.yaml</code>. It contains the two fields below.</p>
+<pre class="prettyprint"><code class="language-yaml">name: shop
+replicas: 3
+</code></pre>
+<p>For a larger example, see how <a href="#full-commands-used-in-this-workflow-example">the GitHub Actions workflows</a> share helpers and model optional settings.</p>
 <h2><a href="#command-reference" name="command-reference" class="anchor"><span class="anchor-link"></span></a>Command reference</h2>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj json write [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] --main &lt;valueIdent&gt; [--yaml] [--output &lt;path&gt;]
+<pre class="prettyprint"><code class="language-bash">./bosatsu json write [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] --main &lt;valueIdent&gt; [--yaml] [--output &lt;path&gt;]
 </code></pre>
 <p>Common flags:</p>
 <ul>
@@ -195,7 +223,8 @@ run_tests = Step { name: Some(&quot;run tests&quot;), run: Some(&quot;sbt test&q
   <li>Non-regular recursive types, which recur at a larger type argument such as <code>enum Nest[a]: Done(a: a), More(x: Nest[(a, a)])</code>, are rejected.</li>
 </ul>
 <h2><a href="#full-commands-used-in-this-workflow-example" name="full-commands-used-in-this-workflow-example" class="anchor"><span class="anchor-link"></span></a>Full commands used in this workflow example</h2>
-<p>These are the exact commands used to generate the four workflow values modeled in this example:</p>
+<p>Compare <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Example/Json/Github/Workflows/Ci.bosatsu"><code>Ci.bosatsu</code></a> with <a href="https://github.com/johnynek/bosatsu/blob/main/.github/workflows/ci.yml"><code>ci.yml</code></a>. The <a href="https://github.com/johnynek/bosatsu/blob/main/cli/src/test/scala/dev/bosatsu/GithubWorkflowJsonParityTest.scala">workflow test</a> parses the generated JSON and the checked-in YAML and compares their values. This catches a missing job even if the resulting YAML is valid.</p>
+<p>These examples use the <a href="contribute.html#work-from-a-checkout">Bosatsu source checkout</a>. After <code>sbt cli/assembly</code>, run these commands at the repository root to render the four workflow values. Add <code>--yaml</code> for YAML output.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci::workflow
 ./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/CodecovMain::workflow
 ./bosatsuj json write --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/DeployWeb::workflow
