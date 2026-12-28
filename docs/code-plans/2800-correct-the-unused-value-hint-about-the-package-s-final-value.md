@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2800` Correct the unused-value hint about the package’s final value
-- Pending steps: `1`
-- Completed steps: `0`
+- Pending steps: `0`
+- Completed steps: `1`
 - Total steps: `1`
 
 ## Summary
@@ -27,7 +27,7 @@ The current hint can direct users to the same unused binding that was rejected: 
 
 ## Steps
 
-1. [ ] `step_1` Correct both hint variants and cover the two package layouts
+1. [x] `step_1` Correct both hint variants and cover the two package layouts
 
 In `core/src/main/scala/dev/bosatsu/PackageError.scala`, update the two hint lists inside `UnusedLets.message`. Keep the export and `_ = <expr>` suggestions. Replace the singular test suggestion with `use it from the selected test value (if any)` and the final-value suggestion with `use it from the final top-level value in source order (which may be a test)`; use `them` in the corresponding plural suggestions. Continue using `unusedValueMessage` without changing diagnostic structure or introducing another rendering mechanism.
 
@@ -52,3 +52,7 @@ The complete production edit inventory is the singular and plural hint lists in 
 - For the trailing-test reproduction, assert `unused value 'quote'`, no unused diagnostic for `test`, and the corrected singular guidance.
 - For the separate test and final-value fixture, assert unused diagnostics for `quote` and `spare`, the count of two, no unused diagnostics for `checks` or `result`, and the corrected plural guidance.
 - In the affected hint tests, reject `final non-test value` and the old suggestions directing users to bindings literally named `main` or `tests`; retain existing region and shared-block assertions.
+
+#### Completion Notes
+
+Updated both unused-value hint variants and added diagnostic regressions for a trailing test and separate selected-test/final-value roots. `git diff --check` passed. The step's `coreJVM/test:compile` spelling was rejected by sbt 2.1.4; equivalent slash-scoped test compilation and `ErrorMessageTest` commands passed.
