@@ -24,6 +24,17 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
   private def spellings(op: String): List[String] =
     List(op, s"<$op>", s"|$op|", s"$op.")
 
+  // Point both halves inward. Avoid the reserved arrows, shifts and
+  // existing full wrappers when adding a single angle.
+  private def inward(ops: List[String]): List[String] = {
+    val split = ops.length / 2
+    ops.zipWithIndex.map { case (op, index) =>
+      if (op == "-" || op.startsWith("<") || op.endsWith(">")) op
+      else if (index < split) s"$op>"
+      else s"<$op"
+    }
+  }
+
   private def expression(values: List[String], ops: List[String]): String =
     ops.zip(values.tail).foldLeft(values.head) { case (left, (op, right)) =>
       s"$left $op $right"
@@ -37,10 +48,10 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
       binding: String => String,
       expected: Value
   ): Unit = {
-    val aliases = ops.distinct.flatMap { op =>
-      spellings(op).map(name => s"operator $name = ${binding(op)}")
+    val variants = ops.map(spellings).transpose :+ mixed :+ inward(ops)
+    val aliases = variants.flatMap(_.zip(ops)).distinct.map { case (name, op) =>
+      s"operator $name = ${binding(op)}"
     }
-    val variants = ops.map(spellings).transpose :+ mixed
     val expressions = variants.map(expression(values, _))
     val source = aliases.mkString("", "\n", "\n") +
       expressions.mkString("main = [", ", ", "]\n")

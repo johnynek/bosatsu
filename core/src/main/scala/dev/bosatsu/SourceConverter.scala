@@ -783,20 +783,13 @@ final class SourceConverter(
           val result = (left, right).parMapN { (l, r) =>
             Expr.buildApp(opVar, l :: r :: Nil, node)
           }
-          // The parser reduces left on every conflict, so the conflicting
-          // pair is always a left child and its parent in this chain.
-          node.left match {
-            case prev: ApplyOp =>
-              import Operators.Grouping
-              Operators.grouping(prev.op.asString, node.op.asString) match {
-                case Grouping.Left | Grouping.Right => result
-                case conflict =>
-                  SourceConverter.addErrorKeepGoing(
-                    result,
-                    SourceConverter.AmbiguousOperators(prev, node, conflict)
-                  )
-              }
-            case _ => result
+          Operators.conflict(node) match {
+            case None => result
+            case Some((first, conflict, second)) =>
+              SourceConverter.addErrorKeepGoing(
+                result,
+                SourceConverter.AmbiguousOperators(node, first, second, conflict)
+              )
           }
         }
       case Binding(BindingStatement(pat, value, Padding(_, rest))) =>
@@ -3469,17 +3462,22 @@ object SourceConverter {
 
   object AmbiguousOperators {
     private[bosatsu] def apply(
-        left: ApplyOp,
         node: ApplyOp,
-        conflict: Operators.Grouping
+        left: ApplyOp,
+        right: ApplyOp,
+        conflict: Operators.Conflict
     ): AmbiguousOperators = {
       val first = left.op.asString
-      val second = node.op.asString
-      val reason =
-        if (conflict == Operators.Grouping.ChainedComparison)
+      val second = right.op.asString
+      val reason = conflict match {
+        case Operators.Conflict.ChainedComparison =>
           s"Comparisons `$first` and `$second` cannot be chained without parentheses."
-        else
+        case Operators.Conflict.Unrelated =>
           s"The relative precedence of `$first` and `$second` is undefined."
+        case Operators.Conflict.ReversedAngles =>
+          s"`$second` cannot follow `$first` without parentheses. " +
+            "At the same precedence, put one-sided `op>` operators before `<op` operators."
+      }
 
       // Do not retain trees in the error (diagnostic deduplication hashes
       // them), or reprint a growing prefix for every conflict in a chain.
@@ -3493,13 +3491,25 @@ object SourceConverter {
           case _ => expr.toDoc.render(80)
         }
 
+      // There can be other operators between the two one-sided angles.
+      // Keep that entire span in both suggestions, in source order.
+      def middle: String = conflict match {
+        case Operators.Conflict.ReversedAngles =>
+          node.foldInfix(_.toDoc) { (inner, l, r) =>
+            if (inner.opRegion.eqv(left.opRegion)) r
+            else if (inner.opRegion.eqv(right.opRegion)) l
+            else l space Doc.text(inner.op.asString) space r
+          }.render(80)
+        case _ => operand(left.right)
+      }
+
       val (a, b, c, example) =
         if (node.region.end - node.region.start > 120)
           ("a", "b", "c", " These examples use a, b and c as operands.")
         else
-          (operand(left.left), operand(left.right), operand(node.right), "")
+          (operand(left.left), middle, operand(right.right), "")
       new AmbiguousOperators(
-        node.opRegion,
+        right.opRegion,
         s"""$reason
            |Use parentheses to choose a grouping.$example
            |    ($a $first $b) $second $c

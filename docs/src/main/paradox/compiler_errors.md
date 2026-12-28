@@ -94,6 +94,31 @@ total = 2 ++ (3 * 4)
 test = Assertion(total.eq_Int(14), "multiply first")
 ```
 
+### One-sided angle operators
+
+```text
+`*>` cannot follow `<*` without parentheses.
+```
+
+```bosatsu
+operator <* = (x, _) -> x
+operator *> = (_, y) -> y
+result = 1 <* 2 *> 3
+```
+
+At the same precedence, every [trailing angle](language_functions.html#one-sided-angles)
+must come before every leading angle. Here `<*` keeps its left argument
+and `*>` keeps its right argument. Grouping `(1 <* 2) *> 3` gives `3`.
+To keep `1`, group the last two values.
+
+```bosatsu
+operator <* = (x, _) -> x
+operator *> = (_, y) -> y
+result = 1 <* (2 *> 3)
+
+test = Assertion(result matches 1, "keep the first value")
+```
+
 ### Unused value
 
 ```text

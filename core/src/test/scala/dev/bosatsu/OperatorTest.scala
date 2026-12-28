@@ -30,6 +30,7 @@ class OperatorTest extends ParserTestBase {
     parseSame("1&2^3&4", "(1 & 2) ^ (3 & 4)")
     parseSame("1 < 2 & 3", "1 < (2 & 3)")
     parseSame("1 | 2 <= 3", "(1 | 2) <= 3")
+    parseSame("1 << 2 >> 3", "(1 << 2) >> 3")
     parseSame("1 << 2 + 3 >> 4", "(1 << (2 + 3)) >> 4")
     parseSame("1 ** 2 ** 3", "1 ** (2 ** 3)")
     parseSame("-2 ** 2", "(-2) ** 2")
@@ -66,6 +67,29 @@ class OperatorTest extends ParserTestBase {
     parseSame("a + b -. c", "(a + b) -. c")
     parseSame("a <**> b |**| c **. d", "a <**> (b |**| (c **. d))")
     parseSame("a |+| b <-> c *. d", "(a |+| b) <-> (c *. d)")
+    parseSame("a +> b <* c <+ d", "(a +> (b <* c)) <+ d")
+    parseSame("a **> b <** c <**> d", "a **> (b <** (c <**> d))")
+    parseSame("f<$>x<*>y<*z", "((f <$> x) <*> y) <* z")
+    parseSame("a + f <$> b ** c", "a + (f <$> (b ** c))")
+  }
+
+  test("applicative operators group left and support surrounding delimiters") {
+    val source = """operator <$> = (f, x) -> f(x)
+                   |operator <*> = (f, x) -> f(x)
+                   |operator <* = (x, _) -> x
+                   |operator *> = (_, y) -> y
+                   |def plus(x): y -> add(x, y)
+                   |main = [
+                   |  plus <$> 2 <*> 3 <* 0,
+                   |  1 *> 2 <* 3,
+                   |  (1 <* 2) *> 3,
+                   |  1 <* (2 *> 3)
+                   |]
+                   |""".stripMargin
+    assertEquals(
+      TestUtils.evalUnnormalizedMain(source),
+      Value.VList(List(5, 2, 3, 1).map(Value.VInt(_)))
+    )
   }
 
   test("source order and local bindings determine which function an operator calls") {

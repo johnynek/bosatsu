@@ -159,8 +159,9 @@ Calls bind more tightly than infix operators, and the conditional
 `x if condition else y` binds more loosely. A sign on a number is part
 of the literal, so `-2 ** 2` groups as `(-2) ** 2`.
 
-For example, `a ** b ** c` means `a ** (b ** c)`. To check two bounds,
-write `low < x && x < high` with suitable operators in scope.
+For example, `a ** b ** c` means `a ** (b ** c)`, while `1 << 2 >> 3`
+means `(1 << 2) >> 3`. To check two bounds, write
+`low < x && x < high` with suitable operators in scope.
 Bosatsu rejects both `low < x < high` and `a === b === c`. If you mean
 to pass one comparison's result to another, group it explicitly, as in
 `(x < y) == flag`.
@@ -195,6 +196,29 @@ You can repeat any operator with no assigned precedence.
 `a >>= b >>= c` means `(a >>= b) >>= c`. To mix it with a different
 operator, [use parentheses](compiler_errors.html#ambiguous-operators)
 to choose between `(a >>= b) + c` and `a >>= (b + c)`.
+
+#### One-sided angles
+
+You can also put a single `<` before an operator from the table or a
+single `>` after it. For example, `<+` and `+>` group like `+`, and
+`<*` and `*>` group like `*`. The table and full wrappers take priority.
+The shifts `<<` and `>>` keep their usual rules, and `<-` and `->`
+remain reserved.
+
+Within a chain at the same precedence, put every `op>` before every
+`<op`. For example, `open *> value <* close` groups as
+`(open *> value) <* close`. In the other direction, choose explicitly
+between `(a <* b) *> c` and `a <* (b *> c)`.
+
+This rule applies even with other operators in between. In
+`a <+ b * c +> d`, the multiplication binds first and you still need
+parentheses to group `<+` and `+>`. A looser operator starts a new chain,
+so `a <* b + c *> d` means `(a <* b) + (c *> d)`.
+
+For applicative expressions, `<$>` has the same precedence as `<*>`,
+`<*` and `*>`. All four group to the left. For example,
+`f <$> x <*> y <* end` means `((f <$> x) <*> y) <* end`.
+The spelling `<**>` still groups like `**`.
 
 ## Left-apply syntax
 

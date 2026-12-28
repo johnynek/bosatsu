@@ -47,7 +47,7 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
     }
 
   test("infix errors accumulate with a left-associated recovery tree") {
-    val code = """first = a >>= b <$> c + d
+    val code = """first = a >>= b <~> c + d
                  |second = a < b + c <= d
                  |third = a =*= b =*= c
                  |""".stripMargin
@@ -59,10 +59,10 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
         assertEquals(conflicts.size, 3)
         assertEquals(
           conflicts.map(e => code.substring(e.region.start, e.region.end)),
-          List("<$>", "+", "<=")
+          List("<~>", "+", "<=")
         )
         assertEquals(program.lets.length, 3)
-        assert(conflicts(1).message.contains("((a >>= b) <$> c) + d"))
+        assert(conflicts(1).message.contains("((a >>= b) <~> c) + d"))
         assert(conflicts.last.message.contains("a < ((b + c) <= d)"))
       case other => fail(s"expected partial conversion, got $other")
     }
@@ -125,7 +125,9 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
   }
 
   test("only a repeated unknown spelling or parentheses resolve unknown precedence") {
-    List(">>=", "*>", ".+", "=*=", "<++>", "|!|", "?.", "<+>.", "+..").foreach { op =>
+    val unknown =
+      List(">>=", "++>", "<++", "<>", "$", ".+", "=*=", "<++>", "|!|", "?.", "<+>.", "+..")
+    unknown.foreach { op =>
       def errors(expr: String) = conversionErrors(s"main = $expr\n")
       assertEquals(errors(s"a $op b $op c"), Nil, op)
       assertEquals(errors(s"(a $op b) + c"), Nil, op)
@@ -135,6 +137,50 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
       assertEquals(errors(s"a $op b + c").size, 1, op)
       assertEquals(errors(s"a + b $op c").size, 1, op)
     }
+  }
+
+  test("one-sided angles point inward within each precedence level") {
+    List(
+      "a *> b <* c",
+      "a *> b *> c <$> d <*> e <* f <* g",
+      "a +> b <+ c",
+      "a <* b + c *> d",
+      "a <+ b *> c",
+      "a **> b ** c <** d",
+      "a << b >> c",
+      "a << b >>> c",
+      "a <* (b *> c)",
+      "(a <+ b) +> c"
+    ).foreach { expr =>
+      assertEquals(conversionErrors(s"main = $expr\n"), Nil, expr)
+    }
+
+    def check(first: String, middle: String, second: String): Unit = {
+      val code = s"main = a $first $middle $second z\n"
+      val errors = conversionErrors(code)
+      assertEquals(errors.size, 1, code)
+      val error = errors.head
+      assertEquals(error.region.start, code.lastIndexOf(second), code)
+      assert(error.message.contains(s"`$second` cannot follow `$first`"), code)
+      val left = s"(a $first $middle) $second z"
+      val right = s"a $first ($middle $second z)"
+      List(left, right).foreach { fix =>
+        assert(error.message.contains(fix), code)
+        assertEquals(conversionErrors(s"main = $fix\n"), Nil, fix)
+      }
+    }
+    check("<*", "b", "*>")
+    check("<*", "b <*> c <$> d", "*>")
+    check("<*", "b ** c", "/>")
+    check("<+", "b * c <+> d", "+>")
+    check("<**", "b ** c", "**>")
+  }
+
+  test("angle order checks are stack safe and recover across a long chain") {
+    val chain = "a <* b" + (" <*> c" * 5000) + " *> d <* e *> f"
+    val errors = conversionErrors(s"main = $chain\n")
+    assertEquals(errors.size, 2)
+    assert(errors.forall(_.message.length < 512))
   }
 
   test("comparisons require grouping unless a lower precedence operator separates them") {
