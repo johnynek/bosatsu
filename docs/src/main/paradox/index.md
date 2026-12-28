@@ -38,6 +38,9 @@ The result is `5`. Add `Express` to the enum and try again. The compiler
 flags the missing case in `fee` even though the call still asks for
 `Shipping`. [Finish the change and test it](start.html) in the browser.
 
+Build a checkout for the shop in [Bosatsu for Pythonistas](pythonistas.html)
+or take the [functional programming tour](already_functional.html).
+
 ## What can I build?
 
 - **Configuration.** Define a GitHub Actions workflow with typed records,

@@ -1,8 +1,8 @@
 # Writing Bosatsu in 5 minutes
 
-This page is for programmers who already know Python and immutable functional
-programming (Haskell/Scala style), and want the shortest path to writing useful
-Bosatsu.
+This quick tour assumes you know both Python and functional programming.
+For a step-by-step introduction, choose [Bosatsu for Pythonistas](pythonistas.html)
+or the [functional programming tour](already_functional.html).
 
 If you need repo/bootstrap setup first, see [Getting started](getting_started.html).
 For full syntax details, see the [Language guide](language_guide.html).
@@ -38,7 +38,9 @@ Top-order bits:
 
 1. Everything is immutable. You can shadow names, but not mutate values.
 2. Blocks are expressions: the last line is the return value.
-3. No `while`/mutation loops; use `match` for non-recursive branching, `loop` for tail recursion, `recur` only when non-tail recursion is required, plus direct recursion on `Int`, folds, or comprehensions.
+3. Use `match` to branch and a fold, comprehension or `loop` to iterate.
+   Non-tail `recur` consumes [stack space](recursion.html#stack-space-and-termination).
+   Generally keep the depth at most logarithmic in the size of one argument.
 4. No exceptions as control flow in normal code. Model errors in types.
 5. Side effects are explicit `Prog[...]` values, not implicit execution.
 

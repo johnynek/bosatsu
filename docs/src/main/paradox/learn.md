@@ -1,15 +1,24 @@
 # Learn
 
 @@@ index
+* [Bosatsu for Pythonistas](pythonistas.md)
+* [Already Functional?](already_functional.md)
 * [Writing Bosatsu in 5 minutes](writing_bosatsu_5_minutes.md)
 * [Language Guide](language_guide.md)
 * [Naming Bosatsu APIs](naming_conventions.md)
 * [Recursion in Bosatsu](recursion.md)
 @@@
 
-If you know Python and functional programming, take the
-[five-minute tour](writing_bosatsu_5_minutes.html). For a first encounter
-with pattern matching, [try a small change](start.html) in the browser.
+Start with the language you know. Both introductions end with the same
+checkout and four tests you can run in the browser.
+
+- [Bosatsu for Pythonistas](pythonistas.html) starts with a dataclass, a
+  list comprehension and a typo that gives a customer free shipping.
+- [Already Functional?](already_functional.html) starts with a fold and
+  shows how Bosatsu handles arity, continuations and termination.
+
+For a quick refresher, take the [five-minute tour](writing_bosatsu_5_minutes.html).
+For a first encounter with pattern matching, [try a small change](start.html).
 
 ## Reading a function
 
