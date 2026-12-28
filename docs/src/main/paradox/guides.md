@@ -1,7 +1,7 @@
 # How-to guides
 
 @@@ index
-* [Generating JSON](generating_json.md)
+* [Generating JSON and YAML](generating_json.md)
 * [Generating protobuf](generating_protobuf.md)
 * [Debugging with eval](debugging_with_eval.md)
 * [Files and directories](files_and_directories.md)
@@ -10,10 +10,11 @@
 
 ## Generate configuration
 
-- [Generate JSON or YAML](generating_json.html) from a typed value. The
-  worked example generates a GitHub Actions workflow.
-- [Generate Bosatsu types and codecs](generating_protobuf.html) from a
-  protobuf schema to encode and decode binary messages.
+- Write the shop's configuration as [JSON](generating_json.html#write-json)
+  or [YAML](generating_json.html#write-yaml). For a larger example, see
+  [the GitHub Actions workflows](generating_json.html#full-commands-used-in-this-workflow-example).
+- [Generate Bosatsu types and codecs](generating_protobuf.html#quick-start)
+  from a schema, then [encode and decode the same configuration as protobuf](generating_protobuf.html#encode-a-message).
 
 ## Test and debug
 

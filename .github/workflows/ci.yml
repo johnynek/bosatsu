@@ -63,6 +63,16 @@ jobs:
           ./bosatsuj tool check \
             --input_all_subdir test_workspace \
             --input_all_subdir "$generated_dir"
+          protoc \
+            --plugin=protoc-gen-bosatsu=./protoc-gen-bosatsu \
+            --bosatsu_out="$generated_dir" \
+            --proto_path=. \
+            core/src/test/resources/protobuf/config_v1.proto
+          ./bosatsuj tool test \
+            --input_all_subdir test_workspace \
+            --input_all_subdir "$generated_dir" \
+            --input_dir docs/examples/config \
+            --test_package ConfigExample
     timeout-minutes: 30
   treeSitter:
     needs: test

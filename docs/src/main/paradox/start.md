@@ -1,11 +1,15 @@
 # Start here
 
 @@@ index
+* [Why Bosatsu?](why_bosatsu.md)
 * [Getting started](getting_started.md)
+* [FAQ](faq.md)
 @@@
 
-Try a change in the [browser compiler](https://johnynek.github.io/bosatsu/compiler/).
-If you prefer to work locally, [install Bosatsu and run your first test](getting_started.html).
+Start with [Why Bosatsu?](why_bosatsu.html) if you're choosing a language,
+or try the exercise below in the [browser compiler](https://johnynek.github.io/bosatsu/compiler/).
+You can also [run your first test locally](getting_started.html).
+The [FAQ](faq.html) covers termination, I/O and tooling.
 
 ## Find a missing case
 

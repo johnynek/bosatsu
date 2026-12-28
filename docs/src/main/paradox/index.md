@@ -14,6 +14,7 @@ and command-line tools. Write functions with Python-like syntax and let the
 compiler check that every case is covered and recursion terminates.
 
 <p class="actions">
+  <a href="why_bosatsu.html">Why Bosatsu?</a>
   <a href="getting_started.html">Install locally</a>
   <a href="language_guide.html">Language guide</a>
 </p>
@@ -43,8 +44,10 @@ or take the [functional programming tour](already_functional.html).
 
 ## What can I build?
 
-- **Configuration.** Define a GitHub Actions workflow with typed records,
-  then [generate JSON or YAML](generating_json.html).
+- **Configuration.** Write a deployment rule once, then generate
+  [JSON](generating_json.html#write-json),
+  [YAML](generating_json.html#write-yaml) or a
+  [protobuf message](generating_protobuf.html#encode-a-message).
 - **Libraries.** [Build and distribute the delivery library](projects.html)
   with the standalone CLI or [use Bazel](bazel.html). See how
   [Zafu](https://github.com/johnynek/zafu/tree/main/src/Zafu) organizes
@@ -60,3 +63,6 @@ This site follows `main` and includes [changes for core_alpha 10](core_alpha_10.
 The [quickstart](getting_started.html) uses the released
 [Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releases/tag/v0.0.71)
 and `core_alpha` 9.0.2.
+
+See the [FAQ](faq.html) for what runs in the browser, when to use
+Bazel and how to work with Python.
