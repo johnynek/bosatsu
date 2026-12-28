@@ -41,6 +41,8 @@ Bosatsu
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="active page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -99,7 +101,7 @@ Bosatsu
 </ul></nav>
 <article>
 <h1><a href="#writing-bosatsu-in-5-minutes" name="writing-bosatsu-in-5-minutes" class="anchor"><span class="anchor-link"></span></a>Writing Bosatsu in 5 minutes</h1>
-<p>This page is for programmers who already know Python and immutable functional programming (Haskell/Scala style), and want the shortest path to writing useful Bosatsu.</p>
+<p>This quick tour assumes you know both Python and functional programming. For a step-by-step introduction, choose <a href="pythonistas.html">Bosatsu for Pythonistas</a> or the <a href="already_functional.html">functional programming tour</a>.</p>
 <p>If you need repo/bootstrap setup first, see <a href="getting_started.html">Getting started</a>. For full syntax details, see the <a href="language_guide.html">Language guide</a>.</p>
 <h2><a href="#1-minimal-file-shape" name="1-minimal-file-shape" class="anchor"><span class="anchor-link"></span></a>1) Minimal file shape</h2>
 <pre class="prettyprint"><code class="language-bosatsu">package Quick/Hello
@@ -129,7 +131,7 @@ tests = TestSuite(&quot;hello tests&quot;, [
 <ol>
   <li>Everything is immutable. You can shadow names, but not mutate values.</li>
   <li>Blocks are expressions: the last line is the return value.</li>
-  <li>No <code>while</code>/mutation loops; use <code>match</code> for non-recursive branching, <code>loop</code> for tail recursion, <code>recur</code> only when non-tail recursion is required, plus direct recursion on <code>Int</code>, folds, or comprehensions.</li>
+  <li>Use <code>match</code> to branch and a fold, comprehension or <code>loop</code> to iterate.  Non-tail <code>recur</code> consumes <a href="recursion.html#stack-space-and-termination">stack space</a>.  Generally keep the depth at most logarithmic in the size of one argument.</li>
   <li>No exceptions as control flow in normal code. Model errors in types.</li>
   <li>Side effects are explicit <code>Prog[...]</code> values, not implicit execution.</li>
 </ol>

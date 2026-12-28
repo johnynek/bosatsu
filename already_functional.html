@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Already Functional? · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/already_functional.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="active page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="already_functional.html#already-functional-" class="header">Already Functional?</a>
+  <ul>
+    <li><a href="already_functional.html#pass-a-function" class="header">Pass a function</a></li>
+    <li><a href="already_functional.html#read-as-a-final-argument" class="header">Read <code>&lt;-</code> as a final argument</a></li>
+    <li><a href="already_functional.html#show-what-gets-smaller" class="header">Show what gets smaller</a></li>
+    <li><a href="already_functional.html#budget-for-stack-space" class="header">Budget for stack space</a></li>
+    <li><a href="already_functional.html#put-the-checkout-together" class="header">Put the checkout together</a></li>
+    <li><a href="already_functional.html#where-effects-run" class="header">Where effects run</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li>Already Functional?</li>
+</ul></nav>
+<article>
+<h1><a href="#already-functional-" name="already-functional-" class="anchor"><span class="anchor-link"></span></a>Already Functional?</h1>
+<p>If you know Haskell, Scala or OCaml, you&rsquo;ll recognize the algebraic data types and folds. Three details change how you write the code. Functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions.</p>
+<p>Open the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a>. Replace the editor contents for each example and click <strong>evaluate</strong> to see the last binding and its type.</p>
+<h2><a href="#pass-a-function" name="pass-a-function" class="anchor"><span class="anchor-link"></span></a>Pass a function</h2>
+<p>A shop adds 5 to each order it ships. For now, ship both orders.</p>
+<pre class="prettyprint"><code class="language-bosatsu">shipped = n -&gt; add(n, 5)
+prices = [12, 8].map_List(shipped)
+bill = prices.foldl_List(0, add)
+</code></pre>
+<p>The result is <code>30</code>. Notice the two different uses of <code>add</code>.</p>
+<ul>
+  <li><code>map_List</code> needs a unary function. <code>add</code> has type <code>(Int, Int) -&gt; Int</code>,  so <code>add(5)</code> would be missing an argument. Write the lambda explicitly.  The call to <code>add</code> lets the compiler infer <code>Int -&gt; Int</code> for <code>shipped</code>.</li>
+  <li><code>foldl_List</code> takes a binary step, so you can pass <code>add</code> directly.  A function taking <strong>one pair</strong>, <code>((x, y)) -&gt; add(x, y)</code>, has the  wrong arity here, as does the curried <code>x -&gt; y -&gt; add(x, y)</code>.</li>
+</ul>
+<p>The dot just puts the first argument on the left. <code>prices.foldl_List(0, add)</code> calls <code>foldl_List(prices, 0, add)</code>. <a href="generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a> supplies all three functions. The name resolves in scope, with no method lookup on the list.</p>
+<h2><a href="#read-as-a-final-argument" name="read-as-a-final-argument" class="anchor"><span class="anchor-link"></span></a>Read <code>&lt;-</code> as a final argument</h2>
+<p>Here is the mapping step with the lambda body on its own line.</p>
+<pre class="prettyprint"><code class="language-bosatsu">prices = (
+  n &lt;- [12, 8].map_List()
+  add(n, 5)
+)
+</code></pre>
+<p>The result is <code>[17, 13]</code>. First expand the dot, then pass the rest of the block as the last argument. You get <code>map_List([12, 8], n -&gt; add(n, 5))</code>. The parentheses group the block, and <code>n</code> names one element at a time.</p>
+<p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_guide.html#left-apply-syntax">same syntax</a> works for both.</p>
+<h2><a href="#show-what-gets-smaller" name="show-what-gets-smaller" class="anchor"><span class="anchor-link"></span></a>Show what gets smaller</h2>
+<p>The second customer opts for free pickup, so the prices are now <code>[17, 8]</code>. To see what Bosatsu checks, write the sum two ways.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def sum_loop(xs: List[Int], acc: Int) -&gt; Int:
+  loop xs:
+    case []: acc
+    case [x, *rest]: sum_loop(rest, add(acc, x))
+
+def sum_recur(xs: List[Int]) -&gt; Int:
+  recur xs:
+    case []: 0
+    case [x, *rest]: add(x, sum_recur(rest))
+
+prices = [17, 8]
+sums = (sum_loop(prices, 0), sum_recur(prices))
+</code></pre>
+<p>Both sums are <code>25</code>. The signatures make the types explicit. In each nonempty case, <code>rest</code> is the tail of <code>xs</code>, one element shorter. The accumulator can grow because the compiler checks progress on <code>xs</code>.</p>
+<ul>
+  <li><code>loop</code> requires self-calls in tail position. The addition finishes  before the call, so each iteration can reuse the same stack frame.</li>
+  <li><code>recur</code> permits work after a self-call. Here each pending <code>add</code>  needs the result of <code>sum_recur(rest)</code>.</li>
+  <li>Use <code>match</code> for ordinary case analysis with no self-call.</li>
+</ul>
+<p>Try changing <code>sum_recur(rest)</code> to <code>sum_recur([x, *rest])</code>. The argument has the right type, but you&rsquo;ve rebuilt the entire input. The compiler reports that the argument isn&rsquo;t smaller.</p>
+<h2><a href="#budget-for-stack-space" name="budget-for-stack-space" class="anchor"><span class="anchor-link"></span></a>Budget for stack space</h2>
+<p>Both original functions terminate, but the call stack is finite. <code>sum_recur</code> can leave one addition waiting per list element. On a long list it can overflow the stack. <strong>Use <code>sum_loop</code> or <code>foldl_List</code> for this sum.</strong> Both use constant stack space.</p>
+<p>As a rule of thumb, use <code>recur</code> for direct non-tail calls only when the maximum depth is at most logarithmic in the size of one argument. A traversal of a balanced binary tree can visit all <code>n</code> nodes while keeping only <code>O(log n)</code> calls active. A skewed tree can go <code>n</code> levels deep.</p>
+<p>For deeper recursion that doesn&rsquo;t fit a loop, you can often defer pure calls with <code>Bosatsu/Eval</code> or sequence effectful steps with <code>Bosatsu/Prog</code>. <a href="recursion.html#stack-space-and-termination">See how to keep the call stack bounded</a>.</p>
+<h2><a href="#put-the-checkout-together" name="put-the-checkout-together" class="anchor"><span class="anchor-link"></span></a>Put the checkout together</h2>
+<p>Replace the editor contents with this package. <code>Order</code> is a product with a single constructor, so <code>price</code> can unpack it with a binding. <code>Delivery</code> is a sum, so <code>price</code> has a branch for each constructor. <code>read_order</code> handles arbitrary input strings with <code>Option[Order]</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Orders.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Orders
+
+enum Delivery: Pickup, Shipping
+struct Order(subtotal: Int, delivery: Delivery)
+
+def price(order: Order) -&gt; Int:
+  Order(subtotal, delivery) = order
+  match delivery:
+    case Pickup: subtotal
+    case Shipping: add(subtotal, 5)
+
+def read_order(subtotal: Int, label: String) -&gt; Option[Order]:
+  match label:
+    case &quot;pickup&quot;: Some(Order(subtotal, Pickup))
+    case &quot;shipping&quot;: Some(Order(subtotal, Shipping))
+    else: None
+
+def total(orders: List[Order]) -&gt; Int:
+  [price(order) for order in orders].foldl_List(0, add)
+
+orders = [Order(12, Shipping), Order(8, Pickup)]
+pickup = read_order(8, &quot;pickup&quot;)
+
+tests = TestSuite(&quot;checkout&quot;, [
+  Assertion(pickup matches Some(Order(8, Pickup)), &quot;read pickup&quot;),
+  Assertion(read_order(12, &quot;shiping&quot;) matches None, &quot;reject a typo&quot;),
+  Assertion(total([]).eq_Int(0), &quot;no orders&quot;),
+  Assertion(total(orders).eq_Int(25), &quot;one shipping fee&quot;),
+])
+
+bill = total(orders)</code></pre>
+<p>Click <strong>evaluate</strong> for <code>25</code> and <strong>test</strong> for four passing checks. The comprehension in <code>total</code> does the same mapping as <code>orders.map_List(price)</code>. Try combining the map and fold into a single traversal. Replace the body of <code>total</code> with this line and rerun the tests.</p>
+<pre class="prettyprint"><code class="language-bosatsu">  orders.foldl_List(0, (acc, order) -&gt; add(acc, price(order)))
+</code></pre>
+<p>One more rule matters as you experiment. The compiler checks that <a href="language_guide.html#value-usage-requirements">each top-level binding is used</a>. Here <code>tests</code> and <code>bill</code> are separate roots. The test runner finds the <code>Test</code> value, and the evaluator selects the final binding. A library can also <a href="library.html#split-the-packages">export names</a> for other packages.</p>
+<h2><a href="#where-effects-run" name="where-effects-run" class="anchor"><span class="anchor-link"></span></a>Where effects run</h2>
+<p>To print a bill, keep <code>total</code> pure and use its result to construct a <a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[err, a]</code></a>. This value describes a computation that can fail with <code>err</code> or succeed with <code>a</code>. You can build the description in a terminating function even when running it might wait for input indefinitely.</p>
+<p>In a project with the core library, <code>_ &lt;- println(&quot;paid&quot;).await()</code> followed by <code>pure(0)</code> expands to <code>await(println(&quot;paid&quot;), _ -&gt; pure(0))</code>. <a href="generated/core_alpha/Bosatsu/Prog.html#value-await"><code>await</code></a> is the <code>Prog</code> name for Scala&rsquo;s <code>flatMap</code> or Haskell&rsquo;s <code>&gt;&gt;=</code> (bind). Read <code>p.await(f)</code> as <code>p.flatMap(f)</code> or <code>p &gt;&gt;= f</code>. When <code>p</code> succeeds, its result goes to <code>f</code>, which returns the next program. If <code>p</code> fails, the error propagates and <code>f</code> is skipped. The <code>&lt;-</code> syntax supplies the continuation, just as it did for <code>map_List</code>.</p>
+<p><a href="generated/core_alpha/Bosatsu/Prog.html#type-main"><code>Main</code></a> wraps a function from command-line arguments to a program that returns an integer exit code. The <a href="bazel.html#connect-source-files-and-targets">shop&rsquo;s command-line example</a> uses <code>show_error</code> to handle I/O errors with exit code 1 before handing the program to the runtime.</p>
+<p>Continue with the <a href="language_guide.html">Language Guide</a> for the type system and syntax, or <a href="pythonistas.html">Bosatsu for Pythonistas</a> for a different route to the checkout.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/already_functional.md">Page source</a>
+<span>Next <a href="writing_bosatsu_5_minutes.html">Writing Bosatsu in 5 minutes</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

@@ -41,6 +41,8 @@ Bosatsu
   </ul></li>
   <li><a href="learn.html" class="active page">Learn</a>
   <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -96,7 +98,12 @@ Bosatsu
 </ul></nav>
 <article>
 <h1><a href="#learn" name="learn" class="anchor"><span class="anchor-link"></span></a>Learn</h1>
-<p>If you know Python and functional programming, take the <a href="writing_bosatsu_5_minutes.html">five-minute tour</a>. For a first encounter with pattern matching, <a href="start.html">try a small change</a> in the browser.</p>
+<p>Start with the language you know. Both introductions end with the same checkout and four tests you can run in the browser.</p>
+<ul>
+  <li><a href="pythonistas.html">Bosatsu for Pythonistas</a> starts with a dataclass, a  list comprehension and a typo that gives a customer free shipping.</li>
+  <li><a href="already_functional.html">Already Functional?</a> starts with a fold and  shows how Bosatsu handles arity, continuations and termination.</li>
+</ul>
+<p>For a quick refresher, take the <a href="writing_bosatsu_5_minutes.html">five-minute tour</a>. For a first encounter with pattern matching, <a href="start.html">try a small change</a>.</p>
 <h2><a href="#reading-a-function" name="reading-a-function" class="anchor"><span class="anchor-link"></span></a>Reading a function</h2>
 <p>Start with <a href="language_guide.html#bindings">bindings</a> and <a href="language_guide.html#functions">functions</a>. Values are immutable. When you see <code>quote.eq_Int(5)</code>, read it as <code>eq_Int(quote, 5)</code>. The name comes from <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>, which every package can use.</p>
 <p>Operators are functions too. In the <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/euler1.bosatsu">Project Euler example</a>, <code>operator % = mod_Int</code> gives the remainder function its infix spelling.</p>
@@ -108,7 +115,7 @@ Bosatsu
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/learn.md">Page source</a>
-<span>Next <a href="writing_bosatsu_5_minutes.html">Writing Bosatsu in 5 minutes</a></span>
+<span>Next <a href="pythonistas.html">Bosatsu for Pythonistas</a></span>
 </footer>
 </main>
 </div>

@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bosatsu for Pythonistas · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/pythonistas.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="active page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON from Bosatsu Values</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="pythonistas.html#bosatsu-for-pythonistas" class="header">Bosatsu for Pythonistas</a>
+  <ul>
+    <li><a href="pythonistas.html#give-delivery-its-own-type" class="header">Give delivery its own type</a></li>
+    <li><a href="pythonistas.html#what-carries-over-from-python-" class="header">What carries over from Python?</a></li>
+    <li><a href="pythonistas.html#choose-between-match-and-a-conditional" class="header">Choose between <code>match</code> and a conditional</a></li>
+    <li><a href="pythonistas.html#read-a-fold-like-a-running-total" class="header">Read a fold like a running total</a></li>
+    <li><a href="pythonistas.html#handle-text-from-a-customer" class="header">Handle text from a customer</a></li>
+    <li><a href="pythonistas.html#the-zen-of-python-in-bosatsu" class="header">The Zen of Python in Bosatsu</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="learn.html">Learn</a></li>
+  <li>Bosatsu for Pythonistas</li>
+</ul></nav>
+<article>
+<h1><a href="#bosatsu-for-pythonistas" name="bosatsu-for-pythonistas" class="anchor"><span class="anchor-link"></span></a>Bosatsu for Pythonistas</h1>
+<p>We admire the readability of Python&rsquo;s syntax. One of the reasons we built Bosatsu was to make purely functional code easy to read for people who already know Python.</p>
+<p>A shop charges 5 for shipping and offers free pickup. How much does a customer owe for two orders? Start with a frozen Python dataclass and a list comprehension.</p>
+<pre class="prettyprint"><code class="language-python">from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Order:
+    subtotal: int
+    delivery: str
+
+def price(order: Order) -&gt; int:
+    fee = 5 if order.delivery == &quot;shipping&quot; else 0
+    return order.subtotal + fee
+
+orders = [Order(12, &quot;shipping&quot;), Order(8, &quot;pickup&quot;)]
+bill = sum([price(order) for order in orders])
+assert bill == 25
+</code></pre>
+<p>Change <code>&quot;shipping&quot;</code> to <code>&quot;shiping&quot;</code> in the first order. The assertion fails because the bill drops to 20. We told the type checker to expect a string, and the typo is a perfectly good string. In Python you could use an <code>Enum</code> to spell out the choices. Let&rsquo;s do that in Bosatsu.</p>
+<h2><a href="#give-delivery-its-own-type" name="give-delivery-its-own-type" class="anchor"><span class="anchor-link"></span></a>Give delivery its own type</h2>
+<p>Paste this into the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a> and click <strong>evaluate</strong>. You should get <code>25</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">enum Delivery: Pickup, Shipping
+struct Order(subtotal: Int, delivery: Delivery)
+
+def price(order: Order) -&gt; Int:
+  Order(subtotal, delivery) = order
+  match delivery:
+    case Pickup: subtotal
+    case Shipping: add(subtotal, 5)
+
+orders = [Order(12, Shipping), Order(8, Pickup)]
+prices = [price(order) for order in orders]
+bill = prices.foldl_List(0, add)
+</code></pre>
+<ul>
+  <li>A <code>struct</code> groups fields like the dataclass. <code>Order(12, Shipping)</code>  builds a value. The same shape on the left of <code>=</code> takes it apart,  binding two local names. Bosatsu values are immutable.</li>
+  <li>The <code>enum</code> lists every possible <code>Delivery</code>. Try spelling <code>Shipping</code>  as <code>Shiping</code> in the order. The compiler flags the unknown name and  suggests <code>Shipping</code>. Fix the spelling before continuing.</li>
+  <li>The last expression of a block gives its result. Here the <code>match</code>  supplies the price, and each <code>case</code> supplies a number. There&rsquo;s no  <code>return</code> to write.</li>
+</ul>
+<h2><a href="#what-carries-over-from-python-" name="what-carries-over-from-python-" class="anchor"><span class="anchor-link"></span></a>What carries over from Python?</h2>
+<p>Indentation groups lines into blocks. Colons introduce those blocks, <code>#</code> starts a comment, and you can use single or double quotes for a string. Many short expressions look exactly the same.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Python </th>
+      <th>Bosatsu </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>def price(order: Order) -&gt; int:</code> </td>
+      <td><code>def price(order: Order) -&gt; Int:</code> </td>
+    </tr>
+    <tr>
+      <td><code>fee = 5</code> </td>
+      <td><code>fee = 5</code> </td>
+    </tr>
+    <tr>
+      <td><code>5 if shipped else 0</code> </td>
+      <td><code>5 if shipped else 0</code> </td>
+    </tr>
+    <tr>
+      <td><code>[price(o) for o in orders]</code> </td>
+      <td><code>[price(o) for o in orders]</code> </td>
+    </tr>
+    <tr>
+      <td><code>first, second = pair</code> </td>
+      <td><code>(first, second) = pair</code> </td>
+    </tr>
+    <tr>
+      <td><code>lambda n: n + 5</code> </td>
+      <td><code>n -&gt; add(n, 5)</code> </td>
+    </tr>
+    <tr>
+      <td><code>f&quot;Total: {bill}&quot;</code> </td>
+      <td><code>&quot;Total: ${int_to_String(bill)}&quot;</code> </td>
+    </tr>
+    <tr>
+      <td><code>type Price = int</code> </td>
+      <td><code>type Price = Int</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Here are the differences to watch for as you read.</p>
+<ul>
+  <li><strong>Types.</strong> Python lets you run a function without checking its type  hints. Bosatsu checks annotations and can often infer types you leave out.  Both languages have a <code>type</code> keyword for aliases  (<a href="https://docs.python.org/3/reference/simple_stmts.html#the-type-statement">Python 3.12 and later</a>).  In Bosatsu, <code>type Price = Int</code> gives <code>Int</code> another name. Use a  <code>struct</code> if you need the compiler to distinguish a price from an  ordinary integer.</li>
+  <li><strong>Bindings.</strong> <code>=</code> binds a name to a value. A later binding can  shadow the name. It can&rsquo;t change the original value. To add an  order to the front of a list, <code>[new_order, *orders]</code> builds a new  list and leaves <code>orders</code> intact.</li>
+  <li><strong>Functions.</strong> Bosatsu has no classes or instance methods. Use  <code>struct</code> for a set of fields, <code>enum</code> for a choice of variants, and  ordinary functions to work with either. A function returns its last  expression, even when it spans several lines.</li>
+  <li><strong>Branches.</strong> Both languages use <code>if</code>, <code>elif</code> and <code>else</code>. In Python,  the indented form is a statement. In Bosatsu, the whole block has a  value, just like the one-line conditional. The condition must be a  <code>Bool</code>. Where Python can test a list with <code>if orders:</code>, Bosatsu  can test for a nonempty list with <code>if orders matches [_, *_]:</code>.</li>
+  <li><strong>Strings.</strong> Python <a href="https://docs.python.org/3/tutorial/inputoutput.html#formatted-string-literals">f-strings</a>  format values inside braces. In Bosatsu, <code>&quot;Hello, ${name}&quot;</code> expects  <code>name</code> to be a <code>String</code>. For an integer, choose a conversion such  as <code>int_to_String</code>. For a single <code>Char</code> use <code>&quot;Initial: $.{letter}&quot;</code>.</li>
+</ul>
+<h2><a href="#choose-between-match-and-a-conditional" name="choose-between-match-and-a-conditional" class="anchor"><span class="anchor-link"></span></a>Choose between <code>match</code> and a conditional</h2>
+<p>If you&rsquo;ve used <a href="https://docs.python.org/3/reference/compound_stmts.html#the-match-statement"><code>match</code> in Python 3.10 or later</a>, you&rsquo;ll recognize the indented <code>case</code> branches in <code>price</code>. Watch the names. In Python, <code>case Shipping:</code> would capture the input in a new name. To test an enum member you&rsquo;d write something like <code>case Delivery.SHIPPING:</code>. In Bosatsu, <code>case Shipping:</code> tests the constructor directly. A lowercase pattern such as <code>case delivery:</code> binds the input.</p>
+<p>The original Python function also has a close translation. Replace only the <code>price</code> definition in the browser and evaluate again.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def price(order: Order):
+  Order(subtotal, delivery) = order
+  fee = 5 if delivery matches Shipping else 0
+  subtotal.add(fee)
+</code></pre>
+<p>The bill is still <code>25</code>. The expression <code>delivery matches Shipping</code> returns a <code>Bool</code>. The ternary expression chooses one of two fees. The compiler infers the result type of <code>price</code>, so we left off <code>-&gt; Int</code>.</p>
+<p>Now add <code>Express</code> to the enum and change <code>Order(12, Shipping)</code> to <code>Order(12, Express)</code>. The bill drops to <code>20</code>. Every delivery other than <code>Shipping</code> gets the fallback fee. Use <code>matches Shipping</code> when the question really is “Does this order use standard shipping?”</p>
+<p>For pricing, we want someone to <strong>choose a fee for every new option</strong>. Restore the first <code>price</code> definition and keep <code>Express</code>. The compiler reports a missing case. Add <code>case Express: add(subtotal, 10)</code> under the <code>Shipping</code> case and the bill becomes <code>30</code>.</p>
+<h2><a href="#read-a-fold-like-a-running-total" name="read-a-fold-like-a-running-total" class="anchor"><span class="anchor-link"></span></a>Read a fold like a running total</h2>
+<p>With the original orders, the comprehension produces <code>[17, 8]</code>. Where Python uses <code>sum</code>, <code>foldl_List(0, add)</code> spells out the starting value and the combining function. Start at <code>0</code>, compute <code>add(0, 17)</code>, then <code>add(17, 8)</code>. For an empty list, you get the starting value back.</p>
+<p>The dot passes the list as the first argument. <code>prices.foldl_List(0, add)</code> means <code>foldl_List(prices, 0, add)</code>. Both <code>add</code> and <a href="generated/core_alpha/Bosatsu/Predef.html#value-foldl-list"><code>foldl_List</code></a> come from <code>Bosatsu/Predef</code>, available in every package. The same rule explains why <code>subtotal.add(fee)</code> and <code>add(subtotal, fee)</code> agree.</p>
+<h2><a href="#handle-text-from-a-customer" name="handle-text-from-a-customer" class="anchor"><span class="anchor-link"></span></a>Handle text from a customer</h2>
+<p>The checkout form still sends strings. Convert them to orders in one place, so <code>price</code> can keep working with valid orders. Replace the editor contents with this complete package. Look at <code>read_order</code> first.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Orders.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Orders
+
+enum Delivery: Pickup, Shipping
+struct Order(subtotal: Int, delivery: Delivery)
+
+def price(order: Order) -&gt; Int:
+  Order(subtotal, delivery) = order
+  match delivery:
+    case Pickup: subtotal
+    case Shipping: add(subtotal, 5)
+
+def read_order(subtotal: Int, label: String) -&gt; Option[Order]:
+  match label:
+    case &quot;pickup&quot;: Some(Order(subtotal, Pickup))
+    case &quot;shipping&quot;: Some(Order(subtotal, Shipping))
+    else: None
+
+def total(orders: List[Order]) -&gt; Int:
+  [price(order) for order in orders].foldl_List(0, add)
+
+orders = [Order(12, Shipping), Order(8, Pickup)]
+pickup = read_order(8, &quot;pickup&quot;)
+
+tests = TestSuite(&quot;checkout&quot;, [
+  Assertion(pickup matches Some(Order(8, Pickup)), &quot;read pickup&quot;),
+  Assertion(read_order(12, &quot;shiping&quot;) matches None, &quot;reject a typo&quot;),
+  Assertion(total([]).eq_Int(0), &quot;no orders&quot;),
+  Assertion(total(orders).eq_Int(25), &quot;one shipping fee&quot;),
+])
+
+bill = total(orders)</code></pre>
+<p><code>Option[Order]</code> has two possibilities. <code>Some(order)</code> carries a valid order. <code>None</code> means we couldn&rsquo;t read one. Here <code>else</code> catches every other string. A new delivery option should make us revisit <code>price</code>, while an arbitrary string from a form should always have a fallback.</p>
+<p>Click <strong>test</strong> for four passing checks, then <strong>evaluate</strong> for the bill. The tests are a value of type <code>Test</code>. The browser evaluates the last top-level value, <code>bill</code>, when you ask for the result.</p>
+<p>Replace just the <code>bill = total(orders)</code> line with this block.</p>
+<pre class="prettyprint"><code class="language-bosatsu">result = (
+  match read_order(12, &quot;shiping&quot;):
+    case Some(order): Some(price(order))
+    case None: None
+)
+</code></pre>
+<p>Click <strong>evaluate</strong> again. The typo gives <code>None</code>. In that last block, change <code>&quot;shiping&quot;</code> to <code>&quot;shipping&quot;</code> to get <code>Some(17)</code>. The evaluator shows the field name too, printing <code>Some { v: 17 }</code>. Try <code>&quot;pickup&quot;</code> for <code>Some { v: 12 }</code>. Free pickup and an unreadable order now have different results.</p>
+<h2><a href="#the-zen-of-python-in-bosatsu" name="the-zen-of-python-in-bosatsu" class="anchor"><span class="anchor-link"></span></a>The Zen of Python in Bosatsu</h2>
+<p>Two lines from Tim Peters&rsquo; <a href="https://peps.python.org/pep-0020/">Zen of Python (PEP 20)</a> capture what we like about Python&rsquo;s syntax.</p>
+<blockquote>
+  <p>Beautiful is better than ugly.</p>
+  <p>Simple is better than complex.</p>
+</blockquote>
+<p>The comprehension in the checkout reads the same in both languages. Even the exhaustive version of <code>price</code> fits in five short lines. But what makes code simple to read once the shop grows? Consider how you choose a branch, name an operation, or decide which details a package should share.</p>
+<h3><a href="#one-obvious-way-" name="one-obvious-way-" class="anchor"><span class="anchor-link"></span></a>One obvious way?</h3>
+<p>You can ask whether the shop accepts a label in several ways. Replace the last <code>bill = total(orders)</code> line of the original <code>Orders.bosatsu</code> with the following block.</p>
+<pre class="prettyprint"><code class="language-bosatsu">order = read_order(12, &quot;shipping&quot;)
+
+long_form = match order:
+  case Some(_): True
+  case None: False
+
+short_form = order matches Some(_)
+answer = (long_form, short_form)
+</code></pre>
+<p>Both answers are <code>True</code>. Try <code>&quot;shiping&quot;</code> and both become <code>False</code>. Here <code>matches</code> says exactly what we want to know. In the previous example we needed to <strong>extract</strong> the order to pass it to <code>price</code>. There, <code>match</code> with <code>case Some(order)</code> gave us a name for it.</p>
+<p>The Zen also cautions against guessing or letting errors pass silently. <code>read_order</code> returns <code>None</code> for an unknown label so the caller can ask the customer to try again. In <code>price</code>, listing every case makes a missing fee a compile error. The tests still matter because <code>50</code> and <code>5</code> are both valid integers.</p>
+<h3><a href="#make-operations-explicit" name="make-operations-explicit" class="anchor"><span class="anchor-link"></span></a>Make operations explicit</h3>
+<p><strong>“Explicit is better than implicit.”</strong> Which orders count as equal? Two orders might have the same price but different delivery methods. Bosatsu has no universal <code>==</code>, <code>str</code> or <code>repr</code>. You choose what to compare and how to display it.</p>
+<p>Replace the editor contents with this example and click <strong>evaluate</strong>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">type Price = Int
+
+operator + = add
+operator == = eq_Int
+
+def display(amount: Price) -&gt; String:
+  if amount == 0: &quot;free&quot;
+  elif amount == 1: &quot;1 credit&quot;
+  else: &quot;${int_to_String(amount)} credits&quot;
+
+bill = [12 + 5, 8].foldl_List(0, operator +)
+labels = [display(n) for n in [0, 1, bill]]
+</code></pre>
+<p>You get <code>[&#39;free&#39;, &#39;1 credit&#39;, &#39;25 credits&#39;]</code>. Each branch of the <code>if</code>/<code>elif</code>/<code>else</code> produces a <code>String</code>. Use this form when you have a sequence of questions to ask, such as whether a number is zero or one.</p>
+<ul>
+  <li><code>operator == = eq_Int</code> gives integer equality an infix name.  <code>amount == 0</code> now means <code>eq_Int(amount, 0)</code>. To compare orders by  price you could write <code>eq_Int(price(first), price(second))</code>.</li>
+  <li><code>operator + = add</code> lets us write <code>12 + 5</code>. An operator is an ordinary  function value, so we can also pass <code>operator +</code> to <code>foldl_List</code>.</li>
+  <li>The browser shows values for debugging. The <code>display</code> function  decides what a customer should see, including the word <code>free</code>.</li>
+</ul>
+<h3><a href="#read-the-cost-of-recursion" name="read-the-cost-of-recursion" class="anchor"><span class="anchor-link"></span></a>Read the cost of recursion</h3>
+<p>Bosatsu also makes self-calls explicit. The keyword tells you what to expect from the call stack.</p>
+<ul>
+  <li><code>match</code> chooses a branch without a recursive self-call, as in <code>price</code>.</li>
+  <li><code>loop</code> requires every self-call to be the last step in its branch.  It uses constant stack space for those calls.</li>
+  <li><code>recur</code> permits work after a self-call. Each pending operation can  consume stack space. Generally reserve direct non-tail recursion for  depths at most logarithmic in the size of one argument.</li>
+</ul>
+<p><a href="already_functional.html#show-what-gets-smaller">Compare two ways to sum the same prices</a> or see how <a href="recursion.html#stack-space-and-termination"><code>Eval</code> and <code>Prog</code> handle deeper recursion</a>.</p>
+<h3><a href="#make-the-public-interface-explicit" name="make-the-public-interface-explicit" class="anchor"><span class="anchor-link"></span></a>Make the public interface explicit</h3>
+<p>Other packages can only import names that <code>Shop/Orders</code> exports. By default, all its definitions are private. To try this part locally, use a <a href="getting_started.html">quickstart project</a>. Create <code>src/Shop/</code> and save the <a href="#handle-text-from-a-customer">original <code>Orders.bosatsu</code></a> there. Put this line below <code>package Shop/Orders</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">export (Order, read_order, price)
+</code></pre>
+<p>Exporting <code>Order</code> lets callers name the type. They can get an order from <code>read_order</code> and pass it to <code>price</code>. Only this package can construct an <code>Order</code> directly or take it apart. That leaves us free to change its fields. To let callers build <code>Order(12, Shipping)</code> themselves, export <code>Order()</code> and <code>Delivery()</code> to include the constructors.</p>
+<p>Now save this second file as <code>src/Shop/Receipts.bosatsu</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Shop/Receipts
+
+from Shop/Orders import Order, price
+export receipt
+exposes Shop/Orders
+
+def receipt(order: Order) -&gt; String:
+  &quot;Total: ${int_to_String(price(order))}&quot;
+</code></pre>
+<p>Run <code>./bosatsu check</code>. Then remove <code>exposes Shop/Orders</code> and check again. The compiler points to <code>receipt</code> because its public signature contains <code>Order</code>. Put the line back to fix it.</p>
+<p><code>import</code> tells you which names the implementation uses. <code>export</code> tells you which names clients can use. <code>exposes</code> names dependencies visible in the public interface. If the shop only exported a <code>String</code> containing today&rsquo;s total, it could still use <code>price</code> internally and keep the dependency on <code>Shop/Orders</code> private. <a href="dependencies.html">Try this across libraries</a>.</p>
+<h3><a href="#why-purity-is-practical" name="why-purity-is-practical" class="anchor"><span class="anchor-link"></span></a>Why purity is practical</h3>
+<p><strong>“Although practicality beats purity.”</strong> Bosatsu takes a different view here. Purity is a practical way to make code easier to combine.</p>
+<p>Suppose two functions share the same list of orders. In Python, even a list of frozen dataclasses can change. If one function calls <code>orders.pop()</code>, the other sees a shorter list. Bosatsu&rsquo;s immutable lists rule out this bug. You can pass the list to a new pricing function without first reading its implementation to check whether you need a defensive copy.</p>
+<p>Termination lets you trust a function&rsquo;s result type. Imagine a function with the signature <code>def cast[a, b](value: a) -&gt; b</code>. The caller could choose <code>Order</code> for <code>a</code> and any unrelated type for <code>b</code>. How could the function produce a value of whatever type the caller picks? In a language that permits it, a body that loops forever can satisfy the type checker without ever producing a result.</p>
+<p>Bosatsu checks that pure functions terminate. They can&rsquo;t throw an exception to escape the obligation either. You can&rsquo;t implement that universal cast in pure Bosatsu or supply a value of type <code>forall a. a</code> (a value of every possible type). As a codebase grows, you can rely on these guarantees across package boundaries.</p>
+<p>Effects are explicit too. Calling <code>println</code> builds a <a href="language_guide.html#purity-effects-and-prog"><code>Prog</code></a> that describes what to print. The runtime performs the work. A program can still wait for input indefinitely. For a quick look at the data in the browser, replace the final line of the original <code>Orders.bosatsu</code> with <code>preview = orders</code> and click <strong>evaluate</strong>.</p>
+<p>Continue with the <a href="language_guide.html">Language Guide</a> or try the <a href="already_functional.html">functional programming tour</a> to see how functions and recursion lead to the same checkout.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/pythonistas.md">Page source</a>
+<span>Next <a href="already_functional.html">Already Functional?</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

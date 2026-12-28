@@ -41,6 +41,8 @@ Bosatsu
   </ul></li>
   <li><a href="learn.html" class="page">Learn</a>
   <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
     <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
     <li><a href="language_guide.html" class="page">Language Guide</a></li>
     <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
@@ -82,6 +84,7 @@ Bosatsu
 <ul>
   <li><a href="recursion.html#recursion-in-bosatsu" class="header">Recursion in Bosatsu</a>
   <ul>
+    <li><a href="recursion.html#stack-space-and-termination" class="header">Stack space and termination</a></li>
     <li><a href="recursion.html#terms-used-in-this-page" class="header">Terms Used In This Page</a></li>
     <li><a href="recursion.html#the-recur-form" class="header">The <code>recur</code> Form</a></li>
     <li><a href="recursion.html#the-loop-form" class="header">The <code>loop</code> Form</a></li>
@@ -114,6 +117,31 @@ Bosatsu
 <p>Bosatsu is a total language. Recursion is restricted so every <code>def</code> is guaranteed to terminate.</p>
 <p>Loops in Bosatsu are intentionally stricter than loops in most programming languages. We support recursive loops through <code>recur</code> and <code>loop</code>, but each loop must have a decreasing structural argument (or explicit decreasing fuel) so termination is provable. This is required for the main safety goal: a sound type system we can trust.</p>
 <p>This page expands the short notes in the language guide with concrete patterns from examples in the bosatsu compiler repository, plus background on the fuel pattern and Bove-Capretta/domain-predicate styles.</p>
+<h2><a href="#stack-space-and-termination" name="stack-space-and-termination" class="anchor"><span class="anchor-link"></span></a>Stack space and termination</h2>
+<p>The compiler checks that recursive calls make progress. A terminating function can still run out of stack space. Ask how many calls can be waiting for a result <strong>at the same time</strong>.</p>
+<ul>
+  <li>Prefer <code>loop</code> when each self-call is the last thing its branch does.  Bosatsu compiles those calls into a loop that uses constant stack space.</li>
+  <li>Generally use direct non-tail <code>recur</code> only when the maximum depth is  at most logarithmic in the size of one argument. A balanced tree with  <code>n</code> nodes has depth <code>O(log n)</code>, even if you visit every node.</li>
+  <li>A list or a tree with one child per node can have depth <code>n</code>. Try a  fold or a <code>loop</code> with an accumulator first. A decreasing counter  proves termination but can still allow <code>n</code> pending calls.</li>
+</ul>
+<h3><a href="#defer-pure-recursion" name="defer-pure-recursion" class="anchor"><span class="anchor-link"></span></a>Defer pure recursion</h3>
+<p>If you need the result of a deep recursive call before you can finish the current step, <a href="generated/core_alpha/Bosatsu/Eval.html"><code>Bosatsu/Eval</code></a> can store the pending work on the heap. Here is the <a href="already_functional.html#show-what-gets-smaller">checkout sum</a> written that way in a project with the core library.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Shop/DeferredSum
+
+from Bosatsu/Eval import Eval, defer, done, eval, map
+
+def sum_later(xs: List[Int]) -&gt; Eval[Int]:
+  recur xs:
+    case []: done(0)
+    case [x, *rest]:
+      defer(() -&gt; sum_later(rest)).map(n -&gt; add(x, n))
+
+bill = eval(sum_later([17, 8]))
+</code></pre>
+<p><code>defer</code> delays the recursive call itself. <code>map</code> records what to do with the result. Call <code>eval</code> once on the outside to get <code>25</code>. Calling <code>sum_later(rest)</code> eagerly would still build up the call stack.</p>
+<p>This version uses constant call stack space but stores one pending addition per element on the heap. A <code>loop</code> is simpler for a sum. For a case where deferral helps, see how <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/Json.bosatsu"><code>json_node_count_eval</code></a> counts nodes in deeply nested JSON.</p>
+<h3><a href="#sequence-effects" name="sequence-effects" class="anchor"><span class="anchor-link"></span></a>Sequence effects</h3>
+<p>For an effectful program, use <a href="generated/core_alpha/Bosatsu/Prog.html#value-recursive"><code>recursive</code></a> from <code>Bosatsu/Prog</code>. It gives you a function that describes the next step. For example, <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Bosatsu/IO/Std.bosatsu"><code>read_all_stdin</code></a> uses <code>await</code> to handle each read. At end of input it returns the text. Otherwise it requests the next chunk. The runtime executes these steps without nesting a call per chunk. The program can still wait indefinitely for input.</p>
 <h2><a href="#terms-used-in-this-page" name="terms-used-in-this-page" class="anchor"><span class="anchor-link"></span></a>Terms Used In This Page</h2>
 <p>Papers in the references use a few terms repeatedly. Here is what they mean in plain language:</p>
 <ol>
@@ -134,7 +162,7 @@ Bosatsu
     case []: 0
     case [_, *tail]: len(tail).add(1)
 </code></pre>
-<p>Use <code>recur</code> only when the recursive algorithm is genuinely non-tail. If every valid self-call is tail-position, Bosatsu warns and asks for <code>loop</code>. If there is no self-call at all, use <code>match</code> instead.</p>
+<p>This <code>len</code> example illustrates the termination rule. It uses linear stack space, so prefer a <code>loop</code> for long lists. If every valid self-call is tail-position, Bosatsu warns and asks for <code>loop</code>. If there is no self-call at all, use <code>match</code> instead.</p>
 <p>At a high level:</p>
 <ol>
   <li>
@@ -264,15 +292,14 @@ def count(t: Tree) -&gt; Int:
 <p>These summaries are not part of a package&rsquo;s interface. Another package that imports the helper sees only its type, so across packages a helper needs a polymorphic type for the callback rule to apply. Changing a helper&rsquo;s body can therefore only affect the recursion check of its own package.</p>
 <h2><a href="#the-loop-form" name="the-loop-form" class="anchor"><span class="anchor-link"></span></a>The <code>loop</code> Form</h2>
 <p><code>loop</code> has the same termination checks as <code>recur</code>, and adds one extra requirement: every recursive self-call must be in tail position.</p>
-<p>Unlike <code>recur</code>, <code>loop</code> is also a stack-safety guarantee: accepted <code>loop</code> definitions are compiled to loops and run in constant stack space. If a recursive call is not in tail position, compilation fails.</p>
+<p>The compiler turns those self-calls into a loop that uses constant stack space. If a recursive call is not in tail position, compilation fails.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def size1(list, acc):
   loop list:
     case []: acc
     case [_, *t]: size1(t, Succ(acc))
 </code></pre>
-<p>Prefer <code>loop</code> whenever possible so stack exhaustion is ruled out by the type checker/compiler. Use <code>recur</code> when recursion is terminating but intentionally non-tail (for example, <code>Succ(len(tail))</code> style code).</p>
 <h2><a href="#pattern-1-structural-recursion-on-lists" name="pattern-1-structural-recursion-on-lists" class="anchor"><span class="anchor-link"></span></a>Pattern 1: Structural Recursion On Lists</h2>
-<p>This is the most common pattern. Recur directly on the list when the result is built after the recursive call.</p>
+<p>Building the result after the recursive call leaves work on the stack. Compare the following definition with the accumulator in Pattern 2.</p>
 <p>In terminology above, this is structural/well-founded recursion where list shape gives the decreasing measure for free.</p>
 <p>Simple example:</p>
 <pre class="prettyprint"><code class="language-bosatsu">def size(list: List[a]) -&gt; Nat:
@@ -286,7 +313,7 @@ def count(t: Tree) -&gt; Int:
   <li><code>equal_List</code> in <code>recordset.bosatsu</code>.</li>
 </ol>
 <h2><a href="#pattern-2-tail-recursion-with-accumulators" name="pattern-2-tail-recursion-with-accumulators" class="anchor"><span class="anchor-link"></span></a>Pattern 2: Tail Recursion With Accumulators</h2>
-<p>Same structural decrease as Pattern 1, but with accumulator state for constant stack in target runtimes that optimize tail loops.</p>
+<p>The list shrinks just as in Pattern 1. Updating the accumulator before the recursive call lets <code>loop</code> traverse the list in constant stack space.</p>
 <p>From <code>List.bosatsu</code>:</p>
 <pre class="prettyprint"><code class="language-bosatsu">def size1(list, acc):
   loop list:
@@ -329,7 +356,6 @@ def count(t: Tree) -&gt; Int:
 </code></pre>
 <p>Other examples:</p>
 <ol>
-  <li><code>run</code> in <code>Eval.bosatsu</code> (evaluation budget).</li>
   <li><code>recur_max</code> in <code>Parser.bosatsu</code> (bounded parse steps).</li>
   <li><code>rand_Queue_depth</code> and <code>geometric</code> in <code>Queue.bosatsu</code> and <code>Rand.bosatsu</code>.</li>
 </ol>
@@ -414,7 +440,7 @@ def count(t: Tree) -&gt; Int:
 <p>How that maps to Bosatsu practice:</p>
 <ol>
   <li>
-  <p>Fuel pattern: add a decreasing counter, return <code>None</code> or fallback on  exhaustion (<code>Eval.run</code>, <code>Parser.recur_max</code>, <code>BinNat.fib</code>).</p></li>
+  <p>Fuel pattern: add a decreasing counter, return <code>None</code> or fallback on  exhaustion (<code>Parser.recur_max</code>, <code>BinNat.fib</code>).</p></li>
   <li>
   <p>Domain/companion pattern (Bove-Capretta spirit): build a companion structure  that justifies recursive calls (<code>List.sort</code> with <code>size</code>, <code>Rand.one_of</code> with  list length).</p></li>
   <li>
@@ -425,7 +451,7 @@ def count(t: Tree) -&gt; Int:
   <li>If the recursive call is on an obvious subvalue, use structural recursion.</li>
   <li>If not, compute a bound and recurse on that fuel (<code>Nat</code> is usually easiest).</li>
   <li>If recursion uses multiple arguments, prefer <code>recur (a, b, ...)</code> and check  lexicographic decrease in that order.</li>
-  <li>Prefer <code>loop</code> whenever the algorithm can be tail-recursive, so stack  exhaustion is impossible by construction. Use <code>recur</code> only when non-tail  recursion is required.</li>
+  <li>Prefer <code>loop</code> for tail recursion. Check the <a href="#stack-space-and-termination">maximum stack depth</a>  before choosing direct non-tail <code>recur</code>.</li>
   <li>Use <code>match</code> for non-recursive branching instead of <code>recur</code> or <code>loop</code>.</li>
   <li>
   <p>For parsing-like string scans, either recurse on string tail directly or use  length-derived fuel.</p></li>
