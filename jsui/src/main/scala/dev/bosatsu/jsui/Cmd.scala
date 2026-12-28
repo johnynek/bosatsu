@@ -4,5 +4,5 @@ package dev.bosatsu.jsui
 enum Cmd derives CanEqual {
   case Eval
   case Test
-  case Show
+  case Inspect(what: Inspection)
 }

@@ -5,6 +5,7 @@ import cats.implicits.catsKernelOrderingForOrder
 import com.monovore.decline.{Argument, Opts}
 import dev.bosatsu.CollectionUtils.listToUnique
 import dev.bosatsu.codegen.{CompilationNamespace, Transpiler}
+import dev.bosatsu.tool.{CliException, ExitCode}
 import dev.bosatsu.{Par, Parser, PlatformIO}
 import org.typelevel.paiges.Doc
 import scala.util.Try
@@ -165,7 +166,9 @@ case object PythonTranspiler extends Transpiler {
             "Missing external values:"
           ) + (Doc.line + Doc.intercalate(Doc.line, missingDoc)).nested(4)
 
-          throw new IllegalArgumentException(message.renderTrim(80))
+          // The packages are well typed; what is missing is something the
+          // caller gives, so this is the command's error to report.
+          throw CliException.Basic(message.renderTrim(80), ExitCode.Error)
         }
       })
     }

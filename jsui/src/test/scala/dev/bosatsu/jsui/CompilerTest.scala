@@ -1,9 +1,12 @@
 package dev.bosatsu.jsui
 
 import cats.data.Chain
-import dev.bosatsu.{CompilerBuildInfo, MemoryMain, PackageName}
+import dev.bosatsu.{CompileOptions, CompilerBuildInfo, MemoryMain, PackageName}
+import dev.bosatsu.matchless.Pass
+import org.typelevel.paiges.Doc
 import org.scalacheck.Prop.forAll
 import Compiler.Result
+import Inspection.Level
 
 class CompilerTest extends munit.ScalaCheckSuite {
   import Gens.demo
@@ -13,8 +16,23 @@ class CompilerTest extends munit.ScalaCheckSuite {
   private val main = PackageName.parts("Demo", "Main")
   private val util = PackageName.parts("Demo", "Util")
 
+  private val typed = Cmd.Inspect(Inspection.Typed(Level.Optimized))
+  private val typedRaw = Cmd.Inspect(Inspection.Typed(Level.Unoptimized))
+  private val matchless = Cmd.Inspect(Inspection.Matchless(Level.Optimized))
+  private val matchlessRaw = Cmd.Inspect(Inspection.Matchless(Level.Unoptimized))
+  private val c = Cmd.Inspect(Inspection.C)
+  private val python = Cmd.Inspect(Inspection.Python)
+
   private def run(cmd: Cmd, project: Project): Result =
     compiler.run(cmd, project, Compiler.emptyFileSystem)._2
+
+  // What testing the demo leaves. A run that starts from it has the demo's
+  // packages compiled already, which is most of what a run of it costs.
+  private val warm: MemoryMain.State =
+    compiler.run(Cmd.Test, demo, Compiler.emptyFileSystem)._1
+
+  private def inspect(cmd: Cmd, project: Project): Result =
+    compiler.run(cmd, project, warm)._2
 
   private def succeeded(result: Result): String =
     result match {
@@ -62,8 +80,36 @@ class CompilerTest extends munit.ScalaCheckSuite {
       "tool" :: "eval" :: "--main" :: "Demo/Main" :: inputs
     )
     assertEquals(
-      demo.select(util).map(Compiler.args(Cmd.Show, _)),
+      demo.select(util).map(Compiler.args(typed, _)),
       Some("tool" :: "show" :: "--package" :: "Demo/Util" :: inputs)
+    )
+    assertEquals(
+      Compiler.args(typedRaw, demo),
+      ("tool" :: "show" :: "--package" :: "Demo/Main" :: inputs) :::
+        List("--no-opt")
+    )
+    assertEquals(
+      Compiler.args(matchless, demo),
+      "tool" :: "show" :: "--package" :: "Demo/Main" :: "--ir" :: "matchless" ::
+        inputs
+    )
+    // Every pass Matchless has is turned off by name, whichever they are.
+    assert(Pass.ordered.nonEmpty)
+    assertEquals(
+      Compiler.args(matchlessRaw, demo),
+      ("tool" :: "show" :: "--package" :: "Demo/Main" :: "--ir" :: "matchless" ::
+        inputs) ::: "--no-opt" :: Pass.ordered.flatMap { pass =>
+        List("--disable-matchless-pass", pass.cliName)
+      }
+    )
+    // The C is the tests' program, whichever package is in front.
+    val cArgs = ("tool" :: "transpile" :: inputs) :::
+      List("c", "--test", "--output", "tests.c", "--outdir", "generated")
+    assertEquals(Compiler.args(c, demo), cArgs)
+    assertEquals(demo.select(util).map(Compiler.args(c, _)), Some(cArgs))
+    assertEquals(
+      Compiler.args(python, demo),
+      ("tool" :: "transpile" :: inputs) ::: List("python", "--outdir", "generated")
     )
   }
 
@@ -89,7 +135,9 @@ class CompilerTest extends munit.ScalaCheckSuite {
       )
     )
     assertEquals(succeeded(run(Cmd.Eval, misfiled)), "7: Bosatsu/Predef::Int")
-    assert(succeeded(run(Cmd.Show, misfiled)).contains("Real/Name"))
+    assert(succeeded(run(typed, misfiled)).contains("Real/Name"))
+    // Its module is the one filed by that name, not by the tab's.
+    assert(succeeded(run(python, misfiled)).contains("main = 7"))
   }
 
   // The lesson of docs/src/main/paradox/start.md, which a reader pastes into
@@ -140,7 +188,7 @@ class CompilerTest extends munit.ScalaCheckSuite {
     val tested = succeeded(run(Cmd.Test, pasted(lessonTested)))
     assert(tested.contains("1 passed"), tested)
     assert(tested.contains("WebDemo"), tested)
-    assert(succeeded(run(Cmd.Show, pasted(lessonFixed))).contains("WebDemo"))
+    assert(succeeded(run(typed, pasted(lessonFixed))).contains("WebDemo"))
   }
 
   test("a package with no package line is the one it is filed under") {
@@ -155,7 +203,7 @@ class CompilerTest extends munit.ScalaCheckSuite {
     )
     assertEquals(project.mismatch, None)
     assert(succeeded(run(Cmd.Test, project)).contains("1 passed"))
-    assert(succeeded(run(Cmd.Show, project)).contains("Demo/Util"))
+    assert(succeeded(run(typed, project)).contains("Demo/Util"))
   }
 
   test("only a text with no package line is given one") {
@@ -230,11 +278,138 @@ class CompilerTest extends munit.ScalaCheckSuite {
     assertEquals(succeeded(run(Cmd.Eval, project)), "49: Bosatsu/Predef::Int")
   }
 
-  test("showing is about the package in front") {
-    val shown = demo.select(util).map(p => succeeded(run(Cmd.Show, p)))
-    assert(shown.exists(_.contains("Demo/Util")), shown)
-    assert(shown.exists(_.contains("square")), shown)
-    assert(!shown.exists(_.contains("sum of squares")), shown)
+  private def onUtil(cmd: Cmd): String =
+    demo.select(util) match {
+      case Some(project) => succeeded(inspect(cmd, project))
+      case None          => fail("the demo has no Demo/Util")
+    }
+
+  test("the typed tree and Matchless are of the package in front") {
+    List(typed, matchless).foreach { cmd =>
+      val shown = onUtil(cmd)
+      assert(shown.contains("Demo/Util"), shown)
+      assert(shown.contains("square"), shown)
+      assert(!shown.contains("sum of squares"), shown)
+    }
+  }
+
+  test("each level says which passes ran: all of them, or none") {
+    def passes(key: String, names: List[String]): String =
+      names.mkString(s"$key [", " ", "]")
+    val everyTyped =
+      passes(":typed-passes", CompileOptions.TypedPass.ordered.map(_.cliName))
+    val everyMatchless =
+      passes(":matchless-passes", Pass.ordered.map(_.cliName))
+    // The typed tree is laid out with a keyword and its value on two lines.
+    def onOneLine(shown: String): String =
+      shown.split("\\s+").mkString(" ")
+
+    val optimized = onOneLine(succeeded(inspect(typed, demo)))
+    assert(optimized.contains(":ir typedexpr"), optimized)
+    assert(optimized.contains(everyTyped), optimized)
+    val raw = onOneLine(succeeded(inspect(typedRaw, demo)))
+    assert(raw.contains(":ir typedexpr"), raw)
+    assert(raw.contains(passes(":typed-passes", Nil)), raw)
+
+    val lowered = onOneLine(succeeded(inspect(matchless, demo)))
+    assert(lowered.contains(":ir matchless"), lowered)
+    assert(lowered.contains(everyTyped), lowered)
+    assert(lowered.contains(everyMatchless), lowered)
+    val direct = onOneLine(succeeded(inspect(matchlessRaw, demo)))
+    assert(direct.contains(":ir matchless"), direct)
+    assert(direct.contains(passes(":typed-passes", Nil)), direct)
+    assert(direct.contains(passes(":matchless-passes", Nil)), direct)
+  }
+
+  test("the C is the program of every package's tests, whichever is in front") {
+    val program = succeeded(inspect(c, demo))
+    assert(program.contains("#include \"bosatsu_runtime.h\""), program)
+    // The name of the demo's one test, which only Demo/Main has.
+    assert(program.contains("sum of squares"), program)
+    assert(program.contains("int main("), program)
+    assertEquals(onUtil(c), program)
+  }
+
+  // One package, with nothing to test it.
+  private val untested = Project.single(PackageName.parts("Lone"), "x = 1\n")
+
+  test("with no test there is no program to generate C for, and that is said") {
+    assertEquals(
+      failed(run(c, untested)),
+      // The compiler's own words: it looked in the Predef too.
+      "no tests found in: Bosatsu/Predef, Lone\nusing regexes: .*"
+    )
+    // The other stages need no test.
+    assert(succeeded(run(python, untested)).contains("x = 1"))
+  }
+
+  test("the Python is the module of the package in front") {
+    assert(!succeeded(inspect(python, demo)).contains("def square("))
+    assert(onUtil(python).contains("def square("))
+  }
+
+  test("a module is filed in a directory for each part of its package's name") {
+    assertEquals(
+      Compiler.pythonModule(main),
+      Chain("generated", "Demo", "Main", "__init__.py")
+    )
+    val deep = PackageName.parts("Deep", "Er", "Still")
+    assertEquals(
+      Compiler.pythonModule(deep),
+      Chain("generated", "Deep", "Er", "Still", "__init__.py")
+    )
+    // The generator files it there too, or there would be nothing to show.
+    val module = succeeded(run(python, Project.single(deep, "x = 1\n")))
+    assert(module.contains("x = 1"), module)
+  }
+
+  test("of the files a generator answers with, the page shows the one it names") {
+    val files = List(
+      Chain("generated", "Bosatsu", "__init__.py") -> Doc.empty,
+      Compiler.pythonModule(main) -> Doc.text("total = 14"),
+      Compiler.cProgram -> Doc.text("int main(void) {}")
+    )
+    assertEquals(Compiler.cProgram, Chain("generated", "tests.c"))
+    assertEquals(
+      Compiler.generated(files, Compiler.pythonModule(main)),
+      Result.Succeeded("total = 14")
+    )
+    assertEquals(
+      Compiler.generated(files, Compiler.cProgram),
+      Result.Succeeded("int main(void) {}")
+    )
+    // A generator that files things somewhere else is said, not shown wrong.
+    assertEquals(
+      Compiler.generated(files, Compiler.pythonModule(util)),
+      Result.Failed(
+        "internal error. generated/Demo/Util/__init__.py was not generated, only: " +
+          "generated/Bosatsu/__init__.py, generated/Demo/Main/__init__.py, generated/tests.c"
+      )
+    )
+  }
+
+  test("a package with nothing in it has an empty module") {
+    assertEquals(run(python, Project.blank), Result.Succeeded(""))
+  }
+
+  test("what cannot be compiled cannot be inspected, and the error is shown") {
+    // One of each command line there is: showing, and the two generators.
+    List(typed, c, python).foreach { cmd =>
+      val output = failed(inspect(cmd, misspelled))
+      assert(output.contains("src/Demo/Util.bosatsu"), output)
+      assert(output.contains("nope"), output)
+    }
+  }
+
+  test("an external value has no Python, and the compiler says which") {
+    val external = Project.single(
+      PackageName.parts("Ext"),
+      "external def twice(x: Int) -> Int\n\ny = twice(2)\n"
+    )
+    assertEquals(
+      failed(run(python, external)),
+      "Missing external values:\n    package Ext [twice]"
+    )
   }
 
   test("a failing test fails the run, in red") {
@@ -256,9 +431,12 @@ class CompilerTest extends munit.ScalaCheckSuite {
     )
   }
 
+  // The demo, with a name in Demo/Util that nothing defines.
+  private def misspelled: Project =
+    demoWith(util, "package Demo/Util\n\nexport square\n\nsquare = nope\n")
+
   test("a compile error says which package's file it is in") {
-    val project = demoWith(util, "package Demo/Util\n\nexport square\n\nsquare = nope\n")
-    val output = failed(run(Cmd.Test, project))
+    val output = failed(run(Cmd.Test, misspelled))
     assert(output.contains("src/Demo/Util.bosatsu"), output)
     assert(output.contains("nope"), output)
   }

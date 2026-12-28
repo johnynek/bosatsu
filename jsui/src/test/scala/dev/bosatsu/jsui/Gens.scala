@@ -189,7 +189,23 @@ object Gens {
       Workspace.fromBranches(branches, front)
     }
 
-  val cmd: Gen[Cmd] = Gen.oneOf(Cmd.Eval, Cmd.Test, Cmd.Show)
+  val level: Gen[Inspection.Level] =
+    Gen.oneOf(Inspection.Level.Optimized, Inspection.Level.Unoptimized)
+
+  val inspection: Gen[Inspection] =
+    Gen.oneOf(
+      level.map(Inspection.Typed(_)),
+      level.map(Inspection.Matchless(_)),
+      Gen.const(Inspection.C),
+      Gen.const(Inspection.Python)
+    )
+
+  val cmd: Gen[Cmd] =
+    Gen.oneOf(
+      Gen.const(Cmd.Eval),
+      Gen.const(Cmd.Test),
+      inspection.map(Cmd.Inspect(_))
+    )
 
   val result: Gen[Compiler.Result] =
     Gen.oneOf(

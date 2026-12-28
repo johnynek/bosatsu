@@ -20,7 +20,8 @@ for a comparison with hand-written C.
 The [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
 provides [Predef](generated/core_alpha/Bosatsu/Predef.html) and a tab
 for each package. **Evaluate** shows the active package's final value
-and its type. **Test** runs tests across all packages. Both
+and its type. **Test** runs tests across all packages. **Inspect**
+shows the typed tree, Matchless, C and Python the compiler makes. Both
 [introductory tours](learn.html) work there. Use a
 [local project](getting_started.html) for library dependencies and
 command-line programs.

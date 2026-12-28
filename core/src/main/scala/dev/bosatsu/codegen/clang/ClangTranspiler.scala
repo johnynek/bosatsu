@@ -663,18 +663,22 @@ case object ClangTranspiler extends Transpiler {
   private def isTestValueType(tpe: Type): Boolean =
     tpe.sameAs(Type.TestType) || tpe.sameAs(Type.ProgTestType)
 
+  // The message is the error text: a caller with no error stream, such as
+  // the memory platform, shows the message.
   case class NoTestsFound(packs: List[PackageName], regex: NonEmptyList[String])
-      extends Exception(show"no tests found in $packs with regex $regex")
+      extends Exception(NoTestsFound.doc(packs, regex).render(80))
       with CliException {
-    def errDoc: Doc =
+    def errDoc: Doc = NoTestsFound.doc(packs, regex)
+    def stdOutDoc: Doc = Doc.empty
+    def exitCode: ExitCode = ExitCode.Error
+  }
+  object NoTestsFound {
+    private def doc(packs: List[PackageName], regex: NonEmptyList[String]): Doc =
       (Doc.text("no tests found in:") + spacePackList(packs) + Doc.hardLine +
         Doc.text("using regexes:") +
         (Doc.line + Doc
           .intercalate(Doc.line, regex.toList.map(Doc.text(_)))
           .nested(4)).grouped)
-
-    def stdOutDoc: Doc = Doc.empty
-    def exitCode: ExitCode = ExitCode.Error
   }
 
   private def noPackagesMatchedDoc(
