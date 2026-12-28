@@ -80,6 +80,7 @@ Bosatsu
   <ul>
     <li><a href="build_tools.html#read-package-headers-for-a-build" class="header">Read package headers for a build</a></li>
     <li><a href="build_tools.html#compile-a-package-group" class="header">Compile a package group</a></li>
+    <li><a href="build_tools.html#discover-values-and-entry-points" class="header">Discover values and entry points</a></li>
     <li><a href="build_tools.html#emit-c-for-tests-from-compiled-groups" class="header">Emit C for tests from compiled groups</a></li>
     <li><a href="build_tools.html#native-compiler-options" class="header">Native compiler options</a></li>
   </ul></li>
@@ -116,6 +117,16 @@ Bosatsu
 </code></pre>
 <p>Both outputs are required. The implementation contains just the listed packages, including their private test entries. The compiler supplies Predef implicitly. Use a <code>--direct-interface</code> for each provider required by imports and their public exposures. A multi-package signature can contain other roots whose dependencies are unavailable. The compiler decodes only the roots this group needs. A private body or opaque field edit can change the implementation while preserving the signature bytes.</p>
 <p><code>--error-unused-interfaces</code> fails if a declared signature supplies none of the packages the group needs. For example, if the API exposes a type from a second provider, pass both signatures. A provider used only inside the API’s implementation can be omitted. Build tools can add <code>--interface-labels FILE</code> to include target labels in missing, ambiguous and unused dependency errors.</p>
+<h2><a href="#discover-values-and-entry-points" name="discover-values-and-entry-points" class="anchor"><span class="anchor-link"></span></a>Discover values and entry points</h2>
+<p>Use <code>tool show --summary</code> with explicit sources, compiled packages or interfaces. Each of these examples writes <a href="debugging_with_show.html">version 1 summary JSON</a> without library or repository discovery.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu tool show --input src/Types.bosatsu --input src/Api.bosatsu \
+  --summary --json --output gen/source.json
+./bosatsu tool show --include gen/api.bosatsu_package \
+  --summary --json --output gen/compiled.json
+./bosatsu tool show --interface gen/api.bosatsig \
+  --summary --json --output gen/exports.json
+</code></pre>
+<p>Pass dependency libraries with <code>--pub_dep</code> or <code>--priv_dep</code> and repeat <code>--package</code> to restrict the output. A signature alone supplies export types. Use the implementation bundle to discover private tests and main values. Omit <code>--json</code> for a compact text listing.</p>
 <h2><a href="#emit-c-for-tests-from-compiled-groups" name="emit-c-for-tests-from-compiled-groups" class="anchor"><span class="anchor-link"></span></a>Emit C for tests from compiled groups</h2>
 <p>To run tests defined inside a compiled group, list the group and its reachable implementation bundles in a runtime manifest. For a group using only Predef’s native bindings, <code>gen/runtime.json</code> can contain the following JSON.</p>
 <pre class="prettyprint"><code class="language-json">{

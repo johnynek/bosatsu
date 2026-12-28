@@ -106,14 +106,16 @@ Bosatsu
 Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::Test
 </code></pre>
 <h2><a href="#finding-values-to-inspect" name="finding-values-to-inspect" class="anchor"><span class="anchor-link"></span></a>Finding values to inspect</h2>
-<p><code>eval</code> accepts only exported values and the package&rsquo;s <strong>main value</strong>. The main value is the final top-level value in source order. It can be private and can have any name.</p>
+<p>On the development compiler, <code>eval</code> and <code>tool eval</code> accept three kinds of <strong>stable values</strong>. Their availability is independent of optimization.</p>
 <ul>
-  <li><code>--main Pkg</code> selects the main value.</li>
-  <li><code>--main Pkg::name</code> selects an exported value or the main value by name.  For example, <code>MyLib/Delivery::test</code> and <code>MyLib/Delivery</code> select the same  assertion.</li>
+  <li><strong>Exports</strong> include functions and external values. An external also  needs an implementation in the evaluator.</li>
+  <li><strong>Test</strong> is the last <code>ProgTest</code> or, when there is none, the last <code>Test</code>.  A plain <code>Test</code> after the last <code>ProgTest</code> is a test discovery error.</li>
+  <li><strong>Main</strong> is the final top-level value in source order. It can have any  name or type. An earlier binding named <code>main</code> gets no special treatment.</li>
 </ul>
-<p>To inspect a private intermediate result, add a final binding such as <code>preview = fee(Pickup)</code> and evaluate the package. Remove the binding when you&rsquo;re done. For a list of public names, look at the package&rsquo;s <code>export</code> declaration. <a href="debugging_with_show.html"><code>show</code></a> can also display private helpers that are unavailable to <code>eval</code>.</p>
+<p><code>--main Pkg</code> selects the main value. <code>--main Pkg::name</code> selects any stable value by name, including a private test or main. In the quickstart, <code>MyLib/Delivery::test</code> and <code>MyLib/Delivery</code> select the same assertion. If you append <code>preview = fee(Pickup)</code>, the package now selects <code>preview</code> and you can still inspect <code>test</code> by name. Remove <code>preview</code> when done.</p>
+<p>Use <a href="debugging_with_show.html"><code>show --summary --package Pkg</code></a> to list the choices. Full <code>show --value Pkg::name</code> can also inspect private helpers that survive compilation. Use <code>--no-opt</code> with source inputs to inspect a helper before optimization.</p>
 <h2><a href="#command-reference" name="command-reference" class="anchor"><span class="anchor-link"></span></a>Command reference</h2>
-<pre class="prettyprint"><code class="language-bash">./bosatsu eval [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] [--cas_dir &lt;path&gt;] --main &lt;valueIdent&gt; [--color &lt;color&gt;]
+<pre class="prettyprint"><code class="language-bash">./bosatsu eval [--repo_root &lt;path&gt;] [--name &lt;lib_name&gt;] [--cas_dir &lt;path&gt;] --main &lt;valueIdent&gt; [--color &lt;color&gt;] [--run [-- &lt;args&gt;...]]
 </code></pre>
 <ul>
   <li><code>--name</code> selects a library from <code>bosatsu_libs.json</code>.</li>
@@ -133,7 +135,14 @@ Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::
 </code></pre>
 <pre class="prettyprint"><code class="nocode">&lt;fn arity=1&gt;: Bosatsu/Predef::Char -&gt; Bosatsu/Predef::Int
 </code></pre>
-<p><code>eval</code> shows the function&rsquo;s arity and type. Use <code>show</code> to inspect its body.</p>
+<p><code>eval</code> shows the number of arguments in the first parameter list and the function&rsquo;s type. Use <code>show</code> to inspect its body.</p>
+<h3><a href="#exported-externals" name="exported-externals" class="anchor"><span class="anchor-link"></span></a>Exported externals</h3>
+<p>The development compiler can look up exported external declarations directly. For example, this one evaluates to the largest signed 64-bit integer.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Num/Int64::max_value_Int64
+</code></pre>
+<pre class="prettyprint"><code class="nocode">9223372036854775807: Bosatsu/Num/Int64::Int64
+</code></pre>
+<p>The summary includes external declarations even when the evaluator lacks a host implementation. Values such as IO handles display an opaque form like <code>Handle(...)</code>.</p>
 <h3><a href="#opaque-prog-values" name="opaque-prog-values" class="anchor"><span class="anchor-link"></span></a>Opaque <code>Prog</code> values</h3>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
 </code></pre>
@@ -160,11 +169,15 @@ Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::
 </code></pre>
 <pre class="prettyprint"><code class="nocode">Bosatsu/Bool::True is a constructor or type name, not a value. A top-level value is required.
 </code></pre>
-<h3><a href="#missing-values-are-reported-directly" name="missing-values-are-reported-directly" class="anchor"><span class="anchor-link"></span></a>Missing values are reported directly</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Char::missing --color none
+<h3><a href="#private-and-missing-values" name="private-and-missing-values" class="anchor"><span class="anchor-link"></span></a>Private and missing values</h3>
+<p>A retained private helper is still unavailable to <code>eval</code>.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Array::a5 --color none
 </code></pre>
-<pre class="prettyprint"><code class="nocode">value Bosatsu/Char::missing not found
+<pre class="prettyprint"><code class="nocode">value Bosatsu/Array::a5 is private and is not a stable value for eval.
+Export a5 or make it the final top-level value in Bosatsu/Array.
+List exports, test and main with &#39;show --summary --package Bosatsu/Array&#39;.
 </code></pre>
+<p>If the name is missing from the compiled package, check the spelling and the source. Optimization can remove a private helper entirely.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/debugging_with_eval.md">Page source</a>

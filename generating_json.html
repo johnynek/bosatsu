@@ -125,7 +125,7 @@ Bosatsu
   <li><code>--yaml</code>: emit YAML output (default remains JSON)</li>
   <li><code>--output</code>: write JSON/YAML to a file instead of stdout</li>
 </ul>
-<p>When <code>--yaml</code> is not set, <code>json</code> still emits JSON exactly as before.</p>
+<p>On the development compiler, <code>json</code> and <code>tool json</code> use the same <a href="debugging_with_eval.html">stable values</a> as <code>eval</code>. A package selects its final value. A qualified name selects an export, the selected test or the final value. Use <a href="debugging_with_show.html"><code>show --summary</code></a> to find these names and their types. The selected value still needs to support the requested JSON operation.</p>
 <h2><a href="#encoding-shape" name="encoding-shape" class="anchor"><span class="anchor-link"></span></a>Encoding shape</h2>
 <p><code>json</code> uses type-directed encoding:</p>
 <ul>
