@@ -7,8 +7,8 @@
 
 - Flow: `small_job`
 - Issue: `#2801` Recommend loop for tail calls in the invalid recursion hint
-- Pending steps: `1`
-- Completed steps: `0`
+- Pending steps: `0`
+- Completed steps: `1`
 - Total steps: `1`
 
 ## Summary
@@ -27,7 +27,7 @@ The issue's `last` example uses a tail self-call under `match`. Following the cu
 
 ## Steps
 
-1. [ ] `step_1` Clarify the shared recursion hint and cover both call forms
+1. [x] `step_1` Clarify the shared recursion hint and cover both call forms
 
 In `core/src/main/scala/dev/bosatsu/RecursionCheck.scala`, replace the unconditional advice in `InvalidRecursion.message` with a two-choice explanation. Retain the `invalid recursion on NAME.` prefix and use wording equivalent to: "Consider replacing `match` with `loop` if all recursive calls are in tail position, or with `recur` if work remains after a recursive call. Both forms must still pass the termination check." This implements the issue's authorized fallback through the existing shared diagnostic; keep its case-class fields, region, construction sites, and rendering path unchanged.
 
@@ -54,3 +54,7 @@ The production boundary is the shared `InvalidRecursion.message`, with its two e
 - Compile the issue's Demo/Last match example and assert that its rendered InvalidRecursion diagnostic explains loop for tail calls, recur for non-tail calls, and the continuing termination obligation.
 - Compile a list-length match example containing len(rest).add(1) and assert the same conditional guidance, without presenting loop as appropriate for its non-tail call.
 - Run the existing focused recursion tests covering the tail-recursive recur lint, non-tail loop rejection, non-tail recur acceptance, and rejection of non-decreasing recursive calls.
+
+#### Completion Notes
+
+Updated the shared `InvalidRecursion` hint, updated its exact rendered expectation, and added filtered diagnostic regressions for the `Demo/Last` tail call and `len(rest).add(1)` non-tail call. `sbt "coreJVM / Test / compile"` passed; the focused suites passed all 371 tests with no failures. SBT 2.1.4 rejected the issue-specified legacy task spelling before running, so the equivalent scoped syntax was used.
