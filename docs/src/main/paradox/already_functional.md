@@ -53,7 +53,7 @@ and `n` names one element at a time.
 If this looks like `do` notation or a Scala `for` expression, look at the
 function to the right of `<-`. Here `map_List` collects one result per
 element. With `flat_map_List` the body would have to produce a list,
-and the function would concatenate the results. The [same syntax](language_guide.html#left-apply-syntax)
+and the function would concatenate the results. The [same syntax](language_functions.html#left-apply-syntax)
 works for both. See [how to keep calls shallow](idiomatic_bosatsu.html#keep-calls-shallow)
 for an example with two nested callbacks.
 
@@ -128,7 +128,7 @@ rerun the tests.
 ```
 
 One more rule matters as you experiment. The compiler checks that
-[each top-level binding is used](language_guide.html#value-usage-requirements).
+[each top-level binding is used](language_packages.html#value-usage-requirements).
 Here `tests` and `bill` are separate roots. The test runner finds the
 `Test` value, and the evaluator selects the final binding. A library
 can also [export names](library.html#split-the-packages) for other packages.

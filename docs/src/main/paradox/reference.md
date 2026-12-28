@@ -25,9 +25,9 @@ see [Migrating to core_alpha 10](core_alpha_10.html).
 ## Look up syntax and commands
 
 The [Language Guide](language_guide.html) covers
-[patterns](language_guide.html#pattern-matching), [types](language_guide.html#types),
-[package visibility](language_guide.html#packages) and
-[test discovery](language_guide.html#testing).
+[patterns](language_patterns.html), [types](language_types.html),
+[package visibility](language_packages.html) and
+[test discovery](language_testing.html#test-discovery).
 
 For the options in your installed version, run `./bosatsu --help` or
 add `--help` to a command such as `./bosatsu eval --help`.

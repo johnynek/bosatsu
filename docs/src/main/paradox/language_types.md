@@ -1,0 +1,133 @@
+# Advanced types
+
+Start with [type parameters on data](language_data.html#type-parameters)
+if you are defining your first generic struct. This chapter covers how
+to read a function signature, constrain type parameters and hide a type
+inside a constructor.
+
+## Function types
+
+Type variables begin with a lowercase letter. A function type records
+[how many arguments the function takes](language_functions.html#functions).
+Write `a -> b` for `Fn1`, `(a, b) -> c` for `Fn2` and `(a, b, c) -> d`
+for `Fn3`.
+
+To write a function that takes a tuple as its single argument, use an extra
+layer of parentheses in both values and types.
+
+```bosatsu
+# Fn1 taking a tuple
+add_tuple: ((Int, Int)) -> Int = ((x, y)) -> add(x, y)
+```
+
+The caller of a universally quantified function chooses the type.
+For example, a function of type `forall a. a -> List[a]` must work
+for every `a`. A caller could pass an `Int` and get a `List[Int]`,
+or pass a `String` and get a `List[String]`.
+
+## Kinds and variance annotations
+
+You can annotate type parameters with kinds and variance. `*` is the kind of
+value types, and `* -> *` (or higher) are type constructors. Variance markers
+`+*` and `-*` mark covariant and contravariant parameters. Here `map` shows the signature only.
+
+```bosatsu
+enum NEList[a: +*]: NEOne(head: a), NEMore(head: a, tail: NEList[a])
+struct Box[a: *](value: a)
+def map[f: * -> *, a, b](fa: f[a], fn: a -> b) -> f[b]: ...
+def wrap2[shape: (* -> *) -> *](s: shape[List]) -> shape[List]: s
+```
+
+For `struct`/`enum` definitions, kinds are inferred. For functions, kinds are
+not currently inferred. Unannotated type parameters are assumed to be `*`.
+
+## Limited recursion in custom data types
+
+A [struct or enum](language_data.html) can refer to itself in
+covariant positions. For example, each nonempty list contains a
+smaller list.
+
+```bosatsu
+enum List:
+  EmptyList, NonEmptyList(head: a, tail: List[a])
+```
+
+Apart from these self-references, type dependencies must be acyclic.
+Here is a **rejected** definition. The type `W` occurs as an input to
+the function stored inside it.
+
+```bosatsu
+struct W(fn: W[a, b] -> a -> b)
+```
+
+Allowing this definition would let a program encode a fixed-point
+combinator and bypass [termination checking](language_recursion.html#note-on-totality).
+
+## Existential types
+
+Bosatsu also supports existential quantification to hide a type parameter chosen
+by the producer of a value. The syntax is `exists a. ...`, and you can quantify
+multiple variables with commas, e.g. `exists a, b. ...`.
+
+Here is a simple example that stores an internal type but keeps it opaque in the
+public constructor.
+
+```bosatsu
+enum Build[a: *]:
+  Mapped(consume: exists b. (Build[b], b -> a))
+  Map2(consume: exists b, c. (Build[b], Build[c], (b, c) -> a))
+```
+
+When you pattern match on a constructor that contains an existential, the hidden
+type is scoped to that branch, so the parts that depend on it stay consistent.
+
+```bosatsu
+enum FreeF[a]:
+  Pure(a: a)
+  Mapped(tup: exists b. (FreeF[b], b -> a))
+
+def run[a](fa: FreeF[a]) -> a:
+  recur fa:
+    case Pure(a): a
+    case Mapped((prev, fn)):
+      fn(run(prev))
+```
+
+Each `Mapped` leaves a call to `fn` waiting on the stack. For long
+chains, see [how to defer pure recursion](recursion.html#defer-pure-recursion).
+
+### When to use existentials
+
+- To hide intermediate types in data constructors while still allowing later
+  consumption (e.g. `Mapped`/`Map2` store an internal `b` or `c` plus functions
+  that know how to use them).
+
+- To model heterogeneous or stateful structures where the internal type varies
+  but is not part of the public API (e.g. existential tails in custom list-like
+  structures, or continuations with hidden state).
+
+- To return or store values that must remain opaque to callers while keeping
+  internal consistency inside a match branch.
+
+## External types, functions, and values
+
+Only trusted libraries in the compiler repository can declare external
+types, values and functions. The runtime supplies their implementations.
+You can import and use them like other definitions.
+
+An opaque type whose representation is owned by the runtime is declared with
+`external type`.
+
+```bosatsu
+external type Bytes
+external type Array[a: +*]
+```
+
+External types have no Bosatsu constructors or fields. Unannotated type
+parameters are invariant. Explicit variance and kind annotations use the same
+syntax as other type declarations. Unlike a transparent alias such as
+`type IntList = List[Int]`, an external type defines a distinct opaque type.
+
+External implementations, including those in the C runtime, must
+uphold Bosatsu's typing and termination guarantees. Ordinary library code
+cannot introduce new external implementations.

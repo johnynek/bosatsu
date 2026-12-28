@@ -236,8 +236,8 @@ lazy val docs = (project in file("docs"))
     name := "paradox docs",
     homepage := Some(uri("https://johnynek.github.io/bosatsu/")),
     paradoxTheme := Some(builtinParadoxTheme("generic")),
-    // Depth two exposes section pages in the sidebar and h2s in the page outline.
-    Compile / paradoxNavigationDepth := 2,
+    // Include chapters nested under Learn > Language Guide and h3s in the outline.
+    Compile / paradoxNavigationDepth := 3,
     Compile / paradoxNavigationExpandDepth := Some(1),
     Compile / paradoxProperties ++= Map(
       "empty" -> "",

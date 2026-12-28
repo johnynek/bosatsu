@@ -58,7 +58,7 @@ The first matching branch wins. In an **indented** `match`, `loop` or
 If every branch just tests a condition, use `if`, `elif` and `else`
 on their own. When you need a recursive call, keep the `loop` or
 `recur` and put the tests inside it, as in
-[`count_down`](language_guide.html#loops-with-recur-and-loop-).
+[`count_down`](language_recursion.html#counting-down).
 
 Keep `case` when the pattern binds a name the condition needs. Here
 the shop applies a credit only when it has a positive value.
@@ -71,14 +71,14 @@ covers both `None` and nonpositive credits. The result is `[0, 0, 5]`.
 The shorthand is specific to indented branches. Inline matches still
 use `case`. A wildcard **inside** a pattern, such as `Some(_)`,
 ignores a field while still requiring that constructor. See the
-[pattern matching rules](language_guide.html#pattern-matching).
+[pattern matching rules](language_patterns.html).
 
 ## Keep calls shallow
 
 **Prefer the form that lets you read the steps in order with the least
 nesting.** For a single call, `add(subtotal, fee)` is clear. When the
 result becomes the first argument of the next call, try
-[method syntax](language_guide.html#method-syntax).
+[method syntax](language_functions.html#method-syntax).
 
 For example, `x.add(y).add(z).add(w)` is easier to follow than
 `add(x, add(y, add(z, w)))`. You can start at `x` and read straight
@@ -91,7 +91,7 @@ Integer addition is commutative (you can swap operands) and associative
 With subtraction, `x.sub(y).sub(z)` means `(x - y) - z`. Keep
 `sub(x, sub(y, z))` if you mean `x - (y - z)`.
 
-Use [left-apply](language_guide.html#left-apply-syntax) (`<-`) for the
+Use [left-apply](language_functions.html#left-apply-syntax) (`<-`) for the
 same reason when the nesting comes from callbacks. Suppose we want
 both pickup and shipping prices for each subtotal.
 
@@ -131,7 +131,7 @@ those fields names at the call site.
 
 Remember the dots by where they appear. In a construction, `..base`
 names the value to copy from. In a pattern, `...` ignores remaining
-fields. The [struct rules](language_guide.html#structs) cover defaults
+fields. The [struct rules](language_data.html#structs) cover defaults
 and updates in detail.
 
 ## Choose between Int and Int64
@@ -195,12 +195,12 @@ for effectful steps. See [stack space and termination](recursion.html#stack-spac
 
 - Write a call before choosing a name. Follow
   [existing naming families](naming_conventions.html) and put callbacks
-  last so callers can use [`<-`](language_guide.html#left-apply-syntax).
+  last so callers can use [`<-`](language_functions.html#left-apply-syntax).
 - Export `Rates` if clients only need to name the type. Export `Rates()`
   when constructing and matching rates is part of the public contract.
   Check which dependencies the [public signatures expose](dependencies.html#decide-who-needs-the-dependency).
 - Test the cases the type checker can't decide. A shipping charge of
-  `50` is just as well typed as `5`. Keep a [test](language_guide.html#testing)
+  `50` is just as well typed as `5`. Keep a [test](language_testing.html#testing)
   next to the rule that sets the price.
 
 For an example of how a library applies these choices, see

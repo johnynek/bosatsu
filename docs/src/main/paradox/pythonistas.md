@@ -375,7 +375,7 @@ universal cast in pure Bosatsu or supply a value of type `forall a. a`
 on these guarantees across package boundaries.
 
 Effects are explicit too. Calling `println` builds a
-[`Prog`](language_guide.html#purity-effects-and-prog) that describes
+[`Prog`](language_testing.html#purity-effects-and-prog) that describes
 what to print. The runtime performs the work. A program can still wait
 for input indefinitely. For a quick look at the data in the browser,
 replace the final line of the original `Orders.bosatsu` with

@@ -8,7 +8,7 @@ must have a decreasing structural argument (or explicit decreasing fuel) so
 termination is provable. This is required for the main safety goal: a sound type
 system we can trust.
 
-This page expands the short notes in the language guide with concrete patterns
+This page expands [Loops and recursion](language_recursion.html) with concrete patterns
 from examples in the bosatsu compiler repository, plus background on the fuel
 pattern and Bove-Capretta/domain-predicate styles.
 
