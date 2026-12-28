@@ -10,6 +10,7 @@
 <script defer src="lib/prettify/prettify.js"></script>
 <script defer src="lib/prettify/lang-scala.js"></script>
 <script defer src="js/bosatsu.js"></script>
+<script defer src="js/search.js"></script>
 </head>
 <body>
 <a class="skip" href="#docs">Skip to content</a>
@@ -24,12 +25,37 @@ Bosatsu
 </a>
 <span class="version">Development (main)</span>
 <nav aria-label="Quick links">
+<button id="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog" aria-keyshortcuts="/" hidden>
+<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+</svg>
+<span>Search docs</span><kbd>/</kbd>
+</button>
 <a href="generated/core_alpha/index.html">Core API</a>
 <a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
 <a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
 </nav>
 </div>
 </header>
+<dialog id="search" aria-label="Search documentation">
+<div class="search-box">
+<input type="search" aria-label="Search guides, errors and the Core API" placeholder="Search documentation" autocomplete="off" spellcheck="false" autofocus>
+<button type="button" aria-label="Close search">Esc</button>
+</div>
+<div class="search-examples">
+Try
+<button type="button">pattern matching</button>
+<button type="button">map_List</button>
+<button type="button">unused value</button>
+</div>
+<div role="status"></div>
+<ul aria-label="Search results"></ul>
+<div class="search-keys" aria-hidden="true">
+<kbd>↑</kbd> <kbd>↓</kbd> Navigate
+<kbd>Enter</kbd> Open
+<kbd>Esc</kbd> Close
+</div>
+</dialog>
 <div class="layout">
 <nav class="sections" aria-label="Documentation">
 <details open>

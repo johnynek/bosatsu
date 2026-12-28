@@ -10,6 +10,7 @@
 <script defer src="lib/prettify/prettify.js"></script>
 <script defer src="lib/prettify/lang-scala.js"></script>
 <script defer src="js/bosatsu.js"></script>
+<script defer src="js/search.js"></script>
 </head>
 <body>
 <a class="skip" href="#docs">Skip to content</a>
@@ -24,12 +25,37 @@ Bosatsu
 </a>
 <span class="version">Development (main)</span>
 <nav aria-label="Quick links">
+<button id="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog" aria-keyshortcuts="/" hidden>
+<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+</svg>
+<span>Search docs</span><kbd>/</kbd>
+</button>
 <a href="generated/core_alpha/index.html">Core API</a>
 <a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
 <a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
 </nav>
 </div>
 </header>
+<dialog id="search" aria-label="Search documentation">
+<div class="search-box">
+<input type="search" aria-label="Search guides, errors and the Core API" placeholder="Search documentation" autocomplete="off" spellcheck="false" autofocus>
+<button type="button" aria-label="Close search">Esc</button>
+</div>
+<div class="search-examples">
+Try
+<button type="button">pattern matching</button>
+<button type="button">map_List</button>
+<button type="button">unused value</button>
+</div>
+<div role="status"></div>
+<ul aria-label="Search results"></ul>
+<div class="search-keys" aria-hidden="true">
+<kbd>↑</kbd> <kbd>↓</kbd> Navigate
+<kbd>Enter</kbd> Open
+<kbd>Esc</kbd> Close
+</div>
+</dialog>
 <div class="layout">
 <nav class="sections" aria-label="Documentation">
 <details open>
@@ -168,11 +194,11 @@ Bosatsu
 <p><code>./bosatsuj</code> runs the compiler you just built. Use it for examples that refer to this repository&rsquo;s <code>test_workspace</code>. A project&rsquo;s <code>./bosatsu</code> launcher uses the release selected by that project.</p>
 <p>Read the <a href="design.html">design philosophy</a> and <a href="https://github.com/johnynek/bosatsu/blob/main/coding_style.md">Scala coding guidelines</a>. The <a href="design-docs/index.html">design docs</a> explain individual compiler decisions. Use <a href="debugging_with_show.html"><code>show</code></a> to inspect their effect on compiled code. Run <code>scripts/test_basic.sh</code> for the JVM CLI and core tests. See <a href="https://app.codecov.io/gh/johnynek/bosatsu">Codecov</a> for coverage reports.</p>
 <h2><a href="#improve-these-docs" name="improve-these-docs" class="anchor"><span class="anchor-link"></span></a>Improve these docs</h2>
-<p>Edit the Markdown in <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox">docs/src/main/paradox</a>. To add a page, link it from the parent section&rsquo;s <code>@@@ index</code> block. Label each fenced block with its language so the site can highlight it. Use <code>bosatsu</code> for source, <code>sh</code> for shell commands and <code>text</code> for output. The build generates the Core API from the library sources.</p>
+<p>Edit the Markdown in <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox">docs/src/main/paradox</a>. To add a page, link it from the parent section&rsquo;s <code>@@@ index</code> block. Label each fenced block with its language so the site can highlight it. Use <code>bosatsu</code> for source, <code>sh</code> for shell commands and <code>text</code> for output. The build generates the Core API from the library sources. Python 3 indexes the rendered articles for search. The checks use Node.js to test the same search code that runs in the browser.</p>
 <pre class="prettyprint"><code class="language-sh">sbt docs/paradox
 python3 scripts/check_docs.py
 </code></pre>
-<p>Open <code>docs/target/paradox/site/main/index.html</code> to preview the result.</p>
+<p>Open <code>docs/target/paradox/site/main/index.html</code> to preview the result. Press <code>/</code> to search for a section heading or a name such as <code>Bosatsu/Prog::await</code>. The index loads locally when you open search. Use the arrow keys to move between results, Enter to follow a link and Escape to return to the page.</p>
 <h2><a href="#releases-and-automation" name="releases-and-automation" class="anchor"><span class="anchor-link"></span></a>Releases and automation</h2>
 <p>Follow the <a href="https://github.com/johnynek/bosatsu/blob/main/release.md">release instructions</a> for versioning and tagging.</p>
 <p><a href="https://github.com/johnynek/bosatsu/blob/main/.mergexo.toml">MergeXO policy</a> selects <a href="https://github.com/johnynek/bosatsu/blob/main/scripts/container_setup.sh">the container setup script</a>. MergeXO captures the standalone script before checkout and runs it as root inside a disposable worker container. <strong>Do not run it on your workstation.</strong> It installs Temurin 17 and the sbt launcher from pinned, checksum-verified archives. The project selects sbt&rsquo;s version in <code>project/build.properties</code>. The test command remains <code>scripts/test_basic.sh</code>.</p>
