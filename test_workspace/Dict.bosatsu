@@ -3,7 +3,7 @@ package Bosatsu/Dict
 from Bosatsu/Char import char_Dict
 from Bosatsu/List import eq_List, for_all_List
 from Bosatsu/Num/Float64 import float64_Dict
-from Bosatsu/Num/Int64 import int64_Dict, int_low_bits_to_Int64
+from Bosatsu/Num/Int64 import int64_Dict
 from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
   int_range as int_range_Rand)
 from Bosatsu/Testing/Properties import forall_Prop, suite_Prop, run_Prop
@@ -79,7 +79,7 @@ pairs = [(1, "A"), (1, "last"), (2, "skip")]
 filtered = {k: v for (k, v) in pairs if eq_Int(k, 1), ..base}
 descending = Order((x, y) -> cmp_Int(y, x))
 reversed = {1: 10, 2: 20, ..empty_Dict(descending)}
-large_key = int_low_bits_to_Int64(123)
+large_key = 123i64
 
 tests = TestSuite("dict tests", [
   Assertion(updated.items() matches [(1, "a"), (2, "B"), (3, "c")], "last literal entry wins"),

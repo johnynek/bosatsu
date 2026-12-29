@@ -26,12 +26,13 @@ class TotalityTest
   type Pat = Pattern[(PackageName, Constructor), Type]
 
   private enum RootShape:
-    case Str, List, Struct, Int, Float64, Char
+    case Str, List, Struct, Int, Int64, Float64, Char
 
   private def literalShape(lit: Lit): RootShape =
     lit match {
       case Lit.Str(_)     => RootShape.Str
       case Lit.Integer(_) => RootShape.Int
+      case Lit.Int64(_)   => RootShape.Int64
       case _: Lit.Float64 => RootShape.Float64
       case Lit.Chr(_)     => RootShape.Char
     }

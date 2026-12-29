@@ -2638,45 +2638,13 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     }
                 }
 
-              enum OrderedLiteralKind derives CanEqual {
-                case IntKind, CharKind
-              }
-
-              def orderedLiteralKind(lit: Lit): Option[OrderedLiteralKind] =
+              // These domains have the same order for literal identity
+              // and runtime comparison, so we can build a balanced tree.
+              def orderedLiteralKind(lit: Lit): Option[BuiltinCompareDomain] =
                 lit match {
-                  case Lit.Integer(_) => Some(OrderedLiteralKind.IntKind)
-                  case Lit.Chr(_)     => Some(OrderedLiteralKind.CharKind)
-                  case _              => None
-                }
-
-              def orderedLiteralCompare(
-                  kind: OrderedLiteralKind,
-                  left: Lit,
-                  right: Lit
-              ): Int =
-                kind match {
-                  case OrderedLiteralKind.IntKind =>
-                    (left, right) match {
-                      case (Lit.Integer(l), Lit.Integer(r)) =>
-                        l.compareTo(r)
-                      case _ =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"unexpected Int literal comparison: left=$left, right=$right"
-                        )
-                      // $COVERAGE-ON$
-                    }
-                  case OrderedLiteralKind.CharKind =>
-                    (left, right) match {
-                      case (l: Lit.Chr, r: Lit.Chr) =>
-                        java.lang.Integer.compare(l.toCodePoint, r.toCodePoint)
-                      case _ =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"unexpected Char literal comparison: left=$left, right=$right"
-                        )
-                      // $COVERAGE-ON$
-                    }
+                  case _: Lit.Integer | _: Lit.Int64 | _: Lit.Chr =>
+                    Some(BuiltinCompareDomain.ofLiteral(lit))
+                  case _ => None
                 }
 
               def literalTreeLits(
@@ -2693,10 +2661,7 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                     kind <- orderedLiteralKind(nel.head)
                     if nel.forall(lit => orderedLiteralKind(lit).contains(kind))
                   } yield {
-                    val sorted = nel.toList.sortWith { (left, right) =>
-                      orderedLiteralCompare(kind, left, right) < 0
-                    }
-                    NonEmptyList.fromListUnsafe(sorted)
+                    NonEmptyList.fromListUnsafe(nel.toList.sorted)
                   }
                 }
 

@@ -307,6 +307,9 @@ main = has_two
           |def neq_float(x, y):
           |  cmp_Float64(x, y) matches LT | GT
           |
+          |def match_i64(x):
+          |  x matches 0x8000_0000_0000_0000i64
+          |
           |def same_i64(x, y):
           |  1 if eq_Int64(x, y) else 0
           |
@@ -319,6 +322,7 @@ main = has_two
           |  neq,
           |  same_float,
           |  neq_float,
+          |  match_i64,
           |  same_i64,
           |  gte_i64,
           |)
@@ -363,6 +367,11 @@ main = has_two
         normalizeGeneratedTemps(extractPythonDef(code, "neq_float"))
       assert(neqFloat.contains("isnan"), neqFloat)
       assert(!neqFloat.contains("cmp_Float64"), neqFloat)
+
+      val matchI64 = normalizeGeneratedTemps(extractPythonDef(code, "match_i64"))
+      assert(matchI64.contains("-9223372036854775808"), matchI64)
+      assert(matchI64.contains("int64_to_Int"), matchI64)
+      assert(matchI64.contains("=="), matchI64)
 
       val sameI64 = normalizeGeneratedTemps(extractPythonDef(code, "same_i64"))
       assert(sameI64.contains("int64_to_Int"), sameI64)

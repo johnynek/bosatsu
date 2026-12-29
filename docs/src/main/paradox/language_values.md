@@ -17,6 +17,29 @@ y = 42
 z = -1024
 ```
 
+### Signed 64-bit integers
+
+Append `i64` to an integer to write an `Int64`. The suffix works in
+expressions and patterns. Without it, `42` has type `Int` even when a
+function expects `Int64`.
+
+```bosatsu
+index = 42i64
+mask = 0xff00_ffffi64
+all_set = 0xffff_ffff_ffff_ffffi64
+test = Assertion(all_set matches -1i64, "all bits set")
+```
+
+Decimal literals must be between `-9223372036854775808i64` and
+`9223372036854775807i64`. Binary, octal and hexadecimal literals can also
+spell any 64-bit word, with bit 63 as the sign bit. The compiler rejects
+values beyond these limits. Arithmetic wraps at 64 bits.
+
+Import `Int64` from `Bosatsu/Num/Int64` to name the type in a signature.
+That package also exports arithmetic, comparisons and conversions.
+Use `int_to_Int64` for a checked conversion and `int_low_bits_to_Int64`
+to keep the low 64 bits of any `Int`.
+
 ### Unicode strings
 
 Write Unicode strings in single or double quotes. Save the source file as UTF-8.

@@ -98,7 +98,7 @@ integer.
 ```
 
 ```text
-9223372036854775807: Bosatsu/Num/Int64::Int64
+9223372036854775807i64: Bosatsu/Num/Int64::Int64
 ```
 
 The summary includes external declarations even when the evaluator lacks

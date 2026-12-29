@@ -220,6 +220,11 @@ class SourceConverterTest extends munit.ScalaCheckSuite {
     val int = conversionErrors("main = -2 ** 2\n").head.message
     assert(int.contains("(-2) ** 2"), int)
     assert(int.contains("sub(0, 2 ** 2)"), int)
+    val int64 = conversionErrors("main = -2i64 ** 2i64\n").head.message
+    assert(int64.contains("(-2i64) ** 2i64"), int64)
+    assert(int64.contains("sub_Int64(0i64, 2i64 ** 2i64)"), int64)
+    val min = conversionErrors("main = -9223372036854775808i64 ** 2i64\n").head.message
+    assert(min.contains("sub_Int64(0i64, 2i64 ** n)"), min)
     val float = conversionErrors("main = -0.0 **. x\n").head.message
     assert(float.contains("(-0.0) **. x"), float)
     assert(float.contains("subf(0.0, 0.0 **. x)"), float)

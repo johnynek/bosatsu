@@ -1154,6 +1154,7 @@ object Type {
   def getTypeOf(lit: Lit): Type =
     lit match {
       case Lit.Integer(_) => Type.IntType
+      case Lit.Int64(_)   => Type.Int64Type
       case Lit.Str(_)     => Type.StrType
       case Lit.Chr(_)     => Type.CharType
       case _: Lit.Float64 => Type.Float64Type
@@ -2484,6 +2485,8 @@ object Type {
     }
   }
   val IntType: Type.TyConst = TyConst(Const.predef(PredefName.typeName("Int")))
+  val Int64Type: Type.TyConst =
+    TyConst(Const.Defined(ReservedPackage.Int64.name, ReservedPackage.Int64.typeName("Int64")))
   val Float64Type: Type.TyConst =
     TyConst(Const.predef(PredefName.typeName("Float64")))
   val ListType: Type.TyConst =
@@ -3221,6 +3224,7 @@ object Type {
       BoolType -> Kind.Type,
       DictType -> Kind(Kind.Type.in, Kind.Type.co),
       IntType -> Kind.Type,
+      Int64Type -> Kind.Type,
       Float64Type -> Kind.Type,
       ListType -> Kind(Kind.Type.co),
       StrType -> Kind.Type,

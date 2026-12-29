@@ -63,7 +63,14 @@ sealed abstract class Declaration derives CanEqual {
         ) + Doc.char(')')
       case op: ApplyOp =>
         op.foldInfix(_.toDoc) { (node, left, right) =>
-          left space Doc.text(node.op.asString) space right
+          // A full-width word such as 0xffff_ffff_ffff_ffffi64
+          // prints as -1i64. A leading minus needs grouping before **.
+          val lhs = node.left match {
+            case Literal(Lit.Int64(n)) if n < 0 && Operators.isPower(node.op.asString) =>
+              Doc.char('(') + left + Doc.char(')')
+            case _ => left
+          }
+          lhs space Doc.text(node.op.asString) space right
         }
       case Binding(b) =>
         val d0 = Document[Padding[Declaration]]

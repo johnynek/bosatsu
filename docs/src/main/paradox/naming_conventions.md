@@ -52,8 +52,8 @@ those words require no allocation. Checked conversions can allocate a
 `Some`, conversions to `Int` can allocate a large integer, and Python
 boxes `Int64` values. Use the same rule when choosing between them.
 
-1. **Use `Int` unless the next rule applies.** Literals, patterns and
-   recursion work on `Int`. List and String lengths, counts passed to IO
+1. **Use `Int` unless the next rule applies.** Bare integer literals
+   have type `Int`. List and String lengths, counts passed to IO
    and any number whose cost is small next to the call around it stay
    `Int`.
 2. **Use `Int64` where callers need that guarantee.** This covers values
@@ -72,20 +72,18 @@ boxes `Int64` values. Use the same rule when choosing between them.
    it.
 
 The compiler folds `int_low_bits_to_Int64` and `int_to_Int64` applied to
-an `Int` literal. The C backend emits the raw word for `i64(1)`. Building
+an `Int` literal. The C backend emits the raw word for `1i64`. Building
 an `Option` or boxing the result can still cost an allocation.
 
-Recursion is checked on `Int`, so rule 3 does not ban `Int` from a loop. A
-loop that walks indexes recurs on an `Int` count of the steps left and
-carries its `Int64` index beside it. What the body must not do is convert
-one into the other.
+A loop over indexes can [recur on the `Int64` index](language_recursion.html#counting-with-int64)
+directly. A fold can also keep the byte and accumulator in the same type.
 
 ```bosatsu
 from Bosatsu/Bytes import Bytes, foldl_Bytes
-from Bosatsu/Num/Int64 import Int64, add_Int64, int_low_bits_to_Int64 as i64
+from Bosatsu/Num/Int64 import Int64, add_Int64
 
 def sum_Bytes(bytes: Bytes) -> Int64:
-  foldl_Bytes(bytes, i64(0), add_Int64)
+  foldl_Bytes(bytes, 0i64, add_Int64)
 ```
 
 ## When two names meet

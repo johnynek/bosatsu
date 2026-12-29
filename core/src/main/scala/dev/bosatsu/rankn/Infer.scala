@@ -847,7 +847,8 @@ object Infer {
         },
         { case Type.TyConst(const) =>
           val d = const.toDefined
-          variances.get(d) match {
+          // Literal types can occur without an import, e.g. Some(42i64).
+          variances.get(d).orElse(Type.builtInKinds.get(d)) match {
             case Some(ks) => Right(ks)
             case None     => Left(region => Error.UnknownDefined(d, region))
           }

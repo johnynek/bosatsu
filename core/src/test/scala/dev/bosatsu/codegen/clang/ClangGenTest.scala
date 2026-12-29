@@ -908,14 +908,13 @@ main = use
           |from Bosatsu/Num/Int64 import (
           |  Int64,
           |  add_Int64,
-          |  int_low_bits_to_Int64 as i64,
           |)
           |
           |add_alias = add_Int64
           |add_alias2 = add_alias
           |
           |def add1(x: Int64) -> Int64:
-          |  add_alias2(x, i64(1))
+          |  add_alias2(x, 1i64)
           |
           |main = add1
           |""".stripMargin
@@ -2054,8 +2053,7 @@ main = (small, large, seven, add_seven)
     // 2^63 is not an Int64
     val large = extractCFunction(rendered, "bsts_init_Test_l_large(void)")
     assert(large.contains("return alloc_enum0(0);"), large)
-    // A program's own i64 helper costs what an Int64 literal would: the
-    // constant, with no call and no Int built to convert.
+    // A program's own i64 helper folds to the same constant as 7i64.
     val seven = extractCFunction(rendered, "bsts_init_Test_l_seven(void)")
     assert(seven.contains("return bsts_int64_from_int64(7);"), seven)
     val addSeven =
@@ -2150,7 +2148,6 @@ from Bosatsu/Num/Int64 import (
   mod_Int64,
   popcount_Int64,
   shift_right_unsigned_Int64,
-  int_low_bits_to_Int64 as i64,
   operator +,
   operator -,
   operator *,
@@ -2165,8 +2162,8 @@ from Bosatsu/Num/Int64 import (
 def arith(a: Int64, b: Int64) -> Int64:
   q = ((a + b) * (a - b)) / b
   r = mod_Int64(q, b)
-  bits = ((q & r) | (a ^ b)) << i64(3)
-  popcount_Int64(shift_right_unsigned_Int64(bits >> i64(1), b))
+  bits = ((q & r) | (a ^ b)) << 3i64
+  popcount_Int64(shift_right_unsigned_Int64(bits >> 1i64, b))
 
 main = (arith, 0)
 """
@@ -2611,7 +2608,14 @@ main = a
           |safe_in = int_to_Int64(-9223372036854775808)
           |safe_out = int_to_Int64(9223372036854775808)
           |low_bits = int_low_bits_to_Int64(18446744073709551615)
-          |main = (safe_in, safe_out, low_bits)
+          |def classify(x):
+          |  match x:
+          |    case -9223372036854775808i64: -1i64
+          |    case 1i64: 2i64
+          |    case 3i64: 4i64
+          |    case 7i64: 8i64
+          |    else: 0i64
+          |main = (safe_in, safe_out, low_bits, classify)
           |""".stripMargin
       )
     )
@@ -2629,12 +2633,14 @@ main = a
         fail(err.toString)
       case Right(doc) =>
         val rendered = doc.render(120)
-        assert(
-          rendered.contains("alloc_tagless1(bsts_int64_from_int64(INT64_MIN))"),
-          rendered
-        )
-        assert(rendered.contains("alloc_enum0(0)"), rendered)
-        assert(rendered.contains("bsts_int64_from_int64(-1)"), rendered)
+        val main = extractCFunction(rendered, "bsts_init_Test_l_main(void)")
+        val classify = extractCFunction(rendered, "_l_classify(BValue")
+        assert(main.contains("alloc_tagless1(bsts_int64_from_int64(INT64_MIN))"), main)
+        assert(main.contains("alloc_enum0(0)"), main)
+        assert(main.contains("bsts_int64_from_int64(-1)"), main)
+        assert(classify.contains("bsts_int64_from_int64(8)"), classify)
+        assert(classify.contains("<= bsts_int64_to_int64("), classify)
+        assert(!classify.contains("bsts_integer_from_int("), classify)
         assert(
           !rendered.contains(
             "bsts_glob_Bosatsu_l_Num_l_Int64_l_int__to__Int64"

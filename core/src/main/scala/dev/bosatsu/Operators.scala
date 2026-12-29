@@ -59,6 +59,9 @@ object Operators {
     else Precedence.Unknown.plain
   }
 
+  private[bosatsu] def isPower(op: String): Boolean =
+    rule(op).level == Precedence.Power
+
   private def bindsRight(first: Precedence, second: Precedence): Boolean = {
     import Precedence.*
     first != Unknown &&

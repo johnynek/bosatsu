@@ -334,6 +334,7 @@ object Syntax {
     }
 
   private def literal(l: Lit)(using Quotes): Q[Lit] = l match {
+    case Lit.Int64(n) => '{ Lit.Int64(${ Q(n) }) }
     case Lit.Integer(n) if n.bitLength <= 63 =>
       '{ Lit.Integer(${ Q(n.longValue) }) }
     case Lit.Integer(n) => '{ Lit.Integer(${ Q(BigInt(n)) }.bigInteger) }
@@ -429,7 +430,6 @@ object Syntax {
       case ClosureSlot(i)               => '{ ClosureSlot(${ Q(i) }) }
       case Literal(l)                   => '{ Literal(${ literal(l) }) }
       case CursorZero                   => '{ CursorZero }
-      case LitInt64(n)                  => '{ LitInt64(${ Q(n) }) }
       case GetStructElement(x, i, size) =>
         '{ GetStructElement(${ cheap(x) }, ${ Q(i) }, ${ Q(size) }) }
       case GetEnumElement(x, tag, i, size, fam) =>

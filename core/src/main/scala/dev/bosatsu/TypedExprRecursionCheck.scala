@@ -3,6 +3,8 @@ package dev.bosatsu
 import cats.{Eval, Foldable, Id, Order, StackSafeMonad}
 import cats.data.{NonEmptyChain, NonEmptyList, Validated, ValidatedNec}
 import cats.implicits._
+import dev.bosatsu.Int64Intrinsics.Intrinsic
+import dev.bosatsu.Int64Recursion.{Measure, Shift}
 import dev.bosatsu.pattern.NameMap
 import dev.bosatsu.rankn.{ConstructorFn, DefinedType, Type, TypeEnv}
 import dev.bosatsu.smt.{BinaryBoolTable, IntDecide, SExpr, SmtCommand, SmtExpr, SmtLibRender, SmtScriptScope, SmtSort, SmtToSExpr}
@@ -97,7 +99,7 @@ object TypedExprRecursionCheck {
   ): List[RecursionCheck.Lint] =
     Impl.replayLints(pack, lets)
 
-  /** The SMT term for an Int, Bool or Comparison expression. A Comparison is
+  /** The SMT term for an Int, Int64, Bool or Comparison expression. A Comparison is
     * an Int: -1 for LT, 0 for EQ and 1 for GT.
     */
   private[bosatsu] enum LoweredTerm derives CanEqual {
@@ -122,7 +124,7 @@ object TypedExprRecursionCheck {
   /** Test hook: lower the body of the top level def `name` in `lets` the way
     * the recursion check lowers an expression in a recur branch of that def,
     * starting from one SMT symbol per argument. `term` is None when the body
-    * is not an Int, Bool or Comparison.
+    * is not an Int, Int64, Bool or Comparison.
     */
   private[bosatsu] def lowerDefBodyForTest(
       pack: PackageName,
@@ -173,7 +175,7 @@ object TypedExprRecursionCheck {
     val unitValid: Checked[Unit] = Validated.valid(())
 
     // The parameter at `index` of argument group `group`, its type, and its
-    // SMT term at the def's entry (see defEntry), when it is an Int, Bool or
+    // SMT term at the def's entry (see defEntry), when it is an Int, Int64, Bool or
     // Comparison.
     case class RecurTargetItem(
         group: Int,
@@ -181,7 +183,30 @@ object TypedExprRecursionCheck {
         paramName: Bindable,
         tpe: Type,
         entryTerm: Option[LoweredTerm]
-    ) derives CanEqual
+    ) derives CanEqual {
+      // Created once per parameter of this recur match. The branches,
+      // including calls from local defs, all share this target item.
+      val orders: Option[Int64Orders] =
+        Option.when(entryTerm.nonEmpty && tpe.sameAs(Type.Int64Type))(new Int64Orders)
+    }
+
+    final class Int64Orders {
+      private var remaining = NonEmptyList.fromListUnsafe(Measure.values.toList)
+      def candidates: NonEmptyList[Measure] = remaining
+      def restore(saved: NonEmptyList[Measure]): Unit = remaining = saved
+
+      // Keep every compatible order. Committing to the first one could
+      // reject a later call that only works in another order.
+      def accept(proved: Measure => Boolean): Boolean = {
+        NonEmptyList.fromList(remaining.filter(proved)) match {
+          case Some(valid) =>
+            remaining = valid
+            true
+          case None => false
+        }
+      }
+    }
+
     type RecurTarget = NonEmptyList[RecurTargetItem]
     type TypedPattern = Pattern[(PackageName, Identifier.Constructor), Type]
 
@@ -247,7 +272,7 @@ object TypedExprRecursionCheck {
     }
 
     type TopLevelLowerableAliases = Map[(PackageName, Bindable), TopLevelAlias]
-    type TopLevelPredefAliases = Map[(PackageName, Bindable), PredefOp]
+    type TopLevelBuiltinAliases = Map[(PackageName, Bindable), BuiltinOp]
 
     case class TopLevelAlias(
         params: NonEmptyList[Bindable],
@@ -309,7 +334,7 @@ object TypedExprRecursionCheck {
         pathFacts: Vector[SmtExpr.BoolExpr],
         freshId: Int,
         topLevelLowerableAliases: TopLevelLowerableAliases,
-        topLevelPredefAliases: TopLevelPredefAliases,
+        topLevelBuiltinAliases: TopLevelBuiltinAliases,
         totalityCheck: TotalityCheck
     ) {
       def withIntBinding(name: Bindable, expr: SmtExpr.IntExpr): SmtBranchState =
@@ -357,7 +382,7 @@ object TypedExprRecursionCheck {
 
       // `names` go out of scope: they get back the bindings they have in
       // `outer`. Symbols declared and facts added since stay. That is sound
-      // because lowering only adds domains for fresh Comparison symbols
+      // because lowering only adds domains for fresh Comparison and Int64 symbols
       // and definitions of fresh symbols, which hold in any scope.
       def restoreBindings(
           names: Iterable[Bindable],
@@ -404,7 +429,7 @@ object TypedExprRecursionCheck {
           Vector.empty,
           0,
           topLevelLowerableAliases(pack, lets, initial),
-          topLevelPredefAliases(pack, lets),
+          topLevelBuiltinAliases(pack, lets),
           totalityCheck
         )
         initial
@@ -1713,8 +1738,8 @@ object TypedExprRecursionCheck {
       ) extends ProofOutcome
     }
 
-    private def isIntType(tpe: Type): Boolean =
-      tpe.sameAs(Type.IntType)
+    private def isIntegerType(tpe: Type): Boolean =
+      tpe.sameAs(Type.IntType) || tpe.sameAs(Type.Int64Type)
 
     private def isBoolType(tpe: Type): Boolean =
       tpe.sameAs(Type.BoolType)
@@ -1723,7 +1748,7 @@ object TypedExprRecursionCheck {
       tpe.sameAs(comparisonType)
 
     private def isLowerableMatchScrutinee(tpe: Type): Boolean =
-      isBoolType(tpe) || isComparisonType(tpe) || isIntType(tpe)
+      isBoolType(tpe) || isComparisonType(tpe) || isIntegerType(tpe)
 
     @annotation.tailrec
     private def stripExprWrappers[A](
@@ -1832,8 +1857,18 @@ object TypedExprRecursionCheck {
       )
     }
 
+    private def withIntegerDomain(
+        term: SmtExpr.IntExpr,
+        tpe: Type,
+        state: SmtBranchState
+    ): SmtBranchState =
+      if (tpe.sameAs(Type.Int64Type))
+        state.addPathFact(Int64Recursion.inDomain(term))
+      else state
+
     private def ensureIntLocal(
         name: Bindable,
+        tpe: Type,
         state: SmtBranchState
     ): (SmtExpr.IntExpr, SmtBranchState) =
       state.intBindings.get(name) match {
@@ -1841,7 +1876,7 @@ object TypedExprRecursionCheck {
         case None       =>
           val (sym, state1) = freshSymbol(state, name.sourceCodeRepr, SmtSort.IntS)
           val expr = SmtExpr.Var[SmtSort.IntSort](sym)
-          (expr, state1.withIntBinding(name, expr))
+          (expr, withIntegerDomain(expr, tpe, state1.withIntBinding(name, expr)))
       }
 
     private def ensureBoolLocal(
@@ -1873,17 +1908,7 @@ object TypedExprRecursionCheck {
           )
       }
 
-    private def predefFnName(
-        fn: TypedExpr[Declaration]
-    ): Option[Identifier] =
-      stripExprWrappers(fn) match {
-        case TypedExpr.Global(PackageName.PredefName, name, _, _) =>
-          Some(name)
-        case _ =>
-          None
-      }
-
-    // The Predef functions with an Int result that lower to SMT
+    // The arithmetic shared by Int and Int64.
     enum IntOp derives CanEqual {
       case Add, Sub, Mul, Div, Mod
     }
@@ -1899,29 +1924,31 @@ object TypedExprRecursionCheck {
       )
     }
 
-    // A Predef function that lowers to SMT, by the sort of its result
-    enum PredefOp derives CanEqual {
+    // A trusted primitive that lowers to SMT, by the sort of its result.
+    enum BuiltinOp derives CanEqual {
       case IntResult(op: IntOp)
+      case ShiftInt64(op: Shift)
+      case Int64ToInt, IntLowBitsToInt64
       case BoolResult(op: BoolOp)
       // cmp_Int, whose result is a Comparison
       case CmpInt
     }
 
     // The one table of the Predef functions that lower to SMT
-    private val lowerablePredefOps: Map[Identifier.Name, PredefOp] =
+    private val lowerablePredefOps: Map[Identifier.Name, BuiltinOp] =
       Map(
-        PredefNames.add -> PredefOp.IntResult(IntOp.Add),
-        PredefNames.sub -> PredefOp.IntResult(IntOp.Sub),
-        PredefNames.mul -> PredefOp.IntResult(IntOp.Mul),
-        PredefNames.div -> PredefOp.IntResult(IntOp.Div),
-        PredefName.value("mod_Int") -> PredefOp.IntResult(IntOp.Mod),
-        PredefNames.cmp_Int -> PredefOp.CmpInt,
-        PredefNames.eq_Int -> PredefOp.BoolResult(BoolOp.EqInt),
-        PredefName.value("and") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.and)),
-        PredefName.value("or") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.or)),
-        PredefName.value("not") -> PredefOp.BoolResult(BoolOp.Not),
-        PredefName.value("xor") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.xor)),
-        PredefName.value("implies") -> PredefOp.BoolResult(BoolOp.Binary(BinaryBoolTable.implies))
+        PredefNames.add -> BuiltinOp.IntResult(IntOp.Add),
+        PredefNames.sub -> BuiltinOp.IntResult(IntOp.Sub),
+        PredefNames.mul -> BuiltinOp.IntResult(IntOp.Mul),
+        PredefNames.div -> BuiltinOp.IntResult(IntOp.Div),
+        PredefName.value("mod_Int") -> BuiltinOp.IntResult(IntOp.Mod),
+        PredefNames.cmp_Int -> BuiltinOp.CmpInt,
+        PredefNames.eq_Int -> BuiltinOp.BoolResult(BoolOp.EqInt),
+        PredefName.value("and") -> BuiltinOp.BoolResult(BoolOp.Binary(BinaryBoolTable.and)),
+        PredefName.value("or") -> BuiltinOp.BoolResult(BoolOp.Binary(BinaryBoolTable.or)),
+        PredefName.value("not") -> BuiltinOp.BoolResult(BoolOp.Not),
+        PredefName.value("xor") -> BuiltinOp.BoolResult(BoolOp.Binary(BinaryBoolTable.xor)),
+        PredefName.value("implies") -> BuiltinOp.BoolResult(BoolOp.Binary(BinaryBoolTable.implies))
       )
 
     // The constructors of Predef's Comparison, with the Int each one is
@@ -1939,13 +1966,32 @@ object TypedExprRecursionCheck {
         PredefNames.GT -> ComparisonCtor.GT
       )
 
-    // `fn` is a Predef function that lowers to SMT
-    private def lowerablePredefOp(
+    // Only validated externals have these semantics. In particular an
+    // operator imported from another package is an ordinary function.
+    private def lowerableBuiltinOp(
         fn: TypedExpr[Declaration]
-    ): Option[PredefOp] =
-      predefFnName(fn).flatMap {
-        case n: Identifier.Name => lowerablePredefOps.get(n)
-        case _                  => None
+    ): Option[BuiltinOp] =
+      stripExprWrappers(fn) match {
+        case TypedExpr.Global(PackageName.PredefName, name: Identifier.Name, _, _) =>
+          lowerablePredefOps.get(name)
+        case TypedExpr.Global(pack, name, _, _) =>
+          Int64Intrinsics.get(pack, name).flatMap {
+            case Intrinsic.EqInt64  => Some(BuiltinOp.BoolResult(BoolOp.EqInt))
+            case Intrinsic.CmpInt64 => Some(BuiltinOp.CmpInt)
+            case Intrinsic.Add => Some(BuiltinOp.IntResult(IntOp.Add))
+            case Intrinsic.Sub => Some(BuiltinOp.IntResult(IntOp.Sub))
+            case Intrinsic.Mul => Some(BuiltinOp.IntResult(IntOp.Mul))
+            case Intrinsic.Div => Some(BuiltinOp.IntResult(IntOp.Div))
+            case Intrinsic.Mod => Some(BuiltinOp.IntResult(IntOp.Mod))
+            case Intrinsic.ShiftLeft  => Some(BuiltinOp.ShiftInt64(Shift.Left))
+            case Intrinsic.ShiftRight => Some(BuiltinOp.ShiftInt64(Shift.Right))
+            case Intrinsic.ShiftRightUnsigned =>
+              Some(BuiltinOp.ShiftInt64(Shift.RightUnsigned))
+            case Intrinsic.Int64ToInt => Some(BuiltinOp.Int64ToInt)
+            case Intrinsic.IntLowBitsToInt64 => Some(BuiltinOp.IntLowBitsToInt64)
+            case Intrinsic.IntToInt64 | Intrinsic.MinValue | Intrinsic.MaxValue => None
+          }
+        case _ => None
       }
 
     // A closed binary truth table is a fast path. For other helpers the
@@ -1973,21 +2019,21 @@ object TypedExprRecursionCheck {
             }.map(ids => BoolOp.Defined(params.map(_._1), body, ids.toMap))
           }
         case TypedExpr.Global(pack, name: Bindable, _, _) =>
-          resolvedPredefOp(fn, state)
-            .collect { case PredefOp.BoolResult(op) => op }
+          resolvedBuiltinOp(fn, state)
+            .collect { case BuiltinOp.BoolResult(op) => op }
             .orElse(state.topLevelLowerableAliases.get((pack, name)).flatMap(_.boolOp.value))
         case _ => None
       }
 
-    private def resolvedPredefOp(
+    private def resolvedBuiltinOp(
         fn: TypedExpr[Declaration],
         state: SmtBranchState
-    ): Option[PredefOp] =
-      lowerablePredefOp(fn)
+    ): Option[BuiltinOp] =
+      lowerableBuiltinOp(fn)
         .orElse {
           stripExprWrappers(fn) match {
             case TypedExpr.Global(pack, nm: Bindable, _, _) =>
-              state.topLevelPredefAliases.get((pack, nm))
+              state.topLevelBuiltinAliases.get((pack, nm))
             case _ =>
               None
           }
@@ -2117,7 +2163,10 @@ object TypedExprRecursionCheck {
     ): (SmtExpr.IntExpr, SmtBranchState) =
       lowerIntExpr(expr, state) match {
         case (Some(term), st) => (term, st)
-        case (None, st)       => opaqueValue(expr, None, SmtSort.IntS, st)
+        case (None, st) =>
+          val (term, st1) = opaqueValue(expr, None, SmtSort.IntS, st)
+          if (st1.freshId == st.freshId) (term, st1)
+          else (term, withIntegerDomain(term, expr.getType, st1))
       }
 
     private def lowerComparisonValue(
@@ -2214,8 +2263,8 @@ object TypedExprRecursionCheck {
     ): (Option[(SmtExpr.IntExpr, SmtExpr.IntExpr)], SmtBranchState) =
       stripExprWrappers(expr) match {
         case TypedExpr.App(fn, args, _, _) =>
-          resolvedPredefOp(fn, state) match {
-            case Some(PredefOp.CmpInt) =>
+          resolvedBuiltinOp(fn, state) match {
+            case Some(BuiltinOp.CmpInt) =>
               lowerBinaryInt(args, state)((_, _))
             case _ =>
               inlinedTopLevelAliasApp(fn, args, state) match {
@@ -2238,8 +2287,8 @@ object TypedExprRecursionCheck {
           val (cmpExpr, state1) = ensureComparisonLocal(name, state)
           (Some(cmpExpr), state1)
         case TypedExpr.App(fn, args, _, _) =>
-          resolvedPredefOp(fn, state) match {
-            case Some(PredefOp.CmpInt) =>
+          resolvedBuiltinOp(fn, state) match {
+            case Some(BuiltinOp.CmpInt) =>
               val (pair, state1) = lowerBinaryInt(args, state)((_, _))
               val compared = pair.map { case (left, right) =>
                 SmtExpr.Ite(
@@ -2336,34 +2385,44 @@ object TypedExprRecursionCheck {
       stripExprWrappers(expr) match {
         case TypedExpr.Literal(Lit.Integer(value), _, _) =>
           (Some(SmtExpr.IntConst(value)), state)
-        case TypedExpr.Local(name, tpe, _) if isIntType(tpe) =>
-          val (intExpr, state1) = ensureIntLocal(name, state)
+        case TypedExpr.Literal(Lit.Int64(value), _, _) =>
+          (Some(SmtExpr.IntConst(value)), state)
+        case TypedExpr.Global(Int64Intrinsics.packageName, Intrinsic.MinValue.name, _, _) =>
+          (Some(Int64Recursion.min), state)
+        case TypedExpr.Global(Int64Intrinsics.packageName, Intrinsic.MaxValue.name, _, _) =>
+          (Some(Int64Recursion.max), state)
+        case TypedExpr.Local(name, tpe, _) if isIntegerType(tpe) =>
+          val (intExpr, state1) = ensureIntLocal(name, tpe, state)
           (Some(intExpr), state1)
-        case TypedExpr.App(fn, args, _, _) =>
-          resolvedPredefOp(fn, state) match {
-            case Some(PredefOp.IntResult(op)) =>
-              op match {
-                case IntOp.Add =>
-                  lowerBinaryInt(args, state)((left, right) =>
-                    SmtExpr.Add(Vector(left, right))
-                  )
-                case IntOp.Sub =>
-                  lowerBinaryInt(args, state)((left, right) =>
-                    SmtExpr.Sub(Vector(left, right))
-                  )
-                case IntOp.Mul =>
-                  lowerBinaryInt(args, state)((left, right) =>
-                    SmtExpr.Mul(Vector(left, right))
-                  )
-                case IntOp.Div =>
-                  // Bosatsu rounds toward negative infinity and defines
-                  // `x / 0 == 0`; SMT-LIB `div` differs on both
-                  lowerBinaryInt(args, state)(SmtExpr.bosatsuDiv)
-                case IntOp.Mod =>
-                  // Bosatsu's `mod_Int` has the sign of the divisor and
-                  // defines `x % 0 == x`; SMT-LIB `mod` differs on both
-                  lowerBinaryInt(args, state)(SmtExpr.bosatsuMod)
+        case TypedExpr.App(fn, args, result, _) =>
+          resolvedBuiltinOp(fn, state) match {
+            case Some(BuiltinOp.IntResult(op)) =>
+              lowerBinaryInt(args, state) { (left, right) =>
+                val exact = op match {
+                  case IntOp.Add => SmtExpr.Add(Vector(left, right))
+                  case IntOp.Sub => SmtExpr.Sub(Vector(left, right))
+                  case IntOp.Mul => SmtExpr.Mul(Vector(left, right))
+                  // Bosatsu rounds down and defines division by zero.
+                  case IntOp.Div => SmtExpr.bosatsuDiv(left, right)
+                  case IntOp.Mod => SmtExpr.bosatsuMod(left, right)
+                }
+                if (result.sameAs(Type.Int64Type)) Int64Recursion.wrap(exact)
+                else exact
               }
+            case Some(BuiltinOp.ShiftInt64(shift)) =>
+              val (term, st) = lowerBinaryInt(args, state) { (value, count) =>
+                count match {
+                  case SmtExpr.IntConst(n) => Some(shift(value, n))
+                  case _                   => None
+                }
+              }
+              (term.flatten, st)
+            case Some(op @ (BuiltinOp.Int64ToInt | BuiltinOp.IntLowBitsToInt64)) =>
+              val (term, st) = lowerIntValue(args.head, state)
+              val value =
+                if (op == BuiltinOp.Int64ToInt) term
+                else Int64Recursion.wrap(term)
+              (Some(value), st)
             case _ =>
               inlinedTopLevelAliasApp(fn, args, state) match {
                 case Some(inlined) => lowerIntExpr(inlined, state)
@@ -2428,6 +2487,9 @@ object TypedExprRecursionCheck {
           }
           (mkOr(tests.toVector), st)
         case Pattern.Literal(Lit.Integer(value)) =>
+          val (argInt, state1) = lowerIntValue(argExpr, state)
+          (SmtExpr.EqInt(argInt, SmtExpr.IntConst(value)), state1)
+        case Pattern.Literal(Lit.Int64(value)) =>
           val (argInt, state1) = lowerIntValue(argExpr, state)
           (SmtExpr.EqInt(argInt, SmtExpr.IntConst(value)), state1)
         case Pattern.Literal(_) =>
@@ -3089,8 +3151,8 @@ object TypedExprRecursionCheck {
 
     // The SMT state the body of a def starts from, and each parameter's
     // term in it, in the shape of `typedArgs`: one fresh symbol for each
-    // Int, Bool or Comparison parameter, bound in order. A term is an
-    // IntTerm exactly when its parameter is an Int (see freshTerm).
+    // Int, Int64, Bool or Comparison parameter, bound in order. Int and
+    // Int64 both use IntTerm (see freshTerm).
     //
     // `enclosing` is the state at the place the def is written. The body
     // keeps its facts and bindings because:
@@ -3228,7 +3290,7 @@ object TypedExprRecursionCheck {
         state: SmtBranchState
     ): (Option[LoweredTerm], SmtBranchState) = {
       val tpe = expr.getType
-      if (isIntType(tpe)) {
+      if (isIntegerType(tpe)) {
         val (t, st) = lowerIntValue(expr, state)
         (Some(LoweredTerm.IntTerm(t)), st)
       } else if (isBoolType(tpe)) {
@@ -3247,8 +3309,8 @@ object TypedExprRecursionCheck {
         tpe: Type,
         state: SmtBranchState
     ): (Option[LoweredTerm], SmtBranchState) =
-      if (isIntType(tpe)) {
-        val (t, st) = ensureIntLocal(name, state)
+      if (isIntegerType(tpe)) {
+        val (t, st) = ensureIntLocal(name, tpe, state)
         (Some(LoweredTerm.IntTerm(t)), st)
       } else if (isBoolType(tpe)) {
         val (t, st) = ensureBoolLocal(name, state)
@@ -4538,8 +4600,47 @@ object TypedExprRecursionCheck {
       }
     }
 
+    private def classifyInt64Arg(
+        fnname: Bindable,
+        target: RecurTargetItem,
+        orders: Int64Orders,
+        current: SmtExpr.IntExpr,
+        arg: TypedExpr[Declaration],
+        state: SmtBranchState,
+        region: Region
+    ): (LexStep, SmtBranchState) = {
+      val (next, st) = lowerIntValue(arg, state)
+      def holds(goal: SmtExpr.BoolExpr): Boolean =
+        IntDecide.implies(goal, st.pathFacts, IntDecide.DefaultWorkLimit) ==
+          IntDecide.Result.Proved
+
+      // A target proved equal leaves its order unconstrained. On an
+      // unreachable path every order works, even for an unchanged target.
+      val progress =
+        if (current == next) holds(SmtExpr.BoolConst.False)
+        else orders.accept(m => holds(m.progress(current, next)))
+      val step =
+        if (progress) LexStep(Smaller, None, None)
+        else {
+          val candidates = orders.candidates
+          val error = Eval.later {
+            RecursionCheck.Int64RecursionFailed(
+              fnname,
+              target.paramName,
+              candidates.map(_.description),
+              renderPathCondition(st),
+              region
+            )
+          }
+          if (current == next || holds(SmtExpr.EqInt(current, next)))
+            LexStep(Equal, None, Some(error))
+          else LexStep(Other, Some(error.value), None)
+        }
+      (step, st)
+    }
+
     // A call of the def of `frame`, from its own recur branch or from a def
-    // written inside it. An Int target is proved from the SMT state at the
+    // written inside it. Integer targets use the SMT state at the
     // call: a def written in the branch starts from the branch's state
     // (see defEntry), and the target's value at its def's entry is a
     // symbol no binder in between can rebind.
@@ -4574,17 +4675,13 @@ object TypedExprRecursionCheck {
         val argExpr = callItems(idx)
         val step =
           targetItem.entryTerm match {
-            // the target is an Int
             case Some(LoweredTerm.IntTerm(currInt)) =>
-              val (intStep, smt1) =
-                classifyIntArg(
-                  fnname,
-                  targetItem,
-                  currInt,
-                  argExpr,
-                  smtState,
-                  region
-                )
+              val (intStep, smt1) = targetItem.orders match {
+                case Some(orders) =>
+                  classifyInt64Arg(fnname, targetItem, orders, currInt, argExpr, smtState, region)
+                case None =>
+                  classifyIntArg(fnname, targetItem, currInt, argExpr, smtState, region)
+              }
               smtState = smt1
               intStep
             case _ =>
@@ -5916,14 +6013,14 @@ object TypedExprRecursionCheck {
         case _ => None
       }
 
-    private def directPredefAliasTarget(
+    private def directBuiltinAliasTarget(
         expr: TypedExpr[Declaration]
-    ): Option[PredefOp] =
-      lowerablePredefOp(expr)
+    ): Option[BuiltinOp] =
+      lowerableBuiltinOp(expr)
         .orElse {
           collectArgGroupsAndBody(expr).flatMap { case (argGroups, body) =>
             val argNames = argGroups.iterator.flatMap(_.iterator.map(_._1)).toList
-            forwardedFunction(argNames, body).flatMap(lowerablePredefOp)
+            forwardedFunction(argNames, body).flatMap(lowerableBuiltinOp)
           }
         }
 
@@ -5957,13 +6054,13 @@ object TypedExprRecursionCheck {
           }
       }.toMap
 
-    private def topLevelPredefAliases(
+    private def topLevelBuiltinAliases(
         currentPackage: PackageName,
         lets: List[(Bindable, RecursionKind, TypedExpr[Declaration])]
-    ): TopLevelPredefAliases =
+    ): TopLevelBuiltinAliases =
       lets.iterator.flatMap { case (name, _, expr) =>
-        directPredefAliasTarget(expr).map { predefOp =>
-          ((currentPackage, name), predefOp)
+        directBuiltinAliasTarget(expr).map { op =>
+          ((currentPackage, name), op)
         }
       }.toMap
 
@@ -6101,11 +6198,19 @@ object TypedExprRecursionCheck {
       // records of a check that passed are kept: they are put back to
       // these when this one does not pass.
       val before = tracked.snapshot
+      // Discard restrictions from speculative checks of this local def
+      // just as we discard their call facts. Its own targets are fresh
+      // on each attempt, only the enclosing frames need restoring.
+      val outerOrders = state.frames.flatMap(_.inrec.target.toList).flatMap(_.orders)
+        .map(o => (o, o.candidates))
+      def restoreOrders(): Unit =
+        outerOrders.foreach { case (orders, saved) => orders.restore(saved) }
 
       @annotation.tailrec
       def fixedPoint(facts: Set[ParamFact]): Option[Checked[Unit]] =
         if (facts.isEmpty) None
         else {
+          restoreOrders()
           tracked.restore(atCallsInScope)
           summaryInScope.foreach { case (sum, inScope) => sum.restore(inScope) }
           val res =
@@ -6129,6 +6234,7 @@ object TypedExprRecursionCheck {
           // one
           tracked.restore(tracked.snapshot - fnname)
         case _ =>
+          restoreOrders()
           tracked.restore(before)
           summaryInScope.foreach { case (sum, recorded) => sum.restore(recorded) }
       }
