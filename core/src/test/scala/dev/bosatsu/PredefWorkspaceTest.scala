@@ -13,6 +13,7 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
   private val charPack = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
   private val listPack = Predef.loadFileInCompile("test_workspace/List.bosatsu")
   private val dictPack = Predef.loadFileInCompile("test_workspace/Dict.bosatsu")
+  private val setPack = Predef.loadFileInCompile("test_workspace/Set.bosatsu")
   private val natPack = Predef.loadFileInCompile("test_workspace/Nat.bosatsu")
   private val binNatPack = Predef.loadFileInCompile("test_workspace/BinNat.bosatsu")
   private val randPack = Predef.loadFileInCompile("test_workspace/Rand.bosatsu")
@@ -52,7 +53,25 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
         dictPack
       ),
       "Bosatsu/Dict",
-      410
+      615
+    )
+  }
+
+  test("set literals, updates and the functions on two sets") {
+    runBosatsuTest(
+      List(
+        charPack,
+        float64Pack,
+        int64Pack,
+        natPack,
+        binNatPack,
+        randPack,
+        listPack,
+        propertiesPack,
+        setPack
+      ),
+      "Bosatsu/Set",
+      1753
     )
   }
 

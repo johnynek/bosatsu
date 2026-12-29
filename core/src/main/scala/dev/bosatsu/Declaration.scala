@@ -257,6 +257,11 @@ sealed abstract class Declaration derives CanEqual {
           .documentDict[NonBinding, Pattern.Parsed](updateFrom.map(updateDoc))
           .document(dict)
 
+      case SetDecl(set, updateFrom) =>
+        ListLang
+          .documentSet[NonBinding, Pattern.Parsed](updateFrom.map(updateDoc))
+          .document(set)
+
       case RecordConstructor(name, args, updateFrom) =>
         val updateItems = updateFrom.toList.map(updateDoc)
         val items = args.map(_.toDoc) ::: updateItems
@@ -370,6 +375,15 @@ sealed abstract class Declaration derives CanEqual {
           val acc2 = loop(ex.key, bound1, acc1)
           val acc3 = loop(ex.value, bound1, acc2)
           filter.fold(acc3)(loop(_, bound1, acc3))
+        case SetDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          items.foldLeft(start)((acc0, item) => loop(item, bound, acc0))
+        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, bound, acc))
+          val acc1 = loop(in, bound, start)
+          val bound1 = bound ++ b.names
+          val acc2 = loop(ex, bound1, acc1)
+          filter.fold(acc2)(loop(_, bound1, acc2))
         case RecordConstructor(_, args, updateFrom) =>
           // A constructor doesn't introduce new bindings
           val fromArgs = args.foldLeft(acc) {
@@ -494,6 +508,14 @@ sealed abstract class Declaration derives CanEqual {
           val acc2 = loop(ex.key, acc1 ++ b.names)
           val acc3 = loop(ex.value, acc2)
           filter.fold(acc3)(loop(_, acc3))
+        case SetDecl(ListLang.Cons(items), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          items.foldLeft(start)((acc0, item) => loop(item, acc0))
+        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          val start = updateFrom.fold(acc)(loop(_, acc))
+          val acc1 = loop(in, start)
+          val acc2 = loop(ex, acc1 ++ b.names)
+          filter.fold(acc2)(loop(_, acc2))
         case RecordConstructor(_, args, updateFrom) =>
           val fromArgs = args.foldLeft(acc) {
             case (acc, RecordArg.Pair(_, v)) => loop(v, acc)
@@ -767,6 +789,9 @@ object Declaration {
         case DictDecl(ll, updateFrom) =>
           (loopLL(ll)(_.traverse(loop)), updateFrom.traverse(loop))
             .mapN(DictDecl(_, _)(using decl.region))
+        case SetDecl(ll, updateFrom) =>
+          (loopLL[Id](ll)(loop), updateFrom.traverse(loop))
+            .mapN(SetDecl(_, _)(using decl.region))
         case RecordConstructor(c, args, updateFrom) =>
           (args.traverse(loopRA), updateFrom.traverse(loop))
             .mapN(RecordConstructor(c, _, _)(using decl.region))
@@ -957,6 +982,21 @@ object Declaration {
           DictDecl(
             ListLang.Comprehension(
               ex.map(_.replaceRegionsNB(r)),
+              b,
+              in.replaceRegionsNB(r),
+              filter.map(_.replaceRegionsNB(r))
+            ),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case SetDecl(ListLang.Cons(items), updateFrom) =>
+          SetDecl(
+            ListLang.Cons[Id, NonBinding](items.map(_.replaceRegionsNB(r))),
+            updateFrom.map(_.replaceRegionsNB(r))
+          )(using r)
+        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+          SetDecl(
+            ListLang.Comprehension[Id, NonBinding, Pattern.Parsed](
+              ex.replaceRegionsNB(r),
               b,
               in.replaceRegionsNB(r),
               filter.map(_.replaceRegionsNB(r))
@@ -1242,6 +1282,16 @@ object Declaration {
     */
   case class DictDecl(
       list: ListLang[KVPair, NonBinding, Pattern.Parsed],
+      updateFrom: Option[NonBinding]
+  )(implicit val region: Region) extends NonBinding
+
+  /** Here are set constructors and comprehensions, such as `{a, b}` and `{f(x)
+    * for x in xs}`. As in DictDecl, updateFrom is the trailing `..base` that
+    * the items are added to. The parser gives every set at least one item,
+    * because it reads `{}` as a DictDecl.
+    */
+  case class SetDecl(
+      list: ListLang[Id, NonBinding, Pattern.Parsed],
       updateFrom: Option[NonBinding]
   )(implicit val region: Region) extends NonBinding
 
@@ -1705,11 +1755,15 @@ object Declaration {
       .region
       .map { case (r, l) => ListDecl(l)(using r) }
 
-  private def dictP(p: P[NonBinding], src: P[NonBinding]): P[DictDecl] =
+  // A `{ ... }` literal is a DictDecl or a SetDecl.
+  private def bracesP(p: P[NonBinding], src: P[NonBinding]): P[NonBinding] =
     ListLang
-      .dictParser(p, src, Pattern.bindParser)
+      .bracesParser(p, src, Pattern.bindParser)
       .region
-      .map { case (r, (l, base)) => DictDecl(l, base)(using r) }
+      .map {
+        case (r, (ListLang.Braces.OfDict(l), base)) => DictDecl(l, base)(using r)
+        case (r, (ListLang.Braces.OfSet(l), base))  => SetDecl(l, base)(using r)
+      }
 
   val lits: P[Literal] = {
     val literal = Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser
@@ -1830,7 +1884,7 @@ object Declaration {
               lambdaP(lambBody)(indent) ::
                 ifElseP(recArgIndy, recIndy)(indent) ::
                 matchP(recArgIndy, recIndy)(indent) ::
-                dictP(recArg, recComp) ::
+                bracesP(recArg, recComp) ::
                 varP ::
                 listP(recNonBind, recComp) ::
                 lits ::

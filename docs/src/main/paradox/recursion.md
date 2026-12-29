@@ -431,7 +431,7 @@ this pattern.
 This is again structural/well-founded recursion, with the tree structure
 supplying the decrease relation.
 
-From `Predef` (the balanced tree behind `Dict`):
+From `Predef` (the balanced tree behind `Dict` and `Set`):
 
 ```bosatsu
 def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -> b) -> b:

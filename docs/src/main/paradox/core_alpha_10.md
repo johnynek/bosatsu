@@ -288,3 +288,24 @@ limit = get_or_Option(first_limit(["", "12"]), () -> 1)
 Use a [local alias](naming_conventions.html) when two imports collide, for
 example `from Bosatsu/IO/Process import Null as DevNull` alongside
 `from Bosatsu/Json import Null`.
+
+## Use Set
+
+Predef adds `Set`, an immutable set kept in increasing order, with
+[literals and comprehensions](language_values.html#set-literals-and-comprehensions)
+such as `{2, 3, ..int_Set}`. Braces with bare items did not parse before,
+so no existing literal changes meaning. `{}` is still the empty dictionary.
+
+[`Bosatsu/Set`](generated/core_alpha/Bosatsu/Set.html) exports `union_Set`,
+`intersection_Set`, `difference_Set`, `symmetric_difference_Set`,
+`is_subset_Set`, `eq_Set` and `filter_Set`. Give both sets the same
+ordering. The result has the ordering of the left one. `char_Set`,
+`int64_Set` and `float64_Set` come from the packages that export the
+matching empty dictionaries.
+
+A package that imports the `Set` constructor of `Bosatsu/Json` hides the
+new type name, though literals still work. To write `Set[a]` there, import
+one of the two [under another name](language_values.html#set-literals-and-comprehensions).
+
+Predef also adds `add_all_Dict` and `remove_all_Dict`, which add a list of
+entries or remove a list of keys in one call.

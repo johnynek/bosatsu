@@ -17,6 +17,7 @@ export (
   divf,
   cmp_Float64,
   float64_Dict,
+  float64_Set,
   eq_Float64,
   float64_bits_to_Int,
   float32_bits_to_Float64,
@@ -243,6 +244,10 @@ def cmp_Float64(a: Float64, b: Float64) -> Comparison:
 # An empty dictionary with `Float64` keys, ordered by `cmp_Float64`. All NaN
 # values are one key, and so are `-0.0` and `0.0`.
 float64_Dict: forall v. Dict[Float64, v] = empty_Dict(Order(cmp_Float64))
+
+# An empty set of `Float64` items, ordered by `cmp_Float64`. All NaN values
+# are one item, and so are `-0.0` and `0.0`.
+float64_Set: Set[Float64] = empty_Set(Order(cmp_Float64))
 
 # Positive infinity, which is also written `∞`. It is greater than every
 # other `Float64`.

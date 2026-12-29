@@ -141,6 +141,111 @@ Earlier versions kept the first value when a literal repeated a key, while
 comprehensions kept the last. A literal that relied on that should drop its
 later duplicate entries.
 
+To add or remove a whole list at once, use `add_all_Dict` and
+`remove_all_Dict`. Each gives the same result as a chain of `add_key` or
+`remove_key` calls. Removing a key that has no entry changes nothing.
+
+```bosatsu
+more_ages = ages.add_all_Dict([("cat", 5), ("dog", 13)])
+fewer_ages = more_ages.remove_all_Dict(["mammoth", "emu"])
+# fewer_ages.items() is [("cat", 5), ("dog", 13)]
+```
+
+### Set literals and comprehensions
+
+A `Set[a]` holds items of type `a`, each one at most once, in increasing
+order. Write the items in braces with no colons. Like dictionaries, set
+literals and comprehensions default to `String` items.
+
+```bosatsu
+colors = {"red", "green", "red"}
+# colors.set_to_List() is ["green", "red"]
+```
+
+Braces hold either entries or items. `{"red": 1, "green"}` does not parse.
+`{}` is always the empty dictionary, so start an empty set from
+`string_Set`, `int_Set` or `empty_Set`.
+
+A trailing `..base` follows the same rules as in a dictionary. The new set
+takes the ordering of the base and keeps its items. For integer items,
+start with `int_Set`.
+
+```bosatsu
+primes = {2, 3, 5, 7, ..int_Set}
+more_primes = {11, 13, ..primes}
+evens = {i for i in range(10) if eq_Int(mod_Int(i, 2), 0), ..int_Set}
+# evens.set_to_List() is [0, 2, 4, 6, 8]
+```
+
+Pass an `Order` to `empty_Set` to choose your own ordering. `char_Set`,
+`int64_Set` and `float64_Set` are exported beside the empty dictionaries
+above.
+
+```bosatsu
+countdown = {1, 2, 3, ..empty_Set(descending)}
+# countdown.set_to_List() is [3, 2, 1]
+```
+
+A literal adds its items in order, like chained `add_Set` calls. When the
+ordering compares two items as equal, the set keeps the later one.
+
+These functions are available from Predef. Each returns a new value and
+leaves `primes` unchanged.
+
+```bosatsu
+has_five = primes.contains_Set(5)   # True
+count = primes.length_Set()         # 4
+with_eleven = primes.add_Set(11)
+odd_primes = primes.remove_Set(2)
+few = primes.remove_all_Set([5, 7, 11])
+# few.set_to_List() is [2, 3]
+several = few.add_all_Set([5, 5, 13])
+# several.set_to_List() is [2, 3, 5, 13]
+```
+
+`clear_Set(primes)` gives an empty set with the ordering of `primes`.
+
+Import the functions that combine two sets from
+[`Bosatsu/Set`](generated/core_alpha/Bosatsu/Set.html).
+
+```bosatsu
+from Bosatsu/Set import (union_Set, intersection_Set, difference_Set,
+  symmetric_difference_Set, is_subset_Set, eq_Set, filter_Set)
+
+either = union_Set(primes, evens)
+# either.set_to_List() is [0, 2, 3, 4, 5, 6, 7, 8]
+both = intersection_Set(primes, evens)
+# both.set_to_List() is [2]
+only_primes = difference_Set(primes, evens)
+# only_primes.set_to_List() is [3, 5, 7]
+one_side = symmetric_difference_Set(primes, evens)
+# one_side.set_to_List() is [0, 3, 4, 5, 6, 7, 8]
+small_primes = filter_Set(primes, p -> cmp_Int(p, 5) matches LT)
+# small_primes.set_to_List() is [2, 3]
+both_are_prime = is_subset_Set(both, primes)    # True
+same_items = eq_Set({3, 2, ..int_Set}, few)     # True
+```
+
+Every set carries its own ordering, and the type `Set[Int]` does not say
+which one. Give both arguments of these functions the same ordering. The
+result always has the ordering of the left argument. If the orderings
+differ, the result is still a well-formed set, but the items it holds can
+depend on which argument is larger.
+
+Intersection, difference and `is_subset_Set` walk the smaller set and
+search the larger one. `union_Set` and `symmetric_difference_Set` update
+the left set once for every item of the right one, so put the smaller set
+on the right.
+
+`Bosatsu/Json` has a constructor that is also named `Set`. An import
+replaces the Predef name, so a package with `from Bosatsu/Json import Set`
+cannot write the type `Set[Int]`. Set literals and the functions above
+still work there. To write the type, rename one of the two.
+
+```bosatsu
+from Bosatsu/Json import Set as Present
+```
+
 ## Bindings
 
 Value names start with a lowercase letter. A new binding can reuse

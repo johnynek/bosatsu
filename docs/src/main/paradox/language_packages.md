@@ -76,7 +76,7 @@ See [how to keep a dependency private across libraries](dependencies.html#decide
 ## The Bosatsu Predef
 
 Every package has access to [`Bosatsu/Predef`](generated/core_alpha/Bosatsu/Predef.html).
-It includes `Int`, `String`, `List`, `Option`, `Dict` and their functions.
+It includes `Int`, `String`, `List`, `Option`, `Dict`, `Set` and their functions.
 It also defines [`Test`](language_testing.html#testing), `Assertion` and `TestSuite`.
 
 You can still import Predef names explicitly.

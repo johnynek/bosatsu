@@ -45,10 +45,14 @@ export (
   Order(),
   Unit(),
   Dict,
+  Set,
   add,
   addf,
   and,
+  add_all_Dict,
+  add_all_Set,
   add_key,
+  add_Set,
   build_List,
   char_to_Int,
   char_List_to_String,
@@ -63,7 +67,10 @@ export (
   div,
   divf,
   clear_Dict,
+  clear_Set,
+  contains_Set,
   empty_Dict,
+  empty_Set,
   eq_Bool,
   eq_Char,
   eq_Comparison,
@@ -77,9 +84,11 @@ export (
   implies,
   get_key,
   int_Dict,
+  int_Set,
   int_to_Char,
   int_to_String,
   length_List,
+  length_Set,
   length_String,
   not,
   or,
@@ -99,16 +108,21 @@ export (
   partition_String,
   rpartition_String,
   range,
+  remove_all_Dict,
+  remove_all_Set,
   remove_key,
+  remove_Set,
   replicate_List,
   reverse,
   reverse_concat,
+  set_to_List,
   sub,
   subf,
   cmp_String,
   eq_String,
   string_Dict,
   string_Order,
+  string_Set,
   mul,
   mulf,
   trace,
@@ -394,13 +408,14 @@ def cmp_Comparison(left: Comparison, right: Comparison) -> Comparison:
 def eq_Comparison(left: Comparison, right: Comparison) -> Bool:
   cmp_Comparison(left, right) matches EQ
 
-# A way to order values of type `a`, used to build a `Dict`.
+# A way to order values of type `a`, used to build a `Dict` or a `Set`.
 # `to_Fn(left, right)` compares two values, as `cmp_Int` does.
 #
 # The function must be a total order. Swapping its arguments swaps `LT` and
 # `GT`, a value compares `EQ` with itself, and if `x` is not after `y` and
 # `y` is not after `z`, then `x` is not after `z`. The compiler cannot check
-# this, and a `Dict` built with any other function can lose its keys.
+# this, and a `Dict` or `Set` built with any other function can lose its
+# keys or items.
 struct Order(to_Fn: (a, a) -> Comparison)
 
 # A value that may be missing. It is the usual result of a lookup or a
@@ -609,7 +624,8 @@ external def cmp_String(str0: String, str1: String) -> Comparison
 def eq_String(str0: String, str1: String) -> Bool:
   cmp_String(str0, str1) matches EQ
 
-# The `Order` of `cmp_String`. The dictionary literal `{}` uses it.
+# The `Order` of `cmp_String`. A dictionary or set literal with no `..base`,
+# such as `{}` or `{"a", "b"}`, uses it.
 string_Order = Order(cmp_String)
 
 # Returns the strings in `items` joined in order with nothing between them.
@@ -697,7 +713,7 @@ enum Test:
   TestSuite(name: String, tests: List[Test])
 
 #############
-# AVL trees used to implement dictionaries
+# AVL trees used to implement dictionaries and sets
 # these are private implementation details
 # and not exported intentionally
 #############
@@ -923,6 +939,35 @@ def remove_key(dict: Dict[k, v], key: k) -> Dict[k, v]:
             Dict(ord, tree1)
         case Empty: dict
 
+# Returns `dict` with every `(key, value)` pair of `items` added, in list
+# order. It is the same as calling `add_key` once for each pair, so a pair
+# replaces an earlier entry with the same key, whether that entry came from
+# `dict` or from earlier in `items`. An empty list gives `dict` back.
+#
+# `left.add_all_Dict(right.items())` holds the entries of both
+# dictionaries, with the value from `right` for a key they share.
+#
+# Each pair costs one `add_key`: time proportional to the logarithm of the
+# number of entries. Prefer it to a fold with `add_key` for a whole list,
+# since it does the same work on the tree without building a `Dict` for
+# each step.
+def add_all_Dict(dict: Dict[k, v], items: List[(k, v)]) -> Dict[k, v]:
+    Dict(ord, tree) = dict
+    Dict(ord, items.foldl_List(tree, (tree, item) -> add_item(ord, tree, item)))
+
+# Returns `dict` without the entries for the keys in `keys`. It is the same
+# as calling `remove_key` once for each key. A key with no entry is skipped,
+# so `keys` may name a key twice or name keys that `dict` never held. Every
+# other entry is unchanged. Each key costs one `remove_key`: time
+# proportional to the logarithm of the number of entries.
+def remove_all_Dict(dict: Dict[k, v], keys: List[k]) -> Dict[k, v]:
+    Dict(ord, tree) = dict
+    match tree:
+        case Branch { key: (_, v), ... }:
+            # fill in a fake v
+            Dict(ord, keys.foldl_List(tree, (tree, key) -> remove_item(ord, tree, (key, v))))
+        case Empty: dict
+
 # Returns the entries of `dict` as `(key, value)` pairs. The keys are in
 # increasing order and none appears twice.
 def items(dict: Dict[k, v]) -> List[(k, v)]:
@@ -933,3 +978,98 @@ def items(dict: Dict[k, v]) -> List[(k, v)]:
 def clear_Dict(dict: Dict[k, v]) -> Dict[k, v]:
     Dict(ord, _) = dict
     Dict(ord, Empty)
+
+#############
+# Standard sets
+#############
+
+# An immutable set of items of type `a`. `{"a", "b"}` makes one with
+# `String` items. For other items, end the literal with a set to start
+# from, as in `{1, 2, ..int_Set}`, or call `empty_Set`.
+#
+# Each item appears once, and the items are kept in the order of the
+# `Order` the set was made with. Two items that the order says are `EQ` are
+# the same item, so the set holds only one of them. `add_Set`, `remove_Set`
+# and `contains_Set` take time proportional to the logarithm of the number
+# of items. An update returns a new set that shares most of the old one,
+# which does not change.
+#
+# `Bosatsu/Set` has functions that take two sets, such as `union_Set`.
+struct Set[a](order: Order[a], tree: Tree[a])
+
+# Returns a set with no items whose items are ordered by `comp`. Two items
+# that `comp` says are `EQ` are the same item. Every set made from this one
+# by adding and removing items uses the same order.
+def empty_Set(comp: Order[a]) -> Set[a]:
+    Set(comp, Empty)
+
+# An empty set of `Int` items, ordered by `cmp_Int`.
+int_Set: Set[Int] = empty_Set(Order(cmp_Int))
+
+# An empty set of `String` items, ordered by `cmp_String`. A set literal
+# with no `..base`, such as `{"a", "b"}`, starts from it.
+string_Set: Set[String] = empty_Set(string_Order)
+
+# Returns `set` with `item` added. If the set already held an item that
+# compares `EQ` to `item`, the new item replaces it and the length does not
+# change. Every other item is unchanged, and `contains_Set` with this
+# `item` on the result gives `True`.
+def add_Set(set: Set[a], item: a) -> Set[a]:
+    Set(ord, tree) = set
+    Set(ord, add_item(ord, tree, item))
+
+# Returns `set` with every item of `items` added, in list order. It is the
+# same as calling `add_Set` once for each item, so of two items that
+# compare `EQ` the result holds the later one. An empty list gives `set`
+# back.
+#
+# Each item costs one `add_Set`: time proportional to the logarithm of the
+# number of items. Prefer it to a fold with `add_Set` for a whole list,
+# since it does the same work on the tree without building a `Set` for
+# each step.
+def add_all_Set(set: Set[a], items: List[a]) -> Set[a]:
+    Set(ord, tree) = set
+    Set(ord, items.foldl_List(tree, (tree, item) -> add_item(ord, tree, item)))
+
+# Returns `set` without the item that compares `EQ` to `item`. Every other
+# item is unchanged. If there is no such item, the result has the same
+# items as `set`.
+def remove_Set(set: Set[a], item: a) -> Set[a]:
+    Set(ord, tree) = set
+    Set(ord, remove_item(ord, tree, item))
+
+# Returns `set` without the items that compare `EQ` to an item of `items`.
+# It is the same as calling `remove_Set` once for each item. An item that
+# the set does not hold is skipped, so `items` may repeat an item or hold
+# items that were never in `set`. Every other item is unchanged. Each item
+# costs one `remove_Set`: time proportional to the logarithm of the number
+# of items.
+def remove_all_Set(set: Set[a], items: List[a]) -> Set[a]:
+    Set(ord, tree) = set
+    Set(ord, items.foldl_List(tree, (tree, item) -> remove_item(ord, tree, item)))
+
+# Returns `True` if `set` holds an item that compares `EQ` to `item` in the
+# order of the set. An empty set gives `False`.
+def contains_Set(set: Set[a], item: a) -> Bool:
+    Set(ord, tree) = set
+    contains(ord, tree, item) matches Some(_)
+
+# Returns the number of items in `set`. The result is never negative. The
+# set keeps its length, so this takes constant time however large it is.
+def length_Set(set: Set[a]) -> Int:
+    Set(_, tree) = set
+    size(tree)
+
+# Returns the items of `set` from least to greatest in the order the set
+# was made with, so a set made with a reversed `cmp_Int` lists its largest
+# integer first. No two items of the list compare `EQ`, and its length is
+# `length_Set(set)`. It takes time proportional to that length.
+def set_to_List(set: Set[a]) -> List[a]:
+    Set(_, tree) = set
+    tree.fold_right_Tree([], (item, tail) -> [item, *tail])
+
+# Returns a set with no items that orders its items as `set` does. Use it
+# to build a new set with the order of one you were given.
+def clear_Set(set: Set[a]) -> Set[a]:
+    Set(ord, _) = set
+    Set(ord, Empty)
