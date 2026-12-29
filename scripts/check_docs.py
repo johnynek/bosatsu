@@ -459,14 +459,38 @@ def check_project_reference():
         if json.loads(library.read_text()) != {**json.loads(config), **deps}:
             raise SystemExit("Unexpected library configuration after deps add")
 
-        # Run the program against the checkout's core sources.
+        # Run the programs against the checkout's core sources.
         (src / "Main.bosatsu").write_text(program, encoding="utf-8")
-        output = subprocess.check_output([
-            "./bosatsuj", "tool", "eval", "--main", "App/Main", "--run",
+        guide = SOURCE / "debugging_with_eval.md"
+        (checker,) = examples(guide)
+        (src / "CheckJson.bosatsu").write_text(checker, encoding="utf-8")
+        evaluate = [
+            "./bosatsuj", "tool", "eval", "--color", "none",
             "--input_all_subdir", str(src), "--input_all_subdir", "test_workspace",
-        ], text=True)
+            "--cache_dir", str(root / "eval-cache"), "--main",
+        ]
+        output = subprocess.check_output([*evaluate, "App/Main", "--run"], text=True)
         if output.strip() != "Shipping costs 5":
             raise SystemExit(f"Unexpected platforms.md output: {output}")
+
+        opaque = subprocess.check_output(
+            [*evaluate, "App/CheckJson::check"], input="", text=True,
+        )
+        (shown,) = [s for s in examples(guide, "text") if s.startswith("Prog(...):")]
+        if opaque.strip() != shown.strip():
+            raise SystemExit(f"Unexpected Prog inspection: {opaque}")
+
+        (shop,) = examples(SOURCE / "generating_json.md", "json")
+        for data, expected in [
+            (shop, (0, "Valid JSON", "")),
+            ('{"replicas":}', (1, "", "Invalid JSON")),
+        ]:
+            run = subprocess.run(
+                [*evaluate, "App/CheckJson", "--run"], input=data,
+                text=True, capture_output=True,
+            )
+            if (run.returncode, run.stdout.strip(), run.stderr.strip()) != expected:
+                raise SystemExit(f"Unexpected JSON checker result: {run}")
 
 
 if __name__ == "__main__":
