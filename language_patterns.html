@@ -174,6 +174,8 @@ Try
 <ul>
   <li><a href="language_patterns.html#pattern-matching" class="header">Pattern matching</a>
   <ul>
+    <li><a href="language_patterns.html#check-every-length-of-a-string" class="header">Check every length of a string</a></li>
+    <li><a href="language_patterns.html#split-a-list-at-the-first-match" class="header">Split a list at the first match</a></li>
     <li><a href="language_patterns.html#matching-strings-and-lists" class="header">Matching strings and lists</a></li>
     <li><a href="language_patterns.html#guards-and-fallbacks" class="header">Guards and fallbacks</a>
     <ul>
@@ -199,12 +201,46 @@ Try
 <article>
 <h1><a href="#pattern-matching" name="pattern-matching" class="anchor"><span class="anchor-link"></span></a>Pattern matching</h1>
 <p>Use <code>match</code> to choose a branch and bind names to parts of a value. Bosatsu tries the branches in order. The first successful branch determines the result. Every possible input must have a branch. If you miss one, the compiler tells you which cases are missing.</p>
+<p>The compiler checks <strong>how the patterns fit together</strong>, even when you nest alternatives, strings and lists inside constructors. Try the next two examples in the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a>.</p>
+<h2><a href="#check-every-length-of-a-string" name="check-every-length-of-a-string" class="anchor"><span class="anchor-link"></span></a>Check every length of a string</h2>
+<p>A shop prints just the first and last characters of a tracking code on a receipt. A one-character code should appear only once. Can the compiler tell if we forget that rule?</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Parcels.bosatsu#L14-L23" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">enum Delivery: Pickup, Ship(code: String)
+struct Order(delivery: Delivery)
+
+def label(order: Option[Order]) -&gt; String:
+  match order:
+    case None | Some(Order(Pickup | Ship(&quot;&quot;))): &quot;-&quot;
+    case Some(Order(Ship(&quot;$.{c}&quot;))): &quot;$.{c}&quot;
+    case Some(Order(Ship(&quot;$.{first}${_}$.{last}&quot;))): &quot;$.{first}…$.{last}&quot;
+
+labels = [label(Some(Order(Ship(code)))) for code in [&quot;&quot;, &quot;A&quot;, &quot;AB123Z&quot;]]</code></pre>
+<p>Click <strong>evaluate</strong> to get <code>[&quot;-&quot;, &quot;A&quot;, &quot;A…Z&quot;]</code>. There is no catch-all.</p>
+<ul>
+  <li>The first branch uses two <strong>union patterns</strong> (<code>|</code>). A missing order,  pickup and an empty tracking code all print a dash.</li>
+  <li><code>$.{c}</code> matches exactly one Unicode scalar value and binds it as a  <code>Char</code>. The same syntax puts it back into the result string.</li>
+  <li>In the last branch, <code>${_}</code> skips any number of characters, including  zero. The two <code>Char</code> captures require at least two characters.</li>
+</ul>
+<p><strong>Delete the middle branch.</strong> The compiler reports <code>non-total match, missing: Some(Order(Ship(&#39;$.{_}&#39;)))</code>. It followed the type through <code>Option</code>, <code>Order</code> and <code>Delivery</code> and found the exact length we missed. You get the same error even if you remove <code>&quot;A&quot;</code> from the sample inputs.</p>
+<h2><a href="#split-a-list-at-the-first-match" name="split-a-list-at-the-first-match" class="anchor"><span class="anchor-link"></span></a>Split a list at the first match</h2>
+<p>Find the first order that left the shop and keep the orders on both sides. The list can be arbitrarily long, and either side can be empty.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Parcels.bosatsu#L27-L35" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">enum Status: Pending, PickedUp(code: String), Shipped(code: String)
+
+def split(queue: List[Status]) -&gt; Option[(List[Status], String, List[Status])]:
+  match queue:
+    case [*before, PickedUp(code) | Shipped(code), *after]:
+      Some((before, code, after))
+    case [] | [Pending, *_]: None
+
+dispatch = split([Pending, Shipped(&quot;A&quot;), Pending, PickedUp(&quot;B&quot;)])</code></pre>
+<p>The result is <code>Some(([Pending], &quot;A&quot;, [Pending, PickedUp(&quot;B&quot;)]))</code>. The first branch tries the shortest <code>*before</code> that lets the rest of the pattern match. Both sides of the union bind <code>code</code> as a <code>String</code>. The second branch is enough to finish the match. If the search failed, the queue must be empty or start with <code>Pending</code>. Branch order matters because the example queue starts with <code>Pending</code> too.</p>
+<p><strong>Remove <code>| Shipped(code)</code>.</strong> Bosatsu now reports <code>non-total match, missing: [Shipped(_), *_]</code>. It knows the gap starts at the head of the list.</p>
+<p>Here we bind <strong>two variable-length parts of one list</strong>. <a href="https://docs.python.org/3/reference/compound_stmts.html#sequence-patterns">Python sequence patterns</a> and <a href="https://doc.rust-lang.org/reference/patterns.html#rest-pattern">Rust slice patterns</a> allow one such capture per sequence. <a href="https://docs.scala-lang.org/scala3/reference/changed-features/vararg-splices.html">Scala 3 sequence patterns</a> put the splice last. Bosatsu lets you use several, as in the <a href="index.html#whats-inside-the-first-parcel-">packing log</a>.</p>
 <h2><a href="#matching-strings-and-lists" name="matching-strings-and-lists" class="anchor"><span class="anchor-link"></span></a>Matching strings and lists</h2>
 <p>Use <code>case</code> for a pattern and <code>else</code> for an unconditional fallback. The wildcard <code>_</code> matches any value without giving it a name.</p>
 <p>In string patterns, <code>${name}</code> binds a substring and <code>$.{name}</code> binds a single <code>Char</code>. Use <code>_</code> to ignore the matched part.</p>
 <pre class="prettyprint"><code class="language-bosatsu">case &quot;${_}$.{c}&quot;: c
 </code></pre>
-<p>List patterns support &ldquo;globs&rdquo; using <code>*</code>. <code>*_</code> matches any (possibly empty) sublist, and <code>*name</code> binds that sublist. Globs can appear anywhere in the list.</p>
+<p>List patterns support &ldquo;globs&rdquo; using <code>*</code>. <code>*_</code> matches any (possibly empty) sublist, and <code>*name</code> binds that sublist. Separate consecutive globs with at least one element pattern. Likewise, separate two substring captures with literal text or a single-character pattern.</p>
 <pre class="prettyprint"><code class="language-bosatsu">case [*_, True, *_]: &quot;contains True&quot;
 </code></pre>
 <p>You can nest a string pattern inside a list pattern. This function extracts the name from either <code>get size</code> or <code>get=size</code>. The fallback handles an empty list, a bare <code>get</code> or a different command.</p>
@@ -212,8 +248,7 @@ Try
 
 def key(args: List[String]) -&gt; Option[String]:
   match args:
-    case [&quot;get&quot;, name, *_]: Some(name)
-    case [&quot;get=${name}&quot;, *_]: Some(name)
+    case [&quot;get&quot;, name, *_] | [&quot;get=${name}&quot;, *_]: Some(name)
     else: None
 
 tests = TestSuite(&quot;get&quot;, [

@@ -178,6 +178,12 @@ Try
     <li><a href="already_functional.html#read-as-a-final-argument" class="header">Read <code>&lt;-</code> as a final argument</a></li>
     <li><a href="already_functional.html#show-what-gets-smaller" class="header">Show what gets smaller</a></li>
     <li><a href="already_functional.html#budget-for-stack-space" class="header">Budget for stack space</a></li>
+    <li><a href="already_functional.html#who-chooses-the-type-" class="header">Who chooses the type?</a></li>
+    <li><a href="already_functional.html#pass-type-class-dictionaries" class="header">Pass type class dictionaries</a>
+    <ul>
+      <li><a href="already_functional.html#monoid" class="header">Monoid</a></li>
+      <li><a href="already_functional.html#monad" class="header">Monad</a></li>
+    </ul></li>
     <li><a href="already_functional.html#put-the-checkout-together" class="header">Put the checkout together</a></li>
     <li><a href="already_functional.html#where-effects-run" class="header">Where effects run</a></li>
   </ul></li>
@@ -193,7 +199,7 @@ Try
 <article>
 <h1><a href="#already-functional-" name="already-functional-" class="anchor"><span class="anchor-link"></span></a>Already Functional?</h1>
 <p>If you know Haskell, Scala or OCaml, you&rsquo;ll recognize the algebraic data types and folds. The biggest difference is <strong>totality</strong>. A well-typed pure function must return, given enough resources. There&rsquo;s no bottom to inhabit an arbitrary type, so you can&rsquo;t implement <a href="language_types.html#function-types"><code>forall a, b. a -&gt; b</code></a> by throwing an exception or recursing forever.</p>
-<p>Bosatsu functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions.</p>
+<p>Bosatsu functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions. Bosatsu also supports <a href="#who-chooses-the-type-">universal and existential types</a> and <a href="#monad">higher-kinded types</a>. You can use them to <a href="#pass-type-class-dictionaries">pass type class dictionaries</a> explicitly. See <a href="language_types.html#type-soundness-and-system-f">type soundness and System F</a> for the theory and the status of the Lean proofs.</p>
 <p>Open the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a>. Replace the editor contents for each example and click <strong>evaluate</strong> to see the last binding and its type.</p>
 <h2><a href="#pass-a-function" name="pass-a-function" class="anchor"><span class="anchor-link"></span></a>Pass a function</h2>
 <p>A shop adds 5 to each order it ships. For now, ship both orders.</p>
@@ -238,10 +244,88 @@ sums = (sum_loop(prices, 0), sum_recur(prices))
   <li>Use <code>match</code> for ordinary case analysis with no self-call.</li>
 </ul>
 <p>Try changing <code>sum_recur(rest)</code> to <code>sum_recur([x, *rest])</code>. The argument has the right type, but you&rsquo;ve rebuilt the entire input. The compiler reports that the argument isn&rsquo;t smaller.</p>
+<p>The compiler also checks coverage when a pattern searches a list. Try <a href="language_patterns.html#split-a-list-at-the-first-match">splitting a queue at the first pickup or shipment</a> with <code>[*before, PickedUp(code) | Shipped(code), *after]</code>. Both captures can have any length. You can even <a href="language_patterns.html#check-every-length-of-a-string">match on the length of a string inside a constructor</a>.</p>
 <h2><a href="#budget-for-stack-space" name="budget-for-stack-space" class="anchor"><span class="anchor-link"></span></a>Budget for stack space</h2>
 <p>Both original functions terminate, but the call stack is finite. <code>sum_recur</code> can leave one addition waiting per list element. On a long list it can overflow the stack. <strong>Use <code>sum_loop</code> or <code>foldl_List</code> for this sum.</strong> Both use constant stack space.</p>
 <p>As a rule of thumb, use <code>recur</code> for direct non-tail calls only when the maximum depth is at most logarithmic in the size of one argument. A traversal of a balanced binary tree can visit all <code>n</code> nodes while keeping only <code>O(log n)</code> calls active. A skewed tree can go <code>n</code> levels deep.</p>
 <p>For deeper recursion that doesn&rsquo;t fit a loop, you can often defer pure calls with <code>Bosatsu/Eval</code> or sequence effectful steps with <code>Bosatsu/Prog</code>. <a href="recursion.html#stack-space-and-termination">See how to keep the call stack bounded</a>.</p>
+<h2><a href="#who-chooses-the-type-" name="who-chooses-the-type-" class="anchor"><span class="anchor-link"></span></a>Who chooses the type?</h2>
+<p>Suppose a receipt lists a delivery method and a price. We want to keep each value with a function that knows how to print it.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Line(item: exists a. (a, a -&gt; String))
+
+def line[a](value: a, show: a -&gt; String) -&gt; Line:
+  Line((value, show))
+
+def render(line_item: Line) -&gt; String:
+  Line((value, show)) = line_item
+  show(value)
+
+receipt = [line(&quot;pickup&quot;, s -&gt; s), line(25, int_to_String)]
+labels = receipt.map_List(render)
+</code></pre>
+<p>The result is <code>[&quot;pickup&quot;, &quot;25&quot;]</code>. Follow the type <code>a</code> through the example.</p>
+<ul>
+  <li><strong>Universal</strong> (<code>forall</code>). The type of <code>line</code> is  <code>forall a. (a, a -&gt; String) -&gt; Line</code>. The caller chooses <code>String</code>  for the first call and <code>Int</code> for the second.</li>
+  <li><strong>Existential</strong> (<a href="language_types.html#existential-types"><code>exists</code></a>).  The producer of each <code>Line</code> chooses the hidden type. When <code>render</code>  unpacks the pair, it knows that <code>show</code> accepts <code>value</code>. That&rsquo;s  enough to print every line without inspecting its type at runtime.</li>
+</ul>
+<h2><a href="#pass-type-class-dictionaries" name="pass-type-class-dictionaries" class="anchor"><span class="anchor-link"></span></a>Pass type class dictionaries</h2>
+<p>Bosatsu has no built-in type classes or implicit instance search. We <a href="design.html#literal-source-over-hidden-flow">prefer simplicity</a> and want anyone who reads Python to be able to follow a call and see which implementation it uses.</p>
+<p><a href="https://github.com/johnynek/zafu/tree/main/src/Zafu/Abstract">Zafu</a> uses the pattern <code>struct Typeclass[t](...)</code>. Each instance is an ordinary value, often called a <strong>dictionary</strong>, that holds the operations for <code>t</code>. Pass it as an argument wherever you&rsquo;d write a type class constraint. Here are two small, self-contained versions you can run in the browser.</p>
+<h3><a href="#monoid" name="monoid" class="anchor"><span class="anchor-link"></span></a>Monoid</h3>
+<p>A monoid gives us an identity value and an associative operation. Those are exactly the two arguments we supplied to <code>foldl_List</code> above. Suppose a shirt comes in two sizes and three colors. How many menu entries do we need, and how many different shirts can we sell?</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Monoid[a](empty: a, combine: (a, a) -&gt; a)
+
+def combine_map_all(inst: Monoid[a], items: List[b], fn: b -&gt; a) -&gt; a:
+  Monoid(empty, combine) = inst
+  items.foldl_List(empty, (acc, item) -&gt; combine(acc, fn(item)))
+
+def combine_all(inst: Monoid[a], items: List[a]) -&gt; a:
+  inst.combine_map_all(items, item -&gt; item)
+
+plus = Monoid(0, add)
+times = Monoid(1, mul)
+menus = [[&quot;S&quot;, &quot;L&quot;], [&quot;red&quot;, &quot;blue&quot;, &quot;green&quot;]]
+counts = menus.map_List(length_List)
+results = (
+  plus.combine_all(counts),
+  times.combine_all(counts),
+  times.combine_map_all(menus, length_List),
+)
+</code></pre>
+<p>The result is <code>(5, 6, 6)</code>. Both dictionaries have type <code>Monoid[Int]</code>. Passing <code>plus</code> counts menu entries. Passing <code>times</code> counts combinations. The last call computes the same product without building the intermediate list <code>[2, 3]</code>, like Haskell&rsquo;s <code>foldMap</code>. Try <code>menus = []</code> to see why the sum starts at <code>0</code> and the product starts at <code>1</code>.</p>
+<p><a href="https://github.com/johnynek/zafu/blob/main/src/Zafu/Abstract/Monoid.bosatsu">Zafu&rsquo;s Monoid</a> keeps the operation in a reusable <code>Semigroup[a]</code> and tests the identity and associativity laws. The types alone can&rsquo;t check those laws.</p>
+<h3><a href="#monad" name="monad" class="anchor"><span class="anchor-link"></span></a>Monad</h3>
+<p>A <code>Monad</code> instance works for a whole type constructor such as <code>List</code> or <code>Option</code>. The <a href="language_types.html#kinds-and-variance-annotations">higher-kinded parameter</a> <code>f: * -&gt; *</code> takes a value type like <code>Int</code> to a value type like <code>List[Int]</code>. Each <code>forall</code> inside the struct lets the caller choose fresh element types on each use of that field.</p>
+<pre class="prettyprint"><code class="language-bosatsu">struct Monad[f: * -&gt; *](
+  pure: forall a. a -&gt; f[a],
+  flat_map: forall a, b. (f[a], a -&gt; f[b]) -&gt; f[b],
+)
+
+def map[f: * -&gt; *, a, b](fa: f[a], inst: Monad[f], fn: a -&gt; b) -&gt; f[b]:
+  Monad(pure, flat_map) = inst
+  x &lt;- flat_map(fa)
+  pure(fn(x))
+
+def flatten[f: * -&gt; *, a](ffa: f[f[a]], inst: Monad[f]) -&gt; f[a]:
+  Monad(_, flat_map) = inst
+  flat_map(ffa, x -&gt; x)
+
+def bind_option(opt: Option[a], fn: a -&gt; Option[b]) -&gt; Option[b]:
+  match opt:
+    case None: None
+    case Some(x): fn(x)
+
+lists: Monad[List] = Monad(x -&gt; [x], flat_map_List)
+options: Monad[Option] = Monad(Some, bind_option)
+shipped = n -&gt; add(n, 5)
+results = (
+  [[12], [8]].flatten(lists).map(lists, shipped),
+  string_to_Int(&quot;12&quot;).map(options, shipped),
+  string_to_Int(&quot;oops&quot;).map(options, shipped),
+)
+</code></pre>
+<p>The result is <code>([17, 13], Some(17), None)</code>. In <code>map</code>, the <code>&lt;-</code> passes <code>x -&gt; pure(fn(x))</code> to the dictionary&rsquo;s <code>flat_map</code>. For a list this runs once per price. For <code>None</code> it never runs. In <code>flatten</code> the inner value already has type <code>f[a]</code>, so the callback just returns it.</p>
+<p><a href="https://github.com/johnynek/zafu/blob/main/src/Zafu/Abstract/Monad.bosatsu">Zafu&rsquo;s Monad</a> gets <code>pure</code> from an <a href="https://github.com/johnynek/zafu/blob/main/src/Zafu/Abstract/Applicative.bosatsu">Applicative</a> dictionary and also supports bounded iteration.</p>
 <h2><a href="#put-the-checkout-together" name="put-the-checkout-together" class="anchor"><span class="anchor-link"></span></a>Put the checkout together</h2>
 <p>Replace the editor contents with this package. <code>Order</code> is a product with a single constructor, so <code>price</code> can unpack it with a binding. <code>Delivery</code> is a sum, so <code>price</code> has a branch for each constructor. <code>read_order</code> handles arbitrary input strings with <code>Option[Order]</code>.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Orders.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package Shop/Orders

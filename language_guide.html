@@ -224,7 +224,9 @@ Try
   </dd>
   <dt><a id="pattern-matching" href="language_patterns.html">Pattern matching</a></dt>
   <dd>
-    <a href="language_patterns.html#matching-strings-and-lists">String and list patterns</a>,
+    <a href="language_patterns.html#check-every-length-of-a-string">Exhaustiveness inside strings</a>,
+    <a href="language_patterns.html#split-a-list-at-the-first-match">list searches and unions</a>,
+    <a href="language_patterns.html#matching-strings-and-lists">string and list syntax</a>,
     <a href="language_patterns.html#guards-and-fallbacks">guards and fallbacks</a>,
     <a href="language_patterns.html#testing-a-pattern-with-matches"><code>matches</code></a> and
     <a id="pattern-matching-on-custom-types" href="language_patterns.html#pattern-matching-on-custom-types">nested patterns</a>
@@ -253,6 +255,7 @@ Try
   <dt><a href="language_types.html">Advanced types</a></dt>
   <dd>
     <a id="types" href="language_types.html#function-types">Function types</a>,
+    <a href="language_types.html#type-soundness-and-system-f">soundness and System F</a>,
     <a id="kinds-and-variance-annotations" href="language_types.html#kinds-and-variance-annotations">kinds and variance</a>,
     <a id="limited-recursion-in-custom-data-types" href="language_types.html#limited-recursion-in-custom-data-types">recursive types</a>,
     <a id="existential-types" href="language_types.html#existential-types">existentials</a> and
@@ -277,7 +280,7 @@ test = Assertion(greet(Happy) matches &quot;hello&quot;, &quot;greet&quot;)
 </code></pre>
 <p>The <a href="language_data.html#enums">enum</a> lists the two possible moods. The <a href="language_patterns.html">match</a> must handle both, even though the <a href="language_testing.html#testing">test</a> only exercises <code>Happy</code>. Add a third mood, <code>Tired</code>, and rerun the test. Look for <code>non-total match, missing: Tired</code>. Add <code>case Tired: &quot;rest well&quot;</code> alongside the other cases and the test should pass again.</p>
 <h2><a href="#what-means" name="what-means" class="anchor"><span class="anchor-link"></span></a>What &ldquo;simple&rdquo; means</h2>
-<p>You can read <code>greet</code> using a small set of ideas. Define data with structs and enums, bind names to values, define and call functions, and match on values to take them apart. This core resembles the simply typed lambda calculus with algebraic data types.</p>
+<p>You can read <code>greet</code> using a small set of ideas. Define data with structs and enums, bind names to values, define and call functions, and match on values to take them apart. Generic functions follow the model of <a href="language_types.html#type-soundness-and-system-f">System F</a>, the polymorphic lambda calculus.</p>
 <p><a href="language_packages.html">Package headers</a> show where names come from and what other packages can use. Inside a function there is no mutation, implicit currying, exception handling, subtyping or casting. <a href="language_functions.html#method-syntax">Method syntax</a> calls a function in scope. Equality, hashing and rendering are explicit operations.</p>
 <p>The compiler infers types and checks that patterns cover every input and <a href="language_recursion.html">recursion terminates</a>. That last check rules out implementing a function of type <code>forall a, b. a -&gt; b</code> by looping forever.</p>
 </article>

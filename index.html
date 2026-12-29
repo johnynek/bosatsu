@@ -175,6 +175,7 @@ Try
   <li><a href="index.html#bosatsu-documentation" class="header">Bosatsu Documentation</a>
   <ul>
     <li><a href="index.html#can-this-call-fail-to-return-" class="header">Can this call fail to return?</a></li>
+    <li><a href="index.html#whats-inside-the-first-parcel-" class="header">What&rsquo;s inside the first parcel?</a></li>
     <li><a href="index.html#what-can-i-build-" class="header">What can I build?</a></li>
     <li><a href="index.html#which-version-am-i-reading-" class="header">Which version am I reading?</a></li>
   </ul></li>
@@ -209,6 +210,17 @@ quote = fee(Shipping)
 <p>If the price might be unavailable, <code>Delivery -&gt; Option[Int]</code> tells callers to <a href="faq.html#what-does-totality-buy-me-">account for that possibility</a>. To see the coverage check, <a href="start.html">add express delivery</a>.</p>
 <p>You can rely on the same type when another team publishes <code>fee</code> in a library. See how <a href="why_bosatsu.html#safe-composition">safe composition</a> lets that team change its private dependencies without changing yours.</p>
 <p>Build a checkout for the shop in <a href="pythonistas.html">Bosatsu for Pythonistas</a> or take the <a href="already_functional.html">functional programming tour</a>.</p>
+<h2><a href="#whats-inside-the-first-parcel-" name="whats-inside-the-first-parcel-" class="anchor"><span class="anchor-link"></span></a>What&rsquo;s inside the first parcel?</h2>
+<p>A packing log records each box or bag, the items inside it and the moment it&rsquo;s sealed. One pattern can search the list, pull the ID out of a string and collect everything up to the next <code>&quot;seal&quot;</code>.</p>
+<pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/learn/Parcels.bosatsu#L4-L10" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">def parcel(log: List[String]) -&gt; Option[(String, List[String])]:
+  match log:
+    case [*_, &quot;box:${id}&quot; | &quot;bag:${id}&quot;, *items, &quot;seal&quot;, *_]:
+      Some((id, items))
+    else: None
+
+packed = parcel([&quot;start&quot;, &quot;box:42&quot;, &quot;tea&quot;, &quot;cake&quot;, &quot;seal&quot;, &quot;stop&quot;])</code></pre>
+<p>You get <code>Some((&quot;42&quot;, [&quot;tea&quot;, &quot;cake&quot;]))</code>. Try changing <code>&quot;box:42&quot;</code> to <code>&quot;bag:7&quot;</code> or removing <code>&quot;seal&quot;</code>. The two <code>*_</code> patterns ignore the rest of the log on either side. The <code>*items</code> between them keeps a whole list.</p>
+<p>Bosatsu checks coverage inside these patterns too. See how the compiler <a href="language_patterns.html#check-every-length-of-a-string">spots a missing one-character tracking code</a> or <a href="language_patterns.html#split-a-list-at-the-first-match">finds a gap in a list pattern</a>.</p>
 <h2><a href="#what-can-i-build-" name="what-can-i-build-" class="anchor"><span class="anchor-link"></span></a>What can I build?</h2>
 <ul>
   <li><strong>Configuration.</strong> Write a deployment rule once, then generate  <a href="generating_json.html#write-json">JSON</a>,  <a href="generating_json.html#write-yaml">YAML</a> or a  <a href="generating_protobuf.html#encode-a-message">protobuf message</a>.</li>
