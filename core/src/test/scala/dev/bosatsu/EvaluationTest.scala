@@ -1974,6 +1974,68 @@ main = match constructed:
     }
   }
 
+  test("set items must agree with the base and default to String items") {
+    List(
+      "{1, 2}",
+      "{1, ..string_Set}",
+      "{1, ..42}",
+      """{1, "a", ..int_Set}""",
+      "{x for x in [1]}",
+      "{x for x in [1], ..string_Set}",
+      // A dict is not a base for a set, and a set is not one for a dict.
+      "{1, ..int_Dict}",
+      "{1: 2, ..int_Set}"
+    ).foreach { expr =>
+      evalFail(List(s"package Foo\n\nmain = $expr\n")) {
+        case _: PackageError.TypeErrorIn => ()
+      }
+    }
+  }
+
+  test("Set methods") {
+    def run(expr: String, expect: Value): Unit =
+      evalTest(
+        List(s"""
+package A
+
+s = {3, 1, 2, 1, ..int_Set}
+
+main = $expr
+"""),
+        "A",
+        expect
+      )
+
+    run("s.length_Set()", VInt(3))
+    run("""s.length_Set().add({"b", "a"}.length_Set())""", VInt(5))
+    run("s.contains_Set(2)", True)
+    run("s.contains_Set(4)", False)
+    run("s.remove_Set(2).contains_Set(2)", False)
+    run("s.add_Set(4).length_Set()", VInt(4))
+    run("s.add_all_Set([4, 5, 4]).length_Set()", VInt(5))
+    run("s.remove_all_Set([1, 3, 9]).length_Set()", VInt(1))
+    run("clear_Set(s).length_Set()", VInt(0))
+    run("s.set_to_List()", VList(List(VInt(1), VInt(2), VInt(3))))
+    val desc = "empty_Set(Order((x, y) -> cmp_Int(y, x)))"
+    run(
+      s"{i for i in s.set_to_List() if eq_Int(i, 2) matches False, ..$desc}.set_to_List()",
+      VList(List(VInt(3), VInt(1)))
+    )
+    // A comprehension can take each input apart with a total pattern.
+    run(
+      "{k for (k, _) in [(5, s), (4, s), (5, s)], ..int_Set}.set_to_List()",
+      VList(List(VInt(4), VInt(5)))
+    )
+  }
+
+  test("a set comprehension needs a pattern that matches every input") {
+    evalFail(List("""
+package A
+
+main = {x for Some(x) in [Some(1), None], ..int_Set}
+""")) { case PackageError.TotalityCheckError(_, _) => () }
+  }
+
   test("Dict methods") {
     evalTest(
       List("""

@@ -474,6 +474,12 @@ x""")
     law("{k: v, ..d}", List("k", "v", "d"), List("k", "v", "d"))
     law("{b: b for b in c, ..b}", List("b", "c"), List("b", "c"))
     law("{b: b for b in c, ..d}", List("c", "d"), List("b", "c", "d"))
+    law("{a, b}", List("a", "b"), List("a", "b"))
+    law("{a, b, ..d}", List("a", "b", "d"), List("a", "b", "d"))
+    law("{a for b in c if d}", List("a", "c", "d"), List("a", "b", "c", "d"))
+    law("{b for b in c if b}", List("c"), List("b", "c"))
+    law("{b for b in c, ..b}", List("b", "c"), List("b", "c"))
+    law("{b for b in c, ..d}", List("c", "d"), List("b", "c", "d"))
     law("Foo { a }", List("a"), List("a"))
     law("Foo { a: b }", List("b"), List("b"))
   }
@@ -490,6 +496,29 @@ x""")
       sub.map(_.toDoc.render(80)),
       Some("{d: d for d in xs if keep(d), ..base}")
     )
+  }
+
+  test("substitution reaches set items and the set base, not bound names") {
+    val parser = Declaration.parser("")
+    def law(src: String, expect: Option[String]): Unit = {
+      val sub = Declaration.substitute(
+        Identifier.Name("d"),
+        unsafeParse(parser, "base").toNonBinding,
+        unsafeParse(parser, src)
+      )
+      assertEquals(sub.map(_.toDoc.render(80)), expect)
+    }
+
+    law("{d, x, ..d}", Some("{base, x, ..base}"))
+    law("{f(d) for x in d if keep(d)}", Some("{f(base) for x in base if keep(base)}"))
+    // The loop variable shadows `d` in the item and the filter, but the base
+    // is outside the comprehension.
+    law(
+      "{d for d in xs if keep(d), ..d}",
+      Some("{d for d in xs if keep(d), ..base}")
+    )
+    // Substituting here would capture the free `base` of the new expression.
+    law("{d for base in xs}", None)
   }
 
   test("cached hashCode on hot Declaration nodes matches equality") {

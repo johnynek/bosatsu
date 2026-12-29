@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import cats.{Applicative, Traverse}
+import cats.{Applicative, Id, Traverse}
 import cats.data.{Chain, Ior, NonEmptyChain, NonEmptyList, State}
 import dev.bosatsu.hashing.{Algo, Hashable}
 import dev.bosatsu.rankn.{ParsedTypeEnv, Type, TypeEnv}
@@ -15,7 +15,7 @@ import cats.syntax.all._
 
 import ListLang.{KVPair, SpliceOrItem}
 
-import Identifier.{Bindable, Constructor}
+import Identifier.{Bindable, Constructor, Name}
 
 import Declaration._
 
@@ -390,6 +390,70 @@ final class SourceConverter(
     def unusedLocalNames(): Iterator[Bindable] = {
       val inSource = decl.allNames
       unusedNames(n => bound(n) || inSource(n))
+    }
+
+    // A dict or set literal starts from a base collection and adds each
+    // element to it with a Predef function: `add_key(dict, key, value)` or
+    // `add_Set(set, item)`. `addArgs` gives the arguments one element passes
+    // after the collection.
+    def addToBase[F[_]](
+        tag: Declaration,
+        body: ListLang[F, NonBinding, Pattern.Parsed],
+        updateFrom: Option[NonBinding],
+        defaultBase: Name,
+        addFn: Name
+    )(addArgs: F[NonBinding] => List[NonBinding]): Result[Expr[Declaration]] = {
+      def predef(name: Name): Expr[Declaration] =
+        Expr.Global(PackageName.PredefName, name, tag)
+
+      // The base is evaluated once, outside any comprehension bindings.
+      val base: Result[Expr[Declaration]] = updateFrom match {
+        case Some(from) => loop(from)
+        case None       => success(predef(defaultBase))
+      }
+
+      val addExpr = predef(addFn)
+      def add(
+          coll: Expr[Declaration],
+          args: List[Expr[Declaration]]
+      ): Expr[Declaration] =
+        Expr.buildApp(addExpr, coll :: args, tag)
+
+      body match {
+        case ListLang.Cons(items) =>
+          // Insert in source order, like chained calls of the add function
+          // and the comprehension fold below, so a later element replaces an
+          // earlier one with an equal key or item.
+          val decs: Result[List[List[Expr[Declaration]]]] =
+            items.traverse(item => addArgs(item).traverse(loop))
+          (base, decs).mapN((start, elems) => elems.foldLeft(start)(add))
+        case ListLang.Comprehension(elem, binding, in, filter) =>
+          // Fold in source order so the last included element wins.
+          val newBound = binding.names
+          val opExpr = predef(PredefName.value("foldl_List"))
+          val accSymbol = unusedLocalNames().next()
+          val init: Expr[Declaration] = Expr.Local(accSymbol, tag)
+          val added =
+            addArgs(elem).traverse(withBound(_, newBound)).map(add(init, _))
+
+          val resExpr: Result[Expr[Declaration]] = filter match {
+            case None        => added
+            case Some(cond0) =>
+              (added, withBound(cond0, newBound)).mapN { (added, cond) =>
+                Expr.ifExpr(cond, added, init, cond0)
+              }
+          }
+          val newPattern = convertPattern(binding, decl.region)
+          (newPattern, resExpr, loop(in), base).mapN { (pat, res, in, start) =>
+            val foldFn =
+              Expr.buildPatternLambda(
+                NonEmptyList(Pattern.Var(accSymbol), pat :: Nil),
+                res,
+                tag
+              )
+            Expr.buildApp(opExpr, in :: start :: foldFn :: Nil, tag)
+          }
+      }
     }
 
     // Each `as` in a binding pattern binds its value to the next of these
@@ -1082,7 +1146,7 @@ final class SourceConverter(
             }
             val newBound = binding.names
             val opExpr: Expr[Declaration] =
-              Expr.Global(pn, Identifier.Name(opName), l)
+              Expr.Global(pn, Name(opName), l)
             val resExpr: Result[Expr[Declaration]] =
               filter match {
                 case None       => withBound(res.value, newBound)
@@ -1125,65 +1189,21 @@ final class SourceConverter(
             }
         }
       case l @ DictDecl(dict, updateFrom) =>
-        def predef(name: Identifier.Name): Expr[Declaration] =
-          Expr.Global(PackageName.PredefName, name, l)
-
-        // The base is evaluated once, outside any comprehension bindings.
-        val base: Result[Expr[Declaration]] = updateFrom match {
-          case Some(from) => loop(from)
-          case None       => success(predef(PredefName.value("string_Dict")))
-        }
-
-        val addKey = predef(PredefName.value("add_key"))
-        def add(
-            dict: Expr[Declaration],
-            k: Expr[Declaration],
-            v: Expr[Declaration]
-        ): Expr[Declaration] =
-          Expr.buildApp(addKey, dict :: k :: v :: Nil, l)
-
-        dict match {
-          case ListLang.Cons(items) =>
-            // Insert in source order, like chained add_key calls and the
-            // comprehension fold below, so a later duplicate key replaces an
-            // earlier one.
-            val decs: Result[List[KVPair[Expr[Declaration]]]] =
-              items.traverse { case KVPair(k, v) =>
-                (loop(k), loop(v)).mapN(KVPair(_, _))
-              }
-            (base, decs).mapN { (start, entries) =>
-              entries.foldLeft(start) { case (dict, KVPair(k, v)) =>
-                add(dict, k, v)
-              }
-            }
-          case ListLang.Comprehension(KVPair(k, v), binding, in, filter) =>
-            // Fold in source order so the last included entry wins.
-            val newBound = binding.names
-            val opExpr = predef(PredefName.value("foldl_List"))
-            val dictSymbol = unusedLocalNames().next()
-            val init: Expr[Declaration] = Expr.Local(dictSymbol, l)
-            val added = (withBound(k, newBound), withBound(v, newBound)).mapN(
-              add(init, _, _)
-            )
-
-            val resExpr: Result[Expr[Declaration]] = filter match {
-              case None        => added
-              case Some(cond0) =>
-                (added, withBound(cond0, newBound)).mapN { (added, cond) =>
-                  Expr.ifExpr(cond, added, init, cond0)
-                }
-            }
-            val newPattern = convertPattern(binding, decl.region)
-            (newPattern, resExpr, loop(in), base).mapN { (pat, res, in, start) =>
-              val foldFn =
-                Expr.buildPatternLambda(
-                  NonEmptyList(Pattern.Var(dictSymbol), pat :: Nil),
-                  res,
-                  l
-                )
-              Expr.buildApp(opExpr, in :: start :: foldFn :: Nil, l)
-            }
-        }
+        addToBase(
+          l,
+          dict,
+          updateFrom,
+          PredefName.value("string_Dict"),
+          PredefName.value("add_key")
+        ) { case KVPair(k, v) => k :: v :: Nil }
+      case l @ SetDecl(set, updateFrom) =>
+        addToBase[Id](
+          l,
+          set.toListLang,
+          updateFrom,
+          PredefName.value("string_Set"),
+          PredefName.value("add_Set")
+        )(_ :: Nil)
       case rc @ RecordConstructor(name, args, updateFrom) =>
         val (p, c) = nameToCons(name)
         val cons: Expr[Declaration] = Expr.Global(p, c, rc)

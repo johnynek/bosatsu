@@ -1191,6 +1191,67 @@ main = later(())"""
     }
   }
 
+  test("set literals desugar to add_Set calls in source order") {
+    // A later item must replace an earlier one that compares equal, exactly
+    // as chained add_Set calls do, so the literal must add items left to
+    // right.
+    val genItems: Gen[List[String]] = for {
+      n <- Gen.choose(1, 6)
+      items <- Gen.listOfN(n, Gen.oneOf("a", "b", "c"))
+    } yield items
+
+    def law(items: List[String]): Unit = {
+      val quoted = items.map(item => s"\"$item\"")
+      val literal = quoted.mkString("{", ", ", "}")
+      val added = quoted.foldLeft("string_Set") { (set, item) =>
+        s"$set.add_Set($item)"
+      }
+      assertEquals(
+        mainWithPredef(s"main = $literal"),
+        mainWithPredef(s"main = $added"),
+        s"literal: $literal"
+      )
+    }
+
+    law(List("a", "b", "a"))
+    forAll(genItems)(law)
+  }
+
+  test("set comprehensions default to the shared string_Set") {
+    val body = "int_to_String(x) for x in [1, 2]"
+    assertEquals(
+      mainWithPredef(s"main = {$body}"),
+      mainWithPredef(s"main = {$body, ..string_Set}")
+    )
+  }
+
+  test("set updates use the base once, outside the comprehension step") {
+    val base = "int_Set.add_Set(0)"
+    assertEquals(
+      mainWithPredef(s"main = {1, 2, 1, ..$base}"),
+      mainWithPredef(s"main = $base.add_Set(1).add_Set(2).add_Set(1)")
+    )
+
+    val comp = mainWithPredef(
+      s"main = {x for x in [1, 2] if eq_Int(x, 1), ..$base}"
+    )
+    comp match {
+      case Expr.App(
+            Expr.Global(pack, Identifier.Name("foldl_List"), _),
+            NonEmptyList(_, start :: step :: Nil),
+            _
+          ) =>
+        assertEquals(pack, PackageName.PredefName)
+        assertEquals(start, mainWithPredef(s"main = $base"))
+        val seed = (pack, Identifier.Name("int_Set"))
+        assert(!Expr.globalRefs(step).contains(seed))
+        // Each step adds one item to the set built so far.
+        val addSet = (pack, Identifier.Name("add_Set"))
+        assert(Expr.globalRefs(step).contains(addSet))
+      case other => fail(s"expected a set fold, got $other")
+    }
+  }
+
   test("constructor empty-parens syntax is rejected in source conversion") {
     val errs = conversionErrors("""#
 struct Foo

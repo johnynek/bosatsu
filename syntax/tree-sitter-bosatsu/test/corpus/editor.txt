@@ -737,3 +737,84 @@ export(name)
     function: (identifier)
     arguments: (arguments
       (identifier))))
+
+==================
+Braces hold dictionary entries or set items
+==================
+
+a = {1, "two", f(x), ..base}
+b = {k: v, ..base}
+c = {x for x in xs if keep(x), ..int_Set}
+d = {
+  y, # comment
+  z,
+}
+e = Foo {y, z}
+f = {{y}, {k: v}, {}}
+
+---
+
+(source_file
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record
+      (number)
+      (string
+        (string_content))
+      (call
+        function: (identifier)
+        arguments: (arguments
+          (identifier)))
+      (spread
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record
+      (record_entry
+        key: (identifier)
+        value: (identifier))
+      (spread
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record
+      (comprehension
+        (identifier)
+        pattern: (pattern
+          (identifier))
+        source: (identifier)
+        condition: (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier))))
+      (spread
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record
+      (identifier)
+      (comment)
+      (identifier)))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record_constructor
+      (constructor)
+      (record
+        (identifier)
+        (identifier))))
+  (binding
+    pattern: (pattern
+      (identifier))
+    value: (record
+      (record
+        (identifier))
+      (record
+        (record_entry
+          key: (identifier)
+          value: (identifier)))
+      (record))))
