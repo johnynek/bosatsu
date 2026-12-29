@@ -762,8 +762,13 @@ object TypedExprNormalization {
       candidate: TypedExpr[A]
   ): Boolean =
     rec.isRecursive && !(original eq candidate) && !candidate.notFree(name) &&
-      TypedExprLoopRecurLowering.erasedGroupedLoop(name, original).isDefined &&
-      TypedExprLoopRecurLowering.erasedGroupedLoop(name, candidate).isEmpty
+      TypedExprLoopRecurLowering.erasedGroupedLoop(name, original).exists { before =>
+        // An all-tail plan must stay all-tail for the source loop guarantee.
+        // A mixed definition can keep its remaining calls or eliminate them.
+        TypedExprLoopRecurLowering.erasedGroupedLoop(name, candidate).forall { after =>
+          !before.needsSelf && after.needsSelf
+        }
+      }
 
   private def preserveGroupedLoop[A](
       name: Bindable,

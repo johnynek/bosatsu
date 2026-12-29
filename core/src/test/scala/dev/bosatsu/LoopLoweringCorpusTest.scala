@@ -4,6 +4,7 @@ import cats.data.{NonEmptyList, Validated}
 import dev.bosatsu.CompileOptions.{Mode, TypedPass}
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.Value.{VInt, VList}
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, ExprTraversal, WhileExpr}
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.concurrent.duration.DurationInt
@@ -56,9 +57,10 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
         ._1
         .value
 
-    // the value of every definition, and of every loop
+    // The deep inputs for pure loops and mixed recursion differ.
     lazy val main: Value = entry("main")
     lazy val deep: Value = entry("deep")
+    lazy val mixed: Value = entry("mixed")
   }
 
   private val lowered = new Build(CompileOptions.Default)
@@ -151,6 +153,36 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
     assertModel(lowered.deep, loops, in, "with lowering")
   }
 
+  test("issue 2820: long tail runs between non-tail calls reuse the frame") {
+    // Each odd item leaves an addition pending. The even items between
+    // them make far more calls than the stack holds.
+    val items = List.tabulate(40000)(i => BigInt(if (i % 10000 == 0) 3 else i % 5 * 2))
+    assertModel(lowered.mixed, mixed, Input(BigInt(3), BigInt(-2), items), "mixed")
+  }
+
+  test("issue 2820: normalization keeps mixed recursion on an earlier group") {
+    // Floating the match out of the last lambda would lose the jump.
+    val program = """
+struct Box[a](value: a)
+
+def local(items: List[Int], bias: Int) -> Int:
+  def go[a](xs: List[Int], x: a)(acc: Int) -> Int:
+    recur xs:
+      case []: acc.add(bias)
+      case [0, *t]: go(t, Box(x))(acc).add(1)
+      case [h, *t]: go(t, Box(x))(acc.add(h))
+  go(items, 0)(0)
+
+main = local(range(20000), 7)
+"""
+    TestUtils.checkMatchless(program) { binds =>
+      val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
+      assert(LoopLoweringEvidence.selfCalling(expr).nonEmpty)
+      assert(hasWhile(expr))
+    }
+    TestUtils.evalTest(List(program), "Package0", VInt(199990008))
+  }
+
   test("typed lowering makes a loop of every tail call it can type") {
     all.foreach { d =>
       assertEquals(
@@ -165,12 +197,20 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
     }
   }
 
-  test("a loop of the corpus never calls itself in Matchless, and the rest do") {
-    val recursive = names(all.filterNot(_.isLoop))
-    assertEquals(selfCalling(onlyLowered.pm) & names(all), recursive)
-    assertEquals(selfCalling(lowered.pm) & names(all), recursive)
+  private def hasWhile(expr: MatchlessExpr[Unit]): Boolean =
+    ExprTraversal.existsValue(expr, enterBodies = true) {
+      case WhileExpr(_, _, _) => true
+      case _                  => false
+    }
 
+  test("issue 2820: only mixed definitions have both a while and a recursive call") {
     List(lowered, onlyLowered).foreach { build =>
+      val defs = LoopLoweringEvidence.matchless(build.pm)(packageName).toMap
+      all.foreach { d =>
+        val expr = defs(Identifier.Name(d.name))
+        assertEquals(hasWhile(expr), d.calls != Calls.NonTail, d.name)
+        assertEquals(LoopLoweringEvidence.selfCalling(expr).nonEmpty, !d.isLoop, d.name)
+      }
       val report = LoopLoweringEvidence.report(build.pm)
       assertEquals(report.notLoops, Nil)
       assert(report.loops >= loops.length, report.toString)
@@ -409,6 +449,7 @@ object LoopLoweringCorpusTest {
     } yield RecDef(groups, calls, leadingLet, nested, guard, poly)
 
   val loops: List[RecDef] = all.filter(_.isLoop)
+  val mixed: List[RecDef] = all.filter(_.calls == Calls.Mixed)
 
   private def entry(name: String, defs: List[RecDef]): String =
     s"def $name(step: Int, bias: Int, xs: List[Int]) -> List[Int]:\n" +
@@ -417,10 +458,11 @@ object LoopLoweringCorpusTest {
   val source: String =
     (List(
       s"package ${packageName.asString}",
-      "export main, deep",
+      "export main, deep, mixed",
       "struct Box[a](value: a)"
     ) ::: all.map(_.source) ::: List(
       entry("main", all),
-      entry("deep", loops)
+      entry("deep", loops),
+      entry("mixed", mixed)
     )).mkString("", "\n\n", "\n")
 }

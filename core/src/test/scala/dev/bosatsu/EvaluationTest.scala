@@ -1469,6 +1469,37 @@ main = plus(1, 2)
 """)) { case _: PackageError.TypeErrorIn => () }
   }
 
+  test("issue 2820: a partial application survives mixed polymorphic recursion") {
+    runBosatsuTest(
+      List("""
+package Probe/Mixed
+
+struct Box[a](value: a)
+
+def grouped[a](x: a, acc: Int)(xs: List[Int]) -> Int:
+  recur xs:
+    case []: acc
+    case [0, *t]: grouped(Box(x), acc)(t).add(1)
+    case [h, *t]: grouped(Box(x), acc.add(h))(t)
+
+# The only ordinary call is inside an argument of the jump.
+def nested[a](x: a, acc: Int)(xs: List[Int]) -> Int:
+  recur xs:
+    case []: acc
+    case [h, *t]: nested(Box(x), nested(Box(x), acc.add(h))(t))(t)
+
+p = grouped(1, 0)
+test = TestSuite("Mixed", [
+  Assertion(p(range(200000)).eq_Int(19999900001), "one pending addition"),
+  Assertion(p([2, 0, 3, 0, 4]).eq_Int(11), "reuse the initial accumulator"),
+  Assertion(nested(1, 0)([1, 2]).eq_Int(5), "call inside a jump argument"),
+])
+"""),
+      "Probe/Mixed",
+      3
+    )
+  }
+
   test("issue 2813: a partially applied polymorphic loop starts fresh on each call") {
     runBosatsuTest(
       List("""
