@@ -59,7 +59,7 @@ A JSON value that can be `null`.
 type Nullable[a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-nullable -->
 
 - `NonNull(value: a)`
 - `Null`
@@ -82,7 +82,7 @@ Anywhere else, `Optional[a]` is encoded as `Option[a]` is, usually with
 type Optional[a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-optional -->
 
 - `Missing`
 - `Set(value: a)`

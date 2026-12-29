@@ -79,7 +79,7 @@ invalid. Starting an invalid command gives `InvalidArgument`.
 type Command
 ```
 
-#### Constructors
+#### Constructors <!-- type-command -->
 
 - `Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)`
 
@@ -99,7 +99,7 @@ child.
 type CommandScopeError
 ```
 
-#### Constructors
+#### Constructors <!-- type-commandscopeerror -->
 
 - `CleanupFailed(error: Bosatsu/IO/Error::IOError)`
 - `LaunchFailed(error: Bosatsu/IO/Error::IOError)`
@@ -118,7 +118,7 @@ A command that ran to its end within its limits.
 type Completed
 ```
 
-#### Constructors
+#### Constructors <!-- type-completed -->
 
 - `Completed(exit_code: Int, stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)`
 
@@ -141,7 +141,7 @@ the command invalid.
 type Environment
 ```
 
-#### Constructors
+#### Constructors <!-- type-environment -->
 
 - `EditEnv(changes: Dict[String, Option[String]])`
 - `InheritEnv`
@@ -162,7 +162,7 @@ Why `run_capture` gave up on a command that had started.
 type FailureReason
 ```
 
-#### Constructors
+#### Constructors <!-- type-failurereason -->
 
 - `CommunicationFailed(error: Bosatsu/IO/Error::IOError)`
 - `DeadlineExpired`
@@ -184,7 +184,7 @@ What is known about a command that did not complete.
 type Partial
 ```
 
-#### Constructors
+#### Constructors <!-- type-partial -->
 
 - `Partial(exit_code: Option[Int], stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)`
 
@@ -217,7 +217,7 @@ Why `run_capture` failed.
 type RunError
 ```
 
-#### Constructors
+#### Constructors <!-- type-runerror -->
 
 - `RunFailed(reason: FailureReason, captured: Partial)`
 - `StartFailed(error: Bosatsu/IO/Error::IOError)`
@@ -240,7 +240,7 @@ for that stream.
 type SpawnResult
 ```
 
-#### Constructors
+#### Constructors <!-- type-spawnresult -->
 
 - SpawnResult(
       proc: Process,
@@ -267,7 +267,7 @@ Where one standard stream of a child goes.
 type Stdio
 ```
 
-#### Constructors
+#### Constructors <!-- type-stdio -->
 
 - `Inherit`
 - `Null`
@@ -285,7 +285,7 @@ Where the three standard streams of a child go: `stdin`, `stdout` and
 type StdioConfig
 ```
 
-#### Constructors
+#### Constructors <!-- type-stdioconfig -->
 
 - `StdioConfig(stdin: Stdio, stdout: Stdio, stderr: Stdio)`
 
@@ -303,7 +303,7 @@ What `terminate` or `kill` did.
 type StopResult
 ```
 
-#### Constructors
+#### Constructors <!-- type-stopresult -->
 
 - `AlreadyExited`
 - `StopSent`
@@ -324,7 +324,7 @@ failed parse must never select the caller's working directory.
 type WorkingDirectory
 ```
 
-#### Constructors
+#### Constructors <!-- type-workingdirectory -->
 
 - `InDirectory(path: Bosatsu/IO/Path::Path)`
 - `InheritCwd`
@@ -333,7 +333,7 @@ type WorkingDirectory
 
 <a id="value-command"></a>
 
-### `command`
+### `command` <!-- value-command -->
 
 Returns a `Command` that runs `program` with the arguments `args` in the
 working directory and environment of this program. Nothing is started.

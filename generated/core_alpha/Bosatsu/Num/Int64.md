@@ -321,7 +321,7 @@ def operator &(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-2a"></a>
 
-### `operator *`
+### `operator *` <!-- value-operator-2a -->
 
 Returns `mul_Int64(a, b)`.
 
@@ -333,7 +333,7 @@ def operator *(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-2b"></a>
 
-### `operator +`
+### `operator +` <!-- value-operator-2b -->
 
 Returns `add_Int64(a, b)`.
 
@@ -345,7 +345,7 @@ def operator +(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-2d"></a>
 
-### `operator -`
+### `operator -` <!-- value-operator-2d -->
 
 Returns `sub_Int64(a, b)`.
 
@@ -357,7 +357,7 @@ def operator -(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-2f"></a>
 
-### `operator /`
+### `operator /` <!-- value-operator-2f -->
 
 Returns `div_Int64(a, b)`, which rounds toward negative infinity.
 
@@ -369,7 +369,7 @@ def operator /(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-3c-3c"></a>
 
-### `operator <<`
+### `operator <<` <!-- value-operator-3c-3c -->
 
 Returns `shift_left_Int64(a, b)`.
 
@@ -381,7 +381,7 @@ def operator <<(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-3e-3e"></a>
 
-### `operator >>`
+### `operator >>` <!-- value-operator-3e-3e -->
 
 Returns `shift_right_Int64(a, b)`, which copies the sign bit.
 
@@ -393,7 +393,7 @@ def operator >>(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-5e"></a>
 
-### `operator ^`
+### `operator ^` <!-- value-operator-5e -->
 
 Returns `xor_Int64(a, b)`.
 
@@ -405,7 +405,7 @@ def operator ^(a: Int64, b: Int64) -> Int64
 
 <a id="value-operator-7c"></a>
 
-### `operator |`
+### `operator |` <!-- value-operator-7c -->
 
 Returns `or_Int64(a, b)`.
 

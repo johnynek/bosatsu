@@ -87,7 +87,7 @@ A test that needs effects. `bosatsu test` runs the last top-level
 type ProgTest
 ```
 
-#### Constructors
+#### Constructors <!-- type-progtest -->
 
 - `ProgTest(test_fn: List[String] -> forall err: *. Prog[err, Test])`
 

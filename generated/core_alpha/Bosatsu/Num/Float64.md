@@ -501,7 +501,7 @@ def operator *(a: Float64, b: Float64) -> Float64
 
 <a id="value-operator-2b"></a>
 
-### `operator +`
+### `operator +` <!-- value-operator-2b -->
 
 Returns `addf(a, b)`.
 
@@ -513,7 +513,7 @@ def operator +(a: Float64, b: Float64) -> Float64
 
 <a id="value-operator-2d"></a>
 
-### `operator -`
+### `operator -` <!-- value-operator-2d -->
 
 Returns `subf(a, b)`.
 
@@ -525,7 +525,7 @@ def operator -(a: Float64, b: Float64) -> Float64
 
 <a id="value-operator-2f"></a>
 
-### `operator /`
+### `operator /` <!-- value-operator-2f -->
 
 Returns `divf(a, b)`.
 

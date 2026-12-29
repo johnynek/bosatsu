@@ -194,7 +194,7 @@ Try
     </ul></li>
     <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#values" class="header">Values</a>
     <ul>
-      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#command" class="header"><code>command</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#command-value-command-" class="header"><code>command</code> <!-- value-command --></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#kill" class="header"><code>kill</code></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#poll" class="header"><code>poll</code></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/Process.html#run-capture" class="header"><code>run_capture</code></a></li>
@@ -255,7 +255,7 @@ Try
 <p>An empty <code>program</code>, or a NUL in it or in an argument, makes the command invalid. Starting an invalid command gives <code>InvalidArgument</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Command
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-command-" name="constructors-type-command-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-command --></h4>
 <ul>
   <li><code>Command(program: String, args: List[String], cwd: WorkingDirectory, env: Environment)</code></li>
 </ul>
@@ -268,7 +268,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type CommandScopeError
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-commandscopeerror-" name="constructors-type-commandscopeerror-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-commandscopeerror --></h4>
 <ul>
   <li><code>CleanupFailed(error: Bosatsu/IO/Error::IOError)</code></li>
   <li><code>LaunchFailed(error: Bosatsu/IO/Error::IOError)</code></li>
@@ -282,7 +282,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Completed
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-completed-" name="constructors-type-completed-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-completed --></h4>
 <ul>
   <li><code>Completed(exit_code: Int, stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)</code></li>
 </ul>
@@ -297,7 +297,7 @@ Try
 <p>A name that is empty or contains <code>=</code>, or a NUL in a name or a value, makes the command invalid.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Environment
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-environment-" name="constructors-type-environment-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-environment --></h4>
 <ul>
   <li><code>EditEnv(changes: Dict[String, Option[String]])</code></li>
   <li><code>InheritEnv</code></li>
@@ -314,7 +314,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type FailureReason
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-failurereason-" name="constructors-type-failurereason-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-failurereason --></h4>
 <ul>
   <li><code>CommunicationFailed(error: Bosatsu/IO/Error::IOError)</code></li>
   <li><code>DeadlineExpired</code></li>
@@ -330,7 +330,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Partial
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-partial-" name="constructors-type-partial-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-partial --></h4>
 <ul>
   <li><code>Partial(exit_code: Option[Int], stdout: Bosatsu/Bytes::Bytes, stderr: Bosatsu/Bytes::Bytes)</code></li>
 </ul>
@@ -348,7 +348,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type RunError
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-runerror-" name="constructors-type-runerror-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-runerror --></h4>
 <ul>
   <li><code>RunFailed(reason: FailureReason, captured: Partial)</code></li>
   <li><code>StartFailed(error: Bosatsu/IO/Error::IOError)</code></li>
@@ -364,7 +364,7 @@ Try
 <p>Each of the three handles is <code>Some</code> exactly when <code>StdioConfig</code> had <code>Pipe</code> for that stream.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type SpawnResult
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-spawnresult-" name="constructors-type-spawnresult-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-spawnresult --></h4>
 <ul>
   <li>SpawnResult(  proc: Process,  stdin: Option[Bosatsu/IO/Handle::Handle],  stdout: Option[Bosatsu/IO/Handle::Handle],  stderr: Option[Bosatsu/IO/Handle::Handle]  )</li>
 </ul>
@@ -379,7 +379,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Stdio
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-stdio-" name="constructors-type-stdio-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-stdio --></h4>
 <ul>
   <li><code>Inherit</code></li>
   <li><code>Null</code></li>
@@ -391,7 +391,7 @@ Try
 <p>Where the three standard streams of a child go: <code>stdin</code>, <code>stdout</code> and <code>stderr</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type StdioConfig
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-stdioconfig-" name="constructors-type-stdioconfig-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-stdioconfig --></h4>
 <ul>
   <li><code>StdioConfig(stdin: Stdio, stdout: Stdio, stderr: Stdio)</code></li>
 </ul>
@@ -404,7 +404,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type StopResult
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-stopresult-" name="constructors-type-stopresult-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-stopresult --></h4>
 <ul>
   <li><code>AlreadyExited</code></li>
   <li><code>StopSent</code></li>
@@ -419,14 +419,14 @@ Try
 <p>If <code>string_to_Path</code> fails on the name of the directory, report that. A failed parse must never select the caller&rsquo;s working directory.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type WorkingDirectory
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-workingdirectory-" name="constructors-type-workingdirectory-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-workingdirectory --></h4>
 <ul>
   <li><code>InDirectory(path: Bosatsu/IO/Path::Path)</code></li>
   <li><code>InheritCwd</code></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-command"></a>
-<h3><a href="#command" name="command" class="anchor"><span class="anchor-link"></span></a><code>command</code></h3>
+<h3><a href="#command-value-command-" name="command-value-command-" class="anchor"><span class="anchor-link"></span></a><code>command</code> <!-- value-command --></h3>
 <p>Returns a <code>Command</code> that runs <code>program</code> with the arguments <code>args</code> in the working directory and environment of this program. Nothing is started.</p>
 <p>references: <a href="#type-command"><code>Command</code></a>, <a href="../Predef.html#type-list"><code>List</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def command(program: String, args: List[String]) -&gt; Command

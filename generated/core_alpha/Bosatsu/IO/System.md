@@ -58,7 +58,7 @@ Match on the named cases.
 type OperatingSystem
 ```
 
-#### Constructors
+#### Constructors <!-- type-operatingsystem -->
 
 - `Linux`
 - `MacOs`
@@ -78,7 +78,7 @@ What a program is running on.
 type Platform
 ```
 
-#### Constructors
+#### Constructors <!-- type-platform -->
 
 - `Platform(os: OperatingSystem, arch: Architecture)`
 
@@ -178,7 +178,7 @@ hostname: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 
 <a id="value-platform"></a>
 
-### `platform`
+### `platform` <!-- value-platform -->
 
 Succeeds with the platform this program is running on. It is an effect and
 not a constant because a package can be evaluated on one machine at build

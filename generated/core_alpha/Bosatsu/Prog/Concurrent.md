@@ -110,7 +110,7 @@ These rules hold on every backend:
 type Outcome[e: +*, a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-outcome -->
 
 - `Canceled`
 - `Errored(error: e)`

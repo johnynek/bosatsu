@@ -53,7 +53,7 @@ Both are at least 1 in a value the runtime returns.
 type TerminalSize
 ```
 
-#### Constructors
+#### Constructors <!-- type-terminalsize -->
 
 - `TerminalSize(columns: Int, rows: Int)`
 

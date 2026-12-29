@@ -110,7 +110,7 @@ The functions named `cmp_T` return it. Test a result with a pattern, as in
 type Comparison
 ```
 
-#### Constructors
+#### Constructors <!-- type-comparison -->
 
 - `EQ`
 - `GT`
@@ -1007,7 +1007,7 @@ functions on lists.
 type List[a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-list -->
 
 - `EmptyList`
 - `NonEmptyList(head: a, tail: List[a])`
@@ -1028,7 +1028,7 @@ conversion that can fail.
 type Option[a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-option -->
 
 - `None`
 - `Some(v: a)`
@@ -1050,7 +1050,7 @@ keys or items.
 type Order[a: -*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-order -->
 
 - `Order(to_Fn: (a, a) -> Comparison)`
 
@@ -1108,7 +1108,7 @@ For a test that needs effects, use `ProgTest` from `Bosatsu/Prog`.
 type Test
 ```
 
-#### Constructors
+#### Constructors <!-- type-test -->
 
 - `Assertion(value: Bool, message: String)`
 - `TestSuite(name: String, tests: List[Test])`
@@ -1123,7 +1123,7 @@ A tuple of one item, written `(item1,)`.
 type Tuple1[a: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple1 -->
 
 - `Tuple1(item1: a)`
 
@@ -1138,7 +1138,7 @@ syntax, as in `(a, b) = pair`. Predef has tuples of up to 32 items.
 type Tuple2[a: +*, b: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple2 -->
 
 - `Tuple2(item1: a, item2: b)`
 
@@ -1152,7 +1152,7 @@ A tuple of 3 items, written `(item1, item2, item3)`.
 type Tuple3[a: +*, b: +*, c: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple3 -->
 
 - `Tuple3(item1: a, item2: b, item3: c)`
 
@@ -1166,7 +1166,7 @@ A tuple of 4 items, written `(item1, item2, ..., item4)`.
 type Tuple4[a: +*, b: +*, c: +*, d: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple4 -->
 
 - `Tuple4(item1: a, item2: b, item3: c, item4: d)`
 
@@ -1180,7 +1180,7 @@ A tuple of 5 items, written `(item1, item2, ..., item5)`.
 type Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple5 -->
 
 - `Tuple5(item1: a, item2: b, item3: c, item4: d, item5: e)`
 
@@ -1194,7 +1194,7 @@ A tuple of 6 items, written `(item1, item2, ..., item6)`.
 type Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple6 -->
 
 - `Tuple6(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f)`
 
@@ -1208,7 +1208,7 @@ A tuple of 7 items, written `(item1, item2, ..., item7)`.
 type Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple7 -->
 
 - `Tuple7(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g)`
 
@@ -1222,7 +1222,7 @@ A tuple of 8 items, written `(item1, item2, ..., item8)`.
 type Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple8 -->
 
 - `Tuple8(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h)`
 
@@ -1236,7 +1236,7 @@ A tuple of 9 items, written `(item1, item2, ..., item9)`.
 type Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple9 -->
 
 - `Tuple9(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i)`
 
@@ -1250,7 +1250,7 @@ A tuple of 10 items, written `(item1, item2, ..., item10)`.
 type Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple10 -->
 
 - Tuple10(
       item1: a,
@@ -1275,7 +1275,7 @@ A tuple of 11 items, written `(item1, item2, ..., item11)`.
 type Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple11 -->
 
 - Tuple11(
       item1: a,
@@ -1301,7 +1301,7 @@ A tuple of 12 items, written `(item1, item2, ..., item12)`.
 type Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple12 -->
 
 - Tuple12(
       item1: a,
@@ -1340,7 +1340,7 @@ type Tuple13[a: +*,
     m: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple13 -->
 
 - Tuple13(
       item1: a,
@@ -1381,7 +1381,7 @@ type Tuple14[a: +*,
     n: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple14 -->
 
 - Tuple14(
       item1: a,
@@ -1424,7 +1424,7 @@ type Tuple15[a: +*,
     o: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple15 -->
 
 - Tuple15(
       item1: a,
@@ -1469,7 +1469,7 @@ type Tuple16[a: +*,
     p: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple16 -->
 
 - Tuple16(
       item1: a,
@@ -1516,7 +1516,7 @@ type Tuple17[a: +*,
     q: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple17 -->
 
 - Tuple17(
       item1: a,
@@ -1565,7 +1565,7 @@ type Tuple18[a: +*,
     r: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple18 -->
 
 - Tuple18(
       item1: a,
@@ -1616,7 +1616,7 @@ type Tuple19[a: +*,
     s: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple19 -->
 
 - Tuple19(
       item1: a,
@@ -1669,7 +1669,7 @@ type Tuple20[a: +*,
     t: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple20 -->
 
 - Tuple20(
       item1: a,
@@ -1724,7 +1724,7 @@ type Tuple21[a: +*,
     u: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple21 -->
 
 - Tuple21(
       item1: a,
@@ -1781,7 +1781,7 @@ type Tuple22[a: +*,
     v: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple22 -->
 
 - Tuple22(
       item1: a,
@@ -1840,7 +1840,7 @@ type Tuple23[a: +*,
     w: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple23 -->
 
 - Tuple23(
       item1: a,
@@ -1901,7 +1901,7 @@ type Tuple24[a: +*,
     x: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple24 -->
 
 - Tuple24(
       item1: a,
@@ -1964,7 +1964,7 @@ type Tuple25[a: +*,
     y: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple25 -->
 
 - Tuple25(
       item1: a,
@@ -2029,7 +2029,7 @@ type Tuple26[a: +*,
     z: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple26 -->
 
 - Tuple26(
       item1: a,
@@ -2096,7 +2096,7 @@ type Tuple27[a: +*,
     a0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple27 -->
 
 - Tuple27(
       item1: a,
@@ -2165,7 +2165,7 @@ type Tuple28[a: +*,
     b0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple28 -->
 
 - Tuple28(
       item1: a,
@@ -2236,7 +2236,7 @@ type Tuple29[a: +*,
     c0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple29 -->
 
 - Tuple29(
       item1: a,
@@ -2309,7 +2309,7 @@ type Tuple30[a: +*,
     d0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple30 -->
 
 - Tuple30(
       item1: a,
@@ -2384,7 +2384,7 @@ type Tuple31[a: +*,
     e0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple31 -->
 
 - Tuple31(
       item1: a,
@@ -2461,7 +2461,7 @@ type Tuple32[a: +*,
     f0: +*]
 ```
 
-#### Constructors
+#### Constructors <!-- type-tuple32 -->
 
 - Tuple32(
       item1: a,
@@ -2511,7 +2511,7 @@ argument of a function that needs no input: `() -> a` is the same type as
 type Unit
 ```
 
-#### Constructors
+#### Constructors <!-- type-unit -->
 
 - `Unit`
 

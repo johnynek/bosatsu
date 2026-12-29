@@ -385,7 +385,7 @@ Try
 <p>The functions named <code>cmp_T</code> return it. Test a result with a pattern, as in <code>cmp_Int(a, b) matches LT | EQ</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Comparison
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-comparison-" name="constructors-type-comparison-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-comparison --></h4>
 <ul>
   <li><code>EQ</code></li>
   <li><code>GT</code></li>
@@ -1051,7 +1051,7 @@ Try
 <p>Adding an item to the front takes constant time and shares the old list. Reaching an item or the end takes time proportional to its position. Use <code>Bosatsu/Array</code> for fast access by index and <code>Bosatsu/List</code> for more functions on lists.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type List[a: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-list-" name="constructors-type-list-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-list --></h4>
 <ul>
   <li><code>EmptyList</code></li>
   <li><code>NonEmptyList(head: a, tail: List[a])</code></li>
@@ -1066,7 +1066,7 @@ Try
 <p><code>Bosatsu/Option</code> has functions to transform and combine options.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Option[a: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-option-" name="constructors-type-option-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-option --></h4>
 <ul>
   <li><code>None</code></li>
   <li><code>Some(v: a)</code></li>
@@ -1077,7 +1077,7 @@ Try
 <p>The function must be a total order. Swapping its arguments swaps <code>LT</code> and <code>GT</code>, a value compares <code>EQ</code> with itself, and if <code>x</code> is not after <code>y</code> and <code>y</code> is not after <code>z</code>, then <code>x</code> is not after <code>z</code>. The compiler cannot check this, and a <code>Dict</code> or <code>Set</code> built with any other function can lose its keys or items.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Order[a: -*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-order-" name="constructors-type-order-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-order --></h4>
 <ul>
   <li><code>Order(to_Fn: (a, a) -&gt; Comparison)</code></li>
 </ul>
@@ -1104,7 +1104,7 @@ Try
 <p>For a test that needs effects, use <code>ProgTest</code> from <code>Bosatsu/Prog</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Test
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-test-" name="constructors-type-test-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-test --></h4>
 <ul>
   <li><code>Assertion(value: Bool, message: String)</code></li>
   <li><code>TestSuite(name: String, tests: List[Test])</code></li>
@@ -1114,7 +1114,7 @@ Try
 <p>A tuple of one item, written <code>(item1,)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple1[a: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple1-" name="constructors-type-tuple1-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple1 --></h4>
 <ul>
   <li><code>Tuple1(item1: a)</code></li>
 </ul>
@@ -1123,7 +1123,7 @@ Try
 <p>A tuple of 2 items, written <code>(item1, item2)</code>. Match on it with the same syntax, as in <code>(a, b) = pair</code>. Predef has tuples of up to 32 items.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple2[a: +*, b: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple2-" name="constructors-type-tuple2-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple2 --></h4>
 <ul>
   <li><code>Tuple2(item1: a, item2: b)</code></li>
 </ul>
@@ -1132,7 +1132,7 @@ Try
 <p>A tuple of 3 items, written <code>(item1, item2, item3)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple3[a: +*, b: +*, c: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple3-" name="constructors-type-tuple3-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple3 --></h4>
 <ul>
   <li><code>Tuple3(item1: a, item2: b, item3: c)</code></li>
 </ul>
@@ -1141,7 +1141,7 @@ Try
 <p>A tuple of 4 items, written <code>(item1, item2, ..., item4)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple4[a: +*, b: +*, c: +*, d: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple4-" name="constructors-type-tuple4-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple4 --></h4>
 <ul>
   <li><code>Tuple4(item1: a, item2: b, item3: c, item4: d)</code></li>
 </ul>
@@ -1150,7 +1150,7 @@ Try
 <p>A tuple of 5 items, written <code>(item1, item2, ..., item5)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple5[a: +*, b: +*, c: +*, d: +*, e: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple5-" name="constructors-type-tuple5-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple5 --></h4>
 <ul>
   <li><code>Tuple5(item1: a, item2: b, item3: c, item4: d, item5: e)</code></li>
 </ul>
@@ -1159,7 +1159,7 @@ Try
 <p>A tuple of 6 items, written <code>(item1, item2, ..., item6)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple6[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple6-" name="constructors-type-tuple6-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple6 --></h4>
 <ul>
   <li><code>Tuple6(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f)</code></li>
 </ul>
@@ -1168,7 +1168,7 @@ Try
 <p>A tuple of 7 items, written <code>(item1, item2, ..., item7)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple7[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple7-" name="constructors-type-tuple7-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple7 --></h4>
 <ul>
   <li><code>Tuple7(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g)</code></li>
 </ul>
@@ -1177,7 +1177,7 @@ Try
 <p>A tuple of 8 items, written <code>(item1, item2, ..., item8)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple8[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple8-" name="constructors-type-tuple8-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple8 --></h4>
 <ul>
   <li><code>Tuple8(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h)</code></li>
 </ul>
@@ -1186,7 +1186,7 @@ Try
 <p>A tuple of 9 items, written <code>(item1, item2, ..., item9)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple9[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple9-" name="constructors-type-tuple9-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple9 --></h4>
 <ul>
   <li><code>Tuple9(item1: a, item2: b, item3: c, item4: d, item5: e, item6: f, item7: g, item8: h, item9: i)</code></li>
 </ul>
@@ -1195,7 +1195,7 @@ Try
 <p>A tuple of 10 items, written <code>(item1, item2, ..., item10)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple10[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple10-" name="constructors-type-tuple10-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple10 --></h4>
 <ul>
   <li>Tuple10(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j  )</li>
 </ul>
@@ -1204,7 +1204,7 @@ Try
 <p>A tuple of 11 items, written <code>(item1, item2, ..., item11)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple11[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple11-" name="constructors-type-tuple11-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple11 --></h4>
 <ul>
   <li>Tuple11(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k  )</li>
 </ul>
@@ -1213,7 +1213,7 @@ Try
 <p>A tuple of 12 items, written <code>(item1, item2, ..., item12)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Tuple12[a: +*, b: +*, c: +*, d: +*, e: +*, f: +*, g: +*, h: +*, i: +*, j: +*, k: +*, l: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple12-" name="constructors-type-tuple12-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple12 --></h4>
 <ul>
   <li>Tuple12(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l  )</li>
 </ul>
@@ -1234,7 +1234,7 @@ Try
     l: +*,
     m: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple13-" name="constructors-type-tuple13-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple13 --></h4>
 <ul>
   <li>Tuple13(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m  )</li>
 </ul>
@@ -1256,7 +1256,7 @@ Try
     m: +*,
     n: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple14-" name="constructors-type-tuple14-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple14 --></h4>
 <ul>
   <li>Tuple14(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n  )</li>
 </ul>
@@ -1279,7 +1279,7 @@ Try
     n: +*,
     o: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple15-" name="constructors-type-tuple15-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple15 --></h4>
 <ul>
   <li>Tuple15(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o  )</li>
 </ul>
@@ -1303,7 +1303,7 @@ Try
     o: +*,
     p: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple16-" name="constructors-type-tuple16-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple16 --></h4>
 <ul>
   <li>Tuple16(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p  )</li>
 </ul>
@@ -1328,7 +1328,7 @@ Try
     p: +*,
     q: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple17-" name="constructors-type-tuple17-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple17 --></h4>
 <ul>
   <li>Tuple17(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q  )</li>
 </ul>
@@ -1354,7 +1354,7 @@ Try
     q: +*,
     r: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple18-" name="constructors-type-tuple18-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple18 --></h4>
 <ul>
   <li>Tuple18(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r  )</li>
 </ul>
@@ -1381,7 +1381,7 @@ Try
     r: +*,
     s: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple19-" name="constructors-type-tuple19-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple19 --></h4>
 <ul>
   <li>Tuple19(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s  )</li>
 </ul>
@@ -1409,7 +1409,7 @@ Try
     s: +*,
     t: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple20-" name="constructors-type-tuple20-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple20 --></h4>
 <ul>
   <li>Tuple20(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t  )</li>
 </ul>
@@ -1438,7 +1438,7 @@ Try
     t: +*,
     u: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple21-" name="constructors-type-tuple21-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple21 --></h4>
 <ul>
   <li>Tuple21(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u  )</li>
 </ul>
@@ -1468,7 +1468,7 @@ Try
     u: +*,
     v: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple22-" name="constructors-type-tuple22-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple22 --></h4>
 <ul>
   <li>Tuple22(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v  )</li>
 </ul>
@@ -1499,7 +1499,7 @@ Try
     v: +*,
     w: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple23-" name="constructors-type-tuple23-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple23 --></h4>
 <ul>
   <li>Tuple23(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w  )</li>
 </ul>
@@ -1531,7 +1531,7 @@ Try
     w: +*,
     x: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple24-" name="constructors-type-tuple24-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple24 --></h4>
 <ul>
   <li>Tuple24(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x  )</li>
 </ul>
@@ -1564,7 +1564,7 @@ Try
     x: +*,
     y: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple25-" name="constructors-type-tuple25-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple25 --></h4>
 <ul>
   <li>Tuple25(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y  )</li>
 </ul>
@@ -1598,7 +1598,7 @@ Try
     y: +*,
     z: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple26-" name="constructors-type-tuple26-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple26 --></h4>
 <ul>
   <li>Tuple26(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z  )</li>
 </ul>
@@ -1633,7 +1633,7 @@ Try
     z: +*,
     a0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple27-" name="constructors-type-tuple27-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple27 --></h4>
 <ul>
   <li>Tuple27(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0  )</li>
 </ul>
@@ -1669,7 +1669,7 @@ Try
     a0: +*,
     b0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple28-" name="constructors-type-tuple28-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple28 --></h4>
 <ul>
   <li>Tuple28(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0,  item28: b0  )</li>
 </ul>
@@ -1706,7 +1706,7 @@ Try
     b0: +*,
     c0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple29-" name="constructors-type-tuple29-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple29 --></h4>
 <ul>
   <li>Tuple29(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0,  item28: b0,  item29: c0  )</li>
 </ul>
@@ -1744,7 +1744,7 @@ Try
     c0: +*,
     d0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple30-" name="constructors-type-tuple30-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple30 --></h4>
 <ul>
   <li>Tuple30(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0,  item28: b0,  item29: c0,  item30: d0  )</li>
 </ul>
@@ -1783,7 +1783,7 @@ Try
     d0: +*,
     e0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple31-" name="constructors-type-tuple31-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple31 --></h4>
 <ul>
   <li>Tuple31(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0,  item28: b0,  item29: c0,  item30: d0,  item31: e0  )</li>
 </ul>
@@ -1823,7 +1823,7 @@ Try
     e0: +*,
     f0: +*]
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tuple32-" name="constructors-type-tuple32-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tuple32 --></h4>
 <ul>
   <li>Tuple32(  item1: a,  item2: b,  item3: c,  item4: d,  item5: e,  item6: f,  item7: g,  item8: h,  item9: i,  item10: j,  item11: k,  item12: l,  item13: m,  item14: n,  item15: o,  item16: p,  item17: q,  item18: r,  item19: s,  item20: t,  item21: u,  item22: v,  item23: w,  item24: x,  item25: y,  item26: z,  item27: a0,  item28: b0,  item29: c0,  item30: d0,  item31: e0,  item32: f0  )</li>
 </ul>
@@ -1832,7 +1832,7 @@ Try
 <p>The type with exactly one value, written <code>()</code>. It is the result of an effect run only for what it does, such as <code>Prog[err, Unit]</code>, and the argument of a function that needs no input: <code>() -&gt; a</code> is the same type as <code>Unit -&gt; a</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Unit
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-unit-" name="constructors-type-unit-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-unit --></h4>
 <ul>
   <li><code>Unit</code></li>
 </ul>

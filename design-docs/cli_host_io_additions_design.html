@@ -188,34 +188,34 @@ Try
     </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#2-system-information" class="header">2. System information</a>
     <ul>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art-for-system-information" class="header">Prior art for system information</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#system-information-api" class="header">System information API</a></li>
       <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
       <li><a href="../design-docs/cli_host_io_additions_design.html#left-out-on-purpose" class="header">Left out on purpose</a></li>
       <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
     </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#3-randomness" class="header">3. Randomness</a>
     <ul>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art-for-randomness" class="header">Prior art for randomness</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#randomness-api" class="header">Randomness API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#randomness-primitives-and-utilities" class="header">Randomness primitives and utilities</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#randomness-backends" class="header">Randomness backends</a></li>
     </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#4-file-metadata-canonical-paths-modification-times-hard-links" class="header">4. File metadata: canonical paths, modification times, hard links</a>
     <ul>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art-for-file-metadata" class="header">Prior art for file metadata</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#file-metadata-api" class="header">File metadata API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#file-metadata-primitives-and-utilities" class="header">File metadata primitives and utilities</a></li>
       <li><a href="../design-docs/cli_host_io_additions_design.html#why-these-are-hard-to-misuse" class="header">Why these are hard to misuse</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#file-metadata-backends" class="header">File metadata backends</a></li>
     </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#5-terminals" class="header">5. Terminals</a>
     <ul>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art" class="header">Prior art</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#api" class="header">API</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#external-or-utility" class="header">External or utility</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#prior-art-for-terminals" class="header">Prior art for terminals</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#terminal-api" class="header">Terminal API</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#terminal-primitives-and-utilities" class="header">Terminal primitives and utilities</a></li>
       <li><a href="../design-docs/cli_host_io_additions_design.html#out-of-scope" class="header">Out of scope</a></li>
-      <li><a href="../design-docs/cli_host_io_additions_design.html#backends" class="header">Backends</a></li>
+      <li><a href="../design-docs/cli_host_io_additions_design.html#terminal-backends" class="header">Terminal backends</a></li>
     </ul></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#implementation-plan" class="header">Implementation plan</a></li>
     <li><a href="../design-docs/cli_host_io_additions_design.html#tests" class="header">Tests</a></li>
@@ -438,7 +438,7 @@ external def sleep(d: Duration) -&gt; forall e. Prog[e, Unit]
   <li>The fallback of <code>timeout_or</code> is an ordinary program. It has no time  limit of its own, and canceling the caller cancels it.</li>
 </ul>
 <h2><a href="#2-system-information" name="2-system-information" class="anchor"><span class="anchor-link"></span></a>2. System information</h2>
-<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<h3><a href="#prior-art-for-system-information" name="prior-art-for-system-information" class="anchor"><span class="anchor-link"></span></a>Prior art for system information</h3>
 <table>
   <thead>
     <tr>
@@ -480,7 +480,7 @@ external def sleep(d: Duration) -&gt; forall e. Prog[e, Unit]
   <li>Rust documents security warnings on <code>env::temp_dir</code> (predictable names in  a shared directory) and <code>env::current_exe</code> (the path can be replaced).  Neither is offered here.</li>
   <li>Java&rsquo;s <code>user.home</code> ignores <code>$HOME</code>. Every backend must apply one rule.</li>
 </ul>
-<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<h3><a href="#system-information-api" name="system-information-api" class="anchor"><span class="anchor-link"></span></a>System information API</h3>
 <p>New package <code>Bosatsu/IO/System</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/System
 
@@ -681,7 +681,7 @@ def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
   <li><strong>Spellings.</strong> The table in <code>Bosatsu/IO/System</code> compares names without  regard to ASCII case. <code>win32</code> and any name that starts with <code>windows</code>  are <code>Windows</code>; <code>darwin</code>, <code>mac os x</code> and <code>macos</code> are <code>MacOs</code>; <code>amd64</code>,  <code>x86_64</code> and <code>x64</code> are <code>Amd64</code>; <code>arm64</code> and <code>aarch64</code> are <code>Arm64</code>.  Cygwin and MSYS report their own names and are <code>OtherOs</code>.</li>
 </ul>
 <h2><a href="#3-randomness" name="3-randomness" class="anchor"><span class="anchor-link"></span></a>3. Randomness</h2>
-<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<h3><a href="#prior-art-for-randomness" name="prior-art-for-randomness" class="anchor"><span class="anchor-link"></span></a>Prior art for randomness</h3>
 <table>
   <thead>
     <tr>
@@ -713,7 +713,7 @@ def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
   <li>Keep reproducible and unpredictable randomness apart. <code>Bosatsu/Rand</code> is  already a pure generator with an explicit seed. This package is only the  unpredictable kind. There is no global seed to set, unlike Python&rsquo;s  <code>random.seed</code>.</li>
   <li><code>bytes % n</code> is biased. Offer the unbiased function so nobody writes the  biased one.</li>
 </ul>
-<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<h3><a href="#randomness-api" name="randomness-api" class="anchor"><span class="anchor-link"></span></a>Randomness API</h3>
 <p>One addition to <code>Bosatsu/IO/Bytes</code>:</p>
 <pre class="prettyprint"><code class="language-bosatsu"># Two lowercase hex digits for each byte, high digit first, so the
 # result has 2 * size_Bytes(bytes) characters.
@@ -754,7 +754,7 @@ def random_below(bound: Int) -&gt; Prog[IOError, Int]
 def random_hex(byte_count: Int) -&gt; Prog[IOError, String]:
   random_bytes(byte_count).map(hex_String)
 </code></pre>
-<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<h3><a href="#randomness-primitives-and-utilities" name="randomness-primitives-and-utilities" class="anchor"><span class="anchor-link"></span></a>Randomness primitives and utilities</h3>
 <table>
   <thead>
     <tr>
@@ -787,7 +787,7 @@ def random_hex(byte_count: Int) -&gt; Prog[IOError, String]:
   </tbody>
 </table>
 <p>Seeding a <code>Rand</code> from the OS is a one-line utility, but <code>Bosatsu/Rand</code> is not an exported <code>core_alpha</code> package today. It belongs with the decision to export it.</p>
-<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<h3><a href="#randomness-backends" name="randomness-backends" class="anchor"><span class="anchor-link"></span></a>Randomness backends</h3>
 <table>
   <thead>
     <tr>
@@ -882,7 +882,7 @@ def random_hex(byte_count: Int) -&gt; Prog[IOError, String]:
 <p>Cost is one host call per <code>random_bytes</code>, and on C one trip to the IO worker. A tool that needs many non-secret random values should seed one pure generator rather than call <code>random_below</code> in a loop.</p>
 <h2><a href="#4-file-metadata-canonical-paths-modification-times-hard-links" name="4-file-metadata-canonical-paths-modification-times-hard-links" class="anchor"><span class="anchor-link"></span></a>4. File metadata: canonical paths, modification times, hard links</h2>
 <p>All additions go in <code>Bosatsu/IO/File</code> and follow its existing conventions. A lookup has a path form and an <code>_at</code> form relative to an open directory. An operation on an open object takes its <code>Handle</code> under the plain name, as <code>set_mode</code> and <code>sync</code> do.</p>
-<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<h3><a href="#prior-art-for-file-metadata" name="prior-art-for-file-metadata" class="anchor"><span class="anchor-link"></span></a>Prior art for file metadata</h3>
 <table>
   <thead>
     <tr>
@@ -920,7 +920,7 @@ def random_hex(byte_count: Int) -&gt; Prog[IOError, String]:
   <li>Rust sets times on the open <code>File</code>. That is the form that cannot be  redirected by a concurrent rename, and it is how <code>set_mode</code> already  works here.</li>
   <li>Rust and Java take the two hard-link arguments in opposite orders.  Bosatsu uses the order <code>create_symlink</code> already has.</li>
 </ul>
-<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<h3><a href="#file-metadata-api" name="file-metadata-api" class="anchor"><span class="anchor-link"></span></a>File metadata API</h3>
 <pre class="prettyprint"><code class="language-bosatsu"># Resolve every symlink, &quot;.&quot; and &quot;..&quot; and return the absolute path of an
 # existing entry. NotFound if any component, including the last, is
 # missing.
@@ -954,7 +954,7 @@ def create_hard_link_at(
   existing_dir: Handle, existing_name: Path, link_dir: Handle, link_name: Path
 ) -&gt; Prog[IOError, Unit]
 </code></pre>
-<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<h3><a href="#file-metadata-primitives-and-utilities" name="file-metadata-primitives-and-utilities" class="anchor"><span class="anchor-link"></span></a>File metadata primitives and utilities</h3>
 <table>
   <thead>
     <tr>
@@ -1005,7 +1005,7 @@ def create_hard_link_at(
   <li><code>create_hard_link</code> is exclusive. Swapping its arguments yields  <code>NotFound</code> or <code>AlreadyExists</code>, never a replaced file.</li>
   <li>The filesystem and host binding can round a timestamp. Compare against  the stored value read back with <code>stat</code>.</li>
 </ul>
-<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<h3><a href="#file-metadata-backends" name="file-metadata-backends" class="anchor"><span class="anchor-link"></span></a>File metadata backends</h3>
 <table>
   <thead>
     <tr>
@@ -1063,7 +1063,7 @@ def create_hard_link_at(
   <li>The JVM needs a secure directory stream to set times. Its no-follow  attribute view opens the child to change its times, so <code>set_mtime_at</code>  supports regular files and directories and returns <code>Unsupported</code> for  symlinks and special files.</li>
 </ul>
 <h2><a href="#5-terminals" name="5-terminals" class="anchor"><span class="anchor-link"></span></a>5. Terminals</h2>
-<h3><a href="#prior-art" name="prior-art" class="anchor"><span class="anchor-link"></span></a>Prior art</h3>
+<h3><a href="#prior-art-for-terminals" name="prior-art-for-terminals" class="anchor"><span class="anchor-link"></span></a>Prior art for terminals</h3>
 <table>
   <thead>
     <tr>
@@ -1096,7 +1096,7 @@ def create_hard_link_at(
   <li>A terminal can report a size of 0 by 0. Code that divides by the width  then fails only inside some CI systems. The size is an <code>Option</code>, and  both numbers are at least 1 when it is present.</li>
   <li>Color decisions are made wrongly in many tools because the conventions  (<code>NO_COLOR</code>, <code>TERM=dumb</code>, a <code>--color</code> flag) are folklore. Rust&rsquo;s <code>clap</code>  and <code>anstream</code> settled on a three-way <code>ColorChoice</code>. Bosatsu ships the  same decision as a function.</li>
 </ul>
-<h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
+<h3><a href="#terminal-api" name="terminal-api" class="anchor"><span class="anchor-link"></span></a>Terminal API</h3>
 <p>New package <code>Bosatsu/IO/Terminal</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Bosatsu/IO/Terminal
 
@@ -1140,7 +1140,7 @@ def use_color(out: Handle, choice: ColorChoice) -&gt; forall e. Prog[e, Bool]
 # integer in COLUMNS if set, else the terminal&#39;s width, else `default`.
 def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
 </code></pre>
-<h3><a href="#external-or-utility" name="external-or-utility" class="anchor"><span class="anchor-link"></span></a>External or utility</h3>
+<h3><a href="#terminal-primitives-and-utilities" name="terminal-primitives-and-utilities" class="anchor"><span class="anchor-link"></span></a>Terminal primitives and utilities</h3>
 <table>
   <thead>
     <tr>
@@ -1175,7 +1175,7 @@ def display_width(out: Handle, default: Int) -&gt; forall e. Prog[e, Int]
 <p>The two utilities are infallible by type. A formatting decision should never be the reason a tool fails, and the conservative answer is always available.</p>
 <h3><a href="#out-of-scope" name="out-of-scope" class="anchor"><span class="anchor-link"></span></a>Out of scope</h3>
 <p>Raw mode, echo control and cursor movement change terminal state that must be restored on every exit path, including a signal. They need <code>bracket</code> and the signal design. Escape sequences themselves need no runtime support and can be an ordinary Bosatsu library. Window-size change notifications come with signals.</p>
-<h3><a href="#backends" name="backends" class="anchor"><span class="anchor-link"></span></a>Backends</h3>
+<h3><a href="#terminal-backends" name="terminal-backends" class="anchor"><span class="anchor-link"></span></a>Terminal backends</h3>
 <table>
   <thead>
     <tr>

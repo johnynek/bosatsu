@@ -82,7 +82,7 @@ What an entry of a directory is.
 type FileKind
 ```
 
-#### Constructors
+#### Constructors <!-- type-filekind -->
 
 - `Dir`
 - `File`
@@ -106,7 +106,7 @@ moment.
 type FileStat
 ```
 
-#### Constructors
+#### Constructors <!-- type-filestat -->
 
 - `FileStat(kind: FileKind, size_bytes: Int, mtime: Bosatsu/IO/Time::Instant, posix_mode: Option[PosixMode])`
 
@@ -133,7 +133,7 @@ that, or `replace_file` to change the contents in one step.
 type OpenMode
 ```
 
-#### Constructors
+#### Constructors <!-- type-openmode -->
 
 - `AppendExisting`
 - `AppendOrCreate(permissions: CreationMode)`
@@ -168,7 +168,7 @@ What `rename` does when the new name is already in use.
 type RenameMode
 ```
 
-#### Constructors
+#### Constructors <!-- type-renamemode -->
 
 - `NoReplace`
 - `ReplaceExisting`
@@ -186,7 +186,7 @@ A new temporary file.
 type TempFile
 ```
 
-#### Constructors
+#### Constructors <!-- type-tempfile -->
 
 - `TempFile(path: Bosatsu/IO/Path::Path, handle: Bosatsu/IO/Handle::Handle)`
 

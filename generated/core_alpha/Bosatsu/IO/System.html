@@ -189,7 +189,7 @@ Try
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#get-env" class="header"><code>get_env</code></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#home-dir" class="header"><code>home_dir</code></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#hostname" class="header"><code>hostname</code></a></li>
-      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#platform" class="header"><code>platform</code></a></li>
+      <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#platform-value-platform-" class="header"><code>platform</code> <!-- value-platform --></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#process-id" class="header"><code>process_id</code></a></li>
       <li><a href="../../../../generated/core_alpha/Bosatsu/IO/System.html#working-dir" class="header"><code>working_dir</code></a></li>
     </ul></li>
@@ -240,7 +240,7 @@ Try
 <p>Match on the named cases.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type OperatingSystem
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-operatingsystem-" name="constructors-type-operatingsystem-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-operatingsystem --></h4>
 <ul>
   <li><code>Linux</code></li>
   <li><code>MacOs</code></li>
@@ -256,7 +256,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type Platform
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-platform-" name="constructors-type-platform-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-platform --></h4>
 <ul>
   <li><code>Platform(os: OperatingSystem, arch: Architecture)</code></li>
 </ul>
@@ -301,7 +301,7 @@ Try
 <pre class="prettyprint"><code class="language-bosatsu">hostname: Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, String]
 </code></pre>
 <a id="value-platform"></a>
-<h3><a href="#platform" name="platform" class="anchor"><span class="anchor-link"></span></a><code>platform</code></h3>
+<h3><a href="#platform-value-platform-" name="platform-value-platform-" class="anchor"><span class="anchor-link"></span></a><code>platform</code> <!-- value-platform --></h3>
 <p>Succeeds with the platform this program is running on. It is an effect and not a constant because a package can be evaluated on one machine at build time and run on another.</p>
 <p>references: <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="#type-platform"><code>Platform</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">platform: forall a: *. Bosatsu/Prog::Prog[a, Platform]

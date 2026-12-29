@@ -286,7 +286,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type FileKind
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-filekind-" name="constructors-type-filekind-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-filekind --></h4>
 <ul>
   <li><code>Dir</code></li>
   <li><code>File</code></li>
@@ -304,7 +304,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type FileStat
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-filestat-" name="constructors-type-filestat-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-filestat --></h4>
 <ul>
   <li><code>FileStat(kind: FileKind, size_bytes: Int, mtime: Bosatsu/IO/Time::Instant, posix_mode: Option[PosixMode])</code></li>
 </ul>
@@ -322,7 +322,7 @@ Try
 <p>A missing file gives <code>NotFound</code>, and <code>CreateNew</code> on a name in use gives <code>AlreadyExists</code>. No mode empties an existing file. Call <code>truncate</code> for that, or <code>replace_file</code> to change the contents in one step.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type OpenMode
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-openmode-" name="constructors-type-openmode-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-openmode --></h4>
 <ul>
   <li><code>AppendExisting</code></li>
   <li><code>AppendOrCreate(permissions: CreationMode)</code></li>
@@ -345,7 +345,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type RenameMode
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-renamemode-" name="constructors-type-renamemode-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-renamemode --></h4>
 <ul>
   <li><code>NoReplace</code></li>
   <li><code>ReplaceExisting</code></li>
@@ -359,7 +359,7 @@ Try
 </ul>
 <pre class="prettyprint"><code class="language-bosatsu">type TempFile
 </code></pre>
-<h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
+<h4><a href="#constructors-type-tempfile-" name="constructors-type-tempfile-" class="anchor"><span class="anchor-link"></span></a>Constructors <!-- type-tempfile --></h4>
 <ul>
   <li><code>TempFile(path: Bosatsu/IO/Path::Path, handle: Bosatsu/IO/Handle::Handle)</code></li>
 </ul>
