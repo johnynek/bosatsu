@@ -302,20 +302,40 @@ def go(xs: List[Int], a: Int)(b: Int) -> Int:
 """)(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
   }
 
-  test("issue 2764: grouped calls must decrease and preserve loop argument types") {
+  test("issue 2764: grouped calls must decrease") {
     disallowedWithMessage("""#
 def bad(acc: Int)(xs: List[Int]) -> Int:
   loop xs:
     case []: acc
     case [_, *_]: bad(acc.add(1))(xs)
 """)(msg => assert(msg.contains("not lexicographically smaller"), msg))
+  }
 
-    disallowedWithMessage("""#
-def bad[a](value: a)(xs: List[Int]) -> Int:
+  test("issue 2813: changing types is allowed only for fully applied tail calls in a loop") {
+    def source(step: String): String = s"""#
+def poly[a](value: a)(xs: List[Int]) -> Int:
   loop xs:
     case []: 0
-    case [_, *tail]: bad((value, value))(tail)
-""")(msg => assert(msg.contains("loop requires all recursive calls to bad"), msg))
+    case [_, *tail]: $step
+"""
+    def reject(step: String): Unit =
+      disallowedWithMessage(source(step)) { msg =>
+        assert(msg.contains("loop requires all recursive calls to poly"), msg)
+      }
+
+    val call = "poly((value, value))(tail)"
+    allowed(source(call))
+    val (errors, lints) = recursionDiagnosticsOf(source(call).replace("loop xs", "recur xs"))
+    assertEquals(errors, Nil)
+    assertEquals(lints.length, 1)
+    reject(s"$call.add(1)")
+    reject(s"poly($call)(tail)")
+    reject(s"$call if tail matches [] else $call.add(1)")
+    disallowedWithMessage(source("""
+      partial = poly((value, value))
+      partial(tail)""")) { msg =>
+      assert(msg.contains("not enough args to poly"), msg)
+    }
   }
 
   test("issue 2764: forwarding lambdas must preserve loop slot types") {

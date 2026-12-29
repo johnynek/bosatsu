@@ -40,9 +40,11 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
           options
         )
         .strictToValidated match {
-        case Validated.Valid(pm)     => pm
+        case Validated.Valid(pm) =>
+          TestUtils.assertPackageMapTypeConnections(pm, "loop lowering corpus")
+          pm
         case Validated.Invalid(errs) =>
-          val sources = Map(packageName -> (locations, source))
+          val sources = Map(packageName -> (locations, "corpus"))
           fail(
             errs.toList
               .map(_.message(sources, LocationMap.Colorize.None))
@@ -137,7 +139,7 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   test("the corpus has every combination and each kind of definition") {
     assertEquals(all.length, 216)
     assertEquals(all.map(_.name).distinct.length, 216)
-    assertEquals(loops.length, 56)
+    assertEquals(loops.length, 72)
     assertEquals(all.count(_.typedLoop), 96)
   }
 
@@ -184,10 +186,10 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   }
 
   test("a loop left as a recursive function is seen as one") {
-    // Matchless takes a tail call of one parameter group on its own. A loop
-    // with more groups is recursive without the typed lowering, which is the
-    // failure this evidence exists to catch.
-    val grouped = loops.filter(_.groups != Groups.One)
+    // With typed lowering disabled, Matchless still handles single-group
+    // calls and type-changing grouped calls. The remaining grouped calls
+    // serve as a negative control for the evidence.
+    val grouped = loops.filter(d => d.groups != Groups.One && d.typedLoop)
     assertEquals(grouped.length, 32)
     assertEquals(
       selfCalling(notLowered.pm) & names(loops),
@@ -271,13 +273,8 @@ object LoopLoweringCorpusTest {
       parts.map(_.toLowerCase).mkString("f_", "_", "")
     }
 
-    // Typed lowering needs the type of a loop slot to stay the same, so it
-    // leaves polymorphic recursion alone. Matchless has no types and takes
-    // it when there is one parameter group. With more groups nothing does
-    // yet, and `loop` is not accepted:
-    // https://github.com/johnynek/bosatsu/issues/2813
-    val isLoop: Boolean =
-      calls == Calls.Tail && (groups == Groups.One || poly != Poly.Recursive)
+    // Type-changing calls must wait for erasure, for any number of groups.
+    val isLoop: Boolean = calls == Calls.Tail
 
     /** Whether typed lowering leaves a loop: it has a tail call to make one
       * of, and the types to do it.

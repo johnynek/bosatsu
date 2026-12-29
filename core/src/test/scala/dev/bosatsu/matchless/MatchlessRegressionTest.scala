@@ -363,6 +363,75 @@ def box_more[a](n: Nat, b: Box[a]) -> Nat:
     }
   }
 
+  test("issue 2813: grouped polymorphic tail calls become a while after erasure") {
+    TestUtils.checkMatchless("""
+struct Box[a](value: a)
+
+def poly[a](x: a)(xs: List[Int], acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [h, *t]: poly(Box(x))(t, acc.add(h))
+
+# Normalizing the final lambda can move the match on xs outside it.
+def earlier[a](xs: List[Int], x: a)(acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [h, *t]: earlier(t, Box(x))(acc.add(h))
+
+def forward[a](xs: List[Int], x: a)(acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [h, *t]: (n -> forward(t, Box(x))(n))(acc.add(h))
+
+def local(bias: Int, items: List[Int]) -> Int:
+  def go[a](xs: List[Int], x: a)(acc: Int) -> Int:
+    loop xs:
+      case []: acc.add(bias)
+      case [h, *t]: go(t, Box(x))(acc.add(h))
+  go(items, 0)(0)
+
+# The Unit lambda keeps incr between the groups after let floating.
+# Lifting bias into the first group would make incr read a loop slot.
+def captured(bias: Int, items: List[Int]) -> Int:
+  def go[a](u: Unit)(xs: List[Int], x: a, acc: Int) -> Int:
+    incr = bias.add(1)
+    loop xs:
+      case []: acc.add(incr)
+      case [_, *t]: go(u)(t, Box(x), acc.add(incr).add(incr))
+  go(())(items, 1, 0)
+
+main = (poly, earlier, forward, local, captured)
+""") { binds =>
+      val byName = binds(TestUtils.testPackage).toMap
+      List("poly", "earlier", "forward", "local", "captured").foreach { name =>
+        val fn = Identifier.Name(name)
+        val expr = byName(fn)
+        assertEquals(countWhileExprs(expr), 1, expr.toString)
+        assertEquals(countSelfRecursiveCalls(expr), 0, expr.toString)
+        assert(!Matchless.Expr.referencesBindable(expr, fn), expr.toString)
+      }
+    }
+  }
+
+  test("issue 2813: the loop state can be wider than a single function") {
+    val args = (1 until Type.FnType.MaxSize).map(i => s"n$i")
+    val params = args.map(n => s"$n: Int").mkString(", ")
+    TestUtils.checkMatchless(s"""
+def wide(bias: Int, items: List[Int]) -> Int:
+  def go[a](x: a, $params)(xs: List[Int]) -> Int:
+    loop xs:
+      case []: n1.add(bias)
+      case [_, *t]: go((x, x), ${args.mkString(", ")})(t)
+  go(0, ${args.indices.mkString(", ")})(items)
+
+main = wide
+""") { binds =>
+      val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("wide"))
+      assertEquals(countWhileExprs(expr), 1, expr.toString)
+      assertEquals(countSelfRecursiveCalls(expr), 0, expr.toString)
+    }
+  }
+
   test("a string fold can only discard the suffix when the result ignores it") {
     TestUtils.checkMatchless("""
 def count(rest: String, n: Int) -> Int:
