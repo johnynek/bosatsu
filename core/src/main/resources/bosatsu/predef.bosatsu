@@ -87,6 +87,7 @@ export (
   int_Set,
   int_to_Char,
   int_to_String,
+  length_Dict,
   length_List,
   length_Set,
   length_String,
@@ -889,6 +890,9 @@ def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -> b) -> b:
 # `remove_key` take time proportional to the logarithm of the number of
 # entries. An update returns a new dictionary that shares most of the old
 # one, which does not change.
+#
+# `Bosatsu/Dict` has more functions, such as `keys_Dict`, `contains_Dict`
+# and `union_Dict`.
 struct Dict[k, v: +*](order: forall a. Order[(k, a)], tree: Tree[(k, v)])
 
 # Returns a dictionary with no entries whose keys are ordered by `comp`. Two
@@ -968,13 +972,25 @@ def remove_all_Dict(dict: Dict[k, v], keys: List[k]) -> Dict[k, v]:
             Dict(ord, keys.foldl_List(tree, (tree, key) -> remove_item(ord, tree, (key, v))))
         case Empty: dict
 
-# Returns the entries of `dict` as `(key, value)` pairs. The keys are in
-# increasing order and none appears twice.
+# Returns the entries of `dict` as `(key, value)` pairs, from the least key
+# to the greatest in the order the dictionary was made with. No key
+# appears twice, and the list has `length_Dict(dict)` pairs. It takes time
+# proportional to that length. `keys_Dict` and `values_Dict` in
+# `Bosatsu/Dict` give one half of each pair.
 def items(dict: Dict[k, v]) -> List[(k, v)]:
     Dict(_, tree) = dict
     tree.fold_right_Tree([], (kv, tail) -> [kv, *tail])
 
+# Returns the number of entries in `dict`, which is the length of
+# `items(dict)`: `{"a": 1, "b": 2}.length_Dict()` is `2`. Each key counts
+# once, and the result is never negative. The dictionary keeps its length,
+# so this takes constant time however large it is.
+def length_Dict(dict: Dict[k, v]) -> Int:
+    Dict(_, tree) = dict
+    size(tree)
+
 # Returns a dictionary with no entries that orders its keys as `dict` does.
+# Use it to build a new dictionary with the order of one you were given.
 def clear_Dict(dict: Dict[k, v]) -> Dict[k, v]:
     Dict(ord, _) = dict
     Dict(ord, Empty)
