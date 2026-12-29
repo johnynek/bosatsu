@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import cats.Hash
 import cats.data.NonEmptyList
 import org.scalacheck.{Arbitrary, Cogen, Gen}
 import Value._
@@ -7,7 +8,7 @@ import Value._
 object GenValue {
 
   val cogenValue: Cogen[Value] =
-    Cogen[Int].contramap((v: Value) => v.hashCode)
+    Cogen[Int].contramap((v: Value) => Hash[Value].hash(v))
 
   lazy val genProd: Gen[ProductValue] =
     for {
@@ -34,7 +35,7 @@ object GenValue {
     val genFn: Gen[FnValue] = {
       val fn: Gen[NonEmptyList[Value] => Value] = Gen.function1(recur)(using
         Cogen[Long].contramap[NonEmptyList[Value]](vs =>
-          vs.map(_.hashCode.toLong).reduceLeft(_ * Int.MaxValue.toLong + _)
+          vs.map(Hash[Value].hash(_).toLong).reduceLeft(_ * Int.MaxValue.toLong + _)
         )
       )
 

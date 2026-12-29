@@ -5,18 +5,17 @@ import dev.bosatsu.{
   Identifier,
   InSetCompiler,
   PackageName,
-  PredefImpl,
   StringUtil,
   Value
 }
 import cats.{Eval, Functor}
 import cats.data.NonEmptyList
-import dev.bosatsu.BosatsuInt as BInt
+import dev.bosatsu.BosatsuInt.compare
+import java.lang.Long as JLong
 import scala.collection.immutable.SortedMap
 
 import Identifier.Bindable
 import Value._
-import BInt.*
 
 /** Evaluates Matchless by compiling each expression to a tree of closures.
   *
@@ -207,8 +206,7 @@ object ToValue {
     private final class FnCode(val arity: Int, val frameSize: Int, val body: Code)
 
     // captured fills the start of each frame.
-    private final class Closure(code: FnCode, captured: Array[Value])
-        extends FnValue {
+    private final class Closure(code: FnCode, captured: Array[Value]) extends Fn {
       private def newFrame(args: Int): Frame = {
         if (args != code.arity) FnValue.wrongArity(code.arity, args)
         val frame = new Array[Value](code.frameSize)
@@ -264,41 +262,53 @@ object ToValue {
         }
       }
 
-      private def compareValues(
+      private inline def compareWith(left: CompiledValue, right: CompiledValue)(
+          inline test: (Value, Value) => Boolean
+      ): CompiledBool =
+        (left, right) match {
+          case (Static(l), Static(r)) => Static(test(l, r))
+          // comparing with a literal is very common
+          case (Dynamic(lhs), Static(r)) =>
+            Dynamic(frame => test(lhs.run(frame), r))
+          case _ =>
+            val lhs = codeOf(left)
+            val rhs = codeOf(right)
+            Dynamic { frame =>
+              val l = lhs.run(frame)
+              val r = rhs.run(frame)
+              test(l, r)
+            }
+        }
+
+      private def compare(
           domain: BuiltinCompareDomain,
-          left: Value,
+          left: CompiledValue,
           rel: CompareRel,
-          right: Value
-      ): Boolean =
+          right: CompiledValue
+      ): CompiledBool =
         domain match {
           case BuiltinCompareDomain.IntDomain =>
-            (left, right) match {
-              case (ExternalValue(BInt(l)), ExternalValue(BInt(r))) =>
-                rel.holds(l.compare(r))
-              case _ => false
+            compareWith(left, right) { (l, r) =>
+              rel.holds(VInt.get(l).compare(VInt.get(r)))
             }
           case BuiltinCompareDomain.Int64Domain =>
-            (left, right) match {
-              case (ExternalValue(l: java.lang.Long), ExternalValue(r: java.lang.Long)) =>
-                rel.holds(java.lang.Long.compare(l.longValue, r.longValue))
-              case _ => false
+            compareWith(left, right) { (l, r) =>
+              rel.holds(JLong.compare(VInt64.get(l), VInt64.get(r)))
             }
           case BuiltinCompareDomain.Float64Domain =>
-            (left, right) match {
-              case (VFloat(l), VFloat(r)) => rel.compareFloat64(l, r)
-              case _                      => false
+            compareWith(left, right) { (l, r) =>
+              rel.compareFloat64(VFloat.get(l), VFloat.get(r))
             }
           case BuiltinCompareDomain.CharDomain =>
-            (left, right) match {
-              case (Str(l), Str(r)) if l.codePointCount(0, l.length) == 1 &&
-                    r.codePointCount(0, r.length) == 1 =>
-                rel.holds(Integer.compare(l.codePointAt(0), r.codePointAt(0)))
-              case _ => false
+            // a Char is a String with one code point
+            compareWith(left, right) { (l, r) =>
+              rel.holds(
+                Integer.compare(Str.get(l).codePointAt(0), Str.get(r).codePointAt(0))
+              )
             }
           case BuiltinCompareDomain.StringDomain =>
-            (left, right) match {
-              case (Str(l), Str(r)) => rel.holds(StringUtil.codePointCompare(l, r))
-              case _                => false
+            compareWith(left, right) { (l, r) =>
+              rel.holds(StringUtil.codePointCompare(Str.get(l), Str.get(r)))
             }
         }
 
@@ -320,7 +330,7 @@ object ToValue {
             captured(i) = frame(captures(i))
             i += 1
           }
-          val result = new Closure(code, captured)
+          val result = FnValue.fromFn(new Closure(code, captured))
           if (recursive) captured(size) = result
           result
         }
@@ -337,7 +347,7 @@ object ToValue {
         frame =>
           code.run(frame) match {
             case ExternalValue(str: String) => str
-            case other => sys.error(s"expected string, got $other")
+            case other => sys.error(s"expected string, got ${other.show}")
           }
       }
 
@@ -354,7 +364,7 @@ object ToValue {
             (frame, _) =>
               code.run(frame) match {
                 case ExternalValue(Cursor(i)) => i
-                case other => sys.error(s"expected position, got $other")
+                case other => sys.error(s"expected position, got ${other.show}")
               }
         }
 
@@ -470,20 +480,7 @@ object ToValue {
             val test = stringTest(t, vars, Map.empty)
             Dynamic(test.run(_, Array.emptyIntArray))
           case Compare(domain, left, rel, right) =>
-            (compile(left, vars), compile(right, vars)) match {
-              case (Static(l), Static(r)) =>
-                Static(compareValues(domain, l, rel, r))
-              case (left, Static(r)) =>
-                val lhs = codeOf(left)
-                Dynamic(frame => compareValues(domain, lhs.run(frame), rel, r))
-              case (left, right) =>
-                val lhs = codeOf(left)
-                val rhs = codeOf(right)
-                Dynamic { frame =>
-                  val l = lhs.run(frame)
-                  compareValues(domain, l, rel, rhs.run(frame))
-                }
-            }
+            compare(domain, compile(left, vars), rel, compile(right, vars))
           case EqualsNat(nat, zeroOrSucc) =>
             val n = compile(nat, vars)
             if (zeroOrSucc.isZero) testValue(n)(v => VInt.isZero(v))
@@ -570,35 +567,34 @@ object ToValue {
             }
         }
 
-      private inline def fields(args: NonEmptyList[Code])(
-          inline make: ProductValue => Value
-      ): Code =
-        args match {
-          case NonEmptyList(a, Nil) =>
-            frame => make(new ProductValue(Array(a.run(frame))))
-          case NonEmptyList(a, b :: Nil) =>
-            frame => make(new ProductValue(Array(a.run(frame), b.run(frame))))
-          case _ =>
-            val codes = args.iterator.toArray
-            frame => {
-              val values = new Array[Value](codes.length)
-              var i = 0
-              while (i < codes.length) {
-                values(i) = codes(i).run(frame)
-                i += 1
-              }
-              make(new ProductValue(values))
-            }
-        }
-
       private def construct(cons: ConsExpr, args: NonEmptyList[Code]): Code =
         cons match {
-          case MakeEnum(variant, _, _) => fields(args)(p => new SumValue(variant, p))
-          case MakeStruct(_)           => fields(args)(p => p)
-          case SuccNat                 =>
+          case MakeEnum(index, _, _) =>
+            val variant = Variant(index)
+            args match {
+              case NonEmptyList(a, Nil)      => frame => variant(a.run(frame))
+              case NonEmptyList(a, b :: Nil) =>
+                frame => variant(a.run(frame), b.run(frame))
+              case _ =>
+                val fields = args.iterator.toArray
+                frame => variant.tabulate(fields.length)(i => fields(i).run(frame))
+            }
+          case MakeStruct(_) =>
+            args match {
+              case NonEmptyList(a, b :: Nil) =>
+                frame => ProductValue(a.run(frame), b.run(frame))
+              case _ =>
+                val fields = args.iterator.toArray
+                frame =>
+                  ProductValue.tabulate(fields.length)(i => fields(i).run(frame))
+            }
+          case SuccNat =>
             val prev = args.head
             frame => VInt.increment(prev.run(frame))
-          case ZeroNat => call(_ => zeroNat, args)
+          case ZeroNat =>
+            // $COVERAGE-OFF$ zero is not a function
+            sys.error(s"nat/zero applied to ${args.length} arguments")
+            // $COVERAGE-ON$
         }
 
       private def compileApp(
@@ -783,7 +779,7 @@ object ToValue {
           case Literal(lit)    => Static(Value.fromLit(lit))
           case CursorZero      => Static(cursorZero)
           case LitInt64(value) =>
-            Static(ExternalValue(PredefImpl.Int64Value(value)))
+            Static(VInt64(value))
           case If(cond, thenExpr, elseExpr) =>
             compileBool(cond, vars) match {
               case Static(true)   => compile(thenExpr, vars)
@@ -823,7 +819,7 @@ object ToValue {
               // we can comment this out when bugs
               // are fixed
               assert(sum.variant == variant)
-              sum.value.get(idx)
+              sum.get(idx)
             }
           case GetStructElement(expr, idx, _) =>
             mapValue(compile(expr, vars))(v => v.asProduct.get(idx))

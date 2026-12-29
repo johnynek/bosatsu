@@ -1,5 +1,7 @@
 package dev.bosatsu
 
+import EqCompare.given
+
 class OperatorTest extends ParserTestBase {
 
   import Declaration.{ApplyOp, NonBinding, Parens}

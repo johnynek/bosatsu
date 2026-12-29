@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import cats.syntax.show.*
 import dev.bosatsu.Value.{
   FnValue,
   ProductValue,
@@ -11,6 +12,7 @@ import dev.bosatsu.Value.{
   VList,
   VOption
 }
+import EqCompare.given
 import java.io.IOException
 import java.nio.file.{Files, Path}
 import java.util.Comparator
@@ -80,11 +82,9 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
 
   private def spawned(result: Value): Spawned =
     result match {
-      case Value.Tuple(
-            List(process, VOption(in), VOption(out), VOption(err))
-          ) =>
+      case Value.Tuple(process, VOption(in), VOption(out), VOption(err)) =>
         Spawned(process, in, out, err)
-      case other => fail(s"unexpected spawn result: $other")
+      case other => fail(s"unexpected spawn result: ${other.show}")
     }
 
   private def pipeEnd(end: Option[Value]): Value =
@@ -99,7 +99,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
           loop(seen + more)
         case VOption(Some(Str(more))) =>
           pure(Str((seen + more).takeWhile(_ != '\n')))
-        case other => fail(s"the child wrote no line: $seen then $other")
+        case other => fail(s"the child wrote no line: $seen then ${other.show}")
       }
     loop("")
   }
@@ -108,13 +108,13 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
   private def readPid(stdout: Value): Value =
     bind(readLine(stdout)) {
       case Str(line) => pure(VInt(BigInt(line.trim)))
-      case other     => fail(s"expected a line, found: $other")
+      case other     => fail(s"expected a line, found: ${other.show}")
     }
 
   private def pidOf(value: Value): Long =
     value match {
       case VInt(pid) => pid.longValueExact
-      case other     => fail(s"expected a pid, found: $other")
+      case other     => fail(s"expected a pid, found: ${other.show}")
     }
 
   private def alive(pid: Long): Boolean = {
@@ -133,15 +133,15 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
   private def run(prog: Value): Value =
     PredefImpl.runProg(prog).result match {
       case Right(value) => value
-      case Left(err)    => fail(s"the program failed: $err")
+      case Left(err)    => fail(s"the program failed: ${err.show}")
     }
 
   // A use of a handle after the run that owned it has ended.
   private def assertClosed(what: String, use: Value): Unit =
     UnownedEffect(use) match {
       case Left(err: SumValue) =>
-        assertEquals(err.variant, badFileDescriptor, s"$what: $err")
-      case other => fail(s"$what is still usable: $other")
+        assertEquals(err.variant, badFileDescriptor, s"$what: ${err.show}")
+      case other => fail(s"$what is still usable: ${other.show}")
     }
 
   private def assertFileClosed(what: String, handle: Value): Unit =
@@ -277,15 +277,15 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
         }
 
       PredefImpl.runProg(prog).result match {
-        case Right(Value.Tuple(List(parent, child))) =>
+        case Right(Value.Tuple(parent, child)) =>
           assertClosed("the directory", PredefImpl.prog_core_list_dir_at(parent))
           assertClosed("the child directory", PredefImpl.prog_core_list_dir_at(child))
         case Left(err: SumValue) =>
           // Not every JDK has secure directory streams. Without them no
           // directory handle exists to leak.
           assume(err.variant != unsupported, "this JVM cannot open directory handles")
-          fail(s"the program failed: $err")
-        case other => fail(s"unexpected result: $other")
+          fail(s"the program failed: ${err.show}")
+        case other => fail(s"unexpected result: ${other.show}")
       }
     }
   }
@@ -332,7 +332,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
 
       reaping(pid) {
         run(prog) match {
-          case Value.Tuple(List(tempHandle, lent, stdin, stdout)) =>
+          case Value.Tuple(tempHandle, lent, stdin, stdout) =>
             assert(!pid.exists(alive), s"child $pid outlived the run")
             assertFileClosed("the temporary file", tempHandle)
             assertFileClosed("the lent file", lent)
@@ -341,7 +341,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
             assertEquals(Files.readString(lentPath), "borrowed\n")
             assertFileClosed("the stdin pipe", stdin)
             assertClosed("the stdout pipe", PredefImpl.prog_core_read_bytes(stdout, VInt(1)))
-          case other => fail(s"unexpected result: $other")
+          case other => fail(s"unexpected result: ${other.show}")
         }
       }
     }
@@ -424,7 +424,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
             assertFileClosed("the older file", older)
             assertClosed("the stdout pipe", PredefImpl.prog_core_read_bytes(stdout, VInt(1)))
             assertFileClosed("the newer file", newer)
-          case other => fail(s"the program opened: $other")
+          case other => fail(s"the program opened: ${other.show}")
         }
       }
     }

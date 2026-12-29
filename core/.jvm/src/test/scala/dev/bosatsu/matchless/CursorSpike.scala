@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import dev.bosatsu.IorMethods.*
 import cats.Eval
 import cats.data.NonEmptyList
+import cats.syntax.eq.*
 import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap, PackageName, Par, Parser, Predef, Value}
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.codegen.clang.{ClangGen, Code}
@@ -71,7 +72,7 @@ object CursorSpike {
       val in = NonEmptyList.one(Value.Str(s))
       val width = if (s.isEmpty) 0 else Character.charCount(s.codePointAt(0))
       val head = if (s.isEmpty) "?" else s.take(width)
-      require(headtail(in) == Value.Tuple(Value.Str(head), Value.Str(s.drop(width))), s)
+      require(headtail(in) === Value.Tuple(Value.Str(head), Value.Str(s.drop(width))), s)
       require((one(in).asSum.variant == 1) == (s == "👋"), s)
       val seg = s.startsWith("p") && s.endsWith("b") && s.contains("a")
       cases.foreach { case (n, fn) =>
@@ -88,11 +89,11 @@ object CursorSpike {
       val first = s.indexOf("aa", 1)
       val middle = if (s.startsWith("p") && s.endsWith("ab") && first >= 0 && first + 2 <= s.length - 2)
         s.substring(first + 2, s.length - 2) else "#"
-      require(between(in) == Value.Str(middle), s)
+      require(between(in) === Value.Str(middle), s)
       require((unicode(in).asSum.variant == 1) == s.endsWith("👋👋!"), s)
       val i = s.indexOf('=')
       val pair = if (i < 0) ("", "") else (s.take(i), s.drop(i + 1))
-      require(split(in) == Value.Tuple(Value.Str(pair._1), Value.Str(pair._2)), s)
+      require(split(in) === Value.Tuple(Value.Str(pair._1), Value.Str(pair._2)), s)
       val chars = s.codePoints().toArray.toList.map(c => Value.Str(new String(Character.toChars(c))))
       require((listSegment(NonEmptyList.one(Value.VList(chars))).asSum.variant == 1) == seg, s)
     }
@@ -123,7 +124,7 @@ object CursorSpike {
         val start = System.nanoTime()
         while (i < reps) {
           val out = fn(in)
-          hits += (if (n == "split" || n == "headtail") out.asProduct.values.length else out.asSum.variant)
+          hits += (if (n == "split" || n == "headtail") out.asProduct.size else out.asSum.variant)
           i += 1
         }
         val expected = n match {

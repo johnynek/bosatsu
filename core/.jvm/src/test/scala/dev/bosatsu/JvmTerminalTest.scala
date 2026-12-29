@@ -1,6 +1,8 @@
 package dev.bosatsu
 
 import Value._
+import cats.syntax.show.*
+import EqCompare.given
 import cats.data.NonEmptyList
 import java.nio.file.{Files, Path}
 import java.util.{Collections, Iterator => JIterator}
@@ -26,13 +28,13 @@ class JvmTerminalTest extends munit.FunSuite {
   private def success(prog: Value): Value =
     UnownedEffect(prog) match {
       case Right(value) => value
-      case Left(err)    => fail(s"expected success, got error: $err")
+      case Left(err)    => fail(s"expected success, got error: ${err.show}")
     }
 
   private def errorTag(prog: Value): Int =
     UnownedEffect(prog) match {
       case Left(err: SumValue) => err.variant
-      case other               => fail(s"expected an IOError, found: $other")
+      case other               => fail(s"expected an IOError, found: ${other.show}")
     }
 
   private def isTerminal(h: Value, console: () => Boolean): Value =
@@ -184,7 +186,7 @@ class JvmTerminalTest extends munit.FunSuite {
               assertEquals(errorTag(isTerminal(h, unasked)), ioErrBadFileDescriptor)
               assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrBadFileDescriptor)
             }
-          case other => fail(s"expected two pipes, found: $other")
+          case other => fail(s"expected two pipes, found: ${other.show}")
         }
       } finally {
         val _ = success(PredefImpl.prog_core_kill(child))

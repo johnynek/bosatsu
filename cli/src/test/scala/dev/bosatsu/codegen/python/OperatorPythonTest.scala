@@ -2,6 +2,7 @@ package dev.bosatsu.codegen.python
 
 import cats.data.Ior
 import dev.bosatsu.{SourceConverter, TestUtils, Value}
+import dev.bosatsu.EqCompare.given
 import org.python.antlr.ast.{BinOp, BoolOp, Compare, Expression, Name}
 import org.python.antlr.base.{expr => PyExpr}
 import org.python.core.{CompileMode, CompilerFlags, ParserFacade, PySystemState}

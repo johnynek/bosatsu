@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import java.math.BigInteger
+import EqCompare.given
 import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
@@ -65,18 +66,18 @@ class Int64Laws extends munit.ScalaCheckSuite {
   private def int64Value(value: Value): Long =
     value match {
       case Value.ExternalValue(v: java.lang.Long) => v.longValue
-      case other                                  => fail(s"expected Int64 value, found: $other")
+      case other                                  => fail(s"expected Int64 value, found: ${other.show}")
     }
 
   private def int64OptionValue(value: Value): Option[Long] =
     value match {
       case Value.VOption(Some(v)) => Some(int64Value(v))
       case Value.VOption(None)    => None
-      case other                  => fail(s"expected Option[Int64], found: $other")
+      case other                  => fail(s"expected Option[Int64], found: ${other.show}")
     }
 
   private def valueInt64(v: Long): Value =
-    Value.ExternalValue(PredefImpl.Int64Value(v))
+    Value.VInt64(v)
 
   private def valueInt(v: BigInteger): Value =
     Value.VInt(v)

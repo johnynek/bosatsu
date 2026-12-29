@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import org.scalacheck.Gen
+import EqCompare.given
 import org.scalacheck.Prop.forAll
 
 import cats.data.{Ior, NonEmptyChain, NonEmptyList}

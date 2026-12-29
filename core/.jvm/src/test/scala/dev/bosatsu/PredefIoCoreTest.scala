@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value._
+import EqCompare.given
 import java.nio.charset.CharacterCodingException
 import java.nio.file.{Files, Path => JPath}
 import java.util.Comparator
@@ -28,42 +29,42 @@ class PredefIoCoreTest extends munit.FunSuite {
     result match {
       case Right(v) => v
       case Left(err) =>
-        fail(s"expected success, got error: $err")
+        fail(s"expected success, got error: ${err.show}")
     }
 
   private def expectLeft(result: Either[Value, Value]): Value =
     result match {
       case Left(err) => err
       case Right(v) =>
-        fail(s"expected error, got success: $v")
+        fail(s"expected error, got success: ${v.show}")
     }
 
   private def ioErrorTagAndContext(err: Value): (Int, String) =
     err match {
       case s: SumValue =>
-        if (s.value.values.nonEmpty) {
-          s.value.get(0) match {
+        if (s.size > 0) {
+          s.get(0) match {
             case Str(context) => (s.variant, context)
             case other        =>
-              fail(s"expected IOError context String, found: $other")
+              fail(s"expected IOError context String, found: ${other.show}")
           }
-        } else fail(s"expected IOError payload, found: $err")
+        } else fail(s"expected IOError payload, found: ${err.show}")
       case other =>
-        fail(s"expected IOError sum value, found: $other")
+        fail(s"expected IOError sum value, found: ${other.show}")
     }
 
   private def asPath(pathValue: Value): JPath =
     pathValue match {
       case ExternalValue(b: PredefImpl.BytesValue) => JvmPathBytes.toPath(b)
-      case other => fail(s"expected Path value, found: $other")
+      case other => fail(s"expected Path value, found: ${other.show}")
     }
 
   private def asTuple2(value: Value): (Value, Value) =
     value match {
-      case p: ProductValue if p.values.length == 2 =>
+      case p: ProductValue if p.size == 2 =>
         (p.get(0), p.get(1))
       case other =>
-        fail(s"expected tuple2 value, found: $other")
+        fail(s"expected tuple2 value, found: ${other.show}")
     }
 
   private def deleteTree(path: JPath): Unit =

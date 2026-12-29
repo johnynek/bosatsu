@@ -13,6 +13,7 @@ import dev.bosatsu.{
   TypedExpr,
   Value
 }
+import dev.bosatsu.EqCompare.given
 import cats.{Eq, Eval, Order}
 import Syntax.{ml, mlBool}
 import cats.data.NonEmptyList

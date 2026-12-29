@@ -1,7 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
-
 /** Evaluates a program made only of effects outside any run.
   *
   * A run owns the handles its program opens and closes the ones still open
@@ -13,10 +11,10 @@ object UnownedEffect {
   def apply(prog: Value): Either[Value, Value] = {
     val sum = prog.asSum
     sum.variant match {
-      case ProgFibers.TagPure   => Right(sum.value.get(0))
-      case ProgFibers.TagRaise  => Left(sum.value.get(0))
+      case ProgFibers.TagPure   => Right(sum.get(0))
+      case ProgFibers.TagRaise  => Left(sum.get(0))
       case ProgFibers.TagEffect =>
-        apply(sum.value.get(1).asFn(NonEmptyList(sum.value.get(0), Nil)))
+        apply(sum.get(1).asFn(sum.get(0)))
       case other =>
         sys.error(s"expected an effect, a value or an error, found tag: $other")
     }

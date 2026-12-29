@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import ApplyArgs.{applyArgs, inlineApplyArgs}
+import dev.bosatsu.EqCompare.given
 import Expr.Identity
 import PostLoweringCleanup.postLoweringCleanup
 import SimplifyKnownConditions.simplifyKnownConditions
@@ -313,7 +314,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
       .value
 
   private def evalBoolExpr(boolExpr: Matchless.BoolExpr[Unit]): Boolean =
-    evalExpr(ml"(if $boolExpr 1 0)") == Value.VInt(1)
+    Eq[Value].eqv(evalExpr(ml"(if $boolExpr 1 0)"), Value.VInt(1))
 
   private def pairCtorType(
       leftType: rankn.Type,
@@ -2106,7 +2107,7 @@ main = (cmp_guard, enum_guard)
       List("from_poly", "pack", "pack_result", "both", "wrapped").foreach { name =>
         val expr = defs(Identifier.Name(name))
         assert(expr eq Expr.Identity, s"$name produced $expr")
-        assert(evalExpr(expr) eq Value.FnValue.identity)
+        assertEquals(evalExpr(expr), Value.FnValue.identity)
       }
       List("reverse", "repeated").foreach { name =>
         assertEquals(countLambdasWithCaptures(defs(Identifier.Name(name))), 1)
@@ -2119,7 +2120,7 @@ main = (cmp_guard, enum_guard)
     val args = NonEmptyList.one(arg)
     List(ml"(fn [x] x)", ml"(fn [y] y)").foreach { fn =>
       assert(postLoweringCleanup(fn, LocalPassOptions.None, CleanupPhase.Local) eq Identity)
-      assert(evalExpr(fn) eq Value.FnValue.identity)
+      assertEquals(evalExpr(fn), Value.FnValue.identity)
       assertEquals(applyArgs(fn, args), arg)
       assertEquals(inlineApplyArgs(fn, args), arg)
       assertEquals(

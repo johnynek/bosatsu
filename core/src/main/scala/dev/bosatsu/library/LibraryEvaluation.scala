@@ -333,7 +333,7 @@ case class LibraryEvaluation[K] private (
                 case Left(errValue)   =>
                   Test.Assertion(
                     false,
-                    s"ProgTest ${pn.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: $errValue"
+                    s"ProgTest ${pn.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: ${errValue.show}"
                   )
               }
             }

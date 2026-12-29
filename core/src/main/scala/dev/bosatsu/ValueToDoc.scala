@@ -97,8 +97,8 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
             case Type.UnitType =>
               // encode this as null
               {
-                case UnitValue => Right(Doc.text("()"))
-                case other     =>
+                case Tuple() => Right(Doc.text("()"))
+                case other   =>
                   // $COVERAGE-OFF$this should be unreachable
                   Left(IllTyped(revPath.reverse, tpe, other))
                 // $COVERAGE-ON$
@@ -156,7 +156,7 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
               val tsize = ts.size
 
               {
-                case Tuple(as) if as.size == tsize =>
+                case Tuple(as*) if as.size == tsize =>
                   as.zip(inners)
                     .toVector
                     .traverse { case (a, fn) => fn(a) }
@@ -274,7 +274,7 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
 
                   def params(
                       variant: Int,
-                      params: List[Value],
+                      params: Seq[Value],
                       src: Value
                   ): Either[IllTyped, Doc] =
                     resInner.get(variant) match {
@@ -311,14 +311,14 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                       { v => params(0, v :: Nil, v) }
                     case DataFamily.Struct => {
                       case prod: ProductValue =>
-                        params(0, prod.values.toList, prod)
+                        params(0, prod.fields, prod)
 
                       case other =>
                         Left(IllTyped(revPath.reverse, tpe, other))
                     }
                     case DataFamily.Enum => {
                       case s: SumValue =>
-                        params(s.variant, s.value.values.toList, s)
+                        params(s.variant, s.value.fields, s)
                       case a =>
                         Left(IllTyped(revPath.reverse, tpe, a))
                     }

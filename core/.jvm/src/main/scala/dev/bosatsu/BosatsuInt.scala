@@ -3,7 +3,7 @@ package dev.bosatsu
 import java.math.BigInteger
 
 object BosatsuInt {
-  opaque type Tpe = java.lang.Long | BigInteger
+  opaque type Tpe <: AnyRef = java.lang.Long | BigInteger
 
   private val MaxLongBI = BigInteger.valueOf(Long.MaxValue)
   private val MinLongBI = BigInteger.valueOf(Long.MinValue)

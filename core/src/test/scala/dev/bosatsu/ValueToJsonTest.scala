@@ -1,8 +1,10 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.JsonEncodingError.IllTypedJson
 import dev.bosatsu.rankn.Type
+import java.math.BigInteger
 import scala.concurrent.{Await, Promise}
 import scala.concurrent.duration._
 import scala.util.Try
@@ -121,9 +123,11 @@ enum MyNat: Z, S(prev: MyNat)
     List("0" -> "0", "-0" -> "0", large -> large).foreach {
       case (number, expected) =>
         toValue(Json.JNumberStr(number)) match {
-          case Right(Value.VInt(value)) => assertEquals(value.toString, expected)
-          case other =>
-            fail(s"expected MyNat value $expected, got: $other")
+          case Right(value) =>
+            // The program computes the same representation.
+            assertEquals(value, Value.VInt(new BigInteger(expected)))
+          case Left(err) =>
+            fail(s"expected MyNat value $expected, got: $err")
         }
     }
 

@@ -4,6 +4,7 @@ import cats.data.{NonEmptyList, Validated}
 import dev.bosatsu.CompileOptions.{Mode, TypedPass}
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.Value.{VInt, VList}
+import EqCompare.given
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.concurrent.duration.DurationInt
@@ -102,9 +103,9 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
         case VList(values) =>
           values.map {
             case VInt(i) => BigInt(i)
-            case other   => fail(s"expected an Int: $other")
+            case other   => fail(s"expected an Int: ${other.show}")
           }
-        case other => fail(s"expected a List: $other")
+        case other => fail(s"expected a List: ${other.show}")
       }
     assertEquals(got.length, defs.length, what)
     defs.zip(got).foreach { case (d, value) =>

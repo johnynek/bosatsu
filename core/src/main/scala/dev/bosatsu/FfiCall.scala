@@ -34,8 +34,7 @@ object FfiCall {
     private val evalFn: FnValue =
       FnValue {
         case NonEmptyList(e1, e2 :: e3 :: e4 :: _) => fn(e1, e2, e3, e4)
-        case badShape                              =>
-          sys.error(s"expected four arguments, found: $badShape")
+        case args => FnValue.wrongArity(4, args.length)
       }
 
     def call(t: rankn.Type): Value = evalFn
@@ -49,8 +48,7 @@ object FfiCall {
       FnValue {
         case NonEmptyList(e1, e2 :: e3 :: e4 :: e5 :: _) =>
           fn(e1, e2, e3, e4, e5)
-        case badShape =>
-          sys.error(s"expected five arguments, found: $badShape")
+        case args => FnValue.wrongArity(5, args.length)
       }
 
     def call(t: rankn.Type): Value = evalFn

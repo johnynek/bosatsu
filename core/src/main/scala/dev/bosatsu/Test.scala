@@ -299,17 +299,11 @@ object Test {
     import Value._
     def toAssert(a: ProductValue): Test =
       a match {
-        case ProductValue(b, Str(message)) =>
-          val bool = b match {
-            case True  => true
-            case False => false
-            case _     =>
-              sys.error(s"expected test value: $a")
-          }
+        case ProductValue(VBool(bool), Str(message)) =>
           Test.Assertion(bool, message)
         case other =>
           // $COVERAGE-OFF$
-          sys.error(s"expected test value: $other")
+          sys.error(s"expected test value: ${other.show}")
         // $COVERAGE-ON$
       }
     def toSuite(a: ProductValue): Test =
@@ -318,7 +312,7 @@ object Test {
           Test.Suite(name, tests.map(toTest(_)))
         case other =>
           // $COVERAGE-OFF$
-          sys.error(s"expected test value: $other")
+          sys.error(s"expected test value: ${other.show}")
         // $COVERAGE-ON$
       }
 
@@ -329,12 +323,12 @@ object Test {
           else if (s.variant == 1) toSuite(s.value)
           else {
             // $COVERAGE-OFF$
-            sys.error(s"unexpected variant in: $s")
+            sys.error(s"unexpected variant in: ${s.show}")
             // $COVERAGE-ON$
           }
         case unexpected =>
           // $COVERAGE-OFF$
-          sys.error(s"unreachable if compilation has worked: $unexpected")
+          sys.error(s"unreachable if compilation has worked: ${unexpected.show}")
         // $COVERAGE-ON$
 
       }

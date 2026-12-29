@@ -169,11 +169,11 @@ private[bosatsu] object ProgFibers {
   }
 
   private def asFiber(v: Value): Fiber =
-    v.asExternal.toAny match {
-      case f: Fiber => f
-      case other    =>
+    v match {
+      case ExternalValue(f: Fiber) => f
+      case _                       =>
         // $COVERAGE-OFF$
-        sys.error(s"expected fiber external value, found: $other")
+        sys.error(s"expected fiber external value, found: ${v.show}")
       // $COVERAGE-ON$
     }
 
@@ -689,26 +689,26 @@ private[bosatsu] object ProgFibers {
       val sum = f.prog.asSum
       sum.variant match {
         case TagFlatMap =>
-          f.stack = Frame.FlatMap(sum.value.get(1), f.stack)
-          f.prog = sum.value.get(0)
-        case TagPure    => succeed(f, sum.value.get(0))
-        case TagRaise   => fail(f, sum.value.get(0))
+          f.stack = Frame.FlatMap(sum.get(1), f.stack)
+          f.prog = sum.get(0)
+        case TagPure    => succeed(f, sum.get(0))
+        case TagRaise   => fail(f, sum.get(0))
         case TagRecover =>
-          f.stack = Frame.Recover(sum.value.get(1), f.stack)
-          f.prog = sum.value.get(0)
+          f.stack = Frame.Recover(sum.get(1), f.stack)
+          f.prog = sum.get(0)
         case TagApplyFix =>
-          f.prog = stepFix(sum.value.get(0), sum.value.get(1))
+          f.prog = stepFix(sum.get(0), sum.get(1))
         case TagEffect =>
           // Check before starting an effect.
           if (deliverable(f)) deliver(f)
-          else f.prog = callFn1(sum.value.get(1), sum.value.get(0))
+          else f.prog = callFn1(sum.get(1), sum.get(0))
         case TagRequest =>
           if (deliverable(f)) deliver(f)
           else
-            sum.value.get(0).asExternal.toAny match {
-              case req: Request => perform(f, req)
+            sum.get(0) match {
+              case ExternalValue(req: Request) => perform(f, req)
               // $COVERAGE-OFF$
-              case other => violation(s"invalid request: $other")
+              case other => violation(s"invalid request: ${other.show}")
               // $COVERAGE-ON$
             }
         case TagCancel => unwind(f)

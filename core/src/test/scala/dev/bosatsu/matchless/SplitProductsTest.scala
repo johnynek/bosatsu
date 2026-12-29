@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import dev.bosatsu.{Identifier, PackageName, Value}
+import dev.bosatsu.EqCompare.given
 import Syntax.{ml, mlBool}
 
 class SplitProductsTest extends munit.FunSuite {

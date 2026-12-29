@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.Eval
+import dev.bosatsu.EqCompare.given
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, Par, Value}
 import dev.bosatsu.Identifier.Bindable

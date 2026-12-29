@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import cats.data.{Ior, NonEmptyList}
+import cats.syntax.eq.*
 import dev.bosatsu.rankn.TypeEnv
 import dev.bosatsu.smt.{IntDecide, LinearBoundsGens, SmtExpr, SmtSort}
 import org.scalacheck.{Gen, Prop, Shrink}
@@ -248,8 +249,8 @@ class TypedExprRecursionLoweringTest extends munit.ScalaCheckSuite {
         argss.flatMap { args =>
           val v = run(args)
           val vn = runNormalized(args)
-          if (v == vn) Nil
-          else List(s"$args: Bosatsu gives $v, the normalized program gives $vn")
+          if (v === vn) Nil
+          else List(s"$args: Bosatsu gives ${v.show}, the normalized program gives ${vn.show}")
         } match {
           case Nil => Prop.passed
           case bad =>

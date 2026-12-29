@@ -5,6 +5,7 @@ import dev.bosatsu.matchless.{
   LocalPassOptions,
   FromTypedExpr
 }
+import EqCompare.given
 import cats.{Order, Show}
 import cats.data.{Chain, Ior, NonEmptyList, Validated, ValidatedNec}
 import java.nio.file.{Files, Paths}
@@ -440,7 +441,7 @@ object TestUtils {
         assertEquals(
           gv,
           expected,
-          s"${gotDoc.value.render(80)}\n\n$gv != $expected"
+          s"${gotDoc.value.render(80)}\n\n${gv.show} != ${expected.show}"
         )
       case Right(other) =>
         fail(s"got an unexpected success: $other")
