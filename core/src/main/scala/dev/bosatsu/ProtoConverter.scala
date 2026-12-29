@@ -954,6 +954,7 @@ object ProtoConverter {
 
   def litToProto(l: Lit): proto.Literal = {
     val protoLit = l match {
+      case Lit.Int64(i) => proto.Literal.Value.Int64Value(i)
       case Lit.Integer(i) =>
         try {
           proto.Literal.Value.IntValueAs64(i.longValueExact)
@@ -979,6 +980,8 @@ object ProtoConverter {
         Success(Lit.Str(s))
       case proto.Literal.Value.CharValue(cp) =>
         Success(Lit.Chr.fromCodePoint(cp))
+      case proto.Literal.Value.Int64Value(l) =>
+        Success(Lit.Int64(l))
       case proto.Literal.Value.IntValueAs64(l) =>
         Success(Lit(l))
       case proto.Literal.Value.IntValueAsString(s) =>

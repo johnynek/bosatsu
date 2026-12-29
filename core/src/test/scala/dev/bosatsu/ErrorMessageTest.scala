@@ -4208,6 +4208,22 @@ def same(value): 1 if $left == $right else 0
     }
   }
 
+  test("operator hints for Int64 literals name the core package") {
+    List(
+      "+" -> "operator +",
+      "==" -> "eq_Int64 as operator ==",
+      "%" -> "mod_Int64 as operator %",
+      "<" -> "cmp_Int64"
+    ).foreach { case (op, name) =>
+      val message = unknownOperatorMessage(s"package Client\nmain = 42i64 $op 1i64\n", op)
+      assert(message.contains(s"from Bosatsu/Num/Int64 import $name"), message)
+    }
+    List("42i64", "42").foreach { n =>
+      val message = unknownOperatorMessage(s"package Client\nmain = $n ** $n\n", "**")
+      assert(!message.contains("Bosatsu/Num/Int64"), message)
+    }
+  }
+
   test("unknown equality hints explain explicit aliases when no call site is available") {
     val message =
       OperatorHints

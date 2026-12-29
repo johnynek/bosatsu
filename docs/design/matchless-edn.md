@@ -191,7 +191,7 @@ gaps, free references and shadowing, even in fragments.
 | `42`, `-7`, `9223372036854775808N` | `Literal(Lit.Integer(...))`. Print `N` outside the signed 64-bit range |
 | `"hello"`, `\a`, `\space`, `\u03bb`, `(char "😀")` | `Literal` of `Lit.Str` or `Lit.Chr` |
 | `-0.0`, `1.25E-7`, `(f64-bits "7ff8000000000001")` | `Literal(Lit.Float64(...))` with exact bits |
-| `(i64 42)` | `LitInt64(42L)`, distinct from `Literal` |
+| `(i64 42)` | `Literal(Lit.Int64(42L))` |
 | `true`, `false`, `nil` | `MakeEnum(1, 0, List(0, 0))`, `MakeEnum(0, 0, List(0, 0))`, `MakeStruct(0)` |
 | `[a b]` | `App(MakeStruct(2), ...)`, the two-field product |
 | `(enum 1 [0 2] x xs)`, `(enum 0 [0 2])` | Saturated enum application or the nullary constructor itself |
@@ -381,9 +381,9 @@ or deduplicate tag sets. A singleton set prints as the corresponding single
 tag test, including the abbreviations for Boolean values.
 
 An unqualified comparison takes a `Lit` on the right. For example, `(= x 0)`
-and `(int/= x 0)` both print as `(= x 0)`. Keep the namespace if the right
-operand cannot identify the domain, including `LitInt64` and raw trees where
-the domain disagrees with the literal. Reject `(= x y)` in predicate position
+and `(int/= x 0)` both print as `(= x 0)`. Likewise, `(i64/= x (i64 0))`
+prints as `(= x (i64 0))`. Keep the namespace if the right operand cannot
+identify the domain or the domain disagrees with the literal. Reject `(= x y)` in predicate position
 and suggest a typed comparison.
 
 ```clojure

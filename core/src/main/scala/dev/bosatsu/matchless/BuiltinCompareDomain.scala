@@ -20,6 +20,7 @@ object BuiltinCompareDomain {
   def ofLiteral(lit: Lit): BuiltinCompareDomain =
     lit match {
       case Lit.Integer(_) => IntDomain
+      case Lit.Int64(_)   => Int64Domain
       case _: Lit.Float64 => Float64Domain
       case _: Lit.Str     => StringDomain
       case _: Lit.Chr     => CharDomain

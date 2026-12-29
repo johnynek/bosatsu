@@ -153,7 +153,7 @@ object ProtoToBosatsu {
       }
 
     val bytesImports = usedNames(bytesImportCandidates)
-    val int64Imports = usedNames(Set("Int64", "int_low_bits_to_Int64", "eq_Int64"))
+    val int64Imports = usedNames(Set("Int64", "eq_Int64"))
     val usedWireImports = usedNames(wireImports)
     val imports =
       Vector(
@@ -562,7 +562,7 @@ object ProtoToBosatsu {
     )(generatedRegion)
 
   private def int64Lit(value: Int): Declaration.NonBinding =
-    call("int_low_bits_to_Int64", intLit(value))
+    Declaration.Literal(Lit.Int64(value.toLong))(using generatedRegion)
 
   private def fieldNumberEq(number: Int): Declaration.NonBinding =
     call("eq_Int", varRef("field_number"), intLit(number))

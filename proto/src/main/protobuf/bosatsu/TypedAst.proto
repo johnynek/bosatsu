@@ -273,6 +273,8 @@ message Literal {
     string intValueAsString = 3;
     int32 charValue = 4;
     fixed64 float64ValueAsBits = 5;
+    // A Bosatsu Int64. intValueAs64 is a compact encoding of Bosatsu Int.
+    sint64 int64Value = 6;
   }
 }
 

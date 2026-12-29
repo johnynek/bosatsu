@@ -30,6 +30,8 @@ enum CompareRel derives CanEqual {
 
   def compareLiterals(left: Lit, right: Lit): Option[Boolean] =
     (left, right) match {
+      case (Lit.Int64(lhs), Lit.Int64(rhs)) =>
+        Some(holds(lhs.compare(rhs)))
       case (Lit.Integer(lhs), Lit.Integer(rhs)) =>
         Some(holds(lhs.compareTo(rhs)))
       case (lhs: Lit.Chr, rhs: Lit.Chr) =>

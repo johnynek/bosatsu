@@ -147,6 +147,7 @@ final private[matchless] class MatchlessDecoder[A] private (
     else Lit.Chr.fromCodePoint(cp)
 
   private def literal(e: Edn): Lit = e match {
+    case EList(ESymbol("i64") :: n :: Nil)                  => Lit.Int64(long(n))
     case EString(s)                                        => Lit.Str(s)
     case ESymbol(s) if integer.matches(s.stripSuffix("N")) =>
       Lit.Integer(new java.math.BigInteger(s.stripSuffix("N")))
@@ -347,9 +348,8 @@ final private[matchless] class MatchlessDecoder[A] private (
               .startsWith("-")) && s.lift(1).exists(_.isDigit)) =>
         Eval.now(Literal(literal(e)))
       case ESymbol(s) => Eval.now(reference(e, s))
-      case _: EString | EList(ESymbol("char" | "f64-bits") :: _) =>
+      case _: EString | EList(ESymbol("char" | "f64-bits" | "i64") :: _) =>
         Eval.now(Literal(literal(e)))
-      case EList(ESymbol("i64") :: n :: Nil) => Eval.now(LitInt64(long(n)))
       case EList(
             ESymbol("name" | "operator" | "synthetic" | "backtick") :: _
           ) =>

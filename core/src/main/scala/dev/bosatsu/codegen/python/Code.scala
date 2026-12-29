@@ -1442,6 +1442,7 @@ object Code {
     lit match {
       case Lit.Str(s)      => PyString(s)
       case Lit.Integer(bi) => PyInt(bi)
+      case Lit.Int64(n)    => fromLong(n)
       case Lit.Chr(s)      => PyString(s)
       case f: Lit.Float64  => PyFloat(f.toDouble)
     }

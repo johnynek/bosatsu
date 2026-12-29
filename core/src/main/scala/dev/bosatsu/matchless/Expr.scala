@@ -30,14 +30,13 @@ object Expr {
       case _: GetEnumElement[?]   => 13
       case _: GetStructElement[?] => 14
       case Literal(_)             => 15
-      case LitInt64(_)            => 16
-      case _: MakeEnum            => 17
-      case _: MakeStruct          => 18
-      case ZeroNat                => 19
-      case SuccNat                => 20
-      case _: PrevNat[?]          => 21
-      case _: StringSlice[A]      => 22
-      case CursorZero             => 23
+      case _: MakeEnum            => 16
+      case _: MakeStruct          => 17
+      case ZeroNat                => 18
+      case SuccNat                => 19
+      case _: PrevNat[?]          => 20
+      case _: StringSlice[A]      => 21
+      case CursorZero             => 22
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -207,9 +206,6 @@ object Expr {
 
         case (Literal(left), Literal(right)) =>
           Order[Lit].compare(left, right)
-
-        case (LitInt64(left), LitInt64(right)) =>
-          java.lang.Long.compare(left, right)
 
         case (
               MakeEnum(variantL, arityL, famAritiesL),
@@ -544,7 +540,7 @@ sealed trait CheapExpr[+A] extends Expr[A]
   * {{{
   * Atom[A]       = Capture | StaticAtom[A]
   * Capture       = Local | LocalAnon | ClosureSlot
-  * StaticAtom[A] = Global[A] | Literal | LitInt64 | CursorZero
+  * StaticAtom[A] = Global[A] | Literal | CursorZero
   * }}}
   *
   * A projection may depend on a guard and a mutable read may change, so
@@ -718,7 +714,6 @@ object LetMut {
 }
 
 case class Literal(lit: Lit) extends StaticAtom[Nothing]
-case class LitInt64(value: Long) extends StaticAtom[Nothing]
 
 // these result in Int values which are also used as booleans
 // evaluating these CAN have side effects of mutating LocalAnon
@@ -1224,7 +1219,7 @@ private[matchless] object StringCursor {
   // A reference or projection may carry a cursor. As with other Matchless
   // operands, lowering must ensure it actually has the required type.
   def isOperand[A](value: CheapExpr[A]): Boolean = value match {
-    case Literal(_) | LitInt64(_) => false
+    case Literal(_) => false
     case CursorZero | _: Capture | LocalAnonMut(_) | Global(_, _, _) |
         GetStructElement(_, _, _) | GetEnumElement(_, _, _, _, _) => true
   }

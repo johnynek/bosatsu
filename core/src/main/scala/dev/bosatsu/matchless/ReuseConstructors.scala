@@ -370,7 +370,7 @@ object ReuseConstructors {
             val (of1, st1) = recurExpr(of, st)
             (PrevNat(of1), st1)
           case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
+              Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
               SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) =>
             (ex, st)

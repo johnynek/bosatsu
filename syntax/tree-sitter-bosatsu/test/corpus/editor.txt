@@ -11,10 +11,10 @@ x=1
 y=a+b
 z=foo(1).bar(2)
 w=[1, 2].map_List(f)
-n=0.sub(1)
+n=0i64.sub_Int64(1i64)
 s="foo".partition_String(x)
 [h, *tail] = xs
-r = Foo { a: 1, ..base }
+r = Foo { a: 0xFFi64, ..base }
 f = [1e3, 1.5e3, .5, 5., -.25, 1.e+2, .NaN, ∞, -∞]
 
 ---

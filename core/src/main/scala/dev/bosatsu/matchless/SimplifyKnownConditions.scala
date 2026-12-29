@@ -63,7 +63,7 @@ object SimplifyKnownConditions {
           Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
-        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
+        case lit @ (Literal(_) | CursorZero) =>
           Some(lit)
         case cons: ConsExpr if cons.arity == 0 =>
           Some(cons)
@@ -148,9 +148,6 @@ object SimplifyKnownConditions {
       ex match {
         case Compare(domain, left, rel, right) =>
           (knownValue(left, env), knownValue(right, env)) match {
-            case (Some(LitInt64(a)), Some(LitInt64(b)))
-                if domain == BuiltinCompareDomain.Int64Domain =>
-              Some(rel.holds(java.lang.Long.compare(a, b)))
             case (Some(Literal(a)), Some(Literal(b)))
                 if domain == BuiltinCompareDomain.ofLiteral(a) &&
                   domain == BuiltinCompareDomain.ofLiteral(b) =>
@@ -203,7 +200,7 @@ object SimplifyKnownConditions {
             env
           )
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero =>
+            Global(_, _, _) | Literal(_) | CursorZero =>
           ex
       }
 
@@ -461,7 +458,7 @@ object SimplifyKnownConditions {
           val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
           knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
+            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
             SuccNat | ZeroNat =>
           ex
       }
