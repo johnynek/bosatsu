@@ -191,7 +191,12 @@ lazy val strictCompilerSettings = Seq(
     "-Wnonunit-statement",
     "-Wvalue-discard",
     "-Werror"
-  )
+  ),
+  // Finds a field that is read before it is set, in one class. Where a class
+  // only stores or hashes itself, `this: @unchecked` says that it is fine.
+  // The check for cycles between objects, -Ysafe-init-global, crashes on core
+  // in 3.8.2, so ObjectInitializationTest looks for those.
+  Compile / scalacOptions += "-Wsafe-init"
 )
 
 lazy val commonSettings = strictCompilerSettings ++ Seq(

@@ -25,7 +25,8 @@ sealed abstract class Identifier derives CanEqual {
       case _ => false
     }
 
-  final override val hashCode: Int = Identifier.identityHash(this)
+  final override val hashCode: Int =
+    Identifier.identityHash(this: @unchecked)
 
   def toBindable: Option[Identifier.Bindable] =
     this match {

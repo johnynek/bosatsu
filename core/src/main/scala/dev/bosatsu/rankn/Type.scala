@@ -27,7 +27,7 @@ import cats.implicits._
 sealed abstract class Type extends Product derives CanEqual {
   // Type nodes are immutable and heavily used as map/set keys; cache once.
   final override val hashCode: Int =
-    MurmurHash3.caseClassHash(this)
+    MurmurHash3.caseClassHash(this: @unchecked)
 
   def sameAs(that: Type): Boolean = Type.sameType(this, that)
 

@@ -37,7 +37,7 @@ sealed abstract class Declaration extends Product derives CanEqual {
   // This runs before the body of the case class, but after its constructor
   // parameters are set, and those are all it reads.
   final override val hashCode: Int =
-    MurmurHash3.caseClassHash(this)
+    MurmurHash3.caseClassHash(this: @unchecked)
 
   def region: Region
 

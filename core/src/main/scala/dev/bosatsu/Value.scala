@@ -197,7 +197,7 @@ object Value {
 
     private def allocate(size: Int): Array[Value] = {
       val result = new Array[AnyRef](size + 1)
-      result(0) = this
+      result(0) = (this: @unchecked)
       result
     }
 

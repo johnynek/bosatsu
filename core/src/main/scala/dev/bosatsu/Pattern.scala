@@ -1078,7 +1078,7 @@ object Pattern {
     new Ordering[Pattern[N, T]] {
       val ordN = implicitly[Ordering[N]]
       val ordT = implicitly[Ordering[T]]
-      val list = ListOrdering.onType(this)
+      val list = ListOrdering.onType(this: @unchecked)
       val ordBin = implicitly[Ordering[Bindable]]
       def partOrd[A](ordA: Ordering[A]): Ordering[ListPart[A]] =
         new Ordering[ListPart[A]] {
@@ -1095,7 +1095,7 @@ object Pattern {
             }
         }
 
-      val listE = ListOrdering.onType(partOrd(this))
+      val listE = ListOrdering.onType(partOrd(this: @unchecked))
 
       val ordStrPart = new Ordering[StrPart] {
         import StrPart._

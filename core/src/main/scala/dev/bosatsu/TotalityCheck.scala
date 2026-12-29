@@ -573,7 +573,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
       _.toSeqPattern
     )
 
-  private val getProd: Int => SetOps[List[Pattern[Cons, Type]]] =
+  private lazy val getProd: Int => SetOps[List[Pattern[Cons, Type]]] =
     memoizeDagHashed[Int, SetOps[List[Pattern[Cons, Type]]]] {
       case (arity, _) if arity <= 0 => SetOps.unit(Nil)
       case (arity, rec)             =>
@@ -623,7 +623,7 @@ case class TotalityCheck(inEnv: TypeEnv[Kind.Arg]) {
             }
 
           // The outer list is union, the inner list is product
-          val unionProduct: Relatable[List[List[Pattern[Cons, Type]]]] =
+          lazy val unionProduct: Relatable[List[List[Pattern[Cons, Type]]]] =
             Relatable.listUnion[List[Pattern[Cons, Type]]](
               isEmptyFn = { _ => false }, // all products match something
               intersectFn = { (left, right) =>
