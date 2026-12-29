@@ -10,6 +10,7 @@ object Main extends IOApp {
   def fromToolExit(ec: tool.ExitCode): ExitCode =
     ExitCode(ec.toInt)
 
+  /** Run the JVM CLI and return the command's process exit code. */
   def run(args: List[String]): IO[ExitCode] =
     PathModule.runCli(args).map(fromToolExit)
 }
