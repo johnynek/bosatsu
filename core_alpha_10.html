@@ -115,6 +115,7 @@ Try
       <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
@@ -178,6 +179,7 @@ Try
     <li><a href="core_alpha_10.html#index-bytes-with-int64" class="header">Index Bytes with Int64</a></li>
     <li><a href="core_alpha_10.html#replace-retired-exports" class="header">Replace retired exports</a></li>
     <li><a href="core_alpha_10.html#use-list-and-option" class="header">Use List and Option</a></li>
+    <li><a href="core_alpha_10.html#use-set" class="header">Use Set</a></li>
   </ul></li>
 </ul>
 </details>
@@ -546,6 +548,11 @@ def first_limit(texts):
 limit = get_or_Option(first_limit([&quot;&quot;, &quot;12&quot;]), () -&gt; 1)
 </code></pre>
 <p>Use a <a href="naming_conventions.html">local alias</a> when two imports collide, for example <code>from Bosatsu/IO/Process import Null as DevNull</code> alongside <code>from Bosatsu/Json import Null</code>.</p>
+<h2><a href="#use-set" name="use-set" class="anchor"><span class="anchor-link"></span></a>Use Set</h2>
+<p>Predef adds <code>Set</code>, an immutable set kept in increasing order, with <a href="language_values.html#set-literals-and-comprehensions">literals and comprehensions</a> such as <code>{2, 3, ..int_Set}</code>. Braces with bare items did not parse before, so no existing literal changes meaning. <code>{}</code> is still the empty dictionary.</p>
+<p><a href="generated/core_alpha/Bosatsu/Set.html"><code>Bosatsu/Set</code></a> exports <code>union_Set</code>, <code>intersection_Set</code>, <code>difference_Set</code>, <code>symmetric_difference_Set</code>, <code>is_subset_Set</code>, <code>eq_Set</code> and <code>filter_Set</code>. Give both sets the same ordering. The result has the ordering of the left one. <code>char_Set</code>, <code>int64_Set</code> and <code>float64_Set</code> come from the packages that export the matching empty dictionaries.</p>
+<p>A package that imports the <code>Set</code> constructor of <code>Bosatsu/Json</code> hides the new type name, though literals still work. To write <code>Set[a]</code> there, import one of the two <a href="language_values.html#set-literals-and-comprehensions">under another name</a>.</p>
+<p>Predef also adds <code>add_all_Dict</code> and <code>remove_all_Dict</code>, which add a list of entries or remove a list of keys in one call.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/core_alpha_10.md">Page source</a>

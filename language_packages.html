@@ -115,6 +115,7 @@ Try
       <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
@@ -229,7 +230,7 @@ favorites = mammals
 <p>Omitting <code>exposes</code> means <code>exposes ()</code>. The compiler checks the list against the types of the exports, including inferred types. Remove <code>exposes Animals/Favorites</code> above and <code>check</code> reports a <a href="compiler_errors.html#exposes-mismatch">missing declaration</a>, even though the name <code>Animal</code> never appears in the file. Listing a package that the API doesn&rsquo;t use is also an error.</p>
 <p>A client can import <code>favorites</code> and let the compiler infer its type from the exposed interfaces. To write <code>Animal</code> in a type annotation or pattern, import that name from <code>Animals/Favorites</code> too. See <a href="dependencies.html#decide-who-needs-the-dependency">how to keep a dependency private across libraries</a>.</p>
 <h2><a href="#the-bosatsu-predef" name="the-bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>The Bosatsu Predef</h2>
-<p>Every package has access to <a href="generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a>. It includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code> and their functions. It also defines <a href="language_testing.html#testing"><code>Test</code></a>, <code>Assertion</code> and <code>TestSuite</code>.</p>
+<p>Every package has access to <a href="generated/core_alpha/Bosatsu/Predef.html"><code>Bosatsu/Predef</code></a>. It includes <code>Int</code>, <code>String</code>, <code>List</code>, <code>Option</code>, <code>Dict</code>, <code>Set</code> and their functions. It also defines <a href="language_testing.html#testing"><code>Test</code></a>, <code>Assertion</code> and <code>TestSuite</code>.</p>
 <p>You can still import Predef names explicitly.</p>
 <p>Group imports with parentheses and rename with <code>as</code>. Even an operator is a function you can pass to a fold.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Shop/Totals

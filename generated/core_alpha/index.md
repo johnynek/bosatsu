@@ -17,6 +17,7 @@ The [quickstart](../../getting_started.html) uses a released compiler.
 * [Bosatsu/Num/Float64](Bosatsu/Num/Float64.md)
 * [Bosatsu/Num/Int64](Bosatsu/Num/Int64.md)
 * [Bosatsu/Option](Bosatsu/Option.md)
+* [Bosatsu/Set](Bosatsu/Set.md)
 * [Bosatsu/Eval](Bosatsu/Eval.md)
 * [Bosatsu/Lazy](Bosatsu/Lazy.md)
 * [Bosatsu/Prog](Bosatsu/Prog.md)
@@ -48,6 +49,7 @@ Import names from the packages below as needed.
 * [Bosatsu/Num/Float64](Bosatsu/Num/Float64.html)
 * [Bosatsu/Num/Int64](Bosatsu/Num/Int64.html)
 * [Bosatsu/Option](Bosatsu/Option.html)
+* [Bosatsu/Set](Bosatsu/Set.html)
 
 ## Effects and evaluation
 

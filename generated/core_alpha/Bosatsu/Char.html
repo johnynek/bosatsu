@@ -115,6 +115,7 @@ Try
       <li><a href="../../../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
@@ -176,6 +177,7 @@ Try
     <ul>
       <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#char-dict" class="header"><code>char_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#char-list-to-int-list" class="header"><code>char_List_to_Int_List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#char-set" class="header"><code>char_Set</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#char-to-int" class="header"><code>char_to_Int</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#cmp-char" class="header"><code>cmp_Char</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Char.html#eq-ignore-ascii-case" class="header"><code>eq_ignore_ascii_case</code></a></li>
@@ -221,7 +223,7 @@ Try
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Char.bosatsu"><code>test_workspace/Char.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-char-dict"><code>char_Dict</code></a>, <a href="#value-char-list-to-int-list"><code>char_List_to_Int_List</code></a>, <a href="#value-char-to-int"><code>char_to_Int</code></a>, <a href="#value-cmp-char"><code>cmp_Char</code></a>, <a href="#value-eq-ignore-ascii-case"><code>eq_ignore_ascii_case</code></a>, <a href="#value-from-digit"><code>from_digit</code></a>, <a href="#value-int-list-to-char-list"><code>int_List_to_Char_List</code></a>, <a href="#value-int-list-to-string"><code>int_List_to_String</code></a>, <a href="#value-int-to-char"><code>int_to_Char</code></a>, <a href="#value-is-ascii"><code>is_ascii</code></a>, <a href="#value-is-ascii-alnum"><code>is_ascii_alnum</code></a>, <a href="#value-is-ascii-alpha"><code>is_ascii_alpha</code></a>, <a href="#value-is-ascii-control"><code>is_ascii_control</code></a>, <a href="#value-is-ascii-digit"><code>is_ascii_digit</code></a>, <a href="#value-is-ascii-hex"><code>is_ascii_hex</code></a>, <a href="#value-is-ascii-lower"><code>is_ascii_lower</code></a>, <a href="#value-is-ascii-punctuation"><code>is_ascii_punctuation</code></a>, <a href="#value-is-ascii-upper"><code>is_ascii_upper</code></a>, <a href="#value-is-ascii-whitespace"><code>is_ascii_whitespace</code></a>, <a href="#value-is-scalar-value"><code>is_scalar_value</code></a>, <a href="#value-last-string"><code>last_String</code></a>, <a href="#value-max-value-char"><code>max_value_Char</code></a>, <a href="#value-range-char"><code>range_Char</code></a>, <a href="#value-string-to-char"><code>string_to_Char</code></a>, <a href="#value-string-to-char-list"><code>string_to_Char_List</code></a>, <a href="#value-string-to-int-list"><code>string_to_Int_List</code></a>, <a href="#value-to-ascii-lower-case"><code>to_ascii_lower_case</code></a>, <a href="#value-to-ascii-upper-case"><code>to_ascii_upper_case</code></a>, <a href="#value-to-digit"><code>to_digit</code></a>, <a href="#value-utf8-length"><code>utf8_length</code></a></li>
+  <li>Values: <a href="#value-char-dict"><code>char_Dict</code></a>, <a href="#value-char-list-to-int-list"><code>char_List_to_Int_List</code></a>, <a href="#value-char-set"><code>char_Set</code></a>, <a href="#value-char-to-int"><code>char_to_Int</code></a>, <a href="#value-cmp-char"><code>cmp_Char</code></a>, <a href="#value-eq-ignore-ascii-case"><code>eq_ignore_ascii_case</code></a>, <a href="#value-from-digit"><code>from_digit</code></a>, <a href="#value-int-list-to-char-list"><code>int_List_to_Char_List</code></a>, <a href="#value-int-list-to-string"><code>int_List_to_String</code></a>, <a href="#value-int-to-char"><code>int_to_Char</code></a>, <a href="#value-is-ascii"><code>is_ascii</code></a>, <a href="#value-is-ascii-alnum"><code>is_ascii_alnum</code></a>, <a href="#value-is-ascii-alpha"><code>is_ascii_alpha</code></a>, <a href="#value-is-ascii-control"><code>is_ascii_control</code></a>, <a href="#value-is-ascii-digit"><code>is_ascii_digit</code></a>, <a href="#value-is-ascii-hex"><code>is_ascii_hex</code></a>, <a href="#value-is-ascii-lower"><code>is_ascii_lower</code></a>, <a href="#value-is-ascii-punctuation"><code>is_ascii_punctuation</code></a>, <a href="#value-is-ascii-upper"><code>is_ascii_upper</code></a>, <a href="#value-is-ascii-whitespace"><code>is_ascii_whitespace</code></a>, <a href="#value-is-scalar-value"><code>is_scalar_value</code></a>, <a href="#value-last-string"><code>last_String</code></a>, <a href="#value-max-value-char"><code>max_value_Char</code></a>, <a href="#value-range-char"><code>range_Char</code></a>, <a href="#value-string-to-char"><code>string_to_Char</code></a>, <a href="#value-string-to-char-list"><code>string_to_Char_List</code></a>, <a href="#value-string-to-int-list"><code>string_to_Int_List</code></a>, <a href="#value-to-ascii-lower-case"><code>to_ascii_lower_case</code></a>, <a href="#value-to-ascii-upper-case"><code>to_ascii_upper_case</code></a>, <a href="#value-to-digit"><code>to_digit</code></a>, <a href="#value-utf8-length"><code>utf8_length</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-char-dict"></a>
@@ -235,6 +237,12 @@ Try
 <p>Returns the Unicode code point of each character in <code>chars</code>, in order.</p>
 <p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def char_List_to_Int_List(chars: List[Char]) -&gt; List[Int]
+</code></pre>
+<a id="value-char-set"></a>
+<h3><a href="#char-set" name="char-set" class="anchor"><span class="anchor-link"></span></a><code>char_Set</code></h3>
+<p>An empty set of <code>Char</code> items, ordered by code point.</p>
+<p>references: <a href="Predef.html#type-char"><code>Char</code></a>, <a href="Predef.html#type-set"><code>Set</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">char_Set: Set[Char]
 </code></pre>
 <a id="value-char-to-int"></a>
 <h3><a href="#char-to-int" name="char-to-int" class="anchor"><span class="anchor-link"></span></a><code>char_to_Int</code></h3>

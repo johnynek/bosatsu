@@ -10,7 +10,7 @@ source code:
 ## Index
 
 - Values: [`char_Dict`](#value-char-dict), [`char_List_to_Int_List`](#value-char-list-to-int-list),
-[`char_to_Int`](#value-char-to-int), [`cmp_Char`](#value-cmp-char),
+[`char_Set`](#value-char-set), [`char_to_Int`](#value-char-to-int), [`cmp_Char`](#value-cmp-char),
 [`eq_ignore_ascii_case`](#value-eq-ignore-ascii-case), [`from_digit`](#value-from-digit),
 [`int_List_to_Char_List`](#value-int-list-to-char-list),
 [`int_List_to_String`](#value-int-list-to-string), [`int_to_Char`](#value-int-to-char),
@@ -51,6 +51,18 @@ references: [`Char`](Predef.html#type-char), [`Int`](Predef.html#type-int), [`Li
 
 ```bosatsu
 def char_List_to_Int_List(chars: List[Char]) -> List[Int]
+```
+
+<a id="value-char-set"></a>
+
+### `char_Set`
+
+An empty set of `Char` items, ordered by code point.
+
+references: [`Char`](Predef.html#type-char), [`Set`](Predef.html#type-set)
+
+```bosatsu
+char_Set: Set[Char]
 ```
 
 <a id="value-char-to-int"></a>

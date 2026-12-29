@@ -14,8 +14,9 @@ source code:
 [`cmp_Float64`](#value-cmp-float64), [`copy_sign`](#value-copy-sign), [`cos`](#value-cos),
 [`cosh`](#value-cosh), [`divf`](#value-divf), [`eq_Float64`](#value-eq-float64),
 [`exp`](#value-exp), [`float32_bits_to_Float64`](#value-float32-bits-to-float64),
-[`float64_Dict`](#value-float64-dict), [`float64_bits_to_Int`](#value-float64-bits-to-int),
-[`float64_to_Int`](#value-float64-to-int), [`float64_to_String`](#value-float64-to-string),
+[`float64_Dict`](#value-float64-dict), [`float64_Set`](#value-float64-set),
+[`float64_bits_to_Int`](#value-float64-bits-to-int), [`float64_to_Int`](#value-float64-to-int),
+[`float64_to_String`](#value-float64-to-string),
 [`float64_to_float32_bits`](#value-float64-to-float32-bits), [`floor`](#value-floor),
 [`hypot`](#value-hypot), [`inf`](#value-inf), [`int_bits_to_Float64`](#value-int-bits-to-float64),
 [`int_to_Float64`](#value-int-to-float64), [`is_finite`](#value-is-finite),
@@ -246,6 +247,19 @@ references: [`Dict`](../Predef.html#type-dict), [`Float64`](../Predef.html#type-
 
 ```bosatsu
 float64_Dict: forall a: *. Dict[Float64, a]
+```
+
+<a id="value-float64-set"></a>
+
+### `float64_Set`
+
+An empty set of `Float64` items, ordered by `cmp_Float64`. All NaN values
+are one item, and so are `-0.0` and `0.0`.
+
+references: [`Float64`](../Predef.html#type-float64), [`Set`](../Predef.html#type-set)
+
+```bosatsu
+float64_Set: Set[Float64]
 ```
 
 <a id="value-float64-bits-to-int"></a>

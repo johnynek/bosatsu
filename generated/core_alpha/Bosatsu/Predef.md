@@ -16,45 +16,50 @@ github.base_url=
 [`Fn24`](#type-fn24), [`Fn25`](#type-fn25), [`Fn26`](#type-fn26), [`Fn27`](#type-fn27),
 [`Fn28`](#type-fn28), [`Fn29`](#type-fn29), [`Fn30`](#type-fn30), [`Fn31`](#type-fn31),
 [`Fn32`](#type-fn32), [`Int`](#type-int), [`List`](#type-list), [`Option`](#type-option),
-[`Order`](#type-order), [`String`](#type-string), [`Test`](#type-test), [`Tuple1`](#type-tuple1),
-[`Tuple2`](#type-tuple2), [`Tuple3`](#type-tuple3), [`Tuple4`](#type-tuple4),
-[`Tuple5`](#type-tuple5), [`Tuple6`](#type-tuple6), [`Tuple7`](#type-tuple7),
-[`Tuple8`](#type-tuple8), [`Tuple9`](#type-tuple9), [`Tuple10`](#type-tuple10),
-[`Tuple11`](#type-tuple11), [`Tuple12`](#type-tuple12), [`Tuple13`](#type-tuple13),
-[`Tuple14`](#type-tuple14), [`Tuple15`](#type-tuple15), [`Tuple16`](#type-tuple16),
-[`Tuple17`](#type-tuple17), [`Tuple18`](#type-tuple18), [`Tuple19`](#type-tuple19),
-[`Tuple20`](#type-tuple20), [`Tuple21`](#type-tuple21), [`Tuple22`](#type-tuple22),
-[`Tuple23`](#type-tuple23), [`Tuple24`](#type-tuple24), [`Tuple25`](#type-tuple25),
-[`Tuple26`](#type-tuple26), [`Tuple27`](#type-tuple27), [`Tuple28`](#type-tuple28),
-[`Tuple29`](#type-tuple29), [`Tuple30`](#type-tuple30), [`Tuple31`](#type-tuple31),
-[`Tuple32`](#type-tuple32), [`Unit`](#type-unit)
-- Values: [`add`](#value-add), [`add_key`](#value-add-key), [`addf`](#value-addf),
+[`Order`](#type-order), [`Set`](#type-set), [`String`](#type-string), [`Test`](#type-test),
+[`Tuple1`](#type-tuple1), [`Tuple2`](#type-tuple2), [`Tuple3`](#type-tuple3),
+[`Tuple4`](#type-tuple4), [`Tuple5`](#type-tuple5), [`Tuple6`](#type-tuple6),
+[`Tuple7`](#type-tuple7), [`Tuple8`](#type-tuple8), [`Tuple9`](#type-tuple9),
+[`Tuple10`](#type-tuple10), [`Tuple11`](#type-tuple11), [`Tuple12`](#type-tuple12),
+[`Tuple13`](#type-tuple13), [`Tuple14`](#type-tuple14), [`Tuple15`](#type-tuple15),
+[`Tuple16`](#type-tuple16), [`Tuple17`](#type-tuple17), [`Tuple18`](#type-tuple18),
+[`Tuple19`](#type-tuple19), [`Tuple20`](#type-tuple20), [`Tuple21`](#type-tuple21),
+[`Tuple22`](#type-tuple22), [`Tuple23`](#type-tuple23), [`Tuple24`](#type-tuple24),
+[`Tuple25`](#type-tuple25), [`Tuple26`](#type-tuple26), [`Tuple27`](#type-tuple27),
+[`Tuple28`](#type-tuple28), [`Tuple29`](#type-tuple29), [`Tuple30`](#type-tuple30),
+[`Tuple31`](#type-tuple31), [`Tuple32`](#type-tuple32), [`Unit`](#type-unit)
+- Values: [`add`](#value-add), [`add_Set`](#value-add-set), [`add_all_Dict`](#value-add-all-dict),
+[`add_all_Set`](#value-add-all-set), [`add_key`](#value-add-key), [`addf`](#value-addf),
 [`and`](#value-and), [`and_Int`](#value-and-int), [`build_List`](#value-build-list),
 [`char_List_to_String`](#value-char-list-to-string), [`char_to_Int`](#value-char-to-int),
 [`char_to_String`](#value-char-to-string), [`clear_Dict`](#value-clear-dict),
-[`cmp_Bool`](#value-cmp-bool), [`cmp_Char`](#value-cmp-char),
+[`clear_Set`](#value-clear-set), [`cmp_Bool`](#value-cmp-bool), [`cmp_Char`](#value-cmp-char),
 [`cmp_Comparison`](#value-cmp-comparison), [`cmp_Float64`](#value-cmp-float64),
 [`cmp_Int`](#value-cmp-int), [`cmp_String`](#value-cmp-string), [`concat`](#value-concat),
-[`concat_String`](#value-concat-string), [`div`](#value-div), [`div_mod`](#value-div-mod),
-[`divf`](#value-divf), [`empty_Dict`](#value-empty-dict), [`eq_Bool`](#value-eq-bool),
-[`eq_Char`](#value-eq-char), [`eq_Comparison`](#value-eq-comparison),
-[`eq_Float64`](#value-eq-float64), [`eq_Int`](#value-eq-int), [`eq_String`](#value-eq-string),
-[`flat_map_List`](#value-flat-map-list), [`foldl_List`](#value-foldl-list),
-[`foldr_List`](#value-foldr-list), [`gcd_Int`](#value-gcd-int), [`get_key`](#value-get-key),
-[`implies`](#value-implies), [`int_Dict`](#value-int-dict), [`int_to_Char`](#value-int-to-char),
+[`concat_String`](#value-concat-string), [`contains_Set`](#value-contains-set), [`div`](#value-div),
+[`div_mod`](#value-div-mod), [`divf`](#value-divf), [`empty_Dict`](#value-empty-dict),
+[`empty_Set`](#value-empty-set), [`eq_Bool`](#value-eq-bool), [`eq_Char`](#value-eq-char),
+[`eq_Comparison`](#value-eq-comparison), [`eq_Float64`](#value-eq-float64),
+[`eq_Int`](#value-eq-int), [`eq_String`](#value-eq-string), [`flat_map_List`](#value-flat-map-list),
+[`foldl_List`](#value-foldl-list), [`foldr_List`](#value-foldr-list), [`gcd_Int`](#value-gcd-int),
+[`get_key`](#value-get-key), [`implies`](#value-implies), [`int_Dict`](#value-int-dict),
+[`int_Set`](#value-int-set), [`int_to_Char`](#value-int-to-char),
 [`int_to_String`](#value-int-to-string), [`items`](#value-items),
-[`length_List`](#value-length-list), [`length_String`](#value-length-string),
-[`map_List`](#value-map-list), [`mod_Int`](#value-mod-int), [`mul`](#value-mul),
-[`mulf`](#value-mulf), [`not`](#value-not), [`not_Int`](#value-not-int), [`or`](#value-or),
-[`or_Int`](#value-or-int), [`partition_String`](#value-partition-string),
-[`popcount_Int`](#value-popcount-int), [`range`](#value-range), [`remove_key`](#value-remove-key),
-[`replicate_List`](#value-replicate-list), [`reverse`](#value-reverse),
-[`reverse_concat`](#value-reverse-concat), [`rpartition_String`](#value-rpartition-string),
+[`length_List`](#value-length-list), [`length_Set`](#value-length-set),
+[`length_String`](#value-length-string), [`map_List`](#value-map-list), [`mod_Int`](#value-mod-int),
+[`mul`](#value-mul), [`mulf`](#value-mulf), [`not`](#value-not), [`not_Int`](#value-not-int),
+[`or`](#value-or), [`or_Int`](#value-or-int), [`partition_String`](#value-partition-string),
+[`popcount_Int`](#value-popcount-int), [`range`](#value-range), [`remove_Set`](#value-remove-set),
+[`remove_all_Dict`](#value-remove-all-dict), [`remove_all_Set`](#value-remove-all-set),
+[`remove_key`](#value-remove-key), [`replicate_List`](#value-replicate-list),
+[`reverse`](#value-reverse), [`reverse_concat`](#value-reverse-concat),
+[`rpartition_String`](#value-rpartition-string), [`set_to_List`](#value-set-to-list),
 [`shift_left_Int`](#value-shift-left-int), [`shift_right_Int`](#value-shift-right-int),
 [`string_Dict`](#value-string-dict), [`string_Order`](#value-string-order),
-[`string_to_Int`](#value-string-to-int), [`sub`](#value-sub), [`subf`](#value-subf),
-[`tail_or_empty_String`](#value-tail-or-empty-string), [`trace`](#value-trace),
-[`uncons_String`](#value-uncons-string), [`xor`](#value-xor), [`xor_Int`](#value-xor-int)
+[`string_Set`](#value-string-set), [`string_to_Int`](#value-string-to-int), [`sub`](#value-sub),
+[`subf`](#value-subf), [`tail_or_empty_String`](#value-tail-or-empty-string),
+[`trace`](#value-trace), [`uncons_String`](#value-uncons-string), [`xor`](#value-xor),
+[`xor_Int`](#value-xor-int)
 
 ## Types
 
@@ -1028,13 +1033,14 @@ type Option[a: +*]
 
 ### `Order[a]`
 
-A way to order values of type `a`, used to build a `Dict`.
+A way to order values of type `a`, used to build a `Dict` or a `Set`.
 `to_Fn(left, right)` compares two values, as `cmp_Int` does.
 
 The function must be a total order. Swapping its arguments swaps `LT` and
 `GT`, a value compares `EQ` with itself, and if `x` is not after `y` and
 `y` is not after `z`, then `x` is not after `z`. The compiler cannot check
-this, and a `Dict` built with any other function can lose its keys.
+this, and a `Dict` or `Set` built with any other function can lose its
+keys or items.
 
 ```bosatsu
 type Order[a: -*]
@@ -1043,6 +1049,27 @@ type Order[a: -*]
 #### Constructors
 
 - `Order(to_Fn: (a, a) -> Comparison)`
+
+<a id="type-set"></a>
+
+### `Set[a]`
+
+An immutable set of items of type `a`. `{"a", "b"}` makes one with
+`String` items. For other items, end the literal with a set to start
+from, as in `{1, 2, ..int_Set}`, or call `empty_Set`.
+
+Each item appears once, and the items are kept in the order of the
+`Order` the set was made with. Two items that the order says are `EQ` are
+the same item, so the set holds only one of them. `add_Set`, `remove_Set`
+and `contains_Set` take time proportional to the logarithm of the number
+of items. An update returns a new set that shares most of the old one,
+which does not change.
+
+`Bosatsu/Set` has functions that take two sets, such as `union_Set`.
+
+```bosatsu
+type Set[a: *]
+```
 
 <a id="type-string"></a>
 
@@ -2498,6 +2525,64 @@ references: [`Int`](#type-int)
 def add(a: Int, b: Int) -> Int
 ```
 
+<a id="value-add-set"></a>
+
+### `add_Set`
+
+Returns `set` with `item` added. If the set already held an item that
+compares `EQ` to `item`, the new item replaces it and the length does not
+change. Every other item is unchanged, and `contains_Set` with this
+`item` on the result gives `True`.
+
+references: [`Set`](#type-set)
+
+```bosatsu
+def add_Set[a](set: Set[a], item: a) -> Set[a]
+```
+
+<a id="value-add-all-dict"></a>
+
+### `add_all_Dict`
+
+Returns `dict` with every `(key, value)` pair of `items` added, in list
+order. It is the same as calling `add_key` once for each pair, so a pair
+replaces an earlier entry with the same key, whether that entry came from
+`dict` or from earlier in `items`. An empty list gives `dict` back.
+
+`left.add_all_Dict(right.items())` holds the entries of both
+dictionaries, with the value from `right` for a key they share.
+
+Each pair costs one `add_key`: time proportional to the logarithm of the
+number of entries. Prefer it to a fold with `add_key` for a whole list,
+since it does the same work on the tree without building a `Dict` for
+each step.
+
+references: [`Dict`](#type-dict), [`List`](#type-list), [`Tuple2`](#type-tuple2)
+
+```bosatsu
+def add_all_Dict[a, b](dict: Dict[a, b], items: List[(a, b)]) -> Dict[a, b]
+```
+
+<a id="value-add-all-set"></a>
+
+### `add_all_Set`
+
+Returns `set` with every item of `items` added, in list order. It is the
+same as calling `add_Set` once for each item, so of two items that
+compare `EQ` the result holds the later one. An empty list gives `set`
+back.
+
+Each item costs one `add_Set`: time proportional to the logarithm of the
+number of items. Prefer it to a fold with `add_Set` for a whole list,
+since it does the same work on the tree without building a `Set` for
+each step.
+
+references: [`List`](#type-list), [`Set`](#type-set)
+
+```bosatsu
+def add_all_Set[a](set: Set[a], items: List[a]) -> Set[a]
+```
+
 <a id="value-add-key"></a>
 
 ### `add_key`
@@ -2622,6 +2707,19 @@ references: [`Dict`](#type-dict)
 def clear_Dict[a, b](dict: Dict[a, b]) -> Dict[a, b]
 ```
 
+<a id="value-clear-set"></a>
+
+### `clear_Set`
+
+Returns a set with no items that orders its items as `set` does. Use it
+to build a new set with the order of one you were given.
+
+references: [`Set`](#type-set)
+
+```bosatsu
+def clear_Set[a](set: Set[a]) -> Set[a]
+```
+
 <a id="value-cmp-bool"></a>
 
 ### `cmp_Bool`
@@ -2730,6 +2828,19 @@ references: [`List`](#type-list), [`String`](#type-string)
 def concat_String(items: List[String]) -> String
 ```
 
+<a id="value-contains-set"></a>
+
+### `contains_Set`
+
+Returns `True` if `set` holds an item that compares `EQ` to `item` in the
+order of the set. An empty set gives `False`.
+
+references: [`Bool`](#type-bool), [`Set`](#type-set)
+
+```bosatsu
+def contains_Set[a](set: Set[a], item: a) -> Bool
+```
+
 <a id="value-div"></a>
 
 ### `div`
@@ -2783,6 +2894,20 @@ references: [`Dict`](#type-dict), [`Order`](#type-order)
 
 ```bosatsu
 def empty_Dict[a](comp: Order[a]) -> forall b: *. Dict[a, b]
+```
+
+<a id="value-empty-set"></a>
+
+### `empty_Set`
+
+Returns a set with no items whose items are ordered by `comp`. Two items
+that `comp` says are `EQ` are the same item. Every set made from this one
+by adding and removing items uses the same order.
+
+references: [`Order`](#type-order), [`Set`](#type-set)
+
+```bosatsu
+def empty_Set[a](comp: Order[a]) -> Set[a]
 ```
 
 <a id="value-eq-bool"></a>
@@ -2973,6 +3098,18 @@ references: [`Dict`](#type-dict), [`Int`](#type-int)
 int_Dict: forall a: *. Dict[Int, a]
 ```
 
+<a id="value-int-set"></a>
+
+### `int_Set`
+
+An empty set of `Int` items, ordered by `cmp_Int`.
+
+references: [`Int`](#type-int), [`Set`](#type-set)
+
+```bosatsu
+int_Set: Set[Int]
+```
+
 <a id="value-int-to-char"></a>
 
 ### `int_to_Char`
@@ -3024,6 +3161,19 @@ references: [`Int`](#type-int), [`List`](#type-list)
 
 ```bosatsu
 def length_List[a](lst: List[a]) -> Int
+```
+
+<a id="value-length-set"></a>
+
+### `length_Set`
+
+Returns the number of items in `set`. The result is never negative. The
+set keeps its length, so this takes constant time however large it is.
+
+references: [`Int`](#type-int), [`Set`](#type-set)
+
+```bosatsu
+def length_Set[a](set: Set[a]) -> Int
 ```
 
 <a id="value-length-string"></a>
@@ -3194,6 +3344,53 @@ references: [`Int`](#type-int), [`List`](#type-list)
 def range(exclusiveUpper: Int) -> List[Int]
 ```
 
+<a id="value-remove-set"></a>
+
+### `remove_Set`
+
+Returns `set` without the item that compares `EQ` to `item`. Every other
+item is unchanged. If there is no such item, the result has the same
+items as `set`.
+
+references: [`Set`](#type-set)
+
+```bosatsu
+def remove_Set[a](set: Set[a], item: a) -> Set[a]
+```
+
+<a id="value-remove-all-dict"></a>
+
+### `remove_all_Dict`
+
+Returns `dict` without the entries for the keys in `keys`. It is the same
+as calling `remove_key` once for each key. A key with no entry is skipped,
+so `keys` may name a key twice or name keys that `dict` never held. Every
+other entry is unchanged. Each key costs one `remove_key`: time
+proportional to the logarithm of the number of entries.
+
+references: [`Dict`](#type-dict), [`List`](#type-list)
+
+```bosatsu
+def remove_all_Dict[a, b](dict: Dict[a, b], keys: List[a]) -> Dict[a, b]
+```
+
+<a id="value-remove-all-set"></a>
+
+### `remove_all_Set`
+
+Returns `set` without the items that compare `EQ` to an item of `items`.
+It is the same as calling `remove_Set` once for each item. An item that
+the set does not hold is skipped, so `items` may repeat an item or hold
+items that were never in `set`. Every other item is unchanged. Each item
+costs one `remove_Set`: time proportional to the logarithm of the number
+of items.
+
+references: [`List`](#type-list), [`Set`](#type-set)
+
+```bosatsu
+def remove_all_Set[a](set: Set[a], items: List[a]) -> Set[a]
+```
+
 <a id="value-remove-key"></a>
 
 ### `remove_key`
@@ -3266,6 +3463,21 @@ references: [`Option`](#type-option), [`String`](#type-string), [`Tuple2`](#type
 def rpartition_String(arg: String, sep: String) -> Option[(String, String)]
 ```
 
+<a id="value-set-to-list"></a>
+
+### `set_to_List`
+
+Returns the items of `set` from least to greatest in the order the set
+was made with, so a set made with a reversed `cmp_Int` lists its largest
+integer first. No two items of the list compare `EQ`, and its length is
+`length_Set(set)`. It takes time proportional to that length.
+
+references: [`List`](#type-list), [`Set`](#type-set)
+
+```bosatsu
+def set_to_List[a](set: Set[a]) -> List[a]
+```
+
 <a id="value-shift-left-int"></a>
 
 ### `shift_left_Int`
@@ -3316,12 +3528,26 @@ string_Dict: forall a: *. Dict[String, a]
 
 ### `string_Order`
 
-The `Order` of `cmp_String`. The dictionary literal `{}` uses it.
+The `Order` of `cmp_String`. A dictionary or set literal with no `..base`,
+such as `{}` or `{"a", "b"}`, uses it.
 
 references: [`Order`](#type-order), [`String`](#type-string)
 
 ```bosatsu
 string_Order: Order[String]
+```
+
+<a id="value-string-set"></a>
+
+### `string_Set`
+
+An empty set of `String` items, ordered by `cmp_String`. A set literal
+with no `..base`, such as `{"a", "b"}`, starts from it.
+
+references: [`Set`](#type-set), [`String`](#type-string)
+
+```bosatsu
+string_Set: Set[String]
 ```
 
 <a id="value-string-to-int"></a>

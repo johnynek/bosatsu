@@ -115,6 +115,7 @@ Try
       <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
@@ -178,6 +179,7 @@ Try
       <li><a href="language_values.html#character-literals" class="header">Character literals</a></li>
       <li><a href="language_values.html#lists-and-list-comprehensions" class="header">Lists and list comprehensions</a></li>
       <li><a href="language_values.html#dictionary-literals-and-comprehensions" class="header">Dictionary literals and comprehensions</a></li>
+      <li><a href="language_values.html#set-literals-and-comprehensions" class="header">Set literals and comprehensions</a></li>
     </ul></li>
     <li><a href="language_values.html#bindings" class="header">Bindings</a>
     <ul>
@@ -268,6 +270,61 @@ comprehension = {&quot;k&quot;: n for n in [1, 2]}
 explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&quot;, 2)
 </code></pre>
 <p>Earlier versions kept the first value when a literal repeated a key, while comprehensions kept the last. A literal that relied on that should drop its later duplicate entries.</p>
+<p>To add or remove a whole list at once, use <code>add_all_Dict</code> and <code>remove_all_Dict</code>. Each gives the same result as a chain of <code>add_key</code> or <code>remove_key</code> calls. Removing a key that has no entry changes nothing.</p>
+<pre class="prettyprint"><code class="language-bosatsu">more_ages = ages.add_all_Dict([(&quot;cat&quot;, 5), (&quot;dog&quot;, 13)])
+fewer_ages = more_ages.remove_all_Dict([&quot;mammoth&quot;, &quot;emu&quot;])
+# fewer_ages.items() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13)]
+</code></pre>
+<h3><a href="#set-literals-and-comprehensions" name="set-literals-and-comprehensions" class="anchor"><span class="anchor-link"></span></a>Set literals and comprehensions</h3>
+<p>A <code>Set[a]</code> holds items of type <code>a</code>, each one at most once, in increasing order. Write the items in braces with no colons. Like dictionaries, set literals and comprehensions default to <code>String</code> items.</p>
+<pre class="prettyprint"><code class="language-bosatsu">colors = {&quot;red&quot;, &quot;green&quot;, &quot;red&quot;}
+# colors.set_to_List() is [&quot;green&quot;, &quot;red&quot;]
+</code></pre>
+<p>Braces hold either entries or items. <code>{&quot;red&quot;: 1, &quot;green&quot;}</code> does not parse. <code>{}</code> is always the empty dictionary, so start an empty set from <code>string_Set</code>, <code>int_Set</code> or <code>empty_Set</code>.</p>
+<p>A trailing <code>..base</code> follows the same rules as in a dictionary. The new set takes the ordering of the base and keeps its items. For integer items, start with <code>int_Set</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">primes = {2, 3, 5, 7, ..int_Set}
+more_primes = {11, 13, ..primes}
+evens = {i for i in range(10) if eq_Int(mod_Int(i, 2), 0), ..int_Set}
+# evens.set_to_List() is [0, 2, 4, 6, 8]
+</code></pre>
+<p>Pass an <code>Order</code> to <code>empty_Set</code> to choose your own ordering. <code>char_Set</code>, <code>int64_Set</code> and <code>float64_Set</code> are exported beside the empty dictionaries above.</p>
+<pre class="prettyprint"><code class="language-bosatsu">countdown = {1, 2, 3, ..empty_Set(descending)}
+# countdown.set_to_List() is [3, 2, 1]
+</code></pre>
+<p>A literal adds its items in order, like chained <code>add_Set</code> calls. When the ordering compares two items as equal, the set keeps the later one.</p>
+<p>These functions are available from Predef. Each returns a new value and leaves <code>primes</code> unchanged.</p>
+<pre class="prettyprint"><code class="language-bosatsu">has_five = primes.contains_Set(5)   # True
+count = primes.length_Set()         # 4
+with_eleven = primes.add_Set(11)
+odd_primes = primes.remove_Set(2)
+few = primes.remove_all_Set([5, 7, 11])
+# few.set_to_List() is [2, 3]
+several = few.add_all_Set([5, 5, 13])
+# several.set_to_List() is [2, 3, 5, 13]
+</code></pre>
+<p><code>clear_Set(primes)</code> gives an empty set with the ordering of <code>primes</code>.</p>
+<p>Import the functions that combine two sets from <a href="generated/core_alpha/Bosatsu/Set.html"><code>Bosatsu/Set</code></a>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Set import (union_Set, intersection_Set, difference_Set,
+  symmetric_difference_Set, is_subset_Set, eq_Set, filter_Set)
+
+either = union_Set(primes, evens)
+# either.set_to_List() is [0, 2, 3, 4, 5, 6, 7, 8]
+both = intersection_Set(primes, evens)
+# both.set_to_List() is [2]
+only_primes = difference_Set(primes, evens)
+# only_primes.set_to_List() is [3, 5, 7]
+one_side = symmetric_difference_Set(primes, evens)
+# one_side.set_to_List() is [0, 3, 4, 5, 6, 7, 8]
+small_primes = filter_Set(primes, p -&gt; cmp_Int(p, 5) matches LT)
+# small_primes.set_to_List() is [2, 3]
+both_are_prime = is_subset_Set(both, primes)    # True
+same_items = eq_Set({3, 2, ..int_Set}, few)     # True
+</code></pre>
+<p>Every set carries its own ordering, and the type <code>Set[Int]</code> does not say which one. Give both arguments of these functions the same ordering. The result always has the ordering of the left argument. If the orderings differ, the result is still a well-formed set, but the items it holds can depend on which argument is larger.</p>
+<p>Intersection, difference and <code>is_subset_Set</code> walk the smaller set and search the larger one. <code>union_Set</code> and <code>symmetric_difference_Set</code> update the left set once for every item of the right one, so put the smaller set on the right.</p>
+<p><code>Bosatsu/Json</code> has a constructor that is also named <code>Set</code>. An import replaces the Predef name, so a package with <code>from Bosatsu/Json import Set</code> cannot write the type <code>Set[Int]</code>. Set literals and the functions above still work there. To write the type, rename one of the two.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Json import Set as Present
+</code></pre>
 <h2><a href="#bindings" name="bindings" class="anchor"><span class="anchor-link"></span></a>Bindings</h2>
 <p>Value names start with a lowercase letter. A new binding can reuse a name in scope. This is called <em>shadowing</em>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def increment_by_2(x):

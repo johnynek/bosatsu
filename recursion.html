@@ -115,6 +115,7 @@ Try
       <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
@@ -418,7 +419,7 @@ def count(t: Tree) -&gt; Int:
 <p>Recur on tree subtrees (<code>left</code>, <code>right</code>) instead of list tails.</p>
 <p>This style is especially useful when the tree-like structure is kept balanced. In that case, recursive depth is logarithmic in input size (<code>O(log n)</code>), so deep recursion risk is much lower. Many balanced tree-shaped data structures can use this pattern.</p>
 <p>This is again structural/well-founded recursion, with the tree structure supplying the decrease relation.</p>
-<p>From <code>Predef</code> (the balanced tree behind <code>Dict</code>):</p>
+<p>From <code>Predef</code> (the balanced tree behind <code>Dict</code> and <code>Set</code>):</p>
 <pre class="prettyprint"><code class="language-bosatsu">def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -&gt; b) -&gt; b:
   recur t:
     case Empty: right_v
