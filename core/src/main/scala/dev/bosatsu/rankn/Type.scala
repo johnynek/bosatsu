@@ -3219,17 +3219,24 @@ object Type {
     (1 to MaxArity).iterator.map(i => s"Tuple$i()").mkString("", ",\n", ",\n") +
       (1 to MaxArity).iterator.map(tupleCodeGen).mkString("\n")
 
-  val builtInKinds: Map[Type.Const.Defined, Kind] =
-    (FnType.FnKinds ::: Tuple.Kinds ::: List(
-      BoolType -> Kind.Type,
-      DictType -> Kind(Kind.Type.in, Kind.Type.co),
-      IntType -> Kind.Type,
-      Int64Type -> Kind.Type,
-      Float64Type -> Kind.Type,
-      ListType -> Kind(Kind.Type.co),
-      StrType -> Kind.Type,
-      CharType -> Kind.Type,
-      UnitType -> Kind.Type
-    )).map { case (t, k) => (t.tpe.toDefined, k) }.toMap
+  def builtInKinds: Map[Type.Const.Defined, Kind] = BuiltIn.kinds
+
+  // Tuple's initializer needs Type, so Type's must not need Tuple: with a
+  // cycle, a thread that starts at Tuple reads a value that is still null, and
+  // two threads that start at opposite ends deadlock. What needs both is here.
+  private object BuiltIn {
+    val kinds: Map[Type.Const.Defined, Kind] =
+      (FnType.FnKinds ::: Tuple.Kinds ::: List(
+        BoolType -> Kind.Type,
+        DictType -> Kind(Kind.Type.in, Kind.Type.co),
+        IntType -> Kind.Type,
+        Int64Type -> Kind.Type,
+        Float64Type -> Kind.Type,
+        ListType -> Kind(Kind.Type.co),
+        StrType -> Kind.Type,
+        CharType -> Kind.Type,
+        UnitType -> Kind.Type
+      )).map { case (t, k) => (t.tpe.toDefined, k) }.toMap
+  }
 
 }
