@@ -60,4 +60,25 @@ PR.registerLangHandler(PR.sourceDecorator({
   multiLineStrings: true,
   types: /^[A-Z]\w*/
 }), ["bosatsu"]);
+
+// These fence languages otherwise use Prettify's generic code lexer,
+// which reads e.g. // in an unquoted YAML URL as a comment.
+PR.registerLangHandler(PR.sourceDecorator({
+  keywords: "true false null",
+  types: /^[\w-]+:(?!\S)/,
+  hashComments: true
+}), ["yaml"]);
+PR.registerLangHandler(PR.sourceDecorator({
+  keywords: "and break continue def elif else for if in load not or pass return False None True",
+  hashComments: true,
+  tripleQuotedStrings: true
+}), ["starlark"]);
+PR.registerLangHandler(PR.sourceDecorator({
+  keywords: "syntax package import message enum oneof optional repeated reserved map " +
+    "bool bytes double float int32 int64 string uint32 uint64",
+  cStyleComments: true
+}), ["proto"]);
+PR.registerLangHandler(PR.sourceDecorator({
+  keywords: "def defn do fn if let nil true false"
+}), ["clojure"]);
 prettyPrint();
