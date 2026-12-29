@@ -43,12 +43,12 @@ module.exports = grammar({
   // expression, or a contextual keyword from a name, well after its start.
   conflicts: $ => [
     [$.comprehension, $.record],
+    [$._expression, $.record],
     [$.list, $.comprehension],
     [$.pattern, $.arguments],
-    [$._primary, $.record],
     [$.pattern, $.list],
     [$.quantified_type, $._identifier],
-    [$._expression, $.annotated_expression],
+    [$._unannotated, $.annotated_expression],
     [$.pattern, $._tuple_item],
     [$.tuple_block],
     [$.pattern, $._applied],
@@ -201,8 +201,9 @@ module.exports = grammar({
       ))
     ),
 
-    _expression: $ => choice(
-      $._applied, $.annotated_expression, $.infix_expression, $.matches_expression,
+    _expression: $ => choice($._unannotated, $.annotated_expression),
+    _unannotated: $ => choice(
+      $._applied, $.infix_expression, $.matches_expression,
       $.lambda, $.conditional, $.if_expression, $.match_expression
     ),
 
@@ -301,9 +302,13 @@ module.exports = grammar({
       optional(seq('if', field('condition', $._expression)))
     ),
 
+    // Braces hold the entries of a dictionary or a record, or the items of
+    // a set. An item has no type annotation of its own, because its colon
+    // would start the value of an entry. Declaration.parser also rejects a
+    // literal that mixes entries with items.
     record_constructor: $ => seq($.constructor, $.record),
     record: $ => delimited($, '{', choice(
-      $.record_entry, $.spread, $.comprehension, $._name, '...'
+      $.record_entry, $.spread, $.comprehension, $._unannotated, '...'
     ), '}'),
     record_entry: $ => seq(field('key', $._expression), ':', field('value', $._expression)),
     spread: $ => seq('..', $._expression),

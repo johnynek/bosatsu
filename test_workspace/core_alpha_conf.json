@@ -34,7 +34,8 @@
     "Bosatsu/Option",
     "Bosatsu/Prog",
     "Bosatsu/Prog/Concurrent",
-    "Bosatsu/Proto/Wire"
+    "Bosatsu/Proto/Wire",
+    "Bosatsu/Set"
   ],
   "all_packages": [
     ".*"

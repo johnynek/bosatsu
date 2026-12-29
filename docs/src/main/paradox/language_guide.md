@@ -27,6 +27,7 @@ or the [functional programming introduction](already_functional.html).
     <a id="character-literals" href="language_values.html#character-literals">characters</a>,
     <a id="lists-and-list-comprehensions" href="language_values.html#lists-and-list-comprehensions">lists</a>,
     <a id="dictionary-literals-and-comprehensions" href="language_values.html#dictionary-literals-and-comprehensions">dictionaries</a>,
+    <a href="language_values.html#set-literals-and-comprehensions">sets</a>,
     <a id="bindings" href="language_values.html#bindings">shadowing</a>,
     <a id="naming-style" href="language_values.html#naming-style">names</a> and
     <a id="block-expressions" href="language_values.html#block-expressions">blocks</a>

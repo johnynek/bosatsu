@@ -67,6 +67,17 @@ dict_laws = suite_Prop(
       kept = keys.for_all_List(k1 -> True if eq_Int(k1, k) else (d.get_key(k1) matches Some(_)))
       Assertion(kept, "removed ${int_to_String(k)} from:${show_keys(keys)}")
     )),
+    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "add_all_Dict is a fold of add_key", ((keys, more)) -> (
+      d = from_keys(keys)
+      pairs = more.map_List(k -> (k, k.add(1)))
+      folded = pairs.foldl_List(d, (d, (k, v)) -> d.add_key(k, v))
+      Assertion(eq_Dict(eq_Int, eq_Int)(d.add_all_Dict(pairs), folded), "added:${show_keys(more)} to:${show_keys(keys)}")
+    )),
+    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "remove_all_Dict is a fold of remove_key", ((keys, gone)) -> (
+      d = from_keys(keys)
+      folded = gone.foldl_List(d, remove_key)
+      Assertion(eq_Dict(eq_Int, eq_Int)(d.remove_all_Dict(gone), folded), "removed:${show_keys(gone)} from:${show_keys(keys)}")
+    )),
   ]
 )
 
@@ -92,5 +103,10 @@ tests = TestSuite("dict tests", [
   Assertion({.'b': 2, .'a': 1, ..char_Dict}.items() matches [(.'a', 1), (.'b', 2)], "character keys"),
   Assertion({large_key: 1, ..int64_Dict}.get_key(large_key) matches Some(1), "Int64 keys"),
   Assertion({.NaN: 1, 0.0: 2, ..float64_Dict}.get_key(-0.0) matches Some(2), "Float64 keys"),
+  Assertion(base.add_all_Dict([(2, "B"), (3, "c"), (3, "C")]).items() matches [(1, "a"), (2, "B"), (3, "C")], "add_all_Dict keeps the last value for a key"),
+  Assertion(base.add_all_Dict([]).items() matches [(1, "a"), (2, "b")], "adding no entries"),
+  Assertion(base.remove_all_Dict([2, 9, 2]).items() matches [(1, "a")], "remove_all_Dict ignores absent and repeated keys"),
+  Assertion(int_Dict.remove_all_Dict([1]).add_key(1, "a").items() matches [(1, "a")], "remove_all_Dict on an empty dictionary"),
+  Assertion(reversed.add_all_Dict([(3, 30)]).remove_all_Dict([2]).items() matches [(3, 30), (1, 10)], "bulk updates keep a custom order"),
   run_Prop(dict_laws, 100, 4242),
 ])

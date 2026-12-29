@@ -581,6 +581,81 @@ class ParserTest extends ParserTestBase {
     ).foreach(src => assert(parser.parseAll(src).isLeft, src))
   }
 
+  test("set literals and comprehensions round trip, with or without a base") {
+    val parser = Declaration.parser("").map(_.replaceRegions(emptyRegion))
+    List(
+      "{a}",
+      "{a, b, c}",
+      "{'red', 'green'}",
+      "{f(a), [b], (c, d)}",
+      "{{a}, {b: c}, {}}",
+      "{a, ..base}",
+      "{a .. base}",
+      "{a, b, ..empty_Set(ord)}",
+      "{x for x in xs}",
+      "{f(x) for x in xs if keep(x)}",
+      "{x for x in xs, ..base}",
+      "{x for (x, _) in pairs if keep(x), ..base}",
+      "{a, .. .NaN}"
+    ).foreach(roundTripExact(parser, _))
+    roundTrip(parser, "{a,}", lax = false)
+    roundTrip(parser, "{a, # comment\n b,\n .. base,\n}", lax = false)
+    roundTrip(
+      parser,
+      "{x for x in xs if keep(x),\n # comment\n ..base,}",
+      lax = false
+    )
+  }
+
+  test("braces with entries are a dict, with items a set, and empty a dict") {
+    val parser = Declaration.parser("").map(_.replaceRegions(emptyRegion))
+    def isSet(src: String): Boolean =
+      unsafeParse(parser, src) match {
+        case Declaration.SetDecl(_, _)  => true
+        case Declaration.DictDecl(_, _) => false
+        case other                      => fail(s"expected braces: $other")
+      }
+
+    List("{a}", "{a, b}", "{a for a in xs}", "{a, ..base}", "{a .. base}")
+      .foreach(src => assert(isSet(src), src))
+    List("{}", "{ }", "{a: b}", "{a : b}", "{a: b for a in xs}", "{a: b, ..base}")
+      .foreach(src => assert(!isSet(src), src))
+
+    unsafeParse(parser, "{a, b, ..base}") match {
+      case Declaration.SetDecl(ListLang.NonEmpty.Items(items), Some(from)) =>
+        assertEquals(items.length, 2)
+        assertEquals(from.region, emptyRegion)
+      case other => fail(s"missing set update source: $other")
+    }
+  }
+
+  test("sets cannot mix with dict entries, splice, or repeat a base") {
+    val parser = Declaration.parser("")
+    List(
+      "{a, b: c}",
+      "{a: b, c}",
+      "{a: b for a in xs, c}",
+      "{a for a in xs, b: c}",
+      "{a for a in xs, b}",
+      "{*a}",
+      "{a, *b}",
+      "{a, ..}",
+      "{a, ...base}",
+      "{a, ..base, b}",
+      "{a, ..base, ..other}",
+      "{a, ..base for a in xs}",
+      "{a for a in xs, ..base, ..other}"
+    ).foreach(src => assert(parser.parseAll(src).isLeft, src))
+
+    // The first element fixes the kind, and the error is at the element of
+    // the other kind: the parser does not go back and try the whole literal
+    // again as the other one.
+    expectFail(parser, "{a, b: c}", 5)
+    expectFail(parser, "{a: b, c}", 8)
+    // Only a `..base` can follow a comprehension.
+    expectFail(parser, "{a for a in xs, b}", 16)
+  }
+
   test("Declaration.toPattern rejects record constructor updates") {
     val ordinary = unsafeParse(Declaration.parser(""), "Foo { a: 1 }")
       .asInstanceOf[Declaration.NonBinding]

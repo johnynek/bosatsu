@@ -2613,11 +2613,20 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_applied"
+          "name": "_unannotated"
         },
         {
           "type": "SYMBOL",
           "name": "annotated_expression"
+        }
+      ]
+    },
+    "_unannotated": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_applied"
         },
         {
           "type": "SYMBOL",
@@ -3942,7 +3951,7 @@
                     },
                     {
                       "type": "SYMBOL",
-                      "name": "_name"
+                      "name": "_unannotated"
                     },
                     {
                       "type": "STRING",
@@ -3992,7 +4001,7 @@
                           },
                           {
                             "type": "SYMBOL",
-                            "name": "_name"
+                            "name": "_unannotated"
                           },
                           {
                             "type": "STRING",
@@ -5187,16 +5196,16 @@
       "record"
     ],
     [
+      "_expression",
+      "record"
+    ],
+    [
       "list",
       "comprehension"
     ],
     [
       "pattern",
       "arguments"
-    ],
-    [
-      "_primary",
-      "record"
     ],
     [
       "pattern",
@@ -5207,7 +5216,7 @@
       "_identifier"
     ],
     [
-      "_expression",
+      "_unannotated",
       "annotated_expression"
     ],
     [

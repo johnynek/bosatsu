@@ -28,6 +28,7 @@ export (
   popcount_Int64,
   cmp_Int64,
   int64_Dict,
+  int64_Set,
   eq_Int64,
   operator +,
   operator -,
@@ -161,6 +162,9 @@ external def eq_Int64(a: Int64, b: Int64) -> Bool
 
 # An empty dictionary with `Int64` keys, ordered by `cmp_Int64`.
 int64_Dict: forall v. Dict[Int64, v] = empty_Dict(Order(cmp_Int64))
+
+# An empty set of `Int64` items, ordered by `cmp_Int64`.
+int64_Set: Set[Int64] = empty_Set(Order(cmp_Int64))
 
 # Returns `add_Int64(a, b)`.
 def operator +(a, b): add_Int64(a, b)

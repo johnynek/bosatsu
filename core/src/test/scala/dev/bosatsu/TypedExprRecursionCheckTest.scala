@@ -260,6 +260,85 @@ def len(lst, acc):
 """)
   }
 
+  test("issue 2764: fully applied grouped recur suggests loop") {
+    val (errors, lints) = recursionDiagnosticsOf("""#
+def len(acc: Int)(xs: List[Int]) -> Int:
+  recur xs:
+    case []: acc
+    case [_, *tail]: len(acc.add(1))(tail)
+""")
+    assertEquals(errors, Nil)
+    assertEquals(lints.length, 1)
+    assert(
+      clue(lints.head.message(Map.empty, LocationMap.Colorize.None))
+        .contains("use `loop` to make the stack-safety guarantee explicit")
+    )
+  }
+
+  test("issue 2764: loop rejects non-tail and partial grouped calls") {
+    def reject(branch: String): Unit =
+      disallowedWithMessage(s"""#
+def len(xs: List[Int])(acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [_, *tail]: $branch
+""") { message =>
+        assert(message.contains("loop requires all recursive calls to len"), message)
+      }
+
+    reject("len(tail)(acc).add(1)")
+    reject("len(tail)(len(tail)(acc))")
+    reject("""
+      partial = len(tail)
+      partial(acc)""")
+
+    // The lambda's parameter is also used in the first group. Dropping
+    // this lambda as though it merely forwarded its argument is unsafe.
+    disallowedWithMessage("""#
+def go(xs: List[Int], a: Int)(b: Int) -> Int:
+  loop xs:
+    case []: a
+    case [_, *tail]: (x -> go(tail, x)(x))(a.add(b))
+""")(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
+  }
+
+  test("issue 2764: grouped calls must decrease and preserve loop argument types") {
+    disallowedWithMessage("""#
+def bad(acc: Int)(xs: List[Int]) -> Int:
+  loop xs:
+    case []: acc
+    case [_, *_]: bad(acc.add(1))(xs)
+""")(msg => assert(msg.contains("not lexicographically smaller"), msg))
+
+    disallowedWithMessage("""#
+def bad[a](value: a)(xs: List[Int]) -> Int:
+  loop xs:
+    case []: 0
+    case [_, *tail]: bad((value, value))(tail)
+""")(msg => assert(msg.contains("loop requires all recursive calls to bad"), msg))
+  }
+
+  test("issue 2764: forwarding lambdas must preserve loop slot types") {
+    // x is instantiated at Int in the lambda. Passing id directly to Recur
+    // instead would put a polymorphic value in a monomorphic loop slot.
+    def source(kind: String): String = s"""#
+def id(x): x
+
+def go(xs: List[Int])(fn: Int -> Int) -> Int:
+  $kind xs:
+    case []: fn(0)
+    case [_, *tail]: ((x: forall a. a -> a) -> go(tail)(x))(id)
+
+main = go([2])(id)
+"""
+    disallowedWithMessage(source("loop")) { msg =>
+      assert(msg.contains("loop requires all recursive calls to go"), msg)
+    }
+    TestUtils.checkLast(source("recur")) { expr =>
+      assertEquals(expr.getType, Type.IntType)
+    }
+  }
+
   test("loop rejects non-tail recursive branch results") {
     disallowed("""#
 enum Nat: Zero, Succ(prev: Nat)

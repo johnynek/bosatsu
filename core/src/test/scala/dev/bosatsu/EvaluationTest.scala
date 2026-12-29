@@ -1467,6 +1467,124 @@ main = plus(1, 2)
 """)) { case _: PackageError.TypeErrorIn => () }
   }
 
+  test("issue 2764: grouped list equality runs in constant stack space") {
+    runBosatsuTest(
+      List("""
+package Check/Eq0
+
+def eq_List(fn: (a, a) -> Bool)(a: List[a], b: List[a]) -> Bool:
+  loop (a, b):
+    case ([ah, *at], [bh, *bt]) if fn(ah, bh): eq_List(fn)(at, bt)
+    case ([], []): True
+    else: False
+
+same = eq_List(eq_Int)
+test = TestSuite("Eq0", [
+  Assertion(eq_List(eq_Int)([1, 2], [1, 2]), "Eq0"),
+  Assertion(same(range(100000), range(100000)), "long lists"),
+  Assertion(same([1, 2], [1, 3]) matches False, "different elements"),
+  Assertion(same([1], [1, 2]) matches False, "different lengths"),
+])
+"""),
+      "Check/Eq0",
+      4
+    )
+  }
+
+  test("issue 2764: a local grouped loop recomputes lets from changing arguments") {
+    evalTest(
+      List("""
+def total(xs: List[Int]) -> Int:
+  def go(acc: Int)(item: Int)(rest: List[Int]) -> Int:
+    next = acc.add(item)
+    loop rest:
+      case []: next
+      case [h, *tail]: go(next)(h)(tail)
+
+  go(0)(0)(xs)
+
+main = total([2, 3, 4])
+"""),
+      "Package0",
+      VInt(9)
+    )
+  }
+
+  test("issue 2764: a grouped recur with one non-tail call recomputes its leading let") {
+    // go is a helper of all its arguments with a loop for the tail call. A
+    // `next` computed once outside that loop gives 1001.
+    evalTest(
+      List("""
+def go(acc: Int)(rest: List[Int]) -> Int:
+  next = acc.add(1)
+  recur rest:
+    case []: next
+    case [h, *tail]:
+      if h.eq_Int(0): go(next)(tail).add(1000)
+      else: go(next)(tail)
+
+main = go(0)([1, 0, 3])
+"""),
+      "Package0",
+      VInt(1004)
+    )
+  }
+
+  // Each of these makes 100000 calls of a grouped loop, more than the stack
+  // holds, so a wrong shape fails here and not only in a tree comparison.
+  test("issue 2764: a grouped loop around a nested loop runs in constant stack space") {
+    evalTest(
+      List("""
+def total(acc: Int)(xss: List[List[Int]]) -> Int:
+  def sum(xs: List[Int], a: Int) -> Int:
+    loop xs:
+      case []: a
+      case [h, *t]: sum(t, a.add(h))
+
+  loop xss:
+    case []: acc
+    case [h, *t]: total(sum(h, acc))(t)
+
+main = total(0)([[x, 1] for x in range(100000)])
+"""),
+      "Package0",
+      // the sum of x + 1 for x below 100000
+      VInt(BigInt("5000050000"))
+    )
+  }
+
+  test("issue 2764: a loop over three groups runs in constant stack space") {
+    evalTest(
+      List("""
+def go(step: Int)(acc: Int)(rest: List[Int]) -> Int:
+  next = acc.add(step)
+  loop rest:
+    case []: next
+    case [h, *tail]: go(h)(next)(tail)
+
+main = go(0)(0)(range(100000))
+"""),
+      "Package0",
+      // each call adds the item before it, so this is the sum below 100000
+      VInt(BigInt("4999950000"))
+    )
+  }
+
+  test("issue 2764: a forwarding lambda call runs in constant stack space") {
+    evalTest(
+      List("""
+def go(xs: List[Int])(acc: Int, k: Int) -> Int:
+  loop xs:
+    case []: acc.add(k)
+    case [h, *t]: ((x, y) -> go(t)(x, y))(acc.add(h), k)
+
+main = go(range(100000))(0, 1)
+"""),
+      "Package0",
+      VInt(BigInt("4999950001"))
+    )
+  }
+
   test("structual recursion is allowed") {
     evalTest(
       List("""
@@ -1852,6 +1970,68 @@ main = match constructed:
         case _: PackageError.TypeErrorIn => ()
       }
     }
+  }
+
+  test("set items must agree with the base and default to String items") {
+    List(
+      "{1, 2}",
+      "{1, ..string_Set}",
+      "{1, ..42}",
+      """{1, "a", ..int_Set}""",
+      "{x for x in [1]}",
+      "{x for x in [1], ..string_Set}",
+      // A dict is not a base for a set, and a set is not one for a dict.
+      "{1, ..int_Dict}",
+      "{1: 2, ..int_Set}"
+    ).foreach { expr =>
+      evalFail(List(s"package Foo\n\nmain = $expr\n")) {
+        case _: PackageError.TypeErrorIn => ()
+      }
+    }
+  }
+
+  test("Set methods") {
+    def run(expr: String, expect: Value): Unit =
+      evalTest(
+        List(s"""
+package A
+
+s = {3, 1, 2, 1, ..int_Set}
+
+main = $expr
+"""),
+        "A",
+        expect
+      )
+
+    run("s.length_Set()", VInt(3))
+    run("""s.length_Set().add({"b", "a"}.length_Set())""", VInt(5))
+    run("s.contains_Set(2)", True)
+    run("s.contains_Set(4)", False)
+    run("s.remove_Set(2).contains_Set(2)", False)
+    run("s.add_Set(4).length_Set()", VInt(4))
+    run("s.add_all_Set([4, 5, 4]).length_Set()", VInt(5))
+    run("s.remove_all_Set([1, 3, 9]).length_Set()", VInt(1))
+    run("clear_Set(s).length_Set()", VInt(0))
+    run("s.set_to_List()", VList(List(VInt(1), VInt(2), VInt(3))))
+    val desc = "empty_Set(Order((x, y) -> cmp_Int(y, x)))"
+    run(
+      s"{i for i in s.set_to_List() if eq_Int(i, 2) matches False, ..$desc}.set_to_List()",
+      VList(List(VInt(3), VInt(1)))
+    )
+    // A comprehension can take each input apart with a total pattern.
+    run(
+      "{k for (k, _) in [(5, s), (4, s), (5, s)], ..int_Set}.set_to_List()",
+      VList(List(VInt(4), VInt(5)))
+    )
+  }
+
+  test("a set comprehension needs a pattern that matches every input") {
+    evalFail(List("""
+package A
+
+main = {x for Some(x) in [Some(1), None], ..int_Set}
+""")) { case PackageError.TotalityCheckError(_, _) => () }
   }
 
   test("Dict methods") {
