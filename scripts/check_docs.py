@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 SITE = Path("docs/target/paradox/site/main").resolve()
 SOURCE = Path("docs/src/main/paradox")
+CONFIG = Path("docs/examples/config/Config.bosatsu")
 PARCELS = Path("docs/examples/learn/Parcels.bosatsu")
 BASE = "https://johnynek.github.io/bosatsu/"
 API = SITE / "generated/core_alpha"
@@ -183,7 +184,7 @@ def check_guide_packages():
                 "--input_dir", tmp,
                 "--input_dir", "docs/examples/idiomatic",
                 "--input", PARCELS,
-                "--input", "docs/examples/config/Config.bosatsu",
+                "--input", CONFIG,
                 "--input", "test_workspace/Int64.bosatsu",
             ],
             check=True,
@@ -191,10 +192,13 @@ def check_guide_packages():
 
 
 def check_config_outputs():
-    # Use the checkout compiler with the same source embedded in both guides.
+    # The guides include Config.bosatsu directly. GitHub needs a copy in the README.
+    readme = Path("README.md")
+    if CONFIG.read_text(encoding="utf-8") not in examples(readme):
+        raise SystemExit(f"The README should use the tested example from {CONFIG}")
     write = [
         "./bosatsuj", "tool", "json", "write",
-        "--input", "docs/examples/config/Config.bosatsu",
+        "--input", CONFIG,
         "--main", "MyLib/Config::production",
     ]
     guide = SOURCE / "generating_json.md"
@@ -203,6 +207,8 @@ def check_config_outputs():
         actual = subprocess.check_output([*write, *flags], text=True)
         if actual.strip() != expected.strip():
             raise SystemExit(f"Unexpected {language} output for {guide}: {actual}")
+        if language == "yaml" and expected not in examples(readme, "yaml"):
+            raise SystemExit("The README should show the same production YAML as the guide")
 
 
 def check_diagnostics(args, expected):
@@ -255,7 +261,7 @@ def check_compiler_errors():
         # The homepage and Why Bosatsu? exercises cover every case but
         # recurse on the same input. Check that they fail for that reason.
         (delivery,) = examples(SOURCE / "index.md")
-        config = Path("docs/examples/config/Config.bosatsu").read_text(encoding="utf-8")
+        config = CONFIG.read_text(encoding="utf-8")
         for name, source, before, after in [
             ("DeliveryLoop", "package DeliveryLoop\n\n" + delivery,
              "case Shipping: 5", "case Shipping: fee(Shipping)"),
@@ -292,8 +298,8 @@ def check_quickstart():
     # executing shell snippets or downloading release binaries in PR builds.
     (source,) = examples(SOURCE / "getting_started.md")
     (intro,) = examples(SOURCE / "index.md")
-    if intro not in source or intro not in examples(Path("README.md")):
-        raise SystemExit("The README and homepage should use the tested quickstart example")
+    if intro not in source:
+        raise SystemExit("The homepage should use the tested quickstart example")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "Delivery.bosatsu"
         path.write_text(source, encoding="utf-8")
