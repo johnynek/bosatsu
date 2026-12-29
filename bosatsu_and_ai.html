@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bosatsu and AI · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/bosatsu_and_ai.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+<script defer src="js/search.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<button id="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog" aria-keyshortcuts="/" hidden>
+<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+</svg>
+<span>Search docs</span><kbd>/</kbd>
+</button>
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<dialog id="search" aria-label="Search documentation">
+<div class="search-box">
+<input type="search" aria-label="Search guides, errors and the Core API" placeholder="Search documentation" autocomplete="off" spellcheck="false" autofocus>
+<button type="button" aria-label="Close search">Esc</button>
+</div>
+<div class="search-examples">
+Try
+<button type="button">pattern matching</button>
+<button type="button">map_List</button>
+<button type="button">unused value</button>
+</div>
+<div role="status"></div>
+<ul aria-label="Search results"></ul>
+<div class="search-keys" aria-hidden="true">
+<kbd>↑</kbd> <kbd>↓</kbd> Navigate
+<kbd>Enter</kbd> Open
+<kbd>Esc</kbd> Close
+</div>
+</dialog>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Dict.html" class="page"><code>Bosatsu/Dict</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="bosatsu_and_ai.html" class="active page">Bosatsu and AI</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="bosatsu_and_ai.html#bosatsu-and-ai" class="header">Bosatsu and AI</a>
+  <ul>
+    <li><a href="bosatsu_and_ai.html#why-i-started-bosatsu" class="header">Why I started Bosatsu</a></li>
+    <li><a href="bosatsu_and_ai.html#composition-you-can-trust" class="header">Composition you can trust</a></li>
+    <li><a href="bosatsu_and_ai.html#composing-libraries" class="header">Composing libraries</a></li>
+    <li><a href="bosatsu_and_ai.html#writing-bosatsu-with-ai" class="header">Writing Bosatsu with AI</a></li>
+    <li><a href="bosatsu_and_ai.html#building-bosatsu-with-ai" class="header">Building Bosatsu with AI</a></li>
+    <li><a href="bosatsu_and_ai.html#contributing-with-ai" class="header">Contributing with AI</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="contribute.html">Contribute</a></li>
+  <li>Bosatsu and AI</li>
+</ul></nav>
+<article>
+<h1><a href="#bosatsu-and-ai" name="bosatsu-and-ai" class="anchor"><span class="anchor-link"></span></a>Bosatsu and AI</h1>
+<p><em>By Oscar Boykin</em></p>
+<p>An AI assistant can write code faster than I can review it. That makes a question I&rsquo;ve been thinking about for years even more important. <strong>How much of a program do I have to read to understand one change?</strong></p>
+<h2><a href="#why-i-started-bosatsu" name="why-i-started-bosatsu" class="anchor"><span class="anchor-link"></span></a>Why I started Bosatsu</h2>
+<p>I made the <a href="https://github.com/johnynek/bosatsu/commit/bcc1fc9049f6d055fd99b04401a9886c2daec29f">first commit</a> on October 18, 2017. It was a type inference algorithm written in Scala. In 2018 Bosatsu began <a href="https://github.com/johnynek/bosatsu/pull/107">checking for missing cases</a>, and in 2019 I added <a href="https://github.com/johnynek/bosatsu/pull/164">structural recursion</a>. I&rsquo;d designed and implemented the language years before I started using AI to write code.</p>
+<p>I was writing a lot of Scala, and I loved the feeling of “if it compiles, it runs.” I also loved equational reasoning. With the <a href="why_bosatsu.html#substitution-and-evaluation-order">substitution principle</a>, I could replace an expression with its value and simplify a program the way I&rsquo;d simplify an equation. I could choose to write Scala that way. I couldn&rsquo;t make that choice for everyone whose code I called.</p>
+<p>I watched people struggle to learn Scala. Many found the syntax intimidating. I wanted to keep the rigor of that style of programming and make the result easy to read for anyone who could read Python.</p>
+<h2><a href="#composition-you-can-trust" name="composition-you-can-trust" class="anchor"><span class="anchor-link"></span></a>Composition you can trust</h2>
+<p>For a small function, almost any language will do. Working on large Scala systems at Twitter, Stripe and Netflix taught me how much things change at a few million lines of code.</p>
+<p>Suppose an AI assistant spots two calls to <code>shipping_fee(order)</code> and suggests computing the fee once and using the result twice. Can I tell from the diff whether that&rsquo;s safe?</p>
+<p>The shop gives each customer one free delivery. Does <code>shipping_fee</code> just calculate the fee, or does it also mark the offer as used? In the second case, two calls with the same order could return <code>0</code> and then <code>5</code>. With the proposed change I&rsquo;d get <code>0</code> twice. And if the customer places two orders, whichever one I price first ships free.</p>
+<p>I can write immutable types in Scala or Java. But without a language-wide guarantee, any unfamiliar type could hide mutable state. Every field of <code>Order</code> might be read-only and one could still refer to a mutable customer record. Even a pricing function could close over that record. To know whether substitution is safe or the order of evaluation matters, I may have to understand every type and function involved.</p>
+<p>In pure Bosatsu, values are immutable and functions have no hidden effects. I can use equational reasoning even with code I&rsquo;ve never read. I can share the result of <code>shipping_fee(order)</code> and evaluate independent calls in either order. If I want to consume the offer, I can give the function the type <code>(Order, Offer) -&gt; (Int, Offer)</code>. I pass the updated offer from the first call into the second. Now I can see exactly why the order matters.</p>
+<p>I also want to know that I&rsquo;ll get a result at all. That led me to <a href="faq.html#what-does-totality-buy-me-">totality</a>.</p>
+<p>People often hear “total” and think “no infinite loops.” That&rsquo;s true of pure Bosatsu, but imagine visiting every subset of a million items. That&rsquo;s at least <code>2^1000000</code> steps. If you keep the results, you&rsquo;ll also need space for that many subsets. Knowing the computation is finite is of little help here.</p>
+<p>What I care about is the promise in <code>A -&gt; B</code>. If you give me a pure function <code>f: A -&gt; B</code> and I have <code>g: B -&gt; C</code>, I can write <code>g(f(a))</code>. For every input of type <code>A</code>, given <a href="faq.html#can-a-terminating-function-still-run-out-of-resources-">enough resources</a>, <code>f</code> has to produce a <code>B</code> I can hand to <code>g</code>. It can&rsquo;t get out of that obligation by throwing an exception, making a cast or looping forever on one tricky input. I can use your function without auditing every function you called.</p>
+<p>That&rsquo;s the value of trusting the types. I can compose the pieces. If an AI rewrites <code>f</code>, I can focus my review on whether it produces the <strong>right</strong> <code>B</code>.</p>
+<h2><a href="#composing-libraries" name="composing-libraries" class="anchor"><span class="anchor-link"></span></a>Composing libraries</h2>
+<p>Suppose I import a function from package <code>A</code> and export its result. The function returns a type from package <code>B</code>. With type inference, I might never have to write <code>B</code> anywhere, yet everyone using my result now depends on it. I wanted a reader to see that dependency in the file. Bosatsu makes me write <a href="language_packages.html#public-dependencies"><code>exposes B</code></a> and checks that declaration against the inferred public interface. If an AI assistant makes this change, I can see right in the diff that it&rsquo;s asking all my callers to take on a new dependency.</p>
+<p>In the Java ecosystem I&rsquo;ve seen two libraries work perfectly well on their own and fail at runtime when we put them together. Each needed a different version of a third library, and we had to pick one for the classpath. In Bosatsu the compiler checks that a private dependency stays out of the public API. That lets the two libraries <a href="dependencies.html#the-diamond-dependency-problem">keep their own versions</a>, even if those versions are incompatible.</p>
+<p>Bosatsu also <a href="publishing.html#check-the-next-version">checks semantic versioning</a> when you publish. Within a checked release history, if I compile against <code>2.3.10</code>, I can count on <code>2.4.1</code> preserving that API. The behavior can still change. Even <code>3.0.0</code> might work for me if I don&rsquo;t use the parts that changed incompatibly, but there I have to check for myself.</p>
+<p>When this works well, programming feels like snapping LEGO bricks together. I want that same confidence whether I&rsquo;m putting two functions together or upgrading a library in a million-line program.</p>
+<h2><a href="#writing-bosatsu-with-ai" name="writing-bosatsu-with-ai" class="anchor"><span class="anchor-link"></span></a>Writing Bosatsu with AI</h2>
+<p>A little extra work for the author can save time for everyone who reads the code. AI makes that trade even more attractive. An assistant can run <code>./bosatsu check</code>, read the <a href="compiler_errors.html">diagnostics</a> and revise the code before I ever see the diff.</p>
+<ul>
+  <li>If you <a href="pythonistas.html">read Python</a>, you can usually follow the  control flow right away. Pure functions can&rsquo;t hide I/O or mutation.  You can see effects in types such as <a href="language_testing.html#purity-effects-and-prog"><code>Prog</code></a>.</li>
+  <li>There are no glob imports. Apart from <a href="language_packages.html#the-bosatsu-predef">Predef</a>,  you can trace each name to a definition or an explicit import  without an IDE. By default, the compiler rejects unused imports  and <a href="language_packages.html#value-usage-requirements">unused values</a>.</li>
+  <li>Every <a href="language_recursion.html">recursive function</a> marks its  recursion with <code>loop</code> or <code>recur</code>. With <code>loop</code>, the compiler requires  tail calls and uses constant stack space. With <code>recur</code>, calls can  grow the stack. The compiler checks that both make progress.</li>
+</ul>
+<p>Suppose an assistant <a href="start.html#find-a-missing-case">adds express delivery</a> to the shop in the tutorial. If it adds <code>Express</code> to <code>Delivery</code> and forgets to update <code>fee</code>, the compiler points out the missing case. If it sets the price to <code>9</code> and writes a test expecting <code>9</code>, the code compiles and the test passes. The shop charges <code>10</code>. A reviewer has to check the change against that requirement.</p>
+<h2><a href="#building-bosatsu-with-ai" name="building-bosatsu-with-ai" class="anchor"><span class="anchor-link"></span></a>Building Bosatsu with AI</h2>
+<p>In 2026 we used AI to work through a lot of our backlog and to hunt for and fix bugs. One <a href="https://github.com/johnynek/bosatsu/pull/2295">fix to string comparison</a> illustrates the kind of detail that matters in review. Bosatsu orders characters by Unicode code point, so <code>U+E000</code> comes before <code>U+10000</code>. The JVM&rsquo;s native string comparison put them in the opposite order. The regression tests record exactly where the two orderings disagree.</p>
+<p>Seeing how many bugs and security flaws people have found with AI has made me appreciate how hard it is to get software right. I want every tool we have, especially formal methods. When the compiler can prove a property for every input, it&rsquo;s one less thing a reviewer has to work out from a handful of examples.</p>
+<h2><a href="#contributing-with-ai" name="contributing-with-ai" class="anchor"><span class="anchor-link"></span></a>Contributing with AI</h2>
+<p>We welcome AI-assisted pull requests. You don&rsquo;t need to disclose whether you used AI. We don&rsquo;t do “vibe coding.” A human reviews and understands the code before we merge it.</p>
+<p>You own the change you submit. Keep it small enough to review, follow the <a href="https://github.com/johnynek/bosatsu/blob/main/coding_style.md">style of the repository</a> and explain why the change works. For a bug fix, show the input that failed and add a test that catches it. Be ready to answer questions, revise the implementation and maintain it. These are the same <a href="https://github.com/johnynek/bosatsu/blob/main/pre_pr_review_guidance.md">review standards</a> we use for any contribution.</p>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/bosatsu_and_ai.md">Page source</a>
+<span>Next <a href="debugging_with_show.html">Inspecting Compiled Output with <code>show</code></a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

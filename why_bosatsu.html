@@ -144,6 +144,7 @@ Try
   <li><a href="contribute.html" class="page">Contribute</a>
   <ul>
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="bosatsu_and_ai.html" class="page">Bosatsu and AI</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
     <li><a href="design-docs/index.html" class="page">Design Docs</a>
     <ul>
@@ -242,6 +243,7 @@ production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</
 <p>Imagine reviewing a change to <code>replicas</code>. Could it read an environment variable, update a global counter or wait for a network request?</p>
 <p>The type <code>Environment -&gt; Int</code> tells you the function computes a number from its input. Values are immutable. Pure functions can&rsquo;t perform I/O or throw exceptions, and the compiler checks that recursive calls make progress. You can call the function in a test without setting up the deployment environment.</p>
 <p>You can also <a href="design.html#names-are-stricter-than-types">trace each name</a>. <code>Config</code> comes from this file. <code>Int</code> and <code>Assertion</code> come from the built-in <a href="generated/core_alpha/Bosatsu/Predef.html">Predef</a>. The <code>export</code> line lets clients use <code>production</code> and take a <code>Config</code> apart. Everything else, including <code>replicas</code>, is private by default.</p>
+<p>See <a href="bosatsu_and_ai.html">Bosatsu and AI</a> for why these design choices help when you&rsquo;re reviewing code an AI assistant wrote.</p>
 <h2><a href="#safe-composition" name="safe-composition" class="anchor"><span class="anchor-link"></span></a>Safe composition</h2>
 <p>You can pass <code>replicas(Production)</code> straight to <code>Config</code> because you can trust the result type. What if another team takes over the scaling rule? Move <code>Environment</code> and <code>replicas</code> to <code>MyLib/Scaling</code> and export <code>Environment()</code> and <code>replicas</code> there. Here&rsquo;s the new header for <code>MyLib/Config</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package MyLib/Config
