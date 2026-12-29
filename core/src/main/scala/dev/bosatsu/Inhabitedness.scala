@@ -157,6 +157,7 @@ object Inhabitedness {
     private val alwaysInhabited: Set[Type.Const.Defined] =
       Set(
         Type.IntType.tpe.toDefined,
+        Type.Int64Type.tpe.toDefined,
         Type.StrType.tpe.toDefined,
         Type.CharType.tpe.toDefined,
         Type.Float64Type.tpe.toDefined,
@@ -176,7 +177,9 @@ object Inhabitedness {
         invalidApply = IllKindedTypeApply(_),
         kindSubsumeError = (apply, expected, found) =>
           KindSubsumptionError(apply, expected.arg.kind, found),
-        cons = tc => kinds.get(tc.tpe.toDefined).toRight(UnknownTypeConstructor(tc))
+        cons = tc => kinds.get(tc.tpe.toDefined)
+          .orElse(Type.builtInKinds.get(tc.tpe.toDefined))
+          .toRight(UnknownTypeConstructor(tc))
       )(t)
 
     def validatePattern(

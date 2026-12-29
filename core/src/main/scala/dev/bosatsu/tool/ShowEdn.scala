@@ -394,6 +394,8 @@ object ShowEdn {
 
   private def encodeLit(lit: Lit): Edn =
     lit match {
+      case Lit.Int64(i) =>
+        EList(List(sym("i64"), str(i.toString)))
       case Lit.Integer(i) =>
         EList(List(sym("int"), str(i.toString)))
       case Lit.Str(s) =>
@@ -406,6 +408,10 @@ object ShowEdn {
 
   private def decodeLit(edn: Edn): ErrorOr[Lit] =
     edn match {
+      case EList(ESymbol("i64") :: valueEdn :: Nil) =>
+        asStringAtom(valueEdn).flatMap(s =>
+          s.toLongOption.map(Lit.Int64(_)).toRight(s"invalid Int64 literal: $s")
+        )
       case EList(ESymbol("int") :: valueEdn :: Nil) =>
         asStringAtom(valueEdn).flatMap { s =>
           Either

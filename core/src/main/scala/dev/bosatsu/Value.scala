@@ -206,6 +206,7 @@ object Value {
     l match {
       case Lit.Str(s)     => ExternalValue(s)
       case Lit.Integer(i) => VInt(i)
+      case Lit.Int64(i)   => ExternalValue(PredefImpl.Int64Value(i))
       case c @ Lit.Chr(_) => ExternalValue(c.asStr)
       case f: Lit.Float64 => ExternalValue(java.lang.Double.valueOf(f.toDouble))
     }

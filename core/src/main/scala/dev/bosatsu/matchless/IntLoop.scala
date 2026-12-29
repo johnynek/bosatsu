@@ -337,7 +337,7 @@ object IntLoop {
       // No guard can succeed for an out-of-range literal.
       val seeds = init.init.flatMap {
         case (m, e @ Literal(_)) => literal(e).map(n => m -> Some(n))
-        case (_, LitInt64(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_)) => None
+        case (_, CursorZero | MakeEnum(_, _, _) | MakeStruct(_)) => None
         case (m, _) => Some(m -> None)
       }
       if (back.isEmpty || used.isEmpty) None

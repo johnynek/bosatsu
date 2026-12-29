@@ -3,7 +3,7 @@ package Bosatsu/Set
 from Bosatsu/Char import char_Set
 from Bosatsu/List import eq_List, exists_List, for_all_List, partition_List
 from Bosatsu/Num/Float64 import float64_Set
-from Bosatsu/Num/Int64 import int64_Set, int_low_bits_to_Int64
+from Bosatsu/Num/Int64 import int64_Set
 from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
   int_range as int_range_Rand)
 from Bosatsu/Testing/Properties import forall_Prop, suite_Prop, run_Prop
@@ -290,7 +290,7 @@ base = {1, 2, ..int_Set}
 updated = {2, 3, 2, ..base}
 filtered = {i for i in range(10) if eq_Int(mod_Int(i, 2), 1), ..int_Set}
 reversed = {1, 2, 3, ..empty_Set(descending)}
-large_item = int_low_bits_to_Int64(123)
+large_item = 123i64
 digits = {1, 2, 3, ..empty_Set(by_last_digit)}
 
 tests = TestSuite("set tests", [

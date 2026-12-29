@@ -16,16 +16,11 @@ import PostLoweringCleanup.postLoweringCleanup
 import cats.{Defer, Monad, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.{Bindable, Constructor}
-import dev.bosatsu.Int64Intrinsics.LiteralConversion
 import dev.bosatsu.TypedExprLoopRecurLowering.ErasedLoop
 import dev.bosatsu.rankn.{DataRepr, RefSpace, Type}
 import dev.bosatsu.{
   Identifier,
-  Int64Intrinsics,
-  Lit,
   PackageName,
-  PredefName,
-  PredefNames,
   RecursionKind,
   TypedExpr,
   TypedExprLoopRecurLowering
@@ -124,79 +119,6 @@ object Lowering {
   ): F[Expr[B]] = {
 
     val patterns = new PatternCompiler(from, variantOf, makeAnon)
-
-    val someConstructor = PredefNames.Some
-    val noneConstructor = PredefName.constructor("None")
-
-    lazy val optionSomeData: (Int, Int, List[Int]) =
-      variantOf(PackageName.PredefName, someConstructor) match {
-        case Some(DataRepr.Enum(variant, arity, famArities)) =>
-          (variant, arity, famArities)
-        case other =>
-          // $COVERAGE-OFF$
-          throw new IllegalStateException(
-            s"expected Bosatsu/Predef.Some to be an enum, found: $other"
-          )
-        // $COVERAGE-ON$
-      }
-
-    lazy val optionNoneExpr: Expr[B] =
-      variantOf(PackageName.PredefName, noneConstructor) match {
-        case Some(DataRepr.Enum(variant, arity, famArities)) =>
-          MakeEnum(variant, arity, famArities)
-        case other =>
-          // $COVERAGE-OFF$
-          throw new IllegalStateException(
-            s"expected Bosatsu/Predef.None to be an enum, found: $other"
-          )
-        // $COVERAGE-ON$
-      }
-
-    def optionSomeExpr(value: Expr[B]): Expr[B] = {
-      val (variant, arity, famArities) = optionSomeData
-      applyArgs(MakeEnum(variant, arity, famArities), NonEmptyList.one(value))
-    }
-
-    // Builtins are recognized by package and name alone. Invariant: each
-    // `Bosatsu/...` package in a compilation is the compiler's Predef or
-    // comes from the core library; library builds reject any other
-    // provider. Loose compilations cannot name the library, so every
-    // `Bosatsu/Num/Int64` that reaches lowering, from source or from an
-    // artifact, has passed the `Int64Intrinsics` checks: `Int64` is an
-    // external type and each intrinsic is an external def with exactly the
-    // core type. The rewrites then agree with the calls they replace, as long
-    // as the native implementations of those externals are the standard
-    // runtime's. The compiler does not check native code (see
-    // Int64Intrinsics).
-    def maybeLiteralIntValue(expr: TypedExpr[A]): Option[java.math.BigInteger] =
-      expr match {
-        case TypedExpr.Literal(Lit.Integer(value), _, _) =>
-          Some(value)
-        case _ =>
-          None
-      }
-
-    def maybeLiteralInt64App(
-        fn: TypedExpr[A],
-        args: List[TypedExpr[A]]
-    ): Option[Expr[B]] =
-      (fn, args) match {
-        case (TypedExpr.Global(pack, fnName, _, _), literalArg :: Nil) =>
-          for {
-            convert <- Int64Intrinsics.literalConversion(pack, fnName)
-            value <- maybeLiteralIntValue(literalArg)
-          } yield convert(value) match {
-            case LiteralConversion.Value(bits) =>
-              LitInt64(bits)
-            case LiteralConversion.SomeValue(bits) =>
-              optionSomeExpr(LitInt64(bits))
-            case LiteralConversion.NoValue =>
-              optionNoneExpr
-          }
-
-        case _ =>
-          None
-      }
 
     case class LambdaState(
         name: Option[Bindable],
@@ -357,7 +279,7 @@ object Lowering {
         case gs: GetStructElement[?] =>
           gs.copy(arg = substituteLocalsCheap(m, gs.arg))
         case ClosureSlot(_) | Global(_, _, _) | LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) | CursorZero =>
+            Literal(_) | CursorZero =>
           e
       }
 
@@ -446,7 +368,7 @@ object Lowering {
           // the rest cannot have a call in tail position
           case App(_, _) | ClosureSlot(_) | GetEnumElement(_, _, _, _, _) |
               GetStructElement(_, _, _) | Global(_, _, _) | Lambda(_, _, _, _) |
-              Literal(_) | LitInt64(_) | CursorZero | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
+              Literal(_) | CursorZero | Local(_) | LocalAnon(_) | LocalAnonMut(_) |
               MakeEnum(_, _, _) | MakeStruct(_) | PrevNat(_) | StringSlice(_, _, _) | SuccNat |
               WhileExpr(_, _, _) | ZeroNat =>
             None
@@ -820,34 +742,39 @@ object Lowering {
             }
 
           def ordinaryApp: F[Expr[B]] =
-            maybeLiteralInt64App(fn, as.toList) match {
-              case Some(expr) =>
-                Monad[F].pure(expr)
-              case None =>
-                (fn, as) match {
-                  case (
-                        TypedExpr.Global(pack, fnName: Bindable, _, _),
-                        NonEmptyList(left, right :: Nil)
-                      ) =>
-                    BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
-                      case Some(domain) =>
-                        (
-                          loop(left, unnameSlots),
-                          loop(right, unnameSlots)
-                        ).flatMapN { (leftExpr, rightExpr) =>
-                          patterns.lowerBooleanCompare(
-                            domain,
-                            leftExpr,
-                            CompareRel.Eq,
-                            rightExpr
-                          )
-                        }
-                      case None =>
-                        fallbackApp
+            (fn, as) match {
+              // Use the same conversion rules here and when inlining
+              // exposes a literal argument later in cleanup.
+              case (
+                    TypedExpr.Global(pack, name: Bindable, _, _),
+                    NonEmptyList(TypedExpr.Literal(lit, _, _), Nil)
+                  ) =>
+                FoldConstants.unary(pack, name, Literal(lit), CleanupPhase.Local) match {
+                  case Some(expr) => Monad[F].pure(expr)
+                  case None       => fallbackApp
+                }
+              case (
+                    TypedExpr.Global(pack, fnName: Bindable, _, _),
+                    NonEmptyList(left, right :: Nil)
+                  ) =>
+                BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
+                  case Some(domain) =>
+                    (
+                      loop(left, unnameSlots),
+                      loop(right, unnameSlots)
+                    ).flatMapN { (leftExpr, rightExpr) =>
+                      patterns.lowerBooleanCompare(
+                        domain,
+                        leftExpr,
+                        CompareRel.Eq,
+                        rightExpr
+                      )
                     }
-                  case _ =>
+                  case None =>
                     fallbackApp
                 }
+              case _ =>
+                fallbackApp
             }
 
           // Only after erasure may arguments of changing types share slots.

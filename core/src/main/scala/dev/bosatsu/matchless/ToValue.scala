@@ -6,7 +6,6 @@ import dev.bosatsu.{
   InSetCompiler,
   Nullable,
   PackageName,
-  PredefImpl,
   StringUtil,
   Value
 }
@@ -716,8 +715,6 @@ object ToValue {
           case Literal(lit) =>
             Static(Value.fromLit(lit))
           case CursorZero => Static(cursorZero)
-          case LitInt64(value) =>
-            Static(ExternalValue(PredefImpl.Int64Value(value)))
           case If(cond, thenExpr, elseExpr) =>
             val condF = boolExpr(cond)
             // compile each branch at most once, and only if needed

@@ -925,7 +925,8 @@ object Generators {
         )
         .suchThat(f => !java.lang.Double.isNaN(f.toDouble))
 
-    Gen.frequency((3, str), (5, bi), (2, char), (2, float64))
+    val int64 = Arbitrary.arbitrary[Long].map(Lit.Int64(_))
+    Gen.frequency((3, str), (5, bi), (2, char), (2, float64), (2, int64))
   }
 
   val identifierGen: Gen[Identifier] =
@@ -1280,6 +1281,9 @@ object Generators {
             LazyList
               .from(implicitly[Shrink[BigInt]].shrink(BigInt(s)))
               .map(s => Pattern.Literal(Lit.Integer(s.bigInteger)))
+          case Pattern.Literal(Lit.Int64(n)) =>
+            LazyList.from(implicitly[Shrink[Long]].shrink(n))
+              .map(v => Pattern.Literal(Lit.Int64(v)))
           case Pattern.Literal(Lit.Float64(bits)) =>
             shrinkFloat64Semantics(java.lang.Double.longBitsToDouble(bits))
               .map(d => Pattern.Literal(Lit.Float64.fromDouble(d)))

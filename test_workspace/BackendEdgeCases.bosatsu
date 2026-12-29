@@ -203,7 +203,7 @@ def holds_i64(expected: Int64) -> (Middle -> Bool):
 
 test_boxed = TestSuite("A variant with one field", [
   Assertion(
-    count_where([Some(one64), None, Some(zero64), None, Some(i64(-1)), Some(nine64)], is_some) matches 4,
+    count_where([Some(one64), None, Some(zero64), None, Some(-1i64), Some(nine64)], is_some) matches 4,
     "a Some of an Int64 is not None"
   ),
   Assertion(count_where([Some(one64), None, Some(zero64)], holds(is_i64(one64))) matches 1, "Some of the Int64 1"),

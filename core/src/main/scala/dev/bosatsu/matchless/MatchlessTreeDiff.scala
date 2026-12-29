@@ -77,7 +77,6 @@ private[matchless] object MatchlessTreeDiff {
         case ClosureSlot(a) => matches { case ClosureSlot(b) => a == b }
         case Literal(a) => matches { case Literal(b) => Lit.eqLit.eqv(a, b) }
         case _: CursorZero.type => matches { case _: CursorZero.type => true }
-        case LitInt64(a) => matches { case LitInt64(b) => a == b }
         case MakeStruct(a) => matches { case MakeStruct(b) => a == b }
         case MakeEnum(t, a, f) => matches { case MakeEnum(u, b, g) =>
           t == u && a == b && f == g

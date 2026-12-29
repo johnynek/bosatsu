@@ -11,6 +11,7 @@ sealed abstract class Lit {
   def repr: String =
     this match {
       case Lit.Integer(i) => i.toString
+      case Lit.Int64(i)   => s"${i}i64"
       case c @ Lit.Chr(_) =>
         ".'" + escape('\'', c.asStr) + "'"
       case Lit.Str(s)     => "\"" + escape('"', s) + "\""
@@ -31,6 +32,7 @@ object Lit {
   implicit val eqLit: Eq[Lit] =
     Eq.instance {
       case (Integer(a), Integer(b)) => a == b
+      case (Int64(a), Int64(b))     => a == b
       case (Str(a), Str(b))         => a == b
       case (Chr(a), Chr(b))         => a == b
       case (a: Float64, b: Float64) => a.toRawLongBits == b.toRawLongBits
@@ -74,6 +76,10 @@ object Lit {
       if ((INT_MIN_CACHE <= l) && (l <= INT_MAX_CACHE)) {
         cache(l.toInt - INT_MIN_CACHE)
       } else new Integer(BigInteger.valueOf(l))
+  }
+
+  final case class Int64(toLong: Long) extends Lit {
+    def unboxToAny: Any = toLong
   }
 
   // Means this lit could be the result of a string match
@@ -165,8 +171,16 @@ object Lit {
   def apply(bi: BigInteger): Lit = Integer(bi)
   def apply(str: String): Lit = Str(str)
 
-  val integerParser: P[Integer] =
-    Parser.integerWithBase.map { case (bi, _) => Integer(bi) }
+  // Parse the sign before checking the range, including -2^63. Nondecimal
+  // literals can also spell a whole word, e.g. 0xffff_ffff_ffff_ffffi64.
+  val integerParser: P[Lit] =
+    (Parser.integerWithBase ~ P.string("i64").?).flatMap {
+      case ((n, _), None) => P.pure(Integer(n))
+      case ((n, base), Some(_)) =>
+        if (n.bitLength <= 63 || (base != 10 && n.signum >= 0 && n.bitLength <= 64))
+          P.pure(Int64(n.longValue))
+        else P.failWith("Int64 literal out of range")
+    }
 
   private val float64TrailingDotEnd: P0[Unit] =
     P.not(P.charIn("abcdefghijklmnopqrstuvwxyz`(")).void
@@ -252,16 +266,19 @@ object Lit {
 
       def compare(a: Lit, b: Lit): Int =
         (a, b) match {
-          case (Integer(a), Integer(b))                   => a.compareTo(b)
-          case (Integer(_), _: Float64 | Str(_) | Chr(_)) => -1
-          case (_: Float64, Integer(_))                   => 1
-          case (a: Float64, b: Float64)            => compareFloat64(a, b)
-          case (_: Float64, Str(_) | Chr(_))       => -1
-          case (Chr(_), Integer(_) | (_: Float64)) => 1
-          case (Chr(a), Chr(b))                    => StringUtil.codePointCompare(a, b)
-          case (Chr(_), Str(_))                    => -1
-          case (Str(_), Integer(_) | (_: Float64) | Chr(_)) => 1
-          case (Str(a), Str(b))                             => StringUtil.codePointCompare(a, b)
+          case (Integer(a), Integer(b)) => a.compareTo(b)
+          case (Integer(_), _)          => -1
+          case (_, Integer(_))          => 1
+          case (Int64(a), Int64(b))     => a.compare(b)
+          case (Int64(_), _)            => -1
+          case (_, Int64(_))            => 1
+          case (a: Float64, b: Float64) => compareFloat64(a, b)
+          case (_: Float64, _)          => -1
+          case (_, _: Float64)          => 1
+          case (Chr(a), Chr(b))         => StringUtil.codePointCompare(a, b)
+          case (Chr(_), Str(_))         => -1
+          case (Str(_), Chr(_))         => 1
+          case (Str(a), Str(b))         => StringUtil.codePointCompare(a, b)
         }
     }
 
@@ -270,8 +287,8 @@ object Lit {
 
   implicit val document: Document[Lit] =
     Document.instance[Lit] {
-      case Integer(i) =>
-        Doc.text(i.toString)
+      case n @ (Integer(_) | Int64(_)) =>
+        Doc.text(n.repr)
       case Str(str) =>
         val q = if (str.contains('\'') && !str.contains('"')) '"' else '\''
         Doc.char(q) + Doc.text(escape(q, str)) + Doc.char(q)

@@ -4,7 +4,6 @@ from Bosatsu/Num/Int64 import (
   Int64,
   eq_Int64,
   int64_to_Int,
-  int_low_bits_to_Int64,
   mod_Int64,
   popcount_Int64,
   shift_right_unsigned_Int64,
@@ -22,18 +21,34 @@ from Bosatsu/Num/Int64 import (
 def int64_eq_int(value: Int64, expected: Int) -> Bool:
   cmp_Int(int64_to_Int(value), expected) matches EQ
 
+# A wide literal match exercises signed comparison in the decision tree.
+def classify(n: Int64) -> Int64:
+  match n:
+    case 0x8000_0000_0000_0000i64: 1i64
+    case -1i64: 2i64
+    case 0i64: 3i64
+    case 1i64 | 2i64: 4i64
+    case 9223372036854775807i64: 5i64
+    else: 6i64
+
+samples = [-9223372036854775808i64, 0xffff_ffff_ffff_ffffi64, 0i64, 2i64, 9223372036854775807i64, 3i64]
+
 test = TestSuite("Int64 wrapper smoke", [
-  Assertion(eq_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(-1)), "eq_Int64 wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(2) + int_low_bits_to_Int64(3), 5), "Int64 operator + wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(2) - int_low_bits_to_Int64(3), -1), "Int64 operator - wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(3) * int_low_bits_to_Int64(7), 21), "Int64 operator * wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-5) / int_low_bits_to_Int64(3), -2), "Int64 operator / wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) & int_low_bits_to_Int64(23), 23), "Int64 operator & wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) | int_low_bits_to_Int64(23), -1), "Int64 operator | wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(-1) ^ int_low_bits_to_Int64(23), -24), "Int64 operator ^ wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(1) << int_low_bits_to_Int64(63), -9223372036854775808), "Int64 operator << wrapper"),
-  Assertion(int64_eq_int(int_low_bits_to_Int64(1) >> int_low_bits_to_Int64(-63), -9223372036854775808), "Int64 operator >> wrapper"),
-  Assertion(int64_eq_int(mod_Int64(int_low_bits_to_Int64(5), int_low_bits_to_Int64(-3)), -1), "mod_Int64 function"),
-  Assertion(int64_eq_int(shift_right_unsigned_Int64(int_low_bits_to_Int64(-1), int_low_bits_to_Int64(1)), 9223372036854775807), "shift_right_unsigned_Int64 function"),
-  Assertion(int64_eq_int(popcount_Int64(int_low_bits_to_Int64(-1)), 64), "popcount_Int64 function"),
+  Assertion(eq_Int64(-1i64, -1i64), "eq_Int64 wrapper"),
+  Assertion(
+    [classify(i) for i in samples] matches [1i64, 2i64, 3i64, 4i64, 5i64, 6i64],
+    "signed literal patterns"
+  ),
+  Assertion(int64_eq_int(2i64 + 3i64, 5), "Int64 operator + wrapper"),
+  Assertion(int64_eq_int(2i64 - 3i64, -1), "Int64 operator - wrapper"),
+  Assertion(int64_eq_int(3i64 * 7i64, 21), "Int64 operator * wrapper"),
+  Assertion(int64_eq_int(-5i64 / 3i64, -2), "Int64 operator / wrapper"),
+  Assertion(int64_eq_int(-1i64 & 23i64, 23), "Int64 operator & wrapper"),
+  Assertion(int64_eq_int(-1i64 | 23i64, -1), "Int64 operator | wrapper"),
+  Assertion(int64_eq_int(-1i64 ^ 23i64, -24), "Int64 operator ^ wrapper"),
+  Assertion(int64_eq_int(1i64 << 63i64, -9223372036854775808), "Int64 operator << wrapper"),
+  Assertion(int64_eq_int(1i64 >> -63i64, -9223372036854775808), "Int64 operator >> wrapper"),
+  Assertion(int64_eq_int(mod_Int64(5i64, -3i64), -1), "mod_Int64 function"),
+  Assertion(int64_eq_int(shift_right_unsigned_Int64(-1i64, 1i64), 9223372036854775807), "shift_right_unsigned_Int64 function"),
+  Assertion(int64_eq_int(popcount_Int64(-1i64), 64), "popcount_Int64 function"),
 ])

@@ -479,4 +479,182 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     assert(ProtoConverter.packagesFromProto(Nil, impl :: Nil).isSuccess)
     assert(ProtoConverter.interfaceFromProto(iface).isSuccess)
   }
+
+  test("reuse the signed or unsigned order that works for every recursive call") {
+    TestUtils.runBosatsuTest(
+      List(coreInt64Src, """package Client
+        |from Bosatsu/Num/Int64 import (
+        |  Int64, add_Int64, sub_Int64 as dec, cmp_Int64, eq_Int64, int64_to_Int,
+        |  shift_right_unsigned_Int64, shift_right_Int64, shift_left_Int64,
+        |  min_value_Int64, max_value_Int64, int_low_bits_to_Int64 as narrow,
+        |  div_Int64, mul_Int64, mod_Int64, int_to_Int64,
+        |)
+        |
+        |def down(n: Int64) -> Int64:
+        |  loop n:
+        |    if eq_Int64(n, min_value_Int64): n
+        |    else: down(dec(n, 1i64))
+        |
+        |def up(n: Int64) -> Int64:
+        |  loop n:
+        |    if cmp_Int64(n, max_value_Int64) matches LT: up(add_Int64(n, 1i64))
+        |    else: n
+        |
+        |def unsigned_down(n: Int64) -> Int64:
+        |  loop n:
+        |    case 0i64: n
+        |    else: unsigned_down(dec(n, 1i64))
+        |
+        |def unsigned_up(n: Int64) -> Int64:
+        |  loop n:
+        |    case -1i64: n
+        |    else: unsigned_up(add_Int64(n, 1i64))
+        |
+        |def keep_both(n: Int64) -> Int64:
+        |  loop n:
+        |    case 2i64: keep_both(1i64)
+        |    case -1i64: keep_both(0i64)
+        |    else: n
+        |
+        |def pair(x: Int64, y: Int64) -> Int64:
+        |  loop (x, y):
+        |    if cmp_Int64(x, 0i64) matches GT: pair(dec(x, 1i64), -2i64)
+        |    if cmp_Int64(y, 0i64) matches LT: pair(x, add_Int64(y, 1i64))
+        |    else: y
+        |
+        |def groups(n: Int64, count: Int) -> Int:
+        |  loop n:
+        |    case _:
+        |      match shift_right_unsigned_Int64(n, 7i64):
+        |        case 0i64: count
+        |        case rest: groups(rest, count.add(1))
+        |
+        |def halve(n: Int64) -> Int64:
+        |  loop n:
+        |    if cmp_Int64(n, 0i64) matches GT: halve(div_Int64(n, 2i64))
+        |    else: n
+        |
+        |def via_int(n: Int64) -> Int64:
+        |  loop n:
+        |    if cmp_Int(int64_to_Int(n), 0) matches GT:
+        |      via_int(narrow(int64_to_Int(n).sub(1)))
+        |    else: n
+        |
+        |def steps(n: Int64) -> Int64:
+        |  loop n:
+        |    case 8i64: steps(shift_left_Int64(n, -1i64))
+        |    case 4i64: steps(shift_right_Int64(n, 1i64))
+        |    case 2i64: steps(mod_Int64(n, 2i64))
+        |    case 0i64: n
+        |    else: steps(mul_Int64(n, 0i64)) if cmp_Int64(n, 0i64) matches GT else n
+        |
+        |def operator -(x, y): dec(x, y)
+        |def nested(n: Int64, xs: List[Int]) -> Int64:
+        |  recur (n, xs):
+        |    case (0i64, _): n
+        |    case (_, [_, *tail]):
+        |      def visit(rest): nested(dec(n, 1i64), rest)
+        |      visit(tail)
+        |    else: n
+        |
+        |def checked(n: Int64) -> Int64:
+        |  loop n:
+        |    case _:
+        |      match int_to_Int64(int64_to_Int(n).sub(1)):
+        |        case Some(m) if cmp_Int64(m, n) matches LT: checked(m)
+        |        else: n
+        |
+        |def aliased(n: Int64) -> Int64:
+        |  loop n:
+        |    case 0i64: n
+        |    else: aliased(n - 1i64)
+        |
+        |test = TestSuite("Int64 recursion", [
+        |  Assertion(nested(2i64, [1]) matches 1i64, "local"),
+        |  Assertion(checked(-9223372036854775807i64) matches -9223372036854775808i64, "checked"),
+        |  Assertion(aliased(2i64) matches 0i64, "alias"),
+        |  Assertion(down(-9223372036854775807i64) matches 0x8000000000000000i64, "signed down"),
+        |  Assertion(up(9223372036854775806i64) matches 9223372036854775807i64, "signed up"),
+        |  Assertion(unsigned_down(3i64) matches 0i64, "unsigned down"),
+        |  Assertion(unsigned_up(-3i64) matches -1i64, "unsigned up"),
+        |  Assertion(keep_both(-1i64) matches 0i64, "later call picks order"),
+        |  Assertion(pair(2i64, 4i64) matches 0i64, "distinct lexicographic orders"),
+        |  Assertion(groups(-1i64, 1) matches 10, "unsigned shift"),
+        |  Assertion(halve(8i64) matches 0i64, "division"),
+        |  Assertion(via_int(3i64) matches 0i64, "conversion"),
+        |  Assertion(steps(8i64) matches 0i64, "constant shifts"),
+        |])
+        |""".stripMargin),
+      "Client",
+      13
+    )
+  }
+
+  test("reject incompatible orders, wraparound cycles and opaque steps") {
+    def reject(imports: String, code: String): Unit = {
+      val src =
+        s"""package Client
+          |from Bosatsu/Num/Int64 import $imports
+          |export go
+          |exposes Bosatsu/Num/Int64
+          |$code
+          |""".stripMargin
+      val errors = typeCheckResult(coreInt64Src :: src :: Nil, Nil).left.toList.flatMap(_.toList)
+      val messages = errors.collect {
+        case PackageError.RecursionError(_, e: RecursionCheck.Int64RecursionFailed) => e.message
+      }
+      assert(messages.exists(_.contains("one consistent order")), (src, errors))
+    }
+
+    reject("Int64", """def go(n: Int64) -> Int64:
+      |  loop n:
+      |    case 0i64: go(-1i64)
+      |    case -1i64: go(0i64)
+      |    else: n""".stripMargin)
+    reject("Int64, add_Int64", """def go(n: Int64) -> Int64:
+      |  loop n:
+      |    case _: go(add_Int64(n, 1i64))""".stripMargin)
+    reject("Int64, sub_Int64", """def go(n: Int64) -> Int64:
+      |  loop n:
+      |    case 0i64: n
+      |    else: go(sub_Int64(n, 2i64))""".stripMargin)
+    reject("Int64", """def go(n: Int64) -> Int64:
+      |  recur n:
+      |    case 0i64: go(-1i64)
+      |    case -1i64:
+      |      def nested(x): go(0i64) if x else n
+      |      nested(True)
+      |    else: n""".stripMargin)
+    reject("Int64", """def go(n: Int64) -> Int64:
+      |  loop n:
+      |    case _: go(n)""".stripMargin)
+    reject("Int64, shift_right_Int64", """def go(n: Int64, by: Int64) -> Int64:
+      |  loop n:
+      |    case _: go(shift_right_Int64(n, by), by)""".stripMargin)
+    reject("Int64, div_Int64", """def go(n: Int64) -> Int64:
+      |  loop n:
+      |    case -9223372036854775808i64: go(div_Int64(n, -1i64))
+      |    else: n""".stripMargin)
+  }
+
+  test("Int64 patterns require the right type and detect repeated bit patterns") {
+    def errors(body: String) =
+      typeCheckErrors(s"package Client\nexport main\nmain = $body\n")
+    val mismatch = errors("42i64 matches 42").collectFirst {
+      case err: PackageError.TypeErrorIn => err
+    }.getOrElse(fail("expected a pattern type mismatch"))
+    val source = "package Client\nexport main\nmain = 42i64 matches 42\n"
+    val message = mismatch.message(
+      Map(clientName -> (LocationMap(source), "Client")),
+      LocationMap.Colorize.None
+    )
+    assert(message.contains("use the Int64 pattern `42i64`"), message)
+    assert(errors("""match -1i64:
+      |  case -1i64: 1
+      |  case 0xffff_ffff_ffff_ffffi64: 2
+      |  else: 0""".stripMargin).exists {
+      case PackageError.TotalityCheckError(_, _) => true
+      case _                                     => false
+    })
+  }
 }

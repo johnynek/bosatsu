@@ -1064,6 +1064,12 @@ object PackageError {
                     .compiledDocument[Type]
                     .document(patSite.pattern)
                     .render(80)
+                val literalHint = patSite.pattern match {
+                  case Pattern.Literal(Lit.Integer(n))
+                      if patSite.expectedScrutineeType.sameAs(Type.Int64Type) && n.bitLength <= 63 =>
+                    Doc.hardLine + Doc.text(s"hint: use the Int64 pattern `${n}i64`")
+                  case _ => Doc.empty
+                }
                 val scrutineeContext =
                   if (patSite.scrutineeRegion =!= patSite.patternRegion) {
                     Doc.hardLine + Doc.text("scrutinee site:") + Doc.hardLine +
@@ -1085,7 +1091,7 @@ object PackageError {
                       patSite.foundPatternType
                     ) + Doc.hardLine +
                     Doc.text("pattern site:") + Doc.hardLine +
-                    contextDoc(patSite.patternRegion) + scrutineeContext,
+                    contextDoc(patSite.patternRegion) + scrutineeContext + literalHint,
                   ),
                   Some(patSite.patternRegion)
                 )

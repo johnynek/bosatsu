@@ -52,10 +52,14 @@ class Page(HTMLParser):
             raise SystemExit(
                 f"{self.path}:{self.getpos()[0]}: label the code fence with a language or text"
             )
-        if "id" in attrs:
-            self.anchors.add(attrs["id"])
-        if tag == "a" and "name" in attrs:
-            self.anchors.add(attrs["name"])
+        # A link can have both id and name for the same destination.
+        anchors = {attrs.get("id")}
+        if tag == "a":
+            anchors.add(attrs.get("name"))
+        for anchor in anchors - {None}:
+            if anchor in self.anchors:
+                raise SystemExit(f"{self.path}:{self.getpos()[0]}: duplicate anchor #{anchor}")
+            self.anchors.add(anchor)
         if tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs["href"])
         if tag == "link" and attrs.get("rel") == "stylesheet":

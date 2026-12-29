@@ -3,7 +3,7 @@ package Bosatsu/Dict
 from Bosatsu/Char import char_Dict
 from Bosatsu/List import eq_List, for_all_List, partition_List
 from Bosatsu/Num/Float64 import float64_Dict
-from Bosatsu/Num/Int64 import int64_Dict, int_low_bits_to_Int64
+from Bosatsu/Num/Int64 import int64_Dict
 from Bosatsu/Option import eq_Option, or_else_Option
 from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
   int_range as int_range_Rand)
@@ -460,7 +460,7 @@ updated = {2: "ignored", 2: "B", 3: "c", ..base}
 pairs = [(1, "A"), (1, "last"), (2, "skip")]
 filtered = {k: v for (k, v) in pairs if eq_Int(k, 1), ..base}
 reversed = {1: 10, 2: 20, ..empty_Dict(descending)}
-large_key = int_low_bits_to_Int64(123)
+large_key = 123i64
 digits = {1: "one", 2: "two", 3: "three", ..empty_Dict(by_last_digit)}
 thirteen = {13: "thirteen", ..empty_Dict(by_last_digit)}
 eq_names = eq_Dict(eq_String)

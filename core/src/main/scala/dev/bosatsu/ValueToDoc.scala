@@ -62,9 +62,9 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                 Left(IllTyped(revPath.reverse, tpe, other))
               // $COVERAGE-ON$
             }
-            case Int64Intrinsics.int64Type => {
+            case Type.Int64Type => {
               case ExternalValue(v: java.lang.Long) =>
-                Right(Doc.str(v.longValue.show))
+                Right(Document[Lit].document(Lit.Int64(v.longValue)))
               case other =>
                 Left(IllTyped(revPath.reverse, tpe, other))
             }
