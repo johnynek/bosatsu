@@ -307,5 +307,21 @@ A package that imports the `Set` constructor of `Bosatsu/Json` hides the
 new type name, though literals still work. To write `Set[a]` there, import
 one of the two [under another name](language_values.html#set-literals-and-comprehensions).
 
-Predef also adds `add_all_Dict` and `remove_all_Dict`, which add a list of
-entries or remove a list of keys in one call.
+## Use Dict
+
+Predef adds `add_all_Dict` and `remove_all_Dict`, which add a list of
+entries or remove a list of keys in one call, and `length_Dict`, which
+counts the entries in constant time.
+
+[`Bosatsu/Dict`](generated/core_alpha/Bosatsu/Dict.html) is a new export
+with [functions on one or two dictionaries](language_values.html#dictionary-literals-and-comprehensions):
+`keys_Dict`, `values_Dict`, `contains_Dict`, `get_or_Dict`, `filter_Dict`,
+`union_Dict`, `intersection_Dict`, `difference_Dict`,
+`symmetric_difference_Dict`, `is_subset_Dict` and `eq_Dict`. The functions
+on two dictionaries follow the rule for sets: give both the same ordering,
+and the result has the ordering of the left one.
+
+`eq_Dict` takes an equality function for the values only, as in
+`eq_Dict(eq_Int)(left, right)`. It compares keys with the ordering of the
+dictionaries, so the direction of that ordering does not change the
+result.

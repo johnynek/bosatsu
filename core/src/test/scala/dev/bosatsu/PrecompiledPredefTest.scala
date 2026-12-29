@@ -36,6 +36,11 @@ class PrecompiledPredefTest extends munit.ScalaCheckSuite with ParTest {
   private def protoFor(mode: CompileOptions.Mode): proto.Package =
     ProtoConverter.packageToProto(sourceCompiled(mode)).get
 
+  private def protos(
+      packages: PackageMap.Compiled
+  ): List[proto.Package] =
+    packages.toMap.values.toList.map(ProtoConverter.packageToProto(_).get)
+
   private def protoHex(packageProto: proto.Package): List[String] =
     List(Show[Bytes].show(Bytes.fromMessage(packageProto)))
 
@@ -277,6 +282,67 @@ class PrecompiledPredefTest extends munit.ScalaCheckSuite with ParTest {
       .getOrElse(fail("decoded consumer omitted its explicit Predef import"))
     assert(decodedPredefImport.items.toList.exists(_.originalName == customName))
     assert(decodedPredefImport.pack.exports.exists(_.name == customName))
+  }
+
+  test("the shared built-in Predef compiles to the same package as its source") {
+    val name = PackageName.parts("Precompiled", "SharedPredef")
+    val source =
+      s"""package ${name.asString}
+         |export main
+         |main = [1, 2].foldl_List(0, (x, y) -> x.add(y))
+         |""".stripMargin
+    val consumer =
+      (("consumer", LocationMap(source)), parsePackage(source))
+    val options = List(
+      CompileOptions.Default,
+      CompileOptions.NoOptimize,
+      CompileOptions.TypeCheckOnly
+    )
+
+    options.foreach { opts =>
+      val shared = PackageMap.typeCheckParsed(
+        NonEmptyList.one(consumer),
+        Nil,
+        "predef",
+        opts
+      )
+      // Here Predef is an ordinary source package, inferred for this compile.
+      val fromSource = PackageMap.resolveThenInfer(
+        PackageMap.withPredefA("predef", List(("consumer", consumer._2)), opts.mode),
+        Nil,
+        opts
+      )
+      (shared, fromSource) match {
+        case (Ior.Right(left), Ior.Right(right)) =>
+          assertEquals(
+            left.toMap.keysIterator.toList,
+            List(PackageName.PredefName, name)
+          )
+          assertEquals(protos(left), protos(right), opts.toString)
+        case other => fail(s"$opts: $other")
+      }
+    }
+  }
+
+  test("a source package named Bosatsu/Predef is compiled, not replaced") {
+    val source =
+      """package Bosatsu/Predef
+        |export Only(), only_here
+        |struct Only
+        |only_here = Only
+        |""".stripMargin
+    PackageMap.resolveThenInfer(
+      List(("custom", parsePackage(source))),
+      Nil,
+      CompileOptions.Default
+    ) match {
+      case Ior.Right(compiled) =>
+        assertEquals(
+          compiled.toMap(PackageName.PredefName).lets.map(_._1),
+          List(Identifier.Name("only_here"))
+        )
+      case other => fail(other.toString)
+    }
   }
 
   test("malformed hexadecimal content reports a mode-specific internal error") {

@@ -104,6 +104,9 @@ and `Assertion` come from the built-in [Predef](generated/core_alpha/Bosatsu/Pre
 The `export` line lets clients use `production` and take a `Config`
 apart. Everything else, including `replicas`, is private by default.
 
+See [Bosatsu and AI](bosatsu_and_ai.html) for why these design
+choices help when you're reviewing code an AI assistant wrote.
+
 ## Safe composition
 
 You can pass `replicas(Production)` straight to `Config` because you

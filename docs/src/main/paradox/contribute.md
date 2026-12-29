@@ -2,6 +2,7 @@
 
 @@@ index
 * [Design philosophy](design.md)
+* [Bosatsu and AI](bosatsu_and_ai.md)
 * [Inspecting compiled output](debugging_with_show.md)
 * [Design docs](design-docs/index.md)
 @@@
@@ -10,6 +11,10 @@
 a use case, suggest a change or report a bug. For a compiler problem,
 include the smallest package that reproduces it, the compiler version,
 the command you ran and what you expected.
+
+We welcome [AI-assisted contributions](bosatsu_and_ai.html#contributing-with-ai).
+Keep each pull request focused enough for a person to review and
+be ready to explain the code you submit.
 
 ## Work from a checkout
 

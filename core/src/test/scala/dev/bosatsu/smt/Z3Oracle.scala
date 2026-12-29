@@ -47,46 +47,55 @@ object Z3Oracle {
     }
   }
 
+  /** "Do the facts imply the goal?", over these constants. */
+  final case class Question(
+      goal: BoolExpr,
+      facts: Vector[BoolExpr],
+      ints: Vector[String],
+      bools: Vector[String]
+  )
+
+  /** Right(Some(true)) if facts and not goal is unsat, Right(Some(false)) if
+    * sat, Right(None) if z3 says unknown, and Left if z3 failed (the embedded
+    * z3 traps on some valid queries, such as division by a variable).
+    */
+  type Answer = Either[String, Option[Boolean]]
+
   /** "facts and not goal", normalized as the recursion check once normalized
     * what it sent to z3, with QF_NIA when a term isn't linear.
     */
-  def script(
-      goal: BoolExpr,
-      facts: Iterable[BoolExpr],
-      ints: Iterable[String],
-      bools: Iterable[String]
-  ): SmtScript = {
-    val pathCond = normalizeBoolForSolver(And(facts.toVector))
-    val goal1 = normalizeBoolForSolver(goal)
+  def query(question: Question): Z3Api.Query = {
+    val pathCond = normalizeBoolForSolver(And(question.facts))
+    val goal1 = normalizeBoolForSolver(question.goal)
     val logic =
       if (isNonlinear(pathCond) || isNonlinear(goal1)) SetLogic("QF_NIA")
       else SetLogic.QF_LIA
-    SmtScript(
-      Vector(logic) ++
-        ints.iterator.map(DeclareConst(_, SmtSort.IntS)) ++
-        bools.iterator.map(DeclareConst(_, SmtSort.BoolS)) ++
-        Vector(Assert(pathCond), Assert(Not(goal1)), CheckSat)
+    Z3Api.Query(
+      logic,
+      question.ints.map(_ -> SmtSort.IntS) ++
+        question.bools.map(_ -> SmtSort.BoolS),
+      Vector(pathCond, Not(goal1))
     )
   }
 
-  /** z3's answer for "facts imply goal": Right(Some(true)) if facts and not
-    * goal is unsat, Right(Some(false)) if sat, Right(None) if z3 says
-    * unknown, and Left if z3 failed (the embedded z3 traps on some valid
-    * queries, such as division by a variable).
+  /** z3's answer to each question, in order. Ask all the questions a test has
+    * at once: see `Z3Api.runAll` for what a run of z3 costs.
     */
-  def implies(
-      goal: BoolExpr,
-      facts: Iterable[BoolExpr],
-      ints: Iterable[String],
-      bools: Iterable[String]
-  ): Either[String, Option[Boolean]] =
-    Z3Api.run(script(goal, facts, ints, bools), parseModel = false, runner) match {
-      case Right(res) =>
-        Right(res.status match {
-          case Z3Api.Status.Unsat   => Some(true)
-          case Z3Api.Status.Sat     => Some(false)
-          case Z3Api.Status.Unknown => None
-        })
-      case Left(err) => Left(err.message)
+  def answers(questions: Vector[Question]): Vector[Answer] =
+    Z3Api.runAll(questions.map(query), runner).map(toAnswer)
+
+  def answer(question: Question): Answer =
+    toAnswer(
+      Z3Api
+        .run(query(question).script, parseModel = false, runner)
+        .map(_.status)
+    )
+
+  private def toAnswer(result: Either[Z3Api.RunError, Z3Api.Status]): Answer =
+    result match {
+      case Right(Z3Api.Status.Unsat)   => Right(Some(true))
+      case Right(Z3Api.Status.Sat)     => Right(Some(false))
+      case Right(Z3Api.Status.Unknown) => Right(None)
+      case Left(err)                   => Left(err.message)
     }
 }

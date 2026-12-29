@@ -20,6 +20,12 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
 
   override val munitTimeout = 5.minutes
 
+  // Each case runs all 216 definitions in three builds.
+  override def scalaCheckTestParameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(
+      if (Platform.isScalaJvm) 100 else 25
+    )
+
   // One compile of the corpus. It also checks the kinds: a `loop` that is
   // not one is an error, and so is a `recur` that could be a `loop`.
   private final class Build(options: CompileOptions) {
@@ -146,8 +152,10 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   }
 
   test("every loop of the corpus runs in constant stack space") {
-    // far more calls than the stack holds
-    val in = Input(BigInt(3), BigInt(-2), List.tabulate(100000)(i => BigInt(i % 10)))
+    // Far more calls than the stack holds. On Scala.js the loops that are not
+    // lowered already overflow it at 1,000.
+    val calls = if (Platform.isScalaJvm) 100000 else 20000
+    val in = Input(BigInt(3), BigInt(-2), List.tabulate(calls)(i => BigInt(i % 10)))
     assertModel(lowered.deep, loops, in, "with lowering")
   }
 

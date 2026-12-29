@@ -29,9 +29,11 @@ class IntObligationCorpusTest extends munit.FunSuite {
     val os = obligations(text)
     // a reader that dropped lines would make this pass vacuously
     assertEquals(os.size, expectedCount, s"obligations read from $name")
-    os.foreach { o =>
+    val z3Answers =
+      Z3Oracle.answers(os.map(o => Z3Oracle.Question(o.goal, o.facts, o.ints, o.bools)))
+    assertEquals(z3Answers.size, os.size)
+    os.zip(z3Answers).foreach { case (o, z3) =>
       val decided = IntDecide.implies(o.goal, o.facts, IntDecide.DefaultWorkLimit)
-      val z3 = Z3Oracle.implies(o.goal, o.facts, o.ints, o.bools)
       val clue =
         s"$name\nfacts: ${o.facts.map(SmtLibRender.renderExpr(_).render(120))}\n" +
           s"goal: ${SmtLibRender.renderExpr(o.goal).render(120)}\nIntDecide: $decided\nz3: $z3"
