@@ -11,10 +11,17 @@ import Parser.{lowerIdent, upperIdent}
 sealed abstract class Identifier derives CanEqual {
   def sourceCodeRepr: String
 
+  /** The name without any quoting. A synthetic name can have the same text as
+    * one a user wrote, so this alone does not identify a name.
+    */
+  def asString: String
+
   final override def equals(that: Any): Boolean =
     that match {
       case ident: Identifier =>
-        (this eq ident) || Identifier.sameIdentity(this, ident)
+        // hashCode is a field, so names that differ rarely need the text compare
+        (this eq ident) ||
+        ((hashCode == ident.hashCode) && Identifier.sameIdentity(this, ident))
       case _ => false
     }
 
@@ -65,27 +72,14 @@ object Identifier {
     def sourceCodeRepr = asString
   }
 
-  private def nonSyntheticText(ident: Syntax): String =
-    ident match {
-      case Constructor(s) => s
-      case Name(s)        => s
-      case Backticked(s)  => s
-      case Operator(s)    => s
-    }
-
   // Keep legacy by-text identity for user-authored names, but make synthetics
   // disjoint so compiler-generated binders cannot collide with user identifiers.
   private[bosatsu] def sameIdentity(
       left: Identifier,
       right: Identifier
   ): Boolean =
-    (left, right) match {
-      case (Synthetic(sl), Synthetic(sr)) => sl == sr
-      case (Synthetic(_), _) | (_, Synthetic(_)) =>
-        false
-      case (nsL: Syntax, nsR: Syntax) =>
-        nonSyntheticText(nsL) == nonSyntheticText(nsR)
-    }
+    (left.asString == right.asString) &&
+      (isSynthetic(left) == isSynthetic(right))
 
   // hashCode must follow the same split identity policy as equals.
   private[bosatsu] def identityHash(ident: Identifier): Int =
@@ -96,7 +90,7 @@ object Identifier {
           0x3294d30f
         )
       case synBind: Syntax =>
-        nonSyntheticText(synBind).hashCode
+        synBind.asString.hashCode
     }
 
   private def hashableKey(ident: Identifier): String =
@@ -117,7 +111,7 @@ object Identifier {
       case l: Syntax =>
         right match {
           case Synthetic(_) => 1
-          case r: Syntax    => nonSyntheticText(l).compareTo(nonSyntheticText(r))
+          case r: Syntax    => l.asString.compareTo(r.asString)
         }
     }
 
@@ -308,8 +302,8 @@ object Identifier {
   def unsafeParse[A](pa: P0[A], str: String): A =
     Parser.unsafeParse(pa, str)
 
-  def isSynthetic(b: Bindable): Boolean =
-    b match {
+  def isSynthetic(ident: Identifier): Boolean =
+    ident match {
       case Synthetic(_) => true
       case _            => false
     }

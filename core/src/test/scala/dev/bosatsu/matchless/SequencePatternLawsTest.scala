@@ -339,8 +339,8 @@ private[matchless] object SequencePatternLaws {
     def assertion(arg: String): String = s"$name($arg) matches $result"
   }
 
-  def probes(e: Example): List[Probe] =
-    Form.values.toList.flatMap(_.checks(List(e)))
+  def probes(examples: List[Example]): List[Probe] =
+    Form.values.toList.flatMap(_.checks(examples))
 
   // Return pairs of functions and arguments so code generation cannot
   // specialize a matcher to its known input. The two lists have distinct types.
@@ -483,8 +483,9 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
       case _ => fail(s"unexpected global $pack.$id")
     }
 
-  private def verify(e: Example): Unit = Par.noParallelism {
-    val checks = probes(e)
+  // Every example given together is one compile.
+  private def verify(examples: List[Example]): Unit = Par.noParallelism {
+    val checks = probes(examples)
     val names = checks.map(_.name).mkString(", ")
     val source = "package SequenceProbe\nexport (" + names + ")\n\n" + checks
       .map(_.definition)
@@ -528,25 +529,25 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
   }
 
   test("raw and optimized matches preserve Unicode boundaries, branch priority and seeded replay") {
-    replay.foreach(verify)
+    verify(replay)
   }
 
   test("character-led runs preserve both captures when literal search cannot apply") {
     import Part.*
     val arm = List(Span("_"), Item("first"), Fixed('a'), Span("_"), Item("last"), Fixed('b'))
     val subject = StringUtil.codePoints("x👋a--éb").toVector
-    verify(Example(subject, List(arm), Nil))
+    verify(List(Example(subject, List(arm), Nil)))
   }
 
   property(
     "String and List[Char] agree with exhaustive splits with no guard, True and a generated guard"
   ) {
-    forAll(examples)(verify)
+    forAll(examples)(e => verify(List(e)))
   }
 
   property(
     "rejected delimiters retry from the next code point, including overlaps"
   ) {
-    forAll(retries)(verify)
+    forAll(retries)(e => verify(List(e)))
   }
 }

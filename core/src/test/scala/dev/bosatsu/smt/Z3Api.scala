@@ -41,6 +41,22 @@ object Z3Api {
 
   type RunSmt2 = String => Either[RunError.ExecutionFailure, SolverOutput]
 
+  /** Declarations and assertions with one question at the end: are the
+    * assertions satisfiable? So z3 answers each query with one status.
+    */
+  final case class Query(
+      logic: SmtCommand.SetLogic,
+      consts: Vector[(String, SmtSort)],
+      asserts: Vector[SmtExpr.BoolExpr]
+  ) {
+    def script: SmtScript =
+      SmtScript(
+        (logic +: consts.map(SmtCommand.DeclareConst(_, _))) ++
+          asserts.map(SmtCommand.Assert(_)) :+
+          SmtCommand.CheckSat
+      )
+  }
+
   def run(script: SmtScript, runSmt2: RunSmt2): Either[RunError, StructuredResult] =
     run(script, parseModel = true, runSmt2)
 
@@ -55,6 +71,60 @@ object Z3Api {
 
   def runSmt2(smt2: String, runSmt2Fn: RunSmt2): Either[RunError, StructuredResult] =
     runSmt2Fn(smt2).flatMap(parse(_, smt2, parseModel = false))
+
+  /** The answer to each query, in order: the one z3 gives when it is asked
+    * that query alone.
+    *
+    * Starting the embedded z3 costs far more than answering a small query
+    * (under Scala.js every run decompresses and compiles its 17 MB of wasm
+    * again), so one run is asked all of them. `(reset)` between two queries
+    * drops the logic, the declarations and the assertions of the first. When
+    * z3 traps on a query, or reports an error for it, that query is asked
+    * alone and the queries after it go to a new run.
+    */
+  def runAll(
+      queries: Vector[Query],
+      runSmt2: RunSmt2
+  ): Vector[Either[RunError, Status]] = {
+    def alone(query: Query): Either[RunError, Status] =
+      run(query.script, parseModel = false, runSmt2).map(_.status)
+
+    @annotation.tailrec
+    def loop(
+        rest: Vector[Query],
+        answers: Vector[Either[RunError, Status]]
+    ): Vector[Either[RunError, Status]] =
+      rest match {
+        case Vector()      => answers
+        case Vector(query) => answers :+ alone(query)
+        case _             =>
+          val smt2 =
+            rest.iterator
+              .map(query => SmtLibRender.renderScript(query.script))
+              .mkString("\n(reset)\n")
+          // a run that fails still printed the answers before the failure
+          val stdout = runSmt2(smt2).fold(_.stdout, _.stdout)
+          val statuses = leadingStatuses(stdout).take(rest.size)
+          val answers1 = answers ++ statuses.map(Right(_))
+          rest.drop(statuses.size) match {
+            case stopped +: later => loop(later, answers1 :+ alone(stopped))
+            case _                => answers1
+          }
+      }
+
+    loop(queries, Vector.empty)
+  }
+
+  private def leadingStatuses(stdout: String): Vector[Status] = {
+    @annotation.tailrec
+    def loop(rest: String, acc: Vector[Status]): Vector[Status] =
+      parseStatusAndRemainder(rest) match {
+        case Right((status, next)) => loop(next, acc :+ status)
+        case Left(_)               => acc
+      }
+
+    loop(stdout, Vector.empty)
+  }
 
   private def parse(
       output: SolverOutput,
