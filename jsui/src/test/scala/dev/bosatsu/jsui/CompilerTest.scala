@@ -80,6 +80,16 @@ class CompilerTest extends munit.ScalaCheckSuite {
       "tool" :: "eval" :: "--main" :: "Demo/Main" :: inputs
     )
     assertEquals(
+      Compiler.args(Cmd.Json, demo),
+      "tool" :: "json" :: "write" :: "--main" :: "Demo/Main" :: inputs
+    )
+    assertEquals(
+      demo.select(util).map(Compiler.args(Cmd.Yaml, _)),
+      Some(
+        "tool" :: "json" :: "write" :: "--yaml" :: "--main" :: "Demo/Util" :: inputs
+      )
+    )
+    assertEquals(
       demo.select(util).map(Compiler.args(typed, _)),
       Some("tool" :: "show" :: "--package" :: "Demo/Util" :: inputs)
     )
@@ -276,6 +286,46 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |""".stripMargin
     )
     assertEquals(succeeded(run(Cmd.Eval, project)), "49: Bosatsu/Predef::Int")
+  }
+
+  test("JSON and YAML encode the last value in a pasted package") {
+    val project = Project.blank.edit(
+      """package MyLib/Config
+        |
+        |struct Config(name: String, replicas: Int)
+        |
+        |count = 3
+        |production = Config { name: "shop", replicas: count }
+        |""".stripMargin
+    )
+    val (cached, json) =
+      compiler.run(Cmd.Json, project, Compiler.emptyFileSystem)
+    assertEquals(
+      succeeded(json),
+      """{
+        |  "name": "shop",
+        |  "replicas": 3
+        |}""".stripMargin
+    )
+    assert(cached.get(Chain.one("cache")).isDefined)
+    val (_, yaml) = compiler.run(Cmd.Yaml, project, cached)
+    assertEquals(succeeded(yaml), "name: shop\nreplicas: 3")
+  }
+
+  test("JSON and YAML follow the active tab and explain unsupported values") {
+    val project = demoWith(
+      main,
+      """from Demo/Util import square
+        |
+        |answer = square(7)
+        |""".stripMargin
+    )
+    val function = project.select(util).getOrElse(fail("missing Demo/Util"))
+    List(Cmd.Json -> "Json", Cmd.Yaml -> "YAML").foreach { case (cmd, format) =>
+      assertEquals(succeeded(run(cmd, project)), "49")
+      val error = failed(run(cmd, function))
+      assert(error.contains(s"cannot convert type to $format"), error)
+    }
   }
 
   private def onUtil(cmd: Cmd): String =

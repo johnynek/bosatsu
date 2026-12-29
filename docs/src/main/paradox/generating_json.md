@@ -1,25 +1,40 @@
 # Generating JSON and YAML
 
-Use `json write` to turn a Bosatsu value into a file that another
-program can read. The CLI uses the type of the value to choose how to
-encode it. If your consumer expects a `.proto` schema, see
+Bosatsu uses a value's type to encode it as JSON or YAML. You can
+preview the result in your browser or use `json write` to save it to
+a file. If your consumer expects a `.proto` schema, see
 [Generating protobuf](generating_protobuf.html#encode-a-message).
 
 ## Quick start
 
-In the [quickstart project](getting_started.html), save the package
-from [Why Bosatsu?](why_bosatsu.html#try-changing-a-rule) as
-`src/MyLib/Config.bosatsu`. It uses only Predef and works with 0.0.71.
+Try this example without installing anything. Open the
+[Bosatsu playground](https://johnynek.github.io/bosatsu/compiler/),
+paste the package below into an empty tab and click **JSON**. Then
+click **YAML** to see the same record in the other format. If the
+tab is called `WebDemo`, you can click **Rename tab** to match the
+package name.
 
 @@snip [Config.bosatsu](../../../examples/config/Config.bosatsu) { type=bosatsu }
 
-Run `./bosatsu check` and `./bosatsu test` from the project root.
-The test checks the production replica count. The commands below
-select the exported `production` record by its package and value name.
+Like **Evaluate**, both buttons use the last top-level value in the
+active tab. Here that's `production`. Look for three replicas in both
+the [JSON](#write-json) and the [YAML](#write-yaml). Click **Test**
+to check the production count.
+
+Try changing `replicas(Production)` to `replicas(Preview)` on the last
+line and click **YAML** again. You should see `replicas: 1`.
+
+## Run it locally
+
+Save the original package from [Why Bosatsu?](why_bosatsu.html#try-changing-a-rule)
+as `src/MyLib/Config.bosatsu` in the [quickstart project](getting_started.html).
+It uses only Predef and works with 0.0.71. Run `./bosatsu check` and
+`./bosatsu test` from the project root. The commands below select the
+exported `production` record by its package and value name.
 
 ## Write JSON
 
-With [the shop package](#quick-start) in place, run this command.
+With [the shop package](#run-it-locally) in place, run this command.
 
 ```sh
 ./bosatsu json write --main MyLib/Config::production
@@ -39,7 +54,7 @@ Add `--output shop.json` to write the result to a file.
 
 ## Write YAML
 
-Use `--yaml` with [the same package](#quick-start). Only the output
+Use `--yaml` with [the same package](#run-it-locally). Only the output
 format changes.
 
 ```sh

@@ -241,8 +241,9 @@ object Update {
               state.copy(
                 run = Run.Running(cmd),
                 inspection = cmd match {
-                  case Cmd.Inspect(asked)  => asked
-                  case Cmd.Eval | Cmd.Test => state.inspection
+                  case Cmd.Inspect(asked) => asked
+                  case Cmd.Eval | Cmd.Json | Cmd.Yaml | Cmd.Test =>
+                    state.inspection
                 }
               ),
               Effect.RunCommand(

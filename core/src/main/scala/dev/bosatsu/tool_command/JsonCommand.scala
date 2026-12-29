@@ -63,6 +63,7 @@ object JsonCommand {
         commonOpts.packageResolverOpts,
         commonOpts.publicDependencyOpts,
         commonOpts.privateDependencyOpts,
+        commonOpts.compileCacheDirOpt,
         modeOpt,
         Opts
           .flag(
@@ -80,6 +81,7 @@ object JsonCommand {
             packageResolver,
             publicDependencies,
             privateDependencies,
+            compileCacheDirOpt,
             mode,
             yamlOut,
             mainPackage,
@@ -95,7 +97,7 @@ object JsonCommand {
                 packageResolver,
                 publicDependencies,
                 privateDependencies,
-                None,
+                compileCacheDirOpt,
                 "json",
                 mainPackage,
                 errColor
@@ -132,10 +134,11 @@ object JsonCommand {
                       badType
                     ) + Doc.space + Doc.text("isn't supported")
                   val tpeStr = msg.render(80)
+                  val format = if (yamlOut) "YAML" else "Json"
 
                   moduleIOMonad.raiseError(
                     CliException
-                      .Basic(show"cannot convert type to Json: $tpeStr")
+                      .Basic(show"cannot convert type to $format: $tpeStr")
                   )
                 }
 
