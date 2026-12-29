@@ -111,6 +111,7 @@ Try
       <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Dict.html" class="page"><code>Bosatsu/Dict</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
       <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
@@ -180,6 +181,7 @@ Try
     <li><a href="core_alpha_10.html#replace-retired-exports" class="header">Replace retired exports</a></li>
     <li><a href="core_alpha_10.html#use-list-and-option" class="header">Use List and Option</a></li>
     <li><a href="core_alpha_10.html#use-set" class="header">Use Set</a></li>
+    <li><a href="core_alpha_10.html#use-dict" class="header">Use Dict</a></li>
   </ul></li>
 </ul>
 </details>
@@ -552,7 +554,10 @@ limit = get_or_Option(first_limit([&quot;&quot;, &quot;12&quot;]), () -&gt; 1)
 <p>Predef adds <code>Set</code>, an immutable set kept in increasing order, with <a href="language_values.html#set-literals-and-comprehensions">literals and comprehensions</a> such as <code>{2, 3, ..int_Set}</code>. Braces with bare items did not parse before, so no existing literal changes meaning. <code>{}</code> is still the empty dictionary.</p>
 <p><a href="generated/core_alpha/Bosatsu/Set.html"><code>Bosatsu/Set</code></a> exports <code>union_Set</code>, <code>intersection_Set</code>, <code>difference_Set</code>, <code>symmetric_difference_Set</code>, <code>is_subset_Set</code>, <code>eq_Set</code> and <code>filter_Set</code>. Give both sets the same ordering. The result has the ordering of the left one. <code>char_Set</code>, <code>int64_Set</code> and <code>float64_Set</code> come from the packages that export the matching empty dictionaries.</p>
 <p>A package that imports the <code>Set</code> constructor of <code>Bosatsu/Json</code> hides the new type name, though literals still work. To write <code>Set[a]</code> there, import one of the two <a href="language_values.html#set-literals-and-comprehensions">under another name</a>.</p>
-<p>Predef also adds <code>add_all_Dict</code> and <code>remove_all_Dict</code>, which add a list of entries or remove a list of keys in one call.</p>
+<h2><a href="#use-dict" name="use-dict" class="anchor"><span class="anchor-link"></span></a>Use Dict</h2>
+<p>Predef adds <code>add_all_Dict</code> and <code>remove_all_Dict</code>, which add a list of entries or remove a list of keys in one call, and <code>length_Dict</code>, which counts the entries in constant time.</p>
+<p><a href="generated/core_alpha/Bosatsu/Dict.html"><code>Bosatsu/Dict</code></a> is a new export with <a href="language_values.html#dictionary-literals-and-comprehensions">functions on one or two dictionaries</a>: <code>keys_Dict</code>, <code>values_Dict</code>, <code>contains_Dict</code>, <code>get_or_Dict</code>, <code>filter_Dict</code>, <code>union_Dict</code>, <code>intersection_Dict</code>, <code>difference_Dict</code>, <code>symmetric_difference_Dict</code>, <code>is_subset_Dict</code> and <code>eq_Dict</code>. The functions on two dictionaries follow the rule for sets: give both the same ordering, and the result has the ordering of the left one.</p>
+<p><code>eq_Dict</code> takes an equality function for the values only, as in <code>eq_Dict(eq_Int)(left, right)</code>. It compares keys with the ordering of the dictionaries, so the direction of that ordering does not change the result.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/core_alpha_10.md">Page source</a>

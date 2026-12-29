@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bosatsu/Dict · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/generated/core_alpha/Bosatsu/Dict.html">
+<link rel="stylesheet" href="../../../css/bosatsu.css">
+<script defer src="../../../lib/prettify/prettify.js"></script>
+<script defer src="../../../lib/prettify/lang-scala.js"></script>
+<script defer src="../../../js/bosatsu.js"></script>
+<script defer src="../../../js/search.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="../../../index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<button id="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog" aria-keyshortcuts="/" hidden>
+<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+</svg>
+<span>Search docs</span><kbd>/</kbd>
+</button>
+<a href="../../../generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<dialog id="search" aria-label="Search documentation">
+<div class="search-box">
+<input type="search" aria-label="Search guides, errors and the Core API" placeholder="Search documentation" autocomplete="off" spellcheck="false" autofocus>
+<button type="button" aria-label="Close search">Esc</button>
+</div>
+<div class="search-examples">
+Try
+<button type="button">pattern matching</button>
+<button type="button">map_List</button>
+<button type="button">unused value</button>
+</div>
+<div role="status"></div>
+<ul aria-label="Search results"></ul>
+<div class="search-keys" aria-hidden="true">
+<kbd>↑</kbd> <kbd>↓</kbd> Navigate
+<kbd>Enter</kbd> Open
+<kbd>Esc</kbd> Close
+</div>
+</dialog>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="../../../start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="../../../why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="../../../getting_started.html" class="page">Getting started</a></li>
+    <li><a href="../../../faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="../../../learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="../../../pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="../../../already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="../../../writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="../../../language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="../../../language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="../../../language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="../../../language_data.html" class="page">Data types and records</a></li>
+      <li><a href="../../../language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="../../../language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="../../../language_packages.html" class="page">Packages</a></li>
+      <li><a href="../../../language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="../../../language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="../../../idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="../../../naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="../../../recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="../../../projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="../../../library.html" class="page">Build a library</a></li>
+    <li><a href="../../../dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="../../../publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="../../../bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="../../../build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="../../../guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="../../../generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="../../../generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="../../../debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="../../../files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="../../../transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="../../../reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="../../../generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html" class="active page"><code>Bosatsu/Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="../../../compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="../../../cli.html" class="page">Command-line reference</a></li>
+    <li><a href="../../../project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="../../../platforms.html" class="page">Platforms and outputs</a></li>
+    <li><a href="../../../glossary.html" class="page">Glossary</a></li>
+    <li><a href="../../../core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="../../../contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="../../../design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="../../../design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="../../../design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="../../../design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="../../../design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="../../../design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="../../../design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="../../../design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="../../../design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="../../../design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="../../../design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="../../../design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="../../../design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="../../../design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="../../../design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#bosatsu-dict" class="header"><code>Bosatsu/Dict</code></a>
+  <ul>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#index" class="header">Index</a></li>
+    <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#values" class="header">Values</a>
+    <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#contains-dict" class="header"><code>contains_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#difference-dict" class="header"><code>difference_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#eq-dict" class="header"><code>eq_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#filter-dict" class="header"><code>filter_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#get-or-dict" class="header"><code>get_or_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#intersection-dict" class="header"><code>intersection_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#is-subset-dict" class="header"><code>is_subset_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#keys-dict" class="header"><code>keys_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#symmetric-difference-dict" class="header"><code>symmetric_difference_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#union-dict" class="header"><code>union_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#values-dict" class="header"><code>values_Dict</code></a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="../../../index.html">Bosatsu Documentation</a></li>
+  <li><a href="../../../reference.html">Reference</a></li>
+  <li><a href="../../../generated/core_alpha/index.html">Core Alpha API</a></li>
+  <li><code>Bosatsu/Dict</code></li>
+</ul></nav>
+<article>
+<h1><a href="#bosatsu-dict" name="bosatsu-dict" class="anchor"><span class="anchor-link"></span></a><code>Bosatsu/Dict</code></h1>
+<p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Dict.bosatsu"><code>test_workspace/Dict.bosatsu</code></a></p>
+<h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
+<ul>
+  <li>Values: <a href="#value-contains-dict"><code>contains_Dict</code></a>, <a href="#value-difference-dict"><code>difference_Dict</code></a>, <a href="#value-eq-dict"><code>eq_Dict</code></a>, <a href="#value-filter-dict"><code>filter_Dict</code></a>, <a href="#value-get-or-dict"><code>get_or_Dict</code></a>, <a href="#value-intersection-dict"><code>intersection_Dict</code></a>, <a href="#value-is-subset-dict"><code>is_subset_Dict</code></a>, <a href="#value-keys-dict"><code>keys_Dict</code></a>, <a href="#value-symmetric-difference-dict"><code>symmetric_difference_Dict</code></a>, <a href="#value-union-dict"><code>union_Dict</code></a>, <a href="#value-values-dict"><code>values_Dict</code></a></li>
+</ul>
+<h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
+<a id="value-contains-dict"></a>
+<h3><a href="#contains-dict" name="contains-dict" class="anchor"><span class="anchor-link"></span></a><code>contains_Dict</code></h3>
+<p>Returns <code>True</code> if <code>dict</code> has an entry for <code>key</code>: a key that compares <code>EQ</code> to <code>key</code> in the order of the dictionary. <code>{&quot;a&quot;: 1}.contains_Dict(&quot;a&quot;)</code> is <code>True</code> and <code>{&quot;a&quot;: 1}.contains_Dict(&quot;b&quot;)</code> is <code>False</code>. The values are not looked at, and an empty dictionary gives <code>False</code>. Use <code>get_key</code> when you also need the value. Like <code>get_key</code>, it takes time proportional to the logarithm of the number of entries.</p>
+<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def contains_Dict[a, b](dict: Dict[a, b], key: a) -&gt; Bool
+</code></pre>
+<a id="value-difference-dict"></a>
+<h3><a href="#difference-dict" name="difference-dict" class="anchor"><span class="anchor-link"></span></a><code>difference_Dict</code></h3>
+<p>Returns the entries of <code>left</code> whose key is not a key of <code>right</code>: <code>difference_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds only <code>&quot;a&quot;: 1</code>. The values of <code>right</code> are not used, so it may hold values of another type. The result has the order of <code>left</code> and holds only entries of <code>left</code>.</p>
+<p>Both dictionaries should be built with the same order. If <code>right</code> has fewer entries, it removes each of its keys from <code>left</code>. Otherwise it keeps the entries of <code>left</code> for which <code>right.contains_Dict</code> is <code>False</code>. Each dictionary is searched only with its own order, so the result is a well-formed dictionary. If the orders differ, which entries it holds depends on which dictionary is larger.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def difference_Dict[a, b, c](left: Dict[a, b], right: Dict[a, c]) -&gt; Dict[a, b]
+</code></pre>
+<a id="value-eq-dict"></a>
+<h3><a href="#eq-dict" name="eq-dict" class="anchor"><span class="anchor-link"></span></a><code>eq_Dict</code></h3>
+<p>Returns <code>True</code> if <code>left</code> and <code>right</code> hold the same entries: they have the same length, and every key of <code>left</code> is in <code>right</code> with a value that <code>eq_value</code> says is equal. The first group of arguments makes an equality function for one type of value: <code>eq_Dict(eq_Int)({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 2, &quot;a&quot;: 1})</code> is <code>True</code>.</p>
+<p>Two keys are the same when the order of the dictionaries says they are <code>EQ</code>, so no equality function for the keys is needed. The order the entries were added in does not matter, and neither does the order in which <code>items</code> lists them: a dictionary made from <code>int_Dict</code> equals one with the same entries whose order lists its keys from greatest to least.</p>
+<p>Both dictionaries should be built with the same order. Dictionaries of different lengths give <code>False</code> at once. Otherwise it is <code>is_subset_Dict(eq_value)(left, right)</code>, which looks keys up only with the order of <code>right</code>. If the orders disagree about which keys are equal, the result can change when the arguments are swapped.</p>
+<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def eq_Dict[a, b](eq_value: (a, a) -&gt; Bool) -&gt; (Dict[b, a], Dict[b, a]) -&gt; Bool
+</code></pre>
+<a id="value-filter-dict"></a>
+<h3><a href="#filter-dict" name="filter-dict" class="anchor"><span class="anchor-link"></span></a><code>filter_Dict</code></h3>
+<p>Returns the entries of <code>dict</code> for which <code>pred(key, value)</code> returns <code>True</code>, in a dictionary with the same order. <code>{&quot;a&quot;: 1, &quot;b&quot;: 20}.filter_Dict((_, value) -&gt; cmp_Int(value, 10) matches GT)</code> holds only <code>&quot;b&quot;: 20</code>. <code>pred</code> is called once for each entry, in key order, so this visits every entry however few it keeps. If <code>pred</code> accepts no entry, the result is empty and still orders its keys as <code>dict</code> does.</p>
+<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def filter_Dict[a, b](dict: Dict[a, b], pred: (a, b) -&gt; Bool) -&gt; Dict[a, b]
+</code></pre>
+<a id="value-get-or-dict"></a>
+<h3><a href="#get-or-dict" name="get-or-dict" class="anchor"><span class="anchor-link"></span></a><code>get_or_Dict</code></h3>
+<p>Returns the value stored for <code>key</code> in <code>dict</code>, or <code>default(key)</code> if <code>key</code> is not present. <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;a&quot;, _ -&gt; 0)</code> is <code>1</code> and <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;b&quot;, _ -&gt; 0)</code> is <code>0</code>. <code>default</code> is called only when the key is missing, with the key that was asked for, and nothing is added to <code>dict</code>. Use <code>get_key</code> to tell a missing key from a stored value.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_Dict[a, b](dict: Dict[a, b], key: a, default: a -&gt; b) -&gt; b
+</code></pre>
+<a id="value-intersection-dict"></a>
+<h3><a href="#intersection-dict" name="intersection-dict" class="anchor"><span class="anchor-link"></span></a><code>intersection_Dict</code></h3>
+<p>Returns the entries of <code>left</code> whose key is also a key of <code>right</code>: <code>intersection_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds only <code>&quot;b&quot;: 2</code>. The values always come from <code>left</code>, so <code>right</code> may hold values of another type, and the result has the order of <code>left</code>. Where the two dictionaries hold keys that compare <code>EQ</code>, the result holds the key from the dictionary with fewer entries, or from <code>left</code> if they have the same length.</p>
+<p>Both dictionaries should be built with the same order. It looks each key of the smaller dictionary up in the larger one, so each dictionary is searched only with its own order and the result is a well-formed dictionary. If the orders differ, which entries it holds depends on which dictionary is larger.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def intersection_Dict[a, b, c](left: Dict[a, b], right: Dict[a, c]) -&gt; Dict[a, b]
+</code></pre>
+<a id="value-is-subset-dict"></a>
+<h3><a href="#is-subset-dict" name="is-subset-dict" class="anchor"><span class="anchor-link"></span></a><code>is_subset_Dict</code></h3>
+<p>Returns <code>True</code> if every entry of <code>left</code> is in <code>right</code>: <code>right</code> has the key, and <code>eq_value(left_value, right_value)</code> is <code>True</code> for the two values. The first group of arguments makes a test for one type of value: <code>is_subset_Dict(eq_Int)({&quot;a&quot;: 1}, {&quot;a&quot;: 1, &quot;b&quot;: 2})</code> is <code>True</code>, and it is <code>False</code> when <code>left</code> is <code>{&quot;a&quot;: 3}</code> or <code>{&quot;c&quot;: 1}</code>. An empty <code>left</code> is a subset of every dictionary.</p>
+<p>Two keys are the same when the order of <code>right</code> says they are <code>EQ</code>, so no equality function for the keys is needed. Both dictionaries should be built with the same order. A <code>left</code> with more entries than <code>right</code> gives <code>False</code> at once. Otherwise it looks each key of <code>left</code> up in <code>right</code> and stops at the first entry that is missing or has another value.</p>
+<p>If the orders differ, the lengths count keys by different rules. A <code>left</code> that holds two keys <code>right</code> treats as one can then be reported as not a subset, although <code>right</code> has an equal entry for each of them.</p>
+<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def is_subset_Dict[a, b](eq_value: (a, a) -&gt; Bool) -&gt; (Dict[b, a], Dict[b, a]) -&gt; Bool
+</code></pre>
+<a id="value-keys-dict"></a>
+<h3><a href="#keys-dict" name="keys-dict" class="anchor"><span class="anchor-link"></span></a><code>keys_Dict</code></h3>
+<p>Returns the keys of <code>dict</code> from least to greatest in the order the dictionary was made with, which is the order <code>items</code> lists the entries in. <code>{&quot;b&quot;: 2, &quot;a&quot;: 1}.keys_Dict()</code> is <code>[&quot;a&quot;, &quot;b&quot;]</code>. No key appears twice, and the list has <code>length_Dict(dict)</code> keys. It takes time proportional to that length.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def keys_Dict[a, b](dict: Dict[a, b]) -&gt; List[a]
+</code></pre>
+<a id="value-symmetric-difference-dict"></a>
+<h3><a href="#symmetric-difference-dict" name="symmetric-difference-dict" class="anchor"><span class="anchor-link"></span></a><code>symmetric_difference_Dict</code></h3>
+<p>Returns the entries whose key is in exactly one of <code>left</code> and <code>right</code>, each with the value it has there: <code>symmetric_difference_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds <code>&quot;a&quot;: 1</code> and <code>&quot;c&quot;: 30</code>. The result has the order of <code>left</code>.</p>
+<p>Both dictionaries should be built with the same order. It looks each key of <code>right</code> up in <code>left</code>, removes the ones it finds and adds the other entries of <code>right</code>, all with the order of <code>left</code>, so the result is a well-formed dictionary. That makes it fastest with the smaller dictionary on the right.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def symmetric_difference_Dict[a, b](left: Dict[a, b], right: Dict[a, b]) -&gt; Dict[a, b]
+</code></pre>
+<a id="value-union-dict"></a>
+<h3><a href="#union-dict" name="union-dict" class="anchor"><span class="anchor-link"></span></a><code>union_Dict</code></h3>
+<p>Returns a dictionary that holds every entry of <code>left</code> and every entry of <code>right</code>. For a key in both, it holds the key and the value from <code>right</code>, as <code>left | right</code> does in Python: <code>union_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds <code>&quot;a&quot;: 1</code>, <code>&quot;b&quot;: 20</code> and <code>&quot;c&quot;: 30</code>. It is the same as <code>left.add_all_Dict(right.items())</code>, so the result has the order of <code>left</code>.</p>
+<p>Both dictionaries should be built with the same order. If they are not, the entries of <code>right</code> are still added one at a time with the order of <code>left</code>, so the result is a well-formed dictionary.</p>
+<p>It adds each entry of <code>right</code> to <code>left</code>, so it is fastest with the smaller dictionary on the right.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def union_Dict[a, b](left: Dict[a, b], right: Dict[a, b]) -&gt; Dict[a, b]
+</code></pre>
+<a id="value-values-dict"></a>
+<h3><a href="#values-dict" name="values-dict" class="anchor"><span class="anchor-link"></span></a><code>values_Dict</code></h3>
+<p>Returns the values of <code>dict</code> in the order of their keys, so each value is at the position its key has in <code>keys_Dict(dict)</code>. <code>{&quot;b&quot;: 2, &quot;a&quot;: 1}.values_Dict()</code> is <code>[1, 2]</code>. Two keys can have the same value, so a value can appear more than once. It takes time proportional to <code>length_Dict(dict)</code>.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def values_Dict[a, b](dict: Dict[a, b]) -&gt; List[b]
+</code></pre>
+</article>
+<footer>
+<span>Next <a href="../../../generated/core_alpha/Bosatsu/List.html"><code>Bosatsu/List</code></a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

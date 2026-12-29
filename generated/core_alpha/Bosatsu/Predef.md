@@ -45,10 +45,11 @@ github.base_url=
 [`get_key`](#value-get-key), [`implies`](#value-implies), [`int_Dict`](#value-int-dict),
 [`int_Set`](#value-int-set), [`int_to_Char`](#value-int-to-char),
 [`int_to_String`](#value-int-to-string), [`items`](#value-items),
-[`length_List`](#value-length-list), [`length_Set`](#value-length-set),
-[`length_String`](#value-length-string), [`map_List`](#value-map-list), [`mod_Int`](#value-mod-int),
-[`mul`](#value-mul), [`mulf`](#value-mulf), [`not`](#value-not), [`not_Int`](#value-not-int),
-[`or`](#value-or), [`or_Int`](#value-or-int), [`partition_String`](#value-partition-string),
+[`length_Dict`](#value-length-dict), [`length_List`](#value-length-list),
+[`length_Set`](#value-length-set), [`length_String`](#value-length-string),
+[`map_List`](#value-map-list), [`mod_Int`](#value-mod-int), [`mul`](#value-mul),
+[`mulf`](#value-mulf), [`not`](#value-not), [`not_Int`](#value-not-int), [`or`](#value-or),
+[`or_Int`](#value-or-int), [`partition_String`](#value-partition-string),
 [`popcount_Int`](#value-popcount-int), [`range`](#value-range), [`remove_Set`](#value-remove-set),
 [`remove_all_Dict`](#value-remove-all-dict), [`remove_all_Set`](#value-remove-all-set),
 [`remove_key`](#value-remove-key), [`replicate_List`](#value-replicate-list),
@@ -128,6 +129,9 @@ Each key appears once, and the entries are kept in the order of the
 `remove_key` take time proportional to the logarithm of the number of
 entries. An update returns a new dictionary that shares most of the old
 one, which does not change.
+
+`Bosatsu/Dict` has more functions, such as `keys_Dict`, `contains_Dict`
+and `union_Dict`.
 
 ```bosatsu
 type Dict[k: *, v: +*]
@@ -2700,6 +2704,7 @@ def char_to_String(c: Char) -> String
 ### `clear_Dict`
 
 Returns a dictionary with no entries that orders its keys as `dict` does.
+Use it to build a new dictionary with the order of one you were given.
 
 references: [`Dict`](#type-dict)
 
@@ -3141,13 +3146,31 @@ def int_to_String(i: Int) -> String
 
 ### `items`
 
-Returns the entries of `dict` as `(key, value)` pairs. The keys are in
-increasing order and none appears twice.
+Returns the entries of `dict` as `(key, value)` pairs, from the least key
+to the greatest in the order the dictionary was made with. No key
+appears twice, and the list has `length_Dict(dict)` pairs. It takes time
+proportional to that length. `keys_Dict` and `values_Dict` in
+`Bosatsu/Dict` give one half of each pair.
 
 references: [`Dict`](#type-dict), [`List`](#type-list), [`Tuple2`](#type-tuple2)
 
 ```bosatsu
 def items[a, b](dict: Dict[a, b]) -> List[(a, b)]
+```
+
+<a id="value-length-dict"></a>
+
+### `length_Dict`
+
+Returns the number of entries in `dict`, which is the length of
+`items(dict)`: `{"a": 1, "b": 2}.length_Dict()` is `2`. Each key counts
+once, and the result is never negative. The dictionary keeps its length,
+so this takes constant time however large it is.
+
+references: [`Dict`](#type-dict), [`Int`](#type-int)
+
+```bosatsu
+def length_Dict[a, b](dict: Dict[a, b]) -> Int
 ```
 
 <a id="value-length-list"></a>
