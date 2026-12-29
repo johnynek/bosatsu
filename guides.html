@@ -176,6 +176,7 @@ Try
   <ul>
     <li><a href="guides.html#generate-configuration" class="header">Generate configuration</a></li>
     <li><a href="guides.html#test-and-debug" class="header">Test and debug</a></li>
+    <li><a href="guides.html#run-a-program" class="header">Run a program</a></li>
     <li><a href="guides.html#work-with-files-and-other-languages" class="header">Work with files and other languages</a></li>
   </ul></li>
 </ul>
@@ -198,6 +199,11 @@ Try
   <li><a href="language_testing.html#testing">Write a test</a> and learn which test the  compiler selects when a file contains several assertions.</li>
   <li><a href="compiler_errors.html">Look up a compiler error</a> and try a fix.</li>
   <li><a href="debugging_with_eval.html">Inspect a value with <code>eval</code></a> to check both  the result and its type. To investigate how the compiler translated  a function, <a href="debugging_with_show.html">inspect the compiled output</a>.</li>
+</ul>
+<h2><a href="#run-a-program" name="run-a-program" class="anchor"><span class="anchor-link"></span></a>Run a program</h2>
+<ul>
+  <li>If <code>eval</code> prints <code>Prog(...)</code>, <a href="debugging_with_eval.html#opaque-prog-values">wrap the program in <code>Main</code> and run it</a>  with <code>./bosatsu eval --main App/CheckJson --run</code>. The example checks  JSON from standard input and returns an exit code you can use in CI.</li>
+  <li><a href="platforms.html#run-the-same-program-two-ways">Build and run a native executable</a>  to run your program without the Bosatsu compiler.</li>
 </ul>
 <h2><a href="#work-with-files-and-other-languages" name="work-with-files-and-other-languages" class="anchor"><span class="anchor-link"></span></a>Work with files and other languages</h2>
 <ul>

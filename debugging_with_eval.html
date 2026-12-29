@@ -177,12 +177,16 @@ Try
     <li><a href="debugging_with_eval.html#quick-start" class="header">Quick start</a></li>
     <li><a href="debugging_with_eval.html#finding-values-to-inspect" class="header">Finding values to inspect</a></li>
     <li><a href="debugging_with_eval.html#command-reference" class="header">Command reference</a></li>
+    <li><a href="debugging_with_eval.html#opaque-prog-values" class="header">Opaque <code>Prog</code> values</a>
+    <ul>
+      <li><a href="debugging_with_eval.html#check-a-configuration-file" class="header">Check a configuration file</a></li>
+      <li><a href="debugging_with_eval.html#what-happens-at-run-time" class="header">What happens at run time</a></li>
+    </ul></li>
     <li><a href="debugging_with_eval.html#examples-from-this-repo" class="header">Examples from this repo</a>
     <ul>
       <li><a href="debugging_with_eval.html#running-a-program" class="header">Running a program</a></li>
       <li><a href="debugging_with_eval.html#function-values" class="header">Function values</a></li>
       <li><a href="debugging_with_eval.html#exported-externals" class="header">Exported externals</a></li>
-      <li><a href="debugging_with_eval.html#opaque-prog-values" class="header">Opaque <code>Prog</code> values</a></li>
       <li><a href="debugging_with_eval.html#larger-structured-values" class="header">Larger structured values</a></li>
     </ul></li>
     <li><a href="debugging_with_eval.html#common-gotchas" class="header">Common gotchas</a>
@@ -202,7 +206,7 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#debugging-with-eval" name="debugging-with-eval" class="anchor"><span class="anchor-link"></span></a>Debugging with <code>eval</code></h1>
-<p>Use <code>eval</code> to inspect a value and its type. For machine-readable output, see <a href="generating_json.html">Generating JSON</a>.</p>
+<p>Use <code>eval</code> to inspect a value and its type, or <code>eval --run</code> to <a href="#opaque-prog-values">run a program</a>. For machine-readable output, see <a href="generating_json.html">Generating JSON</a>.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick start</h2>
 <p>In the <a href="getting_started.html">quickstart project</a>, run these commands from the project root.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsu eval --main MyLib/Delivery::quote
@@ -228,7 +232,52 @@ Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::
   <li><code>--name</code> selects a library from <code>bosatsu_libs.json</code>.</li>
   <li><code>--main</code> selects a package or a value as described above.</li>
   <li><code>--color</code> controls the output format (<code>none</code>, <code>ansi</code> or <code>html</code>).</li>
+  <li><code>--run</code> runs the selected <code>Bosatsu/Prog::Main</code> and returns its exit code.  Pass <a href="#running-a-program">program arguments</a> after <code>--</code>.</li>
 </ul>
+<h2><a href="#opaque-prog-values" name="opaque-prog-values" class="anchor"><span class="anchor-link"></span></a>Opaque <code>Prog</code> values</h2>
+<p>If <code>eval</code> prints <code>Prog(...)</code>, you have a <strong>description of a program</strong>. Bosatsu functions build up instructions as a pure value of type <a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[e, a]</code></a>. When run, the program can fail with an error of type <code>e</code> or succeed with a result of type <code>a</code>.</p>
+<p>To run those instructions from the command line, give the program a <a href="generated/core_alpha/Bosatsu/Prog.html#type-main"><code>Main</code></a> entry point. You can then interpret it with <code>eval --run</code> or compile it and run the executable.</p>
+<h3><a href="#check-a-configuration-file" name="check-a-configuration-file" class="anchor"><span class="anchor-link"></span></a>Check a configuration file</h3>
+<p>Suppose you want to catch malformed JSON before deploying the <a href="generating_json.html#write-json">shop configuration</a>. In the <a href="getting_started.html">quickstart project</a>, add <a href="dependencies.html#try-a-published-library"><code>core_alpha</code> 9.0.2</a> for Bosatsu 0.0.71 and save this package as <code>src/App/CheckJson.bosatsu</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package App/CheckJson
+
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Std import println, print_errln, read_all_stdin, show_error
+from Bosatsu/Json import parse_Json
+from Bosatsu/Prog import Main, Prog, await, pure
+
+export check
+exposes Bosatsu/IO/Error, Bosatsu/Prog
+
+check: Prog[IOError, Int] = (
+  text &lt;- read_all_stdin.await()
+  if parse_Json(text) matches Some(_):
+    _ &lt;- println(&quot;Valid JSON&quot;).await()
+    pure(0)
+  else:
+    _ &lt;- print_errln(&quot;Invalid JSON&quot;).await()
+    pure(1)
+)
+
+main = Main(_ -&gt; show_error(check, 1))
+</code></pre>
+<p>First inspect the exported <code>check</code>. The evaluator shows its type without reading standard input or printing a verdict.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsu eval --main App/CheckJson::check
+</code></pre>
+<pre class="prettyprint"><code class="nocode">Prog(...): Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Predef::Int]
+</code></pre>
+<p>Now select the package&rsquo;s final value, <code>main</code>, and let the evaluator interpret the instructions.</p>
+<pre class="prettyprint"><code class="language-bash">printf &#39;%s\n&#39; &#39;{&quot;name&quot;:&quot;shop&quot;,&quot;replicas&quot;:3}&#39; | ./bosatsu eval --main App/CheckJson --run
+</code></pre>
+<p>The program prints <code>Valid JSON</code> and exits with status <code>0</code>. Try removing the <code>3</code>. The program writes <code>Invalid JSON</code> to standard error and exits with status <code>1</code>. This checks JSON syntax only.</p>
+<p>Why switch from <code>App/CheckJson::check</code> to <code>App/CheckJson</code>? The former selects a <code>Prog</code>, but <code>--run</code> requires a <code>Main</code>. The function inside <code>Main</code> receives the command-line arguments (ignored here with <code>_</code>) and returns a program whose result is the exit code. <a href="generated/core_alpha/Bosatsu/IO/Std.html#value-show-error"><code>show_error(check, 1)</code></a> reports any I/O error and turns it into exit status <code>1</code>.</p>
+<p>With the <a href="platforms.html#install-only-what-you-need">C runtime installed</a>, you can build the same checker and run it on a file such as <code>shop.json</code>.</p>
+<pre class="prettyprint"><code class="language-bash">./bosatsu build --main_pack App/CheckJson --outdir dist --exe_out check-json
+./dist/check-json &lt; shop.json
+</code></pre>
+<h3><a href="#what-happens-at-run-time" name="what-happens-at-run-time" class="anchor"><span class="anchor-link"></span></a>What happens at run time</h3>
+<p>Bosatsu functions terminate, including the functions that build a <code>Prog</code>. The program they describe can wait for input or <a href="generated/core_alpha/Bosatsu/Prog.html#value-recursive">loop forever</a>. For example, <code>read_all_stdin</code> keeps reading until it reaches the end of the input.</p>
+<p>With <a href="generated/core_alpha/index.html"><code>core_alpha</code> 10</a>, a running program can update a mutable <a href="language_testing.html#mutable-cells"><code>Var</code></a>, <a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html#value-both">run two tasks concurrently</a>, <a href="files_and_directories.html">read and write files</a>, <a href="generated/core_alpha/Bosatsu/IO/System.html#value-get-env">read environment variables</a> and <a href="generated/core_alpha/Bosatsu/IO/Process.html#value-spawn">start other programs</a>.</p>
 <h2><a href="#examples-from-this-repo" name="examples-from-this-repo" class="anchor"><span class="anchor-link"></span></a>Examples from this repo</h2>
 <p>The examples below use the Bosatsu compiler checkout. Run <code>sbt cli/assembly</code> first to build the compiler used by <code>./bosatsuj</code>.</p>
 <h3><a href="#running-a-program" name="running-a-program" class="anchor"><span class="anchor-link"></span></a>Running a program</h3>
@@ -250,12 +299,6 @@ Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::
 <pre class="prettyprint"><code class="nocode">9223372036854775807i64: Bosatsu/Num/Int64::Int64
 </code></pre>
 <p>The summary includes external declarations even when the evaluator lacks a host implementation. Values such as IO handles display an opaque form like <code>Handle(...)</code>.</p>
-<h3><a href="#opaque-prog-values" name="opaque-prog-values" class="anchor"><span class="anchor-link"></span></a>Opaque <code>Prog</code> values</h3>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
-</code></pre>
-<pre class="prettyprint"><code class="nocode">Prog(...): forall a: *. Bosatsu/Prog::Prog[a, ()]
-</code></pre>
-<p><code>Prog</code> is an external effectful representation, so eval prints an opaque form.</p>
 <h3><a href="#larger-structured-values" name="larger-structured-values" class="anchor"><span class="anchor-link"></span></a>Larger structured values</h3>
 <p>The final value in this package is named <code>workflow</code>. You can select it directly with the package name.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Example/Json/Github/Workflows/Ci --color none
