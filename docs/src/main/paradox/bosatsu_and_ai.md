@@ -30,13 +30,35 @@ and make the result easy to read for anyone who could read Python.
 
 For a small function, almost any language will do. Working on large
 Scala systems at Twitter, Stripe and Netflix taught me how much things
-change at a few million lines of code. Even a handful of unchecked
-casts or hidden mutations can cause production bugs that are hard to
-track down. If I've passed the same list to a dozen functions and
-now an item is missing, which one removed it?
+change at a few million lines of code.
 
-I wanted to be able to take a function's type at its word. That led me
-to [totality](faq.html#what-does-totality-buy-me-).
+Suppose an AI assistant spots two calls to `shipping_fee(order)` and
+suggests computing the fee once and using the result twice. Can I
+tell from the diff whether that's safe?
+
+The shop gives each customer one free delivery. Does `shipping_fee`
+just calculate the fee, or does it also mark the offer as used? In the
+second case, two calls with the same order could return `0` and then
+`5`. With the proposed change I'd get `0` twice. And if the customer
+places two orders, whichever one I price first ships free.
+
+I can write immutable types in Scala or Java. But without a language-wide
+guarantee, any unfamiliar type could hide mutable state. Every field
+of `Order` might be read-only and one could still refer to a mutable
+customer record. Even a pricing function could close over that record.
+To know whether substitution is safe or the order of evaluation matters,
+I may have to understand every type and function involved.
+
+In pure Bosatsu, values are immutable and functions have no hidden
+effects. I can use equational reasoning even with code I've never
+read. I can share the result of `shipping_fee(order)` and evaluate
+independent calls in either order. If I want to consume the offer,
+I can give the function the type `(Order, Offer) -> (Int, Offer)`.
+I pass the updated offer from the first call into the second. Now I
+can see exactly why the order matters.
+
+I also want to know that I'll get a result at all. That led me to
+[totality](faq.html#what-does-totality-buy-me-).
 
 People often hear “total” and think “no infinite loops.” That's true
 of pure Bosatsu, but imagine visiting every subset of a million items.
