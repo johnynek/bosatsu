@@ -17,6 +17,7 @@ import cats.{Defer, Monad, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.{Bindable, Constructor}
 import dev.bosatsu.Int64Intrinsics.LiteralConversion
+import dev.bosatsu.TypedExprLoopRecurLowering.ErasedLoop
 import dev.bosatsu.rankn.{DataRepr, RefSpace, Type}
 import dev.bosatsu.{
   Identifier,
@@ -26,7 +27,8 @@ import dev.bosatsu.{
   PredefName,
   PredefNames,
   RecursionKind,
-  TypedExpr
+  TypedExpr,
+  TypedExprLoopRecurLowering
 }
 
 import cats.implicits._
@@ -198,21 +200,27 @@ object Lowering {
 
     case class LambdaState(
         name: Option[Bindable],
-        slots: Map[Bindable, Capture]
+        slots: Map[Bindable, Capture],
+        jump: Option[(ErasedLoop[A], Bindable)]
     ) {
       def names: Set[Bindable] =
         slots.keySet ++ name.iterator
 
-      def unname: LambdaState = LambdaState(None, slots)
+      def unname: LambdaState = if (name.isEmpty) this else copy(name = None)
+
+      def nonTail: LambdaState =
+        if (jump.isEmpty) unname else copy(name = None, jump = None)
 
       // A let, loop, pattern or guard inside the lambda that rebinds a
       // captured name hides the capture: below it the name is that binding,
       // not the closure slot.
       def shadow(bound: Iterable[Bindable]): LambdaState =
-        if (slots.isEmpty) this
+        if (slots.isEmpty && jump.isEmpty) this
         else {
           val slots1 = bound.iterator.foldLeft(slots)(_ - _)
-          if (slots1.size == slots.size) this
+          if (jump.exists { case (plan, _) => bound.exists(_ == plan.name) })
+            copy(slots = slots1, jump = None)
+          else if (slots1.size == slots.size) this
           else copy(slots = slots1)
         }
 
@@ -517,6 +525,51 @@ object Lowering {
           )
       }
 
+    // Keep every public lambda, but start one loop inside the last one.
+    // Earlier arguments are immutable captures, read only when initializing
+    // the slots. Each use of a partial application gets its own loop.
+    def lowerGrouped(
+        plan: ErasedLoop[A],
+        expr: TypedExpr[A],
+        slots: LambdaState,
+        prefix: List[Bindable],
+        remaining: Int
+    ): F[Expr[B]] =
+      Defer[F].defer(expr match {
+        case TypedExpr.Generic(_, in) =>
+          lowerGrouped(plan, in, slots, prefix, remaining)
+        case TypedExpr.Annotation(in, _, _) =>
+          lowerGrouped(plan, in, slots, prefix, remaining)
+        case TypedExpr.Let(n, rhs, in, RecursionKind.NonRecursive, _) =>
+          // Only invariant bindings can occur between the groups.
+          (
+            loop(rhs, slots),
+            lowerGrouped(plan, in, slots.shadow(n :: Nil), prefix, remaining)
+          ).mapN(Let(n, _, _))
+        case TypedExpr.AnnotatedLambda(params, body, _) =>
+          val args = params.map(_._1)
+          // Include unused prefix arguments too: they have initializers
+          // even if a later optimization can discard their slots.
+          val frees = (prefix ::: expr.freeVarsDup).filterNot(_ == plan.name).distinct
+          val (inner, captures) = slots.lambdaFrees(frees)
+          val lowered =
+            if (remaining > 1)
+              lowerGrouped(plan, body, inner, args.toList ::: prefix, remaining - 1)
+            else {
+              val avoid =
+                TypedExpr.allVarsSet(body :: Nil) ++ plan.args.toList ++ inner.names + plan.name
+              val target = freshSyntheticNames("loop", 1, avoid).head
+              val initial = plan.args.map(inner(_))
+              // In the body all parameters refer to slots, including those
+              // that the last lambda captured from preceding groups.
+              val state = inner.shadow(prefix).copy(jump = Some((plan, target)))
+              loop(body, state).flatMap(buildLoop(target, plan.args, initial, _))
+            }
+          lowered.map(b => canonicalLambda(Lambda(captures, None, args, b)))
+        case _ =>
+          sys.error(s"missing parameter group in checked loop ${plan.name}")
+      })
+
     def loopLetVal(
         name: Bindable,
         e: TypedExpr[A],
@@ -536,42 +589,48 @@ object Lowering {
                 (acc.reverse, other)
             }
 
-          loop(e, slots.inLet(name)).flatMap {
-            case compiled =>
-              val (lets, tail) = peelLeadingLets(compiled, Nil)
-              tail match {
-                case fn @ Lambda(captures, Some(fnName), args, body)
-                    if fnName == name =>
-                  // TypedExpr lowering keeps polymorphic recursion in lambda form to
-                  // preserve typed AST invariants. Matchless is type-erased, so we
-                  // can lower tail self-calls here when available.
-                  val initArgs = args.map(Local(_))
-                  buildLoopExpr(
-                    fnName,
-                    args,
-                    initArgs,
-                    body,
-                    onlyIfTailCall = true
-                  ).map { maybeLoopBody =>
-                    val loweredFn =
-                      maybeLoopBody match {
-                        case Some(loopBody) =>
-                          Lambda(captures, Some(fnName), args, loopBody)
-                        case None =>
-                          fn
-                      }
-                    Let.bindAll(lets, loweredFn)
-                  }
-                case fn: Lambda[?] =>
-                  // loops always have a function name
-                  sys.error(
-                    s"expected ${fn.recursiveName} == Some($name) in ${e.repr.render(80)} which compiled to $compiled"
-                  )
-                case _ =>
-                  sys.error(
-                    s"expected ${e.repr.render(80)} to compile to a function, but got: $compiled"
-                  )
-              }
+          def lowerRecursive(compiled: Expr[B]): F[Expr[B]] = {
+            val (lets, tail) = peelLeadingLets(compiled, Nil)
+            tail match {
+              case fn @ Lambda(captures, Some(fnName), args, body)
+                  if fnName == name =>
+                // TypedExpr lowering keeps polymorphic recursion in lambda form to
+                // preserve typed AST invariants. Matchless is type-erased, so we
+                // can lower tail self-calls here when available.
+                val initArgs = args.map(Local(_))
+                buildLoopExpr(
+                  fnName,
+                  args,
+                  initArgs,
+                  body,
+                  onlyIfTailCall = true
+                ).map { maybeLoopBody =>
+                  val loweredFn =
+                    maybeLoopBody match {
+                      case Some(loopBody) =>
+                        Lambda(captures, Some(fnName), args, loopBody)
+                      case None =>
+                        fn
+                    }
+                  Let.bindAll(lets, loweredFn)
+                }
+              case Lambda(_, recursiveName, _, _) =>
+                // loops always have a function name
+                sys.error(
+                  s"expected $recursiveName == Some($name) in ${e.repr.render(80)} which compiled to $compiled"
+                )
+              case _ =>
+                sys.error(
+                  s"expected ${e.repr.render(80)} to compile to a function, but got: $compiled"
+                )
+            }
+          }
+
+          TypedExprLoopRecurLowering.erasedGroupedLoop(name, e) match {
+            case Some(plan) =>
+              lowerGrouped(plan, e, slots.unname, Nil, plan.groupCount)
+            case None =>
+              loop(e, slots.inLet(name)).flatMap(lowerRecursive)
           }
         case RecursionKind.NonRecursive => loop(e, slots)
       }
@@ -715,7 +774,7 @@ object Lowering {
         case TypedExpr.AnnotatedLambda(args, res, _) =>
           val frees = TypedExpr.freeVars(te :: Nil)
           val (slots1, captures) = slots.lambdaFrees(frees)
-          loop(res, slots1.unname).map { body =>
+          loop(res, slots1.nonTail).map { body =>
             canonicalLambda(Lambda(captures, slots.name, args.map(_._1), body))
           }
         case TypedExpr.Global(pack, cons @ Constructor(_), _, _) =>
@@ -731,7 +790,7 @@ object Lowering {
         case TypedExpr.Local(bind, _, _) =>
           Monad[F].pure(slots(bind))
         case app @ TypedExpr.App(fn, as, _, _) =>
-          val unnameSlots = slots.unname
+          val unnameSlots = slots.nonTail
           def fallbackApp: F[Expr[B]] =
             TypedExpr.flattenApp2(app) match {
               case Some((steps, last)) =>
@@ -760,34 +819,47 @@ object Lowering {
                   .mapN(applyArgs(_, _))
             }
 
-          maybeLiteralInt64App(fn, as.toList) match {
-            case Some(expr) =>
-              Monad[F].pure(expr)
-            case None =>
-              (fn, as) match {
-                case (
-                      TypedExpr.Global(pack, fnName: Bindable, _, _),
-                      NonEmptyList(left, right :: Nil)
-                    ) =>
-                  BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
-                    case Some(domain) =>
-                      (
-                        loop(left, unnameSlots),
-                        loop(right, unnameSlots)
-                      ).flatMapN { (leftExpr, rightExpr) =>
-                        patterns.lowerBooleanCompare(
-                          domain,
-                          leftExpr,
-                          CompareRel.Eq,
-                          rightExpr
-                        )
-                      }
-                    case None =>
-                      fallbackApp
-                  }
-                case _ =>
-                  fallbackApp
+          def ordinaryApp: F[Expr[B]] =
+            maybeLiteralInt64App(fn, as.toList) match {
+              case Some(expr) =>
+                Monad[F].pure(expr)
+              case None =>
+                (fn, as) match {
+                  case (
+                        TypedExpr.Global(pack, fnName: Bindable, _, _),
+                        NonEmptyList(left, right :: Nil)
+                      ) =>
+                    BuiltinCompareDomain.eqBuiltinDomain(pack, fnName) match {
+                      case Some(domain) =>
+                        (
+                          loop(left, unnameSlots),
+                          loop(right, unnameSlots)
+                        ).flatMapN { (leftExpr, rightExpr) =>
+                          patterns.lowerBooleanCompare(
+                            domain,
+                            leftExpr,
+                            CompareRel.Eq,
+                            rightExpr
+                          )
+                        }
+                      case None =>
+                        fallbackApp
+                    }
+                  case _ =>
+                    fallbackApp
+                }
+            }
+
+          // Only after erasure may arguments of changing types share slots.
+          // The fresh target cannot be confused with a shadowing local.
+          slots.jump match {
+            case Some((plan, target)) =>
+              plan.arguments(app) match {
+                case Some(args) =>
+                  args.traverse(loop(_, unnameSlots)).map(values => App(Local(target), values))
+                case None => ordinaryApp
               }
+            case None => ordinaryApp
           }
         case TypedExpr.Loop(args, body, _) =>
           val avoid: Set[Bindable] =
@@ -801,15 +873,15 @@ object Lowering {
           val body1 =
             recurToSelfCall(loopName, loopType, body, inNestedLoop = false)
           (
-            loop(body1, slots.shadow(args.iterator.map(_._1).toList)),
-            args.traverse { case (_, init) => loop(init, slots) }
+            loop(body1, slots.nonTail.shadow(args.iterator.map(_._1).toList)),
+            args.traverse { case (_, init) => loop(init, slots.nonTail) }
           ).flatMapN { (bodyExpr, initVals) =>
             buildLoop(loopName, loopArgs.map(_._1), initVals, bodyExpr)
           }
         case TypedExpr.Let(a, e, in, RecursionKind.Recursive, _) =>
           val slotsIn = slots.shadow(a :: Nil)
           (
-            loopLetVal(a, e, RecursionKind.Recursive, slotsIn.unname),
+            loopLetVal(a, e, RecursionKind.Recursive, slotsIn.nonTail),
             loop(in, slotsIn)
           )
             .mapN(Let(a, _, _))
@@ -821,7 +893,7 @@ object Lowering {
               slotsHere.shadow(arg :: Nil)
             }
           val bindsF = lets.zip(slotsAt).traverse { case ((arg, rhs, _), slotsHere) =>
-            loopLetVal(arg, rhs, RecursionKind.NonRecursive, slotsHere.unname)
+            loopLetVal(arg, rhs, RecursionKind.NonRecursive, slotsHere.nonTail)
               .map(v => (arg, v))
           }
           (bindsF, loop(tail, slotsAt.last)).flatMapN { (binds, tailExpr) =>
@@ -838,11 +910,11 @@ object Lowering {
         case TypedExpr.Literal(lit, _, _)      => Monad[F].pure(Literal(lit))
         case TypedExpr.Match(arg, branches, _) =>
           (
-            loop(arg, slots.unname),
+            loop(arg, slots.nonTail),
             branches.traverse { branch =>
               // the guard is in the scope of the branch pattern, and an inner
               // guard and the body also in the scope of a guard pattern
-              val slotsPat = slots.shadow(branch.pattern.names).unname
+              val slotsPat = slots.shadow(branch.pattern.names).nonTail
               val slotsBody = slots.shadow(branch.allBindings).unname
               val loweredGuardF =
                 branch.guardNode match {
@@ -855,7 +927,7 @@ object Lowering {
                   case Some(TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
                     (
                       loop(argExpr, slotsPat),
-                      guardOpt.traverse(loop(_, slotsBody))
+                      guardOpt.traverse(loop(_, slotsBody.nonTail))
                     ).flatMapN { (argExpr1, guardOpt1) =>
                       val pattern1 = patterns.resolvePattern(pattern)
                       if (pattern1.names.isEmpty)
@@ -883,6 +955,6 @@ object Lowering {
           ).flatMapN { (a, b) => patterns.matchExpr(a, makeAnon, b) }
       })
 
-    loopLetVal(name, te, rec, LambdaState(None, Map.empty))
+    loopLetVal(name, te, rec, LambdaState(None, Map.empty, None))
   }
 }

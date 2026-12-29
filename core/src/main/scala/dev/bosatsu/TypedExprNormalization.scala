@@ -522,7 +522,12 @@ object TypedExprNormalization {
           if ((fn1 eq fn) && (args1 eq args)) app0
           else App(fn1, args1, tpe, tag)
         case let0 @ Let(arg, rhs, in, RecursionKind.Recursive, tag) =>
-          val rhs1 = subRegions(rhs, recBlocked + arg)
+          val rhs1 = preserveGroupedLoop(
+            arg,
+            RecursionKind.Recursive,
+            rhs,
+            subRegions(rhs, recBlocked + arg)
+          )
           val in1 = region(in)
           if ((rhs1 eq rhs) && (in1 eq in)) let0
           else Let(arg, rhs1, in1, RecursionKind.Recursive, tag)
@@ -746,6 +751,29 @@ object TypedExprNormalization {
     lazy val totality: TotalityCheck = TotalityCheck(typeEnv)
   }
 
+  // A polymorphic grouped loop has to reach erasure with all the groups
+  // intact. For example, floating a match on an earlier argument out of
+  // the final lambda can leave a recursive call that needs a stack frame.
+  // Eliminating recursion altogether is always fine.
+  private def losesGroupedLoop[A](
+      name: Bindable,
+      rec: RecursionKind,
+      original: TypedExpr[A],
+      candidate: TypedExpr[A]
+  ): Boolean =
+    rec.isRecursive && !(original eq candidate) && !candidate.notFree(name) &&
+      TypedExprLoopRecurLowering.erasedGroupedLoop(name, original).isDefined &&
+      TypedExprLoopRecurLowering.erasedGroupedLoop(name, candidate).isEmpty
+
+  private def preserveGroupedLoop[A](
+      name: Bindable,
+      rec: RecursionKind,
+      original: TypedExpr[A],
+      candidate: TypedExpr[A]
+  ): TypedExpr[A] =
+    if (losesGroupedLoop(name, rec, original, candidate)) original
+    else candidate
+
   def normalizeAll[A: Eq, V](
       pack: PackageName,
       lets: List[(Bindable, RecursionKind, TypedExpr[A])],
@@ -767,7 +795,8 @@ object TypedExprNormalization {
           // if we have a recursive value it shadows the scope
           val (optName, s0) = nameScope(b, r, scope)
           val normTE0 = normalize1(optName, t, s0).get
-          val normTE = unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
+          val candidate = unshadowInlineBinders(shareImmutableValues(normTE0, optName), Set.empty)
+          val normTE = preserveGroupedLoop(b, r, t, candidate)
           val rec1 =
             if (
               r.isRecursive && (SelfCallKind(b, normTE) == SelfCallKind.NoCall)
@@ -1892,8 +1921,11 @@ object TypedExprNormalization {
           Annotation(_, prependCallArgTypes(tpe, extraTypes), ev.mapProof(prependCallArgProof(_, extraTypes)))
         )
       case AnnotatedLambda(args, body, tag) =>
-        val allArgs = args.prependList(extraArgs.toList)
-        Some(AnnotatedLambda(allArgs, body, tag))
+        // Lifting captures must still give a well-kinded arrow. A loop
+        // can have more slots than a function can have parameters.
+        Option.when(args.length + extraArgs.length <= Type.FnType.MaxSize) {
+          AnnotatedLambda(args.prependList(extraArgs.toList), body, tag)
+        }
       case _ =>
         // Closure rewriting only applies when the binding still normalizes
         // to a lambda (possibly wrapped in Generic/Annotation).
@@ -1945,7 +1977,7 @@ object TypedExprNormalization {
             // closureNames is non-empty above, and traverse preserves cardinality.
             val extraParams =
               NonEmptyList.fromListUnsafe(captures.map(c => (c.capture, c.tpe)))
-            prependLambdaArgs(expr1, extraParams).map { expr2 =>
+            prependLambdaArgs(expr1, extraParams).flatMap { expr2 =>
               val callExtraArgs: List[TypedExpr[A]] =
                 extraParams.toList.map { case (cap, tpe) =>
                   Local(cap, tpe, tag): TypedExpr[A]
@@ -1957,15 +1989,20 @@ object TypedExprNormalization {
                   callExtraArgs,
                   fnVisible = true
                 )
-              val in1 =
-                prependArgsToFnCalls(in, arg, callExtraArgs, fnVisible = true)
-              val rewrittenLet = Let(arg, expr3, in1, rec, tag)
-              val captureLets = NonEmptyList.fromListUnsafe(
-                captures.map { c =>
-                  (c.capture, Local(c.name, c.tpe, tag): TypedExpr[A])
-                }
-              )
-              TypedExpr.letAllNonRec(captureLets, rewrittenLet, tag)
+              // A let between groups may read a capture. Once the capture
+              // becomes a parameter, that let can depend on a loop slot.
+              // Keep both sides of the binding at the original arity then.
+              Option.unless(losesGroupedLoop(arg, rec, expr, expr3)) {
+                val in1 =
+                  prependArgsToFnCalls(in, arg, callExtraArgs, fnVisible = true)
+                val rewrittenLet = Let(arg, expr3, in1, rec, tag)
+                val captureLets = NonEmptyList.fromListUnsafe(
+                  captures.map { c =>
+                    (c.capture, Local(c.name, c.tpe, tag): TypedExpr[A])
+                  }
+                )
+                TypedExpr.letAllNonRec(captureLets, rewrittenLet, tag)
+              }
             }
           }
       }
@@ -2392,7 +2429,7 @@ object TypedExprNormalization {
         // note, Infer has already checked
         // to make sure rec is accurate
         val (ni, si) = nameScope(arg, rec, scope)
-        val ex1 = normalize1(ni, ex, si).get
+        val ex1 = preserveGroupedLoop(arg, rec, ex, normalize1(ni, ex, si).get)
         val (rec1, ex2) =
           if (rec.isRecursive) {
             val rec1 =
