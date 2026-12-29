@@ -176,6 +176,7 @@ Try
   <ul>
     <li><a href="language_recursion.html#recursive-functions" class="header">Recursive functions</a></li>
     <li><a href="language_recursion.html#counting-down" class="header">Counting down</a></li>
+    <li><a href="language_recursion.html#counting-with-int64" class="header">Counting with Int64</a></li>
     <li><a href="language_recursion.html#other-ways-to-show-progress" class="header">Other ways to show progress</a>
     <ul>
       <li><a href="language_recursion.html#delayed-values" class="header">Delayed values</a></li>
@@ -237,6 +238,17 @@ Try
     else:
       state
 </code></pre>
+<h2><a href="#counting-with-int64" name="counting-with-int64" class="anchor"><span class="anchor-link"></span></a>Counting with Int64</h2>
+<p>An <code>Int64</code> has a finite range. A loop can count up or down, in signed order or in unsigned order. Bosatsu looks for one order per target that works across all recursive calls. For multiple targets, the first one that changes must make progress in its order.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Num/Int64 import Int64, add_Int64, cmp_Int64
+
+def count_up(i: Int64, limit: Int64) -&gt; Int64:
+  loop i:
+    if cmp_Int64(i, limit) matches LT: count_up(add_Int64(i, 1i64), limit)
+    else: i
+</code></pre>
+<p>Here <code>i &lt; limit</code> guarantees that adding one cannot wrap past the signed maximum. The checker accounts for wrapping at every step. It understands <code>cmp_Int64</code>, <code>eq_Int64</code>, literal patterns, addition and subtraction, multiplication and division by constants, and constant shifts. An unknown step can still be checked by comparing its result before the call.</p>
+<p>In unsigned order the bit patterns run from <code>0i64</code> to <code>0xffff_ffff_ffff_ffffi64</code>. Shifting a nonzero word right with <code>shift_right_unsigned_Int64(bits, 7i64)</code> makes it smaller in that order, even when its signed value was negative. Termination alone gives no practical time bound. Subtracting one until zero from <code>-1i64</code> takes 2^64 − 1 steps.</p>
 <h2><a href="#other-ways-to-show-progress" name="other-ways-to-show-progress" class="anchor"><span class="anchor-link"></span></a>Other ways to show progress</h2>
 <h3><a href="#delayed-values" name="delayed-values" class="anchor"><span class="anchor-link"></span></a>Delayed values</h3>
 <p><code>recur</code> can also follow delayed values. If a branch binds <code>th: () -&gt; T</code> or <code>l: Lazy[T]</code>, then <code>th()</code> and <code>get_Lazy(l)</code> are treated like smaller children of the current value. Those facts compose through <code>let</code> bindings and nested <code>match</code> destructuring.</p>

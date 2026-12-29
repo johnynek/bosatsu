@@ -205,18 +205,18 @@ Try
 <p>For a worked example at the signed limit and the index types in each core version, see <a href="idiomatic_bosatsu.html#choose-between-int-and-int64">Idiomatic Bosatsu</a>.</p>
 <p><code>Int</code> is exact at any size. <code>Int64</code> wraps at 64 bits. On the C backend, <code>Int64</code> occupies one machine word. Arithmetic and bitwise operations on those words require no allocation. Checked conversions can allocate a <code>Some</code>, conversions to <code>Int</code> can allocate a large integer, and Python boxes <code>Int64</code> values. Use the same rule when choosing between them.</p>
 <ol>
-  <li><strong>Use <code>Int</code> unless the next rule applies.</strong> Literals, patterns and  recursion work on <code>Int</code>. List and String lengths, counts passed to IO  and any number whose cost is small next to the call around it stay  <code>Int</code>.</li>
+  <li><strong>Use <code>Int</code> unless the next rule applies.</strong> Bare integer literals  have type <code>Int</code>. List and String lengths, counts passed to IO  and any number whose cost is small next to the call around it stay  <code>Int</code>.</li>
   <li><strong>Use <code>Int64</code> where callers need that guarantee.</strong> This covers values  that are 64-bit words by nature, such as hashes, bit masks, float bits  and wire words. It also covers the flat containers <code>Array</code> and <code>Bytes</code>:  their indexes and lengths, and the bytes that <code>Bytes</code> reads and writes.</li>
   <li><strong>A loop does not change type.</strong> Write the obvious loop over a proposed  signature and count the conversions in its body. There should be none.  A fold over <code>Bytes</code> hands each byte to the callback as <code>Int64</code>, so a  checksum adds with <code>add_Int64</code> and never builds an <code>Int</code>. <code>shift_left_Int64</code>  takes its count as <code>Int64</code> and <code>popcount_Int64</code> returns one, because both  sit between other <code>Int64</code> operations.</li>
   <li><strong>A function that crosses says so in its name.</strong> <code>int64_to_Int</code>,  <code>int_to_Int64</code> and <code>int_List_to_Bytes</code> name both sides, following the  conversion rule above. Convert once at the edge of the loop, not inside  it.</li>
 </ol>
-<p>The compiler folds <code>int_low_bits_to_Int64</code> and <code>int_to_Int64</code> applied to an <code>Int</code> literal. The C backend emits the raw word for <code>i64(1)</code>. Building an <code>Option</code> or boxing the result can still cost an allocation.</p>
-<p>Recursion is checked on <code>Int</code>, so rule 3 does not ban <code>Int</code> from a loop. A loop that walks indexes recurs on an <code>Int</code> count of the steps left and carries its <code>Int64</code> index beside it. What the body must not do is convert one into the other.</p>
+<p>The compiler folds <code>int_low_bits_to_Int64</code> and <code>int_to_Int64</code> applied to an <code>Int</code> literal. The C backend emits the raw word for <code>1i64</code>. Building an <code>Option</code> or boxing the result can still cost an allocation.</p>
+<p>A loop over indexes can <a href="language_recursion.html#counting-with-int64">recur on the <code>Int64</code> index</a> directly. A fold can also keep the byte and accumulator in the same type.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import Bytes, foldl_Bytes
-from Bosatsu/Num/Int64 import Int64, add_Int64, int_low_bits_to_Int64 as i64
+from Bosatsu/Num/Int64 import Int64, add_Int64
 
 def sum_Bytes(bytes: Bytes) -&gt; Int64:
-  foldl_Bytes(bytes, i64(0), add_Int64)
+  foldl_Bytes(bytes, 0i64, add_Int64)
 </code></pre>
 <h2><a href="#when-two-names-meet" name="when-two-names-meet" class="anchor"><span class="anchor-link"></span></a>When two names meet</h2>
 <p>A directory listing gives an ordinary reason to use two kinds of mapping in one expression. The outer call transforms the program&rsquo;s result. The inner call transforms each path in the list.</p>

@@ -177,6 +177,7 @@ Try
     <li><a href="language_values.html#literals" class="header">Literals</a>
     <ul>
       <li><a href="language_values.html#signed-big-integers" class="header">Signed big integers</a></li>
+      <li><a href="language_values.html#signed-64-bit-integers" class="header">Signed 64-bit integers</a></li>
       <li><a href="language_values.html#unicode-strings" class="header">Unicode strings</a></li>
       <li><a href="language_values.html#character-literals" class="header">Character literals</a></li>
       <li><a href="language_values.html#lists-and-list-comprehensions" class="header">Lists and list comprehensions</a></li>
@@ -209,6 +210,15 @@ Try
 y = 42
 z = -1024
 </code></pre>
+<h3><a href="#signed-64-bit-integers" name="signed-64-bit-integers" class="anchor"><span class="anchor-link"></span></a>Signed 64-bit integers</h3>
+<p>Append <code>i64</code> to an integer to write an <code>Int64</code>. The suffix works in expressions and patterns. Without it, <code>42</code> has type <code>Int</code> even when a function expects <code>Int64</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">index = 42i64
+mask = 0xff00_ffffi64
+all_set = 0xffff_ffff_ffff_ffffi64
+test = Assertion(all_set matches -1i64, &quot;all bits set&quot;)
+</code></pre>
+<p>Decimal literals must be between <code>-9223372036854775808i64</code> and <code>9223372036854775807i64</code>. Binary, octal and hexadecimal literals can also spell any 64-bit word, with bit 63 as the sign bit. The compiler rejects values beyond these limits. Arithmetic wraps at 64 bits.</p>
+<p>Import <code>Int64</code> from <code>Bosatsu/Num/Int64</code> to name the type in a signature. That package also exports arithmetic, comparisons and conversions. Use <code>int_to_Int64</code> for a checked conversion and <code>int_low_bits_to_Int64</code> to keep the low 64 bits of any <code>Int</code>.</p>
 <h3><a href="#unicode-strings" name="unicode-strings" class="anchor"><span class="anchor-link"></span></a>Unicode strings</h3>
 <p>Write Unicode strings in single or double quotes. Save the source file as UTF-8.</p>
 <pre class="prettyprint"><code class="language-bosatsu">message1 = &#39;bar&#39;

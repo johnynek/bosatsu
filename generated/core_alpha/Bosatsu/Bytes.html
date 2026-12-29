@@ -329,7 +329,7 @@ Try
 <a id="value-get-be32-or-bytes"></a>
 <h3><a href="#get-be32-or-bytes" name="get-be32-or-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_be32_or_Bytes</code></h3>
 <p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one big-endian number: the byte at <code>idx</code> is the most significant. The bytes 1, 2, 3 and 4 read at 0 give 0x01020304.</p>
-<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>i64(-1)</code>, marks a miss.</p>
+<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>-1i64</code>, marks a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_be32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>
@@ -366,7 +366,7 @@ Try
 <a id="value-get-le32-or-bytes"></a>
 <h3><a href="#get-le32-or-bytes" name="get-le32-or-bytes" class="anchor"><span class="anchor-link"></span></a><code>get_le32_or_Bytes</code></h3>
 <p>Reads the four bytes of <code>bytes</code> that start at <code>idx</code> as one little-endian number: the byte at <code>idx</code> is the least significant. The bytes 1, 2, 3 and 4 read at 0 give 0x04030201.</p>
-<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>i64(-1)</code>, marks a miss.</p>
+<p>Returns a number from 0 through 0xffffffff, or <code>default</code> if the four bytes are not all in range. A <code>default</code> outside that range, such as <code>-1i64</code>, marks a miss.</p>
 <p>references: <a href="Num/Int64.html#type-int64"><code>Bosatsu/Num/Int64::Int64</code></a>, <a href="#type-bytes"><code>Bytes</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_le32_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -&gt; Bosatsu/Num/Int64::Int64
 </code></pre>

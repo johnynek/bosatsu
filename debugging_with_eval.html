@@ -247,7 +247,7 @@ Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::
 <p>The development compiler can look up exported external declarations directly. For example, this one evaluates to the largest signed 64-bit integer.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj eval --name core_alpha --main Bosatsu/Num/Int64::max_value_Int64
 </code></pre>
-<pre class="prettyprint"><code class="nocode">9223372036854775807: Bosatsu/Num/Int64::Int64
+<pre class="prettyprint"><code class="nocode">9223372036854775807i64: Bosatsu/Num/Int64::Int64
 </code></pre>
 <p>The summary includes external declarations even when the evaluator lacks a host implementation. Values such as IO handles display an opaque form like <code>Handle(...)</code>.</p>
 <h3><a href="#opaque-prog-values" name="opaque-prog-values" class="anchor"><span class="anchor-link"></span></a>Opaque <code>Prog</code> values</h3>

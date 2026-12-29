@@ -233,7 +233,7 @@ number: the byte at `idx` is the most significant. The bytes 1, 2, 3 and 4
 read at 0 give 0x01020304.
 
 Returns a number from 0 through 0xffffffff, or `default` if the four bytes
-are not all in range. A `default` outside that range, such as `i64(-1)`,
+are not all in range. A `default` outside that range, such as `-1i64`,
 marks a miss.
 
 references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
@@ -308,7 +308,7 @@ number: the byte at `idx` is the least significant. The bytes 1, 2, 3 and
 4 read at 0 give 0x04030201.
 
 Returns a number from 0 through 0xffffffff, or `default` if the four bytes
-are not all in range. A `default` outside that range, such as `i64(-1)`,
+are not all in range. A `default` outside that range, such as `-1i64`,
 marks a miss.
 
 references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)

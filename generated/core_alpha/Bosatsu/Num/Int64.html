@@ -241,13 +241,13 @@ Try
 <h3><a href="#int64" name="int64" class="anchor"><span class="anchor-link"></span></a><code>Int64</code></h3>
 <p>A signed 64-bit integer that wraps on overflow. The C backend stores an Int64 in one word and does arithmetic and bitwise operations on those words without allocating. Checked conversions can allocate a Some or a large Int, and Python boxes Int64 values.</p>
 <p>Use Int unless you need 64-bit words, as for hashes, bit masks, float bits and wire words, and for Array and Bytes indexes, lengths and bytes. A loop should not convert between Int and Int64 in its body. See &ldquo;Choosing Int or Int64&rdquo; in the naming guide.</p>
-<p>There is no Int64 literal. Write int_low_bits_to_Int64(3), usually imported as i64. The compiler replaces that call, and int_to_Int64 of a literal, with a constant.</p>
+<p>Write a literal as 3i64 or 0xffi64. The compiler also folds int_low_bits_to_Int64 and int_to_Int64 of an Int literal.</p>
 <pre class="prettyprint"><code class="language-bosatsu">type Int64
 </code></pre>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-add-int64"></a>
 <h3><a href="#add-int64" name="add-int64" class="anchor"><span class="anchor-link"></span></a><code>add_Int64</code></h3>
-<p>Returns the sum of <code>a</code> and <code>b</code>. It wraps on overflow: <code>add_Int64(max_value_Int64, i64(1))</code> is <code>min_value_Int64</code>.</p>
+<p>Returns the sum of <code>a</code> and <code>b</code>. It wraps on overflow: <code>add_Int64(max_value_Int64, 1i64)</code> is <code>min_value_Int64</code>.</p>
 <p>references: <a href="#type-int64"><code>Int64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def add_Int64(a: Int64, b: Int64) -&gt; Int64
 </code></pre>
