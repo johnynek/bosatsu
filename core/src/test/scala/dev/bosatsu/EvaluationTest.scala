@@ -1512,6 +1512,81 @@ main = total([2, 3, 4])
     )
   }
 
+  test("issue 2764: a grouped recur with one non-tail call recomputes its leading let") {
+    // go is a helper of all its arguments with a loop for the tail call. A
+    // `next` computed once outside that loop gives 1001.
+    evalTest(
+      List("""
+def go(acc: Int)(rest: List[Int]) -> Int:
+  next = acc.add(1)
+  recur rest:
+    case []: next
+    case [h, *tail]:
+      if h.eq_Int(0): go(next)(tail).add(1000)
+      else: go(next)(tail)
+
+main = go(0)([1, 0, 3])
+"""),
+      "Package0",
+      VInt(1004)
+    )
+  }
+
+  // Each of these makes 100000 calls of a grouped loop, more than the stack
+  // holds, so a wrong shape fails here and not only in a tree comparison.
+  test("issue 2764: a grouped loop around a nested loop runs in constant stack space") {
+    evalTest(
+      List("""
+def total(acc: Int)(xss: List[List[Int]]) -> Int:
+  def sum(xs: List[Int], a: Int) -> Int:
+    loop xs:
+      case []: a
+      case [h, *t]: sum(t, a.add(h))
+
+  loop xss:
+    case []: acc
+    case [h, *t]: total(sum(h, acc))(t)
+
+main = total(0)([[x, 1] for x in range(100000)])
+"""),
+      "Package0",
+      // the sum of x + 1 for x below 100000
+      VInt(BigInt("5000050000"))
+    )
+  }
+
+  test("issue 2764: a loop over three groups runs in constant stack space") {
+    evalTest(
+      List("""
+def go(step: Int)(acc: Int)(rest: List[Int]) -> Int:
+  next = acc.add(step)
+  loop rest:
+    case []: next
+    case [h, *tail]: go(h)(next)(tail)
+
+main = go(0)(0)(range(100000))
+"""),
+      "Package0",
+      // each call adds the item before it, so this is the sum below 100000
+      VInt(BigInt("4999950000"))
+    )
+  }
+
+  test("issue 2764: a forwarding lambda call runs in constant stack space") {
+    evalTest(
+      List("""
+def go(xs: List[Int])(acc: Int, k: Int) -> Int:
+  loop xs:
+    case []: acc.add(k)
+    case [h, *t]: ((x, y) -> go(t)(x, y))(acc.add(h), k)
+
+main = go(range(100000))(0, 1)
+"""),
+      "Package0",
+      VInt(BigInt("4999950001"))
+    )
+  }
+
   test("structual recursion is allowed") {
     evalTest(
       List("""

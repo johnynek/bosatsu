@@ -1330,6 +1330,10 @@ object TypedExprRecursionCheck {
     // In f(x)(y), the inner application is in function position. Only a
     // binding with matching parameter groups can turn the whole call into
     // one loop step. Cached trees may already use Recur with no free f.
+    //
+    // The grouped case lowers expr to decide. The two callers never both
+    // ask it of one def: successfulDefResult asks only of a `loop`, and
+    // bindingOwnLints only of a `recur`.
     private def tailRecursive[A](
         fnname: Bindable,
         expr: TypedExpr[A],
