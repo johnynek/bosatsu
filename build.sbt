@@ -173,6 +173,11 @@ ThisBuild / nodeVersion := Def.uncached(
 )
 
 lazy val strictCompilerSettings = Seq(
+  // Scaladoc 3.8 sets -classpath twice when reading TASTy (scala/scala3#22875).
+  // Use the docs project's toolchain only for doc, keeping compilation on versionString.
+  Compile / doc / compilers := Def.uncached(
+    (LocalProject("docs") / Compile / doc / compilers).value
+  ),
   scalacOptions ++= Seq(
     "-deprecation",
     "-encoding",
@@ -234,6 +239,7 @@ lazy val docs = (project in file("docs"))
   .enablePlugins(ParadoxPlugin)
   .settings(
     name := "paradox docs",
+    scalaVersion := "3.10.1",
     homepage := Some(uri("https://johnynek.github.io/bosatsu/")),
     paradoxTheme := Some(builtinParadoxTheme("generic")),
     // Include chapters nested under Learn > Language Guide and h3s in the outline.
@@ -275,6 +281,30 @@ lazy val docs = (project in file("docs"))
             m.matched
           }
         })
+      }
+
+      // Paradox builds a second set of anchors for its outline, folding case
+      // and punctuation. Keep the first link (and old bookmarks) intact. On
+      // collisions, include the API entry's stable id in a Markdown comment:
+      // Paradox counts it in the anchor without changing the displayed title.
+      def disambiguateApiHeadings(content: String): String = {
+        val entry = """<a id="((?:type|value)-[^"]+)"></a>""".r
+        val symbol = """### `(.+)`""".r
+        val punctuation = """[^\p{L}\p{N}]+""".r
+        val seen = scala.collection.mutable.Set.empty[String]
+        var id = ""
+        def heading(line: String, title: String): String = {
+          val key = punctuation.replaceAllIn(title.toLowerCase(java.util.Locale.ROOT), "-")
+          if (seen.add(key)) line else s"$line <!-- $id -->"
+        }
+        content.linesIterator.map {
+          case line @ entry(anchor) =>
+            id = anchor
+            line
+          case line @ symbol(title) => heading(line, title)
+          case "#### Constructors"  => heading("#### Constructors", "Constructors")
+          case line => line
+        }.mkString("\n") + "\n"
       }
 
       // Ensure bosatsuj has an up-to-date CLI assembly before generating docs.
@@ -366,7 +396,7 @@ lazy val docs = (project in file("docs"))
            |""".stripMargin
 
       markdownFiles.foreach { file =>
-        val markdown = IO.read(file)
+        val markdown = disambiguateApiHeadings(IO.read(file))
         IO.write(
           file,
           disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(markdown)

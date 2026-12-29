@@ -494,6 +494,7 @@ object CheckBenchmarkMain extends IOApp {
       }
     } yield exitCode
 
+  /** Time the `check` command with the requested package filters and cache mode. */
   def run(args: List[String]): IO[ExitCode] =
     parseArgs(args) match {
       case ParseResult.Help =>
