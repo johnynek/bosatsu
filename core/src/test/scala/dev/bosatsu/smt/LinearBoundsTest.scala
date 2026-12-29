@@ -4,66 +4,36 @@ import org.scalacheck.Prop
 import org.scalacheck.Prop.{forAll, propBoolean}
 
 /** LinearBounds replaces z3 for goals it can prove, so every "proved" must
-  * agree with z3. The main properties only count cases the prover proves
-  * (cases it declines are discarded), so each successful case is a real
-  * agreement check, and a generator that stops producing provable cases fails
-  * the test instead of passing vacuously.
+  * agree with z3. LinearBoundsZ3Test checks that on generated cases.
   */
 class LinearBoundsTest extends munit.ScalaCheckSuite {
   import SmtExpr.*
   import SmtCommand.*
   import LinearBoundsGens.*
 
-  // z3 is slower under Scala.js, and the JVM run checks the same code
+  // Scala.js is slower, and the JVM run checks the same code
   override def scalaCheckTestParameters =
     super.scalaCheckTestParameters
       .withMinSuccessfulTests(if (dev.bosatsu.Platform.isJvm) 300 else 50)
       .withMaxDiscardRatio(20)
 
-  private val liveRunner: Z3Api.RunSmt2 = Z3Oracle.runner
+  private def question(goal: BoolExpr, facts: List[BoolExpr]): Z3Oracle.Question =
+    Z3Oracle.Question(goal, facts.toVector, varNames, Vector.empty)
 
   private def z3Script(goal: BoolExpr, facts: List[BoolExpr]): SmtScript =
-    Z3Oracle.script(goal, facts, varNames, Nil)
-
-  /** z3's answer for "facts imply goal", as Z3Oracle.implies gives it. */
-  private def z3Answer(goal: BoolExpr, facts: List[BoolExpr]): Either[String, Option[Boolean]] =
-    Z3Oracle.implies(goal, facts, varNames, Nil)
+    Z3Oracle.query(question(goal, facts)).script
 
   // for cases known not to trip the embedded z3
-  private def z3Implies(goal: BoolExpr, facts: List[BoolExpr]): Option[Boolean] =
-    z3Answer(goal, facts) match {
+  private def answered(question: Z3Oracle.Question, answer: Z3Oracle.Answer): Option[Boolean] =
+    answer match {
       case Right(ans) => ans
       case Left(err)  =>
-        fail(s"z3 failed: $err\n${SmtLibRender.renderScript(z3Script(goal, facts))}")
+        fail(s"z3 failed: $err\n${SmtLibRender.renderScript(Z3Oracle.query(question).script)}")
     }
 
-  private def agreesWithZ3(goal: BoolExpr, facts: List[BoolExpr]): Prop =
-    z3Answer(goal, facts) match {
-      case Right(Some(true))  => Prop.passed
-      case Right(Some(false)) =>
-        val smt2 = SmtLibRender.renderScript(z3Script(goal, facts))
-        val raw = liveRunner(smt2.replace("(check-sat)", "(check-sat)\n(get-model)"))
-        Prop.falsified :| s"proved, but z3 found a counterexample\nfacts: $facts\ngoal: $goal\n$smt2\nz3: $raw"
-      case Right(None) => Prop.undecided
-      case Left(_)     =>
-        // The embedded z3 traps on some valid queries, for example
-        // z > -1, z <= 2, not ((z div 4) <= z). Check those on the grid
-        // instead, so a trap never counts as agreement.
-        val bad = gridCounterexample(facts, goal)
-        bad.isEmpty :| s"z3 trapped, and the grid has a counterexample ${bad.map(_.vars)}\nfacts: $facts\ngoal: $goal"
-    }
-
-  property("every goal LinearBounds proves, z3 proves too") {
-    forAll(z3CaseGen) { case (facts, goal) =>
-      LinearBounds.implies(goal, facts) ==> agreesWithZ3(goal, facts)
-    }
-  }
-
-  property("every goal pathImplies proves, z3 proves too") {
-    forAll(z3CaseGen) { case (facts, goal) =>
-      val facts1 = facts.map(normalizeBoolForSolver)
-      pathImplies(normalizeBoolForSolver(goal), facts1) ==> agreesWithZ3(goal, facts)
-    }
+  private def z3Implies(goal: BoolExpr, facts: List[BoolExpr]): Option[Boolean] = {
+    val q = question(goal, facts)
+    answered(q, Z3Oracle.answer(q))
   }
 
   test("euclid matches SMT-LIB div and mod") {
@@ -154,36 +124,33 @@ class LinearBoundsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  private def z3ProvesWithDecls(goal: BoolExpr, facts: List[BoolExpr], ints: List[String], bools: List[String]): Boolean = {
-    val script = SmtScript(
-      Vector(SetLogic.QF_LIA) ++
-        ints.map(DeclareConst(_, SmtSort.IntS)) ++
-        bools.map(DeclareConst(_, SmtSort.BoolS)) ++
-        Vector(Assert(And(facts.toVector)), Assert(Not(goal)), CheckSat)
-    )
-    Z3Api.run(script, parseModel = false, liveRunner) match {
-      case Right(res) => res.status == Z3Api.Status.Unsat
-      case Left(err)  => fail(err.message)
-    }
-  }
-
   test("z3 agrees with every workspace query") {
-    workspaceQueries.foreach { case (fact, goal) =>
-      val ints = List("idx_0", "s_1", "s_2", "s_3", "curr_0", "n_0", "i_0", "acc_1")
-      assert(
-        z3ProvesWithDecls(parse(goal), List(parse(fact)), ints, List("even_1")),
-        s"$fact => $goal"
+    val ints = Vector("idx_0", "s_1", "s_2", "s_3", "curr_0", "n_0", "i_0", "acc_1").map(_ -> SmtSort.IntS)
+    val bools = Vector("even_1" -> SmtSort.BoolS)
+    // as the text above has them, without Z3Oracle's normalizing
+    val queries = workspaceQueries.toVector.map { case (fact, goal) =>
+      Z3Api.Query(
+        SetLogic.QF_LIA,
+        ints ++ bools,
+        Vector(parse(fact), Not(parse(goal)))
       )
+    }
+    val results = Z3Api.runAll(queries, Z3Oracle.runner)
+    assertEquals(results.size, workspaceQueries.size)
+    workspaceQueries.zip(results).foreach { case ((fact, goal), result) =>
+      result match {
+        case Right(status) => assertEquals(status, Z3Api.Status.Unsat, s"$fact => $goal")
+        case Left(err)     => fail(err.message)
+      }
     }
   }
 
   test("proves decreasing division and decrement families, and z3 agrees") {
     val n = v("x")
-    for {
-      k <- 2 to 7
+    val cases = for {
+      k <- (2 to 7).toVector
       d <- 0 to 3
-    } {
-      val cases = List(
+      factsGoal <- List(
         // x > d: (x - d) div k is a smaller natural
         List(Gt(n, c(d))) -> Lt(Div(Sub(Vector(n, c(d))), c(k)), n),
         List(Gt(n, c(d))) -> Gte(Div(Sub(Vector(n, c(d))), c(k)), c(0)),
@@ -192,10 +159,13 @@ class LinearBoundsTest extends munit.ScalaCheckSuite {
         List(Gt(n, c(0))) -> Lt(Div(n, c(k)), n),
         List(Gte(n, c(0))) -> Lt(Mod(n, c(k)), c(k))
       )
-      cases.foreach { case (facts, goal) =>
-        assert(LinearBounds.implies(goal, facts), s"$facts => $goal")
-        assertEquals(z3Implies(goal, facts), Some(true), s"$facts => $goal")
-      }
+    } yield factsGoal
+    val questions = cases.map { case (facts, goal) => question(goal, facts) }
+    val answers = Z3Oracle.answers(questions)
+    assertEquals(answers.size, cases.size)
+    questions.zip(answers).foreach { case (q, answer) =>
+      assert(LinearBounds.implies(q.goal, q.facts), s"${q.facts} => ${q.goal}")
+      assertEquals(answered(q, answer), Some(true), s"${q.facts} => ${q.goal}")
     }
   }
 

@@ -13,7 +13,6 @@ import dev.bosatsu.{
 import cats.{Eval, Functor, Applicative}
 import cats.data.NonEmptyList
 import cats.evidence.Is
-import scala.collection.immutable.LongMap
 import dev.bosatsu.BosatsuInt as BInt
 
 import Identifier.Bindable
@@ -143,10 +142,46 @@ object ToValue {
       }
     }
 
+    // What one function call has bound to numbered names, latest first. A call
+    // has few of them, so a scan is faster than the steps through a LongMap,
+    // which work on 64-bit keys that Scala.js has to emulate.
+    sealed abstract class IdEnv[+A] derives CanEqual {
+      final def updated[B >: A](id: Long, value: B): IdEnv[B] =
+        IdEnv.Node(id, value, this)
+
+      final def get(id: Long): Nullable[A] = {
+        @annotation.tailrec
+        def loop(env: IdEnv[A]): Nullable[A] =
+          env match {
+            case IdEnv.Node(i, v, t) => if (i == id) Nullable(v) else loop(t)
+            case IdEnv.Empty         => Nullable.empty
+          }
+
+        loop(this)
+      }
+
+      final def ids: List[Long] = {
+        @annotation.tailrec
+        def loop(env: IdEnv[A], acc: List[Long]): List[Long] =
+          env match {
+            case IdEnv.Node(i, _, t) => loop(t, i :: acc)
+            case IdEnv.Empty         => acc.distinct.sorted
+          }
+
+        loop(this, Nil)
+      }
+    }
+
+    object IdEnv {
+      case object Empty extends IdEnv[Nothing]
+      final case class Node[+A](id: Long, value: A, tail: IdEnv[A])
+          extends IdEnv[A]
+    }
+
     final case class Scope(
         locals: LocalEnv,
-        anon: LongMap[Value],
-        muts: LongMap[Cell],
+        anon: IdEnv[Value],
+        muts: IdEnv[Cell],
         slots: Vector[Value],
         extra: DebugStr
     ) {
@@ -172,10 +207,10 @@ object ToValue {
       }
 
       def debugString: String =
-        s"local keys: ${locals.keySet}, anon keys: ${anon.keySet}, anonMut keys: ${muts.keySet}\nextra=$extra"
+        s"local keys: ${locals.keySet}, anon keys: ${anon.ids}, anonMut keys: ${muts.ids}\nextra=$extra"
 
       def updateMut(mutIdx: Long, v: Value): Unit =
-        Nullable[Cell](muts.getOrElse[Cell | Null](mutIdx, null)).fold {
+        muts.get(mutIdx).fold {
           sys.error(s"updateMut($mutIdx, _) but $mutIdx is empty: $debugString")
         }(_.set(v))
 
@@ -185,8 +220,8 @@ object ToValue {
       def empty(): Scope =
         Scope(
           LocalEnv.Empty,
-          LongMap.empty,
-          LongMap.empty,
+          IdEnv.Empty,
+          IdEnv.Empty,
           Vector.empty,
           new DebugStr
         )
@@ -194,8 +229,8 @@ object ToValue {
       def capture(it: Vector[Value], dbg: DebugStr = new DebugStr): Scope =
         Scope(
           LocalEnv.Empty,
-          LongMap.empty,
-          LongMap.empty,
+          IdEnv.Empty,
+          IdEnv.Empty,
           it,
           dbg.scope("capture")
         )
@@ -524,6 +559,49 @@ object ToValue {
         evaluateStaticTail(stepsRev, loop(tail))
       }
 
+      private def getMut(scope: Scope, id: Long): Value =
+        scope.muts.get(id).fold {
+          sys.error(s"could not get: $id. ${scope.debugString}")
+        }(_.get())
+
+      // Evaluate the function, then its arguments in order.
+      private def compileApp(
+          fn: Scoped[Value],
+          args: NonEmptyList[Scoped[Value]]
+      ): Scoped[Value] = {
+        def dynamic: Scoped[Value] =
+          args match {
+            // most calls have one or two arguments
+            case NonEmptyList(a, Nil) =>
+              Dynamic { s =>
+                val f = fn(s)
+                f.applyAll(NonEmptyList(a(s), Nil))
+              }
+            case NonEmptyList(a, b :: Nil) =>
+              Dynamic { s =>
+                val f = fn(s)
+                val av = a(s)
+                f.applyAll(NonEmptyList(av, b(s) :: Nil))
+              }
+            case _ =>
+              Dynamic { s =>
+                val f = fn(s)
+                f.applyAll(args.map(_(s)))
+              }
+          }
+
+        fn match {
+          case Static(f) =>
+            args
+              .traverse {
+                case Static(a)  => Some(a)
+                case Dynamic(_) => None
+              }
+              .fold(dynamic)(as => Static(f.applyAll(as)))
+          case Dynamic(_) => dynamic
+        }
+      }
+
       def loop(me: Expr[F]): Scoped[Value] =
         me match {
           case fn: Lambda[F] if isIdentity(fn) =>
@@ -586,7 +664,7 @@ object ToValue {
                 effectF(scope): Unit
                 c = condF(scope)
               }
-              scope.muts(result.ident).get()
+              getMut(scope, result.ident)
             }
           case Global(f, p, n) =>
             val res = resolve(f, p, n)
@@ -595,13 +673,13 @@ object ToValue {
             // in this package, which isn't complete yet
             Dynamic((_: Scope) => res.value)
           case Local(b)        => Dynamic(_.locals.get(b))
-          case LocalAnon(a)    => Dynamic(_.anon(a))
-          case LocalAnonMut(m) =>
+          case LocalAnon(a)    =>
             Dynamic { s =>
-              Nullable[Cell](s.muts.getOrElse[Cell | Null](m, null)).fold {
-                sys.error(s"could not get: $m. ${s.debugString}")
-              }(_.get())
+              s.anon.get(a).fold {
+                sys.error(s"could not get: $a. ${s.debugString}")
+              }(v => v)
             }
+          case LocalAnonMut(m) => Dynamic(getMut(_, m))
           case ClosureSlot(idx) => Dynamic(_.slots(idx))
           case StringSlice(str, start, end) =>
             val subject = stringAt(str)
@@ -619,12 +697,7 @@ object ToValue {
             // loop, but there isn't any prior optimization
             // that would do this.... maybe it should
             // be in Matchless
-            val exprFn = loop(expr)
-            val argsFn = args.traverse(loop(_))
-
-            Applicative[Scoped].map2(exprFn, argsFn) { (fn, args) =>
-              fn.applyAll(args)
-            }
+            compileApp(loop(expr), args.map(loop(_)))
           case Let(localOrBind, value, in) =>
             bind(localOrBind, loop(value), loop(in))
           case lm @ LetMut(_, _) =>
