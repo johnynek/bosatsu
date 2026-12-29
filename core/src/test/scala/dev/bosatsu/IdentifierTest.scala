@@ -11,7 +11,9 @@ class IdentifierTest extends munit.FunSuite {
     val backticked = Identifier.Backticked("_x")
 
     assert(synthetic.isInstanceOf[Identifier.Synthetic])
+    assertEquals(synthetic.asString, backticked.asString)
     assertNotEquals(synthetic, backticked)
+    assert(!Identifier.sameIdentity(synthetic, backticked))
     assertNotEquals(Order[Identifier].compare(synthetic, backticked), 0)
 
     val hashSynthetic = Hashable.hash(Algo.blake3Algo, synthetic).hash

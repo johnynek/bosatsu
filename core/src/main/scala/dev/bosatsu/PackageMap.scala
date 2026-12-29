@@ -211,6 +211,17 @@ object PackageMap {
 
   type MapF3[A, B, C] = PackageMap[FixPackage[A, B, C], A, B, C]
   type MapF2[A, B] = MapF3[A, A, B]
+
+  /** Where inference gets a source package's program. */
+  enum SourceBody[F[_]] {
+    case Parsed(load: F[Package.Parsed])
+
+    /** The compiler's own Predef. It is the same program in every compile, so
+      * it is inferred once per mode and shared.
+      */
+    case BuiltinPredef(mode: CompileOptions.Mode)
+  }
+
   final case class SourceUnit[F[_], A](
       sourceKey: A,
       locationMap: LocationMap,
@@ -219,7 +230,7 @@ object PackageMap {
       exports: List[ExportedName[Unit]],
       exposes: List[List[PackageName]],
       sourceHash: HashValue[Algo.Blake3],
-      loadParsed: F[Package.Parsed]
+      body: SourceBody[F]
   ) {
     override lazy val hashCode: Int =
       MurmurHash3.caseClassHash(this)
@@ -232,6 +243,21 @@ object PackageMap {
         locationMap: LocationMap,
         parsed: Package.Parsed
     ): SourceUnit[F, A] =
+      fromBody(
+        sourceKey,
+        locationMap,
+        parsed,
+        CompileCache.sourceExprHash(parsed),
+        SourceBody.Parsed(Applicative[F].pure(parsed))
+      )
+
+    private def fromBody[F[_], A](
+        sourceKey: A,
+        locationMap: LocationMap,
+        parsed: Package.Parsed,
+        sourceHash: HashValue[Algo.Blake3],
+        body: SourceBody[F]
+    ): SourceUnit[F, A] =
       SourceUnit(
         sourceKey = sourceKey,
         locationMap = locationMap,
@@ -239,8 +265,8 @@ object PackageMap {
         imports = parsed.imports,
         exports = parsed.exports,
         exposes = parsed.exposes,
-        sourceHash = CompileCache.sourceExprHash(parsed),
-        loadParsed = Applicative[F].pure(parsed)
+        sourceHash = sourceHash,
+        body = body
       )
 
     def fromParsed[F[_]: Applicative, A](
@@ -253,11 +279,19 @@ object PackageMap {
     ): SourceUnit[F, A] =
       fromParsed(parsed._1, LocationMap(""), parsed._2)
 
-    def predef[F[_]: Applicative, A](
+    def predef[F[_], A](
         predefKey: A,
         mode: CompileOptions.Mode
-    ): SourceUnit[F, A] =
-      fromParsed(predefKey, LocationMap(""), Package.predefPackageForMode(mode))
+    ): SourceUnit[F, A] = {
+      val builtin = builtinPredefForMode(mode)
+      fromBody(
+        predefKey,
+        LocationMap(""),
+        builtin.parsed,
+        builtin.sourceHash,
+        SourceBody.BuiltinPredef(mode)
+      )
+    }
   }
   type SourceImp[F[_], A] = PackageMap[
     PackageName,
@@ -821,33 +855,47 @@ object PackageMap {
                         Ior.fromEither(resolved.map((iface, _)).leftMap(NonEmptyList.one))
                       }
 
-                      source.loadParsed.flatMap { parsed =>
-                        inferImports.flatTraverse { impMap =>
-                          val ilist = impMap.toList(using Package.orderByName)
-                          // Type inference plus assembly is the heaviest
-                          // per-package CPU step on a cache miss.
-                          summon[CanPromise[F]].compute {
-                            for {
-                              (_, program) <- Package.inferBodyUnopt(
-                                nm,
-                                ilist,
-                                exports,
-                                parsed.program,
-                                scope.valuesIterator.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg])(_ ++ _.types)
-                              )
-                              asm <- PackageCustoms.assemble(
-                                nm,
-                                ilist,
-                                impMap,
-                                exports,
-                                program,
-                                exposes
-                              )
-                              finished =
-                                phases.finishPackage(asm, depIfaces, compileOptions)
-                            } yield Package.toCompiled(finished)
+                      // Type inference plus assembly is the heaviest
+                      // per-package CPU step on a cache miss.
+                      def finish(
+                          assembled: => ErrorOr[Package.Inferred]
+                      ): F[ErrorOr[Package.Compiled]] =
+                        summon[CanPromise[F]].compute {
+                          assembled.map { asm =>
+                            Package.toCompiled(
+                              phases.finishPackage(asm, depIfaces, compileOptions)
+                            )
                           }
                         }
+
+                      source.body match {
+                        case SourceBody.BuiltinPredef(mode) =>
+                          finish(builtinPredefForMode(mode).assembled)
+                        case SourceBody.Parsed(loadParsed) =>
+                          loadParsed.flatMap { parsed =>
+                            inferImports.flatTraverse { impMap =>
+                              val ilist = impMap.toList(using Package.orderByName)
+                              finish {
+                                for {
+                                  (_, program) <- Package.inferBodyUnopt(
+                                    nm,
+                                    ilist,
+                                    exports,
+                                    parsed.program,
+                                    scope.valuesIterator.foldLeft(TypeEnv.empty: TypeEnv[Kind.Arg])(_ ++ _.types)
+                                  )
+                                  asm <- PackageCustoms.assemble(
+                                    nm,
+                                    ilist,
+                                    impMap,
+                                    exports,
+                                    program,
+                                    exposes
+                                  )
+                                } yield asm
+                              }
+                            }
+                          }
                       }
                     }
 
@@ -1016,7 +1064,7 @@ object PackageMap {
 
   // A user-supplied `Bosatsu/Predef` interface suppresses the internal predef
   // source, but we still inject the same implicit import surface either way.
-  private[bosatsu] def effectivePredefSources[F[_]: Applicative, A](
+  private[bosatsu] def effectivePredefSources[F[_], A](
       sources: NonEmptyList[SourceUnit[F, A]],
       ifs: List[Package.Interface],
       predefKey: A,
@@ -1176,12 +1224,19 @@ object PackageMap {
       case CompileOptions.Mode.TypeCheckOnly => CompileOptions.TypeCheckOnly
     }
 
-  private def compilePredefInferredForMode(
-      mode: CompileOptions.Mode
-  ): Package.Inferred =
-    Par.noParallelism {
-      val parsed = Package.predefPackageForMode(mode)
-      val inferred = (
+  // The compiler's own Predef in one mode. Its source never changes, so what
+  // depends on nothing else is computed once, when it is first needed.
+  private final class BuiltinPredef(mode: CompileOptions.Mode) {
+    val parsed: Package.Parsed = Package.predefPackageForMode(mode)
+
+    lazy val sourceHash: HashValue[Algo.Blake3] =
+      CompileCache.sourceExprHash(parsed)
+
+    // Inferred and assembled, but without the phases that depend on the compile
+    // options. Threads waiting for this can hold every thread of the caller's
+    // pool, so computing it must not need another.
+    lazy val assembled: Ior[NonEmptyList[PackageError], Package.Inferred] =
+      Par.noParallelism {
         for {
           (_, program) <- Package.inferBodyUnopt(
             parsed.name,
@@ -1189,7 +1244,7 @@ object PackageMap {
             parsed.exports,
             parsed.program
           )
-          assembled <- PackageCustoms.assemble(
+          pack <- PackageCustoms.assemble(
             parsed.name,
             Nil,
             ImportMap.empty,
@@ -1197,16 +1252,32 @@ object PackageMap {
             program,
             parsed.exposes
           )
-        } yield InferPhases.default.finishPackage(
-          assembled,
-          SortedMap.empty,
-          internalPredefCompileOptions(mode)
-        )
-      ).strictToValidated
+        } yield pack
+      }
+  }
 
-      inferred match {
-        case Validated.Valid(v) =>
-          v
+  private lazy val builtinPredefEmit: BuiltinPredef =
+    new BuiltinPredef(CompileOptions.Mode.Emit)
+  private lazy val builtinPredefTypeCheckOnly: BuiltinPredef =
+    new BuiltinPredef(CompileOptions.Mode.TypeCheckOnly)
+
+  private def builtinPredefForMode(mode: CompileOptions.Mode): BuiltinPredef =
+    mode match {
+      case CompileOptions.Mode.Emit          => builtinPredefEmit
+      case CompileOptions.Mode.TypeCheckOnly => builtinPredefTypeCheckOnly
+    }
+
+  private def compilePredefInferredForMode(
+      mode: CompileOptions.Mode
+  ): Package.Inferred =
+    Par.noParallelism {
+      builtinPredefForMode(mode).assembled.strictToValidated match {
+        case Validated.Valid(assembled) =>
+          InferPhases.default.finishPackage(
+            assembled,
+            SortedMap.empty,
+            internalPredefCompileOptions(mode)
+          )
         case Validated.Invalid(errs) =>
           val map = Map(
             PackageName.PredefName -> (

@@ -828,6 +828,22 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(4)))
   }
 
+  test("ToValue names an unbound local and the ones that are bound") {
+    def message(expr: Expr[Unit]): String =
+      intercept[RuntimeException](evaluateClosed(expr)).getMessage
+
+    val one: Expr[Unit] = Literal(Lit.fromInt(1))
+    val two: Expr[Unit] = Literal(Lit.fromInt(2))
+    val anon =
+      message(Let(LocalAnon(7), one, Let(LocalAnon(3), two, LocalAnon(5))))
+    assert(anon.contains("could not get: 5"), anon)
+    assert(anon.contains("anon keys: List(3, 7)"), anon)
+
+    val mutable = message(LetMut(LocalAnonMut(4), LocalAnonMut(6)))
+    assert(mutable.contains("could not get: 6"), mutable)
+    assert(mutable.contains("anonMut keys: List(4)"), mutable)
+  }
+
   test("ToValue evaluates CheckVariantSet guards") {
     val enumGuard = ml"""
       (fn [v]

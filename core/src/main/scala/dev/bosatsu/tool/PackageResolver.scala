@@ -132,7 +132,7 @@ object PackageResolver {
         exports = exports,
         exposes = exposes,
         sourceHash = sourceHash,
-        loadParsed = loadParsedF
+        body = PackageMap.SourceBody.Parsed(loadParsedF)
       )
   }
 

@@ -1,7 +1,6 @@
 package dev.bosatsu.smt
 
 import dev.bosatsu.PredefImpl
-import dev.bosatsu.scalawasiz3.{Z3Platform, Z3Result}
 import org.scalacheck.Prop
 import org.scalacheck.Prop.forAll
 
@@ -157,20 +156,22 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
 
   // An independent check of the SMT-LIB side, with the real solver instead of
   // the test evaluator.
-  private val z3Solver = Z3Platform.create()
-
-  private def z3Unsat(decls: List[String], assertion: BoolExpr): Unit = {
-    val script = SmtScript(
-      Vector(SmtCommand.SetLogic.QF_LIA) ++
-        decls.map(SmtCommand.DeclareConst(_, SmtSort.IntS)) ++
-        Vector(SmtCommand.Assert(assertion), SmtCommand.CheckSat)
-    )
-    val smt2 = SmtLibRender.renderScript(script)
-    z3Solver.runSmt2(smt2) match {
-      case Z3Result.Success(stdout, _, _) =>
-        assertEquals(stdout.trim, "unsat", smt2)
-      case Z3Result.Failure(msg, _, stdout, stderr, _) =>
-        fail(s"z3 failed: $msg\n$stdout\n$stderr\n$smt2")
+  private def z3Unsat(ints: Vector[String], assertions: Vector[BoolExpr]): Unit = {
+    val queries = assertions.map { assertion =>
+      Z3Api.Query(
+        SmtCommand.SetLogic.QF_LIA,
+        ints.map(_ -> SmtSort.IntS),
+        Vector(assertion)
+      )
+    }
+    val results = Z3Api.runAll(queries, Z3Oracle.runner)
+    assertEquals(results.size, queries.size)
+    queries.zip(results).foreach { case (query, result) =>
+      val smt2 = SmtLibRender.renderScript(query.script)
+      result match {
+        case Right(status) => assertEquals(status, Z3Api.Status.Unsat, smt2)
+        case Left(err)     => fail(s"z3 failed: ${err.message}\n$smt2")
+      }
     }
   }
 
@@ -184,21 +185,22 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
           bosatsuMod(IntConst(xv), IntConst(dv)) -> predefMod(xv, dv)
         )
       } yield Not(EqInt(term, IntConst(expected)))
-    z3Unsat(Nil, Or(mismatches))
+    z3Unsat(Vector.empty, Vector(Or(mismatches)))
   }
 
   test("z3 proves bosatsuDiv and bosatsuMod by a constant are floor division, for every x") {
     // q and r are floor division of x by k exactly when x == k * q + r and r
     // is between 0 and k, on k's side of 0
-    for (k <- (-9 to 9) if k != 0) {
+    val wrong = (-9 to 9).toVector.filter(_ != 0).map { k =>
       val q = bosatsuDiv(x, IntConst(k))
       val r = bosatsuMod(x, IntConst(k))
       val rInRange =
         if (k > 0) And(Vector(Gte(r, IntConst(0)), Lt(r, IntConst(k))))
         else And(Vector(Lte(r, IntConst(0)), Gt(r, IntConst(k))))
       val defn = And(Vector(EqInt(x, Add(Vector(Mul(Vector(IntConst(k), q)), r))), rInRange))
-      z3Unsat(List("x"), Not(defn))
+      Not(defn)
     }
+    z3Unsat(Vector("x"), wrong)
     // and by 0, x div 0 == 0 and x mod_Int 0 == x
     assertEquals(bosatsuDiv(x, IntConst(0)), IntConst(BigInt(0)))
     assertEquals(bosatsuMod(x, IntConst(0)), x)

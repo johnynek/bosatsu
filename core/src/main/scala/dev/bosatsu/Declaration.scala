@@ -28,8 +28,16 @@ import cats.implicits._
 
 /** Represents the syntactic version of Expr
   */
-sealed abstract class Declaration derives CanEqual {
+sealed abstract class Declaration extends Product derives CanEqual {
   import Declaration._
+
+  // A TypedExpr hashes its tag when it is built, and one declaration tags many
+  // of them, so hash each declaration once. Doing it here, bottom up as the
+  // parser builds the tree, also keeps a deep tree from overflowing the stack.
+  // This runs before the body of the case class, but after its constructor
+  // parameters are set, and those are all it reads.
+  final override val hashCode: Int =
+    MurmurHash3.caseClassHash(this)
 
   def region: Region
 
@@ -1134,19 +1142,13 @@ object Declaration {
       args: NonEmptyList[NonBinding],
       kind: ApplyKind
   )(using val region: Region)
-      extends NonBinding {
-    // Apply nodes are frequent map/set keys in normalization and substitution.
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+      extends NonBinding
   case class ApplyOp(
       left: NonBinding,
       op: Identifier.Operator,
       right: NonBinding
   )(using val opRegion: Region) extends NonBinding {
     val region = left.region + right.region
-    // Hash bottom up as the parser reduces the chain. Computing this lazily
-    // from the root would recurse through every operand on the first lookup.
-    override val hashCode: Int = MurmurHash3.caseClassHash(this)
 
     def opVar: Var = Var(op)(using opRegion)
 
@@ -1225,9 +1227,7 @@ object Declaration {
   case class Literal(lit: Lit)(
       val region: Region,
       private[bosatsu] val hasLeadingMinus: Boolean
-  ) extends NonBinding {
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+  ) extends NonBinding
   object Literal {
     def apply(lit: Lit)(using region: Region): Literal =
       new Literal(lit)(region, hasLeadingMinus = false)
@@ -1294,9 +1294,7 @@ object Declaration {
   case class TupleCons(items: List[NonBinding])(using val region: Region)
       extends NonBinding
   case class Var(name: Identifier)(using val region: Region)
-      extends NonBinding {
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+      extends NonBinding
 
   /** This represents code like: Foo { bar: 12 }
     */
@@ -1324,10 +1322,7 @@ object Declaration {
     */
   case class ListDecl(list: ListLang[SpliceOrItem, NonBinding, Pattern.Parsed])(
       implicit val region: Region
-  ) extends NonBinding {
-    // Every application generated for a literal uses this declaration as its tag.
-    override lazy val hashCode: Int = MurmurHash3.caseClassHash(this)
-  }
+  ) extends NonBinding
 
   /** Here are dict constructors and comprehensions
     */
