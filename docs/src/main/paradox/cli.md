@@ -38,8 +38,9 @@ for a reader and `json write` prints `5` for another program.
 - `eval` prints a value and its type. `--main Pkg` selects the final
   top-level value. In the example, that's the test. `--main Pkg::name`
   selects a [specific value](debugging_with_eval.html#finding-values-to-inspect)
-  such as the exported `quote`. Add `--run` to execute a
-  `Bosatsu/Prog::Main` and return its exit code.
+  such as the exported `quote`. Add `--run` to [execute a
+  `Bosatsu/Prog::Main`](debugging_with_eval.html#opaque-prog-values) and
+  return its exit code.
 - `show` prints the compiler's representation of a package, type or value.
   Filter with `--package`, `--type` or `--value` and add `--json` for
   tools. On **main**, [`show --summary`](debugging_with_show.html#discover-stable-values-with-summary)

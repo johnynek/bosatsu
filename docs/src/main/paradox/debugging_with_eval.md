@@ -1,7 +1,8 @@
 # Debugging with `eval`
 
-Use `eval` to inspect a value and its type. For machine-readable output,
-see [Generating JSON](generating_json.html).
+Use `eval` to inspect a value and its type, or `eval --run` to
+[run a program](#opaque-prog-values). For machine-readable output, see
+[Generating JSON](generating_json.html).
 
 ## Quick start
 
@@ -54,6 +55,105 @@ inspect a helper before optimization.
 - `--name` selects a library from `bosatsu_libs.json`.
 - `--main` selects a package or a value as described above.
 - `--color` controls the output format (`none`, `ansi` or `html`).
+- `--run` runs the selected `Bosatsu/Prog::Main` and returns its exit code.
+  Pass [program arguments](#running-a-program) after `--`.
+
+## Opaque `Prog` values
+
+If `eval` prints `Prog(...)`, you have a **description of a program**.
+Bosatsu functions build up instructions as a pure value of type
+[`Prog[e, a]`](generated/core_alpha/Bosatsu/Prog.html#type-prog).
+When run, the program can fail with an error of type `e` or succeed
+with a result of type `a`.
+
+To run those instructions from the command line, give the program a
+[`Main`](generated/core_alpha/Bosatsu/Prog.html#type-main) entry point.
+You can then interpret it with `eval --run` or compile it and run the
+executable.
+
+### Check a configuration file
+
+Suppose you want to catch malformed JSON before deploying the
+[shop configuration](generating_json.html#write-json). In the
+[quickstart project](getting_started.html), add
+[`core_alpha` 9.0.2](dependencies.html#try-a-published-library) for Bosatsu
+0.0.71 and save this package as `src/App/CheckJson.bosatsu`.
+
+```bosatsu
+package App/CheckJson
+
+from Bosatsu/IO/Error import IOError
+from Bosatsu/IO/Std import println, print_errln, read_all_stdin, show_error
+from Bosatsu/Json import parse_Json
+from Bosatsu/Prog import Main, Prog, await, pure
+
+export check
+exposes Bosatsu/IO/Error, Bosatsu/Prog
+
+check: Prog[IOError, Int] = (
+  text <- read_all_stdin.await()
+  if parse_Json(text) matches Some(_):
+    _ <- println("Valid JSON").await()
+    pure(0)
+  else:
+    _ <- print_errln("Invalid JSON").await()
+    pure(1)
+)
+
+main = Main(_ -> show_error(check, 1))
+```
+
+First inspect the exported `check`. The evaluator shows its type
+without reading standard input or printing a verdict.
+
+```bash
+./bosatsu eval --main App/CheckJson::check
+```
+
+```text
+Prog(...): Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/Predef::Int]
+```
+
+Now select the package's final value, `main`, and let the evaluator
+interpret the instructions.
+
+```bash
+printf '%s\n' '{"name":"shop","replicas":3}' | ./bosatsu eval --main App/CheckJson --run
+```
+
+The program prints `Valid JSON` and exits with status `0`. Try removing
+the `3`. The program writes `Invalid JSON` to standard error and exits
+with status `1`. This checks JSON syntax only.
+
+Why switch from `App/CheckJson::check` to `App/CheckJson`? The former
+selects a `Prog`, but `--run` requires a `Main`. The function inside
+`Main` receives the command-line arguments (ignored here with `_`) and
+returns a program whose result is the exit code.
+[`show_error(check, 1)`](generated/core_alpha/Bosatsu/IO/Std.html#value-show-error)
+reports any I/O error and turns it into exit status `1`.
+
+With the [C runtime installed](platforms.html#install-only-what-you-need),
+you can build the same checker and run it on a file such as `shop.json`.
+
+```bash
+./bosatsu build --main_pack App/CheckJson --outdir dist --exe_out check-json
+./dist/check-json < shop.json
+```
+
+### What happens at run time
+
+Bosatsu functions terminate, including the functions that build a
+`Prog`. The program they describe can wait for input or
+[loop forever](generated/core_alpha/Bosatsu/Prog.html#value-recursive).
+For example, `read_all_stdin` keeps reading until it reaches the end
+of the input.
+
+With [`core_alpha` 10](generated/core_alpha/index.html), a running
+program can update a mutable [`Var`](language_testing.html#mutable-cells),
+[run two tasks concurrently](generated/core_alpha/Bosatsu/Prog/Concurrent.html#value-both),
+[read and write files](files_and_directories.html),
+[read environment variables](generated/core_alpha/Bosatsu/IO/System.html#value-get-env)
+and [start other programs](generated/core_alpha/Bosatsu/IO/Process.html#value-spawn).
 
 ## Examples from this repo
 
@@ -104,18 +204,6 @@ integer.
 The summary includes external declarations even when the evaluator lacks
 a host implementation. Values such as IO handles display an opaque form
 like `Handle(...)`.
-
-### Opaque `Prog` values
-
-```bash
-./bosatsuj eval --name core_alpha --main Bosatsu/Prog::unit --color none
-```
-
-```text
-Prog(...): forall a: *. Bosatsu/Prog::Prog[a, ()]
-```
-
-`Prog` is an external effectful representation, so eval prints an opaque form.
 
 ### Larger structured values
 
