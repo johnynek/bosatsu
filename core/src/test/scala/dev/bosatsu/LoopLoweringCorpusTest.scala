@@ -161,26 +161,36 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   }
 
   test("issue 2820: normalization keeps mixed recursion on an earlier group") {
-    // Floating the match out of the last lambda would lose the jump.
-    val program = """
+    // The annotation and the forwarding lambda both accept a polymorphic
+    // id. Missing a jump lets normalization float the match on xs out of
+    // the last lambda.
+    def check(step: String): Unit = {
+      val program = s"""
 struct Box[a](value: a)
 
+def id(x): x
+
 def local(items: List[Int], bias: Int) -> Int:
-  def go[a](xs: List[Int], x: a)(acc: Int) -> Int:
+  def go[a](xs: List[Int], x: a)(fn: Int -> Int, acc: Int) -> Int:
     recur xs:
-      case []: acc.add(bias)
-      case [0, *t]: go(t, Box(x))(acc).add(1)
-      case [h, *t]: go(t, Box(x))(acc.add(h))
-  go(items, 0)(0)
+      case []: fn(acc).add(bias)
+      case [0, *t]: go(t, Box(x))(fn, acc).add(1)
+      case [h, *t]: $step
+  go(items, 0)(i -> i.add(1), 0)
 
 main = local(range(20000), 7)
 """
-    TestUtils.checkMatchless(program) { binds =>
-      val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
-      assert(LoopLoweringEvidence.selfCalling(expr).nonEmpty)
-      assert(hasWhile(expr))
+      TestUtils.checkMatchless(program) { binds =>
+        val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
+        assert(LoopLoweringEvidence.selfCalling(expr).nonEmpty, step)
+        assert(hasWhile(expr), step)
+      }
+      TestUtils.evalTest(List(program), "Package0", VInt(199990008))
     }
-    TestUtils.evalTest(List(program), "Package0", VInt(199990008))
+
+    check("go(t, Box(x))(id, acc.add(h))")
+    check("(go(t, Box(x)): (forall b. b -> b, Int) -> Int)(id, acc.add(h))")
+    check("((g: forall b. b -> b, n: Int) -> go(t, Box(x))(g, n))(id, acc.add(h))")
   }
 
   test("typed lowering makes a loop of every tail call it can type") {
