@@ -53,7 +53,7 @@ at the head of the list.
 
 Here we bind **two variable-length parts of one list**.
 [Python sequence patterns](https://docs.python.org/3/reference/compound_stmts.html#sequence-patterns)
-and [Rust slice patterns](https://doc.rust-lang.org/reference/patterns.html#rest-patterns)
+and [Rust slice patterns](https://doc.rust-lang.org/reference/patterns.html#rest-pattern)
 allow one such capture per sequence. [Scala 3 sequence patterns](https://docs.scala-lang.org/scala3/reference/changed-features/vararg-splices.html)
 put the splice last. Bosatsu lets you use several, as in the
 [packing log](index.html#whats-inside-the-first-parcel-).
