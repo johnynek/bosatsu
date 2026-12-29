@@ -84,6 +84,23 @@ and covers `core_alpha` 10. The quickstart uses
 [Bosatsu 0.0.71](https://github.com/johnynek/bosatsu/releases/tag/v0.0.71)
 with `core_alpha` 9.0.2.
 
+## Bosatsu and AI
+
+Bosatsu's [first commit](https://github.com/johnynek/bosatsu/commit/bcc1fc9049f6d055fd99b04401a9886c2daec29f)
+was on October 18, 2017. The language's design and implementation
+predate today's AI coding assistants by years.
+
+AI can write code faster than we can review it. That makes Bosatsu's
+emphasis on readability especially useful. If you can read Python,
+you can follow much of Bosatsu right away. An AI assistant can work
+through strict compiler checks, and every reader benefits from
+explicit imports, visible recursion and exhaustive matches.
+
+We use AI to work through our backlog and fix bugs. We welcome
+AI-assisted contributions and make sure a human has reviewed and
+understood each change before we merge it.
+[Read the story behind Bosatsu and AI](https://johnynek.github.io/bosatsu/bosatsu_and_ai.html).
+
 ## Contributing
 
 [Open an issue](https://github.com/johnynek/bosatsu/issues) to ask a question
