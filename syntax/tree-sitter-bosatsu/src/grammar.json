@@ -4661,8 +4661,43 @@
         {
           "type": "TOKEN",
           "content": {
-            "type": "PATTERN",
-            "value": "[+-]?0([xX](_?[0-9A-Fa-f])+|[oO](_?[0-7])+|[bB](_?[01])+)"
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "PATTERN",
+                    "value": "[+-]"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "PATTERN",
+                    "value": "0([xX](_?[0-9A-Fa-f])+|[oO](_?[0-7])+|[bB](_?[01])+)(i64)?"
+                  },
+                  {
+                    "type": "SEQ",
+                    "members": [
+                      {
+                        "type": "PATTERN",
+                        "value": "[0-9]+(_[0-9]+)*"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "i64"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
           }
         },
         {

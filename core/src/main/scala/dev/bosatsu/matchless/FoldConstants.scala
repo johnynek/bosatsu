@@ -32,9 +32,9 @@ private[matchless] object FoldConstants {
   def global[A](g: Global[A]): StaticAtom[A] =
     g match {
       case Global(_, Int64Intrinsics.packageName, Intrinsic.MinValue.name) =>
-        LitInt64(Long.MinValue)
+        Literal(Lit.Int64(Long.MinValue))
       case Global(_, Int64Intrinsics.packageName, Intrinsic.MaxValue.name) =>
-        LitInt64(Long.MaxValue)
+        Literal(Lit.Int64(Long.MaxValue))
       case _ => g
     }
 
@@ -57,8 +57,8 @@ private[matchless] object FoldConstants {
       pack == Int64Intrinsics.packageName && name == Intrinsic.Int64ToInt.name
     )
       arg match {
-        case LitInt64(value) => Some(Literal(Lit(value)))
-        case _               => None
+        case Literal(Lit.Int64(value)) => Some(Literal(Lit(value)))
+        case _                         => None
       }
     else
       // These two conversions also fold during ordinary local cleanup.
@@ -67,9 +67,9 @@ private[matchless] object FoldConstants {
           arg match {
             case Literal(Lit.Integer(value)) =>
               Some(convert(value) match {
-                case LiteralConversion.Value(bits) => LitInt64(bits)
+                case LiteralConversion.Value(bits) => Literal(Lit.Int64(bits))
                 case LiteralConversion.SomeValue(bits) =>
-                  OptionExpr.some(LitInt64(bits))
+                  OptionExpr.some(Literal(Lit.Int64(bits)))
                 case LiteralConversion.NoValue => OptionExpr.None
               })
             case _ => None
@@ -138,8 +138,9 @@ private[matchless] object FoldConstants {
       int64Ops.get(name) match {
         case Some(op) =>
           (left, right) match {
-            case (LitInt64(a), LitInt64(b)) => Some(LitInt64(op(a, b)))
-            case _                          => None
+            case (Literal(Lit.Int64(a)), Literal(Lit.Int64(b))) =>
+              Some(Literal(Lit.Int64(op(a, b))))
+            case _ => None
           }
         case None => None
       }

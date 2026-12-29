@@ -75,6 +75,35 @@ def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
       state
 ```
 
+## Counting with Int64
+
+An `Int64` has a finite range. A loop can count up or down, in signed
+order or in unsigned order. Bosatsu looks for one order per target that
+works across all recursive calls. For multiple targets, the first one
+that changes must make progress in its order.
+
+```bosatsu
+from Bosatsu/Num/Int64 import Int64, add_Int64, cmp_Int64
+
+def count_up(i: Int64, limit: Int64) -> Int64:
+  loop i:
+    if cmp_Int64(i, limit) matches LT: count_up(add_Int64(i, 1i64), limit)
+    else: i
+```
+
+Here `i < limit` guarantees that adding one cannot wrap past the signed
+maximum. The checker accounts for wrapping at every step. It understands
+`cmp_Int64`, `eq_Int64`, literal patterns, addition and subtraction,
+multiplication and division by constants, and constant shifts. An
+unknown step can still be checked by comparing its result before the call.
+
+In unsigned order the bit patterns run from `0i64` to
+`0xffff_ffff_ffff_ffffi64`. Shifting a nonzero word right with
+`shift_right_unsigned_Int64(bits, 7i64)` makes it smaller in that order,
+even when its signed value was negative. Termination alone gives no
+practical time bound. Subtracting one until zero from `-1i64` takes
+2^64 − 1 steps.
+
 ## Other ways to show progress
 
 ### Delayed values

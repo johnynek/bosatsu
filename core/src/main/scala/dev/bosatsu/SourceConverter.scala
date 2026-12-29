@@ -3490,11 +3490,13 @@ object SourceConverter {
       case Conflict.NegativeBase(base) =>
         val op = node.op.asString
         val (sub, zero, sample) = base.lit match {
+          case _: Lit.Int64   => ("sub_Int64", "0i64", "2i64")
           case _: Lit.Float64 => ("subf", "0.0", "2.0")
           case _              => ("sub", "0", "2")
         }
         val (num, exponent, example) =
-          if (node.region.end - node.region.start > 120)
+          // The positive magnitude of Long.MinValue has no signed decimal spelling.
+          if (node.region.end - node.region.start > 120 || Lit.eqLit.eqv(base.lit, Lit.Int64(Long.MinValue)))
             (sample, "n", s" These examples use -$sample and n as operands.")
           else (base.lit.repr.stripPrefix("-"), operand(node.right), "")
         new AmbiguousOperators(

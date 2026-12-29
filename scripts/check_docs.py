@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 SITE = Path("docs/target/paradox/site/main").resolve()
 SOURCE = Path("docs/src/main/paradox")
+PARCELS = Path("docs/examples/learn/Parcels.bosatsu")
 BASE = "https://johnynek.github.io/bosatsu/"
 API = SITE / "generated/core_alpha"
 GUIDE_SOURCES = sorted(SOURCE.glob("language_*.md"))
@@ -52,10 +53,14 @@ class Page(HTMLParser):
             raise SystemExit(
                 f"{self.path}:{self.getpos()[0]}: label the code fence with a language or text"
             )
-        if "id" in attrs:
-            self.anchors.add(attrs["id"])
-        if tag == "a" and "name" in attrs:
-            self.anchors.add(attrs["name"])
+        # A link can have both id and name for the same destination.
+        anchors = {attrs.get("id")}
+        if tag == "a":
+            anchors.add(attrs.get("name"))
+        for anchor in anchors - {None}:
+            if anchor in self.anchors:
+                raise SystemExit(f"{self.path}:{self.getpos()[0]}: duplicate anchor #{anchor}")
+            self.anchors.add(anchor)
         if tag == "link" and attrs.get("rel") == "canonical":
             self.canonicals.append(attrs["href"])
         if tag == "link" and attrs.get("rel") == "stylesheet":
@@ -105,7 +110,12 @@ def check_site():
     for path, page in pages.items():
         if not page.redirect:
             root = "../" * len(path.parent.relative_to(SITE).parts)
-            for link in (BASE + "compiler/", root + "generated/core_alpha/index.html", root + "js/search.js"):
+            for link in (
+                BASE + "compiler/", root + "generated/core_alpha/index.html",
+                root + "css/bosatsu.css", root + "lib/prettify/prettify.js",
+                root + "lib/prettify/lang-scala.js", root + "js/bosatsu.js",
+                root + "js/search.js",
+            ):
                 if link not in page.links:
                     raise SystemExit(f"{path}: missing documentation link {link}")
         expected = page.redirect or BASE + path.relative_to(SITE).as_posix()
@@ -147,6 +157,11 @@ def examples(path, language="bosatsu"):
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
 
 
+def regions(path):
+    source = path.read_text(encoding="utf-8")
+    return dict(re.findall(r"^# #(\w+)\n(.*?)^# #\1$", source, re.M | re.S))
+
+
 def check_guide_packages():
     # Check complete Language Guide packages together, including imports
     # across examples. Other fences are fragments or intentional errors.
@@ -155,18 +170,19 @@ def check_guide_packages():
             for i, source in enumerate(examples(page)):
                 if source.startswith("package "):
                     (Path(tmp) / f"{page.stem}{i}.bosatsu").write_text(source, encoding="utf-8")
-        # Readers can also paste each Shipping region into a fresh browser
-        # editor. Check it without the surrounding bindings and test suite.
-        shipping = Path("docs/examples/idiomatic/Shipping.bosatsu").read_text(encoding="utf-8")
-        for name, snippet in re.findall(r"^# #(\w+)\n(.*?)^# #\1$", shipping, re.M | re.S):
-            (Path(tmp) / f"{name}.bosatsu").write_text(
-                f"package Example/{name.capitalize()}\n\n{snippet}", encoding="utf-8"
-            )
+        # Readers can paste each region into a fresh browser editor.
+        # Check it without the surrounding bindings and test suite.
+        for path in [Path("docs/examples/idiomatic/Shipping.bosatsu"), PARCELS]:
+            for name, snippet in regions(path).items():
+                (Path(tmp) / f"{name}.bosatsu").write_text(
+                    f"package Example/{name.capitalize()}\n\n{snippet}", encoding="utf-8"
+                )
         subprocess.run(
             [
                 "./bosatsuj", "tool", "test", "--color", "none",
                 "--input_dir", tmp,
                 "--input_dir", "docs/examples/idiomatic",
+                "--input", PARCELS,
                 "--input", "docs/examples/config/Config.bosatsu",
                 "--input", "test_workspace/Int64.bosatsu",
             ],
@@ -250,6 +266,20 @@ def check_compiler_errors():
             (broken / filename).write_text(edited, encoding="utf-8")
             expected[filename] = "not lexicographically smaller"
 
+        # Remove one branch or one alternative as in the pattern matching guide.
+        parcels = regions(PARCELS)
+        for region, remove, missing in [
+            ("tracking", '    case Some(Order(Ship("$.{c}"))): "$.{c}"\n',
+             "Some(Order(Ship('$.{_}')))"),
+            ("dispatch", " | Shipped(code)", "[Shipped(_), *_]"),
+        ]:
+            edited = parcels[region].replace(remove, "")
+            filename = region + ".bosatsu"
+            (broken / filename).write_text(
+                f"package Errors/{region.capitalize()}\n\n{edited}", encoding="utf-8"
+            )
+            expected[filename] = "non-total match, missing: " + missing
+
         check_diagnostics(["--input_dir", broken, *library], expected)
         subprocess.run(
             ["./bosatsuj", "tool", "test", "--color", "none", "--input_dir", fixed, *library],
@@ -310,7 +340,7 @@ def check_introductions():
     checkout, dotted, ternary, parse, forms, display, exports, receipts = examples(
         SOURCE / "pythonistas.md"
     )
-    calls, mapping, sums, step = examples(SOURCE / "already_functional.md")
+    calls, mapping, sums, lines, monoid, monad, step = examples(SOURCE / "already_functional.md")
     source = Path("docs/examples/learn/Orders.bosatsu").read_text(encoding="utf-8")
     test = ["./bosatsuj", "tool", "test", "--color", "none"]
 
@@ -347,6 +377,9 @@ def check_introductions():
             ("Calls", calls, "bill matches 30"),
             ("Mapping", mapping, "prices matches [17, 13]"),
             ("Sums", sums, "sums matches (25, 25)"),
+            ("Lines", lines, 'labels matches ["pickup", "25"]'),
+            ("Monoid", monoid, "results matches (5, 6, 6)"),
+            ("Monad", monad, "results matches ([17, 13], Some(17), None)"),
         ]:
             (Path(tmp) / f"{name}.bosatsu").write_text(
                 f'package {name}\n\n{snippet}\ntest = Assertion({expected}, "{name}")\n',

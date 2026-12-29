@@ -351,7 +351,10 @@ module.exports = grammar({
     },
 
     number: $ => choice(
-      token(/[+-]?0([xX](_?[0-9A-Fa-f])+|[oO](_?[0-7])+|[bB](_?[01])+)/),
+      token(seq(optional(/[+-]/), choice(
+        /0([xX](_?[0-9A-Fa-f])+|[oO](_?[0-7])+|[bB](_?[01])+)(i64)?/,
+        seq(decimal, 'i64')
+      ))),
       seq(token(seq(optional(/[+-]/), decimal)), optional($._trailing_dot)),
       token(seq(optional(/[+-]/), choice(
         '∞', seq(decimal, exponent),

@@ -8,6 +8,7 @@ import org.scalacheck.Prop.forAll
 import Identifier.Bindable
 
 import Parser.unsafeParse
+import scala.util.hashing.MurmurHash3
 
 class DeclarationTest extends munit.ScalaCheckSuite {
 
@@ -47,6 +48,10 @@ class DeclarationTest extends munit.ScalaCheckSuite {
         Gen.const(decl)
       case _ => genNonFree
     }
+
+  property("the hash each declaration keeps is the hash of its fields") {
+    forAll(genDecl)(d => assertEquals(d.hashCode, MurmurHash3.caseClassHash(d)))
+  }
 
   test("freeVarsSet is a subset of allVars") {
     forAll(genDecl) { decl =>

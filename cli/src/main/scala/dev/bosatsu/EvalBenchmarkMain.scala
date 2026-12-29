@@ -334,6 +334,7 @@ object EvalBenchmarkMain extends IOApp {
     } *> go(0L, 0L, 0L, 0L)
   }
 
+  /** Compile the benchmark functions once, then time their evaluation. */
   def run(args: List[String]): IO[ExitCode] =
     parseArgs(args) match {
       case Left(msg) =>

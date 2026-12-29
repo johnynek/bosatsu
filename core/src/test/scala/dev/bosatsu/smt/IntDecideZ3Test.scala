@@ -26,13 +26,11 @@ import LinearBoundsGens.evalBool
   * When z3 can't answer, a counterexample is still checked on the facts and
   * goal, and a proof on a grid of values.
   */
-class IntDecideZ3Test extends munit.ScalaCheckSuite {
+class IntDecideZ3Test extends Z3BatchSuite {
   import IntDecideGens.*
 
   // z3 is slower under Scala.js, and the JVM run checks the same code
-  override def scalaCheckTestParameters =
-    super.scalaCheckTestParameters
-      .withMinSuccessfulTests(if (Platform.isJvm) 200 else 30)
+  protected def minCases: Int = if (Platform.isJvm) 200 else 50
 
   /** What a case is built to be. */
   private enum Expect derives CanEqual {
@@ -40,14 +38,27 @@ class IntDecideZ3Test extends munit.ScalaCheckSuite {
   }
 
   private def checkAgainstZ3(
+      cases: List[(List[SmtExpr.BoolExpr], SmtExpr.BoolExpr)],
+      ints: Vector[String],
+      bools: Vector[String],
+      expect: Expect
+  ): Prop = {
+    val questions = cases.map { case (facts, goal) =>
+      Z3Oracle.Question(goal, facts.toVector, ints, bools)
+    }
+    val z3Answers = Z3Oracle.answers(questions.toVector)
+    Prop.all(cases.zip(z3Answers).map { case ((facts, goal), z3) =>
+      checkAnswer(facts, goal, z3, expect)
+    }*)
+  }
+
+  private def checkAnswer(
       facts: List[SmtExpr.BoolExpr],
       goal: SmtExpr.BoolExpr,
-      ints: Iterable[String],
-      bools: Iterable[String],
+      z3: Z3Oracle.Answer,
       expect: Expect
   ): Prop = {
     val decided = decide(goal, facts)
-    val z3 = Z3Oracle.implies(goal, facts, ints, bools)
     val clue = s"facts: $facts\ngoal: $goal\nIntDecide: $decided\nz3: $z3\nexpected: $expect"
     // z3's answer, when it has one: Some(true) is unsat (proved)
     val z3Proved: Option[Boolean] = z3.toOption.flatten
@@ -75,33 +86,35 @@ class IntDecideZ3Test extends munit.ScalaCheckSuite {
   }
 
   property("goals built to fail at a point: IntDecide refutes them, and z3 never proves them") {
-    forAll(refutableCaseGen) { case (facts, goal, _) =>
-      checkAgainstZ3(facts, goal, intNames, boolNames, Expect.Counterexample)
+    val gen = refutableCaseGen.map { case (facts, goal, _) => (facts, goal) }
+    forAll(batchOf(gen)) { cases =>
+      checkAgainstZ3(cases, intNames, boolNames, Expect.Counterexample)
     }
   }
 
   property("goals built to follow from the facts: IntDecide proves them, and z3 never refutes them") {
-    forAllNoShrink(provableCaseGen) { case (facts, goal) =>
-      checkAgainstZ3(facts, goal, intNames, boolNames, Expect.Proof)
+    forAllNoShrink(batchOf(provableCaseGen)) { cases =>
+      checkAgainstZ3(cases, intNames, boolNames, Expect.Proof)
     }
   }
 
   property("small random goals: IntDecide and z3 never contradict each other") {
-    forAll(caseGen(nonlinear = false)) { case (facts, goal) =>
-      checkAgainstZ3(facts, goal, intNames, boolNames, Expect.Either)
+    forAll(batchOf(caseGen(nonlinear = false))) { cases =>
+      checkAgainstZ3(cases, intNames, boolNames, Expect.Either)
     }
   }
 
   property("small random goals with every Int variable bounded: no contradiction") {
-    forAll(caseGen(nonlinear = false)) { case (facts, goal) =>
-      checkAgainstZ3(boxFacts ::: facts, goal, intNames, boolNames, Expect.Either)
+    forAll(batchOf(caseGen(nonlinear = false))) { cases =>
+      val boxed = cases.map { case (facts, goal) => (boxFacts ::: facts, goal) }
+      checkAgainstZ3(boxed, intNames, boolNames, Expect.Either)
     }
   }
 
   property("the LinearBounds goals: no contradiction") {
     // linear, with div and mod by negative constants read as SMT-LIB's
-    forAll(LinearBoundsGens.z3CaseGen) { case (facts, goal) =>
-      checkAgainstZ3(facts, goal, LinearBoundsGens.varNames, Nil, Expect.Either)
+    forAll(batchOf(LinearBoundsGens.z3CaseGen)) { cases =>
+      checkAgainstZ3(cases, LinearBoundsGens.varNames, Vector.empty, Expect.Either)
     }
   }
 

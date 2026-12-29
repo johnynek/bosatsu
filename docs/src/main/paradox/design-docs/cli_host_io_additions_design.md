@@ -275,7 +275,7 @@ main way to misuse this API.
 
 ## 2. System information
 
-### Prior art
+### Prior art for system information
 
 | | Working dir | Home | CPUs | OS |
 |---|---|---|---|---|
@@ -295,7 +295,7 @@ Lessons taken:
   Neither is offered here.
 - Java's `user.home` ignores `$HOME`. Every backend must apply one rule.
 
-### API
+### System information API
 
 New package `Bosatsu/IO/System`.
 
@@ -438,7 +438,7 @@ Notes from the implementation:
 
 ## 3. Randomness
 
-### Prior art
+### Prior art for randomness
 
 | | Shape | Notes |
 |---|---|---|
@@ -455,7 +455,7 @@ Lessons taken:
 - `bytes % n` is biased. Offer the unbiased function so nobody writes the
   biased one.
 
-### API
+### Randomness API
 
 One addition to `Bosatsu/IO/Bytes`:
 
@@ -509,7 +509,7 @@ def random_hex(byte_count: Int) -> Prog[IOError, String]:
   random_bytes(byte_count).map(hex_String)
 ```
 
-### External or utility
+### Randomness primitives and utilities
 
 | Name | Kind | Why |
 |---|---|---|
@@ -522,7 +522,7 @@ Seeding a `Rand` from the OS is a one-line utility, but `Bosatsu/Rand` is
 not an exported `core_alpha` package today. It belongs with the decision to
 export it.
 
-### Backends
+### Randomness backends
 
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
@@ -633,7 +633,7 @@ A lookup has a path form and an `_at` form relative to an open directory.
 An operation on an open object takes its `Handle` under the plain name, as
 `set_mode` and `sync` do.
 
-### Prior art
+### Prior art for file metadata
 
 | | Canonical path | Set mtime | Hard link |
 |---|---|---|---|
@@ -655,7 +655,7 @@ Lessons taken:
 - Rust and Java take the two hard-link arguments in opposite orders.
   Bosatsu uses the order `create_symlink` already has.
 
-### API
+### File metadata API
 
 ```bosatsu
 # Resolve every symlink, "." and ".." and return the absolute path of an
@@ -692,7 +692,7 @@ def create_hard_link_at(
 ) -> Prog[IOError, Unit]
 ```
 
-### External or utility
+### File metadata primitives and utilities
 
 | Name | Kind | Why |
 |---|---|---|
@@ -727,7 +727,7 @@ speed is worth a separate proposal.
 - The filesystem and host binding can round a timestamp. Compare against
   the stored value read back with `stat`.
 
-### Backends
+### File metadata backends
 
 | | C | Python | JVM | Node |
 |---|---|---|---|---|
@@ -760,7 +760,7 @@ Notes:
 
 ## 5. Terminals
 
-### Prior art
+### Prior art for terminals
 
 | | Is it a terminal | Size |
 |---|---|---|
@@ -781,7 +781,7 @@ Lessons taken:
   and `anstream` settled on a three-way `ColorChoice`. Bosatsu ships the
   same decision as a function.
 
-### API
+### Terminal API
 
 New package `Bosatsu/IO/Terminal`.
 
@@ -829,7 +829,7 @@ def use_color(out: Handle, choice: ColorChoice) -> forall e. Prog[e, Bool]
 def display_width(out: Handle, default: Int) -> forall e. Prog[e, Int]
 ```
 
-### External or utility
+### Terminal primitives and utilities
 
 | Name | Kind | Why |
 |---|---|---|
@@ -850,7 +850,7 @@ and the signal design. Escape sequences themselves need no runtime support
 and can be an ordinary Bosatsu library. Window-size change notifications
 come with signals.
 
-### Backends
+### Terminal backends
 
 | | C | Python | JVM | Node |
 |---|---|---|---|---|

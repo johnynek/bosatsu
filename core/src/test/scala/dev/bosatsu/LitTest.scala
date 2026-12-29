@@ -41,6 +41,7 @@ class LitTest extends munit.ScalaCheckSuite {
   val genLit: Gen[Lit] =
     Gen.oneOf(
       Gen.choose(-10000, 10000).map(Lit.fromInt),
+      Arbitrary.arbitrary[Long].map(Lit.Int64(_)),
       Arbitrary.arbitrary[String].map(Lit(_)),
       genFloatNoNaN,
       Gen

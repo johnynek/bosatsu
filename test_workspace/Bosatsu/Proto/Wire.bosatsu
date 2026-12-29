@@ -101,101 +101,94 @@ enum FieldValue:
   LengthDelimited(payload: Bytes)
   Fixed32(bits: Int64)
 
-zero = i64(0)
-one = i64(1)
-
 def to_u32(value: Int64) -> Int64:
-  and_Int64(value, i64(0xffffffff))
+  and_Int64(value, 0xffffffffi64)
 
 def to_i32(value: Int64) -> Int64:
-  shift_right_Int64(shift_left_Int64(value, i64(32)), i64(32))
+  shift_right_Int64(shift_left_Int64(value, 32i64), 32i64)
 
 def zigzag_encode(value: Int64) -> Int64:
-  xor_Int64(shift_left_Int64(value, one), shift_right_Int64(value, i64(63)))
+  xor_Int64(shift_left_Int64(value, 1i64), shift_right_Int64(value, 63i64))
 
 def zigzag_decode(bits: Int64) -> Int64:
-  sign = sub_Int64(zero, and_Int64(bits, one))
-  xor_Int64(shift_right_unsigned_Int64(bits, one), sign)
+  sign = sub_Int64(0i64, and_Int64(bits, 1i64))
+  xor_Int64(shift_right_unsigned_Int64(bits, 1i64), sign)
 
-# Each reader returns the first unused byte offset. The loops below recur on
-# an Int count of the steps left, which is what the recursion check follows,
-# and keep every offset, shift and byte in Int64.
+# Each reader returns the first unused byte offset.
 #
 # Check the last byte before shifting: nine groups already occupy bits 0
 # through 62, so a continuation or any payload bit other than bit zero
 # would be lost.
 def read_varint(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  def go(pos, shift, acc, remaining):
-    loop remaining:
+  def go(pos, shift, acc):
+    loop shift:
       case _:
         match get_Bytes(bytes, pos):
           case None: None
           case Some(byte):
-            next = add_Int64(pos, one)
-            if cmp_Int(remaining, 0) matches GT:
-              payload = shift_left_Int64(and_Int64(byte, i64(127)), shift)
+            next = add_Int64(pos, 1i64)
+            if cmp_Int64(shift, 63i64) matches LT:
+              payload = shift_left_Int64(and_Int64(byte, 127i64), shift)
               bits = or_Int64(acc, payload)
-              if cmp_Int64(byte, i64(128)) matches LT:
+              if cmp_Int64(byte, 128i64) matches LT:
                 Some((bits, next))
               else:
-                go(next, add_Int64(shift, i64(7)), bits, remaining.sub(1))
-            elif cmp_Int64(byte, one) matches GT:
+                go(next, add_Int64(shift, 7i64), bits)
+            elif cmp_Int64(byte, 1i64) matches GT:
               None
             else:
-              Some((or_Int64(acc, shift_left_Int64(byte, i64(63))), next))
-  go(start, zero, zero, 9)
+              Some((or_Int64(acc, shift_left_Int64(byte, 63i64)), next))
+  go(start, 0i64, 0i64)
 
 # Fixed-width fields are little-endian. A 32-bit read is never negative, so
 # a negative default marks the bytes that are missing.
 def read_fixed32(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  value = get_le32_or_Bytes(bytes, start, i64(-1))
-  if cmp_Int64(value, zero) matches LT: None
-  else: Some((value, add_Int64(start, i64(4))))
+  value = get_le32_or_Bytes(bytes, start, -1i64)
+  if cmp_Int64(value, 0i64) matches LT: None
+  else: Some((value, add_Int64(start, 4i64)))
 
 # Every Int64 is a possible 64-bit read, so the missing bytes are a
 # separate case.
 def read_fixed64(bytes: Bytes, start: Int64) -> Option[(Int64, Int64)]:
-  get_le64_map_Bytes(bytes, start, _ -> None, bits -> Some((bits, add_Int64(start, i64(8)))))
+  get_le64_map_Bytes(bytes, start, _ -> None, bits -> Some((bits, add_Int64(start, 8i64))))
 
 # The number of seven-bit groups that hold every set bit of value: at
 # least one, and ten when bit 63 is set.
 def varint_length(value: Int64) -> Int64:
-  def go(bits, count, remaining):
-    loop remaining:
-      if cmp_Int(remaining, 0) matches GT:
-        rest = shift_right_unsigned_Int64(bits, i64(7))
-        if eq_Int64(rest, zero): count
-        else: go(rest, add_Int64(count, one), remaining.sub(1))
-      else:
-        count
-  go(value, one, 9)
+  def go(bits, count):
+    loop bits:
+      case _:
+        match shift_right_unsigned_Int64(bits, 7i64):
+          case 0i64: count
+          case rest: go(rest, add_Int64(count, 1i64))
+  go(value, 1i64)
 
 # Returns `value` as a variable-length integer: seven bits to a byte, the
 # least significant first. It reads `value` as unsigned, so the result has
 # from 1 through 10 bytes, and always 10 if `value` is negative.
 def encode_varint_u64(value: Int64) -> Bytes:
   size = varint_length(value)
-  last = sub_Int64(size, one)
+  last = sub_Int64(size, 1i64)
   # Every group but the last sets the continuation bit.
   tabulate_Bytes(size, i -> (
-    group = and_Int64(shift_right_unsigned_Int64(value, mul_Int64(i, i64(7))), i64(127))
+    group = and_Int64(shift_right_unsigned_Int64(value, mul_Int64(i, 7i64)), 127i64)
     if eq_Int64(i, last): group
-    else: or_Int64(group, i64(128))
+    else: or_Int64(group, 128i64)
   ))
 
 # The low width bytes of value, the least significant first.
 def encode_fixed(value: Int64, width: Int64) -> Bytes:
   # tabulate_Bytes keeps just the low byte of each shifted word.
-  tabulate_Bytes(width, i -> shift_right_unsigned_Int64(value, mul_Int64(i, i64(8))))
+  tabulate_Bytes(width, i -> shift_right_unsigned_Int64(value, mul_Int64(i, 8i64)))
 
 # Returns the low 32 bits of `value` as four bytes, the least significant
 # first. Higher bits are ignored.
 def encode_fixed32(value: Int64) -> Bytes:
-  encode_fixed(value, i64(4))
+  encode_fixed(value, 4i64)
 
 # Returns `value` as eight bytes, the least significant first.
 def encode_fixed64(value: Int64) -> Bytes:
-  encode_fixed(value, i64(8))
+  encode_fixed(value, 8i64)
 
 # Field numbers come from the schema and must be in 1..0x1fffffff.
 def field_key(field_number: Int, wire_type: Int) -> Bytes:
@@ -221,10 +214,10 @@ def field_fixed64(field_number: Int, value: Int64) -> Bytes:
   concat_all_Bytes([field_key(field_number, 1), encode_fixed64(value)])
 
 # Protobuf length-delimited fields have a signed 32-bit length limit.
-max_payload_length = i64(0x7fffffff)
+max_payload_length = 0x7fffffffi64
 
 def valid_payload_length(size: Int64) -> Bool:
-  if cmp_Int64(size, zero) matches LT: False
+  if cmp_Int64(size, 0i64) matches LT: False
   else: cmp_Int64(size, max_payload_length) matches LT | EQ
 
 external def oversized_payload(size: Int64, limit: Int64) -> Bytes
@@ -300,17 +293,16 @@ def read_field(bytes: Bytes, start: Int64) -> Option[((Int, FieldValue), Int64)]
 # original input so a length-delimited field needs no scan of the suffix.
 def decode_all[a](bytes: Bytes, read: (Bytes, Int64) -> Option[(a, Int64)]) -> Option[List[a]]:
   end = length_Bytes(bytes)
-  def go(pos, rev_items, fuel):
-    loop fuel:
-      case _ if eq_Int64(pos, end):
+  def go(pos, rev_items):
+    loop pos:
+      if eq_Int64(pos, end):
         Some(rev_items.reverse())
-      case _ if cmp_Int(fuel, 0) matches GT:
+      else:
         match read(bytes, pos):
-          case None: None
-          case Some((item, next)): go(next, [item, *rev_items], fuel.sub(1))
-      case _:
-        None
-  go(zero, [], int64_to_Int(end))
+          case Some((item, next)) if cmp_Int64(pos, next) matches LT:
+            go(next, [item, *rev_items])
+          else: None
+  go(0i64, [])
 
 # Splits an encoded message into its fields. Returns `Some` of the number
 # and value of each field, in the order they were written. Repeated fields
@@ -408,8 +400,8 @@ def encode_sfixed64_bits(value: Int64) -> Int64:
 # Returns the bits for `field_varint` that encode `value` as a `bool`: 1 for
 # `True` and 0 for `False`.
 def encode_bool(value: Bool) -> Int64:
-  if value: one
-  else: zero
+  if value: 1i64
+  else: 0i64
 
 # Returns the bits for `field_varint` that encode the number `value` of an
 # enum case. Protobuf writes an enum as an `int32`, so this is
@@ -485,7 +477,7 @@ def decode_sfixed64(bits: Int64) -> Int64:
 # Returns the `bool` that the `Varint` value `bits` encodes: `False` if
 # `bits` is 0 and `True` for anything else.
 def decode_bool(bits: Int64) -> Bool:
-  if eq_Int64(bits, zero): False
+  if eq_Int64(bits, 0i64): False
   else: True
 
 # Returns the number of the enum case that the `Varint` value `bits`
@@ -507,8 +499,8 @@ def decode_float(bits: Int64) -> Float64:
 
 # Exercise both sides of the limit without allocating a multi-gigabyte payload.
 payload_length_tests = TestSuite("Protobuf payload lengths", [
-  Assertion(valid_payload_length(i64(-1)) matches False, "negative length"),
-  Assertion(valid_payload_length(zero), "empty payload"),
-  Assertion(valid_payload_length(i64(0x7fffffff)), "maximum payload"),
-  Assertion(valid_payload_length(i64(0x80000000)) matches False, "oversized payload"),
+  Assertion(valid_payload_length(-1i64) matches False, "negative length"),
+  Assertion(valid_payload_length(0i64), "empty payload"),
+  Assertion(valid_payload_length(0x7fffffffi64), "maximum payload"),
+  Assertion(valid_payload_length(0x80000000i64) matches False, "oversized payload"),
 ])

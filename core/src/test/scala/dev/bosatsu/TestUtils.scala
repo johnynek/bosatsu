@@ -550,7 +550,7 @@ object TestUtils {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) =>
         errs.toList.foreach { p =>
           System.err.println(
@@ -560,13 +560,8 @@ object TestUtils {
         sys.error("failed to parse") // errs.toString)
     }
 
-    val fullParsed =
-      PackageMap
-        .withPredefA(("predef", LocationMap("")), parsedPaths)
-        .map { case ((path, _), p) => (path, p) }
-
     PackageMap
-      .resolveThenInfer(fullParsed, Nil, CompileOptions.NoOptimize)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.NoOptimize)
       .strictToValidated match {
       case Validated.Valid(unoptimizedPackMap) =>
         assertRewritePipelineTypeConnections(unoptimizedPackMap)
@@ -580,7 +575,7 @@ object TestUtils {
     }
 
     PackageMap
-      .resolveThenInfer(fullParsed, Nil, CompileOptions.Default)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
       .strictToValidated match {
       case Validated.Valid(packMap) =>
         assertPackageMapTypeConnections(packMap, "optimized")
@@ -607,18 +602,14 @@ object TestUtils {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) =>
         sys.error(s"parse fail: ${errs}")
     }
 
     // use parallelism to typecheck
-    val withPre =
-      PackageMap.withPredefA(("predef", LocationMap("")), parsedPaths)
-
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
     PackageMap
-      .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+      .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
       .left match {
       case None =>
         fail("expected to fail type checking")
@@ -626,7 +617,7 @@ object TestUtils {
       case Some(errs) if errs.collect(errFn).nonEmpty =>
         // make sure we can print the messages:
         given cats.Show[String] = cats.Show.fromToString
-        val sm = PackageMap.buildSourceMap(withPre)
+        val sm = PackageMap.buildSourceMap(parsedPaths)
         errs.toList.foreach(_.message(sm, LocationMap.Colorize.None))
         assert(true)
       case Some(errs) =>

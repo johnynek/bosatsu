@@ -105,7 +105,7 @@ object ExprTraversal {
             case LetMutBool(name, in) =>
               loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | LitInt64(_) | _: CursorZero.type | MakeEnum(_, _, _) |
+                LocalAnonMut(_) | Literal(_) | _: CursorZero.type | MakeEnum(_, _, _) |
                 MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
                 _: TrueConst.type =>
               loop(tail, acc)

@@ -36,6 +36,38 @@ You can still convert between specific types. For example,
 [`string_to_Int`](generated/core_alpha/Bosatsu/Predef.html#value-string-to-int)
 returns `Option[Int]` so that even invalid text has a well-typed result.
 
+## Type soundness and System F
+
+To the best of our knowledge, **Bosatsu's type system is fully sound**.
+In strictly checked pure code, evaluation preserves types and can't
+get stuck on a type error. If `string_to_Int("3")` has type
+`Option[Int]`, a caller can safely match on `Some(n)` and `None` and
+use `n` as an integer. [Totality](language_recursion.html#note-on-totality)
+adds the guarantee that evaluation finishes, given enough resources.
+Both guarantees assume a correct compiler and runtime, including
+[external implementations](#external-types-functions-and-values).
+Strict checking rejects the [editing placeholder `todo`](language_testing.html#type-check-only-todo).
+
+You can think of Bosatsu's polymorphic core as a variant of
+[System F](https://www.cs.utexas.edu/~bornholt/courses/cs345h-24sp/lectures/8-system-f/),
+the polymorphic lambda calculus. A function can abstract over a type
+and a caller can instantiate it. For example, the call
+[`line(25, int_to_String)`](already_functional.html#who-chooses-the-type-)
+instantiates `a` at `Int`. Bosatsu infers that step.
+Quantifying over a type constructor, as in the
+[`Monad` example](already_functional.html#monad), brings us closer to
+[System Fω](https://www.cl.cam.ac.uk/teaching/1718/L28/04-lambda-notes.pdf).
+Bosatsu also has [existential types](#existential-types), algebraic
+data types, pattern matching and its own rules for recursion.
+The [type checker](https://github.com/johnynek/bosatsu/blob/main/core/src/main/scala/dev/bosatsu/rankn/Infer.scala)
+builds on ideas from [Practical type inference for arbitrary-rank types](https://www.microsoft.com/en-us/research/publication/practical-type-inference-for-arbitrary-rank-types/).
+
+We've started [formalizing parts of the argument in Lean](https://github.com/johnynek/bosatsu/tree/main/lean_proofs).
+For example, one [proof about callbacks](https://github.com/johnynek/bosatsu/blob/main/lean_proofs/LeanProofs/ParametricCallback.lean)
+shows how a polymorphic fold can pass smaller values to a recursive
+call, assuming the fold is parametric. A machine-checked proof of
+soundness for the whole language remains open.
+
 ## Kinds and variance annotations
 
 You can annotate type parameters with kinds and variance. `*` is the kind of

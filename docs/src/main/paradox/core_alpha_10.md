@@ -146,17 +146,16 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |
 | `popcount_Int64(x)` | Returns `Int64`. |
 
-Import `int_low_bits_to_Int64 as i64` and write a constant index as
-`i64(0)`. The compiler turns that call into a constant. Convert a computed
+Write a constant index as `0i64`. Convert a computed
 `Int` once, outside the loop, with `int_to_Int64` or `int_low_bits_to_Int64`,
 and convert a result back with `int64_to_Int`.
 
 ```bosatsu
 from Bosatsu/Bytes import int_List_to_Bytes, get_or_Bytes, length_Bytes
-from Bosatsu/Num/Int64 import int_low_bits_to_Int64 as i64, int64_to_Int
+from Bosatsu/Num/Int64 import int64_to_Int
 
 data = int_List_to_Bytes([7, 8, 9])
-last = get_or_Bytes(data, i64(2), _ -> i64(0))
+last = get_or_Bytes(data, 2i64, _ -> 0i64)
 
 test = Assertion(
   (int64_to_Int(length_Bytes(data)), int64_to_Int(last)) matches (3, 9),
@@ -169,7 +168,7 @@ test = Assertion(
 `get_be32_or_Bytes` reads the byte at `i` as the most significant. Both
 give a number from 0 through `0xffffffff`, or `default` when the bytes
 are not all in range. `default` is an `Int64`, not a function, so a value
-outside that range, such as `i64(-1)`, marks a miss.
+outside that range, such as `-1i64`, marks a miss.
 
 Eight bytes are the bits of an `Int64`, and every `Int64` is a possible
 read, so no `Int64` can mark a miss.
@@ -185,13 +184,13 @@ from Bosatsu/Bytes import (
   get_be32_or_Bytes,
   get_le64_map_Bytes,
 )
-from Bosatsu/Num/Int64 import int_low_bits_to_Int64 as i64, int64_to_Int
+from Bosatsu/Num/Int64 import int64_to_Int
 
 header = int_List_to_Bytes([1, 2, 3, 4, 5, 0, 0, 0, 0])
-little = get_le32_or_Bytes(header, i64(0), i64(-1))
-big = get_be32_or_Bytes(header, i64(0), i64(-1))
+little = get_le32_or_Bytes(header, 0i64, -1i64)
+big = get_be32_or_Bytes(header, 0i64, -1i64)
 # only three bytes are left at index 6
-missing = get_le32_or_Bytes(header, i64(6), i64(-1))
+missing = get_le32_or_Bytes(header, 6i64, -1i64)
 
 def le64(bs, i): get_le64_map_Bytes(bs, i, _ -> None, bits -> Some(int64_to_Int(bits)))
 
@@ -201,7 +200,7 @@ read_test = Assertion(
 )
 
 wide_test = Assertion(
-  (le64(header, i64(1)), le64(header, i64(2))) matches (Some(0x05040302), None),
+  (le64(header, 1i64), le64(header, 2i64)) matches (Some(0x05040302), None),
   "64-bit reads"
 )
 ```
@@ -223,28 +222,27 @@ return an empty value instead, depending on the runtime. `range_Array`
 and `range_from_Array` also reject positive counts beyond the `Int64`
 range. Counts of zero or less still give an empty array.
 
-Recursion is still checked on `Int`. A loop that walks a Bytes or an Array
-by index keeps an `Int` count of the steps left and an `Int64` index side
-by side, so its body converts nothing:
+You can [recur directly on an `Int64` index](language_recursion.html#counting-with-int64).
+A guard that checks the index against the length ensures the next index
+is strictly larger.
 
 ```bosatsu
 from Bosatsu/Bytes import Bytes, get_or_Bytes, length_Bytes, int_List_to_Bytes
-from Bosatsu/Num/Int64 import (
-  Int64, add_Int64, eq_Int64, int64_to_Int, int_low_bits_to_Int64 as i64,
-)
+from Bosatsu/Num/Int64 import Int64, add_Int64, cmp_Int64
 
 # The index of the first zero byte, or the length when there is none.
 def first_zero(bytes: Bytes) -> Int64:
-  def go(left: Int, idx: Int64) -> Int64:
-    loop left:
-      if cmp_Int(left, 0) matches GT:
-        if eq_Int64(get_or_Bytes(bytes, idx, _ -> i64(0)), i64(0)): idx
-        else: go(left.sub(1), add_Int64(idx, i64(1)))
+  size = length_Bytes(bytes)
+  def go(idx: Int64) -> Int64:
+    loop idx:
+      if cmp_Int64(idx, size) matches LT:
+        if get_or_Bytes(bytes, idx, _ -> 0i64) matches 0i64: idx
+        else: go(add_Int64(idx, 1i64))
       else: idx
-  go(int64_to_Int(length_Bytes(bytes)), i64(0))
+  go(0i64)
 
 test = Assertion(
-  int64_to_Int(first_zero(int_List_to_Bytes([5, 6, 0, 7]))) matches 2,
+  first_zero(int_List_to_Bytes([5, 6, 0, 7])) matches 2i64,
   "first zero"
 )
 ```
@@ -307,5 +305,21 @@ A package that imports the `Set` constructor of `Bosatsu/Json` hides the
 new type name, though literals still work. To write `Set[a]` there, import
 one of the two [under another name](language_values.html#set-literals-and-comprehensions).
 
-Predef also adds `add_all_Dict` and `remove_all_Dict`, which add a list of
-entries or remove a list of keys in one call.
+## Use Dict
+
+Predef adds `add_all_Dict` and `remove_all_Dict`, which add a list of
+entries or remove a list of keys in one call, and `length_Dict`, which
+counts the entries in constant time.
+
+[`Bosatsu/Dict`](generated/core_alpha/Bosatsu/Dict.html) is a new export
+with [functions on one or two dictionaries](language_values.html#dictionary-literals-and-comprehensions):
+`keys_Dict`, `values_Dict`, `contains_Dict`, `get_or_Dict`, `filter_Dict`,
+`union_Dict`, `intersection_Dict`, `difference_Dict`,
+`symmetric_difference_Dict`, `is_subset_Dict` and `eq_Dict`. The functions
+on two dictionaries follow the rule for sets: give both the same ordering,
+and the result has the ordering of the left one.
+
+`eq_Dict` takes an equality function for the values only, as in
+`eq_Dict(eq_Int)(left, right)`. It compares keys with the ordering of the
+dictionaries, so the direction of that ordering does not change the
+result.

@@ -23,21 +23,18 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
   private def unusedLetMessage(source: String): String = {
     val parsed = Parser.parse(Package.parser, source) match {
       case Validated.Valid((lm, pack)) =>
-        (("0", lm), pack) :: Nil
+        NonEmptyList.one((("0", lm), pack))
       case Validated.Invalid(errs) =>
         fail(s"parse failed: $errs")
     }
 
-    val withPre = PackageMap.withPredefA(("predef", LocationMap("")), parsed)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
-
     implicit val showString: Show[String] = Show.fromToString
     val errsOpt =
       PackageMap
-        .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+        .typeCheckParsed(parsed, Nil, "predef", CompileOptions.Default)
         .left
     val errs = errsOpt.getOrElse(fail("expected unused let error"))
-    val sourceMap = PackageMap.buildSourceMap(withPre)
+    val sourceMap = PackageMap.buildSourceMap(parsed)
     val msgOpt = errs.toList.collectFirst {
       case e @ PackageError.UnusedLets(_, _) =>
         e.message(sourceMap, Colorize.None)
@@ -60,21 +57,17 @@ class ErrorMessageTest extends munit.FunSuite with ParTest {
     }
 
     val parsedPaths = parsed match {
-      case Validated.Valid(vs)     => vs
+      case Validated.Valid(vs)     => NonEmptyList.fromListUnsafe(vs)
       case Validated.Invalid(errs) => fail(s"parse fail: $errs")
     }
 
-    val withPre =
-      PackageMap.withPredefA(("predef", LocationMap("")), parsedPaths)
-    val withPrePaths = withPre.map { case ((path, _), p) => (path, p) }
-
     val errs =
       PackageMap
-        .resolveThenInfer(withPrePaths, Nil, CompileOptions.Default)
+        .typeCheckParsed(parsedPaths, Nil, "predef", CompileOptions.Default)
         .left
         .getOrElse(fail("expected compilation errors"))
 
-    (errs, PackageMap.buildSourceMap(withPre))
+    (errs, PackageMap.buildSourceMap(parsedPaths))
   }
 
   private def assertInvalidRecursionHint(source: String): Unit = {
@@ -4212,6 +4205,22 @@ def same(value): 1 if $left == $right else 0
         assertEqualityCandidates(message, List(equalityFunction))
         assert(message.contains(s"Unknown name `operator ==`."), s"$kind: $message")
       }
+    }
+  }
+
+  test("operator hints for Int64 literals name the core package") {
+    List(
+      "+" -> "operator +",
+      "==" -> "eq_Int64 as operator ==",
+      "%" -> "mod_Int64 as operator %",
+      "<" -> "cmp_Int64"
+    ).foreach { case (op, name) =>
+      val message = unknownOperatorMessage(s"package Client\nmain = 42i64 $op 1i64\n", op)
+      assert(message.contains(s"from Bosatsu/Num/Int64 import $name"), message)
+    }
+    List("42i64", "42").foreach { n =>
+      val message = unknownOperatorMessage(s"package Client\nmain = $n ** $n\n", "**")
+      assert(!message.contains("Bosatsu/Num/Int64"), message)
     }
   }
 

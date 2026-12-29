@@ -5,9 +5,9 @@ Suppose a library offers `replicas: Environment -> Int`. In Bosatsu,
 you can rely on getting an integer for every environment, even if
 the implementation calls a hundred other functions.
 
-Two guarantees work together. **Type soundness** means the result has
-the promised type. **Totality** means the function must produce that
-result. Pure Bosatsu has no panics, exceptions or casts, and the
+Two guarantees work together. [**Type soundness**](language_types.html#type-soundness-and-system-f)
+means the result has the promised type. **Totality** means the function
+must produce that result. Pure Bosatsu has no panics, exceptions or casts, and the
 compiler rejects recursion that it can't prove terminates.
 
 That leaves [**resource exhaustion**](faq.html#can-a-terminating-function-still-run-out-of-resources-).
@@ -104,6 +104,9 @@ and `Assertion` come from the built-in [Predef](generated/core_alpha/Bosatsu/Pre
 The `export` line lets clients use `production` and take a `Config`
 apart. Everything else, including `replicas`, is private by default.
 
+See [Bosatsu and AI](bosatsu_and_ai.html) for why these design
+choices help when you're reviewing code an AI assistant wrote.
+
 ## Safe composition
 
 You can pass `replicas(Production)` straight to `Config` because you
@@ -163,6 +166,10 @@ memory use while preserving the result.
 Exhaustive matching is only part of the guarantee.
 [Rust requires exhaustive matches](https://doc.rust-lang.org/book/ch06-02-match.html)
 and [Scala can warn about missing cases](https://docs.scala-lang.org/scala3/reference/error-codes/E029.html).
+Bosatsu checks for gaps even when you [search a list with several
+variable-length patterns](language_patterns.html#split-a-list-at-the-first-match)
+or [take apart a tracking code](language_patterns.html#check-every-length-of-a-string)
+inside an order.
 The first experiment above covers every case and still fails Bosatsu's
 termination check.
 

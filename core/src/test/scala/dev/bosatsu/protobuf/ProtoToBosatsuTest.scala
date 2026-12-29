@@ -367,7 +367,7 @@ class ProtoToBosatsuTest extends munit.FunSuite {
         |from Bosatsu/Bytes import (
         |  Bytes, cmp_Bytes, empty_Bytes, int_List_to_Bytes, length_Bytes,
         |)
-        |from Bosatsu/Num/Int64 import eq_Int64, int_low_bits_to_Int64 as i64
+        |from Bosatsu/Num/Int64 import eq_Int64
         |
         |def round_trips(payload: Bytes) -> Bool:
         |  match decode_Blob(encode_Blob(Blob(payload))):
@@ -376,10 +376,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
         |
         |tests = TestSuite("Blob", [
         |  Assertion(
-        |    eq_Int64(length_Bytes(encode_Blob(Blob(empty_Bytes))), i64(0)),
+        |    eq_Int64(length_Bytes(encode_Blob(Blob(empty_Bytes))), 0i64),
         |    "an empty bytes field is omitted"),
         |  Assertion(
-        |    eq_Int64(length_Bytes(encode_Blob(Blob(int_List_to_Bytes([0])))), i64(3)),
+        |    eq_Int64(length_Bytes(encode_Blob(Blob(int_List_to_Bytes([0])))), 3i64),
         |    "a one-byte payload is written with its key and length"),
         |  Assertion(round_trips(empty_Bytes), "an empty payload round trips"),
         |  Assertion(round_trips(int_List_to_Bytes([1, 2, 3])), "a payload round trips"),

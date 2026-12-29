@@ -162,13 +162,10 @@ all_props = suite_Prop(
 # Random values almost never pair the lowest value with -1, the one quotient
 # that does not fit, or divide by zero. So every pair of these is checked.
 edge_values: List[Int64] = [
-  int_low_bits_to_Int64(v) for v in [
-    0 - (1 << 63), 1 - (1 << 63), -1000000007, -3, -2, -1, 0, 1, 2, 3,
-    1000000007, (1 << 63) - 2, (1 << 63) - 1,
-  ]
+  -9223372036854775808i64, -9223372036854775807i64, -1000000007i64,
+  -3i64, -2i64, -1i64, 0i64, 1i64, 2i64, 3i64, 1000000007i64,
+  9223372036854775806i64, 9223372036854775807i64,
 ]
-
-zero_Int64 = int_low_bits_to_Int64(0)
 
 # The laws of div and mod_Int, which Int64 keeps in wrapping arithmetic:
 # x = d * div(x, d) + mod(x, d), where division by zero is zero and the
@@ -178,8 +175,8 @@ def divmod_holds(x: Int64, d: Int64) -> Bool:
   q = div_Int64(x, d)
   r = mod_Int64(x, d)
   law = eq_Int64(add_Int64(mul_Int64(d, q), r), x)
-  by_zero = if eq_Int64(d, zero_Int64):
-    and(eq_Int64(q, zero_Int64), eq_Int64(r, x))
+  by_zero = if d matches 0i64:
+    and(q matches 0i64, eq_Int64(r, x))
   else:
     True
   like_Int = and(agrees_with_Int(div_Int64, div, x, d), agrees_with_Int(mod_Int64, mod_Int, x, d))

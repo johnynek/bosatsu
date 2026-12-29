@@ -22,6 +22,8 @@ for (const [query, url] of [
   ["Bosatsu/Prog::await", api + "Prog.html#value-await"],
   ["Bosatsu/IO/System::Platform", api + "IO/System.html#type-platform"],
   ["Bosatsu/IO/System::platform", api + "IO/System.html#value-platform"],
+  ["Bosatsu/Num/Int64::operator +", api + "Num/Int64.html#value-operator-2b"],
+  ["Bosatsu/Num/Int64::operator <<", api + "Num/Int64.html#value-operator-3c-3c"],
 ]) {
   assert.equal(results(query)[0], url, query);
 }
