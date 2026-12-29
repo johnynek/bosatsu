@@ -5,6 +5,59 @@ Bosatsu tries the branches in order. The first successful branch
 determines the result. Every possible input must have a branch.
 If you miss one, the compiler tells you which cases are missing.
 
+The compiler checks **how the patterns fit together**, even when you
+nest alternatives, strings and lists inside constructors. Try the next
+two examples in the
+[browser compiler](https://johnynek.github.io/bosatsu/compiler/).
+
+## Check every length of a string
+
+A shop prints just the first and last characters of a tracking code
+on a receipt. A one-character code should appear only once. Can the
+compiler tell if we forget that rule?
+
+@@snip [Parcels.bosatsu](../../../examples/learn/Parcels.bosatsu) { #tracking type=bosatsu }
+
+Click **evaluate** to get `["-", "A", "A…Z"]`. There is no catch-all.
+
+- The first branch uses two **union patterns** (`|`). A missing order,
+  pickup and an empty tracking code all print a dash.
+- `$.{c}` matches exactly one Unicode scalar value and binds it as a
+  `Char`. The same syntax puts it back into the result string.
+- In the last branch, `${_}` skips any number of characters, including
+  zero. The two `Char` captures require at least two characters.
+
+**Delete the middle branch.** The compiler reports
+`non-total match, missing: Some(Order(Ship('$.{_}')))`. It followed
+the type through `Option`, `Order` and `Delivery` and found the exact
+length we missed. You get the same error even if you remove `"A"`
+from the sample inputs.
+
+## Split a list at the first match
+
+Find the first order that left the shop and keep the orders on both
+sides. The list can be arbitrarily long, and either side can be empty.
+
+@@snip [Parcels.bosatsu](../../../examples/learn/Parcels.bosatsu) { #dispatch type=bosatsu }
+
+The result is `Some(([Pending], "A", [Pending, PickedUp("B")]))`.
+The first branch tries the shortest `*before` that lets the rest of
+the pattern match. Both sides of the union bind `code` as a `String`.
+The second branch is enough to finish the match. If the search failed,
+the queue must be empty or start with `Pending`. Branch order matters
+because the example queue starts with `Pending` too.
+
+**Remove `| Shipped(code)`.** Bosatsu now reports
+`non-total match, missing: [Shipped(_), *_]`. It knows the gap starts
+at the head of the list.
+
+Here we bind **two variable-length parts of one list**.
+[Python sequence patterns](https://docs.python.org/3/reference/compound_stmts.html#sequence-patterns)
+and [Rust slice patterns](https://doc.rust-lang.org/reference/patterns.html#rest-patterns)
+allow one such capture per sequence. [Scala 3 sequence patterns](https://docs.scala-lang.org/scala3/reference/changed-features/vararg-splices.html)
+put the splice last. Bosatsu lets you use several, as in the
+[packing log](index.html#whats-inside-the-first-parcel-).
+
 ## Matching strings and lists
 
 Use `case` for a pattern and `else` for an unconditional fallback.
@@ -18,7 +71,9 @@ case "${_}$.{c}": c
 ```
 
 List patterns support "globs" using `*`. `*_` matches any (possibly empty)
-sublist, and `*name` binds that sublist. Globs can appear anywhere in the list.
+sublist, and `*name` binds that sublist. Separate consecutive globs
+with at least one element pattern. Likewise, separate two substring
+captures with literal text or a single-character pattern.
 
 ```bosatsu
 case [*_, True, *_]: "contains True"
@@ -33,8 +88,7 @@ package Demo/Commands
 
 def key(args: List[String]) -> Option[String]:
   match args:
-    case ["get", name, *_]: Some(name)
-    case ["get=${name}", *_]: Some(name)
+    case ["get", name, *_] | ["get=${name}", *_]: Some(name)
     else: None
 
 tests = TestSuite("get", [

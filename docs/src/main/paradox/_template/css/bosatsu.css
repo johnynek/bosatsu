@@ -230,6 +230,7 @@ pre {
 .typ, .atn { color: #a8d5ff; }
 .str, .atv { color: #ffe099; }
 .lit { color: #ffb899; }
+.pun { color: #cbb4ff; }
 .com { color: #afc5c8; font-style: italic; }
 pre:has(> .nocode) { background: #f3f7f6; border: 1px solid var(--line); color: var(--ink); }
 pre .copy-snippet { display: none; }

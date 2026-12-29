@@ -15,8 +15,9 @@ checkout and four tests you can run in the browser.
 
 - [Bosatsu for Pythonistas](pythonistas.html) starts with a dataclass, a
   list comprehension and a typo that gives a customer free shipping.
-- [Already Functional?](already_functional.html) starts with a fold and
-  shows how Bosatsu handles arity, continuations and termination.
+- [Already Functional?](already_functional.html) starts with a fold,
+  then shows how to check recursion, hide a type with `exists` and
+  pass [`Monoid` and `Monad` dictionaries](already_functional.html#pass-type-class-dictionaries).
 
 For a quick refresher, take the [five-minute tour](writing_bosatsu_5_minutes.html).
 To look up a specific language feature, browse the [Language Guide](language_guide.html).
