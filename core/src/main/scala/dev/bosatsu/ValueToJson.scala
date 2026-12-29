@@ -1265,7 +1265,7 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
           (
             arity,
             {
-              case Value.FnValue(fn) =>
+              case fn: Value.FnValue =>
                 val jsonFn = { (inputs: Json.JArray) =>
                   if (inputs.toVector.size != arity)
                     Left(IllTypedJson(Nil, t, inputs))

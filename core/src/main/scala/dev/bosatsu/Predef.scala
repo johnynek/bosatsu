@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{
   Array as ArrayPackage,
   Eval as EvalPackage,
@@ -1457,7 +1456,7 @@ object PredefImpl {
     new DynamicVariable(None)
 
   private def callFn1(fn: Value, arg: Value): Value =
-    fn.asFn(NonEmptyList(arg, Nil))
+    fn.asFn(arg)
 
   private def ioerror_known(tag: Int, context: String): Value =
     SumValue(tag, ProductValue.single(Str(hostText(context))))
@@ -1472,7 +1471,7 @@ object PredefImpl {
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
-        arg :: FnValue { case NonEmptyList(a, _) => fn(a) } :: Nil
+        arg :: FnValue.fn1(fn) :: Nil
       )
     )
 
@@ -4251,7 +4250,7 @@ object PredefImpl {
       var idx = 0
       while (idx < sz) {
         // Narrowing keeps the low eight bits, like int_List_to_Bytes.
-        data(idx) = asInt64(fnT(NonEmptyList(vi64(idx.toLong), Nil))).toByte
+        data(idx) = asInt64(fnT(vi64(idx.toLong))).toByte
         idx = idx + 1
       }
       ExternalValue(BytesValue(Bytes.unsafeFromArray(data), 0, sz))
@@ -4277,11 +4276,9 @@ object PredefImpl {
     val bytes = asBytes(bytesValue)
     inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
-        fn.asFn(
-          NonEmptyList(byteToInt64Value(bytes.data(bytes.offset + idx)), Nil)
-        )
+        fn.asFn(byteToInt64Value(bytes.data(bytes.offset + idx)))
       case None =>
-        default.asFn(NonEmptyList(index, Nil))
+        default.asFn(index)
     }
   }
 
@@ -4341,8 +4338,8 @@ object PredefImpl {
       bigEndian: Boolean
   ): Value =
     readFixedBytes(bytesValue, index, 8, bigEndian) match {
-      case Some(bits) => fn.asFn(NonEmptyList(vi64(bits), Nil))
-      case None       => default.asFn(NonEmptyList(index, Nil))
+      case Some(bits) => fn.asFn(vi64(bits))
+      case None       => default.asFn(index)
     }
 
   def get_le32_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
@@ -4373,12 +4370,7 @@ object PredefImpl {
     var idx = 0
     var acc = init
     while (idx < bytes.len) {
-      acc = fnT(
-        NonEmptyList(
-          acc,
-          byteToInt64Value(bytes.data(bytes.offset + idx)) :: Nil
-        )
-      )
+      acc = fnT(acc, byteToInt64Value(bytes.data(bytes.offset + idx)))
       idx = idx + 1
     }
     acc
@@ -4390,12 +4382,7 @@ object PredefImpl {
     var idx = bytes.len - 1
     var acc = init
     while (idx >= 0) {
-      acc = fnT(
-        NonEmptyList(
-          byteToInt64Value(bytes.data(bytes.offset + idx)),
-          acc :: Nil
-        )
-      )
+      acc = fnT(byteToInt64Value(bytes.data(bytes.offset + idx)), acc)
       idx = idx - 1
     }
     acc
@@ -4575,7 +4562,7 @@ object PredefImpl {
       val fnT = fn.asFn
       var idx = 0
       while (idx < sz) {
-        data(idx) = fnT(NonEmptyList(vi64(idx.toLong), Nil))
+        data(idx) = fnT(vi64(idx.toLong))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(data, 0, sz))
@@ -4626,8 +4613,8 @@ object PredefImpl {
   ): Value = {
     val arr = asArray(array)
     inRangeInt64Index(asInt64(index), arr.len) match {
-      case Some(idx) => fn.asFn(NonEmptyList(arr.data(arr.offset + idx), Nil))
-      case None      => default.asFn(NonEmptyList(index, Nil))
+      case Some(idx) => fn.asFn(arr.data(arr.offset + idx))
+      case None      => default.asFn(index)
     }
   }
 
@@ -4636,7 +4623,7 @@ object PredefImpl {
       val arr = asArray(array)
       val idx = asInt64(index)
       if (idx >= 0L && idx < arr.len.toLong) arr.data(arr.offset + idx.toInt)
-      else default.asFn(NonEmptyList(index, Nil))
+      else default.asFn(index)
     }
 
   def foldl_with_index_Array(array: Value, init: Value, fn: Value): Value = {
@@ -4646,9 +4633,7 @@ object PredefImpl {
     var acc = init
     // Public indices are relative to the visible slice, never the backing offset.
     while (idx < arr.len) {
-      acc = fnT(
-        NonEmptyList(acc, arr.data(arr.offset + idx) :: vi64(idx.toLong) :: Nil)
-      )
+      acc = fnT(acc, arr.data(arr.offset + idx), vi64(idx.toLong))
       idx = idx + 1
     }
     acc
@@ -4660,7 +4645,7 @@ object PredefImpl {
     var idx = 0
     var acc = init
     while (idx < arr.len) {
-      acc = fnT(NonEmptyList(acc, arr.data(arr.offset + idx) :: Nil))
+      acc = fnT(acc, arr.data(arr.offset + idx))
       idx = idx + 1
     }
     acc
@@ -4672,7 +4657,7 @@ object PredefImpl {
     var idx = arr.len - 1
     var acc = init
     while (idx >= 0) {
-      acc = fnT(NonEmptyList(arr.data(arr.offset + idx), acc :: Nil))
+      acc = fnT(arr.data(arr.offset + idx), acc)
       idx = idx - 1
     }
     acc
@@ -4686,7 +4671,7 @@ object PredefImpl {
       val mapped = new Array[Value](arr.len)
       var idx = 0
       while (idx < arr.len) {
-        mapped(idx) = fnT(NonEmptyList(arr.data(arr.offset + idx), Nil))
+        mapped(idx) = fnT(arr.data(arr.offset + idx))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(mapped, 0, arr.len))
@@ -4701,9 +4686,7 @@ object PredefImpl {
       val mapped = new Array[Value](arr.len)
       var idx = 0
       while (idx < arr.len) {
-        mapped(idx) = fnT(
-          NonEmptyList(arr.data(arr.offset + idx), vi64(idx.toLong) :: Nil)
-        )
+        mapped(idx) = fnT(arr.data(arr.offset + idx), vi64(idx.toLong))
         idx = idx + 1
       }
       ExternalValue(ArrayValue(mapped, 0, arr.len))
@@ -4721,7 +4704,7 @@ object PredefImpl {
 
       while (
         idx < len &&
-        (fnT(NonEmptyList(arr.data(arr.offset + idx), Nil)) == True)
+        (fnT(arr.data(arr.offset + idx)) == True)
       ) {
         idx = idx + 1
       }
@@ -4737,7 +4720,7 @@ object PredefImpl {
         idx = idx + 1
         while (idx < len) {
           val item = arr.data(arr.offset + idx)
-          if (fnT(NonEmptyList(item, Nil)) == True) {
+          if (fnT(item) == True) {
             filtered(out) = item
             out = out + 1
           }
@@ -4764,7 +4747,7 @@ object PredefImpl {
       var total = 0L
       while (idx < arr.len) {
         val item = arr.data(arr.offset + idx)
-        val itemArray = asArray(fnT(NonEmptyList(item, Nil)))
+        val itemArray = asArray(fnT(item))
         mapped(idx) = itemArray
         total = total + itemArray.len.toLong
         idx = idx + 1
@@ -4806,10 +4789,8 @@ object PredefImpl {
       var idx = 0
       while (idx < pairLen) {
         mapped(idx) = fnT(
-          NonEmptyList(
-            leftArr.data(leftArr.offset + idx),
-            rightArr.data(rightArr.offset + idx) :: Nil
-          )
+          leftArr.data(leftArr.offset + idx),
+          rightArr.data(rightArr.offset + idx)
         )
         idx = idx + 1
       }
@@ -4831,12 +4812,9 @@ object PredefImpl {
     var acc = init
     while (idx < pairLen) {
       acc = fnT(
-        NonEmptyList(
-          acc,
-          leftArr.data(leftArr.offset + idx) ::
-            rightArr.data(rightArr.offset + idx) ::
-            Nil
-        )
+        acc,
+        leftArr.data(leftArr.offset + idx),
+        rightArr.data(rightArr.offset + idx)
       )
       idx = idx + 1
     }
@@ -4853,21 +4831,14 @@ object PredefImpl {
       // Seed from the first visible pair so left-to-right reductions preserve
       // sign-sensitive values like -0.0 instead of forcing an initial +0.0.
       var acc = d(
-        fnT(
-          NonEmptyList(
-            leftArr.data(leftArr.offset),
-            rightArr.data(rightArr.offset) :: Nil
-          )
-        )
+        fnT(leftArr.data(leftArr.offset), rightArr.data(rightArr.offset))
       )
       var idx = 1
       while (idx < pairLen) {
         val v =
           fnT(
-            NonEmptyList(
-              leftArr.data(leftArr.offset + idx),
-              rightArr.data(rightArr.offset + idx) :: Nil
-            )
+            leftArr.data(leftArr.offset + idx),
+            rightArr.data(rightArr.offset + idx)
           )
         acc = acc + d(v)
         idx = idx + 1
@@ -5005,12 +4976,7 @@ object PredefImpl {
         data.asInstanceOf[Array[AnyRef]],
         new java.util.Comparator[AnyRef] {
           def compare(left: AnyRef, right: AnyRef): Int = {
-            val res = cmp(
-              NonEmptyList(
-                left.asInstanceOf[Value],
-                right.asInstanceOf[Value] :: Nil
-              )
-            ).asSum.variant
+            val res = cmp(left.asInstanceOf[Value], right.asInstanceOf[Value]).asSum.variant
             if (res < 1) -1 else if (res > 1) 1 else 0
           }
         }

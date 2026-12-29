@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.Value.{
   ExternalValue,
   FnValue,
@@ -76,10 +75,10 @@ private[bosatsu] object ProgFibers {
     SumValue(TagRaise, ProductValue.single(e))
 
   private def callFn1(fn: Value, arg: Value): Value =
-    fn.asFn(NonEmptyList(arg, Nil))
+    fn.asFn(arg)
 
   private def callFn2(fn: Value, a: Value, b: Value): Value =
-    fn.asFn(NonEmptyList(a, b :: Nil))
+    fn.asFn(a, b)
 
   sealed private trait Request derives CanEqual
   private object Request {
@@ -209,8 +208,8 @@ private[bosatsu] object ProgFibers {
     request(Request.Scoped(acquire, use, settle, finish))
 
   private def stepFix(arg: Value, fixfn: Value): Value = {
-    lazy val fixed: Value =
-      FnValue { case NonEmptyList(a, _) =>
+    val fixed: Value =
+      FnValue.fn1 { a =>
         SumValue(TagApplyFix, ProductValue.fromList(a :: fixfn :: Nil))
       }
 

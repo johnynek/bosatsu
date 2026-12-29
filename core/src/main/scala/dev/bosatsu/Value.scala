@@ -12,9 +12,9 @@ import dev.bosatsu.BosatsuInt as BInt
 sealed abstract class Value derives CanEqual {
   import Value._
 
-  inline def asFn: NonEmptyList[Value] => Value =
+  inline def asFn: FnValue =
     this match {
-      case FnValue(f) => f
+      case f: FnValue => f
       case other      =>
         // $COVERAGE-OFF$this should be unreachable
         sys.error(s"invalid cast to Fn: $other")
@@ -152,25 +152,54 @@ object Value {
       else new SumValue(variant, value)
   }
 
-  class FnValue(fnValueArg: FnValue.Arg) extends Value {
-    val arg: FnValue.Arg = fnValueArg
+  /** A function. Every call passes exactly the arguments that the function
+    * takes. Most calls have one, two or three, so those don't need a list.
+    */
+  abstract class FnValue extends Value {
+    def apply(args: NonEmptyList[Value]): Value
+    def apply(a: Value): Value = apply(NonEmptyList(a, Nil))
+    def apply(a: Value, b: Value): Value = apply(NonEmptyList(a, b :: Nil))
+    def apply(a: Value, b: Value, c: Value): Value =
+      apply(NonEmptyList(a, b :: c :: Nil))
   }
 
   object FnValue {
-    trait Arg {
-      def toFn: NonEmptyList[Value] => Value
-    }
+    def apply(fn: NonEmptyList[Value] => Value): FnValue =
+      new FnValue {
+        def apply(args: NonEmptyList[Value]): Value = fn(args)
+      }
 
-    case class SimpleFnValue(toFn: NonEmptyList[Value] => Value) extends Arg
+    def fn1(fn: Value => Value): FnValue =
+      new FnValue {
+        def apply(args: NonEmptyList[Value]): Value = fn(args.head)
+        override def apply(a: Value): Value = fn(a)
+      }
 
-    inline def apply(toFn: NonEmptyList[Value] => Value): FnValue =
-      new FnValue(SimpleFnValue(toFn))
+    def fn2(fn: (Value, Value) => Value): FnValue =
+      new FnValue {
+        def apply(args: NonEmptyList[Value]): Value =
+          args match {
+            case NonEmptyList(a, b :: Nil) => fn(a, b)
+            case _                         => wrongArity(2, args.length)
+          }
+        override def apply(a: Value, b: Value): Value = fn(a, b)
+      }
 
-    def unapply(fnValue: FnValue): Some[NonEmptyList[Value] => Value] = Some(
-      fnValue.arg.toFn
-    )
+    def fn3(fn: (Value, Value, Value) => Value): FnValue =
+      new FnValue {
+        def apply(args: NonEmptyList[Value]): Value =
+          args match {
+            case NonEmptyList(a, b :: c :: Nil) => fn(a, b, c)
+            case _                              => wrongArity(3, args.length)
+          }
+        override def apply(a: Value, b: Value, c: Value): Value = fn(a, b, c)
+      }
 
-    val identity: FnValue = FnValue(vs => vs.head)
+    // The type checker rejects such calls, so this is a compiler bug.
+    private[bosatsu] def wrongArity(expected: Int, found: Int): Nothing =
+      sys.error(s"expected $expected arguments, found: $found")
+
+    val identity: FnValue = fn1(a => a)
   }
 
   case class ExternalValue(toAny: Any) extends Value
@@ -342,11 +371,9 @@ object Value {
           // back to tuples where the values are ignored for scala
           val ignoredDummy = UnitValue
           val v =
-            fn.applyAll(
-              NonEmptyList(
-                new ProductValue(Array(v1, ignoredDummy)),
-                new ProductValue(Array(v2, ignoredDummy)) :: Nil
-              )
+            fn.asFn(
+              new ProductValue(Array(v1, ignoredDummy)),
+              new ProductValue(Array(v2, ignoredDummy))
             ).asSum
               .variant
 

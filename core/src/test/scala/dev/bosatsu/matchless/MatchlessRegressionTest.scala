@@ -832,16 +832,69 @@ def branch_blowup(args: L) -> Nat:
     def message(expr: Expr[Unit]): String =
       intercept[RuntimeException](evaluateClosed(expr)).getMessage
 
-    val one: Expr[Unit] = Literal(Lit.fromInt(1))
-    val two: Expr[Unit] = Literal(Lit.fromInt(2))
-    val anon =
-      message(Let(LocalAnon(7), one, Let(LocalAnon(3), two, LocalAnon(5))))
-    assert(anon.contains("could not get: 5"), anon)
-    assert(anon.contains("anon keys: List(3, 7)"), anon)
+    val anon = message(ml"(let [x 1 %7 1 %3 2] %5)")
+    assert(anon.contains("no binding for anon 5"), anon)
+    assert(anon.contains("locals: List(x), anons: List(3, 7)"), anon)
 
-    val mutable = message(LetMut(LocalAnonMut(4), LocalAnonMut(6)))
-    assert(mutable.contains("could not get: 6"), mutable)
-    assert(mutable.contains("anonMut keys: List(4)"), mutable)
+    val mutable = message(ml"(let-mut [!4] !6)")
+    assert(mutable.contains("no binding for mut 6"), mutable)
+    assert(mutable.contains("muts: List(4)"), mutable)
+
+    val local = message(ml"(fn [y] x)")
+    assert(local.contains("no binding for x"), local)
+    // not a variable that is bound where the function is made
+    val slot = message(ml"(let [x 1] (fn [y] {:captures [x]} slot-1))")
+    assert(slot.contains("no binding for closure slot 1"), slot)
+  }
+
+  // The slots of one frame hold different variables at different times, so
+  // these check that no variable reads what another one left there.
+  test("evaluator frames keep shadowed, nested and sibling bindings apart") {
+    val x = Value.VInt
+    List(
+      // the outer x is still there after the inner one goes out of scope
+      ml"(let [x 1] [(let [x 2 y x] y) x])" -> Value.Tuple(x(2), x(1)),
+      // the initializer reads the binding that its own name shadows
+      ml"(let [x 1 x [x 2] x [x 3]] x)" ->
+        Value.Tuple(Value.Tuple(x(1), x(2)), x(3)),
+      // sibling scopes share slots, also while a call collects its arguments
+      ml"[(let [a 1 b 2] [a b]) (let [c 3] c) (let [%1 4 %2 5] [%2 %1])]" ->
+        Value.Tuple(
+          Value.Tuple(x(1), x(2)),
+          x(3),
+          Value.Tuple(x(5), x(4))
+        ),
+      // the initializer of an outer binding uses slots after that of the binding
+      ml"(let [a (let [b 1 c 2] [c b]) d 3] [a d])" ->
+        Value.Tuple(Value.Tuple(x(2), x(1)), x(3)),
+      // an argument shadows the name of its function
+      ml"((fn f [f] f) 5)" -> x(5),
+      ml"((fn [a b c d e] [e d c b a]) 1 2 3 4 5)" ->
+        Value.Tuple(x(5), x(4), x(3), x(2), x(1))
+    ).foreach { case (expr, expected) =>
+      assertEquals(evaluateClosed(expr), expected, expr)
+    }
+  }
+
+  test("closures keep the values their captures had when they were made") {
+    // Each iteration writes the same slots, and one closure per iteration
+    // reads the value of its own.
+    val program = ml"""
+      (let-mut [!0 !1]
+        (do (set! !0 3)
+            (set! !1 (enum 0 [0 2]))
+            (while (nat/succ? !0)
+              (let [n !0 rest !1]
+                (do (set! !1 (enum 1 [0 2] (fn [k] {:captures [n]} [slot-0 k]) rest))
+                    (set! !0 (nat/prev n))
+                    nil)))
+            !1))
+    """
+    val fns = Value.VList.unapply(evaluateClosed(program)).get
+    assertEquals(
+      fns.map(f => f.applyAll(NonEmptyList.one(Value.VInt(9)))),
+      List(1, 2, 3).map(n => Value.Tuple(Value.VInt(n), Value.VInt(9)))
+    )
   }
 
   test("ToValue evaluates CheckVariantSet guards") {

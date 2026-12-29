@@ -47,7 +47,7 @@ object CursorSpike {
       n.sourceCodeRepr + "\n" + rendered
     }.mkString("\n"))
     val byName = compiled.toMap
-    def get(name: String): NonEmptyList[Value] => Value =
+    def get(name: String): Value.FnValue =
       ToValue.traverse(List(byName(Identifier.Name(name)))) { (_, p, n) =>
         n match {
           case b: Identifier.Bindable =>

@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
 import java.math.BigInteger
 import scala.annotation.unused
@@ -330,7 +329,7 @@ private[bosatsu] object PredefIoCorePlatform {
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
-        arg :: FnValue { case NonEmptyList(a, _) => fn(a) } :: Nil
+        arg :: FnValue.fn1(fn) :: Nil
       )
     )
 

@@ -12,34 +12,17 @@ object FfiCall {
   }
 
   final case class Fn1(fn: Value => Value) extends FfiCall(1) {
-    import Value.FnValue
-
-    private val evalFn: FnValue = FnValue { case NonEmptyList(a, _) =>
-      fn(a)
-    }
+    private val evalFn: Value = Value.FnValue.fn1(fn)
 
     def call(t: rankn.Type): Value = evalFn
   }
   final case class Fn2(fn: (Value, Value) => Value) extends FfiCall(2) {
-    import Value.FnValue
-
-    private val evalFn: FnValue =
-      FnValue {
-        case NonEmptyList(e1, e2 :: _) => fn(e1, e2)
-        case badShape => sys.error(s"expected two arguments, found: $badShape")
-      }
+    private val evalFn: Value = Value.FnValue.fn2(fn)
 
     def call(t: rankn.Type): Value = evalFn
   }
   final case class Fn3(fn: (Value, Value, Value) => Value) extends FfiCall(3) {
-    import Value.FnValue
-
-    private val evalFn: FnValue =
-      FnValue {
-        case NonEmptyList(e1, e2 :: e3 :: _) => fn(e1, e2, e3)
-        case badShape                        =>
-          sys.error(s"expected three arguments, found: $badShape")
-      }
+    private val evalFn: Value = Value.FnValue.fn3(fn)
 
     def call(t: rankn.Type): Value = evalFn
   }

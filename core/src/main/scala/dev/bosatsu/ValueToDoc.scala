@@ -227,7 +227,7 @@ case class ValueToDoc(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
               { _ => Right(Doc.text("<unknown>")) }
             case Type.Fun((args, _)) =>
               {
-                case FnValue(_) =>
+                case _: FnValue =>
                   Right(Doc.text(s"<fn arity=${args.length}>"))
                 case other =>
                   // $COVERAGE-OFF$this should be unreachable
