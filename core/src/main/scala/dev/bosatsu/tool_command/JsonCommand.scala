@@ -4,7 +4,7 @@ import cats.Traverse
 import cats.syntax.all._
 import com.monovore.decline.Opts
 import dev.bosatsu.{Json, JsonEncodingError, LocationMap, PlatformIO, rankn}
-import dev.bosatsu.tool.{CliException, CommonOpts, Output}
+import dev.bosatsu.tool.{CliException, CommonOpts, ExitCode, Output}
 import org.typelevel.paiges.Doc
 
 object JsonCommand {
@@ -134,11 +134,18 @@ object JsonCommand {
                       badType
                     ) + Doc.space + Doc.text("isn't supported")
                   val tpeStr = msg.render(80)
-                  val format = if (yamlOut) "YAML" else "Json"
+                  // Only write checks the output type alone. Apply and
+                  // traverse also check the JSON input types, even with --yaml.
+                  val format = mode match {
+                    case JsonMode.Write if yamlOut => "YAML"
+                    case _                         => "Json"
+                  }
 
                   moduleIOMonad.raiseError(
-                    CliException
-                      .Basic(show"cannot convert type to $format: $tpeStr")
+                    CliException.Basic(
+                      show"cannot convert type to $format: $tpeStr",
+                      ExitCode.Error
+                    )
                   )
                 }
 

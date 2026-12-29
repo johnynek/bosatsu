@@ -308,8 +308,12 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |}""".stripMargin
     )
     assert(cached.get(Chain.one("cache")).isDefined)
-    val (_, yaml) = compiler.run(Cmd.Yaml, project, cached)
+    val (afterYaml, yaml) = compiler.run(Cmd.Yaml, project, cached)
     assertEquals(succeeded(yaml), "name: shop\nreplicas: 3")
+
+    val edited = project.edit(project.activeText.replace("count = 3", "count = 1"))
+    val (_, preview) = compiler.run(Cmd.Yaml, edited, afterYaml)
+    assertEquals(succeeded(preview), "name: shop\nreplicas: 1")
   }
 
   test("JSON and YAML follow the active tab and explain unsupported values") {
