@@ -196,7 +196,10 @@ lazy val strictCompilerSettings = Seq(
   // only stores or hashes itself, `this: @unchecked` says that it is fine.
   // The check for cycles between objects, -Ysafe-init-global, crashes on core
   // in 3.8.2, so ObjectInitializationTest looks for those.
-  Compile / scalacOptions += "-Wsafe-init"
+  Compile / scalacOptions += "-Wsafe-init",
+  // Tests inherit the options of Compile. munit registers each test body while
+  // the suite is built, and the check can't tell that it runs later.
+  Test / scalacOptions -= "-Wsafe-init"
 )
 
 lazy val commonSettings = strictCompilerSettings ++ Seq(
