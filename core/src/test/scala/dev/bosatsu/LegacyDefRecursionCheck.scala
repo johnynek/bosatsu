@@ -856,9 +856,9 @@ object LegacyDefRecursionCheck {
           body *> updateFrom.parTraverse_(checkDecl)
         case SetDecl(ll, updateFrom) =>
           val body = ll match {
-            case ListLang.Cons(items) =>
+            case ListLang.NonEmpty.Items(items) =>
               items.parTraverse_(checkDecl)
-            case ListLang.Comprehension(e, _, i, f) =>
+            case ListLang.NonEmpty.Comp(ListLang.Comprehension(e, _, i, f)) =>
               checkDecl(e) *>
                 checkDecl(i) *>
                 (f.parTraverse_(checkDecl))

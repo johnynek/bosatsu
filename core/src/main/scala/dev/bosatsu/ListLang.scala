@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import cats.{Apply, Functor, Id}
+import cats.data.NonEmptyList
 import Parser.{maybeSpacesAndCommentLines, spacesAndCommentLines}
 import org.typelevel.paiges.{Doc, Document}
 import cats.parse.{Parser => P, Parser0 => P0}
@@ -80,6 +81,23 @@ object ListLang {
       filter: Option[A]
   ) extends ListLang[F, A, B]
 
+  /** A literal with at least one element: one or more items, or a
+    * comprehension. The body of a set literal is one, because `{}` is the
+    * empty dictionary and no other spelling makes an empty set.
+    */
+  enum NonEmpty[F[_], A, +B] {
+    case Items[F[_], A](items: NonEmptyList[F[A]])
+        extends NonEmpty[F, A, Nothing]
+    case Comp[F[_], A, B](comprehension: Comprehension[F, A, B])
+        extends NonEmpty[F, A, B]
+
+    def toListLang: ListLang[F, A, B] =
+      this match {
+        case Items(items)        => Cons(items.toList)
+        case Comp(comprehension) => comprehension
+      }
+  }
+
   private val ws = maybeSpacesAndCommentLines
   private val comma = ws.with1.soft *> P.char(',') <* ws
 
@@ -99,7 +117,7 @@ object ListLang {
     */
   enum Braces[A, +B] {
     case OfDict(entries: ListLang[KVPair, A, B])
-    case OfSet(elements: ListLang[Id, A, B])
+    case OfSet(elements: NonEmpty[Id, A, B])
   }
 
   /** Parses a `{ ... }` literal and its optional trailing `..base`. The first
@@ -120,12 +138,21 @@ object ListLang {
     // never parses an expression twice.
     val dictRest: P[A => (Braces[A, B], Option[A])] =
       (KVPair.valueParser(pa) ~
-        restParser(KVPair.parser(pa), psrc, pbind, afterItems, afterComp))
+        listRest(KVPair.parser(pa), psrc, pbind, afterItems, afterComp))
         .map { case (value, (build, suffix)) =>
           (key: A) => (Braces.OfDict(build(KVPair(key, value))), suffix)
         }
     val setRest: P0[A => (Braces[A, B], Option[A])] =
-      restParser[Id, A, B, Option[A]](pa, psrc, pbind, afterItems, afterComp)
+      restParser[Id, A, B, NonEmpty[Id, A, B], Option[A]](
+        pa,
+        psrc,
+        pbind,
+        afterItems,
+        afterComp
+      )(
+        (head, tail) => NonEmpty.Items[Id, A](NonEmptyList(head, tail)),
+        comp => NonEmpty.Comp(comp)
+      )
         .map { case (build, suffix) =>
           (item: A) => (Braces.OfSet(build(item)), suffix)
         }
@@ -136,7 +163,7 @@ object ListLang {
   }
 
   // A list literal with at least one element: the element, then whatever
-  // restParser accepts after it.
+  // listRest accepts after it.
   private def nonEmptyParser[F[_], A, B, T](
       fa: P[F[A]],
       pa: P[A],
@@ -144,22 +171,43 @@ object ListLang {
       afterItems: P0[T],
       afterComp: P0[T]
   ): P[(ListLang[F, A, B], T)] =
-    (fa ~ restParser(fa, pa, pbind, afterItems, afterComp))
+    (fa ~ listRest(fa, pa, pbind, afterItems, afterComp))
       .map { case (head, (build, suffix)) => (build(head), suffix) }
 
-  // What may follow the first element: a comprehension over it, or more
-  // elements. The result builds the whole literal from that first element,
-  // so the first element is parsed only once. A comma that no element
-  // follows is left for the suffix, which is how `..base` comes after one.
-  private def restParser[F[_], A, B, T](
+  // restParser for a list or a dictionary, whose literal may also be empty.
+  private def listRest[F[_], A, B, T](
       fa: P[F[A]],
       pa: P[A],
       pbind: P[B],
       afterItems: P0[T],
       afterComp: P0[T]
-  ): P0[(F[A] => ListLang[F, A, B], T)] = {
+  ): P0[(F[A] => ListLang[F, A, B], T)] =
+    restParser[F, A, B, ListLang[F, A, B], T](
+      fa,
+      pa,
+      pbind,
+      afterItems,
+      afterComp
+    )((head, tail) => Cons(head :: tail), comp => comp)
+
+  // What may follow the first element: a comprehension over it, or more
+  // elements. The result builds the whole literal from that first element,
+  // so the first element is parsed only once: with `fromItems` when more
+  // elements follow it, or none, and with `fromComp` for a comprehension. A
+  // comma that no element follows is left for the suffix, which is how
+  // `..base` comes after one.
+  private def restParser[F[_], A, B, L, T](
+      fa: P[F[A]],
+      pa: P[A],
+      pbind: P[B],
+      afterItems: P0[T],
+      afterComp: P0[T]
+  )(
+      fromItems: (F[A], List[F[A]]) => L,
+      fromComp: Comprehension[F, A, B] => L
+  ): P0[(F[A] => L, T)] = {
     val consTail = (comma.soft *> fa).rep0.map { tail =>
-      (a: F[A]) => Cons(a :: tail)
+      (a: F[A]) => fromItems(a, tail)
     }
 
     val filterExpr = P.string("if") *> spacesAndCommentLines *> pa
@@ -174,7 +222,7 @@ object ListLang {
         ) *> spacesAndCommentLines *> pa <* maybeSpacesAndCommentLines,
         filterExpr.?
       )
-        .mapN((b, i, f) => (e: F[A]) => Comprehension(e, b, i, f))
+        .mapN((b, i, f) => (e: F[A]) => fromComp(Comprehension(e, b, i, f)))
 
     ((spacesAndCommentLines.soft *> comp) ~ afterComp)
       .orElse(consTail ~ afterItems)
@@ -219,6 +267,9 @@ object ListLang {
   def documentSet[A, B](update: Option[Doc])(implicit
       A: Document[A],
       B: Document[B]
-  ): Document[ListLang[Id, A, B]] =
-    genDocument[Id, A, B](Doc.char('{'), closeBrace(update))(using A, A, B)
+  ): Document[NonEmpty[Id, A, B]] = {
+    val body =
+      genDocument[Id, A, B](Doc.char('{'), closeBrace(update))(using A, A, B)
+    Document.instance(set => body.document(set.toListLang))
+  }
 }

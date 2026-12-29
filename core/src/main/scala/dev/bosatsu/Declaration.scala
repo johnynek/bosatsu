@@ -375,10 +375,15 @@ sealed abstract class Declaration derives CanEqual {
           val acc2 = loop(ex.key, bound1, acc1)
           val acc3 = loop(ex.value, bound1, acc2)
           filter.fold(acc3)(loop(_, bound1, acc3))
-        case SetDecl(ListLang.Cons(items), updateFrom) =>
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
           val start = updateFrom.fold(acc)(loop(_, bound, acc))
           items.foldLeft(start)((acc0, item) => loop(item, bound, acc0))
-        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
           val start = updateFrom.fold(acc)(loop(_, bound, acc))
           val acc1 = loop(in, bound, start)
           val bound1 = bound ++ b.names
@@ -508,10 +513,15 @@ sealed abstract class Declaration derives CanEqual {
           val acc2 = loop(ex.key, acc1 ++ b.names)
           val acc3 = loop(ex.value, acc2)
           filter.fold(acc3)(loop(_, acc3))
-        case SetDecl(ListLang.Cons(items), updateFrom) =>
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
           val start = updateFrom.fold(acc)(loop(_, acc))
           items.foldLeft(start)((acc0, item) => loop(item, acc0))
-        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
           val start = updateFrom.fold(acc)(loop(_, acc))
           val acc1 = loop(in, start)
           val acc2 = loop(ex, acc1 ++ b.names)
@@ -617,6 +627,29 @@ object Declaration {
     // this causes us to return None
     lazy val masks: Bindable => Boolean = ex.freeVars
 
+    // Substitutes in the comprehension `ex for b in in if filt`.
+    def loopComp[F[_]](
+        ex: F[NonBinding],
+        b: Pattern.Parsed,
+        in: NonBinding,
+        filt: Option[NonBinding]
+    )(
+        fn: F[NonBinding] => Option[F[NonBinding]]
+    ): Option[ListLang.Comprehension[F, NonBinding, Pattern.Parsed]] =
+      // b sets up bindings for filt and ex
+      loop(in)
+        .flatMap { in1 =>
+          val pnames = b.names
+          if (pnames.exists(masks)) None
+          else if (pnames.exists(shadows))
+            Some(ListLang.Comprehension(ex, b, in1, filt))
+          else {
+            // no shadowing or masking
+            (fn(ex), filt.traverse(loop))
+              .mapN(ListLang.Comprehension(_, b, in1, _))
+          }
+        }
+
     def loopLL[F[_]](ll: ListLang[F, NonBinding, Pattern.Parsed])(
         fn: F[NonBinding] => Option[F[NonBinding]]
     ): Option[ListLang[F, NonBinding, Pattern.Parsed]] =
@@ -626,19 +659,7 @@ object Declaration {
             .traverse(fn)
             .map(ListLang.Cons(_))
         case ListLang.Comprehension(ex, b, in, filt) =>
-          // b sets up bindings for filt and ex
-          loop(in)
-            .flatMap { in1 =>
-              val pnames = b.names
-              if (pnames.exists(masks)) None
-              else if (pnames.exists(shadows))
-                Some(ListLang.Comprehension(ex, b, in1, filt))
-              else {
-                // no shadowing or masking
-                (fn(ex), filt.traverse(loop))
-                  .mapN(ListLang.Comprehension(_, b, in1, _))
-              }
-            }
+          loopComp(ex, b, in, filt)(fn)
       }
 
     def loopRA(ra: RecordArg): Option[RecordArg] =
@@ -789,9 +810,23 @@ object Declaration {
         case DictDecl(ll, updateFrom) =>
           (loopLL(ll)(_.traverse(loop)), updateFrom.traverse(loop))
             .mapN(DictDecl(_, _)(using decl.region))
-        case SetDecl(ll, updateFrom) =>
-          (loopLL[Id](ll)(loop), updateFrom.traverse(loop))
-            .mapN(SetDecl(_, _)(using decl.region))
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
+          (items.traverse(loop), updateFrom.traverse(loop))
+            .mapN { (items1, from1) =>
+              SetDecl(ListLang.NonEmpty.Items[Id, NonBinding](items1), from1)(
+                using decl.region
+              )
+            }
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filt)
+              ),
+              updateFrom
+            ) =>
+          (loopComp[Id](ex, b, in, filt)(loop), updateFrom.traverse(loop))
+            .mapN { (comp1, from1) =>
+              SetDecl(ListLang.NonEmpty.Comp(comp1), from1)(using decl.region)
+            }
         case RecordConstructor(c, args, updateFrom) =>
           (args.traverse(loopRA), updateFrom.traverse(loop))
             .mapN(RecordConstructor(c, _, _)(using decl.region))
@@ -988,18 +1023,27 @@ object Declaration {
             ),
             updateFrom.map(_.replaceRegionsNB(r))
           )(using r)
-        case SetDecl(ListLang.Cons(items), updateFrom) =>
+        case SetDecl(ListLang.NonEmpty.Items(items), updateFrom) =>
           SetDecl(
-            ListLang.Cons[Id, NonBinding](items.map(_.replaceRegionsNB(r))),
+            ListLang.NonEmpty.Items[Id, NonBinding](
+              items.map(_.replaceRegionsNB(r))
+            ),
             updateFrom.map(_.replaceRegionsNB(r))
           )(using r)
-        case SetDecl(ListLang.Comprehension(ex, b, in, filter), updateFrom) =>
+        case SetDecl(
+              ListLang.NonEmpty.Comp(
+                ListLang.Comprehension(ex, b, in, filter)
+              ),
+              updateFrom
+            ) =>
           SetDecl(
-            ListLang.Comprehension[Id, NonBinding, Pattern.Parsed](
-              ex.replaceRegionsNB(r),
-              b,
-              in.replaceRegionsNB(r),
-              filter.map(_.replaceRegionsNB(r))
+            ListLang.NonEmpty.Comp(
+              ListLang.Comprehension[Id, NonBinding, Pattern.Parsed](
+                ex.replaceRegionsNB(r),
+                b,
+                in.replaceRegionsNB(r),
+                filter.map(_.replaceRegionsNB(r))
+              )
             ),
             updateFrom.map(_.replaceRegionsNB(r))
           )(using r)
@@ -1287,11 +1331,11 @@ object Declaration {
 
   /** Here are set constructors and comprehensions, such as `{a, b}` and `{f(x)
     * for x in xs}`. As in DictDecl, updateFrom is the trailing `..base` that
-    * the items are added to. The parser gives every set at least one item,
-    * because it reads `{}` as a DictDecl.
+    * the items are added to. A set literal has at least one item, because
+    * `{}` is a DictDecl.
     */
   case class SetDecl(
-      list: ListLang[Id, NonBinding, Pattern.Parsed],
+      list: ListLang.NonEmpty[Id, NonBinding, Pattern.Parsed],
       updateFrom: Option[NonBinding]
   )(implicit val region: Region) extends NonBinding
 

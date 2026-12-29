@@ -1199,7 +1199,7 @@ final class SourceConverter(
       case l @ SetDecl(set, updateFrom) =>
         addToBase[Id](
           l,
-          set,
+          set.toListLang,
           updateFrom,
           PredefName.value("string_Set"),
           PredefName.value("add_Set")

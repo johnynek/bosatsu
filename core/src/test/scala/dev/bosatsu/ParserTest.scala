@@ -622,7 +622,7 @@ class ParserTest extends ParserTestBase {
       .foreach(src => assert(!isSet(src), src))
 
     unsafeParse(parser, "{a, b, ..base}") match {
-      case Declaration.SetDecl(ListLang.Cons(items), Some(from)) =>
+      case Declaration.SetDecl(ListLang.NonEmpty.Items(items), Some(from)) =>
         assertEquals(items.length, 2)
         assertEquals(from.region, emptyRegion)
       case other => fail(s"missing set update source: $other")

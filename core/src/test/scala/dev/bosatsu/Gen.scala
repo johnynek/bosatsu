@@ -381,15 +381,16 @@ object Generators {
     Gen.oneOf(cons, comp).map(Declaration.ListDecl(_)(using emptyRegion))
   }
 
-  // The body of a dict or set literal and its optional `..base`. `elemGen`
-  // makes one element from the generator of its expressions, and a literal
-  // has at least `minItems` of them. The empty literal cannot have a base.
-  private def bracesGen[F[_], D](
-      dec0: Gen[NonBinding],
-      minItems: Int
-  )(elemGen: Gen[NonBinding] => Gen[F[NonBinding]])(
-      build: (ListLang[F, NonBinding, Pattern.Parsed], Option[NonBinding]) => D
-  ): Gen[D] = {
+  // The body `L` of a dict or set literal and its optional `..base`. `elemGen`
+  // makes one element from the generator of its expressions, `itemsGen` makes
+  // a body that lists its elements, and `fromComp` makes one from a
+  // comprehension. A body that `isEmpty` cannot have a base.
+  private def bracesGen[F[_], L, D](dec0: Gen[NonBinding])(
+      elemGen: Gen[NonBinding] => Gen[F[NonBinding]],
+      itemsGen: Gen[F[NonBinding]] => Gen[L],
+      fromComp: ListLang.Comprehension[F, NonBinding, Pattern.Parsed] => L,
+      isEmpty: L => Boolean
+  )(build: (L, Option[NonBinding]) => D): Gen[D] = {
     lazy val filterFn: NonBinding => Boolean = {
       case Declaration.Annotation(_, _)            => false
       case Declaration.IfElse(_, _)                => false
@@ -403,15 +404,9 @@ object Generators {
     val dec = dec0.filter(filterFn)
     val elem = elemGen(dec)
 
-    val cons: Gen[ListLang[F, NonBinding, Pattern.Parsed]] =
-      Gen
-        .choose(minItems, 5)
-        .flatMap(Gen.listOfN(_, elem))
-        .map(ListLang.Cons(_))
-
     // TODO we can't parse if since we get confused about it being a ternary expression
     val pat = genPattern(1, useUnion = true)
-    val comp: Gen[ListLang[F, NonBinding, Pattern.Parsed]] =
+    val comp: Gen[L] =
       Gen
         .zip(elem, pat, dec, Gen.option(dec))
         .map { case (e, b, c0, _) =>
@@ -420,28 +415,48 @@ object Generators {
               Declaration.Parens(tern)(using emptyRegion)
             case not => not
           }
-          ListLang.Comprehension(e, b, c, None)
+          fromComp(ListLang.Comprehension(e, b, c, None))
         }
 
-    Gen.oneOf(cons, comp).flatMap { body =>
-      val base = body match {
-        case ListLang.Cons(Nil) => Gen.const(None)
-        case _                  => Gen.option(dec)
-      }
+    Gen.oneOf(itemsGen(elem), comp).flatMap { body =>
+      val base = if (isEmpty(body)) Gen.const(None) else Gen.option(dec)
       base.map(build(body, _))
     }
   }
 
   def dictGen(dec0: Gen[NonBinding]): Gen[Declaration.DictDecl] =
-    bracesGen(dec0, 0) { dec =>
-      Gen.zip(dec, dec).map { case (k, v) => ListLang.KVPair(k, v) }
-    }(Declaration.DictDecl(_, _)(using emptyRegion))
+    bracesGen[
+      ListLang.KVPair,
+      ListLang[ListLang.KVPair, NonBinding, Pattern.Parsed],
+      Declaration.DictDecl
+    ](dec0)(
+      dec => Gen.zip(dec, dec).map { case (k, v) => ListLang.KVPair(k, v) },
+      elem =>
+        Gen.choose(0, 5).flatMap(Gen.listOfN(_, elem)).map(ListLang.Cons(_)),
+      comp => comp,
+      {
+        case ListLang.Cons(Nil) => true
+        case _                  => false
+      }
+    )(Declaration.DictDecl(_, _)(using emptyRegion))
 
   // `{}` is the empty dictionary, so a set literal has at least one item.
   def setGen(dec0: Gen[NonBinding]): Gen[Declaration.SetDecl] =
-    bracesGen[Id, Declaration.SetDecl](dec0, 1)(dec => dec)(
-      Declaration.SetDecl(_, _)(using emptyRegion)
-    )
+    bracesGen[
+      Id,
+      ListLang.NonEmpty[Id, NonBinding, Pattern.Parsed],
+      Declaration.SetDecl
+    ](dec0)(
+      dec => dec,
+      elem =>
+        Gen
+          .zip(elem, Gen.choose(0, 4).flatMap(Gen.listOfN(_, elem)))
+          .map { case (head, tail) =>
+            ListLang.NonEmpty.Items[Id, NonBinding](NonEmptyList(head, tail))
+          },
+      comp => ListLang.NonEmpty.Comp(comp),
+      _ => false
+    )(Declaration.SetDecl(_, _)(using emptyRegion))
 
   def varOrParens(decl: Gen[Declaration]): Gen[NonBinding] =
     decl.map {
@@ -1149,9 +1164,12 @@ object Generators {
           items.to(LazyList).flatMap(kv => LazyList(kv.key, kv.value)) ++ base
         case DictDecl(ListLang.Comprehension(a, _, c, d), base) =>
           (a.key :: a.value :: c :: d.toList).to(LazyList) ++ base
-        case SetDecl(ListLang.Cons(items), base) =>
-          items.to(LazyList) ++ base
-        case SetDecl(ListLang.Comprehension(a, _, c, d), base) =>
+        case SetDecl(ListLang.NonEmpty.Items(items), base) =>
+          items.toList.to(LazyList) ++ base
+        case SetDecl(
+              ListLang.NonEmpty.Comp(ListLang.Comprehension(a, _, c, d)),
+              base
+            ) =>
           (a :: c :: d.toList).to(LazyList) ++ base
         case RecordConstructor(n, args, updateFrom) =>
           def fromArg(arg: RecordArg): LazyList[Declaration] =
