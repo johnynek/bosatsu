@@ -472,11 +472,14 @@ object Lowering {
           val args = params.map(_._1)
           // Include unused prefix arguments too: they have initializers
           // even if a later optimization can discard their slots.
-          val frees = (prefix ::: expr.freeVarsDup).filterNot(_ == plan.name).distinct
-          val (inner, captures) = slots.lambdaFrees(frees)
+          // Only mixed recursion binds the outer lambda's name and
+          // captures it through the inner lambdas for ordinary calls.
+          val all = prefix ::: expr.freeVarsDup
+          val frees = if (plan.needsSelf) all else all.filterNot(_ == plan.name)
+          val (inner, captures) = slots.lambdaFrees(frees.distinct)
           val lowered =
             if (remaining > 1)
-              lowerGrouped(plan, body, inner, args.toList ::: prefix, remaining - 1)
+              lowerGrouped(plan, body, inner.unname, args.toList ::: prefix, remaining - 1)
             else {
               val avoid =
                 TypedExpr.allVarsSet(body :: Nil) ++ plan.args.toList ++ inner.names + plan.name
@@ -487,7 +490,7 @@ object Lowering {
               val state = inner.shadow(prefix).copy(jump = Some((plan, target)))
               loop(body, state).flatMap(buildLoop(target, plan.args, initial, _))
             }
-          lowered.map(b => canonicalLambda(Lambda(captures, None, args, b)))
+          lowered.map(b => canonicalLambda(Lambda(captures, slots.name, args, b)))
         case _ =>
           sys.error(s"missing parameter group in checked loop ${plan.name}")
       })
@@ -550,7 +553,8 @@ object Lowering {
 
           TypedExprLoopRecurLowering.erasedGroupedLoop(name, e) match {
             case Some(plan) =>
-              lowerGrouped(plan, e, slots.unname, Nil, plan.groupCount)
+              val outer = if (plan.needsSelf) slots.inLet(name) else slots.unname
+              lowerGrouped(plan, e, outer, Nil, plan.groupCount)
             case None =>
               loop(e, slots.inLet(name)).flatMap(lowerRecursive)
           }

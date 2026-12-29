@@ -338,6 +338,23 @@ def poly[a](value: a)(xs: List[Int]) -> Int:
     }
   }
 
+  test("issue 2820: typed lowering respects a widening between parameter groups") {
+    // Dropping the annotation in TypedExpr would put the polymorphic id
+    // directly in a slot of type Int -> Int, with no instantiation proof.
+    TestUtils.checkLast("""#
+def id(x): x
+
+def go(xs: List[Int])(fn: Int -> Int) -> Int:
+  recur xs:
+    case []: fn(0)
+    case [_, *t]: (go(t): (forall b. b -> b) -> Int)(id)
+
+main = go([1])(id)
+""") { expr =>
+      assertEquals(expr.getType, Type.IntType)
+    }
+  }
+
   test("issue 2764: forwarding lambdas must preserve loop slot types") {
     // x is instantiated at Int in the lambda. Passing id directly to Recur
     // instead would put a polymorphic value in a monomorphic loop slot.
