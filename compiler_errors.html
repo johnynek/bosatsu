@@ -175,6 +175,10 @@ Try
     <ul>
       <li><a href="compiler_errors.html#failed-to-parse" class="header">Failed to parse</a></li>
       <li><a href="compiler_errors.html#unknown-name" class="header">Unknown name</a></li>
+      <li><a href="compiler_errors.html#ambiguous-operators" class="header">Ambiguous operators</a></li>
+      <li><a href="compiler_errors.html#shifts-and-arithmetic" class="header">Shifts and arithmetic</a></li>
+      <li><a href="compiler_errors.html#negative-power-base" class="header">Negative power base</a></li>
+      <li><a href="compiler_errors.html#one-sided-angle-operators" class="header">One-sided angle operators</a></li>
       <li><a href="compiler_errors.html#unused-value" class="header">Unused value</a></li>
       <li><a href="compiler_errors.html#shadowed-binding" class="header">Shadowed binding</a></li>
     </ul></li>
@@ -210,7 +214,7 @@ Try
 <h1><a href="#common-compiler-errors" name="common-compiler-errors" class="anchor"><span class="anchor-link"></span></a>Common compiler errors</h1>
 <p>Run <code>./bosatsu check</code> from the root of your <a href="getting_started.html">project</a>. Start at the file, line and column in the first error. The caret (<code>^</code>) points to the expression the compiler was checking. If you see two locations, compare the types or definitions at both.</p>
 <ul>
-  <li><strong>Syntax and names</strong> · <a href="#failed-to-parse">Failed to parse</a> · <a href="#unknown-name">Unknown name</a> · <a href="#unused-value">Unused value</a> · <a href="#shadowed-binding">Shadowed binding</a></li>
+  <li><strong>Syntax and names</strong> · <a href="#failed-to-parse">Failed to parse</a> · <a href="#unknown-name">Unknown name</a> · <a href="#ambiguous-operators">Ambiguous operators</a> · <a href="#unused-value">Unused value</a> · <a href="#shadowed-binding">Shadowed binding</a></li>
   <li><strong>Types and calls</strong> · <a href="#type-mismatch-in-call">Type mismatch in call</a> · <a href="#branch-result-type-mismatch">Branch result type mismatch</a> · <a href="#wrong-number-of-arguments">Wrong number of arguments</a> · <a href="#constructor-arguments">Constructor arguments</a></li>
   <li><strong>Patterns and recursion</strong> · <a href="#non-total-match">Non-total match</a> · <a href="#not-lexicographically-smaller">Not lexicographically smaller</a> · <a href="#tail-position">Tail position</a></li>
   <li><strong>Package interfaces</strong> · <a href="#unexported-type">Unexported type</a> · <a href="#exposes-mismatch"><code>exposes</code> mismatch</a></li>
@@ -240,6 +244,65 @@ bill = 12 + 5
 test = Assertion(bill.eq_Int(17), &quot;price plus shipping&quot;)
 </code></pre>
 <p>If the name is <code>todo</code>, the <a href="language_guide.html#type-check-only-todo">placeholder</a> is available only in relaxed check modes. Implement the function before running tests.</p>
+<h3><a href="#ambiguous-operators" name="ambiguous-operators" class="anchor"><span class="anchor-link"></span></a>Ambiguous operators</h3>
+<pre class="prettyprint"><code class="nocode">The relative precedence of `++` and `*` is undefined.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">operator ++ = add
+operator * = mul
+total = 2 ++ 3 * 4
+</code></pre>
+<p>The compiler points at the second operator. The spelling <code>++</code> has no <a href="language_functions.html#operator-precedence">assigned precedence</a>, even when you bind it to <code>add</code>. Choose which call happens first. <code>(2 ++ 3) * 4</code> gives <code>20</code>. To get <code>14</code>, group the multiplication.</p>
+<pre class="prettyprint"><code class="language-bosatsu">operator ++ = add
+operator * = mul
+total = 2 ++ (3 * 4)
+
+test = Assertion(total.eq_Int(14), &quot;multiply first&quot;)
+</code></pre>
+<h3><a href="#shifts-and-arithmetic" name="shifts-and-arithmetic" class="anchor"><span class="anchor-link"></span></a>Shifts and arithmetic</h3>
+<pre class="prettyprint"><code class="nocode">Mixing shifts and arithmetic (`&lt;&lt;` and `-`) requires parentheses.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">operator &lt;&lt; = shift_left_Int
+operator - = sub
+mask = 1 &lt;&lt; 3 - 1
+</code></pre>
+<p>To shift by two places, write <code>1 &lt;&lt; (3 - 1)</code>. To set the lowest three bits, shift by three places first and then subtract one.</p>
+<pre class="prettyprint"><code class="language-bosatsu">operator &lt;&lt; = shift_left_Int
+operator - = sub
+mask = (1 &lt;&lt; 3) - 1
+
+test = Assertion(mask matches 7, &quot;three low bits&quot;)
+</code></pre>
+<h3><a href="#negative-power-base" name="negative-power-base" class="anchor"><span class="anchor-link"></span></a>Negative power base</h3>
+<pre class="prettyprint"><code class="nocode">A negative literal before `**` needs parentheses.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -&gt; mul(p, n))
+
+result = -2 ** 2
+</code></pre>
+<p>The minus sign belongs to the literal in Bosatsu. Specify whether to square the negative number or negate the result of squaring.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def operator **(n, e):
+  foldl_List(range(e), 1, (p, _) -&gt; mul(p, n))
+
+test = TestSuite(&quot;powers&quot;, [
+  Assertion(((-2) ** 2) matches 4, &quot;square a negative base&quot;),
+  Assertion(sub(0, 2 ** 2) matches -4, &quot;negate the result&quot;)
+])
+</code></pre>
+<h3><a href="#one-sided-angle-operators" name="one-sided-angle-operators" class="anchor"><span class="anchor-link"></span></a>One-sided angle operators</h3>
+<pre class="prettyprint"><code class="nocode">`*&gt;` cannot follow `&lt;*` without parentheses.
+</code></pre>
+<pre class="prettyprint"><code class="language-bosatsu">operator &lt;* = (x, _) -&gt; x
+operator *&gt; = (_, y) -&gt; y
+result = 1 &lt;* 2 *&gt; 3
+</code></pre>
+<p>At the same precedence, every <a href="language_functions.html#one-sided-angles">trailing angle</a> must come before every leading angle. Here <code>&lt;*</code> keeps its left argument and <code>*&gt;</code> keeps its right argument. Grouping <code>(1 &lt;* 2) *&gt; 3</code> gives <code>3</code>. To keep <code>1</code>, group the last two values.</p>
+<pre class="prettyprint"><code class="language-bosatsu">operator &lt;* = (x, _) -&gt; x
+operator *&gt; = (_, y) -&gt; y
+result = 1 &lt;* (2 *&gt; 3)
+
+test = Assertion(result matches 1, &quot;keep the first value&quot;)
+</code></pre>
 <h3><a href="#unused-value" name="unused-value" class="anchor"><span class="anchor-link"></span></a>Unused value</h3>
 <pre class="prettyprint"><code class="nocode">unused value &#39;quote&#39;
 </code></pre>

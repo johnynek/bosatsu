@@ -258,6 +258,51 @@ y = 1 == 1
 <p>You can also import a function under an operator name.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Predef import add as operator +
 </code></pre>
+<h4><a href="#operator-precedence" name="operator-precedence" class="anchor"><span class="anchor-link"></span></a>Operator precedence</h4>
+<p>The spelling at the call site determines how an expression groups. The function you bind to that spelling determines what it computes. For example, with <code>operator / = div</code>, <code>3 * 5 / 2</code> groups as <code>(3 * 5) / 2</code> and gives the integer <code>7</code>.</p>
+<p>Each row binds more tightly than the rows below it. Operators on the same row group to the left, so <code>a / b / c</code> means <code>(a / b) / c</code>. Powers, shifts and comparisons require parentheses when chained.</p>
+<pre class="prettyprint"><code class="nocode">**                               power
+* / // %                         multiplication, division and remainder
++ -                              addition and subtraction
+&lt;&lt; &gt;&gt;                            shifts
+&amp;                                bitwise AND
+^                                bitwise XOR
+|                                bitwise OR
+&lt; &lt;= &gt; &gt;= == != === =!= /= =/=   comparisons
+&amp;&amp;                               logical AND
+||                               logical OR
+</code></pre>
+<p>These levels follow <a href="https://docs.python.org/3/reference/expressions.html#operator-precedence">Python&rsquo;s binary operator precedence</a>, with <code>&amp;&amp;</code> and <code>||</code> in the positions of <code>and</code> and <code>or</code>. Bosatsu also gives <code>===</code>, <code>=!=</code>, <code>/=</code> and <code>=/=</code> comparison precedence. For example, <code>a + b === c &amp;&amp; d /= e</code> means <code>((a + b) === c) &amp;&amp; (d /= e)</code>. All operators are ordinary two-argument functions. You still need to define or import each spelling, and <code>&amp;&amp;</code> and <code>||</code> have no special short-circuit behavior.</p>
+<p>Like multiplication before addition, AND binds more tightly than OR. Both <code>a | b &amp; c</code> and <code>a || b &amp;&amp; c</code> group the last two operands first. Bitwise operations also bind more tightly than comparisons, so <code>flags &amp; mask == mask</code> means <code>(flags &amp; mask) == mask</code>.</p>
+<p>Calls bind more tightly than infix operators, and the conditional <code>x if condition else y</code> binds more loosely.</p>
+<h4><a href="#when-parentheses-are-required" name="when-parentheses-are-required" class="anchor"><span class="anchor-link"></span></a>When parentheses are required</h4>
+<ul>
+  <li><strong>Shifts.</strong> Write <code>(a &lt;&lt; b) &lt;&lt; c</code> or <code>a &lt;&lt; (b &lt;&lt; c)</code>, even when the  direction stays the same. Also group a <a href="compiler_errors.html#shifts-and-arithmetic">shift next to arithmetic</a>  on either side, including powers. For example, <code>(1 &lt;&lt; 3) - 1</code> gives  <code>7</code> and <code>1 &lt;&lt; (3 - 1)</code> gives <code>4</code> with integer shifts and subtraction.  A looser operator separates shifts, so <code>a &lt;&lt; b == c &gt;&gt; d</code> is valid.</li>
+  <li><strong>Powers.</strong> Choose <code>(a ** b) ** c</code> or <code>a ** (b ** c)</code>. For a  <a href="compiler_errors.html#negative-power-base">negative literal</a>, write  <code>(-2) ** 2</code> to square the negative number or <code>sub(0, 2 ** 2)</code> to  negate the integer result. A negative exponent such as <code>x ** -2</code>  needs no extra grouping.</li>
+  <li><strong>Comparisons.</strong> Bosatsu rejects <code>low &lt; x &lt; high</code> and <code>a === b === c</code>.  To check two bounds, write <code>low &lt; x &amp;&amp; x &lt; high</code>. To compare a  comparison&rsquo;s result with another value, write <code>(x &lt; y) == flag</code>.</li>
+</ul>
+<h4><a href="#custom-operators" name="custom-operators" class="anchor"><span class="anchor-link"></span></a>Custom operators</h4>
+<p>You can wrap a spelling from the table in angle brackets or vertical bars, or append a dot. The new name inherits the same precedence and parenthesis requirements. For example, <code>a &lt;**&gt; b **. c</code> needs grouping. Each name has its own binding, so you can mix families.</p>
+<pre class="prettyprint"><code class="language-bosatsu">package Demo/Operators
+
+operator &lt;+&gt; = add
+operator |*| = mul
+operator === = eq_Int
+operator +. = addf
+operator *. = mulf
+
+tests = TestSuite(&quot;operator families&quot;, [
+  Assertion(2 &lt;+&gt; 3 |*| 4 === 14, &quot;multiply first&quot;),
+  Assertion(eq_Float64(2.0 +. 3.0 *. 4.0, 14.0), &quot;floating point&quot;)
+])
+</code></pre>
+<p>Only one decoration applies. Names such as <code>&lt;+&gt;.</code>, <code>.+</code> and <code>++</code> have no assigned precedence. Put spaces around operators, especially before an operand that starts with punctuation. For example, <code>1+.2</code> uses the operator <code>+.</code> with <code>2</code>, while <code>1 + .2</code> uses <code>+</code> with the literal <code>.2</code>.</p>
+<p>You can repeat any operator with no assigned precedence. <code>a &gt;&gt;= b &gt;&gt;= c</code> means <code>(a &gt;&gt;= b) &gt;&gt;= c</code>. To mix it with a different operator, <a href="compiler_errors.html#ambiguous-operators">use parentheses</a> to choose between <code>(a &gt;&gt;= b) + c</code> and <code>a &gt;&gt;= (b + c)</code>.</p>
+<h4><a href="#one-sided-angles" name="one-sided-angles" class="anchor"><span class="anchor-link"></span></a>One-sided angles</h4>
+<p>You can also put a single <code>&lt;</code> before an operator from the table or a single <code>&gt;</code> after it. For example, <code>&lt;+</code> and <code>+&gt;</code> group like <code>+</code>, and <code>&lt;*</code> and <code>*&gt;</code> group like <code>*</code>. The table and full wrappers take priority. The shifts <code>&lt;&lt;</code> and <code>&gt;&gt;</code> keep their usual rules, and <code>&lt;-</code> and <code>-&gt;</code> remain reserved.</p>
+<p>Within a chain at the same precedence, put every <code>op&gt;</code> before every <code>&lt;op</code>. For example, <code>open *&gt; value &lt;* close</code> groups as <code>(open *&gt; value) &lt;* close</code>. In the other direction, choose explicitly between <code>(a &lt;* b) *&gt; c</code> and <code>a &lt;* (b *&gt; c)</code>.</p>
+<p>This rule applies even with other operators in between. In <code>a &lt;+ b * c +&gt; d</code>, the multiplication binds first and you still need parentheses to group <code>&lt;+</code> and <code>+&gt;</code>. A looser operator starts a new chain, so <code>a &lt;* b + c *&gt; d</code> means <code>(a &lt;* b) + (c *&gt; d)</code>.</p>
+<p>For applicative expressions, <code>&lt;$&gt;</code> has the same precedence as <code>&lt;*&gt;</code>, <code>&lt;*</code> and <code>*&gt;</code>. All four group to the left. For example, <code>f &lt;$&gt; x &lt;*&gt; y &lt;* end</code> means <code>((f &lt;$&gt; x) &lt;*&gt; y) &lt;* end</code>. The spelling <code>&lt;**&gt;</code> still groups like <code>**</code>.</p>
 <h2><a href="#left-apply-syntax" name="left-apply-syntax" class="anchor"><span class="anchor-link"></span></a>Left-apply syntax</h2>
 <p>Left-apply (<code>&lt;-</code>) is syntax for continuation-style bindings inside blocks.</p>
 <p>A line <code>pat &lt;- expr</code> turns the rest of the block into a lambda (<code>pat -&gt; ...</code>) and passes it as the last argument of the outermost call.</p>
