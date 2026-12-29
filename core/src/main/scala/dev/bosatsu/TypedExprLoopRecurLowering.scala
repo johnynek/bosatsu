@@ -171,6 +171,13 @@ object TypedExprLoopRecurLowering {
     // Every parameter of every group, in the order a full call supplies
     // them.
     lazy val args: Group = groups.flatMap(identity)
+
+    lazy val arities: Vector[Int] = groups.iterator.map(_.length).toVector
+
+    def distinctNames(name: Bindable): Boolean = {
+      val names = args.iterator.map(_._1).toSet
+      !names(name) && names.size == args.length
+    }
   }
 
   // Collect nested lambda groups from a recursive binding expression.
@@ -225,8 +232,162 @@ object TypedExprLoopRecurLowering {
           last
       }
 
-    scan(expr, None, Nil)
+    scan(expr, None, Nil).filter(_.groupsRev.tail.nonEmpty)
   }
+
+  // A call spine has the same shape before and after type erasure. Only
+  // the typed lowering also requires its slot types to be unchanged.
+  private final class CallShape[A](fnName: Bindable, groupedArities: Vector[Int]) {
+    @annotation.tailrec
+    def unapplyApp(
+        curr: TypedExpr[A],
+        acc: List[NonEmptyList[TypedExpr[A]]]
+    ): (TypedExpr[A], List[NonEmptyList[TypedExpr[A]]]) =
+      curr match {
+        case App(fn, args, _, _) =>
+          unapplyApp(fn, args :: acc)
+        case other =>
+          (other, acc)
+      }
+
+    def saturated(
+        groups: List[NonEmptyList[TypedExpr[A]]]
+    ): Option[NonEmptyList[NonEmptyList[TypedExpr[A]]]] =
+      NonEmptyList.fromList(groups).filter { gs =>
+        gs.length == groupedArities.length &&
+          gs.iterator.zip(groupedArities.iterator)
+            .forall { case (args, expectedArity) => args.length == expectedArity }
+      }
+
+    private def localNameOf(te: TypedExpr[A]): Option[Bindable] =
+      stripTypeWrappers(te) match {
+        case Local(n, _, _) => Some(n)
+        case _              => None
+      }
+
+    private def etaExpandedGroups(
+        head: TypedExpr[A],
+        outerGroups: List[NonEmptyList[TypedExpr[A]]]
+    ): Option[List[NonEmptyList[TypedExpr[A]]]] =
+      // Reader-only shape check: wrappers may appear from local ascriptions.
+      // We do not rebuild from stripped nodes.
+      stripTypeWrappers(head) match {
+        case lam @ AnnotatedLambda(lambdaArgs, lambdaBody, _)
+            if head.getType.sameAs(lam.getType) =>
+          outerGroups match {
+            case applied :: rest if applied.length == lambdaArgs.length =>
+              val call = stripTypeWrappers(lambdaBody)
+              val (innerHead, innerGroups) = unapplyApp(call, Nil)
+              if (
+                innerGroups.isEmpty || !isSelfFn(fnName, innerHead) ||
+                !call.getType.sameAs(lambdaBody.getType)
+              ) None
+              else {
+                val lastGroup = innerGroups.last
+                val lambdaArgNames = lambdaArgs.toList.map(_._1)
+                val prefix = innerGroups.init
+                // The forwarded locals may carry instantiations. Replacing
+                // them with the applied arguments must keep each slot type.
+                val forwards =
+                  lastGroup.length == lambdaArgs.length &&
+                    lastGroup.iterator.zip(lambdaArgNames.iterator)
+                      .zip(applied.iterator).forall { case ((arg, n), actual) =>
+                        localNameOf(arg).contains(n) &&
+                        arg.getType.sameAs(actual.getType)
+                      }
+                // (x -> f(p)(x))(a) can become f(p)(a) when p does not
+                // depend on x. Both p and a may be computations.
+                if (
+                  forwards &&
+                  !lambdaArgNames.contains(fnName) &&
+                  prefix.forall(_.forall(arg => lambdaArgNames.forall(arg.notFree)))
+                ) Some(prefix ++ (applied :: rest))
+                else None
+              }
+            case _ =>
+              None
+          }
+        case _ =>
+          None
+      }
+
+    def groupsOf(app: TypedExpr[A]): Option[List[NonEmptyList[TypedExpr[A]]]] = {
+      val (head, groups) = unapplyApp(app, Nil)
+      if (isSelfFn(fnName, head)) Some(groups)
+      else etaExpandedGroups(head, groups)
+    }
+  }
+
+  // Keep the original typed arguments, including their instantiations. The
+  // only consumer of a flattened argument list is the erased call emitter.
+  private[bosatsu] final class ErasedLoop[A] private[TypedExprLoopRecurLowering] (
+      val name: Bindable,
+      val args: NonEmptyList[Bindable],
+      val groupCount: Int,
+      shape: CallShape[A]
+  ) {
+    def arguments(app: TypedExpr[A]): Option[NonEmptyList[TypedExpr[A]]] =
+      shape.groupsOf(app).flatMap(shape.saturated).map(_.flatMap(identity))
+  }
+
+  // Walk only tail positions, checking that no other expression refers
+  // to name. In particular, a tail call in one branch cannot excuse a
+  // non-tail use in another. Do not manufacture a typed Recur here: the
+  // arguments can have different types on every iteration.
+  private def erasedPlan[A](
+      name: Bindable,
+      grouped: GroupedLambda[A]
+  ): Option[ErasedLoop[A]] = {
+    val body = grouped.terminalBody
+    val shape = new CallShape[A](name, grouped.arities)
+
+    def safeGuard(branch: Branch[A]): Boolean =
+      branch.pattern.names.contains(name) ||
+        branch.foldGuardExprScoped(true)(
+          (ok, g) => ok && g.notFree(name),
+          (ok, g) => ok && (branch.guardBindings.contains(name) || g.notFree(name))
+        )
+
+    @annotation.tailrec
+    def check(todo: List[TypedExpr[A]]): Boolean =
+      todo match {
+        case Nil => true
+        case head :: rest =>
+          head match {
+            case Generic(_, in) => check(in :: rest)
+            case Annotation(in, _, _) => check(in :: rest)
+            case Let(arg, rhs, in, _, _) if arg != name =>
+              rhs.notFree(name) && check(in :: rest)
+            case Match(arg, branches, _) =>
+              arg.notFree(name) && branches.forall(safeGuard) && check(
+                branches.foldLeft(rest) { (acc, branch) =>
+                  if (branch.allBindings.contains(name)) acc
+                  else branch.expr :: acc
+                }
+              )
+            case app @ App(_, _, _, _) =>
+              val safe = shape.groupsOf(app) match {
+                case Some(gs) =>
+                  shape.saturated(gs).exists(_.forall(_.forall(_.notFree(name))))
+                case None => app.notFree(name)
+              }
+              safe && check(rest)
+            case _ => head.notFree(name) && check(rest)
+          }
+      }
+
+    Option.when(!body.notFree(name) && grouped.distinctNames(name) && check(body :: Nil))(
+      new ErasedLoop(name, grouped.args.map(_._1), grouped.arities.length, shape)
+    )
+  }
+
+  private[bosatsu] def erasedGroupedLoop[A](
+      name: Bindable,
+      expr: TypedExpr[A]
+  ): Option[ErasedLoop[A]] =
+    collectGroupedLambdas(name, expr)
+      .filterNot(_ => isMonomorphicRecursiveBinding(name, expr))
+      .flatMap(erasedPlan(name, _))
 
   // A binding of name to grouped, which has several parameter groups, where
   // every use of name in the body is a call that supplies all the groups.
@@ -310,7 +471,6 @@ object TypedExprLoopRecurLowering {
       val te = grouped.terminalBody
       // The type of a function taking all the parameters at once.
       val flatFnType = Type.Fun(grouped.args.map(_._2), te.getType)
-      val groupedArities = grouped.groups.iterator.map(_.length).toVector
 
       // A rewritten part of the body. Its expr can hold flat calls, so the
       // type is local: only this method can make one or read it.
@@ -320,87 +480,7 @@ object TypedExprLoopRecurLowering {
           sawSelfRef: Boolean
       )
 
-      def isSelfHead(head: TypedExpr[A], canRecurHere: Boolean): Boolean =
-        canRecurHere && (
-          stripTypeWrappers(head) match {
-            case Local(n, _, _) => n == fnName
-            case _              => false
-          }
-        )
-
-      @annotation.tailrec
-      def unapplyApp(
-          curr: TypedExpr[A],
-          acc: List[NonEmptyList[TypedExpr[A]]]
-      ): (TypedExpr[A], List[NonEmptyList[TypedExpr[A]]]) =
-        curr match {
-          case App(fn, args, _, _) =>
-            unapplyApp(fn, args :: acc)
-          case other =>
-            (other, acc)
-        }
-
-      def validGroupedArity[T](groups: List[NonEmptyList[T]]): Boolean =
-        (groups.length == groupedArities.length) &&
-          groups.iterator
-            .zip(groupedArities.iterator)
-            .forall { case (args, expectedArity) =>
-              args.length == expectedArity
-            }
-
-      def localNameOf(te: TypedExpr[A]): Option[Bindable] =
-        stripTypeWrappers(te) match {
-          case Local(n, _, _) => Some(n)
-          case _              => None
-        }
-
-      def etaExpandedGroups(
-          head: TypedExpr[A],
-          outerGroups: List[NonEmptyList[TypedExpr[A]]],
-          canRecurHere: Boolean
-      ): Option[List[NonEmptyList[TypedExpr[A]]]] =
-        // Reader-only shape check: wrappers may appear from local ascriptions.
-        // We do not rebuild from stripped nodes. Also, loop/recur lowering is
-        // gated to monomorphic recursion so recursive polymorphism is skipped.
-        stripTypeWrappers(head) match {
-          case lam @ AnnotatedLambda(lambdaArgs, lambdaBody, _)
-              if head.getType.sameAs(lam.getType) =>
-            outerGroups match {
-              case applied :: rest if applied.length == lambdaArgs.length =>
-                val call = stripTypeWrappers(lambdaBody)
-                val (innerHead, innerGroups) = unapplyApp(call, Nil)
-                if (
-                  innerGroups.isEmpty || !isSelfHead(innerHead, canRecurHere) ||
-                  !call.getType.sameAs(lambdaBody.getType)
-                ) None
-                else {
-                  val lastGroup = innerGroups.last
-                  val lambdaArgNames = lambdaArgs.toList.map(_._1)
-                  val prefix = innerGroups.init
-                  // The forwarded locals may carry instantiations. Replacing
-                  // them with the applied arguments must keep each slot type.
-                  val forwards =
-                    lastGroup.length == lambdaArgs.length &&
-                      lastGroup.iterator.zip(lambdaArgNames.iterator)
-                        .zip(applied.iterator).forall { case ((arg, n), actual) =>
-                          localNameOf(arg).contains(n) &&
-                          arg.getType.sameAs(actual.getType)
-                        }
-                  // (x -> f(p)(x))(a) can become f(p)(a) when p does not
-                  // depend on x. Both p and a may be computations.
-                  if (
-                    forwards &&
-                    !lambdaArgNames.contains(fnName) &&
-                    prefix.forall(_.forall(arg => lambdaArgNames.forall(arg.notFree)))
-                  ) Some(prefix ++ (applied :: rest))
-                  else None
-                }
-              case _ =>
-                None
-            }
-          case _ =>
-            None
-        }
+      val shape = new CallShape[A](fnName, grouped.arities)
 
       def rewriteToFlatCall(
           groups: NonEmptyList[NonEmptyList[TypedExpr[A]]],
@@ -457,73 +537,59 @@ object TypedExprLoopRecurLowering {
               RewriteResult(expr1, changed = body1.changed, body1.sawSelfRef)
             }
           case app @ App(fn, args, tpe, tag) =>
-            val (head, groups) = unapplyApp(app, Nil)
-            if (isSelfHead(head, canRecur)) {
-              if (!validGroupedArity(groups)) None
-              else
-                NonEmptyList
-                  .fromList(groups)
-                  .flatMap(rewriteToFlatCall(_, tpe, tag, canRecur))
-            } else {
-              // Non-self heads can still encode grouped recursion when they are
-              // eta-expanded lambdas whose body calls `fnName`.
-              etaExpandedGroups(head, groups, canRecur) match {
-                case Some(expandedGroups) =>
-                  if (!validGroupedArity(expandedGroups)) None
-                  else
-                    NonEmptyList
-                      .fromList(expandedGroups)
-                      .flatMap(rewriteToFlatCall(_, tpe, tag, canRecur))
-                case None =>
-                  // Leave possible self-calls and eta expansions intact so recur
-                  // can check their full application groups at the spine boundary.
-                  val spine = flattenApp2[A](app, callee => {
-                    val (head, _) = unapplyApp(callee, Nil)
-                    stripTypeWrappers(head) match {
-                      case Local(n, _, _)           => !canRecur || n != fnName
-                      case AnnotatedLambda(_, _, _) => false
-                      case _                        => true
-                    }
-                  })
-                  spine match {
-                    case Some((steps, last)) =>
-                      val rewritten = steps.traverse { step =>
-                        map2(recur(step.fn, canRecur), recur(step.arg, canRecur)) {
-                          (fn1, arg1) => (fn1, arg1)
-                        }
-                      }
-                      map2(rewritten, recur(last, canRecur)) { (steps1, last1) =>
-                        val changed = last1.changed || steps1.exists {
-                          case (fn1, arg1) => fn1.changed || arg1.changed
-                        }
-                        val sawSelf = last1.sawSelfRef || steps1.exists {
-                          case (fn1, arg1) => fn1.sawSelfRef || arg1.sawSelfRef
-                        }
-                        val expr1 =
-                          if (!changed) app
-                          else {
-                            val rebuilt = steps.zip(steps1).map {
-                              case (step, (fn1, arg1)) =>
-                                step.copy(fn = fn1.expr, arg = arg1.expr)
-                            }
-                            rebuildApp2(rebuilt, last1.expr)
-                          }
-                        RewriteResult(expr1, changed, sawSelf)
-                      }
-                    case None =>
-                      map2(
-                        recur(fn, canRecur),
-                        args.traverse(recur(_, canRecur))
-                      ) { (fn1, args1) =>
-                        val changed = fn1.changed || args1.exists(_.changed)
-                        val sawSelf = fn1.sawSelfRef || args1.exists(_.sawSelfRef)
-                        val expr1 =
-                          if (changed) App(fn1.expr, args1.map(_.expr), tpe, tag)
-                          else app
-                        RewriteResult(expr1, changed, sawSelf)
-                      }
+            val self = if (canRecur) shape.groupsOf(app) else None
+            self match {
+              case Some(groups) =>
+                shape.saturated(groups).flatMap(rewriteToFlatCall(_, tpe, tag, canRecur))
+              case None =>
+                // Leave possible self-calls and eta expansions intact so recur
+                // can check their full application groups at the spine boundary.
+                val spine = flattenApp2[A](app, callee => {
+                  val (head, _) = shape.unapplyApp(callee, Nil)
+                  stripTypeWrappers(head) match {
+                    case Local(n, _, _)           => !canRecur || n != fnName
+                    case AnnotatedLambda(_, _, _) => false
+                    case _                        => true
                   }
-              }
+                })
+                spine match {
+                  case Some((steps, last)) =>
+                    val rewritten = steps.traverse { step =>
+                      map2(recur(step.fn, canRecur), recur(step.arg, canRecur)) {
+                        (fn1, arg1) => (fn1, arg1)
+                      }
+                    }
+                    map2(rewritten, recur(last, canRecur)) { (steps1, last1) =>
+                      val changed = last1.changed || steps1.exists {
+                        case (fn1, arg1) => fn1.changed || arg1.changed
+                      }
+                      val sawSelf = last1.sawSelfRef || steps1.exists {
+                        case (fn1, arg1) => fn1.sawSelfRef || arg1.sawSelfRef
+                      }
+                      val expr1 =
+                        if (!changed) app
+                        else {
+                          val rebuilt = steps.zip(steps1).map {
+                            case (step, (fn1, arg1)) =>
+                              step.copy(fn = fn1.expr, arg = arg1.expr)
+                          }
+                          rebuildApp2(rebuilt, last1.expr)
+                        }
+                      RewriteResult(expr1, changed, sawSelf)
+                    }
+                  case None =>
+                    map2(
+                      recur(fn, canRecur),
+                      args.traverse(recur(_, canRecur))
+                    ) { (fn1, args1) =>
+                      val changed = fn1.changed || args1.exists(_.changed)
+                      val sawSelf = fn1.sawSelfRef || args1.exists(_.sawSelfRef)
+                      val expr1 =
+                        if (changed) App(fn1.expr, args1.map(_.expr), tpe, tag)
+                        else app
+                      RewriteResult(expr1, changed, sawSelf)
+                    }
+                }
             }
           case let @ Let(arg, ex, in, rec, tag) =>
             val (exCanRecur, inCanRecur) =
@@ -627,8 +693,7 @@ object TypedExprLoopRecurLowering {
             Some(RewriteResult(n, changed = false, sawSelfRef = false))
         }
 
-      val names = grouped.args.iterator.map(_._1).toSet
-      if (names(fnName) || names.size != grouped.args.length) None
+      if (!grouped.distinctNames(fnName)) None
       else
         recur(te, canRecur = true).collect {
           case res if res.sawSelfRef =>
@@ -644,14 +709,6 @@ object TypedExprLoopRecurLowering {
     val expectedFnType = stripTypeWrappers(expr).getType
     val expectedFnTypeVars =
       Type.freeBoundTyVars(expectedFnType :: Nil).toSet
-
-    def isSelfHead(head: TypedExpr[A], canRecurHere: Boolean): Boolean =
-      canRecurHere && (
-        stripTypeWrappers(head) match {
-          case Local(n, _, _) => n == fnName
-          case _              => false
-        }
-      )
 
     def loop(
         te: TypedExpr[A],
@@ -682,7 +739,7 @@ object TypedExprLoopRecurLowering {
             loop(child, canRecur, expectedVarsInScope, expectedVarsShadowed)
 
           def validFn(fn: TypedExpr[A]): Boolean =
-            (!isSelfHead(fn, canRecur) ||
+            (!canRecur || !isSelfFn(fnName, fn) ||
               (!expectedVarsShadowed && fn.getType.sameAs(expectedFnType))) &&
             valid(fn)
 
@@ -814,30 +871,23 @@ object TypedExprLoopRecurLowering {
   private def flattenGroupedSelfCalls[A](
       mono: MonomorphicRec[A]
   ): Option[FlattenedCalls[A]] =
-    collectGroupedLambdas(mono.name, mono.expr).flatMap { grouped =>
-      // With only one group there is nothing to flatten.
-      if (grouped.groupsRev.tail.isEmpty) None
-      else FlattenedCalls.fromGrouped(grouped, mono.name)
-    }
+    collectGroupedLambdas(mono.name, mono.expr)
+      .flatMap(FlattenedCalls.fromGrouped(_, mono.name))
 
-  // Whether lowerBinding turns the binding of name to expr, which has
-  // several parameter groups, into a loop that makes no call to name.
-  //
-  // This takes the steps of lowerBinding on the same tree, so the answer and
-  // the lowering cannot differ. That is why expr is lowered here first:
-  // recovered guard scopes and the loops of nested definitions change what
-  // flattening sees. The lowered tree is not kept, since the recursion check
-  // runs before the lowering pass and whether or not that pass runs at all.
-  // The check asks this once each time it checks a def with several groups
-  // that calls itself, of a `loop` to accept it or of a `recur` to suggest
-  // `loop`.
+  // Check the same tree as lowerBinding, including recovered guard scopes
+  // and any loops introduced for nested definitions. A type-changing call
+  // must instead have a plan that Matchless can consume after erasure.
   private[bosatsu] def canLowerGroupedLoop[A](
       name: Bindable,
       expr: TypedExpr[A]
-  ): Boolean =
-    toMonomorphicRec(name, lowerExpr(expr))
-      .flatMap(flattenGroupedSelfCalls)
-      .exists(_.lowersToLoop)
+  ): Boolean = {
+    val lowered = lowerExpr(expr)
+    toMonomorphicRec(name, lowered) match {
+      case Some(mono) => flattenGroupedSelfCalls(mono).exists(_.lowersToLoop)
+      case None =>
+        collectGroupedLambdas(name, lowered).flatMap(erasedPlan(name, _)).isDefined
+    }
+  }
 
   private def lowerBinding[A](
       name: Bindable,

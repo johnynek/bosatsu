@@ -82,8 +82,8 @@ choose the next program from that result.
 
 The runtime runs a [`Main`](generated/core_alpha/Bosatsu/Prog.html#type-main)
 for a command-line program or a `ProgTest` for a test. A pure function
-cannot run a `Prog` itself. See the [checkout program](bazel.html#connect-source-files-and-targets)
-for a complete `Main` that prints a receipt and handles I/O errors.
+cannot run a `Prog` itself. Try [running a JSON checker with `eval --run`](debugging_with_eval.html#opaque-prog-values)
+or [building a checkout program with Bazel](bazel.html#connect-source-files-and-targets).
 
 ### Mutable cells
 

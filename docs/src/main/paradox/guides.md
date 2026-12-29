@@ -25,6 +25,14 @@
   the result and its type. To investigate how the compiler translated
   a function, [inspect the compiled output](debugging_with_show.html).
 
+## Run a program
+
+- If `eval` prints `Prog(...)`, [wrap the program in `Main` and run it](debugging_with_eval.html#opaque-prog-values)
+  with `./bosatsu eval --main App/CheckJson --run`. The example checks
+  JSON from standard input and returns an exit code you can use in CI.
+- [Build and run a native executable](platforms.html#run-the-same-program-two-ways)
+  to run your program without the Bosatsu compiler.
+
 ## Work with files and other languages
 
 - [Read and write files](files_and_directories.html) with `core_alpha` 10,

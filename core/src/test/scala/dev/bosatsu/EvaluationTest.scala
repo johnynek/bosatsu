@@ -1469,6 +1469,38 @@ main = plus(1, 2)
 """)) { case _: PackageError.TypeErrorIn => () }
   }
 
+  test("issue 2813: a partially applied polymorphic loop starts fresh on each call") {
+    runBosatsuTest(
+      List("""
+package Probe/Poly
+
+struct Box[a](value: a)
+
+def poly[a](x: a)(xs: List[Int], acc: Int) -> Int:
+  loop xs:
+    case []: acc
+    case [h, *t]: poly(Box(x))(t, acc.add(h))
+
+def count[a](x: a, n: Int)(xs: List[Int]) -> Int:
+  loop xs:
+    case []: n
+    case [_, *t]: count(Box(x), n.add(1))(t)
+
+p = poly(1)
+c = count(1, 5)
+test = TestSuite("Poly", [
+  Assertion(poly(1)(range(200000), 0).eq_Int(19999900000), "long list"),
+  Assertion(p([2, 3], 1).eq_Int(poly(1)([2, 3], 1)), "first call"),
+  Assertion(p([4], 10).eq_Int(poly(1)([4], 10)), "second call"),
+  Assertion(c([2, 3]).eq_Int(7), "update a captured argument"),
+  Assertion(c([4]).eq_Int(6), "start from the original capture"),
+])
+"""),
+      "Probe/Poly",
+      5
+    )
+  }
+
   test("issue 2764: grouped list equality runs in constant stack space") {
     runBosatsuTest(
       List("""
