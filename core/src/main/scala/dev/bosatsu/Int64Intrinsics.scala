@@ -45,8 +45,7 @@ import java.math.BigInteger
 object Int64Intrinsics {
   val packageName: PackageName = ReservedPackage.Int64.name
   val typeName: TypeName = ReservedPackage.Int64.typeName("Int64")
-  val int64Type: Type.TyConst =
-    Type.TyConst(Type.Const.Defined(packageName, typeName))
+  val int64Type: Type.TyConst = Type.Int64Type
 
   private val comparisonType: Type =
     Type.TyConst(Type.Const.predef(PredefName.typeName("Comparison")))
@@ -120,8 +119,8 @@ object Int64Intrinsics {
     else None
 
   /** The constant that a conversion intrinsic applied to an `Int` literal
-    * denotes. Bosatsu has no `Int64` literal syntax, so `i64(3)` is how
-    * programs write one, and the compiler folds it wherever it appears.
+    * denotes. Keep folding these calls even when the literal argument only
+    * becomes visible after inlining.
     */
   enum LiteralConversion derives CanEqual {
     // `int_low_bits_to_Int64(literal)`
@@ -243,10 +242,9 @@ object Int64Intrinsics {
 
   /** Check a decoded interface. An interface cannot distinguish an external
     * type from a struct exported without constructors, or an `external def`
-    * from a `def`, so this checks only the visible shape and types. Consumers
-    * cannot build or inspect an `Int64` without calling the implementation,
-    * and `checkPackage` covers the implementation wherever it enters a
-    * compilation.
+    * from a `def`, so this checks only the visible shape and types. The
+    * representation of literals is fixed. checkPackage covers the
+    * implementation wherever it enters a compilation.
     */
   def checkInterface(iface: Package.Interface): Option[Mismatch] =
     if (iface.name != packageName) None

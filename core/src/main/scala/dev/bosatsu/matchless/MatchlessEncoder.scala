@@ -105,6 +105,7 @@ private[matchless] object MatchlessEncoder {
     b.fold(a => ESymbol("%" + a.ident), bindable)
 
   def literal(l: Lit): Edn = l match {
+    case Lit.Int64(n) => form("i64", number(n))
     case Lit.Integer(n) =>
       ESymbol(n.toString + (if (n.bitLength > 63) "N" else ""))
     case Lit.Str(s) => EString(s)
@@ -172,7 +173,6 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
       case m: LocalAnonMut => Eval.now(cell(m))
       case ClosureSlot(i)  => Eval.now(ESymbol("slot-" + i))
       case Literal(l)      => Eval.now(literal(l))
-      case LitInt64(n)     => Eval.now(form("i64", number(n)))
       case MakeStruct(0)   => Eval.now(ENil)
       case MakeStruct(n)   => Eval.now(form("make-struct", number(n)))
       case MakeEnum(v @ (0 | 1), 0, 0 :: 0 :: Nil) => Eval.now(EBool(v == 1))

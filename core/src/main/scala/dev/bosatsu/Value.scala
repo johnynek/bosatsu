@@ -414,6 +414,7 @@ object Value {
     l match {
       case Lit.Str(s)     => Str(s)
       case Lit.Integer(i) => VInt(i)
+      case Lit.Int64(i)   => VInt64(i)
       case c @ Lit.Chr(_) => Str(c.asStr)
       case f: Lit.Float64 => VFloat(f.toDouble)
     }

@@ -283,7 +283,7 @@ object GlobalInlining {
             case LetMutBool(_, in) =>
               loop(in :: tail, acc)
             case Local(_) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | LitInt64(_) | _: CursorZero.type |
+                LocalAnonMut(_) | Literal(_) | _: CursorZero.type |
                 MakeEnum(_, _, _) | MakeStruct(_) |
                 _: SuccNat.type | _: ZeroNat.type |
                 _: TrueConst.type =>
@@ -335,7 +335,7 @@ object GlobalInlining {
               case _ =>
                 None
             }
-        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
+        case lit @ (Literal(_) | CursorZero) =>
           Some(lit)
         case enumExpr @ MakeEnum(_, 0, _) =>
           Some(enumExpr)
@@ -465,7 +465,7 @@ object GlobalInlining {
           knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
         case Local(_) | ClosureSlot(_) |
             LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) | CursorZero | MakeEnum(_, _, _) |
+            Literal(_) | CursorZero | MakeEnum(_, _, _) |
             MakeStruct(_) | SuccNat | ZeroNat =>
           ex
       }
@@ -491,7 +491,7 @@ object GlobalInlining {
           foldKnownCheap(GetStructElement(loopCheap(arg), index, size))
         case Local(_) | ClosureSlot(_) |
             LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | LitInt64(_) | CursorZero =>
+            Literal(_) | CursorZero =>
           ex
       }
 
@@ -688,7 +688,7 @@ object GlobalInlining {
         case head :: tail =>
           head match {
             case Literal(_) |
-                LitInt64(_) | CursorZero |
+                CursorZero |
                 MakeEnum(_, 0, _) |
                 MakeStruct(0) |
                 ZeroNat |
@@ -777,7 +777,7 @@ object GlobalInlining {
   ): Option[InlineSummary[K]] = {
     def knownValue(ex: Expr[K]): Option[Expr[K]] =
       ex match {
-        case lit @ (Literal(_) | LitInt64(_) | CursorZero) =>
+        case lit @ (Literal(_) | CursorZero) =>
           Some(lit)
         case global @ Global(_, _, _) =>
           Some(global)

@@ -288,7 +288,7 @@ def get_Array[a](ary: Array[a], idx: Int64) -> Option[a]:
 # Returns `True` if `idx` is the index of an item of `ary`: at least 0 and
 # less than `length_Array(ary)`.
 def index_in_range_Array[a](ary: Array[a], idx: Int64) -> Bool:
-  if cmp_Int64(idx, i64(0)) matches LT:
+  if cmp_Int64(idx, 0i64) matches LT:
     False
   else:
     cmp_Int64(idx, length_Array(ary)) matches LT
@@ -307,7 +307,7 @@ def set_Array[a](ary: Array[a], idx: Int64, value: a) -> Option[Array[a]]:
 # `None` if `idx` is negative or more than the length. It copies the array
 # once.
 def insert_Array[a](ary: Array[a], idx: Int64, item: a) -> Option[Array[a]]:
-  if cmp_Int64(idx, i64(0)) matches LT: None
+  if cmp_Int64(idx, 0i64) matches LT: None
   elif cmp_Int64(idx, length_Array(ary)) matches GT: None
   else: Some(insert_or_self_Array(ary, idx, item))
 
@@ -325,7 +325,7 @@ def remove_Array[a](ary: Array[a], idx: Int64) -> Option[Array[a]]:
 # narrowing or allocation.
 def range_count(n: Int) -> Option[Int64]:
   if cmp_Int(n, 0) matches GT: int_to_Int64(n)
-  else: Some(i64(0))
+  else: Some(0i64)
 
 external def oversized_range(n: Int) -> Array[Int]
 
@@ -420,16 +420,16 @@ a1_diff = list_to_Array([9])
 a5_copy = list_to_Array([0, 1, 2, 3, 4])
 a5_first_diff = list_to_Array([99, 1, 2, 3, 4])
 a5_last_diff = list_to_Array([0, 1, 2, 3, 99])
-a5_tail = slice_Array(a5, i64(2), i64(5))
+a5_tail = slice_Array(a5, 2i64, 5i64)
 a_from = range_from_Array(10, 4)
-a_set = set_or_self_Array(a5, i64(2), 99)
+a_set = set_or_self_Array(a5, 2i64, 99)
 a_sorted = sort_Array(
   list_to_Array([(1, "a"), (0, "z"), (1, "b"), (1, "c")]),
   cmp_pair
 )
 
 def set_in_range_ok() -> Bool:
-  match set_Array(a5, i64(1), 8):
+  match set_Array(a5, 1i64, 8):
     case Some(arr): array_to_List(arr) matches [0, 8, 2, 3, 4]
     case None: False
 
@@ -507,9 +507,9 @@ indexed_slice_law = forall_Prop(
     )
     head_ok =
       if cmp_Int(visible_len, 0) matches GT:
-        eq_Int(get_or_Array(view, i64(0), int64_to_Int), add(start, slice_start))
+        eq_Int(get_or_Array(view, 0i64, int64_to_Int), add(start, slice_start))
       else:
-        eq_Int(get_or_Array(view, i64(0), int64_to_Int), 0)
+        eq_Int(get_or_Array(view, 0i64, int64_to_Int), 0)
     miss_idx = visible_len.add(1)
     miss_ok = eq_Int(get_or_Array(view, i64(miss_idx), int64_to_Int), miss_idx)
     ok = and(
@@ -557,11 +557,11 @@ zip_and_float_law = forall_Prop(
   ))
 
 tests = TestSuite("Array tests", [
-  Assertion(eq_Int64(length_Array(a0), i64(0)), "empty size"),
+  Assertion(eq_Int64(length_Array(a0), 0i64), "empty size"),
   Assertion(array_to_List(a0) matches [], "empty to list"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "range 5"),
   Assertion(range_count(9223372036854775808) matches None, "a positive overflow is not an empty range"),
-  Assertion(eq_Option(eq_Int64)(range_count(9223372036854775807), Some(i64(9223372036854775807))), "last signed count"),
+  Assertion(eq_Option(eq_Int64)(range_count(9223372036854775807), Some(9223372036854775807i64)), "last signed count"),
   Assertion(eq_ai(range_Array(-9223372036854775809), a0), "a negative overflow gives an empty range"),
   Assertion(eq_ai(range_from_Array(1, -9223372036854775809), a0), "a negative overflow gives an empty range from a start"),
   Assertion(eq_ai(range_Array(0), a0), "zero gives an empty range"),
@@ -572,12 +572,12 @@ tests = TestSuite("Array tests", [
   Assertion(eq_ai(a5, a5_copy), "eq_Array equal copy"),
   Assertion(eq_ai(a5, a5_first_diff) matches False, "eq_Array first element mismatch"),
   Assertion(eq_ai(a5, a5_last_diff) matches False, "eq_Array last element mismatch"),
-  Assertion(get_Array(a5, i64(0)).eq_oi(Some(0)), "get first"),
-  Assertion(get_Array(a5, i64(4)).eq_oi(Some(4)), "get last"),
-  Assertion(get_Array(a5, i64(-1)).eq_oi(None), "get negative"),
-  Assertion(get_Array(a5, i64(5)).eq_oi(None), "get out of range"),
-  Assertion(get_or_Array(a5, i64(2), int64_to_Int) matches 2, "get_or in range"),
-  Assertion(get_or_Array(a5, i64(10), int64_to_Int) matches 10, "get_or fallback forwards idx"),
+  Assertion(get_Array(a5, 0i64).eq_oi(Some(0)), "get first"),
+  Assertion(get_Array(a5, 4i64).eq_oi(Some(4)), "get last"),
+  Assertion(get_Array(a5, -1i64).eq_oi(None), "get negative"),
+  Assertion(get_Array(a5, 5i64).eq_oi(None), "get out of range"),
+  Assertion(get_or_Array(a5, 2i64, int64_to_Int) matches 2, "get_or in range"),
+  Assertion(get_or_Array(a5, 10i64, int64_to_Int) matches 10, "get_or fallback forwards idx"),
   Assertion(foldl_Array(a5, 0, add) matches 10, "foldl add"),
   Assertion(
     foldl_with_index_Array(a5, 0, (acc, item, idx) -> add(acc, add(item, int64_to_Int(idx)))) matches 20,
@@ -611,47 +611,47 @@ tests = TestSuite("Array tests", [
     "flat_map slice"
   ),
   Assertion(array_to_List(a_set) matches [0, 1, 99, 3, 4], "set_or_self in range"),
-  Assertion(eq_ai(set_or_self_Array(a5, i64(9), 77), a5), "set_or_self out of range keeps self"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(0), 9)) matches [9, 0, 1, 2, 3, 4], "insert at the front"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(2), 9)) matches [0, 1, 9, 2, 3, 4], "insert in the middle"),
-  Assertion(array_to_List(insert_or_self_Array(a5, i64(5), 9)) matches [0, 1, 2, 3, 4, 9], "insert at the length appends"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(6), 9), a5), "insert past the length keeps self"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(-1), 9), a5), "insert below zero keeps self"),
-  Assertion(eq_ai(insert_or_self_Array(a5, i64(4294967297), 9), a5), "insert index is not narrowed"),
-  Assertion(array_to_List(insert_or_self_Array(a0, i64(0), 9)) matches [9], "insert into empty"),
-  Assertion(array_to_List(insert_or_self_Array(a5_tail, i64(1), 9)) matches [2, 9, 3, 4], "insert into a slice"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(0))) matches [1, 2, 3, 4], "remove at the front"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(2))) matches [0, 1, 3, 4], "remove in the middle"),
-  Assertion(array_to_List(remove_or_self_Array(a5, i64(4))) matches [0, 1, 2, 3], "remove at the back"),
-  Assertion(eq_ai(remove_or_self_Array(a5, i64(5)), a5), "remove at the length keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a5, i64(-1)), a5), "remove below zero keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a0, i64(0)), a0), "remove from empty keeps self"),
-  Assertion(eq_ai(remove_or_self_Array(a1, i64(0)), a0), "remove the only item"),
-  Assertion(array_to_List(remove_or_self_Array(a5_tail, i64(0))) matches [3, 4], "remove from a slice"),
+  Assertion(eq_ai(set_or_self_Array(a5, 9i64, 77), a5), "set_or_self out of range keeps self"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 0i64, 9)) matches [9, 0, 1, 2, 3, 4], "insert at the front"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 2i64, 9)) matches [0, 1, 9, 2, 3, 4], "insert in the middle"),
+  Assertion(array_to_List(insert_or_self_Array(a5, 5i64, 9)) matches [0, 1, 2, 3, 4, 9], "insert at the length appends"),
+  Assertion(eq_ai(insert_or_self_Array(a5, 6i64, 9), a5), "insert past the length keeps self"),
+  Assertion(eq_ai(insert_or_self_Array(a5, -1i64, 9), a5), "insert below zero keeps self"),
+  Assertion(eq_ai(insert_or_self_Array(a5, 4294967297i64, 9), a5), "insert index is not narrowed"),
+  Assertion(array_to_List(insert_or_self_Array(a0, 0i64, 9)) matches [9], "insert into empty"),
+  Assertion(array_to_List(insert_or_self_Array(a5_tail, 1i64, 9)) matches [2, 9, 3, 4], "insert into a slice"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 0i64)) matches [1, 2, 3, 4], "remove at the front"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 2i64)) matches [0, 1, 3, 4], "remove in the middle"),
+  Assertion(array_to_List(remove_or_self_Array(a5, 4i64)) matches [0, 1, 2, 3], "remove at the back"),
+  Assertion(eq_ai(remove_or_self_Array(a5, 5i64), a5), "remove at the length keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a5, -1i64), a5), "remove below zero keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a0, 0i64), a0), "remove from empty keeps self"),
+  Assertion(eq_ai(remove_or_self_Array(a1, 0i64), a0), "remove the only item"),
+  Assertion(array_to_List(remove_or_self_Array(a5_tail, 0i64)) matches [3, 4], "remove from a slice"),
   Assertion(array_to_List(append_Array(a5, 9)) matches [0, 1, 2, 3, 4, 9], "append"),
   Assertion(array_to_List(append_Array(a0, 9)) matches [9], "append to empty"),
   Assertion(array_to_List(append_Array(a5_tail, 9)) matches [2, 3, 4, 9], "append to a slice"),
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "updates leave the input unchanged"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a0, i64(0), 7), Some(a1)), "insert into empty"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a5_tail, i64(1), 9), Some(list_to_Array([2, 9, 3, 4]))), "insert into slice"),
-  Assertion(eq_Option(eq_ai)(insert_Array(a5, i64(5), 9), Some(append_Array(a5, 9))), "insert at length"),
-  Assertion(insert_Array(a5, i64(6), 9) matches None, "insert past length"),
-  Assertion(insert_Array(a5, i64(-1), 9) matches None, "insert below zero"),
-  Assertion(eq_Option(eq_ai)(remove_Array(a5_tail, i64(1)), Some(list_to_Array([2, 4]))), "remove from slice"),
-  Assertion(eq_Option(eq_ai)(remove_Array(a1, i64(0)), Some(a0)), "remove only item"),
-  Assertion(remove_Array(a0, i64(0)) matches None, "remove from empty"),
-  Assertion(remove_Array(a5, i64(5)) matches None, "remove at length"),
-  Assertion(remove_Array(a5, i64(-1)) matches None, "remove below zero"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a0, 0i64, 7), Some(a1)), "insert into empty"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5_tail, 1i64, 9), Some(list_to_Array([2, 9, 3, 4]))), "insert into slice"),
+  Assertion(eq_Option(eq_ai)(insert_Array(a5, 5i64, 9), Some(append_Array(a5, 9))), "insert at length"),
+  Assertion(insert_Array(a5, 6i64, 9) matches None, "insert past length"),
+  Assertion(insert_Array(a5, -1i64, 9) matches None, "insert below zero"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a5_tail, 1i64), Some(list_to_Array([2, 4]))), "remove from slice"),
+  Assertion(eq_Option(eq_ai)(remove_Array(a1, 0i64), Some(a0)), "remove only item"),
+  Assertion(remove_Array(a0, 0i64) matches None, "remove from empty"),
+  Assertion(remove_Array(a5, 5i64) matches None, "remove at length"),
+  Assertion(remove_Array(a5, -1i64) matches None, "remove below zero"),
   Assertion(set_in_range_ok(), "set_Array in range"),
-  Assertion(set_Array(a5, i64(10), 8) matches None, "set_Array out of range"),
+  Assertion(set_Array(a5, 10i64, 8) matches None, "set_Array out of range"),
   Assertion(array_to_List(concat_all_Array([a5, range_Array(3), empty_Array])) matches [0, 1, 2, 3, 4, 0, 1, 2], "concat_all"),
-  Assertion(array_to_List(slice_Array(a5, i64(1), i64(4))) matches [1, 2, 3], "slice mid"),
-  Assertion(array_to_List(slice_Array(a5, i64(-2), i64(2))) matches [0, 1], "slice clamps start"),
-  Assertion(array_to_List(slice_Array(a5, i64(3), i64(99))) matches [3, 4], "slice clamps end"),
-  Assertion(array_to_List(slice_Array(a5, i64(3), i64(3))) matches [], "slice empty"),
-  Assertion(array_to_List(slice_Array(a5, i64(4), i64(1))) matches [], "slice invalid order"),
-  Assertion(array_to_List(slice_Array(a5, i64(1), i64(-1))) matches [], "slice invalid end"),
-  Assertion(get_or_Array(a5_tail, i64(0), int64_to_Int) matches 2, "slice index is relative"),
+  Assertion(array_to_List(slice_Array(a5, 1i64, 4i64)) matches [1, 2, 3], "slice mid"),
+  Assertion(array_to_List(slice_Array(a5, -2i64, 2i64)) matches [0, 1], "slice clamps start"),
+  Assertion(array_to_List(slice_Array(a5, 3i64, 99i64)) matches [3, 4], "slice clamps end"),
+  Assertion(array_to_List(slice_Array(a5, 3i64, 3i64)) matches [], "slice empty"),
+  Assertion(array_to_List(slice_Array(a5, 4i64, 1i64)) matches [], "slice invalid order"),
+  Assertion(array_to_List(slice_Array(a5, 1i64, -1i64)) matches [], "slice invalid end"),
+  Assertion(get_or_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
   Assertion(
     array_to_List(zip_map_Array(a5, range_from_Array(10, 3), (l, r) -> add(l, r))) matches [10, 12, 14],
     "zip_map truncates"
@@ -701,11 +701,11 @@ tests = TestSuite("Array tests", [
   Assertion(array_to_List(flatten_Array(list_to_Array([range_Array(2), range_from_Array(10, 2), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
   Assertion(array_to_List(a_sorted) matches [(0, "z"), (1, "a"), (1, "b"), (1, "c")], "stable sort"),
   Assertion(array_to_List(sort_Array(list_to_Array([2, 3, 1]), cmp_Int)) matches [1, 2, 3], "sort moves an item past several"),
-  Assertion(get_map_Array(a5, i64(3), _ -> 100, x -> x.add(7)) matches 10, "get_map some"),
-  Assertion(get_map_Array(a5, i64(30), _ -> 100, x -> x.add(7)) matches 100, "get_map none"),
-  Assertion(index_in_range_Array(a5, i64(0)), "index in range 0"),
-  Assertion(index_in_range_Array(a5, i64(4)), "index in range 4"),
-  Assertion(index_in_range_Array(a5, i64(5)) matches False, "index not in range"),
+  Assertion(get_map_Array(a5, 3i64, _ -> 100, x -> x.add(7)) matches 10, "get_map some"),
+  Assertion(get_map_Array(a5, 30i64, _ -> 100, x -> x.add(7)) matches 100, "get_map none"),
+  Assertion(index_in_range_Array(a5, 0i64), "index in range 0"),
+  Assertion(index_in_range_Array(a5, 4i64), "index in range 4"),
+  Assertion(index_in_range_Array(a5, 5i64) matches False, "index not in range"),
   run_Prop(foldr_reverse_law, 80, 4242),
   run_Prop(tabulate_law, 80, 5151),
   run_Prop(indexed_slice_law, 80, 6161),

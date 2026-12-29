@@ -143,7 +143,7 @@ private[matchless] object InlineProducts {
               case _ => Some(bind(App(g, actuals.map(_.boxed))))
             }
           }
-        case Literal(_) | LitInt64(_) | CursorZero | Global(_, _, _) => Some(bind(e))
+        case Literal(_) | CursorZero | Global(_, _, _) => Some(bind(e))
         // Restrict speculation to immutable, straight-line code. In
         // particular, don't move reads across writes or branch guards.
         case _ => None

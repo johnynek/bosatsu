@@ -1126,6 +1126,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       def literal(lit: Lit): T[Code.ValueLike] =
         lit match {
           case c @ Lit.Chr(_) => pv(charLiteral(c))
+          case Lit.Int64(value) => pv(int64LiteralExpr(value))
           case Lit.Integer(toBigInteger) =>
             // bitLength leaves out the sign bit
             val bits = toBigInteger.bitLength
@@ -1205,7 +1206,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def lowerArgument(arg: Expr[K]): T[CallArgument] = {
         val canDelay = arg match {
-          case Literal(_) | LitInt64(_) | CursorZero | Local(_) | LocalAnon(_) |
+          case Literal(_) | CursorZero | Local(_) | LocalAnon(_) |
               ClosureSlot(_) | MakeEnum(_, 0, _) | MakeStruct(0) | ZeroNat =>
             true
           case _ => false
@@ -1737,7 +1738,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 }
             }
           case Literal(lit)                 => literal(lit)
-          case LitInt64(value)              => pv(int64LiteralExpr(value))
           case CursorZero                   => pv(Code.IntLiteral.Zero)
           case If(cond, thenExpr, elseExpr) =>
             (boolToValue(cond), innerToValue(thenExpr), innerToValue(elseExpr))

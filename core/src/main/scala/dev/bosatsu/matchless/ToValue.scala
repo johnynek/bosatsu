@@ -778,8 +778,6 @@ object ToValue {
             }
           case Literal(lit)    => Static(Value.fromLit(lit))
           case CursorZero      => Static(cursorZero)
-          case LitInt64(value) =>
-            Static(VInt64(value))
           case If(cond, thenExpr, elseExpr) =>
             compileBool(cond, vars) match {
               case Static(true)   => compile(thenExpr, vars)

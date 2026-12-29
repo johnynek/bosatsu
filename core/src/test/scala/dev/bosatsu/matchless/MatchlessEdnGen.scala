@@ -43,6 +43,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     Gen.oneOf(name.map(Right(_)), anon.map(Left(_)))
 
   private val lit: Gen[Lit] = Gen.oneOf(
+    id.map(Lit.Int64(_)),
     id.map(n => Lit.Integer(n)),
     id.map(n => Lit.Integer((BigInt(n) << 90).bigInteger)),
     Gen.oneOf("", "foo", "λ😄", "\"\n\\", "\t\b\r\f", "nil").map(Lit.Str(_)),
@@ -81,7 +82,6 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     captureRoots ::: List(
       "Global" -> global,
       "Literal" -> lit.map(Literal(_)),
-      "LitInt64" -> id.map(LitInt64(_)),
       "CursorZero" -> Gen.const(CursorZero)
     )
 
@@ -109,7 +109,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
 
   private def cursor(depth: Int): Gen[CheapExpr[A]] =
     pick(cheapRoots(depth)).map {
-      case Literal(_) | LitInt64(_) => CursorZero
+      case Literal(_) => CursorZero
       case ref                     => ref
     }
 

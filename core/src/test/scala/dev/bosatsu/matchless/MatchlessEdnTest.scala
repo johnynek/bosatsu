@@ -521,7 +521,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       GetEnumElement(variable, 1, 0, 1, List(0, 1)),
       GetEnumElement(variable, 1, 0, 1, List(2, 1))
     )
-    distinct(codec, one, LitInt64(1))
+    distinct(codec, one, Literal(Lit.Int64(1)))
     distinct(codec, ClosureSlot(0), ClosureSlot(1))
     distinct(
       codec,
@@ -580,7 +580,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     List(Long.MinValue, Long.MaxValue).foreach { n =>
       MatchlessEdnLaws
-        .expr[Unit](Let(Left(LocalAnon(n)), LitInt64(n), LocalAnonMut(n)), 12)
+        .expr[Unit](Let(Left(LocalAnon(n)), Literal(Lit.Int64(n)), LocalAnonMut(n)), 12)
     }
   }
 
@@ -699,7 +699,7 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       And(TrueConst, tail)
     )
     val cond = (0 until n).foldLeft(zero: Expr[Unit])((tail, i) =>
-      If(TrueConst, LitInt64(i.toLong), tail)
+      If(TrueConst, Literal(Lit.Int64(i.toLong)), tail)
     )
     exact(read(codec.parse(codec.render(app))), app)
     exact(read(codec.parse(codec.render(lets))), lets)

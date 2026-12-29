@@ -50,7 +50,9 @@ or the [functional programming introduction](already_functional.html).
   </dd>
   <dt><a id="pattern-matching" href="language_patterns.html">Pattern matching</a></dt>
   <dd>
-    <a href="language_patterns.html#matching-strings-and-lists">String and list patterns</a>,
+    <a href="language_patterns.html#check-every-length-of-a-string">Exhaustiveness inside strings</a>,
+    <a href="language_patterns.html#split-a-list-at-the-first-match">list searches and unions</a>,
+    <a href="language_patterns.html#matching-strings-and-lists">string and list syntax</a>,
     <a href="language_patterns.html#guards-and-fallbacks">guards and fallbacks</a>,
     <a href="language_patterns.html#testing-a-pattern-with-matches"><code>matches</code></a> and
     <a id="pattern-matching-on-custom-types" href="language_patterns.html#pattern-matching-on-custom-types">nested patterns</a>
@@ -79,6 +81,7 @@ or the [functional programming introduction](already_functional.html).
   <dt><a href="language_types.html">Advanced types</a></dt>
   <dd>
     <a id="types" href="language_types.html#function-types">Function types</a>,
+    <a href="language_types.html#type-soundness-and-system-f">soundness and System F</a>,
     <a id="kinds-and-variance-annotations" href="language_types.html#kinds-and-variance-annotations">kinds and variance</a>,
     <a id="limited-recursion-in-custom-data-types" href="language_types.html#limited-recursion-in-custom-data-types">recursive types</a>,
     <a id="existential-types" href="language_types.html#existential-types">existentials</a> and
@@ -121,8 +124,9 @@ alongside the other cases and the test should pass again.
 
 You can read `greet` using a small set of ideas. Define data with
 structs and enums, bind names to values, define and call functions,
-and match on values to take them apart. This core resembles the
-simply typed lambda calculus with algebraic data types.
+and match on values to take them apart. Generic functions follow
+the model of [System F](language_types.html#type-soundness-and-system-f),
+the polymorphic lambda calculus.
 
 [Package headers](language_packages.html) show where names come from
 and what other packages can use. Inside a function there is no

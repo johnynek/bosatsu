@@ -415,7 +415,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero | Matchless.MakeEnum(_, _, _) |
+            Matchless.CursorZero | Matchless.MakeEnum(_, _, _) |
             Matchless.MakeStruct(_) | Matchless.ZeroNat | Matchless.SuccNat =>
           false
         case v: Matchless.StringSlice[Unit] => v.inputs.exists(loopExpr)
@@ -763,7 +763,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero =>
+            Matchless.CursorZero =>
           ()
       }
     }
@@ -963,7 +963,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           withinWhileExpr(gs.arg)
         case Matchless.Local(_) | Matchless.Global(_, _, _) | Matchless.ClosureSlot(_) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero |
+            Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) | Matchless.ZeroNat |
             Matchless.SuccNat =>
           0
@@ -1041,7 +1041,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
           findWhiles(gs.arg)
         case Matchless.Local(_) | Matchless.Global(_, _, _) | Matchless.ClosureSlot(_) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero |
+            Matchless.CursorZero |
             Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) | Matchless.ZeroNat |
             Matchless.SuccNat =>
           0
@@ -1083,7 +1083,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero =>
+            Matchless.CursorZero =>
           0
       }
 
@@ -1157,7 +1157,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero =>
+            Matchless.CursorZero =>
           false
       }
 
@@ -1259,7 +1259,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero =>
+            Matchless.CursorZero =>
           0
       }
 
@@ -1651,7 +1651,7 @@ main = select
           case Matchless.Local(_) | Matchless.Global(_, _, _) |
               Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
               Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-              Matchless.LitInt64(_) | Matchless.CursorZero =>
+              Matchless.CursorZero =>
             0
         }
 
@@ -3038,7 +3038,7 @@ main = (cmp_guard, enum_guard)
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.LocalAnon(_) | Matchless.LocalAnonMut(_) |
             Matchless.ClosureSlot(_) | Matchless.Literal(_) |
-            Matchless.LitInt64(_) | Matchless.CursorZero =>
+            Matchless.CursorZero =>
           false
       }
 
@@ -6733,9 +6733,9 @@ ${tmpLines}
       val predicate =
         Compare(
           BuiltinCompareDomain.Int64Domain,
-          Matchless.LitInt64(left),
+          Matchless.Literal(Lit.Int64(left)),
           rel,
-          Matchless.LitInt64(right)
+          Matchless.Literal(Lit.Int64(right))
         )
 
       assertEquals(
@@ -6889,16 +6889,20 @@ ${tmpLines}
     }
   }
 
-  test("literal Int64 conversions lower to LitInt64 and direct Option constructors") {
+  test("literal Int64 conversions lower to Int64 literals and direct Option constructors") {
     val src =
       """package Test
         |
         |from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int_to_Int64
         |
+        |export low_bits, safe, too_big, direct, main
+        |exposes Bosatsu/Num/Int64
+        |
         |low_bits = int_low_bits_to_Int64(18446744073709551615)
         |safe = int_to_Int64(-9223372036854775808)
         |too_big = int_to_Int64(9223372036854775808)
-        |main = (low_bits, safe, too_big)
+        |direct = 0xffff_ffff_ffff_ffffi64
+        |main = (low_bits, safe, too_big, direct)
         |""".stripMargin
 
     Par.withEC {
@@ -6917,6 +6921,7 @@ ${tmpLines}
           val tooBig = byName(Identifier.Name("too_big"))
 
           assertExpr(lowBits, ml"(i64 -1)")
+          assertExpr(byName(Identifier.Name("direct")), lowBits)
           assertExpr(safe, ml"(enum 1 [0 1] (i64 -9223372036854775808))")
           assertExpr(tooBig, ml"(enum 0 [0 1])")
         }
@@ -6925,8 +6930,7 @@ ${tmpLines}
   }
 
   test("Int64 conversions of literals are constants once helpers are inlined") {
-    // Bosatsu has no Int64 literal: a program writes i64(3), where i64 is an
-    // import alias or its own helper. Lowering folds the alias. A helper puts
+    // Lowering folds an imported conversion alias. A helper puts
     // the literal under the conversion only when it is inlined, which is
     // after lowering, so the cleanup has to fold as well.
     val helper =
@@ -6943,15 +6947,17 @@ ${tmpLines}
     val src =
       """package Test
         |
-        |from Bosatsu/Num/Int64 import int_to_Int64
         |from Helper import i64, checked
+        |
+        |export direct_some, direct_none, main
+        |exposes Bosatsu/Num/Int64
         |
         |three = i64(3)
         |wrapped = i64(18446744073709551615)
         |some = checked(5)
-        |direct_some = int_to_Int64(5)
+        |direct_some = Some(5i64)
         |none = checked(9223372036854775808)
-        |direct_none = int_to_Int64(9223372036854775808)
+        |direct_none = None
         |matched = match checked(7):
         |  case Some(v): v
         |  case None: i64(0)
@@ -6989,8 +6995,7 @@ ${tmpLines}
           assertEquals(compiled("wrapped"), ml"(i64 -1)")
           assertEquals(compiled("some"), ml"(enum 1 [0 1] (i64 5))")
           assertEquals(compiled("none"), ml"(enum 0 [0 1])")
-          // Lowering takes the layout of Option from the types of Predef.
-          // The cleanup has no types, so OptionExpr must name that layout.
+          // Check the folded layout against the real Predef constructors.
           assertEquals(compiled("direct_some"), compiled("some"))
           assertEquals(compiled("direct_none"), compiled("none"))
           // A match on the checked conversion of a literal is decided too.

@@ -90,7 +90,7 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
     runBosatsuTest(
       List(int64Pack, int64WrapperSmokePack),
       "Int64WrapperSmoke",
-      13
+      14
     )
   }
 

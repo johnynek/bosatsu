@@ -128,6 +128,19 @@ object RecursionCheck {
     }
   }
 
+  case class Int64RecursionFailed(
+      fnname: Bindable,
+      targetParam: Bindable,
+      candidates: NonEmptyList[String],
+      pathCondition: String,
+      region: Region
+  ) extends Error {
+    def message =
+      s"cannot prove Int64 recursion for ${fnname.sourceCodeRepr} on ${targetParam.sourceCodeRepr}\n" +
+        s"all calls must make progress in one consistent order: ${candidates.toList.mkString(", ")}\n" +
+        s"path condition: $pathCondition"
+  }
+
   case class IntRecursionObligationFailed(
       fnname: Bindable,
       targetParam: Bindable,

@@ -65,6 +65,22 @@ lets that team change its private dependencies without changing yours.
 Build a checkout for the shop in [Bosatsu for Pythonistas](pythonistas.html)
 or take the [functional programming tour](already_functional.html).
 
+## What's inside the first parcel?
+
+A packing log records each box or bag, the items inside it and the
+moment it's sealed. One pattern can search the list, pull the ID out
+of a string and collect everything up to the next `"seal"`.
+
+@@snip [Parcels.bosatsu](../../../examples/learn/Parcels.bosatsu) { #parcel type=bosatsu }
+
+You get `Some(("42", ["tea", "cake"]))`. Try changing `"box:42"` to
+`"bag:7"` or removing `"seal"`. The two `*_` patterns ignore the rest
+of the log on either side. The `*items` between them keeps a whole list.
+
+Bosatsu checks coverage inside these patterns too. See how the compiler
+[spots a missing one-character tracking code](language_patterns.html#check-every-length-of-a-string)
+or [finds a gap in a list pattern](language_patterns.html#split-a-list-at-the-first-match).
+
 ## What can I build?
 
 - **Configuration.** Write a deployment rule once, then generate

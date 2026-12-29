@@ -11574,9 +11574,9 @@ main = 0
   test("the core library may define Bosatsu/ packages, including the core Int64") {
     val appSrc =
       """from Bosatsu/Anything import anything
-|from Bosatsu/Num/Int64 import int_low_bits_to_Int64, eq_Int64
+|from Bosatsu/Num/Int64 import eq_Int64
 |
-|main = (anything, eq_Int64(int_low_bits_to_Int64(1), int_low_bits_to_Int64(1)))
+|main = (anything, eq_Int64(1i64, 1i64))
 |""".stripMargin
     val int64Src = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
     val files = coreLibFiles(appSrc) ++ List(
