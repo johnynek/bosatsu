@@ -2084,6 +2084,20 @@ main = e2.get_key("hello")
       List("""
 package A
 
+e1 = empty_Dict(string_Order).add_key("hello", "world")
+e2 = e1.add_key("hello1", "world1").add_key("hello", "again")
+
+# length_Dict counts a key once, and the empty dictionary has none
+main = [e2.length_Dict(), e2.remove_key("hello").length_Dict(), clear_Dict(e2).length_Dict()]
+"""),
+      "A",
+      VList(List(VInt(2), VInt(1), VInt(0)))
+    )
+
+    evalTest(
+      List("""
+package A
+
 e1 = empty_Dict(string_Order)
 e2 = e1.add_key("hello", "world").add_key("hello1", "world1")
 lst = e2.items()
