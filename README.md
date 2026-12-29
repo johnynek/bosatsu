@@ -3,11 +3,78 @@
 Bosatsu is a **total, statically typed functional language** that compiles to C.
 Use it for configuration, libraries and command-line tools.
 
-**If a pure function says it returns an `Int`, you get an `Int`.**
-Bosatsu checks that the function terminates and returns the promised
-type for every input of its declared type. There are no casts. Even a
-helper ten calls deep can't panic, throw an exception or loop forever.
-Purity and totality let the optimizer [reorder independent calculations](https://johnynek.github.io/bosatsu/why_bosatsu.html#substitution-and-evaluation-order)
+[Try Bosatsu](https://johnynek.github.io/bosatsu/compiler/) ·
+[Why Bosatsu?](https://johnynek.github.io/bosatsu/why_bosatsu.html) ·
+[Get started](https://johnynek.github.io/bosatsu/getting_started.html) ·
+[Language guide](https://johnynek.github.io/bosatsu/language_guide.html) ·
+[Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html) ·
+[FAQ](https://johnynek.github.io/bosatsu/faq.html)
+
+<a id="what-happens-when-a-requirement-changes"></a>
+
+## What changes when you add staging?
+
+Your team runs one copy of the shop service in preview and three in
+production. When you add staging, how do you find every setting that
+needs a decision?
+
+In Bosatsu you can write the rule once and generate the configuration
+for each environment. Paste this [package](docs/examples/config/Config.bosatsu)
+into the [browser compiler](https://johnynek.github.io/bosatsu/compiler/).
+
+```bosatsu
+package MyLib/Config
+
+export (Config(), production)
+
+enum Environment: Preview, Production
+struct Config(name: String, replicas: Int)
+
+def replicas(env: Environment) -> Int:
+  match env:
+    case Preview: 1
+    case Production: 3
+
+test = Assertion(
+  replicas(Production) matches 3,
+  "production needs three copies"
+)
+
+production = Config { name: "shop", replicas: replicas(Production) }
+```
+
+Click **evaluate** to inspect `production`. The CLI can
+[write that same value as YAML](https://johnynek.github.io/bosatsu/generating_json.html#write-yaml).
+
+```yaml
+name: shop
+replicas: 3
+```
+
+**Add `Staging` to the enum** and click **evaluate** again. Even though
+you're still generating production config, the compiler points to
+`replicas` and reports `non-total match, missing: Staging`. Add
+`case Staging: 2` to make the choice explicit. If you also list the
+environments in rules for memory limits and database endpoints, the
+compiler flags each rule that needs a staging case.
+
+**Change `case Production: 3` to `case Production: 30`.** Every environment
+still has a replica count, so the code compiles. Click **test** and the
+assertion catches the extra zero.
+
+For a larger example, compare [this repository's CI configuration](test_workspace/Bosatsu/Example/Json/Github/Workflows/Ci.bosatsu)
+with [the workflow GitHub runs](.github/workflows/ci.yml). Jobs share
+[setup steps and tool versions](test_workspace/Bosatsu/Example/Json/Github/Workflows/Util.bosatsu).
+The [workflow tests](cli/src/test/scala/dev/bosatsu/GithubWorkflowJsonParityTest.scala)
+check that the generated values match the checked-in YAML.
+
+## What can you rely on?
+
+**Every pure function must return a value of the promised type for
+every input of its declared type.** Even if `replicas` calls a dozen
+helpers, none can panic, throw an exception, make an unchecked cast
+or loop forever. Purity and totality let the optimizer
+[reorder independent calculations](https://johnynek.github.io/bosatsu/why_bosatsu.html#substitution-and-evaluation-order)
 without changing the result.
 
 [Resource exhaustion](https://johnynek.github.io/bosatsu/faq.html#can-well-typed-code-crash-)
@@ -25,41 +92,6 @@ You can ship a [native executable](https://johnynek.github.io/bosatsu/platforms.
 In the project's [JSON parser benchmark](https://johnynek.github.io/bosatsu/why_bosatsu.html#how-fast-is-the-generated-c-),
 the generated code took roughly **2–3× as long as hand-tuned C** to parse
 three files from this repository.
-
-[Try Bosatsu](https://johnynek.github.io/bosatsu/compiler/) ·
-[Why Bosatsu?](https://johnynek.github.io/bosatsu/why_bosatsu.html) ·
-[Get started](https://johnynek.github.io/bosatsu/getting_started.html) ·
-[Language guide](https://johnynek.github.io/bosatsu/language_guide.html) ·
-[Core API](https://johnynek.github.io/bosatsu/generated/core_alpha/index.html) ·
-[FAQ](https://johnynek.github.io/bosatsu/faq.html)
-
-<a id="what-happens-when-a-requirement-changes"></a>
-
-## What does `Delivery -> Int` promise?
-
-Suppose a shop offers pickup and shipping. Paste this into the
-[browser compiler](https://johnynek.github.io/bosatsu/compiler/) and click **evaluate**.
-
-```bosatsu
-enum Delivery: Pickup, Shipping
-
-def fee(delivery: Delivery) -> Int:
-  match delivery:
-    case Pickup: 0
-    case Shipping: 5
-
-quote = fee(Shipping)
-```
-
-The result is `5`. Now change `match delivery:` to `loop delivery:` and
-replace `case Shipping: 5` with `case Shipping: fee(Shipping)`.
-Both cases are still covered. The compiler rejects the recursive call
-because it would repeat the same work forever.
-
-If a price can be unavailable, return `Option[Int]`. A caller that needs
-an `Int` must decide what to do with `None`. It can also pass the
-`Option` on to its caller. [Try adding express delivery](https://johnynek.github.io/bosatsu/start.html)
-to see how the compiler checks coverage too.
 
 Continue with [Bosatsu for Pythonistas](https://johnynek.github.io/bosatsu/pythonistas.html)
 or take the [functional programming tour](https://johnynek.github.io/bosatsu/already_functional.html).
