@@ -174,6 +174,68 @@ fewer_ages = more_ages.remove_all_Dict(["mammoth", "emu"])
 # fewer_ages.items() is [("cat", 5), ("dog", 13)]
 ```
 
+`ages.length_Dict()` is the number of entries. A dictionary keeps its
+length, so asking for it takes constant time.
+
+Import the other dictionary functions from
+[`Bosatsu/Dict`](generated/core_alpha/Bosatsu/Dict.html). These read or
+filter one dictionary.
+
+```bosatsu
+from Bosatsu/Dict import (keys_Dict, values_Dict, contains_Dict, get_or_Dict,
+  filter_Dict, union_Dict, intersection_Dict, difference_Dict,
+  symmetric_difference_Dict, is_subset_Dict, eq_Dict)
+
+animals = ages.keys_Dict()
+# animals is ["dog", "mammoth"]
+years = ages.values_Dict()
+# years is [12, 4000]
+has_dog = ages.contains_Dict("dog")
+# has_dog is True
+emu_age = ages.get_or_Dict("emu", _ -> 0)
+# emu_age is 0
+ancient = ages.filter_Dict((_, age) -> cmp_Int(age, 100) matches GT)
+# ancient.items() is [("mammoth", 4000)]
+```
+
+`get_or_Dict` calls its last argument with the key only when the key has
+no entry. The rest combine two dictionaries by their keys.
+
+```bosatsu
+pets = {"dog": 13, "cat": 5}
+all_ages = union_Dict(ages, pets)
+# all_ages.items() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
+shared = intersection_Dict(ages, pets)
+# shared.items() is [("dog", 12)]
+wild = difference_Dict(ages, pets)
+# wild.items() is [("mammoth", 4000)]
+unshared = symmetric_difference_Dict(ages, pets)
+# unshared.items() is [("cat", 5), ("mammoth", 4000)]
+wild_is_part = is_subset_Dict(eq_Int)(wild, ages)
+# wild_is_part is True
+same_entries = eq_Dict(eq_Int)(shared, {"dog": 12})
+# same_entries is True
+```
+
+For a key in both, `union_Dict` keeps the value of the right dictionary,
+like `left | right` in Python. Intersection and difference keep entries of
+the left dictionary and look only at the keys of the right one, which may
+hold values of another type. `is_subset_Dict` and `eq_Dict` first take an
+equality function for the values. They compare keys with the ordering of
+the dictionary, so they need no equality function for keys, and the order
+in which entries were added does not matter.
+
+Every dictionary carries its own ordering, and the type `Dict[String, Int]`
+does not say which one. Give both arguments of these functions the same
+ordering. The result always has the ordering of the left argument. If the
+orderings differ, the result is still a well-formed dictionary, but the
+entries it holds can depend on which argument is larger.
+
+Intersection, difference and `is_subset_Dict` walk the smaller dictionary
+and search the larger one. `union_Dict` and `symmetric_difference_Dict`
+update the left dictionary once for every entry of the right one, so put
+the smaller dictionary on the right.
+
 ### Set literals and comprehensions
 
 A `Set[a]` holds items of type `a`, each one at most once, in increasing
@@ -216,8 +278,10 @@ These functions are available from Predef. Each returns a new value and
 leaves `primes` unchanged.
 
 ```bosatsu
-has_five = primes.contains_Set(5)   # True
-count = primes.length_Set()         # 4
+has_five = primes.contains_Set(5)
+# has_five is True
+count = primes.length_Set()
+# count is 4
 with_eleven = primes.add_Set(11)
 odd_primes = primes.remove_Set(2)
 few = primes.remove_all_Set([5, 7, 11])
@@ -245,15 +309,18 @@ one_side = symmetric_difference_Set(primes, evens)
 # one_side.set_to_List() is [0, 3, 4, 5, 6, 7, 8]
 small_primes = filter_Set(primes, p -> cmp_Int(p, 5) matches LT)
 # small_primes.set_to_List() is [2, 3]
-both_are_prime = is_subset_Set(both, primes)    # True
-same_items = eq_Set({3, 2, ..int_Set}, few)     # True
+both_are_prime = is_subset_Set(both, primes)
+# both_are_prime is True
+same_items = eq_Set({3, 2, ..int_Set}, few)
+# same_items is True
 ```
 
-Every set carries its own ordering, and the type `Set[Int]` does not say
-which one. Give both arguments of these functions the same ordering. The
-result always has the ordering of the left argument. If the orderings
-differ, the result is still a well-formed set, but the items it holds can
-depend on which argument is larger.
+Sets follow the same rule as dictionaries. Every set carries its own
+ordering, and the type `Set[Int]` does not say which one. Give both
+arguments of these functions the same ordering. The result always has the
+ordering of the left argument. If the orderings differ, the result is
+still a well-formed set, but the items it holds can depend on which
+argument is larger.
 
 Intersection, difference and `is_subset_Set` walk the smaller set and
 search the larger one. `union_Set` and `symmetric_difference_Set` update

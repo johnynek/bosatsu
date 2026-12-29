@@ -17,6 +17,7 @@ packages on `main`. For names available without an import, start with
 [Bosatsu/Predef](generated/core_alpha/Bosatsu/Predef.html).
 
 - [Lists](generated/core_alpha/Bosatsu/List.html), [arrays](generated/core_alpha/Bosatsu/Array.html),
+  [dictionaries](generated/core_alpha/Bosatsu/Dict.html),
   [sets](generated/core_alpha/Bosatsu/Set.html) and [options](generated/core_alpha/Bosatsu/Option.html)
 - [Bytes](generated/core_alpha/Bosatsu/Bytes.html) and
   [fixed-width integers](generated/core_alpha/Bosatsu/Num/Int64.html)
