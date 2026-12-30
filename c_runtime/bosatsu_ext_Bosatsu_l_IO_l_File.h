@@ -23,7 +23,7 @@ BValue bsts_glob_Bosatsu_l_IO_l_File_l_sync(BValue a);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__dir(BValue a);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__open__dir__at(BValue a, BValue b);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir(BValue a);
-BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a);
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir__handle(BValue a);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__dir__at(BValue a, BValue b, BValue c);
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__remove(BValue a, BValue b);

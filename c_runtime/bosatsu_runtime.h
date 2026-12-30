@@ -661,7 +661,7 @@ BValue bsts_integer_to_string(BValue v);
 // String -> Option[Integer]
 BValue bsts_string_to_integer(BValue v);
 // (&Integer, &Integer) -> (Integer, Integer)
-// div_mod(l, r) == (d, m) <=> l = r * d + m
+// divmod(l, r) == (d, m) <=> l = r * d + m
 BValue bsts_integer_div_mod(BValue l, BValue r);
 // The two halves of bsts_integer_div_mod. For small Ints they allocate
 // nothing.

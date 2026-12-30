@@ -2117,8 +2117,8 @@ object TypedExprNormalization {
     fn match {
       case Global(PackageName.PredefName, PredefNames.NonEmptyList, _, _) =>
         true
-      case Global(PackageName.PredefName, PredefNames.concat, _, _) =>
-        scope.getGlobal(PackageName.PredefName, PredefNames.concat).isEmpty
+      case Global(PackageName.PredefName, PredefNames.concat_List, _, _) =>
+        scope.getGlobal(PackageName.PredefName, PredefNames.concat_List).isEmpty
       case Annotation(inner, _, _) =>
         // Infer can annotate the function with the type it instantiates it
         // to, as a quick look does at each item of a list literal of
@@ -3543,6 +3543,9 @@ object TypedExprNormalization {
               containsLoopLike = containsLoopOrRecur(body),
               exposesBranching = exposesBranching(body),
               exposesFollowOnReduction = exposesFollowOnReduction(body),
+              // What a lambda captures is decided when Matchless lowers
+              // it, so only GlobalInlining can count these.
+              makesClosureStatic = false,
               args = parameterDemandSummary(lamArgs, body)
                 .iterator
                 .zip(callArgs.iterator)

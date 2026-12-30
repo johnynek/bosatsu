@@ -89,8 +89,9 @@ or [building a checkout program with Bazel](bazel.html#connect-source-files-and-
 ### Mutable cells
 
 `Bosatsu/Prog` also exposes `Var[a]` for effectful mutable cells. Allocate a
-cell with `new_var`, read with `get`, transform atomically with `update`, and
-write with either `set` or `swap`. Choose the write operation by
+cell with `new_var`, read with `get`, transform atomically with `update` (or
+with `modify`, which also returns a result), and write with either `set` or
+`swap`. Choose the write operation by
 which result you need.
 
 1. `set(v, next)` stores `next` and returns `()`.
@@ -98,7 +99,7 @@ which result you need.
 
 ### Benchmarks
 
-Use [`observe`](generated/core_alpha/Bosatsu/Prog.html#value-observe)
+Use [`black_box`](generated/core_alpha/Bosatsu/Prog.html#value-black-box)
 to make a benchmark consume its result. Its type is
 `forall a. a -> forall err. Prog[err, Unit]`. Sequence it with `await`
 in a program the runtime executes. Simply constructing the `Prog`

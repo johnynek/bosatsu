@@ -729,10 +729,10 @@ def guard(xs: List[Int]) -> List[Int]:
         val main = Identifier.Name(name)
         val (_, expr) = pm.toMap(pack).program._1.getLet(main)
           .getOrElse(fail(s"missing $name"))
-        assert(!expr.globals((predef, PredefNames.reverse)))
+        assert(!expr.globals((predef, PredefNames.reverse_List)))
         val shaken = PackageMap.treeShake(pm, Set((pack, main)))
         assertEquals(
-          shaken.toMap(predef).program._1.getLet(PredefNames.reverse).isDefined,
+          shaken.toMap(predef).program._1.getLet(PredefNames.reverse_List).isDefined,
           needsReverse
         )
         Par.withEC {
@@ -1745,7 +1745,7 @@ def chars(s: String) -> List[(Char, String)]:
   def loop(remaining: String, rev_chars: List[(Char, String)]) -> List[(Char, String)]:
     loop remaining:
       case "":
-        rev_chars.reverse()
+        rev_chars.reverse_List()
       case "$.{c}${tail}":
         loop(tail, [(c, tail), *rev_chars])
 
@@ -1800,7 +1800,7 @@ def dots(s: String) -> Int:
 def collect(s: String) -> List[Char]:
   def loop(rest: String, acc: List[Char]) -> List[Char]:
     loop rest:
-      case "": acc.reverse()
+      case "": acc.reverse_List()
       case "$.{c}${t}": loop(t, [c, *acc])
 
   loop(s, [])
@@ -2006,6 +2006,49 @@ main = (
       rendered
     )
     assert(!rendered.contains("INT64_MIN"), rendered)
+  }
+
+  test("a fallback helper called with a constant default allocates no closure") {
+    val rendered = renderedC(
+      List(
+        """package Helper
+
+export get_or, get_or_else
+
+external def get_or_else(xs: List[Int], idx: Int, on_miss: Int -> Int) -> Int
+
+def get_or(xs: List[Int], idx: Int, default: Int) -> Int:
+  get_or_else(xs, idx, _ -> default)
+""",
+        """package Test
+
+from Helper import get_or
+
+def constant(xs, idx): get_or(xs, idx, 0)
+# The parameters are in another order so that this is not an alias of get_or.
+def passed(default, xs, idx): get_or(xs, idx, default)
+main = (constant, passed)
+"""
+      ),
+      "main"
+    )
+    // get_or builds its closure on every call: the default is a parameter.
+    val getOr = extractCFunction(rendered, "bsts_glob_Helper_l_get__or(")
+    assert(getOr.contains("BSTS_NEW_CLOSURE(1, 1,"), getOr)
+    // Inlined with a literal default, the closure captures nothing, so the
+    // caller passes a static function and allocates nothing.
+    val constant = extractCFunction(rendered, "bsts_glob_Test_l_constant(")
+    assert(!constant.contains("BSTS_NEW_CLOSURE"), constant)
+    assert(!constant.contains("bsts_glob_Helper_l_get__or("), constant)
+    assert(
+      """bsts_glob_Helper_l_get__or__else\(bsts_c_b_xs0,\s*bsts_c_b_idx0,\s*BSTS_VALUE_FROM_PTR\(&bsts_c_fn_\d+\)\)""".r
+        .findFirstIn(constant)
+        .nonEmpty,
+      constant
+    )
+    // A default that is a local still goes through get_or.
+    val passed = extractCFunction(rendered, "bsts_glob_Test_l_passed(")
+    assert(passed.contains("bsts_glob_Helper_l_get__or("), passed)
   }
 
   test("an Int64 conversion of a literal exposed by inlining a helper is folded") {
@@ -2349,7 +2392,7 @@ main = (arith, 0)
 
     val nestedItems =
       (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
-    assertTraceOrder(renderBuild(s"[$first, *reverse([$nestedItems])]"))
+    assertTraceOrder(renderBuild(s"[$first, *reverse_List([$nestedItems])]"))
   }
 
   private def maxParenDepth(code: String): Int =
@@ -2359,8 +2402,8 @@ main = (arith, 0)
       case (acc, _)                 => acc
     }._2
 
-  test("check foldl_List and reverse_concat") {
-    assertPredefFns("foldl_List", "reverse_concat")(
+  test("check foldl_List and reverse_concat_List") {
+    assertPredefFns("foldl_List", "reverse_concat_List")(
       """#include "bosatsu_runtime.h"
 #include <stdlib.h>
 #include "gc.h"
@@ -2402,7 +2445,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
     return bsts_c_a_1;
 }
 
-static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front0,
+static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List(BValue bsts_c_b_front0,
     BValue bsts_c_b_back0) {
     BValue bsts_c_a_8;
     BValue bsts_c_a_9;
@@ -2434,7 +2477,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front
 }
 
 static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(2,
-    bsts_glob_Bosatsu_l_Predef_l_reverse__concat);
+    bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List);
 
 int run_main(BValue main_value, int argc, char** argv);
 

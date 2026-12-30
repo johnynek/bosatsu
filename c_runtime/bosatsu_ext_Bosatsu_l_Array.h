@@ -59,7 +59,7 @@ BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_get__map__Array(BValue arra
   return call_fn1(default_fn, index);
 }
 
-BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_get__or__Array(BValue array, BValue index, BValue default_fn) {
+BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_get__or__else__Array(BValue array, BValue index, BValue default_fn) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
   int64_t idx = bsts_int64_to_int64(index);

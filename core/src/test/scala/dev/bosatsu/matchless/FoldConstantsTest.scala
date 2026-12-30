@@ -536,7 +536,7 @@ class FoldConstantsTest extends FunSuite {
     )
     assertEquals(optimize(ml"(Bosatsu.Predef/div -5 3)"), ml"-2")
     assertEquals(optimize(ml"(Bosatsu.Predef/mod_Int 5 -3)"), ml"-1")
-    assertEquals(optimize(ml"(Bosatsu.Predef/div_mod -5 0)"), ml"[0 -5]")
+    assertEquals(optimize(ml"(Bosatsu.Predef/divmod -5 0)"), ml"[0 -5]")
     assertEquals(
       optimize(ml"(Bosatsu.Num.Int64/div_Int64 Bosatsu.Num.Int64/min_value_Int64 (i64 -1))"),
       ml"(i64 -9223372036854775808)"
@@ -565,7 +565,7 @@ class FoldConstantsTest extends FunSuite {
     val large = Literal(Lit(BigInteger.ONE.shiftLeft(3000)))
     val min = Literal(Lit(BigInteger.ONE.shiftLeft(4096).negate()))
     List(
-      ml"(Bosatsu.Predef/div_mod $min -1)",
+      ml"(Bosatsu.Predef/divmod $min -1)",
       ml"(Bosatsu.Predef/shift_left_Int 1 1024)",
       ml"(Bosatsu.Predef/shift_right_Int 1 -1024)",
       ml"(Bosatsu.Predef/shift_left_Int 1 18446744073709551617N)",

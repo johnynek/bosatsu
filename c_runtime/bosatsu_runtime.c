@@ -3078,7 +3078,7 @@ static BValue bsts_integer_div_mod_power_of_two(BValue l, BValue r, uint64_t shi
 }
 
 // (&Integer, &Integer) -> (Integer, Integer)
-// div_mod(l, r) == (d, m) <=> l = r * d + m
+// divmod(l, r) == (d, m) <=> l = r * d + m
 BValue bsts_integer_div_mod(BValue l, BValue r) {
     _Bool r_is_small = IS_SMALL(r);
     if (r_is_small) {

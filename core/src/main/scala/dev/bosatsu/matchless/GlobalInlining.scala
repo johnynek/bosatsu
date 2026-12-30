@@ -3,7 +3,7 @@ package dev.bosatsu.matchless
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.{flattenApp2, isIdentity}
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
-import ParamDemand.parameterDemandSummary
+import ParamDemand.lambdaDemand
 import PostLoweringCleanup.postLoweringCleanup
 import RefreshAnonBinders.refreshAnonBinders
 import cats.Order
@@ -31,6 +31,7 @@ object GlobalInlining {
       lambda: Lambda[A],
       bodyWeight: Int,
       paramDemand: Vector[ParamDemand],
+      closuresOverParams: List[Set[Int]],
       containsWhileExpr: Boolean,
       exposesFreeMutableAnon: Boolean,
       exposesBranching: Boolean,
@@ -608,6 +609,9 @@ object GlobalInlining {
             containsLoopLike = summary.containsWhileExpr,
             exposesBranching = summary.exposesBranching,
             exposesFollowOnReduction = summary.exposesFollowOnReduction,
+            makesClosureStatic = summary.closuresOverParams.exists(
+              _.forall(idx => isStaticCaptureArgument(argList(idx)))
+            ),
             args = summary.paramDemand.iterator
               .zip(argList.iterator)
               .map { case (demand, arg) =>
@@ -677,6 +681,15 @@ object GlobalInlining {
       case _ =>
         (isTriviallyCheap(expr) || exprWeight(expr) <= CheapArgWeightBudget) &&
           Expr.isStable(expr)
+    }
+
+  // What SimplifyKnownConditions.inlineStaticCaptures can put in place of a
+  // closure slot. Keep the two in step: a benefit claimed here for a value
+  // that pass leaves in a slot would inline a call and save nothing.
+  private def isStaticCaptureArgument[A](expr: Expr[A]): Boolean =
+    expr match {
+      case _: StaticAtom[A] => true
+      case _                => false
     }
 
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
@@ -756,11 +769,13 @@ object GlobalInlining {
         val bodyWeight = exprWeight(expr)
         if ((bodyWeight > InlineBodyWeightBudget) || lam.recursiveName.nonEmpty) None
         else {
+          val demand = lambdaDemand(lam)
           Some(
             LambdaSummary(
               lambda = lam,
               bodyWeight = bodyWeight,
-              paramDemand = parameterDemandSummary(lam),
+              paramDemand = demand.params,
+              closuresOverParams = demand.closuresOverParams,
               containsWhileExpr = Expr.containsWhileExpr(expr),
               exposesFreeMutableAnon = freeMutableAnonIds(expr).nonEmpty,
               exposesBranching = exposesBranching(lam.body),

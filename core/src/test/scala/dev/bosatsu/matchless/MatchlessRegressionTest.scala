@@ -759,6 +759,69 @@ def branch_blowup(args: L) -> Nat:
     assert(!Expr.isStable(read))
   }
 
+  test("lambdaDemand lists the closures that capture only parameters") {
+    def closures(fn: Expr[Unit]): List[Set[Int]] =
+      fn match {
+        case lam: Matchless.Lambda[Unit] =>
+          ParamDemand.lambdaDemand(lam).closuresOverParams
+        case other => fail(s"expected a lambda, found: $other")
+      }
+
+    // the shape of get_or: the fallback closure holds the default alone
+    assertEquals(
+      closures(ml"""
+        (fn [xs idx default]
+          (Helper/get_or_else xs idx (fn [i] {:captures [default]} slot-0)))
+      """),
+      List(Set(2))
+    )
+    // every slot must be a parameter, however many there are
+    assertEquals(
+      closures(ml"""
+        (fn [a b]
+          (Helper/run (fn [i] {:captures [a b]} (Helper/pair slot-0 slot-1))))
+      """),
+      List(Set(0, 1))
+    )
+    // y keeps its slot whatever the caller passes for b
+    assertEquals(
+      closures(ml"""
+        (fn [a b]
+          (let [y (Helper/make a)]
+            (Helper/run (fn [i] {:captures [b y]} slot-0))))
+      """),
+      Nil
+    )
+    // where the closure is created, a is the let and not the parameter
+    assertEquals(
+      closures(ml"""
+        (fn [a]
+          (let [a (Helper/make a)]
+            (Helper/run (fn [i] {:captures [a]} slot-0))))
+      """),
+      Nil
+    )
+    // the inner closure reads the outer one's slot, so only the outer counts
+    assertEquals(
+      closures(ml"""
+        (fn [a]
+          (Helper/run (fn [i] {:captures [a]}
+            (Helper/run (fn [j] {:captures [slot-0]} slot-0)))))
+      """),
+      List(Set(0))
+    )
+    // a closure that captures nothing is static already
+    assertEquals(closures(ml"(fn [a] (Helper/run (fn [i] i) a))"), Nil)
+    // the per-parameter summary is unchanged: a capture is an eager use
+    ml"(fn [a] (Helper/run (fn [i] {:captures [a]} slot-0)))" match {
+      case lam: Matchless.Lambda[Unit] =>
+        val demand = ParamDemand.lambdaDemand(lam)
+        assertEquals(demand.params, ParamDemand.parameterDemandSummary(lam))
+        assertEquals(demand.params.map(_.eagerUses), Vector(1))
+      case other => fail(s"expected a lambda, found: $other")
+    }
+  }
+
   test("inlining keeps a recursive name distinct from a capture and argument of the same name") {
     val fn = ml"""
       (fn self [n] {:captures [self]}

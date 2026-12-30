@@ -15,7 +15,7 @@ private[bosatsu] object PredefIoCorePlatform {
   private val ProgTagEffect = 5
 
   private val IOErrorTagNotFound = 0
-  private val IOErrorTagAccessDenied = 1
+  private val IOErrorTagPermissionDenied = 1
   private val IOErrorTagAlreadyExists = 2
   private val IOErrorTagNotDirectory = 3
   private val IOErrorTagIsDirectory = 4
@@ -281,7 +281,7 @@ private[bosatsu] object PredefIoCorePlatform {
 
     code match {
       case Some("ENOENT")                         => ioerror_known(IOErrorTagNotFound, context)
-      case Some("EACCES") | Some("EPERM")       => ioerror_known(IOErrorTagAccessDenied, context)
+      case Some("EACCES") | Some("EPERM")       => ioerror_known(IOErrorTagPermissionDenied, context)
       case Some("EEXIST")                         => ioerror_known(IOErrorTagAlreadyExists, context)
       case Some("ENOTDIR")                        => ioerror_known(IOErrorTagNotDirectory, context)
       case Some("EISDIR")                         => ioerror_known(IOErrorTagIsDirectory, context)
@@ -1648,7 +1648,7 @@ private[bosatsu] object PredefIoCorePlatform {
       dir: Value,
       @scala.annotation.unused name: Value,
       @scala.annotation.unused mode: Value
-  ): Value = relative(dir, "open_at")
+  ): Value = relative(dir, "open_file_at")
   def prog_core_stat_at(
       dir: Value,
       @scala.annotation.unused name: Value
@@ -1657,7 +1657,7 @@ private[bosatsu] object PredefIoCorePlatform {
       dir: Value,
       @scala.annotation.unused name: Value
   ): Value = relative(dir, "open_dir_at")
-  def prog_core_list_dir_at(dir: Value): Value = relative(dir, "list_dir_at")
+  def prog_core_list_dir_handle(dir: Value): Value = relative(dir, "list_dir_handle")
   def prog_core_create_dir_at(
       dir: Value,
       @scala.annotation.unused name: Value,
@@ -2157,8 +2157,8 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn1(prog_core_list_dir(_))
       )
       .add(
-        IoFile.external("list_dir_at"),
-        FfiCall.Fn1(prog_core_list_dir_at(_))
+        IoFile.external("list_dir_handle"),
+        FfiCall.Fn1(prog_core_list_dir_handle(_))
       )
       .add(
         IoFile.external("native_create_dir"),

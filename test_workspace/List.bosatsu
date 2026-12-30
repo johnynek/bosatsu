@@ -1,7 +1,7 @@
 package Bosatsu/List
 
 export (
-  eq_List, get_List, set_List, any_List, exists_List, for_all_List, find_List,
+  eq_List, get_List, set_List, any_List, all_List, find_List,
   zip_List, split_at_List, take_List, drop_List, partition_List, sort_List,
 )
 
@@ -16,26 +16,21 @@ def find_List(xs: List[a], pred: a -> Bool) -> Option[a]:
 
 # Returns `True` if `pred` returns `True` for at least one item of `xs`. It
 # stops at the first such item. The result for an empty list is `False`.
-def exists_List(xs: List[a], pred: a -> Bool) -> Bool:
+def any_List(xs: List[a], pred: a -> Bool) -> Bool:
   loop xs:
     case []: False
     case [h, *tail]:
       if pred(h): True
-      else: exists_List(tail, pred)
-
-# Returns `True` if at least one item of `flags` is `True`. It stops at the
-# first one. The result for an empty list is `False`.
-def any_List(flags: List[Bool]) -> Bool:
-  exists_List(flags, flag -> flag)
+      else: any_List(tail, pred)
 
 # Returns `True` if `pred` returns `True` for every item of `xs`. It stops
 # at the first item for which it does not. The result for an empty list is
 # `True`.
-def for_all_List(xs: List[a], pred: a -> Bool) -> Bool:
+def all_List(xs: List[a], pred: a -> Bool) -> Bool:
   loop xs:
     case []: True
     case [h, *tail]:
-      if pred(h): for_all_List(tail, pred)
+      if pred(h): all_List(tail, pred)
       else: False
 
 # Returns `Some` of the item of `xs` at index `idx`, where the first item
@@ -67,7 +62,7 @@ def set_List[a](xs: List[a], idx: Int, value: a) -> Option[List[a]]:
         case []: None
         case [h, *t]:
           if i.eq_Int(0):
-            Some(reverse_concat(rev_prefix, [value, *t]))
+            Some(reverse_concat_List(rev_prefix, [value, *t]))
           else:
             loop(t, i.sub(1), [h, *rev_prefix])
     loop(xs, idx, [])
@@ -94,18 +89,18 @@ def zip_List(left: List[a], right: List[b]) -> List[(a, b)]:
   def go(ls, rs, rev):
     loop (ls, rs):
       case ([x, *xt], [y, *yt]): go(xt, yt, [(x, y), *rev])
-      case _: reverse(rev)
+      case _: reverse_List(rev)
   go(left, right, [])
 
 # Splits `xs` after its first `n` items. Returns the pair of those items and
-# the rest, so `concat` of the two is `xs`. If `n` is zero or negative, the
+# the rest, so `concat_List` of the two is `xs`. If `n` is zero or negative, the
 # first list is empty. If `n` is at least the length of `xs`, the second is.
 def split_at_List(xs: List[a], n: Int) -> (List[a], List[a]):
   def go(rest, count, rev):
     loop rest:
       case [h, *tail] if cmp_Int(count, 0) matches GT:
         go(tail, count.sub(1), [h, *rev])
-      case _: (reverse(rev), rest)
+      case _: (reverse_List(rev), rest)
   go(xs, n, [])
 
 # Returns the first `n` items of `xs`, in order. Returns `[]` if `n` is zero
@@ -129,7 +124,7 @@ def drop_List(xs: List[a], n: Int) -> List[a]:
 def partition_List(xs: List[a], pred: a -> Bool) -> (List[a], List[a]):
   def go(rest, yes, no):
     loop rest:
-      case []: (reverse(yes), reverse(no))
+      case []: (reverse_List(yes), reverse_List(no))
       case [h, *tail]:
         if pred(h): go(tail, [h, *yes], no)
         else: go(tail, yes, [h, *no])
@@ -143,8 +138,8 @@ def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]:
   # Consume contiguous runs so ties always go to the left.
   def merge(left: List[a], right: List[a], rev: List[a]) -> List[a]:
     loop (left, right):
-      case ([], _): reverse_concat(rev, right)
-      case (_, []): reverse_concat(rev, left)
+      case ([], _): reverse_concat_List(rev, right)
+      case (_, []): reverse_concat_List(rev, left)
       case ([x, *xt], [y, *yt]):
         if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
         else: merge(xt, right, [x, *rev])
@@ -208,7 +203,7 @@ sort_test = TestSuite("stable sort", [
   Assertion(sort_List([3, 1, 2], cmp_Int) matches [1, 2, 3], "odd length"),
   Assertion(sort_List([1, 2, 1], cmp_Int) matches [1, 1, 2], "duplicates"),
   Assertion(sort_List(range(1024), cmp_Int) =*= range(1024), "sorted"),
-  Assertion(sort_List(range(1024).reverse(), cmp_Int) =*= range(1024), "descending"),
+  Assertion(sort_List(range(1024).reverse_List(), cmp_Int) =*= range(1024), "descending"),
   Assertion(
     sort_List([(2, "a"), (1, "b"), (2, "c"), (1, "d"), (2, "e")], by_key) matches [(1, "b"), (1, "d"), (2, "a"), (2, "c"), (2, "e")],
     "equal keys retain their input order across runs"
@@ -230,17 +225,17 @@ tests = TestSuite("List tests", [
   Assertion(range(0) matches [], "range(0) matches []"),
   Assertion(range(1) matches [0], "range(1) matches [0]"),
   Assertion(range(2) matches [0, 1], "range(2) matches [0, 1]"),
-  Assertion(range(6) =*= [0, 1, 2, 3, 4, 5], "range(6) == ${concat_String(range(6).map_List(i -> "${int_to_String(i)}, "))}"),
-  Assertion(for_all_List([], i -> i.eq_Int(0)), "for_all_List([])"),
-  Assertion(for_all_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(0)), "for_all_List all even"),
-  Assertion(not(for_all_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(0))), "for_all_List mixed"),
-  Assertion(exists_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(1)), "exists_List odd"),
-  Assertion(not(exists_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(1))), "exists_List no odd"),
-  Assertion(range(6).exists_List(v -> v.eq_Int(5)), "range(6) does have 5"),
-  Assertion(not(range(6).exists_List(v -> v.eq_Int(6))), "range(6) does not have 6"),
-  Assertion(any_List([]) matches False, "any_List on an empty list"),
-  Assertion(any_List([False, False]) matches False, "any_List with all False"),
-  Assertion(any_List([False, True, False]), "any_List with a True item"),
+  Assertion(range(6) =*= [0, 1, 2, 3, 4, 5], "range(6) == ${concat_all_String(range(6).map_List(i -> "${int_to_String(i)}, "))}"),
+  Assertion(all_List([], i -> i.eq_Int(0)), "all_List([])"),
+  Assertion(all_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(0)), "all_List all even"),
+  Assertion(not(all_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(0))), "all_List mixed"),
+  Assertion(any_List([2, 3, 6], i -> mod_Int(i, 2).eq_Int(1)), "any_List odd"),
+  Assertion(not(any_List([2, 4, 6], i -> mod_Int(i, 2).eq_Int(1))), "any_List no odd"),
+  Assertion(range(6).any_List(v -> v.eq_Int(5)), "range(6) does have 5"),
+  Assertion(not(range(6).any_List(v -> v.eq_Int(6))), "range(6) does not have 6"),
+  Assertion(any_List([], flag -> flag) matches False, "any_List on an empty list"),
+  Assertion([False, True, False].any_List(flag -> flag), "any_List of flags"),
+  Assertion(not([False, False].all_List(flag -> flag)), "all_List of flags"),
   Assertion(find_List([1, 2, 4], n -> mod_Int(n, 2).eq_Int(0)) matches Some(2), "first match"),
   Assertion(find_List([], n -> eq_Int(n, 1)) matches None, "empty search"),
   Assertion(find_List([0, 2], n -> eq_Int(n, 1)) matches None, "no match"),

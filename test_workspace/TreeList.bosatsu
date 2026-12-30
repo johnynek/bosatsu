@@ -77,7 +77,7 @@ def get(TreeList(trees): TreeList[a], idx: Int) -> Option[a]:
     go(trees, idx)
 
 def from_List(list: List[a]) -> TreeList[a]:
-  list.reverse().foldl_List(empty, (lst, h) -> cons(h, lst))
+  list.reverse_List().foldl_List(empty, (lst, h) -> cons(h, lst))
 
 def fold(TreeList(trees): TreeList[a], init: b, fn: (b, a) -> b) -> b:
   def loop(trees, init):
@@ -88,7 +88,7 @@ def fold(TreeList(trees): TreeList[a], init: b, fn: (b, a) -> b) -> b:
   loop(trees, init)
 
 def to_List(list: TreeList[a]) -> List[a]:
-  fold(list, [], (l, h) -> [h, *l]).reverse()
+  fold(list, [], (l, h) -> [h, *l]).reverse_List()
 
 def eq_TreeList(fn)(a, b):
   (res, remainder) = a.fold((True, b), ((current, b), h) ->

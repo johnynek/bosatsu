@@ -335,24 +335,24 @@ BValue bsts_glob_Bosatsu_l_Prog_l_swap(BValue a, BValue b)
   return bsts_prog_effect(alloc_struct2(a, b), &effect);
 }
 
-BValue bsts_glob_Bosatsu_l_Prog_l_update(BValue a, BValue b)
+BValue bsts_glob_Bosatsu_l_Prog_l_modify(BValue a, BValue b)
 {
   static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_var_update_effect);
   return bsts_prog_effect(alloc_struct2(a, b), &effect);
 }
 
-static volatile BValue bsts_prog_observe_sink = (BValue)0;
+static volatile BValue bsts_prog_black_box_sink = (BValue)0;
 
-static BValue bsts_prog_observe_effect(BValue arg)
+static BValue bsts_prog_black_box_effect(BValue arg)
 {
-  bsts_prog_observe_sink = arg;
-  bsts_prog_observe_sink = bsts_unit_value();
+  bsts_prog_black_box_sink = arg;
+  bsts_prog_black_box_sink = bsts_unit_value();
   return bsts_glob_Bosatsu_l_Prog_l_pure(bsts_unit_value());
 }
 
-BValue bsts_glob_Bosatsu_l_Prog_l_observe(BValue a)
+BValue bsts_glob_Bosatsu_l_Prog_l_black__box(BValue a)
 {
-  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_observe_effect);
+  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_prog_black_box_effect);
   return bsts_prog_effect(a, &effect);
 }
 

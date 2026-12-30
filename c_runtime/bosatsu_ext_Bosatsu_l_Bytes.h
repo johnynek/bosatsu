@@ -65,7 +65,7 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(BValue byte
   return call_fn1(default_fn, index);
 }
 
-BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes, BValue index, BValue default_fn)
+BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(BValue bytes, BValue index, BValue default_fn)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
 
@@ -155,7 +155,7 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_ends__with__Bytes(BValue bytes, BValue suffix
 BValue bsts_glob_Bosatsu_l_Bytes_l_index__of__Bytes(BValue bytes, BValue needle, BValue start);
 BValue bsts_glob_Bosatsu_l_Bytes_l_string__to__utf8__Bytes(BValue str);
 BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes);
-BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index);
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(BValue bytes, BValue index);
 
 #undef BSTS_BYTES_INLINE
 #endif

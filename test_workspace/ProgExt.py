@@ -41,13 +41,13 @@ def apply_fix(a, f): return (4, a, f)
 def effect(f): return (5, f)
 
 _pure_unit = pure(())
-_observe_sink = ()
+_black_box_sink = ()
 
-def observe(value):
+def black_box(value):
   def fn():
-    global _observe_sink
-    _observe_sink = value
-    _observe_sink = ()
+    global _black_box_sink
+    _black_box_sink = value
+    _black_box_sink = ()
     return _pure_unit
   return effect(fn)
 
@@ -99,7 +99,7 @@ def swap(var_value, new_value):
 
     return effect(fn)
 
-def update(var_value, callback):
+def modify(var_value, callback):
     def fn():
         cell = _as_bosatsu_var(var_value)
         if cell is None:
@@ -115,7 +115,7 @@ def update(var_value, callback):
     return effect(fn)
 
 _IOERR_NOT_FOUND = 0
-_IOERR_ACCESS_DENIED = 1
+_IOERR_PERMISSION_DENIED = 1
 _IOERR_ALREADY_EXISTS = 2
 _IOERR_NOT_DIRECTORY = 3
 _IOERR_IS_DIRECTORY = 4
@@ -156,7 +156,7 @@ def _ioerror_from_errno(err: Optional[int], context: str):
     if err == _errno.ENOENT:
         return _ioerr(_IOERR_NOT_FOUND, context)
     if err == _errno.EACCES:
-        return _ioerr(_IOERR_ACCESS_DENIED, context)
+        return _ioerr(_IOERR_PERMISSION_DENIED, context)
     if err == _errno.EEXIST:
         return _ioerr(_IOERR_ALREADY_EXISTS, context)
     if err == _errno.ENOTDIR:
@@ -887,7 +887,7 @@ def get_map_Bytes(bytes_value, idx, default, fn):
         return fn(_BYTE_INT64[b.data[b.offset + i]])
     return default(idx)
 
-def get_or_Bytes(bytes_value, idx, default):
+def get_or_else_Bytes(bytes_value, idx, default):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError(f"invalid Bytes value: {bytes_value!r}")
@@ -1074,7 +1074,7 @@ def utf8_Bytes_to_String(bytes_value):
     except UnicodeDecodeError:
         return _none
 
-def utf8_Char_at(bytes_value, idx):
+def get_utf8_Char_Bytes(bytes_value, idx):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
         raise ValueError("invalid Bytes value")
@@ -1538,7 +1538,7 @@ def open_file_follow(path, mode):
     return _file_effect("open_file_follow", lambda: _open_file(None, path, mode, True))
 
 def native_open_at(parent, name, mode):
-    return _file_effect("open_at", lambda: _open_file(parent, name, mode, False))
+    return _file_effect("open_file_at", lambda: _open_file(parent, name, mode, False))
 
 def _dir_path(path):
     raw = _native_path(path)
@@ -1714,13 +1714,13 @@ def list_dir(path):
 
     return effect(fn)
 
-def list_dir_at(parent):
+def list_dir_handle(parent):
     def entries():
         if os.listdir not in os.supports_fd:
             raise NotImplementedError
         names = sorted(_path_bytes(n) for n in os.listdir(_parent_fd(parent)))
         return py_to_bosatsu_list([_BosatsuBytes(n) for n in names])
-    return _file_effect("list_dir_at", entries)
+    return _file_effect("list_dir_handle", entries)
 
 def _file_stat(st):
     bits = _stat_posix_mode_bits(st)

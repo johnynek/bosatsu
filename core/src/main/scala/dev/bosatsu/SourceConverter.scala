@@ -393,7 +393,7 @@ final class SourceConverter(
     }
 
     // A dict or set literal starts from a base collection and adds each
-    // element to it with a Predef function: `add_key(dict, key, value)` or
+    // element to it with a Predef function: `add_Dict(dict, key, value)` or
     // `add_Set(set, item)`. `addArgs` gives the arguments one element passes
     // after the collection.
     def addToBase[F[_]](
@@ -1026,7 +1026,7 @@ final class SourceConverter(
       case s @ StringDecl(parts) =>
         // a single string item should be converted
         // to that thing,
-        // two or more should be converted this to concat_String([items])
+        // two or more should be converted this to concat_all_String([items])
 
         def charToString(expr: Expr[Declaration]): Expr[Declaration] = {
           val fnName: Expr[Declaration] =
@@ -1072,7 +1072,7 @@ final class SourceConverter(
             val fnName: Expr[Declaration] =
               Expr.Global(
                 PackageName.PredefName,
-                PredefNames.concat_String,
+                PredefNames.concat_all_String,
                 s
               )
 
@@ -1092,7 +1092,7 @@ final class SourceConverter(
             val pn = PackageName.PredefName
             val Empty: Expr[Declaration] = Expr.Global(pn, PredefNames.EmptyList, l)
             val consFn = Expr.Global[Declaration](pn, PredefNames.NonEmptyList, l)
-            val concatFn = Expr.Global[Declaration](pn, PredefNames.concat, l)
+            val concatFn = Expr.Global[Declaration](pn, PredefNames.concat_List, l)
             def cons(
                 head: Expr[Declaration],
                 tail: Expr[Declaration]
@@ -1194,7 +1194,7 @@ final class SourceConverter(
           dict,
           updateFrom,
           PredefName.value("string_Dict"),
-          PredefName.value("add_key")
+          PredefName.value("add_Dict")
         ) { case KVPair(k, v) => k :: v :: Nil }
       case l @ SetDecl(set, updateFrom) =>
         addToBase[Id](

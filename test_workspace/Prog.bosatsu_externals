@@ -4,9 +4,9 @@
     raise_error: ProgExt.raise_error,
     flat_map: ProgExt.flat_map,
     recover: ProgExt.recover,
-    observe: ProgExt.observe,
+    black_box: ProgExt.black_box,
     new_var: ProgExt.new_var,
-    update: ProgExt.update,
+    modify: ProgExt.modify,
     set: ProgExt.set,
     get: ProgExt.get,
     swap: ProgExt.swap,
@@ -89,7 +89,7 @@
     native_open_dir: ProgExt.native_open_dir,
     native_open_dir_at: ProgExt.native_open_dir_at,
     list_dir: ProgExt.list_dir,
-    list_dir_at: ProgExt.list_dir_at,
+    list_dir_handle: ProgExt.list_dir_handle,
     native_create_dir: ProgExt.native_create_dir,
     native_create_dir_at: ProgExt.native_create_dir_at,
     native_remove: ProgExt.remove_path,
@@ -119,7 +119,7 @@
     bytes_to_hex_String: ProgExt.bytes_to_hex_String,
     cmp_Bytes: ProgExt.cmp_Bytes,
     get_map_Bytes: ProgExt.get_map_Bytes,
-    get_or_Bytes: ProgExt.get_or_Bytes,
+    get_or_else_Bytes: ProgExt.get_or_else_Bytes,
     get_le16_or_Bytes: ProgExt.get_le16_or_Bytes,
     get_be16_or_Bytes: ProgExt.get_be16_or_Bytes,
     get_le32_or_Bytes: ProgExt.get_le32_or_Bytes,
@@ -136,7 +136,7 @@
     index_of_Bytes: ProgExt.index_of_Bytes,
     string_to_utf8_Bytes: ProgExt.string_to_utf8_Bytes,
     utf8_Bytes_to_String: ProgExt.utf8_Bytes_to_String,
-    utf8_Char_at: ProgExt.utf8_Char_at
+    get_utf8_Char_Bytes: ProgExt.get_utf8_Char_Bytes
   },
   Bosatsu/Num/Float64: {
     float32_bits_to_Float64: ProgExt.float32_bits_to_Float64,

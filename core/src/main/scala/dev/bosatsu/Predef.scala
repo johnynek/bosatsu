@@ -110,8 +110,8 @@ object Predef {
         FfiCall.Fn4(PredefImpl.get_map_Bytes(_, _, _, _))
       )
       .add(
-        BytesPackage.external("get_or_Bytes"),
-        FfiCall.Fn3(PredefImpl.get_or_Bytes(_, _, _))
+        BytesPackage.external("get_or_else_Bytes"),
+        FfiCall.Fn3(PredefImpl.get_or_else_Bytes(_, _, _))
       )
       .add(
         BytesPackage.external("get_le16_or_Bytes"),
@@ -178,8 +178,8 @@ object Predef {
         FfiCall.Fn1(PredefImpl.utf8_Bytes_to_String(_))
       )
       .add(
-        BytesPackage.external("utf8_Char_at"),
-        FfiCall.Fn2(PredefImpl.utf8_Char_at(_, _))
+        BytesPackage.external("get_utf8_Char_Bytes"),
+        FfiCall.Fn2(PredefImpl.get_utf8_Char_Bytes(_, _))
       )
 
   private def addIoCoreExternals(externals: Externals): Externals =
@@ -196,8 +196,8 @@ object Predef {
       .add(PredefName.external("addf"), FfiCall.Fn2(PredefImpl.addf(_, _)))
       .add(PredefName.external("div"), FfiCall.Fn2(PredefImpl.div(_, _)))
       .add(
-        PredefName.external("div_mod"),
-        FfiCall.Fn2(PredefImpl.div_mod(_, _))
+        PredefName.external("divmod"),
+        FfiCall.Fn2(PredefImpl.divmod(_, _))
       )
       .add(PredefName.external("divf"), FfiCall.Fn2(PredefImpl.divf(_, _)))
       .add(PredefName.external("sub"), FfiCall.Fn2(PredefImpl.sub(_, _)))
@@ -260,8 +260,8 @@ object Predef {
         FfiCall.Fn2(PredefImpl.cmp_String(_, _))
       )
       .add(
-        PredefName.external("concat_String"),
-        FfiCall.Fn1(PredefImpl.concat_String(_))
+        PredefName.external("concat_all_String"),
+        FfiCall.Fn1(PredefImpl.concat_all_String(_))
       )
       .add(
         PredefName.external("char_to_String"),
@@ -336,8 +336,8 @@ object Predef {
         FfiCall.Fn4(PredefImpl.get_map_Array(_, _, _, _))
       )
       .add(
-        ArrayPackage.external("get_or_Array"),
-        FfiCall.Fn3(PredefImpl.get_or_Array(_, _, _))
+        ArrayPackage.external("get_or_else_Array"),
+        FfiCall.Fn3(PredefImpl.get_or_else_Array(_, _, _))
       )
       .add(
         ArrayPackage.external("foldl_with_index_Array"),
@@ -500,7 +500,7 @@ object Predef {
         FfiCall.Fn1(PredefImpl.tanh_Float64(_))
       )
       .add(
-        Float64Package.external("copy_sign"),
+        Float64Package.external("copysign"),
         FfiCall.Fn2(PredefImpl.copySign_Float64(_, _))
       )
       .add(
@@ -662,16 +662,16 @@ object Predef {
         FfiCall.Fn2(PredefImpl.prog_recover(_, _))
       )
       .add(
-        ProgPackage.external("observe"),
-        FfiCall.Fn1(PredefImpl.prog_observe(_))
+        ProgPackage.external("black_box"),
+        FfiCall.Fn1(PredefImpl.prog_black_box(_))
       )
       .add(
         ProgPackage.external("new_var"),
         FfiCall.Fn1(PredefImpl.prog_new_var(_))
       )
       .add(
-        ProgPackage.external("update"),
-        FfiCall.Fn2(PredefImpl.prog_var_update(_, _))
+        ProgPackage.external("modify"),
+        FfiCall.Fn2(PredefImpl.prog_var_modify(_, _))
       )
       .add(
         ProgPackage.external("set"),
@@ -1169,7 +1169,7 @@ object PredefImpl {
   def div(a: Value, b: Value): Value =
     VInt(divBigInteger(i(a), i(b)))
 
-  def div_mod(a: Value, b: Value): Value = {
+  def divmod(a: Value, b: Value): Value = {
     val (div, mod) = divModBigInteger(i(a), i(b))
     Value.Tuple(VInt(div), VInt(mod))
   }
@@ -1483,7 +1483,7 @@ object PredefImpl {
   def prog_apply_fix(a: Value, fn: Value): Value =
     SumValue(ProgTagApplyFix, ProductValue.fromList(a :: fn :: Nil))
 
-  def prog_observe(a: Value): Value =
+  def prog_black_box(a: Value): Value =
     prog_effect(
       a,
       observed => {
@@ -1520,7 +1520,7 @@ object PredefImpl {
       (cell, value) => prog_pure(asVar(cell).getAndSet(value))
     )
 
-  def prog_var_update(cellValue: Value, fn: Value): Value =
+  def prog_var_modify(cellValue: Value, fn: Value): Value =
     prog_effect2(
       cellValue,
       fn,
@@ -1625,7 +1625,7 @@ object PredefImpl {
     }
 
   private val IOErrorTagNotFound = 0
-  private val IOErrorTagAccessDenied = 1
+  private val IOErrorTagPermissionDenied = 1
   private val IOErrorTagAlreadyExists = 2
   private val IOErrorTagNotDirectory = 3
   private val IOErrorTagNotEmpty = 5
@@ -1885,7 +1885,7 @@ object PredefImpl {
       case _: NoSuchFileException =>
         ioerror_known(IOErrorTagNotFound, context)
       case _: AccessDeniedException | _: SecurityException =>
-        ioerror_known(IOErrorTagAccessDenied, context)
+        ioerror_known(IOErrorTagPermissionDenied, context)
       case _: FileAlreadyExistsException =>
         ioerror_known(IOErrorTagAlreadyExists, context)
       case _: NotDirectoryException =>
@@ -3016,8 +3016,8 @@ object PredefImpl {
       )
     }
 
-  def prog_core_list_dir_at(parent: Value): Value =
-    fileEffect("list_dir_at") {
+  def prog_core_list_dir_handle(parent: Value): Value =
+    fileEffect("list_dir_handle") {
       directory(parent).map { d =>
         val stream =
           d.newDirectoryStream(JPath.of("."), LinkOption.NOFOLLOW_LINKS)
@@ -3119,7 +3119,7 @@ object PredefImpl {
     )
 
   def prog_core_open_at(parent: Value, name: Value, mode: Value): Value =
-    fileEffect("open_at")(
+    fileEffect("open_file_at")(
       directory(parent).flatMap(d =>
         openChannel(Some(d), name, mode, follow = false)
       )
@@ -4234,7 +4234,7 @@ object PredefImpl {
     }
   }
 
-  def get_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
+  def get_or_else_Bytes(bytesValue: Value, index: Value, default: Value): Value =
     get_map_Bytes(bytesValue, index, default, FnValue.identity)
 
   // The caller has checked that the whole word is in the visible slice.
@@ -4483,7 +4483,7 @@ object PredefImpl {
     }
   }
 
-  def utf8_Char_at(bytesValue: Value, index: Value): Value = {
+  def get_utf8_Char_Bytes(bytesValue: Value, index: Value): Value = {
     val bytes = asBytes(bytesValue)
     inRangeInt64Index(asInt64(index), bytes.len) match {
       case Some(idx) =>
@@ -4559,7 +4559,7 @@ object PredefImpl {
     }
   }
 
-  def get_or_Array(array: Value, index: Value, default: Value): Value =
+  def get_or_else_Array(array: Value, index: Value, default: Value): Value =
     {
       val arr = asArray(array)
       val idx = asInt64(index)
@@ -5031,9 +5031,9 @@ object PredefImpl {
   }
 
   def char_List_to_String(chars: Value): Value =
-    concat_String(chars)
+    concat_all_String(chars)
 
-  def concat_String(items: Value): Value = {
+  def concat_all_String(items: Value): Value = {
     val result = new StringBuilder
     VList.foreach(items)(item => result.append(Str.get(item)): Unit)
     Str(result.toString)

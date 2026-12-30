@@ -1808,7 +1808,7 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("div_mod"),
+            PredefName.value("divmod"),
             (
               { input =>
                 Env.onLast2(input.head, input.tail.head) { (a, b) =>
@@ -2043,7 +2043,7 @@ object PythonGen {
             )
           ),
           (
-            PredefNames.concat_String,
+            PredefNames.concat_all_String,
             (
               { input =>
                 Env.onLastM(input.head) { listOfStrings =>
@@ -2475,7 +2475,7 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("get_or_Array"),
+            ReservedPackage.Array.value("get_or_else_Array"),
             (
               { input =>
                 Env.onLastsM(input) {
@@ -3575,7 +3575,7 @@ object PythonGen {
           (ReservedPackage.Float64.value("tan"), (tanFn, 1)),
           (ReservedPackage.Float64.value("tanh"), (unaryMath("tanh"), 1)),
           (
-            ReservedPackage.Float64.value("copy_sign"),
+            ReservedPackage.Float64.value("copysign"),
             (binaryMath("copysign"), 2)
           ),
           (ReservedPackage.Float64.value("is_nan"), (unaryMath("isnan"), 1)),

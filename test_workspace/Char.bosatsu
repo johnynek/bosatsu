@@ -30,14 +30,14 @@ export (
   is_ascii_whitespace,
   is_ascii_control,
   is_ascii_punctuation,
-  to_ascii_lower_case,
-  to_ascii_upper_case,
+  to_ascii_lower,
+  to_ascii_upper,
   eq_ignore_ascii_case,
   string_to_Char_List,
   char_List_to_Int_List,
   int_List_to_Char_List,
-  string_to_Int_List,
-  int_List_to_String,
+  string_to_code_point_List,
+  code_point_List_to_String,
 )
 
 # Returns the Unicode code point of `c`. This is `char_to_Int` from Predef.
@@ -239,7 +239,7 @@ def shift_ascii(c: Char, delta: Int) -> Char:
 
 # Returns the lowercase form of `c` if it is one of `A` through `Z`. Returns
 # any other character unchanged, including letters that are not ASCII.
-def to_ascii_lower_case(c: Char) -> Char:
+def to_ascii_lower(c: Char) -> Char:
   if is_ascii_upper(c):
     shift_ascii(c, ascii_lower_delta)
   else:
@@ -247,7 +247,7 @@ def to_ascii_lower_case(c: Char) -> Char:
 
 # Returns the uppercase form of `c` if it is one of `a` through `z`. Returns
 # any other character unchanged, including letters that are not ASCII.
-def to_ascii_upper_case(c: Char) -> Char:
+def to_ascii_upper(c: Char) -> Char:
   if is_ascii_lower(c):
     shift_ascii(c, 0.sub(ascii_lower_delta))
   else:
@@ -258,8 +258,8 @@ def to_ascii_upper_case(c: Char) -> Char:
 # are not ASCII.
 def eq_ignore_ascii_case(left: Char, right: Char) -> Bool:
   eq_Int(
-    char_to_Int(to_ascii_lower_case(left)),
-    char_to_Int(to_ascii_lower_case(right))
+    char_to_Int(to_ascii_lower(left)),
+    char_to_Int(to_ascii_lower(right))
   )
 
 # Returns the characters of `s`, in order. The length of the result is
@@ -268,7 +268,7 @@ def string_to_Char_List(s: String) -> List[Char]:
   def loop(remaining: String, rev_chars: List[Char]) -> List[Char]:
     loop remaining:
       case "":
-        rev_chars.reverse()
+        rev_chars.reverse_List()
       case "$.{c}${tail}":
         loop(tail, [c, *rev_chars])
 
@@ -285,7 +285,7 @@ def int_List_to_Char_List(code_points: List[Int]) -> Option[List[Char]]:
   def loop(rest: List[Int], rev_chars: List[Char]) -> Option[List[Char]]:
     loop rest:
       case []:
-        Some(rev_chars.reverse())
+        Some(rev_chars.reverse_List())
       case [head, *tail]:
         match int_to_Char(head):
           case Some(c):
@@ -296,14 +296,14 @@ def int_List_to_Char_List(code_points: List[Int]) -> Option[List[Char]]:
   loop(code_points, [])
 
 # Returns the Unicode code point of each character of `s`, in order.
-# `int_List_to_String` turns the result back into `Some(s)`.
-def string_to_Int_List(s: String) -> List[Int]:
+# `code_point_List_to_String` turns the result back into `Some(s)`.
+def string_to_code_point_List(s: String) -> List[Int]:
   char_List_to_Int_List(string_to_Char_List(s))
 
 # Returns `Some` of the string whose characters have the Unicode code points
 # in `code_points`, in order. Returns `None` if any item is not a code point
 # that `int_to_Char` accepts.
-def int_List_to_String(code_points: List[Int]) -> Option[String]:
+def code_point_List_to_String(code_points: List[Int]) -> Option[String]:
   match int_List_to_Char_List(code_points):
     case Some(chars):
       Some(char_List_to_String(chars))
@@ -330,7 +330,7 @@ def range_Char(start: Char, end: Char) -> List[Char]:
           [c, *rev_chars]
         case None:
           rev_chars
-    ).reverse()
+    ).reverse_List()
 
 def max_char_round_trip() -> Bool:
   match int_to_Char(max_scalar_value):
@@ -469,10 +469,10 @@ ascii_tests = TestSuite("ascii tests", [
   Assertion(is_ascii_punctuation(.'~'), "ascii punctuation ~"),
   Assertion(is_ascii_punctuation(.'A') matches False, "ascii punctuation false"),
 
-  Assertion(to_ascii_lower_case(.'Q') matches .'q', "lower Q"),
-  Assertion(to_ascii_lower_case(.'q') matches .'q', "lower q"),
-  Assertion(to_ascii_upper_case(.'q') matches .'Q', "upper q"),
-  Assertion(to_ascii_upper_case(.'Q') matches .'Q', "upper Q"),
+  Assertion(to_ascii_lower(.'Q') matches .'q', "lower Q"),
+  Assertion(to_ascii_lower(.'q') matches .'q', "lower q"),
+  Assertion(to_ascii_upper(.'q') matches .'Q', "upper q"),
+  Assertion(to_ascii_upper(.'Q') matches .'Q', "upper Q"),
 
   Assertion(eq_ignore_ascii_case(.'A', .'a'), "eq_ignore_ascii_case true"),
   Assertion(eq_ignore_ascii_case(.'A', .'b') matches False, "eq_ignore_ascii_case false"),
@@ -488,9 +488,9 @@ interop_tests = TestSuite("interop tests", [
   Assertion(int_List_to_Char_List([104, 105, 128075]) matches Some([.'h', .'i', .'👋']), "int_List_to_Char_List"),
   Assertion(int_List_to_Char_List([55296]) matches None, "int_List_to_Char_List invalid"),
 
-  Assertion(string_to_Int_List("A👋") matches [65, 128075], "string_to_Int_List"),
-  Assertion(int_List_to_String([65, 128075]) matches Some("A👋"), "int_List_to_String"),
-  Assertion(int_List_to_String([55296]) matches None, "int_List_to_String invalid"),
+  Assertion(string_to_code_point_List("A👋") matches [65, 128075], "string_to_code_point_List"),
+  Assertion(code_point_List_to_String([65, 128075]) matches Some("A👋"), "code_point_List_to_String"),
+  Assertion(code_point_List_to_String([55296]) matches None, "code_point_List_to_String invalid"),
 ])
 
 cmp_range_tests = TestSuite("cmp/range tests", [

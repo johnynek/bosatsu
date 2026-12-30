@@ -24,7 +24,7 @@ object JsonCursorSpike {
       .strictToValidated.fold(errs => sys.error(errs.toList.mkString("\n")), identity)
     val c = ClangGen(pm).renderMain(
       PackageName.parts("Bosatsu", "Json"),
-      Identifier.Name("parse_Json"),
+      Identifier.Name("string_to_Json"),
       Code.Ident("run_main")
     ).fold(err => sys.error(err.toString), _.render(120))
     val _ = Files.writeString(out.resolve("Json.bosatsu"), source)

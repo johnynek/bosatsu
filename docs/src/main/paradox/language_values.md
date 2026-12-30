@@ -110,7 +110,7 @@ don't replace. The original dictionary stays unchanged.
 
 ```bosatsu
 updated = {"dog": 13, "cat": 5, ..ages}
-# updated.items() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
+# updated.items_Dict() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
 ```
 
 For integer keys, start with `int_Dict`. Both `int_Dict` and `string_Dict`
@@ -120,10 +120,10 @@ are available from Predef and can hold values of any one type.
 names = {1: "one", 2: "two", ..int_Dict}
 squares = {i: mul(i, i) for i in range(5), ..int_Dict}
 odds = {
-  i: v for (i, v) in squares.items() if eq_Int(mod_Int(i, 2), 1),
+  i: v for (i, v) in squares.items_Dict() if eq_Int(mod_Int(i, 2), 1),
   ..int_Dict
 }
-# odds.items() is [(1, 1), (3, 9)]
+# odds.items_Dict() is [(1, 1), (3, 9)]
 ```
 
 Write at most one `..base`, after one or more entries or after the entire
@@ -138,7 +138,7 @@ you can reverse the order of integer keys by swapping the arguments to
 ```bosatsu
 descending = Order((x, y) -> cmp_Int(y, x))
 codes = {200: "OK", 404: "Missing", ..empty_Dict(descending)}
-# codes.items() is [(404, "Missing"), (200, "OK")]
+# codes.items_Dict() is [(404, "Missing"), (200, "OK")]
 ```
 
 Other empty dictionaries are available as imports.
@@ -149,7 +149,7 @@ from Bosatsu/Num/Int64 import int64_Dict
 from Bosatsu/Num/Float64 import float64_Dict
 ```
 
-Entries are inserted into the base in order, exactly like chained `add_key`
+Entries are inserted into the base in order, exactly like chained `add_Dict`
 calls. When the ordering compares two keys as equal, the later value
 replaces the earlier one. A comprehension inserts in iteration order and
 skips entries excluded by its filter. All three of these map `"k"` to `2`.
@@ -157,7 +157,7 @@ skips entries excluded by its filter. All three of these map `"k"` to `2`.
 ```bosatsu
 literal = {"k": 1, "k": 2}
 comprehension = {"k": n for n in [1, 2]}
-explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+explicit = empty_Dict(string_Order).add_Dict("k", 1).add_Dict("k", 2)
 ```
 
 Earlier versions kept the first value when a literal repeated a key, while
@@ -165,13 +165,13 @@ comprehensions kept the last. A literal that relied on that should drop its
 later duplicate entries.
 
 To add or remove a whole list at once, use `add_all_Dict` and
-`remove_all_Dict`. Each gives the same result as a chain of `add_key` or
-`remove_key` calls. Removing a key that has no entry changes nothing.
+`remove_all_Dict`. Each gives the same result as a chain of `add_Dict` or
+`remove_Dict` calls. Removing a key that has no entry changes nothing.
 
 ```bosatsu
 more_ages = ages.add_all_Dict([("cat", 5), ("dog", 13)])
 fewer_ages = more_ages.remove_all_Dict(["mammoth", "emu"])
-# fewer_ages.items() is [("cat", 5), ("dog", 13)]
+# fewer_ages.items_Dict() is [("cat", 5), ("dog", 13)]
 ```
 
 `ages.length_Dict()` is the number of entries. A dictionary keeps its
@@ -183,7 +183,7 @@ filter one dictionary.
 
 ```bosatsu
 from Bosatsu/Dict import (keys_Dict, values_Dict, contains_Dict, get_or_Dict,
-  filter_Dict, union_Dict, intersection_Dict, difference_Dict,
+  get_or_else_Dict, filter_Dict, union_Dict, intersection_Dict, difference_Dict,
   symmetric_difference_Dict, is_subset_Dict, eq_Dict)
 
 animals = ages.keys_Dict()
@@ -192,25 +192,28 @@ years = ages.values_Dict()
 # years is [12, 4000]
 has_dog = ages.contains_Dict("dog")
 # has_dog is True
-emu_age = ages.get_or_Dict("emu", _ -> 0)
+emu_age = ages.get_or_Dict("emu", 0)
 # emu_age is 0
+emu_name_length = ages.get_or_else_Dict("emu", length_String)
+# emu_name_length is 3
 ancient = ages.filter_Dict((_, age) -> cmp_Int(age, 100) matches GT)
-# ancient.items() is [("mammoth", 4000)]
+# ancient.items_Dict() is [("mammoth", 4000)]
 ```
 
-`get_or_Dict` calls its last argument with the key only when the key has
-no entry. The rest combine two dictionaries by their keys.
+`get_or_Dict` returns its last argument when the key has no entry.
+`get_or_else_Dict` takes a function instead and calls it with the key, only
+in that case. The rest combine two dictionaries by their keys.
 
 ```bosatsu
 pets = {"dog": 13, "cat": 5}
 all_ages = union_Dict(ages, pets)
-# all_ages.items() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
+# all_ages.items_Dict() is [("cat", 5), ("dog", 13), ("mammoth", 4000)]
 shared = intersection_Dict(ages, pets)
-# shared.items() is [("dog", 12)]
+# shared.items_Dict() is [("dog", 12)]
 wild = difference_Dict(ages, pets)
-# wild.items() is [("mammoth", 4000)]
+# wild.items_Dict() is [("mammoth", 4000)]
 unshared = symmetric_difference_Dict(ages, pets)
-# unshared.items() is [("cat", 5), ("mammoth", 4000)]
+# unshared.items_Dict() is [("cat", 5), ("mammoth", 4000)]
 wild_is_part = is_subset_Dict(eq_Int)(wild, ages)
 # wild_is_part is True
 same_entries = eq_Dict(eq_Int)(shared, {"dog": 12})
@@ -326,15 +329,6 @@ Intersection, difference and `is_subset_Set` walk the smaller set and
 search the larger one. `union_Set` and `symmetric_difference_Set` update
 the left set once for every item of the right one, so put the smaller set
 on the right.
-
-`Bosatsu/Json` has a constructor that is also named `Set`. An import
-replaces the Predef name, so a package with `from Bosatsu/Json import Set`
-cannot write the type `Set[Int]`. Set literals and the functions above
-still work there. To write the type, rename one of the two.
-
-```bosatsu
-from Bosatsu/Json import Set as Present
-```
 
 ## Bindings
 

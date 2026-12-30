@@ -935,19 +935,19 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     }
   }
 
-  test("clang gen includes Bosatsu/Prog observe external when referenced") {
+  test("clang gen includes Bosatsu/Prog black_box external when referenced") {
     val predefIface = Package.interfaceOf(PackageMap.predefCompiled)
 
     val progSrc =
       """package Bosatsu/Prog
         |
-        |export Prog(), ProgTest(), pure, observe, await
+        |export Prog(), ProgTest(), pure, black_box, await
         |
         |external type Prog[e: +*, a: +*]
         |
         |external def pure[a](a: a) -> forall e. Prog[e, a]
         |external def flat_map[e, a, b](prog: Prog[e, a], fn: a -> Prog[e, b]) -> Prog[e, b]
-        |external def observe[a](a: a) -> forall e. Prog[e, Unit]
+        |external def black_box[a](a: a) -> forall e. Prog[e, Unit]
         |
         |def await(p, fn): p.flat_map(fn)
         |
@@ -961,10 +961,10 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val rootSrc =
       """package Root/Main
         |
-        |from Bosatsu/Prog import ProgTest, pure, observe, await
+        |from Bosatsu/Prog import ProgTest, pure, black_box, await
         |
         |tests = ProgTest(_ ->
-        |  observe("probe").await(_ -> pure(Assertion(True, "ok")))
+        |  black_box("probe").await(_ -> pure(Assertion(True, "ok")))
         |)
         |""".stripMargin
 
@@ -1013,7 +1013,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       ClangGen(rootDl).renderTests(values) match {
         case Right(doc) =>
           val rendered = doc.render(120)
-          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_observe"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_black__box"), rendered)
         case Left(err) =>
           fail(err.display.render(80))
       }
@@ -1031,13 +1031,13 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val rootSrc =
       """package Root/Main
         |
-        |from Bosatsu/Prog import ProgTest, await, get, new_var, pure, set, swap, update
+        |from Bosatsu/Prog import ProgTest, await, get, modify, new_var, pure, set, swap
         |
         |tests = ProgTest(_ -> (
         |  v <- new_var(0).await()
         |  _ <- set(v, 1).await()
         |  _ <- swap(v, 2).await()
-        |  _ <- update(v, _ -> (3, ())).await()
+        |  _ <- modify(v, _ -> (3, ())).await()
         |  n <- get(v).await()
         |  pure(Assertion(n matches 3, "ok"))
         |))
@@ -1091,7 +1091,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
           assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_new__var"), rendered)
           assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_set"), rendered)
           assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_swap"), rendered)
-          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_update"), rendered)
+          assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_modify"), rendered)
           assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_get"), rendered)
         case Left(err) =>
           fail(err.display.render(80))

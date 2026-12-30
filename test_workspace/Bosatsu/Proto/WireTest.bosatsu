@@ -1,7 +1,7 @@
 package Bosatsu/Proto/WireTest
 
 from Bosatsu/Bytes import bytes_to_Int_List, int_List_to_Bytes as bytes, length_Bytes
-from Bosatsu/List import eq_List, for_all_List
+from Bosatsu/List import eq_List, all_List
 from Bosatsu/Num/Int64 import (
   eq_Int64,
   int64_to_Int as signed,
@@ -27,16 +27,16 @@ from Bosatsu/Proto/Wire import (
   decode_sint32,
   decode_sint64,
   decode_uint32,
-  encode_double_bits,
+  encode_double,
   encode_enum,
-  encode_fixed32,
-  encode_fixed64,
-  encode_float_bits,
+  fixed32_to_Bytes,
+  fixed64_to_Bytes,
+  encode_float,
   encode_int32,
   encode_sint32,
   encode_sint64,
   encode_uint32,
-  encode_varint_u64,
+  varint_to_Bytes,
   field_length_delimited,
   field_varint,
 )
@@ -55,7 +55,7 @@ def check_varint(value, data, name):
       and(eq_Int64(bits, value), eq_Int64(next, 1i64))
     case _: False
   TestSuite(name, [
-    Assertion(eq_List(eq_Int)(bytes_to_Int_List(encode_varint_u64(value)), data), "encoding"),
+    Assertion(eq_List(eq_Int)(bytes_to_Int_List(varint_to_Bytes(value)), data), "encoding"),
     Assertion(eq_Option(eq_List(eq_Int64))(packed, Some([value, 1i64])), "packed"),
     Assertion(field_ok, "fields"),
   ])
@@ -64,7 +64,7 @@ nine = replicate_List(128, 9)
 all_ones = [*replicate_List(255, 9), 1]
 max_field = 0x1fffffff
 fixed_fields = bytes([10, 0, 13, 1, 2, 3, 4, 9, 1, 2, 3, 4, 5, 6, 7, 8])
-fixed64_bytes = bytes_to_Int_List(encode_fixed64(0x8877665544332211i64))
+fixed64_bytes = bytes_to_Int_List(fixed64_to_Bytes(0x8877665544332211i64))
 
 # Include a terminator after byte ten so a reader cannot pass the test
 # just by rejecting a truncated input. A tag starting with 136 would
@@ -83,7 +83,7 @@ tests = TestSuite("Protobuf wire", [
   reject_varint([*nine, 128, 0], "eleven bytes even for zero"),
   reject_varint([128], "missing terminator"),
   Assertion(
-    for_all_List(range(254), n -> rejects_tenth_byte(n.add(2))),
+    all_List(range(254), n -> rejects_tenth_byte(n.add(2))),
     "all illegal tenth bytes"
   ),
   check_varint(0i64, [0], "zero"),
@@ -110,7 +110,7 @@ tests = TestSuite("Protobuf wire", [
     decode_fields(fixed_fields) matches Some([(1, LengthDelimited(_)), (1, Fixed32(_)), (1, Fixed64(_))]),
     "empty payload advances to next field"
   ),
-  Assertion(bytes_to_Int_List(encode_fixed32(0x123456789i64)) matches [137, 103, 69, 35], "fixed32 low bytes"),
+  Assertion(bytes_to_Int_List(fixed32_to_Bytes(0x123456789i64)) matches [137, 103, 69, 35], "fixed32 low bytes"),
   Assertion(
     fixed64_bytes matches [17, 34, 51, 68, 85, 102, 119, 136],
     "fixed64 little endian"
@@ -126,10 +126,10 @@ tests = TestSuite("Protobuf wire", [
   Assertion(signed(encode_sint64(min_value_Int64)) matches -1, "ZigZag int64 min"),
   Assertion(eq_Int64(decode_sint64(-1i64), min_value_Int64), "ZigZag high bit"),
   Assertion(decode_bool(min_value_Int64), "bool uses all 64 bits"),
-  Assertion(decode_float(encode_float_bits(16777217.0)) matches 16777216.0, "binary32 rounds to even"),
-  Assertion(decode_double(encode_double_bits(16777217.0)) matches 16777217.0, "binary64 retains precision"),
-  Assertion(eq_Int64(encode_double_bits(decode_double(min_value_Int64)), min_value_Int64), "double negative zero"),
-  Assertion(signed(encode_float_bits(decode_float(0x80000000i64))) matches 2147483648, "float negative zero"),
+  Assertion(decode_float(encode_float(16777217.0)) matches 16777216.0, "binary32 rounds to even"),
+  Assertion(decode_double(encode_double(16777217.0)) matches 16777217.0, "binary64 retains precision"),
+  Assertion(eq_Int64(encode_double(decode_double(min_value_Int64)), min_value_Int64), "double negative zero"),
+  Assertion(signed(encode_float(decode_float(0x80000000i64))) matches 2147483648, "float negative zero"),
   Assertion(
     match decode_fields(field_length_delimited(1, bytes(replicate_List(1, 65536)))):
       case Some([(1, LengthDelimited(payload))]): eq_Int64(length_Bytes(payload), 65536i64)

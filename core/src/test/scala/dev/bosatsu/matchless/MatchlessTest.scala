@@ -690,7 +690,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
       ident: Identifier
   ): Eval[Value] =
     (from, pack, ident) match {
-      case ((), PackageName.PredefName, Identifier.Name("reverse")) =>
+      case ((), PackageName.PredefName, Identifier.Name("reverse_List")) =>
         Eval.now(
           Value.FnValue {
             case NonEmptyList(list, Nil) =>
@@ -698,7 +698,7 @@ class MatchlessTest extends munit.ScalaCheckSuite {
                 case Some(items) =>
                   Value.VList(items.reverse)
                 case None =>
-                  fail(s"expected list argument to reverse, got: $list")
+                  fail(s"expected list argument to reverse_List, got: $list")
               }
             case args =>
               fail(s"unexpected reverse args: $args")
@@ -714,23 +714,23 @@ class MatchlessTest extends munit.ScalaCheckSuite {
       ident: Identifier
   ): Eval[Value] =
     (from, pack, ident) match {
-      case ((), PackageName.PredefName, Identifier.Name("reverse")) =>
+      case ((), PackageName.PredefName, Identifier.Name("reverse_List")) =>
         matchlessEvalResolveReverseOnly(from, pack, ident)
-      case ((), PackageName.PredefName, Identifier.Name("concat_String")) =>
+      case ((), PackageName.PredefName, Identifier.Name("concat_all_String")) =>
         Eval.now(
           Value.FnValue {
             case NonEmptyList(list, Nil) =>
               val strs =
                 Value.VList
                   .unapply(list)
-                  .getOrElse(fail(s"expected list argument to concat_String, got: $list"))
+                  .getOrElse(fail(s"expected list argument to concat_all_String, got: $list"))
                   .map {
                     case Value.Str(str) => str
-                    case other          => fail(s"expected string in concat_String list, got: $other")
+                    case other          => fail(s"expected string in concat_all_String list, got: $other")
                   }
               Value.Str(strs.mkString)
             case args =>
-              fail(s"unexpected concat_String args: $args")
+              fail(s"unexpected concat_all_String args: $args")
           }
         )
       case ((), PackageName.PredefName, Identifier.Name("char_to_String")) =>
@@ -4383,7 +4383,7 @@ def char_then_literal(s):
 
 def segment_with_literal(s):
   match s:
-    case "${_}$.{c}bar${_}$.{d}": concat_String([char_to_String(c), char_to_String(d)])
+    case "${_}$.{c}bar${_}$.{d}": concat_all_String([char_to_String(c), char_to_String(d)])
     case _: "#"
 """
     val calls =
@@ -4479,8 +4479,8 @@ def guard_retry(s):
 
     def resolve(from: Unit, pack: PackageName, ident: Identifier): Eval[Value] =
       (pack, ident) match {
-        case (PackageName.PredefName, Identifier.Name("concat_String")) =>
-          Eval.now(fail("a string search called concat_String"))
+        case (PackageName.PredefName, Identifier.Name("concat_all_String")) =>
+          Eval.now(fail("a string search called concat_all_String"))
         case _ =>
           matchlessEvalResolveReverseAndStrings(from, pack, ident)
       }
@@ -4646,7 +4646,7 @@ def literal_prefix_tail(s):
 
 def head_char_capture(s):
   match s:
-    case "$.{h}${t}": concat_String([char_to_String(h), ":", t])
+    case "$.{h}${t}": concat_all_String([char_to_String(h), ":", t])
     case _: "#"
 
 def head_char_wild(s):
@@ -4662,12 +4662,12 @@ def glob_char_has_mid_z(s):
 
 def glob_char_capture(s):
   match s:
-    case "${left}$.{mid}z": concat_String([left, ":", char_to_String(mid)])
+    case "${left}$.{mid}z": concat_all_String([left, ":", char_to_String(mid)])
     case _: "#"
 
 def glob_char_only_capture(s):
   match s:
-    case "${left}$.{mid}": concat_String([left, ":", char_to_String(mid)])
+    case "${left}$.{mid}": concat_all_String([left, ":", char_to_String(mid)])
     case _: "#"
 
 def glob_lit_has_xyz(s):
@@ -4801,7 +4801,7 @@ def prefix_before_f(s):
 def seg_final_char_some(s):
   match s:
     case "${a}foo${b}$.{c}bar${d}":
-      concat_String([a, ":", b, ":", char_to_String(c), ":", d])
+      concat_all_String([a, ":", b, ":", char_to_String(c), ":", d])
     case _: "#"
 
 def seg_final_char_wild(s):
@@ -4810,7 +4810,7 @@ def seg_final_char_wild(s):
 def seg_final_char_none(s):
   match s:
     case "${a}foo${b}$.{c}":
-      concat_String([a, ":", b, ":", char_to_String(c)])
+      concat_all_String([a, ":", b, ":", char_to_String(c)])
     case _: "#"
 
 def seg_final_char_none_wild(s):
@@ -4819,7 +4819,7 @@ def seg_final_char_none_wild(s):
 def seg_leading_char_some(s):
   match s:
     case "${a}$.{c}bar${d}baz${e}":
-      concat_String([a, ":", char_to_String(c), ":", d, ":", e])
+      concat_all_String([a, ":", char_to_String(c), ":", d, ":", e])
     case _: "#"
 
 def seg_leading_char_wild(s):
@@ -4828,19 +4828,19 @@ def seg_leading_char_wild(s):
 def seg_leading_literal_char_tail_some(s):
   match s:
     case "${a}foo$.{c}${b}x${d}":
-      concat_String([a, ":", char_to_String(c), ":", b, ":", d])
+      concat_all_String([a, ":", char_to_String(c), ":", b, ":", d])
     case _: "#"
 
 def seg_leading_literal_retry(s):
   match s:
     case "${a}foo$.{c}bar${d}x${e}":
-      concat_String([a, ":", char_to_String(c), ":", d, ":", e])
+      concat_all_String([a, ":", char_to_String(c), ":", d, ":", e])
     case _: "#"
 
 def seg_one_char_literal_some(s):
   match s:
     case "${a}f$.{c}${b}x${d}":
-      concat_String([a, ":", char_to_String(c), ":", b, ":", d])
+      concat_all_String([a, ":", char_to_String(c), ":", b, ":", d])
     case _: "#"
 
 def seg_one_char_literal_wild(s):
@@ -4849,13 +4849,13 @@ def seg_one_char_literal_wild(s):
 def seg_final_literal_none(s):
   match s:
     case "${a}foo${b}x":
-      concat_String([a, ":", b])
+      concat_all_String([a, ":", b])
     case _: "#"
 
 def seg_final_literal_char(s):
   match s:
     case "${a}foo${b}x$.{c}":
-      concat_String([a, ":", b, ":", char_to_String(c)])
+      concat_all_String([a, ":", b, ":", char_to_String(c)])
     case _: "#"
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
@@ -6108,6 +6108,95 @@ ${tmpLines}
         case other =>
           fail(s"expected inlined branch helper to collapse to 0, found: $other")
       }
+    }
+  }
+
+  test("optimized Matchless inlines a helper that only captures its argument when the argument is static") {
+    val helperPack = PackageName.parts("Helper", "Fallback")
+    val callerPack = PackageName.parts("Caller", "Fallback")
+    val getOrName = Identifier.Name("get_or")
+    val getOrElseName = Identifier.Name("get_or_else")
+    val limitName = Identifier.Name("limit")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        // get_or_else is external so that nothing but the closure is at
+        // stake: no branch or call in get_or depends on the default.
+        """package Helper/Fallback
+          |
+          |export get_or, get_or_else, limit
+          |
+          |external def get_or_else(xs: List[Int], idx: Int, on_miss: Int -> Int) -> Int
+          |external limit: Int
+          |
+          |def get_or(xs: List[Int], idx: Int, default: Int) -> Int:
+          |  get_or_else(xs, idx, _ -> default)
+          |""".stripMargin,
+        """package Caller/Fallback
+          |
+          |from Helper/Fallback import get_or, limit
+          |
+          |export literal, global, dynamic
+          |
+          |def literal(xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, 0)
+          |
+          |def global(xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, limit)
+          |
+          |# The parameters are in another order so that this is not an
+          |# alias of get_or.
+          |def dynamic(default: Int, xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, default)
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val caller = compiled(callerPack).toMap
+
+      // The function that the caller passes to get_or_else.
+      def fallbackOf(name: String): Matchless.Expr[Unit] = {
+        val expr = caller(Identifier.Name(name))
+        if (containsGlobal(expr, helperPack, getOrName)) {
+          fail(s"$name still calls get_or: $expr")
+        }
+        ApplyArgs.recoverTopLevelLambda(expr) match {
+          case Matchless.Lambda(
+                Nil,
+                None,
+                _,
+                Matchless.App(
+                  Matchless.Global(_, `helperPack`, `getOrElseName`),
+                  args
+                )
+              ) =>
+            args.last
+          case other =>
+            fail(s"expected $name to call get_or_else directly, found: $other")
+        }
+      }
+
+      // With no captures the function is a static value in each backend.
+      fallbackOf("literal") match {
+        case Matchless.Lambda(Nil, None, _, Matchless.Literal(lit)) =>
+          assertEquals(lit, Lit.fromInt(0))
+        case other =>
+          fail(s"expected a closed function returning 0, found: $other")
+      }
+      fallbackOf("global") match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              _,
+              Matchless.Global(_, `helperPack`, `limitName`)
+            ) =>
+          ()
+        case other =>
+          fail(s"expected a closed function returning limit, found: $other")
+      }
+      // A local default needs its slot wherever the closure is created, so
+      // inlining would copy get_or and save nothing.
+      val dynamic = caller(Identifier.Name("dynamic"))
+      assert(containsGlobal(dynamic, helperPack, getOrName), dynamic.toString)
     }
   }
 

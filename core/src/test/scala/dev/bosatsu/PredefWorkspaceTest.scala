@@ -37,7 +37,7 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
     runBosatsuTest(
       List(loopsPack, float64Pack, int64Pack, predefTestsPack),
       "PredefTests",
-      238
+      244
     )
   }
 
@@ -56,7 +56,7 @@ class PredefWorkspaceTest extends munit.FunSuite with ParTest {
         dictPack
       ),
       "Bosatsu/Dict",
-      2165
+      2167
     )
   }
 

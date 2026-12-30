@@ -17,7 +17,7 @@ from Bosatsu/Char import (
   int_to_Char,
   char_to_Int,
   is_ascii_alpha,
-  to_ascii_lower_case,
+  to_ascii_lower,
 )
 
 export (
@@ -99,7 +99,7 @@ def replace_backslashes(chars: List[Char]) -> List[Char]:
       [h1, *replace_backslashes(t)]
 
 def chars_to_String(chars: List[Char]) -> String:
-  concat_String(["$.{c}" for c in chars])
+  concat_all_String(["$.{c}" for c in chars])
 
 def normalize_separators(s: String) -> String:
   match s.partition_String("\\"):
@@ -125,10 +125,10 @@ def split_slash(path: String) -> List[String]:
   def loop(chars: List[Char], rev_current: List[Char], rev_parts: List[String]) -> List[String]:
     loop chars:
       case []:
-        [chars_to_String(rev_current.reverse()), *rev_parts].reverse()
+        [chars_to_String(rev_current.reverse_List()), *rev_parts].reverse_List()
       case [h, *t]:
         if char_to_Int(h) matches 47:
-          part = chars_to_String(rev_current.reverse())
+          part = chars_to_String(rev_current.reverse_List())
           loop(t, [], [part, *rev_parts])
         else:
           loop(t, [h, *rev_current], rev_parts)
@@ -136,7 +136,7 @@ def split_slash(path: String) -> List[String]:
   loop(string_to_Char_List(path), [], [])
 
 def lower_ascii(s: String) -> String:
-  chars_to_String([to_ascii_lower_case(c) for c in string_to_Char_List(s)])
+  chars_to_String([to_ascii_lower(c) for c in string_to_Char_List(s)])
 
 def is_reserved_device(component: String) -> Bool:
   base = match component.partition_String("."):
@@ -351,7 +351,7 @@ def display_char(c: Char) -> String:
 def path_display(path: Path) -> String:
   match path_to_String(path):
     case Some(text):
-      concat_String([display_char(c) for c in string_to_Char_List(text)])
+      concat_all_String([display_char(c) for c in string_to_Char_List(text)])
     case None:
       def append(acc: List[String], byte: Int64) -> List[String]:
         b = int64_to_Int(byte)
@@ -359,7 +359,7 @@ def path_display(path: Path) -> String:
           case Some(c) if cmp_Int(b, 128) matches LT: display_char(c)
           case _: escape_byte(b)
         [piece, *acc]
-      concat_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse())
+      concat_all_String(foldl_Bytes(path_to_Bytes(path), [], append).reverse_List())
 
 # Compares the spellings of `left` and `right`, byte by byte. It is a total
 # order. `EQ` means that the bytes are the same, not that the paths name the
@@ -410,7 +410,7 @@ def last_component(path: Path) -> Option[(Int64, Int64)]:
     loop i:
       if cmp_Int64(i, 0i64) matches GT:
         prev = sub_Int64(i, 1i64)
-        if get_or_Bytes(bytes, prev, _ -> 0i64) matches 47i64:
+        if get_or_Bytes(bytes, prev, 0i64) matches 47i64:
           if end matches 0i64: scan(prev, 0i64)
           else: (i, end)
         else:

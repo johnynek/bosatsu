@@ -6,7 +6,7 @@
 #include <string.h>
 #include <time.h>
 
-#define GENERATED bsts_glob_Bosatsu_l_Json_l_parse__Json
+#define GENERATED bsts_glob_Bosatsu_l_Json_l_string__to__Json
 #define EQUAL bsts_glob_Bosatsu_l_Json_l_eq__Json
 #define TO_FLOAT bsts_glob_Bosatsu_l_Num_l_Float64_l_string__to__Float64
 

@@ -46,7 +46,7 @@ class ArrayUpdatesTest(unittest.TestCase):
         with self.assertRaisesRegex(MemoryError, "9223372036854775808"):
             Array.range_Array(1 << 63)
         with self.assertRaisesRegex(MemoryError, "9223372036854775808"):
-            Array.range_from_Array(4, 1 << 63)
+            Array.range_from_Array(4, (1 << 63) + 4)
 
     def test_oversized_field_rejected_before_concatenation(self):
         with patch.object(ProgExt, "length_Bytes", return_value=ProgExt.int_low_bits_to_Int64(1 << 31)), \

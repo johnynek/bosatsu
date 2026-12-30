@@ -335,7 +335,7 @@ def ignored_file(data):
 def late_input(data):
   (
     dir <- create_temp_dir(None, "bosatsu_late_reader").await()
-    reader = concat_String([
+    reader = concat_all_String([
       "import array,fcntl,os,sys,termios,time\n",
       "from pathlib import Path\n",
       "if os.fork():\n",
@@ -350,7 +350,7 @@ def late_input(data):
       "size=len(sys.stdin.buffer.read())\n",
       "Path('done').write_text('ok' if size==n[0] else 'late')\n",
     ])
-    check = concat_String([
+    check = concat_all_String([
       "import time\n",
       "from pathlib import Path\n",
       "Path('release').touch()\n",

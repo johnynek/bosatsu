@@ -175,7 +175,7 @@ static void bench_div_mod_external(const char* name, size_t iters, BValue left, 
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    acc = bsts_glob_Bosatsu_l_Predef_l_div__mod(left, right);
+    acc = bsts_glob_Bosatsu_l_Predef_l_divmod(left, right);
   }
   sink = acc;
   uint64_t end = now_ns();

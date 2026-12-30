@@ -27,6 +27,7 @@ export (
   eq_Bytes,
   get_map_Bytes,
   get_or_Bytes,
+  get_or_else_Bytes,
   get_Bytes,
   get_le16_Bytes,
   get_be16_Bytes,
@@ -40,8 +41,8 @@ export (
   get_be32_or_Bytes,
   get_le64_map_Bytes,
   get_be64_map_Bytes,
-  get_le64_array_Bytes,
-  get_be64_array_Bytes,
+  get_le64_Array_Bytes,
+  get_be64_Array_Bytes,
   foldl_Bytes,
   foldr_Bytes,
   concat_all_Bytes,
@@ -51,7 +52,7 @@ export (
   index_of_Bytes,
   string_to_utf8_Bytes,
   utf8_Bytes_to_String,
-  utf8_Char_at,
+  get_utf8_Char_Bytes,
   index_in_range_Bytes,
 )
 exposes Bosatsu/Array, Bosatsu/Num/Int64
@@ -120,8 +121,14 @@ external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn:
 
 # Returns the byte of `bytes` at `idx`, from 0 through 255, or
 # `default(idx)` if `idx` is out of range. `default` is called only in that
-# case.
-external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+# case. Use `get_or_Bytes` when the fallback is a value you already have.
+external def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+
+# Returns the byte of `bytes` at `idx`, from 0 through 255, or `default` if
+# `idx` is out of range. A `default` outside that range, such as `-1i64`,
+# marks a miss.
+def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64:
+  get_or_else_Bytes(bytes, idx, _ -> default)
 
 # Reads two bytes starting at `idx` as an unsigned little-endian number.
 # The bytes 1 and 2 give 0x0201. Returns `default` unless both bytes are
@@ -248,7 +255,7 @@ external def utf8_Bytes_to_String(bytes: Bytes) -> Option[String]
 # character or starts an encoding that is invalid or cut short.
 # `utf8_length` from `Bosatsu/Char` tells how many bytes to skip to reach
 # the next character.
-external def utf8_Char_at(bytes: Bytes, idx: Int64) -> Option[Char]
+external def get_utf8_Char_Bytes(bytes: Bytes, idx: Int64) -> Option[Char]
 
 # Returns `True` if `left` and `right` hold the same bytes in the same
 # order.
@@ -304,14 +311,14 @@ def get_be64_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
 # at byte `offset`. Each word uses eight bytes, least significant first.
 # Ignores a final partial word. Returns an empty array if `offset` is out
 # of range, fewer than eight bytes remain or `max_words` is zero or less.
-def get_le64_array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
+def get_le64_Array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
   get64_array_Bytes(bytes, offset, max_words, False)
 
 # Reads up to `max_words` consecutive big-endian `Int64` values starting
 # at byte `offset`. Each word uses eight bytes, most significant first.
 # Ignores a final partial word. Returns an empty array if `offset` is out
 # of range, fewer than eight bytes remain or `max_words` is zero or less.
-def get_be64_array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
+def get_be64_Array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
   get64_array_Bytes(bytes, offset, max_words, True)
 
 # Returns `Some` of the byte of `bytes` at `idx`, from 0 through 255, or
@@ -359,7 +366,7 @@ utf8_sample = string_to_utf8_Bytes("Aé🙂")
 # 54 bytes, so the C runtime validates its first 32 bytes as a block
 long_utf8 = string_to_utf8_Bytes("ASCII, then é, 中文, and 🙂: longer than 32 bytes")
 
-all_hex = concat_String([
+all_hex = concat_all_String([
   "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
   "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
@@ -400,15 +407,17 @@ tests = TestSuite("Bytes tests", [
   Assertion(get_Bytes(base, 0i64) matches Some(1i64), "get first"),
   Assertion(get_Bytes(norm_bytes, 0i64) matches Some(255i64), "a byte is unsigned"),
   Assertion(get_Bytes(base, -1i64) matches None, "get out of range"),
-  Assertion(get_or_Bytes(base, 10i64, _ -> 99i64) matches 99i64, "get_or fallback"),
-  Assertion(get_or_Bytes(view, -1i64, i -> i) matches -1i64, "slice below lower bound"),
-  Assertion(get_or_Bytes(view, 3i64, i -> i) matches 3i64, "slice at upper bound"),
+  Assertion(get_or_else_Bytes(base, 10i64, _ -> 99i64) matches 99i64, "get_or_else fallback"),
+  Assertion(get_or_Bytes(base, 0i64, -1i64) matches 1i64, "get_or in range"),
+  Assertion(get_or_Bytes(base, 10i64, -1i64) matches -1i64, "get_or fallback value"),
+  Assertion(get_or_else_Bytes(view, -1i64, i -> i) matches -1i64, "slice below lower bound"),
+  Assertion(get_or_else_Bytes(view, 3i64, i -> i) matches 3i64, "slice at upper bound"),
   Assertion(get_map_Bytes(view, -2i64, int64_to_String, _ -> "hit") matches "-2", "negative index forwarded"),
   Assertion(get_map_Bytes(view, 3i64, int64_to_String, _ -> "hit") matches "3", "past slice forwarded"),
   Assertion(get_map_Bytes(view, 1i64, _ -> "miss", int64_to_String) matches "3", "only map a hit"),
-  Assertion(eq_Int64(get_or_Bytes(view, wide, i -> i), wide), "index is not narrowed"),
-  Assertion(eq_Int64(get_or_Bytes(view, min_value_Int64, i -> i), min_value_Int64), "lowest index misses"),
-  Assertion(eq_Int64(get_or_Bytes(view, max_value_Int64, i -> i), max_value_Int64), "highest index misses"),
+  Assertion(eq_Int64(get_or_else_Bytes(view, wide, i -> i), wide), "index is not narrowed"),
+  Assertion(eq_Int64(get_or_else_Bytes(view, min_value_Int64, i -> i), min_value_Int64), "lowest index misses"),
+  Assertion(eq_Int64(get_or_else_Bytes(view, max_value_Int64, i -> i), max_value_Int64), "highest index misses"),
   Assertion(eq_Bytes(slice_Bytes(base, 2i64, 4i64), needle), "equal slices"),
   Assertion(eq_Bytes(view, needle) matches False, "different bytes"),
   Assertion(get_le16_Bytes(words_view, 0i64) matches Some(0x0302i64), "le16 at the start of a slice"),
@@ -481,22 +490,22 @@ tests = TestSuite("Bytes tests", [
   Assertion(get_be64_Bytes(view, 0i64) matches None, "be64 of three bytes misses"),
   Assertion(get_le64_Bytes(empty_Bytes, 0i64) matches None, "le64 of empty misses"),
   Assertion(
-    array_to_List(get_le64_array_Bytes(two_words, 2i64, max_value_Int64)) matches [0x80ff080706050403i64, -1i64],
+    array_to_List(get_le64_Array_Bytes(two_words, 2i64, max_value_Int64)) matches [0x80ff080706050403i64, -1i64],
     "le64 array skips two bytes and drops a trailing byte"
   ),
   Assertion(
-    array_to_List(get_be64_array_Bytes(two_words, 2i64, wide)) matches [0x030405060708ff80i64, -1i64],
+    array_to_List(get_be64_Array_Bytes(two_words, 2i64, wide)) matches [0x030405060708ff80i64, -1i64],
     "be64 array keeps word order and does not narrow the limit"
   ),
-  Assertion(array_to_List(get_le64_array_Bytes(two_words, 1i64, 1i64)) matches [0xff08070605040302i64], "limit counts words"),
-  Assertion(array_to_List(get_be64_array_Bytes(words_view, 0i64, 2i64)) matches [0x02030405060708ffi64], "read an unaligned slice"),
-  Assertion(array_to_List(get_le64_array_Bytes(words_view, 1i64, 1i64)) matches [], "stop at the slice boundary"),
-  Assertion(array_to_List(get_be64_array_Bytes(words, -1i64, 1i64)) matches [], "negative offset"),
-  Assertion(array_to_List(get_le64_array_Bytes(words, wide, 1i64)) matches [], "wide offset"),
-  Assertion(array_to_List(get_be64_array_Bytes(words, max_value_Int64, 1i64)) matches [], "highest offset"),
-  Assertion(array_to_List(get_le64_array_Bytes(words, 0i64, 0i64)) matches [], "zero word limit"),
-  Assertion(array_to_List(get_be64_array_Bytes(words, 0i64, min_value_Int64)) matches [], "negative word limit"),
-  Assertion(array_to_List(get_le64_array_Bytes(empty_Bytes, 0i64, 1i64)) matches [], "no complete words"),
+  Assertion(array_to_List(get_le64_Array_Bytes(two_words, 1i64, 1i64)) matches [0xff08070605040302i64], "limit counts words"),
+  Assertion(array_to_List(get_be64_Array_Bytes(words_view, 0i64, 2i64)) matches [0x02030405060708ffi64], "read an unaligned slice"),
+  Assertion(array_to_List(get_le64_Array_Bytes(words_view, 1i64, 1i64)) matches [], "stop at the slice boundary"),
+  Assertion(array_to_List(get_be64_Array_Bytes(words, -1i64, 1i64)) matches [], "negative offset"),
+  Assertion(array_to_List(get_le64_Array_Bytes(words, wide, 1i64)) matches [], "wide offset"),
+  Assertion(array_to_List(get_be64_Array_Bytes(words, max_value_Int64, 1i64)) matches [], "highest offset"),
+  Assertion(array_to_List(get_le64_Array_Bytes(words, 0i64, 0i64)) matches [], "zero word limit"),
+  Assertion(array_to_List(get_be64_Array_Bytes(words, 0i64, min_value_Int64)) matches [], "negative word limit"),
+  Assertion(array_to_List(get_le64_Array_Bytes(empty_Bytes, 0i64, 1i64)) matches [], "no complete words"),
   Assertion(foldl_Bytes(base, 0i64, add_Int64) matches 15i64, "foldl add"),
   Assertion(
     foldl_Bytes(view, 0i64, (acc, byte) -> add_Int64(mul_Int64(acc, 10i64), byte)) matches 234i64,
@@ -530,7 +539,7 @@ tests = TestSuite("Bytes tests", [
   Assertion(length_Bytes(tabulate_Bytes(0i64, i -> i)) matches 0i64, "tabulate zero"),
   Assertion(length_Bytes(tabulate_Bytes(min_value_Int64, i -> i)) matches 0i64, "tabulate negative count"),
   Assertion(
-    cmp_Bytes(tabulate_Bytes(length_Bytes(base), i -> get_or_Bytes(base, i, _ -> 0i64)), base) matches EQ,
+    cmp_Bytes(tabulate_Bytes(length_Bytes(base), i -> get_or_else_Bytes(base, i, _ -> 0i64)), base) matches EQ,
     "tabulate copies with no Int in the loop"
   ),
   Assertion(starts_with_Bytes(base, int_List_to_Bytes([1, 2])), "starts_with true"),
@@ -563,13 +572,13 @@ tests = TestSuite("Bytes tests", [
     utf8_Bytes_to_String(concat_all_Bytes([int_List_to_Bytes([237, 160, 128]), long_utf8])) matches None,
     "surrogate before 32 more bytes to string"
   ),
-  Assertion(utf8_Char_at(utf8_sample, 0i64) matches Some(.'A'), "utf char at ascii"),
-  Assertion(utf8_Char_at(utf8_sample, 1i64) matches Some(.'é'), "utf char at multibyte"),
-  Assertion(utf8_Char_at(utf8_sample, 2i64) matches None, "utf char at continuation byte"),
-  Assertion(utf8_Char_at(utf8_sample, 3i64) matches Some(.'🙂'), "utf char at four-byte codepoint"),
-  Assertion(utf8_Char_at(utf8_sample, 4i64) matches None, "utf char continuation in four-byte codepoint"),
-  Assertion(utf8_Char_at(utf8_sample, 9i64) matches None, "utf char out of range"),
-  Assertion(utf8_Char_at(utf8_sample, wide) matches None, "utf char index is not narrowed"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 0i64) matches Some(.'A'), "utf char at ascii"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 1i64) matches Some(.'é'), "utf char at multibyte"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 2i64) matches None, "utf char at continuation byte"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 3i64) matches Some(.'🙂'), "utf char at four-byte codepoint"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 4i64) matches None, "utf char continuation in four-byte codepoint"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, 9i64) matches None, "utf char out of range"),
+  Assertion(get_utf8_Char_Bytes(utf8_sample, wide) matches None, "utf char index is not narrowed"),
   Assertion(
     eq_int_list(
       bytes_to_Int_List(concat_all_Bytes([int_List_to_Bytes([1]), int_List_to_Bytes([2, 3]), empty_Bytes])),

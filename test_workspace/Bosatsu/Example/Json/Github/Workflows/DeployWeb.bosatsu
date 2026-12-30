@@ -1,6 +1,6 @@
 package Bosatsu/Example/Json/Github/Workflows/DeployWeb
 
-from Bosatsu/Json import Optional, Missing, Set
+from Bosatsu/Json import Optional, Missing, Present
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   cat_lines,
@@ -49,13 +49,13 @@ workflow =
         [
           checkout_v2_step,
           setup_sbt_ci_step(WorkflowJobsBuildAndDeployStepsItemWith {
-            `cache-family`: Set("scala-js"),
-            `cache-profile`: Set("web"),
+            `cache-family`: Present("scala-js"),
+            `cache-profile`: Present("web"),
           }),
           Step {
-            name: Set("build app"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("build app"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "sbt \"jsuiJS/fullLinkJS; docs/paradox\"",
               "(cd jsui/editor && npm ci && npm run build)",
               "mkdir web_deploy",
@@ -76,11 +76,11 @@ workflow =
             ])),
           },
           Step {
-            uses: Set("peaceiris/actions-gh-pages@v3"),
-            name: Set("Deploy"),
-            with: Set(WorkflowJobsBuildAndDeployStepsItemWith {
-              github_token: Set(github_token_secret),
-              publish_dir: Set("./web_deploy"),
+            uses: Present("peaceiris/actions-gh-pages@v3"),
+            name: Present("Deploy"),
+            with: Present(WorkflowJobsBuildAndDeployStepsItemWith {
+              github_token: Present(github_token_secret),
+              publish_dir: Present("./web_deploy"),
             }),
           },
         ],

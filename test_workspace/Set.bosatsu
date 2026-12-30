@@ -1,7 +1,7 @@
 package Bosatsu/Set
 
 from Bosatsu/Char import char_Set
-from Bosatsu/List import eq_List, exists_List, for_all_List, partition_List
+from Bosatsu/List import eq_List, any_List, all_List, partition_List
 from Bosatsu/Num/Float64 import float64_Set
 from Bosatsu/Num/Int64 import int64_Set
 from Bosatsu/Rand import (Rand, sequence_Rand, flat_map_Rand, prod_Rand,
@@ -104,7 +104,7 @@ def symmetric_difference_Set(left: Set[a], right: Set[a]) -> Set[a]:
 # as not a subset, although `right` contains each of its items.
 def is_subset_Set(left: Set[a], right: Set[a]) -> Bool:
   if cmp_Int(left.length_Set(), right.length_Set()) matches GT: False
-  else: left.set_to_List().for_all_List(item -> right.contains_Set(item))
+  else: left.set_to_List().all_List(item -> right.contains_Set(item))
 
 # Returns `True` if `left` and `right` hold the same items: they have the
 # same length and every item of `left` is in `right`. Items are the same
@@ -163,7 +163,7 @@ def strictly_increasing(items: List[Int]) -> Bool:
 # `True` if `set` holds exactly the items of the universe that `expect`
 # accepts. Every law about which items a set holds is checked this way.
 def holds(set: Set[Int], expect: Int -> Bool) -> Bool:
-  range(universe).for_all_List(item -> eq_Bool(set.contains_Set(item), expect(item)))
+  range(universe).all_List(item -> eq_Bool(set.contains_Set(item), expect(item)))
 
 # Every result must also be a well-formed set: strictly increasing, with a
 # length that matches its list.
@@ -189,7 +189,7 @@ set_laws = suite_Prop(
   [
     forall_Prop(rand_List_Int, "every added item is contained", items -> (
       s = from_items(items)
-      Assertion(items.for_all_List(item -> s.contains_Set(item)), "added:${show_items(items)}")
+      Assertion(items.all_List(item -> s.contains_Set(item)), "added:${show_items(items)}")
     )),
     forall_Prop(rand_List_Int, "a set is well formed", items -> (
       Assertion(well_formed(from_items(items)), "added:${show_items(items)}")
@@ -204,7 +204,7 @@ set_laws = suite_Prop(
     )),
     forall_Prop(prod_Rand(rand_int, rand_List_Int), "a removed item is gone", ((item, items)) -> (
       s = from_items([item, *items]).remove_Set(item)
-      others = i -> False if eq_Int(i, item) else items.exists_List(j -> eq_Int(i, j))
+      others = i -> False if eq_Int(i, item) else items.any_List(j -> eq_Int(i, j))
       Assertion(check(s, others), "removed ${int_to_String(item)} from:${show_items([item, *items])}")
     )),
     forall_Prop(rand_pair, "remove_all_Set is a fold of remove_Set", ((left, right)) -> (
@@ -230,7 +230,7 @@ set_laws = suite_Prop(
     )),
     forall_Prop(rand_pair, "is_subset_Set agrees with contains_Set", ((left, right)) -> (
       (l, r) = (from_items(left), from_items(right))
-      expect = left.for_all_List(item -> r.contains_Set(item))
+      expect = left.all_List(item -> r.contains_Set(item))
       Assertion(eq_Bool(is_subset_Set(l, r), expect), show_pair(left, right))
     )),
     forall_Prop(rand_pair, "a set is a subset of its union and a superset of its intersection", ((left, right)) -> (
@@ -245,7 +245,7 @@ set_laws = suite_Prop(
       Assertion(eq_Bool(eq_Set(l, r), expect), show_pair(left, right))
     )),
     forall_Prop(rand_List_Int, "eq_Set does not depend on the order items were added", items -> (
-      Assertion(eq_Set(from_items(items), from_items(items.reverse())), "added:${show_items(items)}")
+      Assertion(eq_Set(from_items(items), from_items(items.reverse_List())), "added:${show_items(items)}")
     )),
     forall_Prop(prod_Rand(rand_int, rand_List_Int), "filter_Set keeps the items the predicate accepts", ((bound, items)) -> (
       s = from_items(items)
@@ -263,10 +263,10 @@ set_laws = suite_Prop(
         check(intersection_Set(l, r), i -> and(has_l(i), has_r(i))),
         check(difference_Set(l, r), i -> and(has_l(i), not(has_r(i)))),
         check(symmetric_difference_Set(l, r), i -> xor(has_l(i), has_r(i))),
-        eq_Bool(is_subset_Set(l, r), left.for_all_List(has_r)),
+        eq_Bool(is_subset_Set(l, r), left.all_List(has_r)),
         eq_Bool(eq_Set(l, r), eq_ints(l.set_to_List(), from_items(right).set_to_List())),
       ]
-      Assertion(same.for_all_List(ok -> ok), show_pair(left, right))
+      Assertion(same.all_List(ok -> ok), show_pair(left, right))
     )),
     forall_Prop(rand_pair, "sets with unrelated orders still give well-formed sets", ((left, right)) -> (
       # Here the orders disagree about which items are equal. Which items
@@ -278,7 +278,7 @@ set_laws = suite_Prop(
         well_formed(difference_Set(l, r)),
         well_formed(symmetric_difference_Set(l, r)),
       ]
-      Assertion(formed.for_all_List(ok -> ok), show_pair(left, right))
+      Assertion(formed.all_List(ok -> ok), show_pair(left, right))
     )),
   ]
 )

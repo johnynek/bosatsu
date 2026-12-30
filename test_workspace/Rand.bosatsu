@@ -116,7 +116,7 @@ def run_Rand[a](rand: Rand[a], seed: Int) -> a:
 def sequence_Rand[a](rands: List[Rand[a]]) -> Rand[List[a]]:
   def sample(rands: List[Rand[a]], s: State, acc: List[a]) -> (State, List[a]):
     loop rands:
-        case []: (s, reverse(acc))
+        case []: (s, reverse_List(acc))
         case [Rand(hfn), *rt]: 
           (s1, h) = hfn(s)
           sample(rt, s1, [h, *acc])

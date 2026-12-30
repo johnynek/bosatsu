@@ -42,7 +42,7 @@ int mkstemps(char *template, int suffixlen);
 enum
 {
   BSTS_IOERR_NotFound = 0,
-  BSTS_IOERR_AccessDenied = 1,
+  BSTS_IOERR_PermissionDenied = 1,
   BSTS_IOERR_AlreadyExists = 2,
   BSTS_IOERR_NotDirectory = 3,
   BSTS_IOERR_IsDirectory = 4,
@@ -273,7 +273,7 @@ static BValue bsts_ioerror_from_errno(int err, const char *context)
 #endif
 #ifdef EACCES
   case EACCES:
-    return bsts_ioerror_known(BSTS_IOERR_AccessDenied, context);
+    return bsts_ioerror_known(BSTS_IOERR_PermissionDenied, context);
 #endif
 #ifdef EEXIST
   case EEXIST:
@@ -2145,7 +2145,7 @@ static char *entry_path(BValue path)
 // follow resolves a final symlink by ordinary lookup, for trusted paths.
 static BValue open_entry(int parent, BValue name, BValue mode, int directory, int follow)
 {
-  if (parent == -1) return file_error(errno, "open_at");
+  if (parent == -1) return file_error(errno, "open_file_at");
   int flags = O_CLOEXEC | (follow ? 0 : O_NOFOLLOW), readable = 0, writable = 0, bits = 0;
   if (directory) flags |= O_RDONLY | O_DIRECTORY;
   else
@@ -2227,10 +2227,10 @@ static BValue bsts_core_random_bytes_effect(BValue count)
   return bsts_core_io_effect(count, bsts_core_random_bytes_work);
 }
 
-static BValue bsts_core_list_dir_at_effect(BValue parent)
+static BValue bsts_core_list_dir_handle_effect(BValue parent)
 {
   int fd = dir_fd(parent);
-  if (fd < 0) return file_error(errno, "list_dir_at");
+  if (fd < 0) return file_error(errno, "list_dir_handle");
   // A dup would share the directory offset across multiple listings.
   int scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (scan < 0) return file_error(errno, "opening directory stream");
@@ -2273,7 +2273,7 @@ static BValue bsts_core_list_dir_at_effect(BValue parent)
     free(name);
   }
   free(names);
-  return err ? file_error(err, "list_dir_at") : file_ok(result);
+  return err ? file_error(err, "list_dir_handle") : file_ok(result);
 }
 
 static BValue bsts_core_create_temp_file_effect(BValue args3)
@@ -5363,9 +5363,9 @@ BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir(BValue a)
   return bsts_core_io_effect(a, bsts_core_list_dir_effect);
 }
 
-BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir__at(BValue a)
+BValue bsts_glob_Bosatsu_l_IO_l_File_l_list__dir__handle(BValue a)
 {
-  return bsts_core_io_effect(a, bsts_core_list_dir_at_effect);
+  return bsts_core_io_effect(a, bsts_core_list_dir_handle_effect);
 }
 
 BValue bsts_glob_Bosatsu_l_IO_l_File_l_native__create__dir(BValue a, BValue b)

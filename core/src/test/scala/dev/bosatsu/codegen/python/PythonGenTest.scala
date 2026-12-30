@@ -509,13 +509,13 @@ main = mk
         |
         |from Bosatsu/Num/Int64 import Int64
         |
-        |export Array, dotf_Array, foldl_with_index_Array, get_or_Array, map_with_index_Array, length_Array, sumf_Array, tabulate_Array, zip_sumf_Array
+        |export Array, dotf_Array, foldl_with_index_Array, get_or_else_Array, map_with_index_Array, length_Array, sumf_Array, tabulate_Array, zip_sumf_Array
         |exposes Bosatsu/Num/Int64
         |
         |external type Array[a: +*]
         |external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
         |external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
-        |external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+        |external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
         |external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
         |external def length_Array[a](ary: Array[a]) -> Int64
         |external def sumf_Array(ary: Array[Float64]) -> Float64
@@ -536,7 +536,7 @@ main = mk
         |  Array,
         |  dotf_Array,
         |  foldl_with_index_Array,
-        |  get_or_Array,
+        |  get_or_else_Array,
         |  map_with_index_Array,
         |  length_Array,
         |  sumf_Array,
@@ -549,7 +549,7 @@ main = mk
         |  tabulate_Array(n, _ -> 0)
         |
         |def miss(xs: Array[Int], idx: Int64):
-        |  get_or_Array(xs, idx, _ -> 0)
+        |  get_or_else_Array(xs, idx, _ -> 0)
         |
         |def size_only(xs: Array[Int]):
         |  length_Array(xs)

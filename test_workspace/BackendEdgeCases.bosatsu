@@ -12,7 +12,7 @@ from Bosatsu/Num/Float64 import (
   acos,
   asin,
   ceil,
-  copy_sign,
+  copysign,
   cos,
   cosh,
   exp,
@@ -37,13 +37,13 @@ export tests
 # Top-level values named like Python builtins must not shadow the builtins
 # that generated Python calls (int(...) in string_to_Int, float("inf") for
 # an infinity literal).
-def int(s: String) -> String: concat_String([s, "!"])
+def int(s: String) -> String: concat_all_String([s, "!"])
 def float(s: String) -> String: s
 
 def eqf(a: Float64, b: Float64) -> Bool: eq_Float64(a, b)
 
 def is_neg_zero(x: Float64) -> Bool:
-  if eq_Float64(x, 0.0): eq_Float64(copy_sign(1.0, x), -1.0)
+  if eq_Float64(x, 0.0): eq_Float64(copysign(1.0, x), -1.0)
   else: False
 
 def same_string(a: String, b: String) -> Bool: cmp_String(a, b) matches EQ
@@ -145,7 +145,7 @@ test_int = TestSuite("Int edge cases", [
   Assertion(parses_to("-", None), "a lone minus is not an Int"),
   Assertion(parses_to("", None), "empty is not an Int"),
   Assertion(parses_to("-007", Some(-7)), "leading zeros"),
-  Assertion(parses_to(concat_String(["1", "2"]), Some(12)), "parse at runtime"),
+  Assertion(parses_to(concat_all_String(["1", "2"]), Some(12)), "parse at runtime"),
   Assertion(length_String(int_to_String(big)) matches 6021, "int_to_String of a 6021-digit Int"),
   Assertion(roundtrips(big), "6021-digit Int round trip"),
   Assertion(roundtrips(0.sub(big)), "negative 6021-digit Int round trip"),
@@ -172,7 +172,7 @@ def count_where[a](items: List[a], fn: a -> Bool) -> Int:
   def step(n: Int, item: a) -> Int:
     if fn(item): n.add(1)
     else: n
-  reverse(items).foldl_List(0, step)
+  reverse_List(items).foldl_List(0, step)
 
 def is_some[a](opt: Option[a]) -> Bool: opt matches Some(_)
 

@@ -2014,11 +2014,11 @@ def lock_tags(deps: list[dict], lock: bool = True) -> str:
 LOCK_APP_SOURCE = """\
 package Lock/App
 
-from Bosatsu/Json import parse_Json
+from Bosatsu/Json import string_to_Json
 
 export fields
 
-fields = match parse_Json("{\\"number\\":1.5,\\"enabled\\":true}"):
+fields = match string_to_Json("{\\"number\\":1.5,\\"enabled\\":true}"):
   case Some(_): 2
   case None: 0
 """

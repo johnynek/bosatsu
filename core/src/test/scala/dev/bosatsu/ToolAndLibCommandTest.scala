@@ -687,7 +687,7 @@ class ToolAndLibCommandTest extends FunSuite {
   private val minimalProgModuleSrc: String =
     """package Bosatsu/Prog
 |
-|export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, observe, Prog, Main(), ProgTest())
+|export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, black_box, Prog, Main(), ProgTest())
 |
 |external type Prog[err: +*, res: +*]
 |
@@ -708,7 +708,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |external def apply_fix(a: a,
 |  fn: (a -> Prog[err, b]) -> (a -> Prog[err, b])) -> Prog[err, b]
-|external def observe[a](a: a) -> forall err. Prog[err, Unit]
+|external def black_box[a](a: a) -> forall err. Prog[err, Unit]
 |
 |def await(p, fn): p.flat_map(fn)
 |
@@ -725,13 +725,13 @@ class ToolAndLibCommandTest extends FunSuite {
     Predef.loadFileInCompile("test_workspace/Prog.bosatsu")
 
   private val progVarMainBody: String =
-    """from Bosatsu/Prog import Main, await, get, new_var, pure, set, swap, update
+    """from Bosatsu/Prog import Main, await, get, modify, new_var, pure, set, swap
 |
 |main = Main(_ -> (
 |  v <- new_var(10).await()
 |  _ <- set(v, 12).await()
 |  swapped <- swap(v, 20).await()
-|  summary <- update(v, current -> (mul(current, 2), add(current, swapped))).await()
+|  summary <- modify(v, current -> (mul(current, 2), add(current, swapped))).await()
 |  final <- get(v).await()
 |  pure(add(summary, sub(final, 30)))
 |))
@@ -782,7 +782,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |
 |enum Optional[a]:
 |  Missing
-|  Set(value: a)
+|  Present(value: a)
 |
 |enum Nullable[a]:
 |  Null
@@ -3219,14 +3219,14 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("tool eval --run supports Bosatsu/Prog observe in Main") {
+  test("tool eval --run supports Bosatsu/Prog black_box in Main") {
     val appSrc =
       """package Tool/ObserveMain
 |
-|from Bosatsu/Prog import Main, await, observe, pure
+|from Bosatsu/Prog import Main, await, black_box, pure
 |
 |main = Main(_ -> (
-|  _ <- observe((1, 2, 3)).await()
+|  _ <- black_box((1, 2, 3)).await()
 |  pure(0)
 |))
 |""".stripMargin
@@ -3346,7 +3346,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |      s
 |
 |def concat_rev_chunks(rev_chunks: List[String]) -> String:
-|  concat_String(rev_chunks.reverse())
+|  concat_all_String(rev_chunks.reverse_List())
 |
 |read_line: Prog[IOError, Option[String]] =
 |  recursive(rec -> rev_chunks ->
@@ -3641,12 +3641,12 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("eval --run supports Bosatsu/Prog observe in Main") {
+  test("eval --run supports Bosatsu/Prog black_box in Main") {
     val appSrc =
-      """from Bosatsu/Prog import Main, await, observe, pure
+      """from Bosatsu/Prog import Main, await, black_box, pure
 |
 |main = Main(_ -> (
-|  _ <- observe("payload").await()
+|  _ <- black_box("payload").await()
 |  pure(0)
 |))
 |""".stripMargin
@@ -3759,7 +3759,7 @@ class ToolAndLibCommandTest extends FunSuite {
 |      s
 |
 |def concat_rev_chunks(rev_chunks: List[String]) -> String:
-|  concat_String(rev_chunks.reverse())
+|  concat_all_String(rev_chunks.reverse_List())
 |
 |read_line: Prog[IOError, Option[String]] =
 |  recursive(rec -> rev_chunks ->
@@ -5778,10 +5778,10 @@ main = 1
       Chain("app", "Client.bosatsu") ->
         """package Client
           |from Bosatsu/List import find_List
-          |from Bosatsu/Option import get_or_Option
+          |from Bosatsu/Option import get_or_else_Option
           |
           |found = find_List([1, 2], x -> eq_Int(x, 2))
-          |main = get_or_Option(found, () -> 0)
+          |main = get_or_else_Option(found, () -> 0)
           |""".stripMargin,
       Chain("repo", "src", "Bosatsu", "List.bosatsu") ->
         Predef.loadFileInCompile("test_workspace/List.bosatsu"),
@@ -5870,7 +5870,7 @@ main = 1
 |
 |enum Optional[a]:
 |  Missing
-|  Set(value: a)
+|  Present(value: a)
 |
 |enum Nullable[a]:
 |  Null
@@ -6683,9 +6683,9 @@ main = depBox
     val supplementary = StringUtil.fromCodePoints(List(0x10000))
     val src =
       s"""main = (dict: Dict[String, Int]) -> (
-         |  dict.get_key("$bmp"),
-         |  dict.get_key("$supplementary"),
-         |  dict.items().map_List(((key, _)) -> key),
+         |  dict.get_Dict("$bmp"),
+         |  dict.get_Dict("$supplementary"),
+         |  dict.items_Dict().map_List(((key, _)) -> key),
          |)
          |""".stripMargin
 
@@ -8758,7 +8758,7 @@ external def int64_to_Int(i: Int64) -> Int
 
   test("json Optional fields omit absent keys and decode missing keys") {
     val src =
-      """from Bosatsu/Json import Optional, Missing, Set
+      """from Bosatsu/Json import Optional, Missing, Present
 |
 |export Payload(), absent_payload, present_payload, echo
 |exposes Bosatsu/Json
@@ -8766,7 +8766,7 @@ external def int64_to_Int(i: Int64) -> Int
 |struct Payload(name: String, note: Optional[String])
 |
 |absent_payload = Payload("a", Missing)
-|present_payload = Payload("a", Set("x"))
+|present_payload = Payload("a", Present("x"))
 |echo = (p: Payload) -> p
 |""".stripMargin
     val files = withBosatsuJsonModule(coreLibFiles(src))

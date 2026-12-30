@@ -112,7 +112,7 @@ package App/CheckJson
 
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Std import println, print_errln, read_all_stdin, show_error
-from Bosatsu/Json import parse_Json
+from Bosatsu/Json import string_to_Json
 from Bosatsu/Prog import Main, Prog, await, pure
 
 export check
@@ -120,7 +120,7 @@ exposes Bosatsu/IO/Error, Bosatsu/Prog
 
 check: Prog[IOError, Int] = (
   text <- read_all_stdin.await()
-  if parse_Json(text) matches Some(_):
+  if string_to_Json(text) matches Some(_):
     _ <- println("Valid JSON").await()
     pure(0)
   else:

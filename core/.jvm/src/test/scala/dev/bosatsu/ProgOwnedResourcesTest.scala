@@ -278,8 +278,8 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
 
       PredefImpl.runProg(prog).result match {
         case Right(Value.Tuple(parent, child)) =>
-          assertClosed("the directory", PredefImpl.prog_core_list_dir_at(parent))
-          assertClosed("the child directory", PredefImpl.prog_core_list_dir_at(child))
+          assertClosed("the directory", PredefImpl.prog_core_list_dir_handle(parent))
+          assertClosed("the child directory", PredefImpl.prog_core_list_dir_handle(child))
         case Left(err: SumValue) =>
           // Not every JDK has secure directory streams. Without them no
           // directory handle exists to leak.

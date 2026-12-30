@@ -4167,7 +4167,7 @@ object TypedExpr {
           }
           val refs =
             if (needsReverse)
-              parts.written + ((PackageName.PredefName, PredefNames.reverse))
+              parts.written + ((PackageName.PredefName, PredefNames.reverse_List))
             else parts.written
           Writer(refs, Pattern.ListPat(parts.value))
         }
