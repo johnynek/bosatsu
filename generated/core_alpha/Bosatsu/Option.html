@@ -180,6 +180,7 @@ Try
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#cmp-option" class="header"><code>cmp_Option</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#eq-option" class="header"><code>eq_Option</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#get-or-option" class="header"><code>get_or_Option</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#get-or-else-option" class="header"><code>get_or_else_Option</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#if-some" class="header"><code>if_Some</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#map-option" class="header"><code>map_Option</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Option.html#or-else-option" class="header"><code>or_else_Option</code></a></li>
@@ -200,7 +201,7 @@ Try
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Option.bosatsu"><code>test_workspace/Option.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-cmp-option"><code>cmp_Option</code></a>, <a href="#value-eq-option"><code>eq_Option</code></a>, <a href="#value-get-or-option"><code>get_or_Option</code></a>, <a href="#value-if-some"><code>if_Some</code></a>, <a href="#value-map-option"><code>map_Option</code></a>, <a href="#value-or-else-option"><code>or_else_Option</code></a></li>
+  <li>Values: <a href="#value-cmp-option"><code>cmp_Option</code></a>, <a href="#value-eq-option"><code>eq_Option</code></a>, <a href="#value-get-or-option"><code>get_or_Option</code></a>, <a href="#value-get-or-else-option"><code>get_or_else_Option</code></a>, <a href="#value-if-some"><code>if_Some</code></a>, <a href="#value-map-option"><code>map_Option</code></a>, <a href="#value-or-else-option"><code>or_else_Option</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-cmp-option"></a>
@@ -217,9 +218,15 @@ Try
 </code></pre>
 <a id="value-get-or-option"></a>
 <h3><a href="#get-or-option" name="get-or-option" class="anchor"><span class="anchor-link"></span></a><code>get_or_Option</code></h3>
+<p>Returns <code>x</code> if <code>opt</code> is <code>Some(x)</code>, or <code>default</code> if <code>opt</code> is <code>None</code>. <code>default</code> is a plain value, so it is computed before the call whether or not it is used. Use <code>get_or_else_Option</code> to compute it only for <code>None</code>.</p>
+<p>references: <a href="Predef.html#type-option"><code>Option</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_Option[a](opt: Option[a], default: a) -&gt; a
+</code></pre>
+<a id="value-get-or-else-option"></a>
+<h3><a href="#get-or-else-option" name="get-or-else-option" class="anchor"><span class="anchor-link"></span></a><code>get_or_else_Option</code></h3>
 <p>Returns <code>x</code> if <code>opt</code> is <code>Some(x)</code>, or <code>default()</code> if <code>opt</code> is <code>None</code>. <code>default</code> is called only in the second case.</p>
 <p>references: <a href="Predef.html#type-option"><code>Option</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def get_or_Option[a](opt: Option[a], default: () -&gt; a) -&gt; a
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_else_Option[a](opt: Option[a], default: () -&gt; a) -&gt; a
 </code></pre>
 <a id="value-if-some"></a>
 <h3><a href="#if-some" name="if-some" class="anchor"><span class="anchor-link"></span></a><code>if_Some</code></h3>

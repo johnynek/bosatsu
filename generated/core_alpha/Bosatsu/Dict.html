@@ -182,6 +182,7 @@ Try
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#eq-dict" class="header"><code>eq_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#filter-dict" class="header"><code>filter_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#get-or-dict" class="header"><code>get_or_Dict</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#get-or-else-dict" class="header"><code>get_or_else_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#intersection-dict" class="header"><code>intersection_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#is-subset-dict" class="header"><code>is_subset_Dict</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Dict.html#keys-dict" class="header"><code>keys_Dict</code></a></li>
@@ -205,12 +206,12 @@ Try
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/Dict.bosatsu"><code>test_workspace/Dict.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-contains-dict"><code>contains_Dict</code></a>, <a href="#value-difference-dict"><code>difference_Dict</code></a>, <a href="#value-eq-dict"><code>eq_Dict</code></a>, <a href="#value-filter-dict"><code>filter_Dict</code></a>, <a href="#value-get-or-dict"><code>get_or_Dict</code></a>, <a href="#value-intersection-dict"><code>intersection_Dict</code></a>, <a href="#value-is-subset-dict"><code>is_subset_Dict</code></a>, <a href="#value-keys-dict"><code>keys_Dict</code></a>, <a href="#value-symmetric-difference-dict"><code>symmetric_difference_Dict</code></a>, <a href="#value-union-dict"><code>union_Dict</code></a>, <a href="#value-values-dict"><code>values_Dict</code></a></li>
+  <li>Values: <a href="#value-contains-dict"><code>contains_Dict</code></a>, <a href="#value-difference-dict"><code>difference_Dict</code></a>, <a href="#value-eq-dict"><code>eq_Dict</code></a>, <a href="#value-filter-dict"><code>filter_Dict</code></a>, <a href="#value-get-or-dict"><code>get_or_Dict</code></a>, <a href="#value-get-or-else-dict"><code>get_or_else_Dict</code></a>, <a href="#value-intersection-dict"><code>intersection_Dict</code></a>, <a href="#value-is-subset-dict"><code>is_subset_Dict</code></a>, <a href="#value-keys-dict"><code>keys_Dict</code></a>, <a href="#value-symmetric-difference-dict"><code>symmetric_difference_Dict</code></a>, <a href="#value-union-dict"><code>union_Dict</code></a>, <a href="#value-values-dict"><code>values_Dict</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-contains-dict"></a>
 <h3><a href="#contains-dict" name="contains-dict" class="anchor"><span class="anchor-link"></span></a><code>contains_Dict</code></h3>
-<p>Returns <code>True</code> if <code>dict</code> has an entry for <code>key</code>: a key that compares <code>EQ</code> to <code>key</code> in the order of the dictionary. <code>{&quot;a&quot;: 1}.contains_Dict(&quot;a&quot;)</code> is <code>True</code> and <code>{&quot;a&quot;: 1}.contains_Dict(&quot;b&quot;)</code> is <code>False</code>. The values are not looked at, and an empty dictionary gives <code>False</code>. Use <code>get_key</code> when you also need the value. Like <code>get_key</code>, it takes time proportional to the logarithm of the number of entries.</p>
+<p>Returns <code>True</code> if <code>dict</code> has an entry for <code>key</code>: a key that compares <code>EQ</code> to <code>key</code> in the order of the dictionary. <code>{&quot;a&quot;: 1}.contains_Dict(&quot;a&quot;)</code> is <code>True</code> and <code>{&quot;a&quot;: 1}.contains_Dict(&quot;b&quot;)</code> is <code>False</code>. The values are not looked at, and an empty dictionary gives <code>False</code>. Use <code>get_Dict</code> when you also need the value. Like <code>get_Dict</code>, it takes time proportional to the logarithm of the number of entries.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def contains_Dict[a, b](dict: Dict[a, b], key: a) -&gt; Bool
 </code></pre>
@@ -224,7 +225,7 @@ Try
 <a id="value-eq-dict"></a>
 <h3><a href="#eq-dict" name="eq-dict" class="anchor"><span class="anchor-link"></span></a><code>eq_Dict</code></h3>
 <p>Returns <code>True</code> if <code>left</code> and <code>right</code> hold the same entries: they have the same length, and every key of <code>left</code> is in <code>right</code> with a value that <code>eq_value</code> says is equal. The first group of arguments makes an equality function for one type of value: <code>eq_Dict(eq_Int)({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 2, &quot;a&quot;: 1})</code> is <code>True</code>.</p>
-<p>Two keys are the same when the order of the dictionaries says they are <code>EQ</code>, so no equality function for the keys is needed. The order the entries were added in does not matter, and neither does the order in which <code>items</code> lists them: a dictionary made from <code>int_Dict</code> equals one with the same entries whose order lists its keys from greatest to least.</p>
+<p>Two keys are the same when the order of the dictionaries says they are <code>EQ</code>, so no equality function for the keys is needed. The order the entries were added in does not matter, and neither does the order in which <code>items_Dict</code> lists them: a dictionary made from <code>int_Dict</code> equals one with the same entries whose order lists its keys from greatest to least.</p>
 <p>Both dictionaries should be built with the same order. Dictionaries of different lengths give <code>False</code> at once. Otherwise it is <code>is_subset_Dict(eq_value)(left, right)</code>, which looks keys up only with the order of <code>right</code>. If the orders disagree about which keys are equal, the result can change when the arguments are swapped.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-dict"><code>Dict</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_Dict[a, b](eq_value: (a, a) -&gt; Bool) -&gt; (Dict[b, a], Dict[b, a]) -&gt; Bool
@@ -237,9 +238,15 @@ Try
 </code></pre>
 <a id="value-get-or-dict"></a>
 <h3><a href="#get-or-dict" name="get-or-dict" class="anchor"><span class="anchor-link"></span></a><code>get_or_Dict</code></h3>
-<p>Returns the value stored for <code>key</code> in <code>dict</code>, or <code>default(key)</code> if <code>key</code> is not present. <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;a&quot;, _ -&gt; 0)</code> is <code>1</code> and <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;b&quot;, _ -&gt; 0)</code> is <code>0</code>. <code>default</code> is called only when the key is missing, with the key that was asked for, and nothing is added to <code>dict</code>. Use <code>get_key</code> to tell a missing key from a stored value.</p>
+<p>Returns the value stored for <code>key</code> in <code>dict</code>, or <code>default</code> if <code>key</code> is not present. <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;a&quot;, 0)</code> is <code>1</code> and <code>{&quot;a&quot;: 1}.get_or_Dict(&quot;b&quot;, 0)</code> is <code>0</code>. <code>default</code> is a plain value, so it is computed before the call whether or not it is used. Use <code>get_or_else_Dict</code> to compute it only for a missing key, and <code>get_Dict</code> to tell a missing key from a stored value.</p>
 <p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def get_or_Dict[a, b](dict: Dict[a, b], key: a, default: a -&gt; b) -&gt; b
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_Dict[a, b](dict: Dict[a, b], key: a, default: b) -&gt; b
+</code></pre>
+<a id="value-get-or-else-dict"></a>
+<h3><a href="#get-or-else-dict" name="get-or-else-dict" class="anchor"><span class="anchor-link"></span></a><code>get_or_else_Dict</code></h3>
+<p>Returns the value stored for <code>key</code> in <code>dict</code>, or <code>default(key)</code> if <code>key</code> is not present. <code>{&quot;a&quot;: 1}.get_or_else_Dict(&quot;a&quot;, _ -&gt; 0)</code> is <code>1</code> and <code>{&quot;a&quot;: 1}.get_or_else_Dict(&quot;b&quot;, _ -&gt; 0)</code> is <code>0</code>. <code>default</code> is called only when the key is missing, with the key that was asked for, and nothing is added to <code>dict</code>. Use <code>get_Dict</code> to tell a missing key from a stored value.</p>
+<p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def get_or_else_Dict[a, b](dict: Dict[a, b], key: a, default: a -&gt; b) -&gt; b
 </code></pre>
 <a id="value-intersection-dict"></a>
 <h3><a href="#intersection-dict" name="intersection-dict" class="anchor"><span class="anchor-link"></span></a><code>intersection_Dict</code></h3>
@@ -258,7 +265,7 @@ Try
 </code></pre>
 <a id="value-keys-dict"></a>
 <h3><a href="#keys-dict" name="keys-dict" class="anchor"><span class="anchor-link"></span></a><code>keys_Dict</code></h3>
-<p>Returns the keys of <code>dict</code> from least to greatest in the order the dictionary was made with, which is the order <code>items</code> lists the entries in. <code>{&quot;b&quot;: 2, &quot;a&quot;: 1}.keys_Dict()</code> is <code>[&quot;a&quot;, &quot;b&quot;]</code>. No key appears twice, and the list has <code>length_Dict(dict)</code> keys. It takes time proportional to that length.</p>
+<p>Returns the keys of <code>dict</code> from least to greatest in the order the dictionary was made with, which is the order <code>items_Dict</code> lists the entries in. <code>{&quot;b&quot;: 2, &quot;a&quot;: 1}.keys_Dict()</code> is <code>[&quot;a&quot;, &quot;b&quot;]</code>. No key appears twice, and the list has <code>length_Dict(dict)</code> keys. It takes time proportional to that length.</p>
 <p>references: <a href="Predef.html#type-dict"><code>Dict</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def keys_Dict[a, b](dict: Dict[a, b]) -&gt; List[a]
 </code></pre>
@@ -271,7 +278,7 @@ Try
 </code></pre>
 <a id="value-union-dict"></a>
 <h3><a href="#union-dict" name="union-dict" class="anchor"><span class="anchor-link"></span></a><code>union_Dict</code></h3>
-<p>Returns a dictionary that holds every entry of <code>left</code> and every entry of <code>right</code>. For a key in both, it holds the key and the value from <code>right</code>, as <code>left | right</code> does in Python: <code>union_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds <code>&quot;a&quot;: 1</code>, <code>&quot;b&quot;: 20</code> and <code>&quot;c&quot;: 30</code>. It is the same as <code>left.add_all_Dict(right.items())</code>, so the result has the order of <code>left</code>.</p>
+<p>Returns a dictionary that holds every entry of <code>left</code> and every entry of <code>right</code>. For a key in both, it holds the key and the value from <code>right</code>, as <code>left | right</code> does in Python: <code>union_Dict({&quot;a&quot;: 1, &quot;b&quot;: 2}, {&quot;b&quot;: 20, &quot;c&quot;: 30})</code> holds <code>&quot;a&quot;: 1</code>, <code>&quot;b&quot;: 20</code> and <code>&quot;c&quot;: 30</code>. It is the same as <code>left.add_all_Dict(right.items_Dict())</code>, so the result has the order of <code>left</code>.</p>
 <p>Both dictionaries should be built with the same order. If they are not, the entries of <code>right</code> are still added one at a time with the order of <code>left</code>, so the result is a well-formed dictionary.</p>
 <p>It adds each entry of <code>right</code> to <code>left</code>, so it is fastest with the smaller dictionary on the right.</p>
 <p>references: <a href="Predef.html#type-dict"><code>Dict</code></a></p>

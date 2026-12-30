@@ -268,9 +268,9 @@ test = Assertion(cost.eq_Int(5), &quot;shipping costs 5&quot;)</code></pre>
 <p>The compiler checks for unused dependencies. Before running <code>check</code> again, save this second test in <code>src/Shop/ReceiptTest.bosatsu</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">package Shop/ReceiptTest
 
-from Bosatsu/Json import parse_Json
+from Bosatsu/Json import string_to_Json
 
-test = Assertion(parse_Json(&#39;{&quot;shipping&quot;: 5}&#39;) matches Some(_), &quot;valid JSON&quot;)
+test = Assertion(string_to_Json(&#39;{&quot;shipping&quot;: 5}&#39;) matches Some(_), &quot;valid JSON&quot;)
 </code></pre>
 <p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code>. Both packages should pass. To return to the original example, remove the new test file and run <code>./bosatsu deps remove --dep core_alpha</code>.</p>
 <h2><a href="#update-or-remove-a-dependency" name="update-or-remove-a-dependency" class="anchor"><span class="anchor-link"></span></a>Update or remove a dependency</h2>

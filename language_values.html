@@ -254,43 +254,43 @@ name_lengths = {name: length_String(name) for name in favorite_animals}
 </code></pre>
 <p>Use <code>..base</code> at the end of a literal to start with an existing dictionary. The new dictionary inherits the key ordering and keeps any entries you don&rsquo;t replace. The original dictionary stays unchanged.</p>
 <pre class="prettyprint"><code class="language-bosatsu">updated = {&quot;dog&quot;: 13, &quot;cat&quot;: 5, ..ages}
-# updated.items() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13), (&quot;mammoth&quot;, 4000)]
+# updated.items_Dict() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13), (&quot;mammoth&quot;, 4000)]
 </code></pre>
 <p>For integer keys, start with <code>int_Dict</code>. Both <code>int_Dict</code> and <code>string_Dict</code> are available from Predef and can hold values of any one type.</p>
 <pre class="prettyprint"><code class="language-bosatsu">names = {1: &quot;one&quot;, 2: &quot;two&quot;, ..int_Dict}
 squares = {i: mul(i, i) for i in range(5), ..int_Dict}
 odds = {
-  i: v for (i, v) in squares.items() if eq_Int(mod_Int(i, 2), 1),
+  i: v for (i, v) in squares.items_Dict() if eq_Int(mod_Int(i, 2), 1),
   ..int_Dict
 }
-# odds.items() is [(1, 1), (3, 9)]
+# odds.items_Dict() is [(1, 1), (3, 9)]
 </code></pre>
 <p>Write at most one <code>..base</code>, after one or more entries or after the entire comprehension, including any <code>if</code> filter. Bosatsu evaluates the base once, outside the scope of the loop variables. If the loop produces no entries, the result is the base.</p>
 <p>To choose your own ordering, pass an <code>Order</code> to <code>empty_Dict</code>. For example, you can reverse the order of integer keys by swapping the arguments to <code>cmp_Int</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">descending = Order((x, y) -&gt; cmp_Int(y, x))
 codes = {200: &quot;OK&quot;, 404: &quot;Missing&quot;, ..empty_Dict(descending)}
-# codes.items() is [(404, &quot;Missing&quot;), (200, &quot;OK&quot;)]
+# codes.items_Dict() is [(404, &quot;Missing&quot;), (200, &quot;OK&quot;)]
 </code></pre>
 <p>Other empty dictionaries are available as imports.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Char import char_Dict
 from Bosatsu/Num/Int64 import int64_Dict
 from Bosatsu/Num/Float64 import float64_Dict
 </code></pre>
-<p>Entries are inserted into the base in order, exactly like chained <code>add_key</code> calls. When the ordering compares two keys as equal, the later value replaces the earlier one. A comprehension inserts in iteration order and skips entries excluded by its filter. All three of these map <code>&quot;k&quot;</code> to <code>2</code>.</p>
+<p>Entries are inserted into the base in order, exactly like chained <code>add_Dict</code> calls. When the ordering compares two keys as equal, the later value replaces the earlier one. A comprehension inserts in iteration order and skips entries excluded by its filter. All three of these map <code>&quot;k&quot;</code> to <code>2</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">literal = {&quot;k&quot;: 1, &quot;k&quot;: 2}
 comprehension = {&quot;k&quot;: n for n in [1, 2]}
-explicit = empty_Dict(string_Order).add_key(&quot;k&quot;, 1).add_key(&quot;k&quot;, 2)
+explicit = empty_Dict(string_Order).add_Dict(&quot;k&quot;, 1).add_Dict(&quot;k&quot;, 2)
 </code></pre>
 <p>Earlier versions kept the first value when a literal repeated a key, while comprehensions kept the last. A literal that relied on that should drop its later duplicate entries.</p>
-<p>To add or remove a whole list at once, use <code>add_all_Dict</code> and <code>remove_all_Dict</code>. Each gives the same result as a chain of <code>add_key</code> or <code>remove_key</code> calls. Removing a key that has no entry changes nothing.</p>
+<p>To add or remove a whole list at once, use <code>add_all_Dict</code> and <code>remove_all_Dict</code>. Each gives the same result as a chain of <code>add_Dict</code> or <code>remove_Dict</code> calls. Removing a key that has no entry changes nothing.</p>
 <pre class="prettyprint"><code class="language-bosatsu">more_ages = ages.add_all_Dict([(&quot;cat&quot;, 5), (&quot;dog&quot;, 13)])
 fewer_ages = more_ages.remove_all_Dict([&quot;mammoth&quot;, &quot;emu&quot;])
-# fewer_ages.items() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13)]
+# fewer_ages.items_Dict() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13)]
 </code></pre>
 <p><code>ages.length_Dict()</code> is the number of entries. A dictionary keeps its length, so asking for it takes constant time.</p>
 <p>Import the other dictionary functions from <a href="generated/core_alpha/Bosatsu/Dict.html"><code>Bosatsu/Dict</code></a>. These read or filter one dictionary.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Dict import (keys_Dict, values_Dict, contains_Dict, get_or_Dict,
-  filter_Dict, union_Dict, intersection_Dict, difference_Dict,
+  get_or_else_Dict, filter_Dict, union_Dict, intersection_Dict, difference_Dict,
   symmetric_difference_Dict, is_subset_Dict, eq_Dict)
 
 animals = ages.keys_Dict()
@@ -299,21 +299,23 @@ years = ages.values_Dict()
 # years is [12, 4000]
 has_dog = ages.contains_Dict(&quot;dog&quot;)
 # has_dog is True
-emu_age = ages.get_or_Dict(&quot;emu&quot;, _ -&gt; 0)
+emu_age = ages.get_or_Dict(&quot;emu&quot;, 0)
 # emu_age is 0
+emu_name_length = ages.get_or_else_Dict(&quot;emu&quot;, length_String)
+# emu_name_length is 3
 ancient = ages.filter_Dict((_, age) -&gt; cmp_Int(age, 100) matches GT)
-# ancient.items() is [(&quot;mammoth&quot;, 4000)]
+# ancient.items_Dict() is [(&quot;mammoth&quot;, 4000)]
 </code></pre>
-<p><code>get_or_Dict</code> calls its last argument with the key only when the key has no entry. The rest combine two dictionaries by their keys.</p>
+<p><code>get_or_Dict</code> returns its last argument when the key has no entry. <code>get_or_else_Dict</code> takes a function instead and calls it with the key, only in that case. The rest combine two dictionaries by their keys.</p>
 <pre class="prettyprint"><code class="language-bosatsu">pets = {&quot;dog&quot;: 13, &quot;cat&quot;: 5}
 all_ages = union_Dict(ages, pets)
-# all_ages.items() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13), (&quot;mammoth&quot;, 4000)]
+# all_ages.items_Dict() is [(&quot;cat&quot;, 5), (&quot;dog&quot;, 13), (&quot;mammoth&quot;, 4000)]
 shared = intersection_Dict(ages, pets)
-# shared.items() is [(&quot;dog&quot;, 12)]
+# shared.items_Dict() is [(&quot;dog&quot;, 12)]
 wild = difference_Dict(ages, pets)
-# wild.items() is [(&quot;mammoth&quot;, 4000)]
+# wild.items_Dict() is [(&quot;mammoth&quot;, 4000)]
 unshared = symmetric_difference_Dict(ages, pets)
-# unshared.items() is [(&quot;cat&quot;, 5), (&quot;mammoth&quot;, 4000)]
+# unshared.items_Dict() is [(&quot;cat&quot;, 5), (&quot;mammoth&quot;, 4000)]
 wild_is_part = is_subset_Dict(eq_Int)(wild, ages)
 # wild_is_part is True
 same_entries = eq_Dict(eq_Int)(shared, {&quot;dog&quot;: 12})
@@ -373,9 +375,6 @@ same_items = eq_Set({3, 2, ..int_Set}, few)
 </code></pre>
 <p>Sets follow the same rule as dictionaries. Every set carries its own ordering, and the type <code>Set[Int]</code> does not say which one. Give both arguments of these functions the same ordering. The result always has the ordering of the left argument. If the orderings differ, the result is still a well-formed set, but the items it holds can depend on which argument is larger.</p>
 <p>Intersection, difference and <code>is_subset_Set</code> walk the smaller set and search the larger one. <code>union_Set</code> and <code>symmetric_difference_Set</code> update the left set once for every item of the right one, so put the smaller set on the right.</p>
-<p><code>Bosatsu/Json</code> has a constructor that is also named <code>Set</code>. An import replaces the Predef name, so a package with <code>from Bosatsu/Json import Set</code> cannot write the type <code>Set[Int]</code>. Set literals and the functions above still work there. To write the type, rename one of the two.</p>
-<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Json import Set as Present
-</code></pre>
 <h2><a href="#bindings" name="bindings" class="anchor"><span class="anchor-link"></span></a>Bindings</h2>
 <p>Value names start with a lowercase letter. A new binding can reuse a name in scope. This is called <em>shadowing</em>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def increment_by_2(x):

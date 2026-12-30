@@ -15,16 +15,17 @@ public dependencies: [`Bosatsu/Num/Int64`](Num/Int64.html)
 - Values: [`append_Array`](#value-append-array), [`array_to_List`](#value-array-to-list),
 [`char_Array_to_Int_Array`](#value-char-array-to-int-array),
 [`char_Array_to_String`](#value-char-array-to-string),
+[`code_point_Array_to_String`](#value-code-point-array-to-string),
 [`concat_all_Array`](#value-concat-all-array), [`dotf_Array`](#value-dotf-array),
 [`empty_Array`](#value-empty-array), [`eq_Array`](#value-eq-array),
 [`filter_Array`](#value-filter-array), [`flat_map_Array`](#value-flat-map-array),
 [`flatten_Array`](#value-flatten-array), [`foldl_Array`](#value-foldl-array),
 [`foldl_with_index_Array`](#value-foldl-with-index-array), [`foldr_Array`](#value-foldr-array),
 [`get_Array`](#value-get-array), [`get_map_Array`](#value-get-map-array),
-[`get_or_Array`](#value-get-or-array), [`index_in_range_Array`](#value-index-in-range-array),
-[`insert_Array`](#value-insert-array), [`insert_or_self_Array`](#value-insert-or-self-array),
-[`int_Array_to_Char_Array`](#value-int-array-to-char-array),
-[`int_Array_to_String`](#value-int-array-to-string), [`length_Array`](#value-length-array),
+[`get_or_Array`](#value-get-or-array), [`get_or_else_Array`](#value-get-or-else-array),
+[`index_in_range_Array`](#value-index-in-range-array), [`insert_Array`](#value-insert-array),
+[`insert_or_self_Array`](#value-insert-or-self-array),
+[`int_Array_to_Char_Array`](#value-int-array-to-char-array), [`length_Array`](#value-length-array),
 [`list_to_Array`](#value-list-to-array), [`map_Array`](#value-map-array),
 [`map_with_index_Array`](#value-map-with-index-array), [`range_Array`](#value-range-array),
 [`range_from_Array`](#value-range-from-array), [`remove_Array`](#value-remove-array),
@@ -32,10 +33,10 @@ public dependencies: [`Bosatsu/Num/Int64`](Num/Int64.html)
 [`set_Array`](#value-set-array), [`set_or_self_Array`](#value-set-or-self-array),
 [`slice_Array`](#value-slice-array), [`sort_Array`](#value-sort-array),
 [`string_to_Char_Array`](#value-string-to-char-array),
-[`string_to_Int_Array`](#value-string-to-int-array), [`sumf_Array`](#value-sumf-array),
-[`sumsqf_Array`](#value-sumsqf-array), [`tabulate_Array`](#value-tabulate-array),
-[`zip_foldl_Array`](#value-zip-foldl-array), [`zip_map_Array`](#value-zip-map-array),
-[`zip_sumf_Array`](#value-zip-sumf-array)
+[`string_to_code_point_Array`](#value-string-to-code-point-array),
+[`sumf_Array`](#value-sumf-array), [`sumsqf_Array`](#value-sumsqf-array),
+[`tabulate_Array`](#value-tabulate-array), [`zip_foldl_Array`](#value-zip-foldl-array),
+[`zip_map_Array`](#value-zip-map-array), [`zip_sumf_Array`](#value-zip-sumf-array)
 
 ## Types
 
@@ -108,6 +109,20 @@ references: [`Array`](#type-array), [`Char`](Predef.html#type-char), [`String`](
 
 ```bosatsu
 def char_Array_to_String(chars: Array[Char]) -> String
+```
+
+<a id="value-code-point-array-to-string"></a>
+
+### `code_point_Array_to_String`
+
+Returns `Some` of the string whose characters have the Unicode code points
+in `code_points`, in order. Returns `None` if any item is not a code point
+that `int_to_Char` accepts.
+
+references: [`Array`](#type-array), [`Int`](Predef.html#type-int), [`Option`](Predef.html#type-option), [`String`](Predef.html#type-string)
+
+```bosatsu
+def code_point_Array_to_String(code_points: Array[Int]) -> Option[String]
 ```
 
 <a id="value-concat-all-array"></a>
@@ -302,13 +317,28 @@ def get_map_Array[a,
 
 ### `get_or_Array`
 
-Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
-range. `default` is called only in that case.
+Returns the item of `ary` at `idx`, or `default` if `idx` is out of range.
+`default` is a plain value, so it is computed before the call whether or
+not it is used. Use `get_or_else_Array` to compute it only on a miss.
 
 references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64)
 
 ```bosatsu
-def get_or_Array[a
+def get_or_Array[a](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, default: a) -> a
+```
+
+<a id="value-get-or-else-array"></a>
+
+### `get_or_else_Array`
+
+Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
+range. `default` is called only in that case. Use `get_or_Array` when the
+fallback is a value you already have.
+
+references: [`Array`](#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64)
+
+```bosatsu
+def get_or_else_Array[a
 ](ary: Array[a], idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64 -> a) -> a
 ```
 
@@ -367,20 +397,6 @@ references: [`Array`](#type-array), [`Char`](Predef.html#type-char), [`Int`](Pre
 
 ```bosatsu
 def int_Array_to_Char_Array(code_points: Array[Int]) -> Option[Array[Char]]
-```
-
-<a id="value-int-array-to-string"></a>
-
-### `int_Array_to_String`
-
-Returns `Some` of the string whose characters have the Unicode code points
-in `code_points`, in order. Returns `None` if any item is not a code point
-that `int_to_Char` accepts.
-
-references: [`Array`](#type-array), [`Int`](Predef.html#type-int), [`Option`](Predef.html#type-option), [`String`](Predef.html#type-string)
-
-```bosatsu
-def int_Array_to_String(code_points: Array[Int]) -> Option[String]
 ```
 
 <a id="value-length-array"></a>
@@ -453,14 +469,15 @@ def range_Array(n: Int) -> Array[Int]
 
 ### `range_from_Array`
 
-Returns the `n` integers that start at `start`, in increasing order:
-`range_from_Array(5, 3)` holds 5, 6 and 7. Note that `n` is a count and
-not an end. Returns `empty_Array` if `n` is zero or negative.
+Returns the integers from `start` up to but not including `end`, in
+increasing order: `range_from_Array(5, 8)` holds 5, 6 and 7, as
+`range(5, 8)` does in Python. Returns `empty_Array` if `end` is not
+greater than `start`.
 
 references: [`Array`](#type-array), [`Int`](Predef.html#type-int)
 
 ```bosatsu
-def range_from_Array(start: Int, n: Int) -> Array[Int]
+def range_from_Array(start: Int, end: Int) -> Array[Int]
 ```
 
 <a id="value-remove-array"></a>
@@ -577,9 +594,9 @@ references: [`Array`](#type-array), [`Char`](Predef.html#type-char), [`String`](
 def string_to_Char_Array(s: String) -> Array[Char]
 ```
 
-<a id="value-string-to-int-array"></a>
+<a id="value-string-to-code-point-array"></a>
 
-### `string_to_Int_Array`
+### `string_to_code_point_Array`
 
 Returns the Unicode code point of each character of `s`, in order. For the
 bytes of its UTF-8 encoding, use `string_to_utf8_Bytes` from
@@ -588,7 +605,7 @@ bytes of its UTF-8 encoding, use `string_to_utf8_Bytes` from
 references: [`Array`](#type-array), [`Int`](Predef.html#type-int), [`String`](Predef.html#type-string)
 
 ```bosatsu
-def string_to_Int_Array(s: String) -> Array[Int]
+def string_to_code_point_Array(s: String) -> Array[Int]
 ```
 
 <a id="value-sumf-array"></a>

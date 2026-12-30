@@ -185,6 +185,7 @@ Try
     <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#values" class="header">Values</a>
     <ul>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#await" class="header"><code>await</code></a></li>
+      <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#black-box" class="header"><code>black_box</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#get" class="header"><code>get</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#get-and-update" class="header"><code>get_and_update</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#ignore-error" class="header"><code>ignore_error</code></a></li>
@@ -192,7 +193,6 @@ Try
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#map-error" class="header"><code>map_error</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#modify" class="header"><code>modify</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#new-var" class="header"><code>new_var</code></a></li>
-      <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#observe" class="header"><code>observe</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#pure" class="header"><code>pure</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#raise-error" class="header"><code>raise_error</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/Prog.html#recover" class="header"><code>recover</code></a></li>
@@ -220,7 +220,7 @@ Try
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
   <li>Types: <a href="#type-main"><code>Main</code></a>, <a href="#type-prog"><code>Prog</code></a>, <a href="#type-progtest"><code>ProgTest</code></a>, <a href="#type-var"><code>Var</code></a></li>
-  <li>Values: <a href="#value-await"><code>await</code></a>, <a href="#value-get"><code>get</code></a>, <a href="#value-get-and-update"><code>get_and_update</code></a>, <a href="#value-ignore-error"><code>ignore_error</code></a>, <a href="#value-map"><code>map</code></a>, <a href="#value-map-error"><code>map_error</code></a>, <a href="#value-modify"><code>modify</code></a>, <a href="#value-new-var"><code>new_var</code></a>, <a href="#value-observe"><code>observe</code></a>, <a href="#value-pure"><code>pure</code></a>, <a href="#value-raise-error"><code>raise_error</code></a>, <a href="#value-recover"><code>recover</code></a>, <a href="#value-recursive"><code>recursive</code></a>, <a href="#value-set"><code>set</code></a>, <a href="#value-swap"><code>swap</code></a>, <a href="#value-unit"><code>unit</code></a>, <a href="#value-update"><code>update</code></a>, <a href="#value-update-and-get"><code>update_and_get</code></a></li>
+  <li>Values: <a href="#value-await"><code>await</code></a>, <a href="#value-black-box"><code>black_box</code></a>, <a href="#value-get"><code>get</code></a>, <a href="#value-get-and-update"><code>get_and_update</code></a>, <a href="#value-ignore-error"><code>ignore_error</code></a>, <a href="#value-map"><code>map</code></a>, <a href="#value-map-error"><code>map_error</code></a>, <a href="#value-modify"><code>modify</code></a>, <a href="#value-new-var"><code>new_var</code></a>, <a href="#value-pure"><code>pure</code></a>, <a href="#value-raise-error"><code>raise_error</code></a>, <a href="#value-recover"><code>recover</code></a>, <a href="#value-recursive"><code>recursive</code></a>, <a href="#value-set"><code>set</code></a>, <a href="#value-swap"><code>swap</code></a>, <a href="#value-unit"><code>unit</code></a>, <a href="#value-update"><code>update</code></a>, <a href="#value-update-and-get"><code>update_and_get</code></a></li>
 </ul>
 <h2><a href="#types" name="types" class="anchor"><span class="anchor-link"></span></a>Types</h2>
 <a id="type-main"></a>
@@ -275,6 +275,12 @@ Try
 <p>references: <a href="#type-prog"><code>Prog</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def await[a, b, c](p: Prog[a, b], fn: b -&gt; Prog[a, c]) -&gt; Prog[a, c]
 </code></pre>
+<a id="value-black-box"></a>
+<h3><a href="#black-box" name="black-box" class="anchor"><span class="anchor-link"></span></a><code>black_box</code></h3>
+<p>Returns a program that takes <code>a</code> and does nothing with it. Use it in a benchmark, so that the computation of <code>a</code> counts as used and is not removed.</p>
+<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def black_box[a](a: a) -&gt; forall err: *. Prog[err, ()]
+</code></pre>
 <a id="value-get"></a>
 <h3><a href="#get" name="get" class="anchor"><span class="anchor-link"></span></a><code>get</code></h3>
 <p>Returns a program that reads the current value of the cell <code>v</code>.</p>
@@ -283,7 +289,7 @@ Try
 </code></pre>
 <a id="value-get-and-update"></a>
 <h3><a href="#get-and-update" name="get-and-update" class="anchor"><span class="anchor-link"></span></a><code>get_and_update</code></h3>
-<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the old value. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the old value. Some runtimes call <code>fn</code> more than once, as <code>modify</code> says.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def get_and_update[a](v: Var[a], fn: a -&gt; a) -&gt; forall b: *. Prog[b, a]
 </code></pre>
@@ -307,21 +313,20 @@ Try
 </code></pre>
 <a id="value-modify"></a>
 <h3><a href="#modify" name="modify" class="anchor"><span class="anchor-link"></span></a><code>modify</code></h3>
-<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
-<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a>, <a href="#type-var"><code>Var</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def modify[a](v: Var[a], fn: a -&gt; a) -&gt; forall a: *. Prog[a, ()]
+<p>Changes the value of a cell and computes a result, in one atomic step.</p>
+<ul>
+  <li><code>v</code>: the cell.</li>
+  <li><code>fn</code>: called with the current value. It returns a pair of the new value  for the cell and the result of the program.</li>
+</ul>
+<p>Returns a program that succeeds with the second item of that pair. Some runtimes call <code>fn</code> more than once when fibers compete for the cell, but only one result is stored.</p>
+<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a>, <a href="#type-var"><code>Var</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def modify[a, b](v: Var[a], fn: a -&gt; (a, b)) -&gt; forall e: *. Prog[e, b]
 </code></pre>
 <a id="value-new-var"></a>
 <h3><a href="#new-var" name="new-var" class="anchor"><span class="anchor-link"></span></a><code>new_var</code></h3>
 <p>Returns a program that makes a new <code>Var</code> holding <code>a</code>. Each run makes a separate cell.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def new_var[a](a: a) -&gt; forall e: *. Prog[e, Var[a]]
-</code></pre>
-<a id="value-observe"></a>
-<h3><a href="#observe" name="observe" class="anchor"><span class="anchor-link"></span></a><code>observe</code></h3>
-<p>Returns a program that takes <code>a</code> and does nothing with it. Use it in a benchmark, so that the computation of <code>a</code> counts as used and is not removed.</p>
-<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def observe[a](a: a) -&gt; forall err: *. Prog[err, ()]
 </code></pre>
 <a id="value-pure"></a>
 <h3><a href="#pure" name="pure" class="anchor"><span class="anchor-link"></span></a><code>pure</code></h3>
@@ -383,18 +388,13 @@ Try
 </code></pre>
 <a id="value-update"></a>
 <h3><a href="#update" name="update" class="anchor"><span class="anchor-link"></span></a><code>update</code></h3>
-<p>Changes the value of a cell and computes a result, in one atomic step.</p>
-<ul>
-  <li><code>v</code>: the cell.</li>
-  <li><code>fn</code>: called with the current value. It returns a pair of the new value  for the cell and the result of the program.</li>
-</ul>
-<p>Returns a program that succeeds with the second item of that pair. Some runtimes call <code>fn</code> more than once when fibers compete for the cell, but only one result is stored.</p>
-<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a>, <a href="#type-var"><code>Var</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def update[a, b](v: Var[a], fn: a -&gt; (a, b)) -&gt; forall e: *. Prog[e, b]
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step. Some runtimes call <code>fn</code> more than once, as <code>modify</code> says. Use <code>modify</code> when the program also needs a result.</p>
+<p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="Predef.html#type-unit"><code>Unit</code></a>, <a href="#type-var"><code>Var</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def update[a](v: Var[a], fn: a -&gt; a) -&gt; forall a: *. Prog[a, ()]
 </code></pre>
 <a id="value-update-and-get"></a>
 <h3><a href="#update-and-get" name="update-and-get" class="anchor"><span class="anchor-link"></span></a><code>update_and_get</code></h3>
-<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the new value. Some runtimes call <code>fn</code> more than once, as <code>update</code> says.</p>
+<p>Returns a program that replaces the value of the cell <code>v</code> with <code>fn</code> of it, in one atomic step, and succeeds with the new value. Some runtimes call <code>fn</code> more than once, as <code>modify</code> says.</p>
 <p>references: <a href="#type-prog"><code>Prog</code></a>, <a href="#type-var"><code>Var</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def update_and_get[a](v: Var[a], fn: a -&gt; a) -&gt; forall b: *. Prog[b, a]
 </code></pre>

@@ -460,8 +460,8 @@ def count(t: Tree) -&gt; Int:
 <pre class="prettyprint"><code class="language-bosatsu">def sort_List[a](xs: List[a], cmp: (a, a) -&gt; Comparison) -&gt; List[a]:
   def merge(left: List[a], right: List[a], rev: List[a]) -&gt; List[a]:
     loop (left, right):
-      case ([], _): reverse_concat(rev, right)
-      case (_, []): reverse_concat(rev, left)
+      case ([], _): reverse_concat_List(rev, right)
+      case (_, []): reverse_concat_List(rev, left)
       case ([x, *xt], [y, *yt]):
         if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
         else: merge(xt, right, [x, *rev])
@@ -506,7 +506,7 @@ result = sort_List([3, 1, 2], cmp_Int)
   def collect(text, found):
     loop text:
       case &quot;${_}foo: (${foo})${rest}&quot;: collect(rest, [foo, *found])
-      else: reverse(found)
+      else: reverse_List(found)
   collect(s, [])
 </code></pre>
 <h2><a href="#pattern-8-string-parsing-with-length-derived-fuel" name="pattern-8-string-parsing-with-length-derived-fuel" class="anchor"><span class="anchor-link"></span></a>Pattern 8: String Parsing With Length-Derived Fuel</h2>

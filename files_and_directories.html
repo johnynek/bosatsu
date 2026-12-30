@@ -209,7 +209,7 @@ replace_file(config, Private, h -&gt; write_utf8(h, text))
 
 # Open one directory, then work on one child without rebuilding a path.
 with_dir(root, dir -&gt;
-  with_handle(open_at(dir, name, Read), h -&gt; (
+  with_handle(open_file_at(dir, name, Read), h -&gt; (
     info &lt;- stat_handle(h).await()
     data &lt;- read_all_bytes(h, 65536).await()
     pure((info, data))
@@ -335,7 +335,7 @@ with_dir(root, dir -&gt;
   </tbody>
 </table>
 <p>Apply the policy in the creation operation. The ordinary access bits are a ceiling. A restrictive mask or inherited access policy can reduce access. Creation never changes the process mask or applies permissions in a second step. Keep special bits representable in metadata. Reject unsupported special-bit creation requests before creation. On Windows, <code>Private</code> requires an owner-restricted native policy or returns <code>Unsupported</code>. <code>DefaultPermissions</code> opts in to the host defaults. An existing object keeps its permissions.</p>
-<p>Use <code>open_file(path, mode)</code> or <code>open_at(dir, name, mode)</code> for a handle you own. <code>create_file</code> and <code>create_file_at</code> select <code>CreateNew</code>. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call <code>open_dir_at</code> once per component.</p>
+<p>Use <code>open_file(path, mode)</code> or <code>open_file_at(dir, name, mode)</code> for a handle you own. <code>create_file</code> and <code>create_file_at</code> select <code>CreateNew</code>. Opening a file or directory rejects a final symlink. Ordinary lookup can follow ancestor links. For untrusted descent, start at a trusted directory and call <code>open_dir_at</code> once per component.</p>
 <p>To open a file that is reached through a symlink, use <code>open_file_follow(path, mode)</code> or <code>with_file_follow(path, mode, use)</code> on a trusted path. They take the same modes and follow every link, including the last. Anyone who can replace an entry on the path can redirect them. Bazel stages test data and sandbox inputs as symlinks, so tests read their data this way. <code>CreateNew</code> still fails on an existing link, while <code>AppendOrCreate</code> creates the target of a dangling one. These operations also work on hosts without no-follow opens.</p>
 <table>
   <thead>
@@ -407,7 +407,7 @@ with_dir(parent, dir -&gt; (
 <h2><a href="#directory-operations" name="directory-operations" class="anchor"><span class="anchor-link"></span></a>Directory operations</h2>
 <ul>
   <li><code>with_dir</code> scopes an <code>open_dir</code> handle. Relative operations keep using the opened directory even if it moves. A child name can still be replaced.</li>
-  <li><code>list_dir</code> returns joined paths. <code>list_dir_at</code> returns bare names. Both omit the dot entries and sort by native spelling.</li>
+  <li><code>list_dir</code> returns joined paths. <code>list_dir_handle</code> returns bare names. Both omit the dot entries and sort by native spelling.</li>
   <li><code>create_dir</code> and <code>create_dir_at</code> fail on existing entries. Subsequent opens can observe a different object if someone can modify the parent.</li>
   <li><code>ensure_dirs</code> creates missing directories along a trusted path. It follows directory symlinks, including a link at the last component. <code>ensure_dirs_no_follow</code> walks through open directories and rejects symlinks. Both reject <code>..</code> before creating anything and leave existing permissions unchanged. Both can create some directories before an IO error. An existing directory may be public even when you request <code>Private</code>.</li>
   <li><code>remove_file</code> unlinks a non-directory entry, including a symlink. <code>remove_dir</code> removes an empty directory. <code>remove_tree</code> requires a directory root, rejects filesystem roots and descends through opened directories without following links. The corresponding <code>_at</code> functions use an open parent. Recursive operations can make partial progress before failure and provide no isolation from concurrent changes or mounts.</li>

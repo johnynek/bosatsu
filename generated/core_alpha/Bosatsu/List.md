@@ -9,26 +9,40 @@ source code:
 
 ## Index
 
-- Values: [`any_List`](#value-any-list), [`drop_List`](#value-drop-list),
-[`eq_List`](#value-eq-list), [`exists_List`](#value-exists-list), [`find_List`](#value-find-list),
-[`for_all_List`](#value-for-all-list), [`get_List`](#value-get-list),
-[`partition_List`](#value-partition-list), [`set_List`](#value-set-list),
-[`sort_List`](#value-sort-list), [`split_at_List`](#value-split-at-list),
-[`take_List`](#value-take-list), [`zip_List`](#value-zip-list)
+- Values: [`all_List`](#value-all-list), [`any_List`](#value-any-list),
+[`drop_List`](#value-drop-list), [`eq_List`](#value-eq-list), [`find_List`](#value-find-list),
+[`get_List`](#value-get-list), [`partition_List`](#value-partition-list),
+[`set_List`](#value-set-list), [`sort_List`](#value-sort-list),
+[`split_at_List`](#value-split-at-list), [`take_List`](#value-take-list),
+[`zip_List`](#value-zip-list)
 
 ## Values
+
+<a id="value-all-list"></a>
+
+### `all_List`
+
+Returns `True` if `pred` returns `True` for every item of `xs`. It stops
+at the first item for which it does not. The result for an empty list is
+`True`.
+
+references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
+
+```bosatsu
+def all_List[a](xs: List[a], pred: a -> Bool) -> Bool
+```
 
 <a id="value-any-list"></a>
 
 ### `any_List`
 
-Returns `True` if at least one item of `flags` is `True`. It stops at the
-first one. The result for an empty list is `False`.
+Returns `True` if `pred` returns `True` for at least one item of `xs`. It
+stops at the first such item. The result for an empty list is `False`.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 
 ```bosatsu
-def any_List(flags: List[Bool]) -> Bool
+def any_List[a](xs: List[a], pred: a -> Bool) -> Bool
 ```
 
 <a id="value-drop-list"></a>
@@ -61,19 +75,6 @@ references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 def eq_List[a](fn: (a, a) -> Bool) -> (List[a], List[a]) -> Bool
 ```
 
-<a id="value-exists-list"></a>
-
-### `exists_List`
-
-Returns `True` if `pred` returns `True` for at least one item of `xs`. It
-stops at the first such item. The result for an empty list is `False`.
-
-references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
-
-```bosatsu
-def exists_List[a](xs: List[a], pred: a -> Bool) -> Bool
-```
-
 <a id="value-find-list"></a>
 
 ### `find_List`
@@ -85,20 +86,6 @@ references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list), [`
 
 ```bosatsu
 def find_List[a](xs: List[a], pred: a -> Bool) -> Option[a]
-```
-
-<a id="value-for-all-list"></a>
-
-### `for_all_List`
-
-Returns `True` if `pred` returns `True` for every item of `xs`. It stops
-at the first item for which it does not. The result for an empty list is
-`True`.
-
-references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
-
-```bosatsu
-def for_all_List[a](xs: List[a], pred: a -> Bool) -> Bool
 ```
 
 <a id="value-get-list"></a>
@@ -164,7 +151,7 @@ def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]
 ### `split_at_List`
 
 Splits `xs` after its first `n` items. Returns the pair of those items and
-the rest, so `concat` of the two is `xs`. If `n` is zero or negative, the
+the rest, so `concat_List` of the two is `xs`. If `n` is zero or negative, the
 first list is empty. If `n` is at least the length of `xs`, the second is.
 
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Tuple2`](Predef.html#type-tuple2)

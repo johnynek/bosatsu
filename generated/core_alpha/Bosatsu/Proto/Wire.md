@@ -22,17 +22,17 @@ public dependencies: [`Bosatsu/Bytes`](../Bytes.html), [`Bosatsu/Num/Int64`](../
 [`decode_sfixed32`](#value-decode-sfixed32), [`decode_sfixed64`](#value-decode-sfixed64),
 [`decode_sint32`](#value-decode-sint32), [`decode_sint64`](#value-decode-sint64),
 [`decode_uint32`](#value-decode-uint32), [`decode_uint64`](#value-decode-uint64),
-[`encode_bool`](#value-encode-bool), [`encode_double_bits`](#value-encode-double-bits),
+[`encode_bool`](#value-encode-bool), [`encode_double`](#value-encode-double),
 [`encode_enum`](#value-encode-enum), [`encode_fixed32`](#value-encode-fixed32),
-[`encode_fixed32_bits`](#value-encode-fixed32-bits), [`encode_fixed64`](#value-encode-fixed64),
-[`encode_fixed64_bits`](#value-encode-fixed64-bits),
-[`encode_float_bits`](#value-encode-float-bits), [`encode_int32`](#value-encode-int32),
-[`encode_int64`](#value-encode-int64), [`encode_sfixed32_bits`](#value-encode-sfixed32-bits),
-[`encode_sfixed64_bits`](#value-encode-sfixed64-bits), [`encode_sint32`](#value-encode-sint32),
-[`encode_sint64`](#value-encode-sint64), [`encode_uint32`](#value-encode-uint32),
-[`encode_uint64`](#value-encode-uint64), [`encode_varint_u64`](#value-encode-varint-u64),
+[`encode_fixed64`](#value-encode-fixed64), [`encode_float`](#value-encode-float),
+[`encode_int32`](#value-encode-int32), [`encode_int64`](#value-encode-int64),
+[`encode_sfixed32`](#value-encode-sfixed32), [`encode_sfixed64`](#value-encode-sfixed64),
+[`encode_sint32`](#value-encode-sint32), [`encode_sint64`](#value-encode-sint64),
+[`encode_uint32`](#value-encode-uint32), [`encode_uint64`](#value-encode-uint64),
 [`field_fixed32`](#value-field-fixed32), [`field_fixed64`](#value-field-fixed64),
-[`field_length_delimited`](#value-field-length-delimited), [`field_varint`](#value-field-varint)
+[`field_length_delimited`](#value-field-length-delimited), [`field_varint`](#value-field-varint),
+[`fixed32_to_Bytes`](#value-fixed32-to-bytes), [`fixed64_to_Bytes`](#value-fixed64-to-bytes),
+[`varint_to_Bytes`](#value-varint-to-bytes)
 
 ## Types
 
@@ -337,9 +337,9 @@ references: [`Bool`](../Predef.html#type-bool), [`Bosatsu/Num/Int64::Int64`](../
 def encode_bool(value: Bool) -> Bosatsu/Num/Int64::Int64
 ```
 
-<a id="value-encode-double-bits"></a>
+<a id="value-encode-double"></a>
 
-### `encode_double_bits`
+### `encode_double`
 
 Returns the bits for `field_fixed64` that encode `value` as a `double`:
 its IEEE 754 binary64 form.
@@ -347,7 +347,7 @@ its IEEE 754 binary64 form.
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def encode_double_bits(value: Float64) -> Bosatsu/Num/Int64::Int64
+def encode_double(value: Float64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-enum"></a>
@@ -368,43 +368,18 @@ def encode_enum(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 
 ### `encode_fixed32`
 
-Returns the low 32 bits of `value` as four bytes, the least significant
-first. Higher bits are ignored.
-
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
-
-```bosatsu
-def encode_fixed32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
-```
-
-<a id="value-encode-fixed32-bits"></a>
-
-### `encode_fixed32_bits`
-
 Returns the bits for `field_fixed32` that encode `value` as a `fixed32`:
 its low 32 bits, from 0 through 0xffffffff.
 
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed32_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+def encode_fixed32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-fixed64"></a>
 
 ### `encode_fixed64`
-
-Returns `value` as eight bytes, the least significant first.
-
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
-
-```bosatsu
-def encode_fixed64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
-```
-
-<a id="value-encode-fixed64-bits"></a>
-
-### `encode_fixed64_bits`
 
 Returns the bits for `field_fixed64` that encode `value` as a `fixed64`,
 which are `value` itself. A number of 2^63 or more is a negative `Int64`
@@ -413,12 +388,12 @@ with the same bits.
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_fixed64_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+def encode_fixed64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
-<a id="value-encode-float-bits"></a>
+<a id="value-encode-float"></a>
 
-### `encode_float_bits`
+### `encode_float`
 
 Returns the bits for `field_fixed32` that encode `value` as a `float`: the
 IEEE 754 binary32 form of the nearest binary32 number, from 0 through
@@ -427,7 +402,7 @@ IEEE 754 binary32 form of the nearest binary32 number, from 0 through
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def encode_float_bits(value: Float64) -> Bosatsu/Num/Int64::Int64
+def encode_float(value: Float64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-int32"></a>
@@ -459,9 +434,9 @@ references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 def encode_int64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
-<a id="value-encode-sfixed32-bits"></a>
+<a id="value-encode-sfixed32"></a>
 
-### `encode_sfixed32_bits`
+### `encode_sfixed32`
 
 Returns the bits for `field_fixed32` that encode `value` as an `sfixed32`:
 its low 32 bits, from 0 through 0xffffffff.
@@ -469,12 +444,12 @@ its low 32 bits, from 0 through 0xffffffff.
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sfixed32_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+def encode_sfixed32(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
-<a id="value-encode-sfixed64-bits"></a>
+<a id="value-encode-sfixed64"></a>
 
-### `encode_sfixed64_bits`
+### `encode_sfixed64`
 
 Returns the bits for `field_fixed64` that encode `value` as an `sfixed64`,
 which are `value` itself.
@@ -482,7 +457,7 @@ which are `value` itself.
 references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 
 ```bosatsu
-def encode_sfixed64_bits(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+def encode_sfixed64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-encode-sint32"></a>
@@ -541,30 +516,16 @@ references: [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
 def encode_uint64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
-<a id="value-encode-varint-u64"></a>
-
-### `encode_varint_u64`
-
-Returns `value` as a variable-length integer: seven bits to a byte, the
-least significant first. It reads `value` as unsigned, so the result has
-from 1 through 10 bytes, and always 10 if `value` is negative.
-
-references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
-
-```bosatsu
-def encode_varint_u64(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
-```
-
 <a id="value-field-fixed32"></a>
 
 ### `field_fixed32`
 
 Returns one encoded field that holds four bytes: the key and then
-`encode_fixed32(value)`.
+`fixed32_to_Bytes(value)`.
 
 - `field_number`: the number of the field in the schema. It must be from 1
   through 0x1fffffff, which is not checked.
-- `value`: the bits to write, such as the result of `encode_float_bits`.
+- `value`: the bits to write, such as the result of `encode_float`.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Int`](../Predef.html#type-int)
 
@@ -577,11 +538,11 @@ def field_fixed32(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu
 ### `field_fixed64`
 
 Returns one encoded field that holds eight bytes: the key and then
-`encode_fixed64(value)`.
+`fixed64_to_Bytes(value)`.
 
 - `field_number`: the number of the field in the schema. It must be from 1
   through 0x1fffffff, which is not checked.
-- `value`: the bits to write, such as the result of `encode_double_bits`.
+- `value`: the bits to write, such as the result of `encode_double`.
 
 references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64), [`Int`](../Predef.html#type-int)
 
@@ -616,7 +577,7 @@ def field_length_delimited(field_number: Int, payload: Bosatsu/Bytes::Bytes) -> 
 ### `field_varint`
 
 Returns one encoded field that holds a variable-length integer: the key
-and then `encode_varint_u64(value)`.
+and then `varint_to_Bytes(value)`.
 
 - `field_number`: the number of the field in the schema. It must be from 1
   through 0x1fffffff, which is not checked.
@@ -627,4 +588,43 @@ references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/In
 
 ```bosatsu
 def field_varint(field_number: Int, value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
+```
+
+<a id="value-fixed32-to-bytes"></a>
+
+### `fixed32_to_Bytes`
+
+Returns the low 32 bits of `value` as four bytes, the least significant
+first. Higher bits are ignored.
+
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
+
+```bosatsu
+def fixed32_to_Bytes(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
+```
+
+<a id="value-fixed64-to-bytes"></a>
+
+### `fixed64_to_Bytes`
+
+Returns `value` as eight bytes, the least significant first.
+
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
+
+```bosatsu
+def fixed64_to_Bytes(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
+```
+
+<a id="value-varint-to-bytes"></a>
+
+### `varint_to_Bytes`
+
+Returns `value` as a variable-length integer: seven bits to a byte, the
+least significant first. It reads `value` as unsigned, so the result has
+from 1 through 10 bytes, and always 10 if `value` is negative.
+
+references: [`Bosatsu/Bytes::Bytes`](../Bytes.html#type-bytes), [`Bosatsu/Num/Int64::Int64`](../Num/Int64.html#type-int64)
+
+```bosatsu
+def varint_to_Bytes(value: Bosatsu/Num/Int64::Int64) -> Bosatsu/Bytes::Bytes
 ```

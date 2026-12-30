@@ -11,12 +11,13 @@ source code:
 
 - Types: [`Main`](#type-main), [`Prog`](#type-prog), [`ProgTest`](#type-progtest),
 [`Var`](#type-var)
-- Values: [`await`](#value-await), [`get`](#value-get), [`get_and_update`](#value-get-and-update),
-[`ignore_error`](#value-ignore-error), [`map`](#value-map), [`map_error`](#value-map-error),
-[`modify`](#value-modify), [`new_var`](#value-new-var), [`observe`](#value-observe),
-[`pure`](#value-pure), [`raise_error`](#value-raise-error), [`recover`](#value-recover),
-[`recursive`](#value-recursive), [`set`](#value-set), [`swap`](#value-swap), [`unit`](#value-unit),
-[`update`](#value-update), [`update_and_get`](#value-update-and-get)
+- Values: [`await`](#value-await), [`black_box`](#value-black-box), [`get`](#value-get),
+[`get_and_update`](#value-get-and-update), [`ignore_error`](#value-ignore-error),
+[`map`](#value-map), [`map_error`](#value-map-error), [`modify`](#value-modify),
+[`new_var`](#value-new-var), [`pure`](#value-pure), [`raise_error`](#value-raise-error),
+[`recover`](#value-recover), [`recursive`](#value-recursive), [`set`](#value-set),
+[`swap`](#value-swap), [`unit`](#value-unit), [`update`](#value-update),
+[`update_and_get`](#value-update-and-get)
 
 ## Types
 
@@ -127,6 +128,20 @@ references: [`Prog`](#type-prog)
 def await[a, b, c](p: Prog[a, b], fn: b -> Prog[a, c]) -> Prog[a, c]
 ```
 
+<a id="value-black-box"></a>
+
+### `black_box`
+
+Returns a program that takes `a` and does nothing with it. Use it in a
+benchmark, so that the computation of `a` counts as used and is not
+removed.
+
+references: [`Prog`](#type-prog), [`Unit`](Predef.html#type-unit)
+
+```bosatsu
+def black_box[a](a: a) -> forall err: *. Prog[err, ()]
+```
+
 <a id="value-get"></a>
 
 ### `get`
@@ -145,7 +160,7 @@ def get[a](v: Var[a]) -> forall e: *. Prog[e, a]
 
 Returns a program that replaces the value of the cell `v` with `fn` of it,
 in one atomic step, and succeeds with the old value. Some runtimes call
-`fn` more than once, as `update` says.
+`fn` more than once, as `modify` says.
 
 references: [`Prog`](#type-prog), [`Var`](#type-var)
 
@@ -198,14 +213,20 @@ def map_error[a, b, c](prog: Prog[a, b], fn: a -> c) -> Prog[c, b]
 
 ### `modify`
 
-Returns a program that replaces the value of the cell `v` with `fn` of it,
-in one atomic step. Some runtimes call `fn` more than once, as `update`
-says.
+Changes the value of a cell and computes a result, in one atomic step.
 
-references: [`Prog`](#type-prog), [`Unit`](Predef.html#type-unit), [`Var`](#type-var)
+- `v`: the cell.
+- `fn`: called with the current value. It returns a pair of the new value
+  for the cell and the result of the program.
+
+Returns a program that succeeds with the second item of that pair. Some
+runtimes call `fn` more than once when fibers compete for the cell, but
+only one result is stored.
+
+references: [`Prog`](#type-prog), [`Tuple2`](Predef.html#type-tuple2), [`Var`](#type-var)
 
 ```bosatsu
-def modify[a](v: Var[a], fn: a -> a) -> forall a: *. Prog[a, ()]
+def modify[a, b](v: Var[a], fn: a -> (a, b)) -> forall e: *. Prog[e, b]
 ```
 
 <a id="value-new-var"></a>
@@ -219,20 +240,6 @@ references: [`Prog`](#type-prog), [`Var`](#type-var)
 
 ```bosatsu
 def new_var[a](a: a) -> forall e: *. Prog[e, Var[a]]
-```
-
-<a id="value-observe"></a>
-
-### `observe`
-
-Returns a program that takes `a` and does nothing with it. Use it in a
-benchmark, so that the computation of `a` counts as used and is not
-removed.
-
-references: [`Prog`](#type-prog), [`Unit`](Predef.html#type-unit)
-
-```bosatsu
-def observe[a](a: a) -> forall err: *. Prog[err, ()]
 ```
 
 <a id="value-pure"></a>
@@ -353,20 +360,14 @@ unit: forall a: *. Prog[a, ()]
 
 ### `update`
 
-Changes the value of a cell and computes a result, in one atomic step.
+Returns a program that replaces the value of the cell `v` with `fn` of it,
+in one atomic step. Some runtimes call `fn` more than once, as `modify`
+says. Use `modify` when the program also needs a result.
 
-- `v`: the cell.
-- `fn`: called with the current value. It returns a pair of the new value
-  for the cell and the result of the program.
-
-Returns a program that succeeds with the second item of that pair. Some
-runtimes call `fn` more than once when fibers compete for the cell, but
-only one result is stored.
-
-references: [`Prog`](#type-prog), [`Tuple2`](Predef.html#type-tuple2), [`Var`](#type-var)
+references: [`Prog`](#type-prog), [`Unit`](Predef.html#type-unit), [`Var`](#type-var)
 
 ```bosatsu
-def update[a, b](v: Var[a], fn: a -> (a, b)) -> forall e: *. Prog[e, b]
+def update[a](v: Var[a], fn: a -> a) -> forall a: *. Prog[a, ()]
 ```
 
 <a id="value-update-and-get"></a>
@@ -375,7 +376,7 @@ def update[a, b](v: Var[a], fn: a -> (a, b)) -> forall e: *. Prog[e, b]
 
 Returns a program that replaces the value of the cell `v` with `fn` of it,
 in one atomic step, and succeeds with the new value. Some runtimes call
-`fn` more than once, as `update` says.
+`fn` more than once, as `modify` says.
 
 references: [`Prog`](#type-prog), [`Var`](#type-var)
 

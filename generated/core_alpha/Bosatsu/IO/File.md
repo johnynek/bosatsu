@@ -22,14 +22,15 @@ public dependencies: [`Bosatsu/IO/Error`](Error.html), [`Bosatsu/IO/Handle`](Han
 [`create_temp_file`](#value-create-temp-file), [`ensure_dirs`](#value-ensure-dirs),
 [`ensure_dirs_no_follow`](#value-ensure-dirs-no-follow),
 [`int_to_PosixMode`](#value-int-to-posixmode), [`list_dir`](#value-list-dir),
-[`list_dir_at`](#value-list-dir-at), [`open_at`](#value-open-at), [`open_dir`](#value-open-dir),
+[`list_dir_handle`](#value-list-dir-handle), [`open_dir`](#value-open-dir),
 [`open_dir_at`](#value-open-dir-at), [`open_file`](#value-open-file),
-[`open_file_follow`](#value-open-file-follow), [`posix_mode_to_Int`](#value-posix-mode-to-int),
-[`read_link`](#value-read-link), [`read_link_at`](#value-read-link-at),
-[`remove_dir`](#value-remove-dir), [`remove_dir_at`](#value-remove-dir-at),
-[`remove_file`](#value-remove-file), [`remove_file_at`](#value-remove-file-at),
-[`remove_tree`](#value-remove-tree), [`remove_tree_at`](#value-remove-tree-at),
-[`rename`](#value-rename), [`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
+[`open_file_at`](#value-open-file-at), [`open_file_follow`](#value-open-file-follow),
+[`posix_mode_to_Int`](#value-posix-mode-to-int), [`read_link`](#value-read-link),
+[`read_link_at`](#value-read-link-at), [`remove_dir`](#value-remove-dir),
+[`remove_dir_at`](#value-remove-dir-at), [`remove_file`](#value-remove-file),
+[`remove_file_at`](#value-remove-file-at), [`remove_tree`](#value-remove-tree),
+[`remove_tree_at`](#value-remove-tree-at), [`rename`](#value-rename),
+[`rename_at`](#value-rename-at), [`replace_file`](#value-replace-file),
 [`replace_file_at`](#value-replace-file-at), [`same_file`](#value-same-file), [`seek`](#value-seek),
 [`set_mode`](#value-set-mode), [`set_mtime`](#value-set-mtime),
 [`set_mtime_at`](#value-set-mtime-at), [`stat`](#value-stat), [`stat_at`](#value-stat-at),
@@ -491,9 +492,9 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 def list_dir(path: Bosatsu/IO/Path::Path) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[Bosatsu/IO/Path::Path]]
 ```
 
-<a id="value-list-dir-at"></a>
+<a id="value-list-dir-handle"></a>
 
-### `list_dir_at`
+### `list_dir_handle`
 
 Succeeds with the names of the entries of the open directory `dir`. They
 are bare names, for the `_at` functions. They are sorted by their bytes,
@@ -505,30 +506,7 @@ resolves the base again and returns joined paths instead of bare names.
 references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`List`](../Predef.html#type-list)
 
 ```bosatsu
-def list_dir_at(dir: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[Bosatsu/IO/Path::Path]]
-```
-
-<a id="value-open-at"></a>
-
-### `open_at`
-
-Opens a file in an open directory. It works even if the directory has
-moved, and never follows a symlink.
-
-- `dir`: the directory, from `open_dir` or `with_dir`.
-- `name`: the name of the file in `dir`. It must satisfy `is_file_name`,
-  or the result is `InvalidArgument`.
-- `mode`: what to open it for.
-
-Succeeds with a handle that the caller must `close`.
-
-If unsupported, use `open_file(path_join(base, name), mode)` only with a
-trusted stable base and a validated name. Ancestors are resolved again.
-
-references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
-
-```bosatsu
-def open_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
+def list_dir_handle(dir: Bosatsu/IO/Handle::Handle) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, List[Bosatsu/IO/Path::Path]]
 ```
 
 <a id="value-open-dir"></a>
@@ -588,6 +566,29 @@ references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO
 
 ```bosatsu
 def open_file(path: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
+```
+
+<a id="value-open-file-at"></a>
+
+### `open_file_at`
+
+Opens a file in an open directory. It works even if the directory has
+moved, and never follows a symlink.
+
+- `dir`: the directory, from `open_dir` or `with_dir`.
+- `name`: the name of the file in `dir`. It must satisfy `is_file_name`,
+  or the result is `InvalidArgument`.
+- `mode`: what to open it for.
+
+Succeeds with a handle that the caller must `close`.
+
+If unsupported, use `open_file(path_join(base, name), mode)` only with a
+trusted stable base and a validated name. Ancestors are resolved again.
+
+references: [`Bosatsu/IO/Error::IOError`](Error.html#type-ioerror), [`Bosatsu/IO/Handle::Handle`](Handle.html#type-handle), [`Bosatsu/IO/Path::Path`](Path.html#type-path), [`Bosatsu/Prog::Prog`](../Prog.html#type-prog), [`OpenMode`](#type-openmode)
+
+```bosatsu
+def open_file_at(dir: Bosatsu/IO/Handle::Handle, name: Bosatsu/IO/Path::Path, mode: OpenMode) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Bosatsu/IO/Handle::Handle]
 ```
 
 <a id="value-open-file-follow"></a>

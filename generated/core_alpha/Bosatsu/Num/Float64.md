@@ -11,7 +11,7 @@ source code:
 
 - Values: [`abs`](#value-abs), [`acos`](#value-acos), [`addf`](#value-addf), [`asin`](#value-asin),
 [`atan`](#value-atan), [`atan2`](#value-atan2), [`ceil`](#value-ceil),
-[`cmp_Float64`](#value-cmp-float64), [`copy_sign`](#value-copy-sign), [`cos`](#value-cos),
+[`cmp_Float64`](#value-cmp-float64), [`copysign`](#value-copysign), [`cos`](#value-cos),
 [`cosh`](#value-cosh), [`divf`](#value-divf), [`eq_Float64`](#value-eq-float64),
 [`exp`](#value-exp), [`float32_bits_to_Float64`](#value-float32-bits-to-float64),
 [`float64_Dict`](#value-float64-dict), [`float64_Set`](#value-float64-set),
@@ -140,17 +140,17 @@ references: [`Comparison`](../Predef.html#type-comparison), [`Float64`](../Prede
 def cmp_Float64(a: Float64, b: Float64) -> Comparison
 ```
 
-<a id="value-copy-sign"></a>
+<a id="value-copysign"></a>
 
-### `copy_sign`
+### `copysign`
 
 Returns a number with the magnitude of `x` and the sign of `sign`. The
-sign of a zero counts, so `copy_sign(3.0, -0.0)` is `-3.0`.
+sign of a zero counts, so `copysign(3.0, -0.0)` is `-3.0`.
 
 references: [`Float64`](../Predef.html#type-float64)
 
 ```bosatsu
-def copy_sign(x: Float64, sign: Float64) -> Float64
+def copysign(x: Float64, sign: Float64) -> Float64
 ```
 
 <a id="value-cos"></a>

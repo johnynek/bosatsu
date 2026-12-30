@@ -210,7 +210,7 @@ Try
 <p>Why an IO operation failed. Every case but <code>MultipleErrors</code> is a single error, and <code>context</code> says what the operation was doing or which path it was using. <code>context</code> is text for a person to read. Match on the case to choose what to do.</p>
 <ul>
   <li><code>NotFound(context)</code>: the file, directory or program does not exist.</li>
-  <li><code>AccessDenied(context)</code>: the host refused permission.</li>
+  <li><code>PermissionDenied(context)</code>: the host refused permission.</li>
   <li><code>AlreadyExists(context)</code>: the name to create is already in use.</li>
   <li><code>NotDirectory(context)</code>: a directory was needed and something else was  found.</li>
   <li><code>IsDirectory(context)</code>: a file was needed and a directory was found.</li>
@@ -237,7 +237,6 @@ Try
 </code></pre>
 <h4><a href="#constructors" name="constructors" class="anchor"><span class="anchor-link"></span></a>Constructors</h4>
 <ul>
-  <li><code>AccessDenied(context: String)</code></li>
   <li><code>AlreadyExists(context: String)</code></li>
   <li><code>BadFileDescriptor(context: String)</code></li>
   <li><code>BrokenPipe(context: String)</code></li>
@@ -253,6 +252,7 @@ Try
   <li><code>NotEmpty(context: String)</code></li>
   <li><code>NotFound(context: String)</code></li>
   <li><code>Other(context: String, code: Int, message: String)</code></li>
+  <li><code>PermissionDenied(context: String)</code></li>
   <li><code>QuotaExceeded(context: String)</code></li>
   <li><code>ReadOnlyFileSystem(context: String)</code></li>
   <li><code>TimedOut(context: String)</code></li>
@@ -263,7 +263,7 @@ Try
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
 <a id="value-error-to-string"></a>
 <h3><a href="#error-to-string" name="error-to-string" class="anchor"><span class="anchor-link"></span></a><code>error_to_String</code></h3>
-<p>Returns a description of <code>err</code> for a person to read, such as <code>not found: config.json</code>. It has no newline at the end. A <code>MultipleErrors</code> shows its context and then both errors in brackets, as in <code>write [no space left on device: file, access denied: dir]</code>. Do not match on the text, which can change.</p>
+<p>Returns a description of <code>err</code> for a person to read, such as <code>not found: config.json</code>. It has no newline at the end. A <code>MultipleErrors</code> shows its context and then both errors in brackets, as in <code>write [no space left on device: file, permission denied: dir]</code>. Do not match on the text, which can change.</p>
 <p>references: <a href="#type-ioerror"><code>IOError</code></a>, <a href="../Predef.html#type-string"><code>String</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def error_to_String(err: IOError) -&gt; String
 </code></pre>

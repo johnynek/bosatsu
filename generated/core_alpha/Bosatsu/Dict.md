@@ -11,10 +11,10 @@ source code:
 
 - Values: [`contains_Dict`](#value-contains-dict), [`difference_Dict`](#value-difference-dict),
 [`eq_Dict`](#value-eq-dict), [`filter_Dict`](#value-filter-dict),
-[`get_or_Dict`](#value-get-or-dict), [`intersection_Dict`](#value-intersection-dict),
-[`is_subset_Dict`](#value-is-subset-dict), [`keys_Dict`](#value-keys-dict),
-[`symmetric_difference_Dict`](#value-symmetric-difference-dict), [`union_Dict`](#value-union-dict),
-[`values_Dict`](#value-values-dict)
+[`get_or_Dict`](#value-get-or-dict), [`get_or_else_Dict`](#value-get-or-else-dict),
+[`intersection_Dict`](#value-intersection-dict), [`is_subset_Dict`](#value-is-subset-dict),
+[`keys_Dict`](#value-keys-dict), [`symmetric_difference_Dict`](#value-symmetric-difference-dict),
+[`union_Dict`](#value-union-dict), [`values_Dict`](#value-values-dict)
 
 ## Values
 
@@ -25,8 +25,8 @@ source code:
 Returns `True` if `dict` has an entry for `key`: a key that compares `EQ`
 to `key` in the order of the dictionary. `{"a": 1}.contains_Dict("a")` is
 `True` and `{"a": 1}.contains_Dict("b")` is `False`. The values are not
-looked at, and an empty dictionary gives `False`. Use `get_key` when you
-also need the value. Like `get_key`, it takes time proportional to the
+looked at, and an empty dictionary gives `False`. Use `get_Dict` when you
+also need the value. Like `get_Dict`, it takes time proportional to the
 logarithm of the number of entries.
 
 references: [`Bool`](Predef.html#type-bool), [`Dict`](Predef.html#type-dict)
@@ -71,7 +71,7 @@ function for one type of value:
 Two keys are the same when the order of the dictionaries says they are
 `EQ`, so no equality function for the keys is needed. The order the
 entries were added in does not matter, and neither does the order in
-which `items` lists them: a dictionary made from `int_Dict` equals one
+which `items_Dict` lists them: a dictionary made from `int_Dict` equals one
 with the same entries whose order lists its keys from greatest to least.
 
 Both dictionaries should be built with the same order. Dictionaries of
@@ -107,16 +107,33 @@ def filter_Dict[a, b](dict: Dict[a, b], pred: (a, b) -> Bool) -> Dict[a, b]
 
 ### `get_or_Dict`
 
-Returns the value stored for `key` in `dict`, or `default(key)` if `key`
-is not present. `{"a": 1}.get_or_Dict("a", _ -> 0)` is `1` and
-`{"a": 1}.get_or_Dict("b", _ -> 0)` is `0`. `default` is called only when
-the key is missing, with the key that was asked for, and nothing is
-added to `dict`. Use `get_key` to tell a missing key from a stored value.
+Returns the value stored for `key` in `dict`, or `default` if `key` is not
+present. `{"a": 1}.get_or_Dict("a", 0)` is `1` and
+`{"a": 1}.get_or_Dict("b", 0)` is `0`. `default` is a plain value, so it is
+computed before the call whether or not it is used. Use `get_or_else_Dict`
+to compute it only for a missing key, and `get_Dict` to tell a missing key
+from a stored value.
 
 references: [`Dict`](Predef.html#type-dict)
 
 ```bosatsu
-def get_or_Dict[a, b](dict: Dict[a, b], key: a, default: a -> b) -> b
+def get_or_Dict[a, b](dict: Dict[a, b], key: a, default: b) -> b
+```
+
+<a id="value-get-or-else-dict"></a>
+
+### `get_or_else_Dict`
+
+Returns the value stored for `key` in `dict`, or `default(key)` if `key`
+is not present. `{"a": 1}.get_or_else_Dict("a", _ -> 0)` is `1` and
+`{"a": 1}.get_or_else_Dict("b", _ -> 0)` is `0`. `default` is called only when
+the key is missing, with the key that was asked for, and nothing is
+added to `dict`. Use `get_Dict` to tell a missing key from a stored value.
+
+references: [`Dict`](Predef.html#type-dict)
+
+```bosatsu
+def get_or_else_Dict[a, b](dict: Dict[a, b], key: a, default: a -> b) -> b
 ```
 
 <a id="value-intersection-dict"></a>
@@ -175,7 +192,7 @@ def is_subset_Dict[a, b](eq_value: (a, a) -> Bool) -> (Dict[b, a], Dict[b, a]) -
 ### `keys_Dict`
 
 Returns the keys of `dict` from least to greatest in the order the
-dictionary was made with, which is the order `items` lists the entries
+dictionary was made with, which is the order `items_Dict` lists the entries
 in. `{"b": 2, "a": 1}.keys_Dict()` is `["a", "b"]`. No key appears twice,
 and the list has `length_Dict(dict)` keys. It takes time proportional to
 that length.
@@ -216,7 +233,7 @@ Returns a dictionary that holds every entry of `left` and every entry of
 as `left | right` does in Python:
 `union_Dict({"a": 1, "b": 2}, {"b": 20, "c": 30})` holds `"a": 1`,
 `"b": 20` and `"c": 30`. It is the same as
-`left.add_all_Dict(right.items())`, so the result has the order of
+`left.add_all_Dict(right.items_Dict())`, so the result has the order of
 `left`.
 
 Both dictionaries should be built with the same order. If they are not,

@@ -10,8 +10,9 @@ source code:
 ## Index
 
 - Values: [`cmp_Option`](#value-cmp-option), [`eq_Option`](#value-eq-option),
-[`get_or_Option`](#value-get-or-option), [`if_Some`](#value-if-some),
-[`map_Option`](#value-map-option), [`or_else_Option`](#value-or-else-option)
+[`get_or_Option`](#value-get-or-option), [`get_or_else_Option`](#value-get-or-else-option),
+[`if_Some`](#value-if-some), [`map_Option`](#value-map-option),
+[`or_else_Option`](#value-or-else-option)
 
 ## Values
 
@@ -50,13 +51,27 @@ def eq_Option[a](eq: (a, a) -> Bool) -> (Option[a], Option[a]) -> Bool
 
 ### `get_or_Option`
 
+Returns `x` if `opt` is `Some(x)`, or `default` if `opt` is `None`.
+`default` is a plain value, so it is computed before the call whether or
+not it is used. Use `get_or_else_Option` to compute it only for `None`.
+
+references: [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_or_Option[a](opt: Option[a], default: a) -> a
+```
+
+<a id="value-get-or-else-option"></a>
+
+### `get_or_else_Option`
+
 Returns `x` if `opt` is `Some(x)`, or `default()` if `opt` is `None`.
 `default` is called only in the second case.
 
 references: [`Option`](Predef.html#type-option), [`Unit`](Predef.html#type-unit)
 
 ```bosatsu
-def get_or_Option[a](opt: Option[a], default: () -> a) -> a
+def get_or_else_Option[a](opt: Option[a], default: () -> a) -> a
 ```
 
 <a id="value-if-some"></a>

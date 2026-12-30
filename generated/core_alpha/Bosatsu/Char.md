@@ -11,9 +11,9 @@ source code:
 
 - Values: [`char_Dict`](#value-char-dict), [`char_List_to_Int_List`](#value-char-list-to-int-list),
 [`char_Set`](#value-char-set), [`char_to_Int`](#value-char-to-int), [`cmp_Char`](#value-cmp-char),
+[`code_point_List_to_String`](#value-code-point-list-to-string),
 [`eq_ignore_ascii_case`](#value-eq-ignore-ascii-case), [`from_digit`](#value-from-digit),
-[`int_List_to_Char_List`](#value-int-list-to-char-list),
-[`int_List_to_String`](#value-int-list-to-string), [`int_to_Char`](#value-int-to-char),
+[`int_List_to_Char_List`](#value-int-list-to-char-list), [`int_to_Char`](#value-int-to-char),
 [`is_ascii`](#value-is-ascii), [`is_ascii_alnum`](#value-is-ascii-alnum),
 [`is_ascii_alpha`](#value-is-ascii-alpha), [`is_ascii_control`](#value-is-ascii-control),
 [`is_ascii_digit`](#value-is-ascii-digit), [`is_ascii_hex`](#value-is-ascii-hex),
@@ -22,10 +22,9 @@ source code:
 [`is_scalar_value`](#value-is-scalar-value), [`last_String`](#value-last-string),
 [`max_value_Char`](#value-max-value-char), [`range_Char`](#value-range-char),
 [`string_to_Char`](#value-string-to-char), [`string_to_Char_List`](#value-string-to-char-list),
-[`string_to_Int_List`](#value-string-to-int-list),
-[`to_ascii_lower_case`](#value-to-ascii-lower-case),
-[`to_ascii_upper_case`](#value-to-ascii-upper-case), [`to_digit`](#value-to-digit),
-[`utf8_length`](#value-utf8-length)
+[`string_to_code_point_List`](#value-string-to-code-point-list),
+[`to_ascii_lower`](#value-to-ascii-lower), [`to_ascii_upper`](#value-to-ascii-upper),
+[`to_digit`](#value-to-digit), [`utf8_length`](#value-utf8-length)
 
 ## Values
 
@@ -90,6 +89,20 @@ references: [`Char`](Predef.html#type-char), [`Comparison`](Predef.html#type-com
 def cmp_Char(a: Char, b: Char) -> Comparison
 ```
 
+<a id="value-code-point-list-to-string"></a>
+
+### `code_point_List_to_String`
+
+Returns `Some` of the string whose characters have the Unicode code points
+in `code_points`, in order. Returns `None` if any item is not a code point
+that `int_to_Char` accepts.
+
+references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option), [`String`](Predef.html#type-string)
+
+```bosatsu
+def code_point_List_to_String(code_points: List[Int]) -> Option[String]
+```
+
 <a id="value-eq-ignore-ascii-case"></a>
 
 ### `eq_ignore_ascii_case`
@@ -131,20 +144,6 @@ references: [`Char`](Predef.html#type-char), [`Int`](Predef.html#type-int), [`Li
 
 ```bosatsu
 def int_List_to_Char_List(code_points: List[Int]) -> Option[List[Char]]
-```
-
-<a id="value-int-list-to-string"></a>
-
-### `int_List_to_String`
-
-Returns `Some` of the string whose characters have the Unicode code points
-in `code_points`, in order. Returns `None` if any item is not a code point
-that `int_to_Char` accepts.
-
-references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`Option`](Predef.html#type-option), [`String`](Predef.html#type-string)
-
-```bosatsu
-def int_List_to_String(code_points: List[Int]) -> Option[String]
 ```
 
 <a id="value-int-to-char"></a>
@@ -368,22 +367,22 @@ references: [`Char`](Predef.html#type-char), [`List`](Predef.html#type-list), [`
 def string_to_Char_List(s: String) -> List[Char]
 ```
 
-<a id="value-string-to-int-list"></a>
+<a id="value-string-to-code-point-list"></a>
 
-### `string_to_Int_List`
+### `string_to_code_point_List`
 
 Returns the Unicode code point of each character of `s`, in order.
-`int_List_to_String` turns the result back into `Some(s)`.
+`code_point_List_to_String` turns the result back into `Some(s)`.
 
 references: [`Int`](Predef.html#type-int), [`List`](Predef.html#type-list), [`String`](Predef.html#type-string)
 
 ```bosatsu
-def string_to_Int_List(s: String) -> List[Int]
+def string_to_code_point_List(s: String) -> List[Int]
 ```
 
-<a id="value-to-ascii-lower-case"></a>
+<a id="value-to-ascii-lower"></a>
 
-### `to_ascii_lower_case`
+### `to_ascii_lower`
 
 Returns the lowercase form of `c` if it is one of `A` through `Z`. Returns
 any other character unchanged, including letters that are not ASCII.
@@ -391,12 +390,12 @@ any other character unchanged, including letters that are not ASCII.
 references: [`Char`](Predef.html#type-char)
 
 ```bosatsu
-def to_ascii_lower_case(c: Char) -> Char
+def to_ascii_lower(c: Char) -> Char
 ```
 
-<a id="value-to-ascii-upper-case"></a>
+<a id="value-to-ascii-upper"></a>
 
-### `to_ascii_upper_case`
+### `to_ascii_upper`
 
 Returns the uppercase form of `c` if it is one of `a` through `z`. Returns
 any other character unchanged, including letters that are not ASCII.
@@ -404,7 +403,7 @@ any other character unchanged, including letters that are not ASCII.
 references: [`Char`](Predef.html#type-char)
 
 ```bosatsu
-def to_ascii_upper_case(c: Char) -> Char
+def to_ascii_upper(c: Char) -> Char
 ```
 
 <a id="value-to-digit"></a>

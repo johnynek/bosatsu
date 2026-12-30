@@ -25,7 +25,7 @@ was using. `context` is text for a person to read. Match on the case to
 choose what to do.
 
 - `NotFound(context)`: the file, directory or program does not exist.
-- `AccessDenied(context)`: the host refused permission.
+- `PermissionDenied(context)`: the host refused permission.
 - `AlreadyExists(context)`: the name to create is already in use.
 - `NotDirectory(context)`: a directory was needed and something else was
   found.
@@ -67,7 +67,6 @@ type IOError
 
 #### Constructors
 
-- `AccessDenied(context: String)`
 - `AlreadyExists(context: String)`
 - `BadFileDescriptor(context: String)`
 - `BrokenPipe(context: String)`
@@ -83,6 +82,7 @@ type IOError
 - `NotEmpty(context: String)`
 - `NotFound(context: String)`
 - `Other(context: String, code: Int, message: String)`
+- `PermissionDenied(context: String)`
 - `QuotaExceeded(context: String)`
 - `ReadOnlyFileSystem(context: String)`
 - `TimedOut(context: String)`
@@ -99,8 +99,8 @@ type IOError
 Returns a description of `err` for a person to read, such as
 `not found: config.json`. It has no newline at the end. A `MultipleErrors`
 shows its context and then both errors in brackets, as in
-`write [no space left on device: file, access denied: dir]`. Do not match
-on the text, which can change.
+`write [no space left on device: file, permission denied: dir]`. Do not
+match on the text, which can change.
 
 references: [`IOError`](#type-ioerror), [`String`](../Predef.html#type-string)
 

@@ -234,7 +234,7 @@ Try
 </table>
 <p>Update <code>exposes</code> declarations too. See <a href="files_and_directories.html">Files and directories</a> for the rest of the <code>Bosatsu/IO/Core</code> split. Use <code>command(program, args)</code> to inherit the working directory and environment. <code>spawn(program, args, stdio)</code> now calls <code>spawn_command</code> with those settings.</p>
 <h2><a href="#rename-calls" name="rename-calls" class="anchor"><span class="anchor-link"></span></a>Rename calls</h2>
-<p>The package column omits the <code>Bosatsu/</code> prefix.</p>
+<p>The package column omits the <code>Bosatsu/</code> prefix. No old name is kept as an alias. The <a href="naming_conventions.html">naming guide</a> gives the rules behind the new names.</p>
 <table>
   <thead>
     <tr>
@@ -244,6 +244,51 @@ Try
     </tr>
   </thead>
   <tbody>
+    <tr>
+      <td>Predef </td>
+      <td><code>add_key</code> </td>
+      <td><code>add_Dict</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>get_key</code> </td>
+      <td><code>get_Dict</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>remove_key</code> </td>
+      <td><code>remove_Dict</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>items</code> </td>
+      <td><code>items_Dict</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>reverse</code> </td>
+      <td><code>reverse_List</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>reverse_concat</code> </td>
+      <td><code>reverse_concat_List</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>concat</code> </td>
+      <td><code>concat_List</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>concat_String</code> </td>
+      <td><code>concat_all_String</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>div_mod</code> </td>
+      <td><code>divmod</code> </td>
+    </tr>
     <tr>
       <td>Bytes </td>
       <td><code>from_List_Int</code> </td>
@@ -285,6 +330,11 @@ Try
       <td><code>length_Bytes</code> </td>
     </tr>
     <tr>
+      <td>Bytes </td>
+      <td><code>utf8_Char_at</code> </td>
+      <td><code>get_utf8_Char_Bytes</code> </td>
+    </tr>
+    <tr>
       <td>Array </td>
       <td><code>from_List_Array</code> </td>
       <td><code>list_to_Array</code> </td>
@@ -298,6 +348,16 @@ Try
       <td>Array </td>
       <td><code>size_Array</code> </td>
       <td><code>length_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>string_to_Int_Array</code> </td>
+      <td><code>string_to_code_point_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>int_Array_to_String</code> </td>
+      <td><code>code_point_Array_to_String</code> </td>
     </tr>
     <tr>
       <td>Num/Int64 </td>
@@ -320,6 +380,31 @@ Try
       <td><code>utf8_length</code> </td>
     </tr>
     <tr>
+      <td>Char </td>
+      <td><code>to_ascii_lower_case</code> </td>
+      <td><code>to_ascii_lower</code> </td>
+    </tr>
+    <tr>
+      <td>Char </td>
+      <td><code>to_ascii_upper_case</code> </td>
+      <td><code>to_ascii_upper</code> </td>
+    </tr>
+    <tr>
+      <td>Char </td>
+      <td><code>string_to_Int_List</code> </td>
+      <td><code>string_to_code_point_List</code> </td>
+    </tr>
+    <tr>
+      <td>Char </td>
+      <td><code>int_List_to_String</code> </td>
+      <td><code>code_point_List_to_String</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
+      <td><code>copy_sign</code> </td>
+      <td><code>copysign</code> </td>
+    </tr>
+    <tr>
       <td>IO/Time </td>
       <td><code>duration_from_nanos</code> </td>
       <td><code>nanos_to_Duration</code> </td>
@@ -340,6 +425,26 @@ Try
       <td><code>int_to_PosixMode</code> </td>
     </tr>
     <tr>
+      <td>IO/Error </td>
+      <td><code>AccessDenied</code> </td>
+      <td><code>PermissionDenied</code> </td>
+    </tr>
+    <tr>
+      <td>Json </td>
+      <td><code>parse_Json</code> </td>
+      <td><code>string_to_Json</code> </td>
+    </tr>
+    <tr>
+      <td>Json </td>
+      <td><code>render_Json</code> </td>
+      <td><code>json_to_String</code> </td>
+    </tr>
+    <tr>
+      <td>Json </td>
+      <td><code>Set</code>, the constructor of <code>Optional</code> </td>
+      <td><code>Present</code> </td>
+    </tr>
+    <tr>
       <td>Eval </td>
       <td><code>from_Lazy</code> </td>
       <td><code>lazy_to_Eval</code> </td>
@@ -354,8 +459,49 @@ Try
       <td><code>ignore_err</code> </td>
       <td><code>ignore_error</code> </td>
     </tr>
+    <tr>
+      <td>Prog </td>
+      <td><code>observe</code> </td>
+      <td><code>black_box</code> </td>
+    </tr>
+    <tr>
+      <td>Prog </td>
+      <td><code>update</code> </td>
+      <td><code>modify</code> </td>
+    </tr>
+    <tr>
+      <td>Prog </td>
+      <td><code>modify</code> </td>
+      <td><code>update</code> </td>
+    </tr>
+    <tr>
+      <td>Proto/Wire </td>
+      <td><code>encode_varint_u64</code> </td>
+      <td><code>varint_to_Bytes</code> </td>
+    </tr>
+    <tr>
+      <td>Proto/Wire </td>
+      <td><code>encode_fixed32</code> </td>
+      <td><code>fixed32_to_Bytes</code> </td>
+    </tr>
+    <tr>
+      <td>Proto/Wire </td>
+      <td><code>encode_fixed64</code> </td>
+      <td><code>fixed64_to_Bytes</code> </td>
+    </tr>
+    <tr>
+      <td>Proto/Wire </td>
+      <td><code>encode_fixed32_bits</code>, <code>encode_fixed64_bits</code>, <code>encode_sfixed32_bits</code>, <code>encode_sfixed64_bits</code>, <code>encode_double_bits</code>, <code>encode_float_bits</code> </td>
+      <td>The same name without <code>_bits</code>, such as <code>encode_fixed32</code> </td>
+    </tr>
   </tbody>
 </table>
+<p>Four old names now belong to a different function. A call you miss does not type check.</p>
+<ul>
+  <li>In <code>Bosatsu/Prog</code>, <code>update</code> and <code>modify</code> trade names, so rename one of  them through a temporary name. <code>update(v, fn)</code> now takes <code>fn: a -&gt; a</code> and  returns <code>()</code>. <code>modify(v, fn)</code> takes <code>fn: a -&gt; (a, b)</code> and returns the <code>b</code>.</li>
+  <li>In <code>Bosatsu/Proto/Wire</code>, rename <code>encode_fixed32</code> and <code>encode_fixed64</code>  before the names that end in <code>_bits</code>. The functions that return <code>Bytes</code>  are now <code>fixed32_to_Bytes</code> and <code>fixed64_to_Bytes</code>. <code>encode_fixed32</code> and  <code>encode_fixed64</code> return the <code>Int64</code> bits for <code>field_fixed32</code> and  <code>field_fixed64</code>.</li>
+</ul>
+<p><code>concat_List</code> joins two lists and <code>concat_all_String</code> joins a list of strings. Predef adds <code>concat_all_List</code>, which joins a list of lists.</p>
 <p>Byte conversions keep the low eight bits of each integer. Decoding UTF-8 and constructing a POSIX mode can fail. The <code>FileStat.posix_mode</code> field keeps its name.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List, utf8_Bytes_to_String
 from Bosatsu/IO/File import int_to_PosixMode
@@ -387,7 +533,15 @@ test = Assertion(
     </tr>
     <tr>
       <td><code>get_or_Bytes(bs, i, () -&gt; value)</code> </td>
-      <td><code>get_or_Bytes(bs, i, _ -&gt; value)</code>. The fallback receives the requested <code>Int64</code> index, even on a slice. </td>
+      <td><code>get_or_Bytes(bs, i, value)</code> when the fallback is a plain <code>Int64</code>, or <code>get_or_else_Bytes(bs, i, _ -&gt; value)</code> to compute it only on a miss. The function receives the requested <code>Int64</code> index, even on a slice. </td>
+    </tr>
+    <tr>
+      <td><code>get_or_Array(xs, i, _ -&gt; value)</code> </td>
+      <td><code>get_or_Array(xs, i, value)</code> when the fallback is a plain value, or <code>get_or_else_Array(xs, i, fn)</code> to keep the function. </td>
+    </tr>
+    <tr>
+      <td><code>range_from_Array(start, n)</code> </td>
+      <td><code>range_from_Array(start, add(start, n))</code>. The second argument is now the end, which the result leaves out, as in Python&rsquo;s <code>range(start, stop)</code>. The types are the same as before, so the compiler does not report an old call. </td>
     </tr>
     <tr>
       <td><code>get_map_Bytes(bs, i, default, fn)</code> </td>
@@ -414,7 +568,7 @@ test = Assertion(
       <td>Returns <code>Int64</code>. </td>
     </tr>
     <tr>
-      <td><code>get_Bytes</code>, <code>get_or_Bytes</code>, <code>get_map_Bytes</code>, <code>utf8_Char_at</code>, <code>index_in_range_Bytes</code> </td>
+      <td><code>get_Bytes</code>, <code>get_or_Bytes</code>, <code>get_or_else_Bytes</code>, <code>get_map_Bytes</code>, <code>get_utf8_Char_Bytes</code>, <code>index_in_range_Bytes</code> </td>
       <td>Take an <code>Int64</code> index. A byte is an <code>Int64</code> from 0 through 255. </td>
     </tr>
     <tr>
@@ -438,7 +592,7 @@ test = Assertion(
       <td>Read 8 bytes as an <code>Int64</code>. Call one function on a hit and another on a miss. </td>
     </tr>
     <tr>
-      <td><code>get_le64_array_Bytes</code>, <code>get_be64_array_Bytes</code> </td>
+      <td><code>get_le64_Array_Bytes</code>, <code>get_be64_Array_Bytes</code> </td>
       <td>Read up to a given number of complete 8-byte words into an <code>Array[Int64]</code>. </td>
     </tr>
     <tr>
@@ -464,7 +618,7 @@ test = Assertion(
 from Bosatsu/Num/Int64 import int64_to_Int
 
 data = int_List_to_Bytes([7, 8, 9])
-last = get_or_Bytes(data, 2i64, _ -&gt; 0i64)
+last = get_or_Bytes(data, 2i64, 0i64)
 
 test = Assertion(
   (int64_to_Int(length_Bytes(data)), int64_to_Int(last)) matches (3, 9),
@@ -508,7 +662,7 @@ wide_test = Assertion(
 
 tests = TestSuite(&quot;Word reads&quot;, [short_test, read_test, wide_test])
 </code></pre>
-<p>Use <code>get_le64_array_Bytes(bs, offset, max_words)</code> or <code>get_be64_array_Bytes(bs, offset, max_words)</code> to read consecutive 64-bit words. The offset counts bytes from the start of <code>bs</code> and may be unaligned. The limit counts words. For example, a 19-byte input with offset <code>2i64</code> and limit <code>3i64</code> gives two words and skips the final byte. An invalid offset, a nonpositive limit or fewer than eight bytes left gives an empty array. These functions keep the same bits as the single-word readers and avoid building an <code>Option</code> for each word.</p>
+<p>Use <code>get_le64_Array_Bytes(bs, offset, max_words)</code> or <code>get_be64_Array_Bytes(bs, offset, max_words)</code> to read consecutive 64-bit words. The offset counts bytes from the start of <code>bs</code> and may be unaligned. The limit counts words. For example, a 19-byte input with offset <code>2i64</code> and limit <code>3i64</code> gives two words and skips the final byte. An invalid offset, a nonpositive limit or fewer than eight bytes left gives an empty array. These functions keep the same bits as the single-word readers and avoid building an <code>Option</code> for each word.</p>
 <p>For 16- or 32-bit words, count the complete words left after the byte offset, then cap that count before calling <code>tabulate_Array</code>. This avoids overflow even when <code>max_words</code> is the largest <code>Int64</code>. An invalid offset, a nonpositive limit or less than one complete word gives an empty array.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Array import Array, array_to_List, empty_Array, tabulate_Array
 from Bosatsu/Bytes import Bytes, get_le16_or_Bytes, index_in_range_Bytes, int_List_to_Bytes, length_Bytes
@@ -529,7 +683,7 @@ test = Assertion(
 )
 </code></pre>
 <p><code>tabulate_Bytes(n, fn)</code> builds Bytes from an index function and keeps the low eight bits of each result. <code>float64_bits_to_Int64</code> and <code>int64_bits_to_Float64</code> in <code>Bosatsu/Num/Int64</code> convert float bits without going through <code>Int</code>. <code>insert_or_self_Array</code>, <code>remove_or_self_Array</code> and <code>append_Array</code> copy an Array once for a single-element change. <code>insert_Array</code> and <code>remove_Array</code> return <code>None</code> for invalid indexes, as <code>set_Array</code> does. Inserting at the length appends. For equality, use <code>eq_Array(eq_item)(left, right)</code> or <code>eq_Bytes(left, right)</code>.</p>
-<p>A result too long for the runtime to represent now stops the program with a message that names the function, the length and the limit, as running out of memory does. Before, <code>tabulate_Array</code>, <code>flat_map_Array</code>, <code>concat_all_Array</code>, <code>concat_all_Bytes</code> and <code>string_to_utf8_Bytes</code> could return an empty value instead, depending on the runtime. <code>range_Array</code> and <code>range_from_Array</code> also reject positive counts beyond the <code>Int64</code> range. Counts of zero or less still give an empty array.</p>
+<p>A result too long for the runtime to represent now stops the program with a message that names the function, the length and the limit, as running out of memory does. Before, <code>tabulate_Array</code>, <code>flat_map_Array</code>, <code>concat_all_Array</code>, <code>concat_all_Bytes</code> and <code>string_to_utf8_Bytes</code> could return an empty value instead, depending on the runtime. <code>range_Array</code> and <code>range_from_Array</code> also reject a range with more items than an <code>Int64</code> can count. A range with no items still gives an empty array.</p>
 <p>You can <a href="language_recursion.html#counting-with-int64">recur directly on an <code>Int64</code> index</a>. A guard that checks the index against the length ensures the next index is strictly larger.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import Bytes, get_or_Bytes, length_Bytes, int_List_to_Bytes
 from Bosatsu/Num/Int64 import Int64, add_Int64, cmp_Int64
@@ -540,7 +694,7 @@ def first_zero(bytes: Bytes) -&gt; Int64:
   def go(idx: Int64) -&gt; Int64:
     loop idx:
       if cmp_Int64(idx, size) matches LT:
-        if get_or_Bytes(bytes, idx, _ -&gt; 0i64) matches 0i64: idx
+        if get_or_Bytes(bytes, idx, 0i64) matches 0i64: idx
         else: go(add_Int64(idx, 1i64))
       else: idx
   go(0i64)
@@ -575,8 +729,8 @@ test = Assertion(
 </table>
 <p>A positive <code>read_utf8</code> limit counts Unicode scalars. A scalar takes one to four bytes. A short read can precede more data, so keep reading until <code>None</code>.</p>
 <h2><a href="#use-list-and-option" name="use-list-and-option" class="anchor"><span class="anchor-link"></span></a>Use List and Option</h2>
-<p><code>Bosatsu/List</code> exports <code>eq_List</code>, <code>get_List</code>, <code>set_List</code>, <code>zip_List</code>, <code>any_List</code>, <code>exists_List</code>, <code>for_all_List</code>, <code>find_List</code>, <code>take_List</code>, <code>drop_List</code>, <code>split_at_List</code>, <code>partition_List</code> and <code>sort_List</code>. <code>any_List</code> stops at the first <code>True</code> in a <code>List[Bool]</code> and returns <code>False</code> for an empty list. Counts clamp to the list endpoints. Partition preserves order on each side. Sort is stable and takes a comparison function, as in <code>sort_List(xs, cmp_Int)</code>. Use Predef&rsquo;s <code>length_List</code> for the element count.</p>
-<p><code>Bosatsu/Option</code> exports <code>eq_Option</code>, <code>cmp_Option</code>, <code>map_Option</code>, <code>if_Some</code>, <code>get_or_Option</code> and <code>or_else_Option</code>. <code>None</code> orders before every <code>Some</code>. The two fallback functions evaluate their thunk only for <code>None</code>.</p>
+<p><code>Bosatsu/List</code> exports <code>eq_List</code>, <code>get_List</code>, <code>set_List</code>, <code>zip_List</code>, <code>any_List</code>, <code>all_List</code>, <code>find_List</code>, <code>take_List</code>, <code>drop_List</code>, <code>split_at_List</code>, <code>partition_List</code> and <code>sort_List</code>. <code>any_List(xs, pred)</code> and <code>all_List(xs, pred)</code> test the items with a predicate and stop at the first item that decides the answer. For an empty list <code>any_List</code> is <code>False</code> and <code>all_List</code> is <code>True</code>. They replace <code>exists(xs, pred)</code> and <code>for_all(xs, pred)</code> from version 9, and <code>any(flags)</code> becomes <code>any_List(flags, flag -&gt; flag)</code>. Counts clamp to the list endpoints. Partition preserves order on each side. Sort is stable and takes a comparison function, as in <code>sort_List(xs, cmp_Int)</code>. Use Predef&rsquo;s <code>length_List</code> for the element count.</p>
+<p><code>Bosatsu/Option</code> exports <code>eq_Option</code>, <code>cmp_Option</code>, <code>map_Option</code>, <code>if_Some</code>, <code>get_or_Option</code>, <code>get_or_else_Option</code> and <code>or_else_Option</code>. <code>None</code> orders before every <code>Some</code>. <code>get_or_Option(opt, value)</code> takes a plain value. <code>get_or_else_Option</code> and <code>or_else_Option</code> take a thunk and call it only for <code>None</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/List import find_List
 from Bosatsu/Option import if_Some, get_or_Option
 
@@ -584,16 +738,16 @@ def first_limit(texts):
   text &lt;- find_List(texts, s -&gt; not(eq_String(s, &quot;&quot;))).if_Some()
   string_to_Int(text)
 
-limit = get_or_Option(first_limit([&quot;&quot;, &quot;12&quot;]), () -&gt; 1)
+limit = get_or_Option(first_limit([&quot;&quot;, &quot;12&quot;]), 1)
 </code></pre>
 <p>Use a <a href="naming_conventions.html">local alias</a> when two imports collide, for example <code>from Bosatsu/IO/Process import Null as DevNull</code> alongside <code>from Bosatsu/Json import Null</code>.</p>
 <h2><a href="#use-set" name="use-set" class="anchor"><span class="anchor-link"></span></a>Use Set</h2>
 <p>Predef adds <code>Set</code>, an immutable set kept in increasing order, with <a href="language_values.html#set-literals-and-comprehensions">literals and comprehensions</a> such as <code>{2, 3, ..int_Set}</code>. Braces with bare items did not parse before, so no existing literal changes meaning. <code>{}</code> is still the empty dictionary.</p>
 <p><a href="generated/core_alpha/Bosatsu/Set.html"><code>Bosatsu/Set</code></a> exports <code>union_Set</code>, <code>intersection_Set</code>, <code>difference_Set</code>, <code>symmetric_difference_Set</code>, <code>is_subset_Set</code>, <code>eq_Set</code> and <code>filter_Set</code>. Give both sets the same ordering. The result has the ordering of the left one. <code>char_Set</code>, <code>int64_Set</code> and <code>float64_Set</code> come from the packages that export the matching empty dictionaries.</p>
-<p>A package that imports the <code>Set</code> constructor of <code>Bosatsu/Json</code> hides the new type name, though literals still work. To write <code>Set[a]</code> there, import one of the two <a href="language_values.html#set-literals-and-comprehensions">under another name</a>.</p>
+<p>The constructor of <code>Optional</code> in <code>Bosatsu/Json</code> that was named <code>Set</code> is now <code>Present</code>, so importing it no longer hides the new type name.</p>
 <h2><a href="#use-dict" name="use-dict" class="anchor"><span class="anchor-link"></span></a>Use Dict</h2>
 <p>Predef adds <code>add_all_Dict</code> and <code>remove_all_Dict</code>, which add a list of entries or remove a list of keys in one call, and <code>length_Dict</code>, which counts the entries in constant time.</p>
-<p><a href="generated/core_alpha/Bosatsu/Dict.html"><code>Bosatsu/Dict</code></a> is a new export with <a href="language_values.html#dictionary-literals-and-comprehensions">functions on one or two dictionaries</a>: <code>keys_Dict</code>, <code>values_Dict</code>, <code>contains_Dict</code>, <code>get_or_Dict</code>, <code>filter_Dict</code>, <code>union_Dict</code>, <code>intersection_Dict</code>, <code>difference_Dict</code>, <code>symmetric_difference_Dict</code>, <code>is_subset_Dict</code> and <code>eq_Dict</code>. The functions on two dictionaries follow the rule for sets: give both the same ordering, and the result has the ordering of the left one.</p>
+<p><a href="generated/core_alpha/Bosatsu/Dict.html"><code>Bosatsu/Dict</code></a> is a new export with <a href="language_values.html#dictionary-literals-and-comprehensions">functions on one or two dictionaries</a>: <code>keys_Dict</code>, <code>values_Dict</code>, <code>contains_Dict</code>, <code>get_or_Dict</code>, <code>get_or_else_Dict</code>, <code>filter_Dict</code>, <code>union_Dict</code>, <code>intersection_Dict</code>, <code>difference_Dict</code>, <code>symmetric_difference_Dict</code>, <code>is_subset_Dict</code> and <code>eq_Dict</code>. <code>get_or_Dict(dict, key, value)</code> takes a plain fallback, and <code>get_or_else_Dict(dict, key, fn)</code> calls <code>fn(key)</code> for a missing key. The functions on two dictionaries follow the rule for sets: give both the same ordering, and the result has the ordering of the left one.</p>
 <p><code>eq_Dict</code> takes an equality function for the values only, as in <code>eq_Dict(eq_Int)(left, right)</code>. It compares keys with the ordering of the dictionaries, so the direction of that ordering does not change the result.</p>
 </article>
 <footer>

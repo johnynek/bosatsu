@@ -177,12 +177,11 @@ Try
     <li><a href="../../../generated/core_alpha/Bosatsu/List.html#index" class="header">Index</a></li>
     <li><a href="../../../generated/core_alpha/Bosatsu/List.html#values" class="header">Values</a>
     <ul>
+      <li><a href="../../../generated/core_alpha/Bosatsu/List.html#all-list" class="header"><code>all_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#any-list" class="header"><code>any_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#drop-list" class="header"><code>drop_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#eq-list" class="header"><code>eq_List</code></a></li>
-      <li><a href="../../../generated/core_alpha/Bosatsu/List.html#exists-list" class="header"><code>exists_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#find-list" class="header"><code>find_List</code></a></li>
-      <li><a href="../../../generated/core_alpha/Bosatsu/List.html#for-all-list" class="header"><code>for_all_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#get-list" class="header"><code>get_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#partition-list" class="header"><code>partition_List</code></a></li>
       <li><a href="../../../generated/core_alpha/Bosatsu/List.html#set-list" class="header"><code>set_List</code></a></li>
@@ -207,14 +206,20 @@ Try
 <p>source code: - <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu"><code>test_workspace/List.bosatsu</code></a></p>
 <h2><a href="#index" name="index" class="anchor"><span class="anchor-link"></span></a>Index</h2>
 <ul>
-  <li>Values: <a href="#value-any-list"><code>any_List</code></a>, <a href="#value-drop-list"><code>drop_List</code></a>, <a href="#value-eq-list"><code>eq_List</code></a>, <a href="#value-exists-list"><code>exists_List</code></a>, <a href="#value-find-list"><code>find_List</code></a>, <a href="#value-for-all-list"><code>for_all_List</code></a>, <a href="#value-get-list"><code>get_List</code></a>, <a href="#value-partition-list"><code>partition_List</code></a>, <a href="#value-set-list"><code>set_List</code></a>, <a href="#value-sort-list"><code>sort_List</code></a>, <a href="#value-split-at-list"><code>split_at_List</code></a>, <a href="#value-take-list"><code>take_List</code></a>, <a href="#value-zip-list"><code>zip_List</code></a></li>
+  <li>Values: <a href="#value-all-list"><code>all_List</code></a>, <a href="#value-any-list"><code>any_List</code></a>, <a href="#value-drop-list"><code>drop_List</code></a>, <a href="#value-eq-list"><code>eq_List</code></a>, <a href="#value-find-list"><code>find_List</code></a>, <a href="#value-get-list"><code>get_List</code></a>, <a href="#value-partition-list"><code>partition_List</code></a>, <a href="#value-set-list"><code>set_List</code></a>, <a href="#value-sort-list"><code>sort_List</code></a>, <a href="#value-split-at-list"><code>split_at_List</code></a>, <a href="#value-take-list"><code>take_List</code></a>, <a href="#value-zip-list"><code>zip_List</code></a></li>
 </ul>
 <h2><a href="#values" name="values" class="anchor"><span class="anchor-link"></span></a>Values</h2>
+<a id="value-all-list"></a>
+<h3><a href="#all-list" name="all-list" class="anchor"><span class="anchor-link"></span></a><code>all_List</code></h3>
+<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for every item of <code>xs</code>. It stops at the first item for which it does not. The result for an empty list is <code>True</code>.</p>
+<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
+<pre class="prettyprint"><code class="language-bosatsu">def all_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
+</code></pre>
 <a id="value-any-list"></a>
 <h3><a href="#any-list" name="any-list" class="anchor"><span class="anchor-link"></span></a><code>any_List</code></h3>
-<p>Returns <code>True</code> if at least one item of <code>flags</code> is <code>True</code>. It stops at the first one. The result for an empty list is <code>False</code>.</p>
+<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for at least one item of <code>xs</code>. It stops at the first such item. The result for an empty list is <code>False</code>.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def any_List(flags: List[Bool]) -&gt; Bool
+<pre class="prettyprint"><code class="language-bosatsu">def any_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
 </code></pre>
 <a id="value-drop-list"></a>
 <h3><a href="#drop-list" name="drop-list" class="anchor"><span class="anchor-link"></span></a><code>drop_List</code></h3>
@@ -228,23 +233,11 @@ Try
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def eq_List[a](fn: (a, a) -&gt; Bool) -&gt; (List[a], List[a]) -&gt; Bool
 </code></pre>
-<a id="value-exists-list"></a>
-<h3><a href="#exists-list" name="exists-list" class="anchor"><span class="anchor-link"></span></a><code>exists_List</code></h3>
-<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for at least one item of <code>xs</code>. It stops at the first such item. The result for an empty list is <code>False</code>.</p>
-<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def exists_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
-</code></pre>
 <a id="value-find-list"></a>
 <h3><a href="#find-list" name="find-list" class="anchor"><span class="anchor-link"></span></a><code>find_List</code></h3>
 <p>Returns <code>Some</code> of the first item of <code>xs</code> for which <code>pred</code> returns <code>True</code>, or <code>None</code> if there is none. It stops at the first match.</p>
 <p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-option"><code>Option</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def find_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Option[a]
-</code></pre>
-<a id="value-for-all-list"></a>
-<h3><a href="#for-all-list" name="for-all-list" class="anchor"><span class="anchor-link"></span></a><code>for_all_List</code></h3>
-<p>Returns <code>True</code> if <code>pred</code> returns <code>True</code> for every item of <code>xs</code>. It stops at the first item for which it does not. The result for an empty list is <code>True</code>.</p>
-<p>references: <a href="Predef.html#type-bool"><code>Bool</code></a>, <a href="Predef.html#type-list"><code>List</code></a></p>
-<pre class="prettyprint"><code class="language-bosatsu">def for_all_List[a](xs: List[a], pred: a -&gt; Bool) -&gt; Bool
 </code></pre>
 <a id="value-get-list"></a>
 <h3><a href="#get-list" name="get-list" class="anchor"><span class="anchor-link"></span></a><code>get_List</code></h3>
@@ -272,7 +265,7 @@ Try
 </code></pre>
 <a id="value-split-at-list"></a>
 <h3><a href="#split-at-list" name="split-at-list" class="anchor"><span class="anchor-link"></span></a><code>split_at_List</code></h3>
-<p>Splits <code>xs</code> after its first <code>n</code> items. Returns the pair of those items and the rest, so <code>concat</code> of the two is <code>xs</code>. If <code>n</code> is zero or negative, the first list is empty. If <code>n</code> is at least the length of <code>xs</code>, the second is.</p>
+<p>Splits <code>xs</code> after its first <code>n</code> items. Returns the pair of those items and the rest, so <code>concat_List</code> of the two is <code>xs</code>. If <code>n</code> is zero or negative, the first list is empty. If <code>n</code> is at least the length of <code>xs</code>, the second is.</p>
 <p>references: <a href="Predef.html#type-int"><code>Int</code></a>, <a href="Predef.html#type-list"><code>List</code></a>, <a href="Predef.html#type-tuple2"><code>Tuple2</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def split_at_List[a](xs: List[a], n: Int) -&gt; (List[a], List[a])
 </code></pre>

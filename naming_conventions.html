@@ -174,7 +174,10 @@ Try
 <ul>
   <li><a href="naming_conventions.html#naming-bosatsu-apis" class="header">Naming Bosatsu APIs</a>
   <ul>
+    <li><a href="naming_conventions.html#choosing-the-word" class="header">Choosing the word</a></li>
     <li><a href="naming_conventions.html#choosing-a-name" class="header">Choosing a name</a></li>
+    <li><a href="naming_conventions.html#types-with-a-parameter" class="header">Types with a parameter</a></li>
+    <li><a href="naming_conventions.html#names-with-a-fixed-shape" class="header">Names with a fixed shape</a></li>
     <li><a href="naming_conventions.html#choosing-int-or-int64" class="header">Choosing Int or Int64</a></li>
     <li><a href="naming_conventions.html#when-two-names-meet" class="header">When two names meet</a></li>
     <li><a href="naming_conventions.html#reviewing-a-proposed-name" class="header">Reviewing a proposed name</a></li>
@@ -192,6 +195,15 @@ Try
 <h1><a href="#naming-bosatsu-apis" name="naming-bosatsu-apis" class="anchor"><span class="anchor-link"></span></a>Naming Bosatsu APIs</h1>
 <p><strong>Put the type in the name when it helps readers choose between operations in ordinary code. Leave it out when the import and the call already make the choice clear.</strong> Two packages can export the same name.</p>
 <p>Use <code>UpperCamelCase</code> for types and constructors and <code>snake_case</code> for values, functions, parameters and locals. When a type distinguishes an operation, append an underscore and the full type name, as in <code>foldl_List</code>.</p>
+<h2><a href="#choosing-the-word" name="choosing-the-word" class="anchor"><span class="anchor-link"></span></a>Choosing the word</h2>
+<p>Bosatsu&rsquo;s syntax follows Python, and many readers know Python first. To pick the word for an operation, ask these questions in order.</p>
+<ol>
+  <li><strong>Does Python have a name for it?</strong> Use that name. <code>any_List</code> and  <code>all_List</code> take their words from <code>any</code> and <code>all</code>. <code>range</code>, <code>divmod</code>,  <code>copysign</code> and <code>items_Dict</code> come from Python too, and so do <code>path_join</code>  and <code>path_sep</code>, after <code>os.path.join</code> and <code>os.path.sep</code>.</li>
+  <li><strong>If not, do functional languages share a name?</strong> Use theirs, as in  <code>foldl_List</code> and <code>flat_map_List</code>.</li>
+  <li><strong>If not, does another widely used language have one?</strong> Rust is the  usual source for systems work. <code>black_box</code> is <code>std::hint::black_box</code>,  <code>PermissionDenied</code> is a case of <code>std::io::ErrorKind</code>, and <code>path_parent</code>,  <code>path_file_name</code> and <code>is_absolute</code> are methods of <code>std::path::Path</code>.</li>
+</ol>
+<p>Spell the word as its source does. Python writes <code>divmod</code> and <code>copysign</code> without an underscore, so Bosatsu does too. A name that already matches one of these sources stays as it is.</p>
+<p>The source gives the word, not the whole name. <code>any_List</code> takes a predicate and carries a type suffix, though Python&rsquo;s <code>any</code> has neither. The rest of this page covers those parts.</p>
 <h2><a href="#choosing-a-name" name="choosing-a-name" class="anchor"><span class="anchor-link"></span></a>Choosing a name</h2>
 <p>Start with the clearest short name. Write a typical call with its imports. For a function often passed as an argument, write that use too. Apply these rules in order.</p>
 <ol>
@@ -201,6 +213,74 @@ Try
   <li><strong>Would ordinary callers have to supply the same type distinction  repeatedly?</strong> Use a suffix if callers routinely need both operations  together, or if the type selects a function passed on its own. For  example, <code>words.map_List(length_String)</code> says which length to compute.  Otherwise keep the short name, such as <code>sleep</code>, <code>spawn</code> or <code>defer</code>.</li>
 </ol>
 <p>When the choice is close, keep the shorter name for a new operation and the existing name for a published one. A possible future collision is weak evidence for a rename.</p>
+<h2><a href="#types-with-a-parameter" name="types-with-a-parameter" class="anchor"><span class="anchor-link"></span></a>Types with a parameter</h2>
+<p>When a name mentions a type such as <code>List[Char]</code>, write the item first and the container last: <code>char_List</code>, <code>int_Array</code>. The outermost type comes last.</p>
+<ul>
+  <li>A value name starts lowercase, so the first letter of the whole name is  lowered and nothing else is: <code>char_List_to_String</code>, <code>string_to_Char_List</code>,  <code>get_le64_Array_Bytes</code>.</li>
+  <li>Name the item only when the function fixes it. <code>list_to_Array</code> works for  any item. <code>int_List_to_Bytes</code> needs a <code>List[Int]</code>.</li>
+  <li>A qualifier that is not a type stays lowercase and goes before the type it  describes: <code>string_to_utf8_Bytes</code>, <code>bytes_to_hex_String</code>,  <code>string_to_code_point_List</code>.</li>
+</ul>
+<h2><a href="#names-with-a-fixed-shape" name="names-with-a-fixed-shape" class="anchor"><span class="anchor-link"></span></a>Names with a fixed shape</h2>
+<p>These families have one spelling each. <code>T</code> is the type the function reads or builds.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Name </th>
+      <th>Meaning </th>
+      <th>Example </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>get_T</code> </td>
+      <td>Read one item as an <code>Option</code>. </td>
+      <td><code>get_Dict(dict, key)</code> </td>
+    </tr>
+    <tr>
+      <td><code>get_or_T</code> </td>
+      <td>Read one item, with a plain value for a miss. </td>
+      <td><code>get_or_Dict(dict, key, 0)</code> </td>
+    </tr>
+    <tr>
+      <td><code>get_or_else_T</code> </td>
+      <td>Read one item, with a function called on a miss. It takes the key or index that missed, or nothing when there is none. </td>
+      <td><code>get_or_else_Array(ary, idx, _ -&gt; 0)</code> </td>
+    </tr>
+    <tr>
+      <td><code>get_map_T</code> </td>
+      <td>Read one item and transform the hit or the miss, without building an <code>Option</code>. </td>
+      <td><code>get_map_Bytes(bytes, idx, _ -&gt; 0, byte_fn)</code> </td>
+    </tr>
+    <tr>
+      <td><code>or_else_T</code> </td>
+      <td>Keep the value, or use another of the same type. </td>
+      <td><code>or_else_Option(opt, () -&gt; other)</code> </td>
+    </tr>
+    <tr>
+      <td><code>concat_T</code> </td>
+      <td>Join two. </td>
+      <td><code>concat_List(front, back)</code> </td>
+    </tr>
+    <tr>
+      <td><code>concat_all_T</code> </td>
+      <td>Join a list of them. </td>
+      <td><code>concat_all_String(parts)</code> </td>
+    </tr>
+    <tr>
+      <td><code>any_T</code>, <code>all_T</code> </td>
+      <td>Test the items with a predicate. </td>
+      <td><code>all_List(xs, is_even)</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>A name with <code>or</code> uses a plain value on a miss. The caller passes it, as in <code>get_or_Dict</code> and <code>get_le32_or_Bytes</code>, or the name states it, as in <code>set_or_self_Array</code> and <code>tail_or_empty_String</code>. A name with <code>or_else</code> takes a function, so its cost is paid only on a miss.</p>
+<p>A few names follow a pattern of their own.</p>
+<ul>
+  <li><strong>Empty collections with a key type.</strong> A <code>Set</code> or <code>Dict</code> needs an order  for its keys. The ready-made empty values are named for the key type and  the collection: <code>int_Set</code>, <code>string_Dict</code>, <code>char_Set</code>. A literal ends with  one, as in <code>{2, 3, ..int_Set}</code>, so the name reads like a type there.  <code>string_Order</code> names an order the same way.</li>
+  <li><strong>Functions for <code>&lt;-</code>.</strong> Name a function meant for  <a href="language_functions.html#left-apply-syntax">left-apply syntax</a> for how  the line reads: <code>x &lt;- prog.await()</code>, <code>x &lt;- opt.if_Some()</code>.</li>
+  <li><strong><code>Float64</code> arithmetic.</strong> Add <code>f</code> to the word: <code>addf</code>, <code>mulf</code>,  <code>sumf_Array</code>. Bosatsu has no other floating-point type, so the letter is  enough.</li>
+  <li><strong>Open handles in <code>Bosatsu/IO/File</code>.</strong> A plain name takes a path. <code>_at</code>  takes a directory handle and a name inside it. <code>_handle</code> acts on the  handle itself. So there are <code>stat</code>, <code>stat_at</code> and <code>stat_handle</code>, and  <code>list_dir</code> and <code>list_dir_handle</code>.</li>
+</ul>
 <h2><a href="#choosing-int-or-int64" name="choosing-int-or-int64" class="anchor"><span class="anchor-link"></span></a>Choosing Int or Int64</h2>
 <p>For a worked example at the signed limit and the index types in each core version, see <a href="idiomatic_bosatsu.html#choose-between-int-and-int64">Idiomatic Bosatsu</a>.</p>
 <p><code>Int</code> is exact at any size. <code>Int64</code> wraps at 64 bits. On the C backend, <code>Int64</code> occupies one machine word. Arithmetic and bitwise operations on those words require no allocation. Checked conversions can allocate a <code>Some</code>, conversions to <code>Int</code> can allocate a large integer, and Python boxes <code>Int64</code> values. Use the same rule when choosing between them.</p>
@@ -238,6 +318,8 @@ from Bosatsu/IO/Error import Other as OtherError
 <p>Show the closest existing API and one realistic use. Try removing the suffix. Can you point to a conversion, a family convention, a shared Predef name or a distinction the reader loses? If none applies, use the short name.</p>
 <p>For a proposed rename motivated by a clash, look for callers that need <strong>both names</strong>, including callers that already use aliases. Importing both packages is insufficient evidence. If one caller has an unusual combination, put the alias there.</p>
 <p>For a signature that takes or returns a number, say which rule of <a href="#choosing-int-or-int64">Choosing Int or Int64</a> picks its type. If it is <code>Int64</code>, show the loop and confirm its body converts nothing.</p>
+<p>For a new word, say which question of <a href="#choosing-the-word">Choosing the word</a> picks it and name the Python, functional or Rust source.</p>
+<p>When a name changes, remove the old one in the same release. Do not leave the old name behind as a forwarder. Removing it later is a second breaking change for the same rename.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/naming_conventions.md">Page source</a>

@@ -309,10 +309,10 @@ tests = TestSuite(&quot;shop config&quot;, [
 </table>
 <p>Use <code>int_to_Int64</code> for a checked signed conversion. For an unsigned 64-bit quantity, check that the input is in range before using <code>int_low_bits_to_Int64</code>. For example, the largest <code>uint64</code> has the same bits as signed <code>-1</code>. Mask the signed result to recover the unsigned magnitude.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
-from Bosatsu/Proto/Wire import encode_varint_u64, decode_packed_varints
+from Bosatsu/Proto/Wire import varint_to_Bytes, decode_packed_varints
 
 maximum = 18446744073709551615
-encoded = encode_varint_u64(int_low_bits_to_Int64(maximum))
+encoded = varint_to_Bytes(int_low_bits_to_Int64(maximum))
 test = Assertion(
   match decode_packed_varints(encoded):
     case Some([bits]): eq_Int(and_Int(int64_to_Int(bits), maximum), maximum)
