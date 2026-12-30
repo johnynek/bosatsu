@@ -175,6 +175,7 @@ Try
   <li><a href="debugging_with_eval.html#debugging-with-eval" class="header">Debugging with <code>eval</code></a>
   <ul>
     <li><a href="debugging_with_eval.html#quick-start" class="header">Quick start</a></li>
+    <li><a href="debugging_with_eval.html#run-code-in-the-playground" class="header">Run code in the playground</a></li>
     <li><a href="debugging_with_eval.html#finding-values-to-inspect" class="header">Finding values to inspect</a></li>
     <li><a href="debugging_with_eval.html#command-reference" class="header">Command reference</a></li>
     <li><a href="debugging_with_eval.html#opaque-prog-values" class="header">Opaque <code>Prog</code> values</a>
@@ -216,6 +217,18 @@ Try
 <pre class="prettyprint"><code class="nocode">5: Bosatsu/Predef::Int
 Assertion { value: True, message: &#39;shipping costs 5&#39; }: Bosatsu/Predef::Test
 </code></pre>
+<h2><a href="#run-code-in-the-playground" name="run-code-in-the-playground" class="anchor"><span class="anchor-link"></span></a>Run code in the playground</h2>
+<p>Open the <a href="https://johnynek.github.io/bosatsu/compiler/">Bosatsu playground</a> and paste this into an empty tab. The playground includes every public package in <a href="generated/core_alpha/index.html"><code>core_alpha</code></a>, so you can try the imports without installing anything.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Prog import Main, await, pure
+from Bosatsu/IO/Std import println, show_error
+
+main = Main(_ -&gt; show_error((
+  _ &lt;- println(&quot;Hello, world!&quot;).await()
+  pure(0)
+), 1))
+</code></pre>
+<p>Click <strong>Evaluate</strong> to inspect the last value in the active tab. Then click <strong>Run</strong> to execute that <code>Main</code> with <code>eval --run</code>. You should see <code>Hello, world!</code> in the output pane. Try changing <code>pure(0)</code> to <code>pure(7)</code> and running it again to see how the playground reports a nonzero exit.</p>
+<p>The program gets no extra arguments and reads an empty standard input. When it finishes, the pane shows standard output followed by any standard error. Operations that need access to the host, such as opening a file or reading an environment variable, can return <code>IOError.Unsupported</code>. Long-running programs can make the page unresponsive.</p>
 <h2><a href="#finding-values-to-inspect" name="finding-values-to-inspect" class="anchor"><span class="anchor-link"></span></a>Finding values to inspect</h2>
 <p>On the development compiler, <code>eval</code> and <code>tool eval</code> accept three kinds of <strong>stable values</strong>. Their availability is independent of optimization.</p>
 <ul>

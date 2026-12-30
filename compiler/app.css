@@ -391,7 +391,14 @@ pre.output {
   .wordmark-sub { display: none; }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 460px) {
   .run-buttons { width: 100%; }
   .run-buttons button { flex: auto; padding-inline: 5px; }
+}
+
+@media (max-width: 380px) {
+  .run-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
