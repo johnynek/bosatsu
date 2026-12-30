@@ -15,9 +15,9 @@ checkout and four tests you can run in the browser.
 
 - [Bosatsu for Pythonistas](pythonistas.html) starts with a dataclass, a
   list comprehension and a typo that gives a customer free shipping.
-- [Already Functional?](already_functional.html) starts with a fold,
-  then shows how to check recursion, hide a type with `exists` and
-  pass [`Monoid` and `Monad` dictionaries](already_functional.html#pass-type-class-dictionaries).
+- [Already Functional?](already_functional.html) asks what `head []`
+  could return. Compare [two recursive sums](already_functional.html#show-what-gets-smaller),
+  hide a type with `exists` and pass [`Monoid` and `Monad` dictionaries](already_functional.html#pass-type-class-dictionaries).
 
 For a quick refresher, take the [five-minute tour](writing_bosatsu_5_minutes.html).
 To look up a specific language feature, browse the [Language Guide](language_guide.html).
@@ -53,6 +53,6 @@ The compiler must be able to prove that each call makes progress.
 [Recursion in Bosatsu](recursion.html) shows how to express that progress
 for lists, trees, strings and integers.
 
-Termination of a pure function doesn't put a time limit on waiting for input.
+Building a program terminates. Running it can wait indefinitely for input.
 Read about [effects and `Prog`](language_testing.html#purity-effects-and-prog)
 to see where a running program can interact with the outside world.

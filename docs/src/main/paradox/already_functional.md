@@ -1,19 +1,29 @@
 # Already Functional?
 
-If you know Haskell, Scala or OCaml, you'll recognize the algebraic data
-types and folds. The biggest difference is **totality**. A well-typed
-pure function must return, given enough resources. There's no bottom
-to inhabit an arbitrary type, so you can't implement
-[`forall a, b. a -> b`](language_types.html#function-types) by throwing
-an exception or recursing forever.
+Suppose a library offers `first: forall a. List[a] -> a`. What does
+`first([])` return? In the Haskell 2010 Prelude,
+[`head`](https://www.haskell.org/onlinereport/haskell2010/haskellch9.html)
+has type `[a] -> a`. It's pure, and it's partial. Evaluating
+`head []` raises an error.
 
-Bosatsu functions have fixed arity, recursive calls must make provable
-progress, and `<-` works with ordinary higher-order functions.
-Bosatsu also supports [universal and existential types](#who-chooses-the-type-)
-and [higher-kinded types](#monad). You can use them to
-[pass type class dictionaries](#pass-type-class-dictionaries) explicitly.
-See [type soundness and System F](language_types.html#type-soundness-and-system-f)
-for the theory and the status of the Lean proofs.
+**In Bosatsu you can't implement that signature.** The caller chooses
+`a`. On an empty list you have no `a` to return. Leaving out the empty
+case is a compile error. You can't throw, cast some other value to `a`
+or keep calling `first([])` forever. You can
+[return `Option[a]`](faq.html#what-does-totality-buy-me-) or require a
+nonempty list.
+
+Purity and totality apply to **every function**. There's no escape
+hatch for the empty case, even in a private helper several libraries
+away. See [how the rules compare across languages](why_bosatsu.html#how-does-bosatsu-compare-)
+and [what the guarantees assume](faq.html#can-well-typed-code-crash-).
+
+We'll build a checkout using familiar folds. Watch for
+[how Bosatsu marks recursion](#show-what-gets-smaller), who chooses
+the type in [`forall` and `exists`](#who-chooses-the-type-) and how
+to [pass type class dictionaries](#pass-type-class-dictionaries)
+explicitly. The [type system guide](language_types.html#type-soundness-and-system-f)
+covers System F and the status of the Lean proofs.
 
 Open the [browser compiler](https://johnynek.github.io/bosatsu/compiler/).
 Replace the editor contents for each example and click **evaluate**
@@ -70,48 +80,79 @@ for an example with two nested callbacks.
 ## Show what gets smaller
 
 The second customer opts for free pickup, so the prices are now
-`[17, 8]`. To see what Bosatsu checks, write the sum two ways.
+`[17, 8]`. Here are two ways to sum them. **Before reading the
+`case` branches, can you tell which sum uses constant stack space?**
 
 ```bosatsu
-def sum_loop(xs: List[Int], acc: Int) -> Int:
+def sum_left(xs: List[Int], acc: Int) -> Int:
   loop xs:
     case []: acc
-    case [x, *rest]: sum_loop(rest, add(acc, x))
+    case [x, *rest]: sum_left(rest, add(acc, x))
 
-def sum_recur(xs: List[Int]) -> Int:
+def sum_right(xs: List[Int]) -> Int:
   recur xs:
     case []: 0
-    case [x, *rest]: add(x, sum_recur(rest))
+    case [x, *rest]: add(x, sum_right(rest))
 
 prices = [17, 8]
-sums = (sum_loop(prices, 0), sum_recur(prices))
+sums = (sum_left(prices, 0), sum_right(prices))
 ```
 
-Both sums are `25`. The signatures make the types explicit. In each
-nonempty case, `rest` is the tail of `xs`, one element shorter. The
-accumulator can grow because the compiler checks progress on `xs`.
+Both sums are `25`. Look at the line after each `def`.
 
-- `loop` requires self-calls in tail position. The addition finishes
-  before the call, so each iteration can reuse the same stack frame.
-- `recur` permits work after a self-call. Here each pending `add`
-  needs the result of `sum_recur(rest)`.
-- Use `match` for ordinary case analysis with no self-call.
+- `loop xs:` means every self-call is in tail position. `sum_left`
+  finishes `add(acc, x)` before the call. The compiler turns the calls
+  into a loop that uses constant stack space.
+- `recur xs:` tells you to look for work that waits for a recursive
+  result. Here `add` needs the result of `sum_right(rest)`.
+- A `def` with neither form can't call itself. An ordinary `match`
+  only chooses a branch.
 
-Try changing `sum_recur(rest)` to `sum_recur([x, *rest])`. The argument
-has the right type, but you've rebuilt the entire input. The compiler
-reports that the argument isn't smaller.
+Both forms name `xs` as the argument to check for progress.
+`rest` is one element shorter, so the accumulator can grow.
+Try these edits one at a time, undoing each before the next.
 
-The compiler also checks coverage when a pattern searches a list.
-Try [splitting a queue at the first pickup or shipment](language_patterns.html#split-a-list-at-the-first-match)
-with `[*before, PickedUp(code) | Shipped(code), *after]`. Both
-captures can have any length. You can even [match on the length of
-a string inside a constructor](language_patterns.html#check-every-length-of-a-string).
+| Edit | What the compiler catches |
+|---|---|
+| Change `loop xs:` to `match xs:`. | The self-call is now illegal, even though `rest` is smaller. |
+| Change `recur xs:` to `loop xs:`. | The pending `add` breaks the constant-stack guarantee. |
+| Change `loop xs:` to `recur xs:`. | Every self-call is a tail call. The default check requires `loop`. |
+| Pass `xs` in place of `rest` in `sum_left`. | The call is still in tail position but makes no progress. |
+
+That third check matters when you refactor. If you move the last
+pending addition into an accumulator, the compiler asks you to record
+the stronger guarantee. From then on, putting work after the call
+breaks the build. See [which checks can be relaxed](language_recursion.html#recursive-functions).
+
+### What if I forget to mark a loop?
+
+What's unusual is that Bosatsu requires the distinction even if
+the author never thought about stack space.
+
+In Scala, [`@tailrec`](https://www.scala-lang.org/api/3.x/scala/annotation/tailrec.html)
+makes compilation fail if the compiler can't turn the method into a
+loop. Leave it off and both versions of the sum can compile.
+A reviewer has to read the body to find self-calls and work out
+whether each one is in tail position.
+
+OCaml's [`let rec`](https://ocaml.org/manual/5.3/expr.html) makes
+recursive bindings visible. It says nothing about stack use. Put
+[`[@tailcall]`](https://ocaml.org/manual/5.3/attributes.html#ss:builtin-attributes) on a call
+to get a warning if it isn't optimized as a tail call.
+
+Haskell needs no recursion marker at all. Compare the definitions of `foldl` and
+`foldr` in the [Prelude](https://www.haskell.org/onlinereport/haskell2010/haskellch9.html).
+
+Clojure uses [`loop` and `recur`](https://clojure.org/reference/special_forms#recur)
+together. Its `recur` jumps back in tail position. An ordinary
+self-call is still possible. In Bosatsu, `loop` and `recur` are
+alternatives. Both require the compiler to prove termination.
 
 ## Budget for stack space
 
 Both original functions terminate, but the call stack is finite.
-`sum_recur` can leave one addition waiting per list element. On a long
-list it can overflow the stack. **Use `sum_loop` or `foldl_List` for
+`sum_right` can leave one addition waiting per list element. On a long
+list it can overflow the stack. **Use `sum_left` or `foldl_List` for
 this sum.** Both use constant stack space.
 
 As a rule of thumb, use `recur` for direct non-tail calls only when
@@ -121,7 +162,7 @@ while keeping only `O(log n)` calls active. A skewed tree can go `n`
 levels deep.
 
 For deeper recursion that doesn't fit a loop, you can often defer
-pure calls with `Bosatsu/Eval` or sequence effectful steps with
+calls with `Bosatsu/Eval` or sequence effectful steps with
 `Bosatsu/Prog`. [See how to keep the call stack bounded](recursion.html#stack-space-and-termination).
 
 ## Who chooses the type?
@@ -276,13 +317,18 @@ Here `tests` and `bill` are separate roots. The test runner finds the
 `Test` value, and the evaluator selects the final binding. A library
 can also [export names](library.html#split-the-packages) for other packages.
 
+The compiler also checks coverage when a pattern searches a list.
+Try [splitting a queue at the first pickup or shipment](language_patterns.html#split-a-list-at-the-first-match)
+with `[*before, PickedUp(code) | Shipped(code), *after]`. Both
+captures can have any length. You can even [match on the length of
+a string inside a constructor](language_patterns.html#check-every-length-of-a-string).
+
 ## Where effects run
 
-To print a bill, keep `total` pure and use its result to construct a
-[`Prog[err, a]`](generated/core_alpha/Bosatsu/Prog.html#type-prog).
-This value describes a computation that can fail with `err` or succeed
-with `a`. You can build the description in a terminating function even
-when running it might wait for input indefinitely.
+To print the bill, use `total` to compute a number and pass its
+string representation to `println`. That builds a [`Prog[err, a]`](generated/core_alpha/Bosatsu/Prog.html#type-prog).
+Both calls are pure and both terminate. Only the runtime can run the
+program. It can fail with `err`, succeed with `a` or wait indefinitely.
 
 In a project with the core library, `_ <- println("paid").await()`
 followed by `pure(0)` expands to `await(println("paid"), _ -> pure(0))`.

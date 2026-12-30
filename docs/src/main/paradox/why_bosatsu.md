@@ -5,10 +5,16 @@ Suppose a library offers `replicas: Environment -> Int`. In Bosatsu,
 you can rely on getting an integer for every environment, even if
 the implementation calls a hundred other functions.
 
-Two guarantees work together. [**Type soundness**](language_types.html#type-soundness-and-system-f)
-means the result has the promised type. **Totality** means the function
-must produce that result. Pure Bosatsu has no panics, exceptions or casts, and the
-compiler rejects recursion that it can't prove terminates.
+[**Type soundness**](language_types.html#type-soundness-and-system-f)
+means the result has the promised type.
+**Totality** means `replicas` must produce a result for every
+`Environment`. **Purity** lets you replace two calls on the same input with
+one call and use its result twice.
+
+**A library can't opt out.** Even a private helper in a transitive
+dependency has to cover every case and pass the termination check.
+It can't panic, throw an exception, make an unchecked cast or run a
+[`Prog`](language_testing.html#purity-effects-and-prog) to get an answer.
 
 That leaves [**resource exhaustion**](faq.html#can-a-terminating-function-still-run-out-of-resources-).
 A computation can run out of memory (OOM), including stack space, or
@@ -82,7 +88,7 @@ Keep the decision in `replicas` and choose the output your consumer needs.
   The example maps `production` into the generated `AppConfig` type and
   checks the bytes by decoding them.
 
-For an executable, keep the rule pure and use [`Prog` and `Main`](already_functional.html#where-effects-run)
+For an executable, use [`Prog` and `Main`](already_functional.html#where-effects-run)
 for the part that reads input or writes a file. See how
 [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu)
 separates formatting from terminal I/O.
@@ -93,10 +99,16 @@ Imagine reviewing a change to `replicas`. Could it read an environment
 variable, update a global counter or wait for a network request?
 
 The type `Environment -> Int` tells you the function computes a number
-from its input. Values are immutable. Pure functions can't perform I/O
-or throw exceptions, and the compiler checks that recursive calls make
-progress. You can call the function in a test without setting up the
-deployment environment.
+from its input. It can't read the environment or change a counter.
+You can test it without setting up the deployment environment.
+
+What about the stack? In the first experiment, why did you have to
+change `match` to `loop` as well as add the call? **A function can't
+quietly become recursive.** A self-call requires either `loop` or
+`recur`. Moving work after a self-call in a `loop` costs you the
+constant-stack guarantee and requires a visible change to `recur`.
+[Try the two versions of a sum](already_functional.html#show-what-gets-smaller)
+to see both checks in action.
 
 You can also [trace each name](design.html#names-are-stricter-than-types).
 `Config` comes from this file. `Int`
@@ -147,7 +159,7 @@ def count(env: Environment, enabled: Bool) -> Int:
 disabled = count(Production, False)
 ```
 
-The **substitution principle** lets you replace a pure expression with
+The **substitution principle** lets you replace an expression with
 its value. You can also substitute `replicas(env)` for `n` and write
 the whole body as `replicas(env) if enabled else 0`.
 
@@ -163,38 +175,95 @@ memory use while preserving the result.
 
 ## How does Bosatsu compare?
 
-Exhaustive matching is only part of the guarantee.
-[Rust requires exhaustive matches](https://doc.rust-lang.org/book/ch06-02-match.html)
-and [Scala can warn about missing cases](https://docs.scala-lang.org/scala3/reference/error-codes/E029.html).
-Bosatsu checks for gaps even when you [search a list with several
-variable-length patterns](language_patterns.html#split-a-list-at-the-first-match)
-or [take apart a tracking code](language_patterns.html#check-every-length-of-a-string)
-inside an order.
-The first experiment above covers every case and still fails Bosatsu's
-termination check.
+We learned from each of these languages. Their communities have built
+remarkable software with them. In Bosatsu we took one principle
+particularly far. **You should be able to rely on a function's type
+without knowing which programming practices its author follows.**
 
-In **Rust**, a function returning an integer can still
+Consider what you'd need to check before trusting a function to return
+an integer for every environment.
+
+### Can a branch fail to produce a value?
+
+**Rust** [requires exhaustive matches](https://doc.rust-lang.org/book/ch06-02-match.html).
+Even in safe Rust, a branch of a function returning an integer can
 [panic](https://doc.rust-lang.org/book/ch09-01-unrecoverable-errors-with-panic.html)
 or [loop forever](https://doc.rust-lang.org/reference/expressions/loop-expr.html#infinite-loops).
-Rust also permits operations such as [`transmute`](https://doc.rust-lang.org/std/mem/fn.transmute.html)
-in `unsafe` code. The programmer must ensure the bits represent a valid
-value of the destination type.
+Rust also offers [`transmute`](https://doc.rust-lang.org/std/mem/fn.transmute.html)
+in `unsafe` code. The programmer must ensure the bits represent a
+valid value of the destination type. Bosatsu has no unchecked cast.
+It checks [coverage even inside strings and lists](language_patterns.html)
+and [checks termination separately](#try-changing-a-rule).
 
-In **Haskell**, every type includes
-[bottom (`⊥`)](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html)
-in its semantics. An expression of type `Int` can fail with `error`
-or run forever when evaluated. Pure Bosatsu has no bottom. You can't
-implement [`cast: forall a, b. a -> b`](language_types.html#function-types).
-The caller chooses `b`. An unrelated value of type `a` gives you no
-way to produce a `b`.
-You can't escape that obligation by crashing or diverging.
+**Haskell** separates I/O from pure computation. A pure expression
+of type `Int` can still fail or diverge when evaluated. Haskell calls
+this [bottom (`⊥`)](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html).
+[`head []`](already_functional.html) is one example. A function with
+a missing case can also compile, though GHC can
+[warn about incomplete patterns](https://downloads.haskell.org/ghc/latest/docs/users_guide/using-warnings.html#ghc-flag-Wincomplete-patterns).
+Recursive functions need no termination proof.
 
 Haskell also supports substitution. Its [non-strict evaluation](https://www.haskell.org/onlinereport/haskell2010/haskellch6.html)
 lets `const 0 loop` return `0` even if `loop` runs forever. Forcing that
 unused argument would turn a terminating program into an infinite
-loop. Totality rules out that possibility in pure Bosatsu.
+loop. Totality rules out that possibility in Bosatsu.
 
-Other familiar features can help you get started.
+### Whose compiler settings matter?
+
+**Scala** can [warn about a missing case](https://docs.scala-lang.org/scala3/reference/error-codes/E029.html).
+You can [make warnings fatal](https://docs.scala-lang.org/scala3/guides/migration/compiler-options.html)
+with `-Werror`. Your flag doesn't recheck the sources of libraries
+you import as binaries, or their transitive dependencies. An author
+can also opt into a [tail recursion check with `@tailrec`](already_functional.html#what-if-i-forget-to-mark-a-loop-).
+
+**OCaml** also [warns about partial matches](https://ocaml.org/manual/5.3/comp.html#s:comp-warnings).
+`let rec` introduces a recursive definition without requiring proof
+that the calls terminate. A function of type `string -> int` can
+[print its argument](https://ocaml.org/manual/5.3/api/Stdlib.html#VALprint_endline)
+without mentioning I/O in its type. In Bosatsu, `println` returns a
+[`Prog`](language_testing.html#purity-effects-and-prog). Only the
+runtime can execute that program.
+
+### What can a polymorphic function do?
+
+**Elm** also [checks that pattern matches cover every case](https://github.com/elm/compiler/blob/0.19.1/compiler/src/Nitpick/PatternMatches.hs#L362-L370).
+Its [recursion rules](https://github.com/elm/compiler/blob/main/hints/bad-recursion.md)
+allow `cast x = cast x` with type `a -> b`. The call never produces
+a `b`. In Bosatsu, the caller chooses `b` and the function must
+[actually produce one](language_types.html#function-types). There's
+no way to implement that type.
+
+Elm's [`(==) : a -> a -> Bool`](https://package.elm-lang.org/packages/elm/core/latest/Basics#==)
+can fail at runtime if the comparison reaches a function, even one
+nested in a record. Bosatsu has no universal equality operator.
+To compare two lists of integers, write
+[`eq_List(eq_Int)(xs, ys)`](generated/core_alpha/Bosatsu/List.html#value-eq-list).
+The caller supplies the operation for the elements. If each item
+contains an ID and a function, you can choose to compare just the IDs.
+
+### How close is this to a proof assistant?
+
+[**Rocq** (formerly Coq)](https://rocq-prover.org/refman/language/core/inductive.html#rocq:cmd.Fixpoint)
+and [**Lean**](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/#partial-functions)
+come closer to Bosatsu on termination. Both check recursive
+definitions. Lean also offers `partial def` for executable code that
+may diverge. It requires an inhabited result type and treats the
+definition as opaque in proofs. Rocq can
+[disable guard checking](https://rocq-prover.org/refman/proof-engine/vernacular-commands.html#rocq:flag.Guard-Checking)
+and reports the unchecked assumption with `Print Assumptions`.
+
+Proof assistants also let you work with unfinished proofs. Lean's
+[`sorry`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Tactic-Reference/#sorry)
+and Rocq's [`Admitted`](https://rocq-prover.org/refman/proofs/writing-proofs/proof-mode.html#rocq:cmd.Admitted)
+leave assumptions you can inspect. Bosatsu's [`todo`](language_testing.html#type-check-only-todo)
+helps you check surrounding code while editing. You have to fill the
+hole before you can run tests or build a library.
+
+Bosatsu's scope is narrower. The compiler checks that every
+environment gets a count. Whether three replicas are enough for
+production is still a question for the shop.
+
+### Where can I start?
 
 | If you know | What to look for in Bosatsu |
 |---|---|

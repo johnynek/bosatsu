@@ -315,16 +315,19 @@ type information attached to each value.
 
 ### See tail-recursive lowering shape
 
-When tail recursion is optimized, `show` exposes loop-like forms such as
-`loop`/`recur` in the typed expression. For example:
+Look at [`find_List`](https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu).
+It uses `loop xs:` to walk down a list until a predicate succeeds.
+Inspect just that function.
 
-```bash
-./bosatsuj show --name core_alpha --package Bosatsu/FibBench --color none
+```sh
+./bosatsuj tool show --input test_workspace/List.bosatsu --value Bosatsu/List::find_List --color none
 ```
 
-In that package, the source helper `list_len` is inlined into another compiled
-definition, and you can still see the loop-like lowered shape there. This is a
-practical way to confirm code that should compile to loops in backends.
+The outer `loop` introduces variables for the remaining list and the
+predicate. Look for `recur` in the `False` branch. It starts the next
+iteration with `tail` and the same predicate. Here `recur` is a jump
+back to the loop. In [Bosatsu source](language_recursion.html) the
+two keywords are alternatives, and `find_List` uses only `loop`.
 
 For package headers, compiled signatures and C emission, see
 [Compiler commands for build tools](build_tools.html).

@@ -38,11 +38,12 @@ Top-order bits:
 
 1. Everything is immutable. You can shadow names, but not mutate values.
 2. Blocks are expressions: the last line is the return value.
-3. Use `match` to branch and a fold, comprehension or `loop` to iterate.
-   Non-tail `recur` consumes [stack space](recursion.html#stack-space-and-termination).
-   Generally keep the depth at most logarithmic in the size of one argument.
-4. No exceptions as control flow in normal code. Model errors in types.
-5. Side effects are explicit `Prog[...]` values, not implicit execution.
+3. Use `match` to branch and a fold or comprehension to traverse a list.
+   [Self-calls require `loop` or `recur`](language_recursion.html).
+   Both require progress. `loop` guarantees constant stack space for
+   self-calls. With `recur`, [check the depth](recursion.html#stack-space-and-termination).
+4. There are no exceptions. Model errors in types.
+5. Functions are pure. They describe effects with `Prog[...]` values.
 
 If you are writing I/O code, expect this style:
 

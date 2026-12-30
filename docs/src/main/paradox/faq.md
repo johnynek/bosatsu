@@ -5,7 +5,7 @@
 ### When would I choose Bosatsu?
 
 Choose Bosatsu when you want to rely on a function's return type
-without auditing every function it calls. A pure `Delivery -> Int`
+without auditing every function it calls. A function of type `Delivery -> Int`
 has to give you a price for every delivery method. It can't panic or
 loop forever on the one method you forgot to test.
 [Try changing a rule](why_bosatsu.html#try-changing-a-rule) or see
@@ -68,7 +68,7 @@ it return for the empty list? The caller chooses `a`. The list contains
 no item and there's no default that works for every possible type.
 The function can't throw an exception, loop forever or use an
 [unchecked cast](language_types.html#function-types) to fill the gap.
-That signature is impossible to implement in pure Bosatsu.
+That signature is impossible to implement in Bosatsu.
 
 `Option[a]` makes both answers visible to the caller. Paste this
 into the browser to see `None` and `Some(5)` together.
@@ -86,19 +86,40 @@ Another design is to require the first item as a separate argument.
 Then callers have to show that they have one. Choosing between these
 APIs is part of the design of your program.
 
+### What about division by zero?
+
+[`div_mod`](generated/core_alpha/Bosatsu/Predef.html#value-div-mod)
+takes two integers and returns a quotient and remainder. Even zero
+gets an answer. `div_mod(7, 0)` returns `(0, 7)`, so the usual identity
+still holds, `7 = 0 * 0 + 7`. If dividing by zero means a price is
+unavailable in your application, check the divisor and return `None`.
+Totality requires an answer. You still decide what it should mean.
+
 ### Can well-typed code crash?
 
-In strictly checked pure Bosatsu, **resource exhaustion is the remaining
-failure mode**. There is no operation that panics or throws an exception.
+When evaluating a Bosatsu expression, **resource exhaustion is the
+remaining failure mode**. No operation panics or throws an exception.
 If an operation can fail, its author can return a value such as `None`.
 You can handle that result immediately or pass it on. The compiler
 won't let you use an `Option[Int]` where an `Int` is required.
 
-This assumes the compiler, runtime and any foreign code implement their
-contracts correctly. The [`todo` placeholder](language_testing.html#type-check-only-todo)
-is only for relaxed checks while editing. Strict checking rejects it.
-And a [running I/O program](#can-i-write-an-interpreter-or-a-server-loop-)
+This assumes the compiler, runtime and [trusted external implementations](language_types.html#external-types-functions-and-values)
+honor their contracts. A [running I/O program](#can-i-write-an-interpreter-or-a-server-loop-)
 can still fail with a declared error or wait indefinitely.
+
+### Can a library opt out?
+
+No. A library can't turn off termination or coverage checking, add
+an unchecked cast or run a `Prog` to get a value. These rules apply
+to its private helpers and transitive dependencies too. The
+[`todo` placeholder](language_testing.html#type-check-only-todo)
+can stand in for a missing implementation while editing. It can't
+be used in a build or a test.
+
+What about [`trace`](generated/core_alpha/Bosatsu/Predef.html#value-trace)?
+It returns its argument unchanged. You may see debugging output, but
+the compiler can skip or repeat it. To specify what a program prints
+and when, [describe the output with `Prog`](language_testing.html#purity-effects-and-prog).
 
 ### Can a terminating function still run out of resources?
 
@@ -124,7 +145,7 @@ and [how to sequence effects with `Prog`](recursion.html#sequence-effects).
 
 ### Can I write an interpreter or a server loop?
 
-Yes. Separate **one step** from **how long to keep going**. A pure
+Yes. Separate **one step** from **how long to keep going**. An
 interpreter can take a step budget and return either a result or a
 state to resume. This lets a caller pause it after 1,000 steps.
 

@@ -74,9 +74,13 @@ in one branch, so Bosatsu also checks termination.
 still apply.
 
 **Type soundness.** The result has the type the compiler assigned to the
-expression. Together with totality, this means a pure `Delivery -> Int`
-must produce an integer. If a price can be missing, the function can
-[make that explicit](faq.html#what-does-totality-buy-me-) with `Option[Int]`.
+expression. Together with totality, this means a function of type
+`Delivery -> Int` must produce an integer. If a price can be missing,
+the function can [make that explicit](faq.html#what-does-totality-buy-me-) with `Option[Int]`.
+
+**Self-call.** A call a function makes to itself. In Bosatsu this
+requires [`loop` or `recur`](language_recursion.html). Both require
+progress. Only `loop` guarantees constant stack space for these calls.
 
 **Recursion target.** The argument the compiler checks for progress.
 In `loop items:` the target is `items`. Matching `[_, *rest]` gives

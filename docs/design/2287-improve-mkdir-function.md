@@ -233,4 +233,4 @@ Rejected because `umask` is awkward to expose safely, and `mkdir_with_mode` can 
 Rejected because it creates source churn for callers that only need the current portable behavior.
 
 5. Accept raw mode strings directly in the runtime API.
-Rejected because it bakes CLI syntax into `IO/Core` and would duplicate symbolic-mode parsing logic across every backend instead of keeping parsing as pure Bosatsu code.
+Rejected because it bakes CLI syntax into `IO/Core` and would duplicate symbolic-mode parsing logic across every backend. We can write the parser once in Bosatsu.

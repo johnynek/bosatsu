@@ -296,15 +296,16 @@ sequence of questions to ask, such as whether a number is zero or one.
 
 ### Read the cost of recursion
 
-Bosatsu also makes self-calls explicit. The keyword tells you what to
-expect from the call stack.
+A Python `def` can call itself without any special syntax. In
+Bosatsu, look for `loop` or `recur` belonging to that `def`.
 
-- `match` chooses a branch without a recursive self-call, as in `price`.
+- Neither appears in `price`. You know it can't call itself without
+  having to read every branch of the `match`.
 - `loop` requires every self-call to be the last step in its branch.
   It uses constant stack space for those calls.
-- `recur` permits work after a self-call. Each pending operation can
-  consume stack space. Generally reserve direct non-tail recursion for
-  depths at most logarithmic in the size of one argument.
+- `recur` tells you to look for work left after a self-call. Each
+  pending operation can consume stack space. If you move all that
+  work before the call, [the default check asks for `loop`](language_recursion.html#recursive-functions).
 
 [Compare two ways to sum the same prices](already_functional.html#show-what-gets-smaller)
 or see how [`Eval` and `Prog` handle deeper recursion](recursion.html#stack-space-and-termination).
@@ -368,11 +369,11 @@ produce a value of whatever type the caller picks? In a language that
 permits it, a body that loops forever can satisfy the type checker
 without ever producing a result.
 
-Bosatsu checks that pure functions terminate. They can't throw an
-exception to escape the obligation either. You can't implement that
-universal cast in pure Bosatsu or supply a value of type `forall a. a`
-(a value of every possible type). As a codebase grows, you can rely
-on these guarantees across package boundaries.
+Bosatsu checks every function for termination. A function can't
+throw an exception either. This rules out that universal cast and
+any value of type `forall a. a` (a value of every possible type).
+[The same rules apply to your dependencies](why_bosatsu.html#how-does-bosatsu-compare-),
+including the libraries they depend on.
 
 Effects are explicit too. Calling `println` builds a
 [`Prog`](language_testing.html#purity-effects-and-prog) that describes

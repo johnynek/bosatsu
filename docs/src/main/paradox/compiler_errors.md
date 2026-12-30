@@ -379,9 +379,11 @@ def last(items: List[Int]) -> Option[Int]:
 test = Assertion(last([2, 5]) matches Some(5), "last item")
 ```
 
-If you started with `match items:`, you may see `invalid recursion`
-and a suggestion to use `recur`. Here the recursive call already
-gives the branch's result. Use `loop` directly.
+If you started with `match items:`, the compiler reports
+`invalid recursion`. The call to `last` gives the branch's result
+directly, so use `loop`. If you write `recur` here, the default
+check [asks for `loop`](language_recursion.html#recursive-functions)
+because all the self-calls are in tail position.
 
 ### Tail position
 

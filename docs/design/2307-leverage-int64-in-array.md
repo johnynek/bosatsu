@@ -86,7 +86,7 @@ The change is correct when these properties hold, regardless of backend:
 ### Library surface
 `test_workspace/Bosatsu/Collection/Array.bosatsu` should import `Bosatsu/Num/Int64` and update the exported signatures above. The pure library layer can keep a small `Int`-based compatibility surface where it helps migration, but those wrappers should perform explicit conversions at the package boundary and should point users toward the new `Int64`-native externals for hot loops.
 
-The new Float64 helpers belong in `Bosatsu/Collection/Array`, not `Bosatsu/Num/Float64`, because the optimization target is array traversal rather than scalar arithmetic. They should be runtime-backed externals rather than pure Bosatsu wrappers so the implementation can avoid intermediate arrays, repeated callback dispatch, and `Int` conversion overhead.
+The new Float64 helpers belong in `Bosatsu/Collection/Array`, not `Bosatsu/Num/Float64`, because the optimization target is array traversal rather than scalar arithmetic. Implementing them in the runtime lets us avoid intermediate arrays, repeated callback dispatch, and `Int` conversion overhead.
 
 ### Evaluator
 `core/src/main/scala/dev/bosatsu/Predef.scala` should keep `ArrayValue(data: Array[Value], offset: Int, len: Int)` as-is. The evaluator win comes from changing the public Array boundary, not from widening internal storage fields.
