@@ -197,25 +197,49 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#loops-and-recursion" name="loops-and-recursion" class="anchor"><span class="anchor-link"></span></a>Loops and recursion</h1>
-<p>Start with a <a href="language_values.html#lists-and-list-comprehensions">comprehension</a> or a <a href="idiomatic_bosatsu.html#choose-a-fold-or-a-loop">fold</a> for a list. When you need to control the traversal, use a recursive <code>def</code>. Bosatsu checks that each call makes progress toward a stopping point.</p>
+<p>Look for <code>loop</code> or <code>recur</code> in a <code>def</code>. <strong>If neither appears for that definition, it can&rsquo;t call itself.</strong> You don&rsquo;t have to search the branches for the function&rsquo;s name. A nested <code>def</code> makes its own choice.</p>
+<table>
+  <thead>
+    <tr>
+      <th>What you see </th>
+      <th>What you know in a strictly checked definition </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Neither keyword </td>
+      <td>The function can branch with <code>match</code>, call other functions or use a fold. It has no self-calls. </td>
+    </tr>
+    <tr>
+      <td><code>loop xs:</code> </td>
+      <td>Every self-call is in tail position. The compiler turns those calls into a constant-stack loop. </td>
+    </tr>
+    <tr>
+      <td><code>recur xs:</code> </td>
+      <td>At least one self-call is outside tail position. Check how much work can wait on the stack. </td>
+    </tr>
+  </tbody>
+</table>
+<p>Both forms name the argument the compiler checks for progress. The stack guarantee covers the self-calls. For example, <a href="generated/core_alpha/Bosatsu/Predef.html#value-foldl-list"><code>foldl_List</code></a> uses constant stack space to traverse the list. The function you pass to it has its own stack cost.</p>
 <h2><a href="#recursive-functions" name="recursive-functions" class="anchor"><span class="anchor-link"></span></a>Recursive functions</h2>
-<p>Use <code>loop</code> when the recursive call gives the result of its branch. Here <code>tail</code> is smaller than <code>lst</code>. The accumulator <code>acc</code> counts the items already visited, so the empty list case can return the answer immediately.</p>
+<p>For a list, start with a <a href="language_values.html#lists-and-list-comprehensions">comprehension</a> or a <a href="idiomatic_bosatsu.html#choose-a-fold-or-a-loop">fold</a>. To see how a loop works, count the items yourself.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def len(lst):
-  def loop(acc, lst):
-    loop lst:
+  def count(remaining, acc):
+    loop remaining:
       case []: acc
-      case [_, *tail]: loop(acc.add(1), tail)
+      case [_, *tail]: count(tail, acc.add(1))
 
-  loop(0, lst)
+  count(lst, 0)
 </code></pre>
-<p>Bosatsu compiles these tail calls into a loop that uses constant stack space. Compare this shorter definition of the same function.</p>
+<p><code>len</code> calls <code>count</code> once. Only <code>count</code> calls itself. It adds one <strong>before</strong> the call, so its branch can return the result directly. This is <a href="glossary.html#patterns-and-recursion">tail position</a>. Now put the addition <strong>after</strong> the call.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def len(lst):
   recur lst:
     case []: 0
     case [_, *tail]: len(tail).add(1)
 </code></pre>
-<p>Each call has to wait for <code>len(tail)</code> before it can add one. <code>recur</code> allows that extra work. The list still gets shorter on each call, but a long list can exhaust the stack.</p>
-<p>Generally reserve direct non-tail recursion for depths at most logarithmic in the size of one argument, as with a balanced tree. For deeper traversals, try <a href="recursion.html#defer-pure-recursion"><code>Bosatsu/Eval</code> for pure code</a> or <a href="recursion.html#sequence-effects"><code>Prog</code> for effects</a>. If there is no recursive call, use <a href="language_patterns.html"><code>match</code></a>.</p>
+<p>Both versions terminate because <code>tail</code> is shorter. In the second, <code>len([7, 8])</code> leaves two additions waiting when it reaches <code>[]</code>. A long list can exhaust the stack. For deeper traversals see <a href="recursion.html#stack-space-and-termination">stack space and termination</a>.</p>
+<p>The compiler checks the choice <strong>in both directions</strong>. A non-tail self-call under <code>loop</code> is always an error. If all the calls under <code>recur</code> are tail calls, the default check requires <code>loop</code>. If you remove the last self-call, it asks for <code>match</code>.</p>
+<p><a href="cli.html#check-test-and-inspect"><code>--warn</code> and <code>--lax</code></a> can postpone the last two diagnostics. They can&rsquo;t allow unmarked recursion, a non-tail self-call under <code>loop</code>, an incomplete match or a failure to prove termination. <a href="already_functional.html#show-what-gets-smaller">Try changing just the keyword</a> and compare the result with Scala&rsquo;s <code>@tailrec</code>.</p>
 <h2><a href="#counting-down" name="counting-down" class="anchor"><span class="anchor-link"></span></a>Counting down</h2>
 <p>An <code>if</code> branch can supply the facts needed to check a loop. Here <code>i</code> is positive in the recursive branch, so subtracting one gives a smaller, non-negative integer.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def count_down(i: Int) -&gt; Int:
@@ -251,7 +275,7 @@ def count_up(i: Int64, limit: Int64) -&gt; Int64:
 <p>In unsigned order the bit patterns run from <code>0i64</code> to <code>0xffff_ffff_ffff_ffffi64</code>. Shifting a nonzero word right with <code>shift_right_unsigned_Int64(bits, 7i64)</code> makes it smaller in that order, even when its signed value was negative. Termination alone gives no practical time bound. Subtracting one until zero from <code>-1i64</code> takes 2^64 − 1 steps.</p>
 <h2><a href="#other-ways-to-show-progress" name="other-ways-to-show-progress" class="anchor"><span class="anchor-link"></span></a>Other ways to show progress</h2>
 <h3><a href="#delayed-values" name="delayed-values" class="anchor"><span class="anchor-link"></span></a>Delayed values</h3>
-<p><code>recur</code> can also follow delayed values. If a branch binds <code>th: () -&gt; T</code> or <code>l: Lazy[T]</code>, then <code>th()</code> and <code>get_Lazy(l)</code> are treated like smaller children of the current value. Those facts compose through <code>let</code> bindings and nested <code>match</code> destructuring.</p>
+<p>Both <code>loop</code> and <code>recur</code> can follow delayed values. If a branch binds <code>th: () -&gt; T</code> or <code>l: Lazy[T]</code>, then <code>th()</code> and <code>get_Lazy(l)</code> are smaller children of the current value. Those facts compose through <code>let</code> bindings and nested <code>match</code> destructuring.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum Stream[a]:
   End
   More(next: () -&gt; Stream[a])
@@ -276,7 +300,7 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
 </code></pre>
 <p>This Ackermann example illustrates the rule. Even small inputs can require a very deep stack. <a href="recursion.html">Recursion in Bosatsu</a> covers more examples, including explicit fuel (a decreasing <code>Nat</code>), divide and conquer, strings and trees.</p>
 <h2><a href="#note-on-totality" name="note-on-totality" class="anchor"><span class="anchor-link"></span></a>Note on totality</h2>
-<p>The compiler checks that a pure function produces a value for every input of its type. This rules out using an infinite loop to satisfy an impossible return type. It puts no practical upper bound on running time.</p>
+<p>The compiler checks that a function produces a value for every input of its type. This rules out using an infinite loop to satisfy an impossible return type. It puts no practical upper bound on running time.</p>
 <p>Suppose <code>fn</code> returns <code>Left(next)</code> to request another step and <code>Right(result)</code> when it finishes. A function that limits the number of attempts could have this signature.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def repeat(n: Int, fn: a -&gt; Either[a, b]) -&gt; (a -&gt; Either[a, b])
 </code></pre>

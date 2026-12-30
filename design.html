@@ -174,6 +174,7 @@ Try
 <ul>
   <li><a href="design.html#bosatsu-design-philosophy-and-goals" class="header">Bosatsu Design Philosophy and Goals</a>
   <ul>
+    <li><a href="design.html#why-make-the-rules-mandatory-" class="header">Why make the rules mandatory?</a></li>
     <li><a href="design.html#relationship-to-python" class="header">Relationship to Python</a></li>
     <li><a href="design.html#literal-source-over-hidden-flow" class="header">Literal Source Over Hidden Flow</a></li>
     <li><a href="design.html#names-are-stricter-than-types" class="header">Names Are Stricter Than Types</a></li>
@@ -202,6 +203,9 @@ Try
 </ol>
 <p>These are in priority order: we won’t trade correctness for usability, and we’re skeptical of features that add complexity just for convenience.</p>
 <p>Bosatsu aims to let the compiler do difficult proof work without hiding program behavior from readers. A human reading typechecked source should be able to recover a package&rsquo;s interface, the origin of each non-predef name, and the control flow of each function directly from the file.</p>
+<h2><a href="#why-make-the-rules-mandatory-" name="why-make-the-rules-mandatory-" class="anchor"><span class="anchor-link"></span></a>Why make the rules mandatory?</h2>
+<p>You can decide to handle every case in your own code. You can&rsquo;t make that decision for everyone whose code you call. If a library uses a parser that throws on an empty string, that exception can reach you even if you&rsquo;ve never heard of the parser.</p>
+<p>That&rsquo;s why <a href="why_bosatsu.html#how-does-bosatsu-compare-">purity and totality</a> are part of the language. There&rsquo;s no escape hatch for a private helper. We accept that the compiler will sometimes reject a function that actually terminates. Its author may have to change the algorithm or <a href="recursion.html#stack-space-and-termination">supply a bound</a>, but each caller gets to use the result without auditing the implementation.</p>
 <h2><a href="#relationship-to-python" name="relationship-to-python" class="anchor"><span class="anchor-link"></span></a>Relationship to Python</h2>
 <p>The user experience is inspired by Python, but Bosatsu is a minimal, statically typed, total language. All external names must be explicitly imported, and all values are private unless exported. This keeps package dependencies explicit even with type inference.</p>
 <p>The goal is not &ldquo;Python with more types.&rdquo; It is a language with Python-like syntax and much stricter rules about what may be implicit.</p>
@@ -213,7 +217,7 @@ Try
   <li>control flow should be visible in the syntax rather than hidden in mutation,  exceptions, implicit effects, or implicit currying</li>
   <li>surface sugar should desugar locally and mechanically: operators are  functions, method syntax is function application, and <code>&lt;-</code> is explicit  continuation-style binding</li>
 </ol>
-<p>The compiler may infer, normalize, and prove, but it should not invent hidden dependencies or hidden program behavior.</p>
+<p>For example, we could infer whether a function calls itself. Instead we require the author to <a href="language_recursion.html">mark recursion</a>. A reader can see where it starts and which argument makes progress. Changing a constant-stack <code>loop</code> to recursion that leaves work on the stack requires a visible change to <code>recur</code>. The compiler checks the author&rsquo;s choice.</p>
 <h2><a href="#names-are-stricter-than-types" name="names-are-stricter-than-types" class="anchor"><span class="anchor-link"></span></a>Names Are Stricter Than Types</h2>
 <p>Bosatsu is intentionally stricter about names than about type annotations.</p>
 <p>Names create dependencies and carry most of the burden of human readability, so they stay explicit. Types also help humans, but once types can be inferred and checked, we do not require them just for ceremony.</p>
@@ -235,10 +239,10 @@ Try
 <p>These boundaries are part of both simplicity and correctness: they reduce surprising behavior and make composition safer.</p>
 <h2><a href="#source-locality-and-determinism" name="source-locality-and-determinism" class="anchor"><span class="anchor-link"></span></a>Source Locality And Determinism</h2>
 <p>Bosatsu prefers rules that preserve source order, stable diagnostics, and deterministic interfaces. Compiler checks may be sophisticated, but they should stay anchored to the user&rsquo;s source rather than to rewritten intermediate forms.</p>
-<p>The optimizer has more freedom over <a href="why_bosatsu.html#substitution-and-evaluation-order">evaluation order</a>. It can reorder independent pure calculations or substitute a binding&rsquo;s definition at its uses as long as names still refer to the same bindings. This applies to building a <a href="language_testing.html#purity-effects-and-prog"><code>Prog</code></a>. The program still specifies the order in which its effects run.</p>
+<p>The optimizer has more freedom over <a href="why_bosatsu.html#substitution-and-evaluation-order">evaluation order</a>. It can reorder independent calculations or substitute a binding&rsquo;s definition at its uses as long as names still refer to the same bindings. This applies to building a <a href="language_testing.html#purity-effects-and-prog"><code>Prog</code></a>. The program still specifies the order in which its effects run.</p>
 <h2><a href="#problem-domain-for-bosatsu" name="problem-domain-for-bosatsu" class="anchor"><span class="anchor-link"></span></a>Problem domain for Bosatsu</h2>
 <p>For a worked example, see how to generate <a href="generating_json.html#write-json">JSON</a>, <a href="generating_json.html#write-yaml">YAML</a> and <a href="generating_protobuf.html#encode-a-message">protobuf messages</a> from a <a href="why_bosatsu.html#try-changing-a-rule">single deployment rule</a>.</p>
-<p>Bosatsu targets the space between general-purpose languages and data formats like JSON/YAML/TOML. It is total (all functions terminate), immutable, and has no side effects or exceptions. Functions have fixed arity (Fn1..Fn32); there is no implicit currying.</p>
+<p>Bosatsu targets the space between general-purpose languages and data formats like JSON/YAML/TOML. Functions terminate, values are immutable and errors are values. Functions have fixed arity (Fn1..Fn32) with no implicit currying.</p>
 <p>The goal is similar to <a href="https://github.com/bazelbuild/starlark">Starlark</a>: a Python-like language for configuration and embedded scripting.</p>
 <h2><a href="#differences-with-starlark" name="differences-with-starlark" class="anchor"><span class="anchor-link"></span></a>Differences with Starlark</h2>
 <p>The three biggest differences are:</p>

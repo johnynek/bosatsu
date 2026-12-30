@@ -2060,7 +2060,7 @@ Try
   <li><code>item</code>: the starting accumulator.</li>
   <li><code>fn</code>: takes the accumulator so far and the next item, and returns the  new accumulator.</li>
 </ul>
-<p>Returns the last accumulator, <code>fn(... fn(fn(item, x1), x2) ..., xn)</code> for the list <code>[x1, x2, ..., xn]</code>, or <code>item</code> if the list is empty. It runs in constant stack space.</p>
+<p>Returns the last accumulator, <code>fn(... fn(fn(item, x1), x2) ..., xn)</code> for the list <code>[x1, x2, ..., xn]</code>, or <code>item</code> if the list is empty. The helper finishes <code>fn(item, head)</code> before each self-call. The compiler checks this with <code>loop</code>, so the traversal uses constant stack space. The stack used by <code>fn</code> itself depends on its implementation.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldl_List[a, b](lst: List[a], item: b, fn: (b, a) -&gt; b) -&gt; b
 </code></pre>
@@ -2072,7 +2072,7 @@ Try
   <li><code>fn</code>: takes an item and the result for all the items after it, and  returns the result that includes the item.</li>
   <li><code>acc</code>: the result for the empty list.</li>
 </ul>
-<p>Returns <code>fn(x1, fn(x2, ... fn(xn, acc)))</code> for the list <code>[x1, x2, ..., xn]</code>. It uses stack space proportional to the length of the list, so prefer <code>foldl_List</code> for long lists.</p>
+<p>Returns <code>fn(x1, fn(x2, ... fn(xn, acc)))</code> for the list <code>[x1, x2, ..., xn]</code>. The helper uses <code>recur</code> because each call to <code>fn</code> waits for the fold of the tail. That costs one stack frame per item. Prefer <code>foldl_List</code> for long lists.</p>
 <p>references: <a href="#type-list"><code>List</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def foldr_List[a, b](list: List[a], fn: (a, b) -&gt; b, acc: b) -&gt; b
 </code></pre>

@@ -424,7 +424,7 @@ test = Assertion(credit(Some(-1)).eq_Int(0), &quot;negative credit&quot;)
 
 test = Assertion(last([2, 5]) matches Some(5), &quot;last item&quot;)
 </code></pre>
-<p>If you started with <code>match items:</code>, you may see <code>invalid recursion</code> and a suggestion to use <code>recur</code>. Here the recursive call already gives the branch&rsquo;s result. Use <code>loop</code> directly.</p>
+<p>If you started with <code>match items:</code>, the compiler reports <code>invalid recursion</code>. The call to <code>last</code> gives the branch&rsquo;s result directly, so use <code>loop</code>. If you write <code>recur</code> here, the default check <a href="language_recursion.html#recursive-functions">asks for <code>loop</code></a> because all the self-calls are in tail position.</p>
 <h3><a href="#tail-position" name="tail-position" class="anchor"><span class="anchor-link"></span></a>Tail position</h3>
 <pre class="prettyprint"><code class="nocode">loop requires all recursive calls to total to be in tail position.
 </code></pre>

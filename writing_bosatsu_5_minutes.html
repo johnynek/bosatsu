@@ -221,9 +221,9 @@ tests = TestSuite(&quot;hello tests&quot;, [
 <ol>
   <li>Everything is immutable. You can shadow names, but not mutate values.</li>
   <li>Blocks are expressions: the last line is the return value.</li>
-  <li>Use <code>match</code> to branch and a fold, comprehension or <code>loop</code> to iterate.  Non-tail <code>recur</code> consumes <a href="recursion.html#stack-space-and-termination">stack space</a>.  Generally keep the depth at most logarithmic in the size of one argument.</li>
-  <li>No exceptions as control flow in normal code. Model errors in types.</li>
-  <li>Side effects are explicit <code>Prog[...]</code> values, not implicit execution.</li>
+  <li>Use <code>match</code> to branch and a fold or comprehension to traverse a list.  <a href="language_recursion.html">Self-calls require <code>loop</code> or <code>recur</code></a>.  Both require progress. <code>loop</code> guarantees constant stack space for  self-calls. With <code>recur</code>, <a href="recursion.html#stack-space-and-termination">check the depth</a>.</li>
+  <li>There are no exceptions. Model errors in types.</li>
+  <li>Functions are pure. They describe effects with <code>Prog[...]</code> values.</li>
 </ol>
 <p>If you are writing I/O code, expect this style:</p>
 <pre class="prettyprint"><code class="language-bosatsu">main = (

@@ -185,8 +185,8 @@ Try
 <main id="docs" tabindex="-1" class="home">
 <article>
 <h1><a href="#bosatsu-documentation" name="bosatsu-documentation" class="anchor"><span class="anchor-link"></span></a>Bosatsu Documentation</h1>
-<p>Bosatsu is a <strong>total, statically typed functional language</strong> that compiles to C. Given enough resources, a pure function returns a value of the promised type for every input its type accepts.</p>
-<p>No call buried in that computation can panic, throw an exception, make an unchecked cast or loop forever. You can still <a href="faq.html#can-well-typed-code-crash-">run out of memory</a>. Ordinary failures are values you can handle or pass on.</p>
+<p>Bosatsu is a <strong>total, statically typed functional language</strong> that compiles to C. Every function is pure. Given enough resources, it returns a value of the promised type for every input its type accepts.</p>
+<p><a href="why_bosatsu.html#how-does-bosatsu-compare-">The same rules apply in every library</a>. No helper buried in a dependency can panic, throw an exception, make an unchecked cast or loop forever. You can still <a href="faq.html#can-well-typed-code-crash-">run out of memory</a>. Ordinary failures are values you can handle or pass on.</p>
 <p><a href="platforms.html#run-the-same-program-two-ways">Build a native executable</a> from the same code. In the <a href="why_bosatsu.html#how-fast-is-the-generated-c-">JSON parser benchmark</a>, generated C took roughly <strong>2–3× as long as hand-tuned C</strong> on three repository files.</p>
 <p class="actions">
   <a href="why_bosatsu.html">Why Bosatsu?</a>
@@ -206,7 +206,8 @@ def fee(delivery: Delivery) -&gt; Int:
 quote = fee(Shipping)
 </code></pre>
 <p>The result is <code>5</code>. What if someone implements shipping by asking for the shipping fee again? Change <code>match delivery:</code> to <code>loop delivery:</code> and <code>case Shipping: 5</code> to <code>case Shipping: fee(Shipping)</code>.</p>
-<p>The match still covers every case. The compiler rejects the call because the argument never gets smaller. A caller can rely on <code>Delivery -&gt; Int</code> even without reading the implementation.</p>
+<p>The match still covers every case. The compiler rejects the call because the argument never gets smaller.</p>
+<p>Why change <code>match</code> too? <strong>A function can&rsquo;t call itself without saying so.</strong> <code>loop</code> guarantees constant stack space for self-calls. <code>recur</code> marks recursion that can grow the stack. Both require progress. <a href="already_functional.html#show-what-gets-smaller">Try changing one keyword in a working loop</a>.</p>
 <p>If the price might be unavailable, <code>Delivery -&gt; Option[Int]</code> tells callers to <a href="faq.html#what-does-totality-buy-me-">account for that possibility</a>. To see the coverage check, <a href="start.html">add express delivery</a>.</p>
 <p>You can rely on the same type when another team publishes <code>fee</code> in a library. See how <a href="why_bosatsu.html#safe-composition">safe composition</a> lets that team change its private dependencies without changing yours.</p>
 <p>Build a checkout for the shop in <a href="pythonistas.html">Bosatsu for Pythonistas</a> or take the <a href="already_functional.html">functional programming tour</a>.</p>

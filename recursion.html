@@ -214,13 +214,12 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#recursion-in-bosatsu" name="recursion-in-bosatsu" class="anchor"><span class="anchor-link"></span></a>Recursion in Bosatsu</h1>
-<p>Bosatsu is a total language. Recursion is restricted so every <code>def</code> is guaranteed to terminate.</p>
-<p>Loops in Bosatsu are intentionally stricter than loops in most programming languages. We support recursive loops through <code>recur</code> and <code>loop</code>, but each loop must have a decreasing structural argument (or explicit decreasing fuel) so termination is provable. This is required for the main safety goal: a sound type system we can trust.</p>
-<p>This page expands <a href="language_recursion.html">Loops and recursion</a> with concrete patterns from examples in the bosatsu compiler repository, plus background on the fuel pattern and Bove-Capretta/domain-predicate styles.</p>
+<p>When you read a recursive function, ask two questions. <strong>What makes it stop? What has to wait for the answer?</strong> In <code>loop xs:</code> and <code>recur xs:</code>, <code>xs</code> tells you where to look for progress. The keyword tells you whether the compiler guarantees constant stack space for the self-calls. Without either form, the function can&rsquo;t call itself.</p>
+<p><a href="language_recursion.html">Loops and recursion</a> explains the checks. This page shows how to satisfy them using the shape of your data, a count, or an explicit step budget called <em>fuel</em>.</p>
 <h2><a href="#stack-space-and-termination" name="stack-space-and-termination" class="anchor"><span class="anchor-link"></span></a>Stack space and termination</h2>
 <p>The compiler checks that recursive calls make progress. A terminating function can still run out of stack space. Ask how many calls can be waiting for a result <strong>at the same time</strong>.</p>
 <ul>
-  <li>Prefer <code>loop</code> when each self-call is the last thing its branch does.  Bosatsu compiles those calls into a loop that uses constant stack space.</li>
+  <li>Use <code>loop</code> when each self-call is the last thing its branch does.  Bosatsu compiles those calls into a loop that uses constant stack space.</li>
   <li>Generally use direct non-tail <code>recur</code> only when the maximum depth is  at most logarithmic in the size of one argument. A balanced tree with  <code>n</code> nodes has depth <code>O(log n)</code>, even if you visit every node.</li>
   <li>A list or a tree with one child per node can have depth <code>n</code>. Try a  fold or a <code>loop</code> with an accumulator first. A decreasing counter  proves termination but can still allow <code>n</code> pending calls.</li>
 </ul>
@@ -262,7 +261,7 @@ bill = eval(sum_later([17, 8]))
     case []: 0
     case [_, *tail]: len(tail).add(1)
 </code></pre>
-<p>This <code>len</code> example illustrates the termination rule. It uses linear stack space, so prefer a <code>loop</code> for long lists. If every valid self-call is tail-position, Bosatsu warns and asks for <code>loop</code>. If there is no self-call at all, use <code>match</code> instead.</p>
+<p>This <code>len</code> example illustrates the termination rule. It uses linear stack space, so use an accumulator and <code>loop</code> for long lists. <a href="language_recursion.html#recursive-functions">Strict checking</a> rejects <code>recur</code> if every self-call is in tail position or if there are no self-calls.</p>
 <p>At a high level:</p>
 <ol>
   <li>
@@ -430,7 +429,8 @@ def count(t: Tree) -&gt; Int:
       v2 = fn(key, v1)
       fold_right_Tree(left, v2, fn)
 </code></pre>
-<p>Also used in <code>TreeList.bosatsu</code> (<code>fold_Tree</code>).</p>
+<p>Here the call on <code>right</code> has to return before we can apply <code>fn</code>. The call on <code>left</code> is in tail position. <strong>One non-tail call is enough to require <code>recur</code></strong>, even when other branches or calls are tail calls.</p>
+<p>See also <code>fold_Tree</code> in <code>TreeList.bosatsu</code>.</p>
 <h2><a href="#pattern-4-fuel-step-indexed-recursion-on-nat" name="pattern-4-fuel-step-indexed-recursion-on-nat" class="anchor"><span class="anchor-link"></span></a>Pattern 4: Fuel / Step-Indexed Recursion On <code>Nat</code></h2>
 <p>The fuel pattern means one function input is designated as &ldquo;fuel&rdquo; and consumed as recursion proceeds. A <code>Nat</code> is the most direct fuel: recurse on it, and decrement (<code>Succ(prev) -&gt; prev</code>) each step until <code>Zero</code>.</p>
 <p>This is equivalent to placing an explicit upper bound on how many recursive calls can happen.</p>
@@ -557,8 +557,8 @@ result = sort_List([3, 1, 2], cmp_Int)
 <ol>
   <li>If the recursive call is on an obvious subvalue, use structural recursion.</li>
   <li>If not, compute a bound and recurse on that fuel (<code>Nat</code> is usually easiest).</li>
-  <li>If recursion uses multiple arguments, prefer <code>recur (a, b, ...)</code> and check  lexicographic decrease in that order.</li>
-  <li>Prefer <code>loop</code> for tail recursion. Check the <a href="#stack-space-and-termination">maximum stack depth</a>  before choosing direct non-tail <code>recur</code>.</li>
+  <li>If progress depends on multiple arguments, use <code>loop (a, b, ...)</code> or  <code>recur (a, b, ...)</code> and check lexicographic decrease in that order.</li>
+  <li>Use <code>loop</code> for tail recursion. Check the <a href="#stack-space-and-termination">maximum stack depth</a>  before choosing direct non-tail <code>recur</code>.</li>
   <li>Use <code>match</code> for non-recursive branching instead of <code>recur</code> or <code>loop</code>.</li>
   <li>
   <p>For parsing-like string scans, either recurse on string tail directly or use  length-derived fuel.</p></li>

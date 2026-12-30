@@ -176,7 +176,10 @@ Try
   <ul>
     <li><a href="already_functional.html#pass-a-function" class="header">Pass a function</a></li>
     <li><a href="already_functional.html#read-as-a-final-argument" class="header">Read <code>&lt;-</code> as a final argument</a></li>
-    <li><a href="already_functional.html#show-what-gets-smaller" class="header">Show what gets smaller</a></li>
+    <li><a href="already_functional.html#show-what-gets-smaller" class="header">Show what gets smaller</a>
+    <ul>
+      <li><a href="already_functional.html#what-if-i-forget-to-mark-a-loop-" class="header">What if I forget to mark a loop?</a></li>
+    </ul></li>
     <li><a href="already_functional.html#budget-for-stack-space" class="header">Budget for stack space</a></li>
     <li><a href="already_functional.html#who-chooses-the-type-" class="header">Who chooses the type?</a></li>
     <li><a href="already_functional.html#pass-type-class-dictionaries" class="header">Pass type class dictionaries</a>
@@ -198,8 +201,10 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#already-functional-" name="already-functional-" class="anchor"><span class="anchor-link"></span></a>Already Functional?</h1>
-<p>If you know Haskell, Scala or OCaml, you&rsquo;ll recognize the algebraic data types and folds. The biggest difference is <strong>totality</strong>. A well-typed pure function must return, given enough resources. There&rsquo;s no bottom to inhabit an arbitrary type, so you can&rsquo;t implement <a href="language_types.html#function-types"><code>forall a, b. a -&gt; b</code></a> by throwing an exception or recursing forever.</p>
-<p>Bosatsu functions have fixed arity, recursive calls must make provable progress, and <code>&lt;-</code> works with ordinary higher-order functions. Bosatsu also supports <a href="#who-chooses-the-type-">universal and existential types</a> and <a href="#monad">higher-kinded types</a>. You can use them to <a href="#pass-type-class-dictionaries">pass type class dictionaries</a> explicitly. See <a href="language_types.html#type-soundness-and-system-f">type soundness and System F</a> for the theory and the status of the Lean proofs.</p>
+<p>Suppose a library offers <code>first: forall a. List[a] -&gt; a</code>. What does <code>first([])</code> return? In the Haskell 2010 Prelude, <a href="https://www.haskell.org/onlinereport/haskell2010/haskellch9.html"><code>head</code></a> has type <code>[a] -&gt; a</code>. It&rsquo;s pure, and it&rsquo;s partial. Evaluating <code>head []</code> raises an error.</p>
+<p><strong>In Bosatsu you can&rsquo;t implement that signature.</strong> The caller chooses <code>a</code>. On an empty list you have no <code>a</code> to return. Leaving out the empty case is a compile error. You can&rsquo;t throw, cast some other value to <code>a</code> or keep calling <code>first([])</code> forever. You can <a href="faq.html#what-does-totality-buy-me-">return <code>Option[a]</code></a> or require a nonempty list.</p>
+<p>Purity and totality apply to <strong>every function</strong>. There&rsquo;s no escape hatch for the empty case, even in a private helper several libraries away. See <a href="why_bosatsu.html#how-does-bosatsu-compare-">how the rules compare across languages</a> and <a href="faq.html#can-well-typed-code-crash-">what the guarantees assume</a>.</p>
+<p>We&rsquo;ll build a checkout using familiar folds. Watch for <a href="#show-what-gets-smaller">how Bosatsu marks recursion</a>, who chooses the type in <a href="#who-chooses-the-type-"><code>forall</code> and <code>exists</code></a> and how to <a href="#pass-type-class-dictionaries">pass type class dictionaries</a> explicitly. The <a href="language_types.html#type-soundness-and-system-f">type system guide</a> covers System F and the status of the Lean proofs.</p>
 <p>Open the <a href="https://johnynek.github.io/bosatsu/compiler/">browser compiler</a>. Replace the editor contents for each example and click <strong>evaluate</strong> to see the last binding and its type.</p>
 <h2><a href="#pass-a-function" name="pass-a-function" class="anchor"><span class="anchor-link"></span></a>Pass a function</h2>
 <p>A shop adds 5 to each order it ships. For now, ship both orders.</p>
@@ -223,32 +228,64 @@ bill = prices.foldl_List(0, add)
 <p>The result is <code>[17, 13]</code>. First expand the dot, then pass the rest of the block as the last argument. You get <code>map_List([12, 8], n -&gt; add(n, 5))</code>. The parentheses group the block, and <code>n</code> names one element at a time.</p>
 <p>If this looks like <code>do</code> notation or a Scala <code>for</code> expression, look at the function to the right of <code>&lt;-</code>. Here <code>map_List</code> collects one result per element. With <code>flat_map_List</code> the body would have to produce a list, and the function would concatenate the results. The <a href="language_functions.html#left-apply-syntax">same syntax</a> works for both. See <a href="idiomatic_bosatsu.html#keep-calls-shallow">how to keep calls shallow</a> for an example with two nested callbacks.</p>
 <h2><a href="#show-what-gets-smaller" name="show-what-gets-smaller" class="anchor"><span class="anchor-link"></span></a>Show what gets smaller</h2>
-<p>The second customer opts for free pickup, so the prices are now <code>[17, 8]</code>. To see what Bosatsu checks, write the sum two ways.</p>
-<pre class="prettyprint"><code class="language-bosatsu">def sum_loop(xs: List[Int], acc: Int) -&gt; Int:
+<p>The second customer opts for free pickup, so the prices are now <code>[17, 8]</code>. Here are two ways to sum them. <strong>Before reading the <code>case</code> branches, can you tell which sum uses constant stack space?</strong></p>
+<pre class="prettyprint"><code class="language-bosatsu">def sum_left(xs: List[Int], acc: Int) -&gt; Int:
   loop xs:
     case []: acc
-    case [x, *rest]: sum_loop(rest, add(acc, x))
+    case [x, *rest]: sum_left(rest, add(acc, x))
 
-def sum_recur(xs: List[Int]) -&gt; Int:
+def sum_right(xs: List[Int]) -&gt; Int:
   recur xs:
     case []: 0
-    case [x, *rest]: add(x, sum_recur(rest))
+    case [x, *rest]: add(x, sum_right(rest))
 
 prices = [17, 8]
-sums = (sum_loop(prices, 0), sum_recur(prices))
+sums = (sum_left(prices, 0), sum_right(prices))
 </code></pre>
-<p>Both sums are <code>25</code>. The signatures make the types explicit. In each nonempty case, <code>rest</code> is the tail of <code>xs</code>, one element shorter. The accumulator can grow because the compiler checks progress on <code>xs</code>.</p>
+<p>Both sums are <code>25</code>. Look at the line after each <code>def</code>.</p>
 <ul>
-  <li><code>loop</code> requires self-calls in tail position. The addition finishes  before the call, so each iteration can reuse the same stack frame.</li>
-  <li><code>recur</code> permits work after a self-call. Here each pending <code>add</code>  needs the result of <code>sum_recur(rest)</code>.</li>
-  <li>Use <code>match</code> for ordinary case analysis with no self-call.</li>
+  <li><code>loop xs:</code> means every self-call is in tail position. <code>sum_left</code>  finishes <code>add(acc, x)</code> before the call. The compiler turns the calls  into a loop that uses constant stack space.</li>
+  <li><code>recur xs:</code> tells you to look for work that waits for a recursive  result. Here <code>add</code> needs the result of <code>sum_right(rest)</code>.</li>
+  <li>A <code>def</code> with neither form can&rsquo;t call itself. An ordinary <code>match</code>  only chooses a branch.</li>
 </ul>
-<p>Try changing <code>sum_recur(rest)</code> to <code>sum_recur([x, *rest])</code>. The argument has the right type, but you&rsquo;ve rebuilt the entire input. The compiler reports that the argument isn&rsquo;t smaller.</p>
-<p>The compiler also checks coverage when a pattern searches a list. Try <a href="language_patterns.html#split-a-list-at-the-first-match">splitting a queue at the first pickup or shipment</a> with <code>[*before, PickedUp(code) | Shipped(code), *after]</code>. Both captures can have any length. You can even <a href="language_patterns.html#check-every-length-of-a-string">match on the length of a string inside a constructor</a>.</p>
+<p>Both forms name <code>xs</code> as the argument to check for progress. <code>rest</code> is one element shorter, so the accumulator can grow. Try these edits one at a time, undoing each before the next.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Edit </th>
+      <th>What the compiler catches </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Change <code>loop xs:</code> to <code>match xs:</code>. </td>
+      <td>The self-call is now illegal, even though <code>rest</code> is smaller. </td>
+    </tr>
+    <tr>
+      <td>Change <code>recur xs:</code> to <code>loop xs:</code>. </td>
+      <td>The pending <code>add</code> breaks the constant-stack guarantee. </td>
+    </tr>
+    <tr>
+      <td>Change <code>loop xs:</code> to <code>recur xs:</code>. </td>
+      <td>Every self-call is a tail call. The default check requires <code>loop</code>. </td>
+    </tr>
+    <tr>
+      <td>Pass <code>xs</code> in place of <code>rest</code> in <code>sum_left</code>. </td>
+      <td>The call is still in tail position but makes no progress. </td>
+    </tr>
+  </tbody>
+</table>
+<p>That third check matters when you refactor. If you move the last pending addition into an accumulator, the compiler asks you to record the stronger guarantee. From then on, putting work after the call breaks the build. See <a href="language_recursion.html#recursive-functions">which checks can be relaxed</a>.</p>
+<h3><a href="#what-if-i-forget-to-mark-a-loop-" name="what-if-i-forget-to-mark-a-loop-" class="anchor"><span class="anchor-link"></span></a>What if I forget to mark a loop?</h3>
+<p>What&rsquo;s unusual is that Bosatsu requires the distinction even if the author never thought about stack space.</p>
+<p>In Scala, <a href="https://www.scala-lang.org/api/3.x/scala/annotation/tailrec.html"><code>@tailrec</code></a> makes compilation fail if the compiler can&rsquo;t turn the method into a loop. Leave it off and both versions of the sum can compile. A reviewer has to read the body to find self-calls and work out whether each one is in tail position.</p>
+<p>OCaml&rsquo;s <a href="https://ocaml.org/manual/5.3/expr.html"><code>let rec</code></a> makes recursive bindings visible. It says nothing about stack use. Put <a href="https://ocaml.org/manual/5.3/attributes.html#ss:builtin-attributes"><code>[@tailcall]</code></a> on a call to get a warning if it isn&rsquo;t optimized as a tail call.</p>
+<p>Haskell needs no recursion marker at all. Compare the definitions of <code>foldl</code> and <code>foldr</code> in the <a href="https://www.haskell.org/onlinereport/haskell2010/haskellch9.html">Prelude</a>.</p>
+<p>Clojure uses <a href="https://clojure.org/reference/special_forms#recur"><code>loop</code> and <code>recur</code></a> together. Its <code>recur</code> jumps back in tail position. An ordinary self-call is still possible. In Bosatsu, <code>loop</code> and <code>recur</code> are alternatives. Both require the compiler to prove termination.</p>
 <h2><a href="#budget-for-stack-space" name="budget-for-stack-space" class="anchor"><span class="anchor-link"></span></a>Budget for stack space</h2>
-<p>Both original functions terminate, but the call stack is finite. <code>sum_recur</code> can leave one addition waiting per list element. On a long list it can overflow the stack. <strong>Use <code>sum_loop</code> or <code>foldl_List</code> for this sum.</strong> Both use constant stack space.</p>
+<p>Both original functions terminate, but the call stack is finite. <code>sum_right</code> can leave one addition waiting per list element. On a long list it can overflow the stack. <strong>Use <code>sum_left</code> or <code>foldl_List</code> for this sum.</strong> Both use constant stack space.</p>
 <p>As a rule of thumb, use <code>recur</code> for direct non-tail calls only when the maximum depth is at most logarithmic in the size of one argument. A traversal of a balanced binary tree can visit all <code>n</code> nodes while keeping only <code>O(log n)</code> calls active. A skewed tree can go <code>n</code> levels deep.</p>
-<p>For deeper recursion that doesn&rsquo;t fit a loop, you can often defer pure calls with <code>Bosatsu/Eval</code> or sequence effectful steps with <code>Bosatsu/Prog</code>. <a href="recursion.html#stack-space-and-termination">See how to keep the call stack bounded</a>.</p>
+<p>For deeper recursion that doesn&rsquo;t fit a loop, you can often defer calls with <code>Bosatsu/Eval</code> or sequence effectful steps with <code>Bosatsu/Prog</code>. <a href="recursion.html#stack-space-and-termination">See how to keep the call stack bounded</a>.</p>
 <h2><a href="#who-chooses-the-type-" name="who-chooses-the-type-" class="anchor"><span class="anchor-link"></span></a>Who chooses the type?</h2>
 <p>Suppose a receipt lists a delivery method and a price. We want to keep each value with a function that knows how to print it.</p>
 <pre class="prettyprint"><code class="language-bosatsu">struct Line(item: exists a. (a, a -&gt; String))
@@ -363,8 +400,9 @@ bill = total(orders)</code></pre>
 <pre class="prettyprint"><code class="language-bosatsu">  orders.foldl_List(0, (acc, order) -&gt; add(acc, price(order)))
 </code></pre>
 <p>One more rule matters as you experiment. The compiler checks that <a href="language_packages.html#value-usage-requirements">each top-level binding is used</a>. Here <code>tests</code> and <code>bill</code> are separate roots. The test runner finds the <code>Test</code> value, and the evaluator selects the final binding. A library can also <a href="library.html#split-the-packages">export names</a> for other packages.</p>
+<p>The compiler also checks coverage when a pattern searches a list. Try <a href="language_patterns.html#split-a-list-at-the-first-match">splitting a queue at the first pickup or shipment</a> with <code>[*before, PickedUp(code) | Shipped(code), *after]</code>. Both captures can have any length. You can even <a href="language_patterns.html#check-every-length-of-a-string">match on the length of a string inside a constructor</a>.</p>
 <h2><a href="#where-effects-run" name="where-effects-run" class="anchor"><span class="anchor-link"></span></a>Where effects run</h2>
-<p>To print a bill, keep <code>total</code> pure and use its result to construct a <a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[err, a]</code></a>. This value describes a computation that can fail with <code>err</code> or succeed with <code>a</code>. You can build the description in a terminating function even when running it might wait for input indefinitely.</p>
+<p>To print the bill, use <code>total</code> to compute a number and pass its string representation to <code>println</code>. That builds a <a href="generated/core_alpha/Bosatsu/Prog.html#type-prog"><code>Prog[err, a]</code></a>. Both calls are pure and both terminate. Only the runtime can run the program. It can fail with <code>err</code>, succeed with <code>a</code> or wait indefinitely.</p>
 <p>In a project with the core library, <code>_ &lt;- println(&quot;paid&quot;).await()</code> followed by <code>pure(0)</code> expands to <code>await(println(&quot;paid&quot;), _ -&gt; pure(0))</code>. <a href="generated/core_alpha/Bosatsu/Prog.html#value-await"><code>await</code></a> is the <code>Prog</code> name for Scala&rsquo;s <code>flatMap</code> or Haskell&rsquo;s <code>&gt;&gt;=</code> (bind). Read <code>p.await(f)</code> as <code>p.flatMap(f)</code> or <code>p &gt;&gt;= f</code>. When <code>p</code> succeeds, its result goes to <code>f</code>, which returns the next program. If <code>p</code> fails, the error propagates and <code>f</code> is skipped. The <code>&lt;-</code> syntax supplies the continuation, just as it did for <code>map_List</code>.</p>
 <p><a href="generated/core_alpha/Bosatsu/Prog.html#type-main"><code>Main</code></a> wraps a function from command-line arguments to a program that returns an integer exit code. The <a href="bazel.html#connect-source-files-and-targets">shop&rsquo;s command-line example</a> uses <code>show_error</code> to handle I/O errors with exit code 1 before handing the program to the runtime.</p>
 <p>Continue with the <a href="language_guide.html">Language Guide</a> for the type system and syntax, or <a href="pythonistas.html">Bosatsu for Pythonistas</a> for a different route to the checkout.</p>

@@ -51,7 +51,9 @@ def drop_List[a](xs: List[a], n: Int) -> List[a]
 Returns `True` if the lists `a` and `b` have the same length and `fn`
 returns `True` for the items at every position. The first group of
 arguments makes an equality function for one type of item, as in
-`eq_List(eq_Int)([1, 2], [1, 2])`.
+`eq_List(eq_Int)([1, 2], [1, 2])`. There is no built-in comparison for
+arbitrary items. For records containing an ID and a function, for
+example, you can supply a function that compares just the IDs.
 
 references: [`Bool`](Predef.html#type-bool), [`List`](Predef.html#type-list)
 

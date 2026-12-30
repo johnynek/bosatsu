@@ -3020,8 +3020,10 @@ Folds a list from left to right.
   new accumulator.
 
 Returns the last accumulator, `fn(... fn(fn(item, x1), x2) ..., xn)` for
-the list `[x1, x2, ..., xn]`, or `item` if the list is empty. It runs in
-constant stack space.
+the list `[x1, x2, ..., xn]`, or `item` if the list is empty. The helper
+finishes `fn(item, head)` before each self-call. The compiler checks
+this with `loop`, so the traversal uses constant stack space. The stack
+used by `fn` itself depends on its implementation.
 
 references: [`List`](#type-list)
 
@@ -3041,8 +3043,9 @@ Folds a list from right to left.
 - `acc`: the result for the empty list.
 
 Returns `fn(x1, fn(x2, ... fn(xn, acc)))` for the list
-`[x1, x2, ..., xn]`. It uses stack space proportional to the length of the
-list, so prefer `foldl_List` for long lists.
+`[x1, x2, ..., xn]`. The helper uses `recur` because each call to `fn`
+waits for the fold of the tail. That costs one stack frame per item.
+Prefer `foldl_List` for long lists.
 
 references: [`List`](#type-list)
 

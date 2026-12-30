@@ -365,10 +365,10 @@ val ready = matchlessBool(&quot;fixture&quot;)(&quot;Demo/ready&quot;)
 <h3><a href="#see-inferred-types-on-values" name="see-inferred-types-on-values" class="anchor"><span class="anchor-link"></span></a>See inferred types on values</h3>
 <p>Entries in <code>:defs</code> include typed expressions, so you can inspect the inferred type information attached to each value.</p>
 <h3><a href="#see-tail-recursive-lowering-shape" name="see-tail-recursive-lowering-shape" class="anchor"><span class="anchor-link"></span></a>See tail-recursive lowering shape</h3>
-<p>When tail recursion is optimized, <code>show</code> exposes loop-like forms such as <code>loop</code>/<code>recur</code> in the typed expression. For example:</p>
-<pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --package Bosatsu/FibBench --color none
+<p>Look at <a href="https://github.com/johnynek/bosatsu/blob/main/test_workspace/List.bosatsu"><code>find_List</code></a>. It uses <code>loop xs:</code> to walk down a list until a predicate succeeds. Inspect just that function.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsuj tool show --input test_workspace/List.bosatsu --value Bosatsu/List::find_List --color none
 </code></pre>
-<p>In that package, the source helper <code>list_len</code> is inlined into another compiled definition, and you can still see the loop-like lowered shape there. This is a practical way to confirm code that should compile to loops in backends.</p>
+<p>The outer <code>loop</code> introduces variables for the remaining list and the predicate. Look for <code>recur</code> in the <code>False</code> branch. It starts the next iteration with <code>tail</code> and the same predicate. Here <code>recur</code> is a jump back to the loop. In <a href="language_recursion.html">Bosatsu source</a> the two keywords are alternatives, and <code>find_List</code> uses only <code>loop</code>.</p>
 <p>For package headers, compiled signatures and C emission, see <a href="build_tools.html">Compiler commands for build tools</a>.</p>
 </article>
 <footer>

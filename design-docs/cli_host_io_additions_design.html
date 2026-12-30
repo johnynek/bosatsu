@@ -265,7 +265,7 @@ Try
       <th>Section </th>
       <th>Package </th>
       <th>New externals </th>
-      <th>Pure Bosatsu utilities </th>
+      <th>Utilities written in Bosatsu </th>
     </tr>
   </thead>
   <tbody>
@@ -333,7 +333,7 @@ Try
 </table>
 <p>Bosatsu follows Haskell for the result (<code>Option[a]</code>), Rust for the duration type and cats-effect for cancellation: the timed-out program has stopped and released everything before <code>timeout</code> returns. <code>timeout_or</code> is cats-effect&rsquo;s <code>timeoutTo</code>. There is no <code>timeoutAndForget</code>. A fiber that outlives its scope is exactly what structured concurrency rules out.</p>
 <h3><a href="#api" name="api" class="anchor"><span class="anchor-link"></span></a>API</h3>
-<p>Everything new in this section is pure Bosatsu.</p>
+<p>All the new functions in this section can be written in Bosatsu.</p>
 <p>In <code>Bosatsu/Prog/Concurrent</code>, one general combinator. It lives here because it needs the private <code>run_pair</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu"># Run prog until trigger finishes. Returns Some(value) if prog finished,
 # and None if trigger finished first and prog was canceled.
@@ -576,7 +576,7 @@ def absolute_path(path: Path) -&gt; Prog[IOError, Path]:
   </tbody>
 </table>
 <p><code>home_dir</code> could be approximated in Bosatsu with <code>get_env(&quot;HOME&quot;)</code>. It is external because the account-database fallback and the Windows rule cannot be written that way.</p>
-<p>Per-user configuration and cache directories (Haskell&rsquo;s <code>getXdgDirectory</code>, Rust&rsquo;s <code>dirs</code> crate) are a pure Bosatsu utility over <code>home_dir</code>, <code>get_env</code> and <code>platform</code>. They are left to a follow-up, since the macOS convention needs its own decision.</p>
+<p>Per-user configuration and cache directories (Haskell&rsquo;s <code>getXdgDirectory</code>, Rust&rsquo;s <code>dirs</code> crate) can be implemented in Bosatsu using <code>home_dir</code>, <code>get_env</code> and <code>platform</code>. They are left to a follow-up, since the macOS convention needs its own decision.</p>
 <h3><a href="#left-out-on-purpose" name="left-out-on-purpose" class="anchor"><span class="anchor-link"></span></a>Left out on purpose</h3>
 <table>
   <thead>

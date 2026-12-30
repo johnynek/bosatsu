@@ -352,7 +352,7 @@ Try
 <ul>
   <li><code>fn</code>: takes the function being defined and returns its body. The body  calls that function to go around again.</li>
 </ul>
-<p>Returns the finished function. A loop can run any number of times without overflowing the stack, and nothing checks that it ends. This one runs <code>step</code> until it returns <code>False</code>:</p>
+<p>Calling the returned function always finishes building a <code>Prog</code>. Only the runtime can run it. The runtime can repeat the program indefinitely without adding a stack frame per step. Here it runs <code>step</code> until it returns <code>False</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">def repeat(step: Prog[IOError, Bool]) -&gt; Prog[IOError, Unit]:
   recursive(again -&gt; _ -&gt; (
     more &lt;- step.await()

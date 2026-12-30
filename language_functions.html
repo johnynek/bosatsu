@@ -239,7 +239,7 @@ value = later(())
 sum = ((x, y)) -&gt; add(x, y)
 </code></pre>
 <h3><a href="#scope-difference-for-defs" name="scope-difference-for-defs" class="anchor"><span class="anchor-link"></span></a>Scope difference for defs</h3>
-<p>The name of a <code>def</code> is in scope in its own body. You can call it <a href="language_recursion.html">recursively</a> under <code>loop</code> or <code>recur</code>. You cannot shadow the function&rsquo;s own name in its body.</p>
+<p>The name of a <code>def</code> is in scope in its own body. You cannot shadow it there. A self-call requires <a href="language_recursion.html"><code>loop</code> or <code>recur</code></a> for that definition. If you see neither, you know the function doesn&rsquo;t call itself.</p>
 <h3><a href="#method-syntax" name="method-syntax" class="anchor"><span class="anchor-link"></span></a>Method syntax</h3>
 <p>Bosatsu lets you call a function with a dot. The value on the left becomes the first argument to the function in scope.</p>
 <pre class="prettyprint"><code class="language-bosatsu">form1 = add(x, y)
