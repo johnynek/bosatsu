@@ -1,7 +1,9 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import cats.syntax.show.*
 import dev.bosatsu.Value.{FnValue, ProductValue, SumValue, UnitValue, VInt}
+import EqCompare.given
 import java.math.BigInteger
 
 /** Paths of the scheduler that the library in Bosatsu/Prog/Concurrent
@@ -74,10 +76,10 @@ class ProgFibersTest extends munit.FunSuite {
     )
 
     ProgFibers.run(prog) match {
-      case Right(Value.Tuple(VInt(err) :: VInt(variant) :: Nil)) =>
+      case Right(Value.Tuple(VInt(err), VInt(variant))) =>
         assertEquals(err.intValue, 7)
         assertEquals(variant.intValue, canceledVariant)
-      case other => fail(s"unexpected result: $other")
+      case other => fail(s"unexpected result: ${other.show}")
     }
     assert(!ran, "the discarded child ran")
   }
@@ -113,7 +115,7 @@ class ProgFibersTest extends munit.FunSuite {
               ProgFibers.joinEither(first, second),
               fn1(which => PredefImpl.prog_pure(VInt(which.asSum.variant)))
             )
-          case other => fail(s"expected two reserved children: $other")
+          case other => fail(s"expected two reserved children: ${other.show}")
         }
       }
     )
@@ -121,7 +123,7 @@ class ProgFibersTest extends munit.FunSuite {
     ProgFibers.run(prog) match {
       // enum First: LeftFirst, RightFirst
       case Right(VInt(variant)) => assertEquals(variant.intValue, 0)
-      case other                => fail(s"unexpected result: $other")
+      case other                => fail(s"unexpected result: ${other.show}")
     }
   }
 

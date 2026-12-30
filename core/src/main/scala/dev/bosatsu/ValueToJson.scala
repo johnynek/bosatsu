@@ -86,13 +86,11 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
 
   private def decodeOptionalLike(value: Value): Option[Option[Value]] =
     value match {
-      case s: SumValue
-          if (s.variant == 0) && (s.value == UnitValue) =>
-        Some(None)
-      case s: SumValue if s.variant == 1 =>
-        s.value.values match {
-          case Array(v) => Some(Some(v))
-          case _        => None
+      case s: SumValue =>
+        (s.variant, s.size) match {
+          case (0, 0) => Some(None)
+          case (1, 1) => Some(Some(s.get(0)))
+          case _      => None
         }
       case _ => None
     }
@@ -399,9 +397,8 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                 Left(IllTyped(revPath.reverse, tpe, other))
             }
             case Type.BoolType => {
-              case True  => Right(Json.JBool(true))
-              case False => Right(Json.JBool(false))
-              case other =>
+              case VBool(b) => Right(Json.JBool(b))
+              case other    =>
                 // $COVERAGE-OFF$this should be unreachable
                 Left(IllTyped(revPath.reverse, tpe, other))
               // $COVERAGE-ON$
@@ -409,8 +406,8 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
             case Type.UnitType =>
               // encode this as null
               {
-                case UnitValue => Right(Json.JNull)
-                case other     =>
+                case Tuple() => Right(Json.JNull)
+                case other   =>
                   // $COVERAGE-OFF$this should be unreachable
                   Left(IllTyped(revPath.reverse, tpe, other))
                 // $COVERAGE-ON$
@@ -464,67 +461,36 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
             case NullableT(t1) =>
               lazy val inner = loop(t1, tpe :: revPath).value
 
-              {
-                case s: SumValue
-                    if (s.variant == 0) && (s.value == UnitValue) =>
-                  Right(Json.JNull)
-                case s: SumValue if s.variant == 1 =>
-                  s.value.values match {
-                    case Array(a) => inner(a)
-                    case _        => Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case other =>
-                  Left(IllTyped(revPath.reverse, tpe, other))
+              { value =>
+                // Nullable has the same variants as Optional
+                decodeOptionalLike(value) match {
+                  case Some(None)    => Right(Json.JNull)
+                  case Some(Some(a)) => inner(a)
+                  case None          =>
+                    Left(IllTyped(revPath.reverse, tpe, value))
+                }
               }
             case Type.TyConst(`bosatsuJsonTypeConst`) =>
               lazy val recur = loop(tpe, tpe :: revPath).value
 
               {
-                case s: SumValue
-                    if (s.variant == 0) && (s.value == UnitValue) =>
-                  Right(Json.JNull)
-                case s: SumValue if s.variant == 1 =>
-                  s.value.values match {
-                    case Array(True)  => Right(Json.JBool(true))
-                    case Array(False) => Right(Json.JBool(false))
-                    case _            => Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case s: SumValue if s.variant == 2 =>
-                  s.value.values match {
-                    case Array(ExternalValue(v: String)) =>
-                      Right(Json.JString(v))
-                    case _ =>
-                      Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case s: SumValue if s.variant == 3 =>
-                  s.value.values match {
-                    case Array(ExternalValue(BInt(v))) =>
+                case s: SumValue =>
+                  (s.variant, s.value) match {
+                    case (0, ProductValue())         => Right(Json.JNull)
+                    case (1, ProductValue(VBool(b))) => Right(Json.JBool(b))
+                    case (2, ProductValue(Str(v)))   => Right(Json.JString(v))
+                    case (3, ProductValue(ExternalValue(BInt(v)))) =>
                       Right(Json.JNumberStr(v.show))
-                    case _ =>
-                      Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case s: SumValue if s.variant == 4 =>
-                  s.value.values match {
-                    case Array(VFloat(v)) =>
+                    case (4, ProductValue(VFloat(v))) =>
                       if (java.lang.Double.isFinite(v))
                         Right(Json.JNumberStr(java.lang.Double.toString(v)))
                       else Right(Json.JString(java.lang.Double.toString(v)))
-                    case _ =>
-                      Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case s: SumValue if s.variant == 5 =>
-                  s.value.values match {
-                    case Array(VList(items)) =>
+                    case (5, ProductValue(VList(items))) =>
                       items.toVector.traverse(recur).map(Json.JArray(_))
-                    case _ =>
-                      Left(IllTyped(revPath.reverse, tpe, s))
-                  }
-                case s: SumValue if s.variant == 6 =>
-                  s.value.values match {
-                    case Array(VList(items)) =>
+                    case (6, ProductValue(VList(items))) =>
                       items
                         .traverse {
-                          case Tuple(Str(k) :: v :: Nil) =>
+                          case Tuple(Str(k), v) =>
                             recur(v).map((k, _))
                           case bad =>
                             Left(IllTyped(revPath.reverse, tpe, bad))
@@ -576,7 +542,7 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
               val tsize = ts.size
 
               {
-                case Tuple(as) if as.size == tsize =>
+                case Tuple(as*) if as.size == tsize =>
                   as.zip(inners)
                     .toVector
                     .traverse { case (a, fn) => fn(a) }
@@ -677,6 +643,19 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                         }
                     }
 
+                  def encodeFields(
+                      fields: IArray[Value],
+                      encoders: List[ObjFieldEncoder],
+                      src: Value
+                  ): Either[IllTyped, Json] =
+                    if (fields.length == encoders.length)
+                      encoders.zipWithIndex
+                        .traverse { case (encoder, idx) =>
+                          encodeField(fields(idx), encoder)
+                        }
+                        .map(ps => Json.JObject(ps.flatten))
+                    else Left(IllTyped(revPath.reverse, tpe, src))
+
                   val resInner: Eval[Map[Int, List[ObjFieldEncoder]]] =
                     cons.zipWithIndex
                       .traverse { case (cf, idx) =>
@@ -710,23 +689,10 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                       }
                     case DataFamily.Struct =>
                       lazy val productsInner = resInner.value.head._2
-                      lazy val size = productsInner.size
 
                       {
                         case prod: ProductValue =>
-                          val plist = prod.values.toList
-
-                          if (plist.size == size) {
-                            plist
-                              .zip(productsInner)
-                              .traverse { case (p, field) =>
-                                encodeField(p, field)
-                              }
-                              .map(ps => Json.JObject(ps.flatten))
-                          } else {
-                            Left(IllTyped(revPath.reverse, tpe, prod))
-                          }
-
+                          encodeFields(prod.fields, productsInner, prod)
                         case other =>
                           Left(IllTyped(revPath.reverse, tpe, other))
                       }
@@ -738,16 +704,8 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                       {
                         case s: SumValue =>
                           mapping.get(s.variant) match {
-                            case Some(fn) =>
-                              val vlist = s.value.values.toList
-                              if (vlist.size == fn.size) {
-                                vlist
-                                  .zip(fn)
-                                  .traverse { case (p, field) =>
-                                    encodeField(p, field)
-                                  }
-                                  .map(ps => Json.JObject(ps.flatten))
-                              } else Left(IllTyped(revPath.reverse, tpe, s))
+                            case Some(encoders) =>
+                              encodeFields(s.value.fields, encoders, s)
                             case None =>
                               Left(IllTyped(revPath.reverse, tpe, s))
                           }
@@ -1224,7 +1182,7 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
                     // Nat constructors can represent only non-negative integers.
                     {
                       case Json.JBigInteger(bi) if bi.signum >= 0 =>
-                        Right(ExternalValue(bi))
+                        Right(VInt(bi))
                       case other =>
                         Left(IllTypedJson(revPath.reverse, tpe, other))
                     }
@@ -1265,7 +1223,7 @@ case class ValueToJson(getDefinedType: Type.Const => Option[DefinedType[Any]]) {
           (
             arity,
             {
-              case Value.FnValue(fn) =>
+              case fn: Value.FnValue =>
                 val jsonFn = { (inputs: Json.JArray) =>
                   if (inputs.toVector.size != arity)
                     Left(IllTypedJson(Nil, t, inputs))
@@ -1323,7 +1281,7 @@ object JsonEncodingError {
     given showDataError: Show[DataError] =
       Show.show {
         case IllTyped(path, tpe, value) =>
-          show"ill-typed value at ${pathToString(path)} for expected type ${typeToString(tpe)}: ${value.getClass.getName}"
+          show"ill-typed value at ${pathToString(path)} for expected type ${typeToString(tpe)}: ${value.show}"
         case IllTypedJson(path, tpe, value) =>
           show"ill-typed json at ${pathToString(path)} for expected type ${typeToString(tpe)}: ${value.render}"
         case BadArgument(location, error) =>

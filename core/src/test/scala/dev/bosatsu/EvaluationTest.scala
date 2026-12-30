@@ -1,9 +1,11 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import cats.syntax.show.*
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.library.LibraryEvaluation
 import Value._
+import EqCompare.given
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import java.util.concurrent.atomic.AtomicInteger
@@ -4536,22 +4538,22 @@ tests = TestSuite("lazy eval", [
     val innerFlat = PredefImpl.prog_flat_map(PredefImpl.prog_pure(VInt(1)), pureFn)
     val outerFlat = PredefImpl.prog_flat_map(innerFlat, pureFn).asSum
     assertEquals(outerFlat.variant, 2)
-    assertEquals(outerFlat.value.get(0), innerFlat)
-    assertEquals(outerFlat.value.get(1), pureFn)
+    assertEquals(outerFlat.get(0), innerFlat)
+    assertEquals(outerFlat.get(1), pureFn)
 
     val innerRecover =
       PredefImpl.prog_recover(PredefImpl.prog_raise_error(Str("boom")), raiseFn)
     val outerRecover = PredefImpl.prog_recover(innerRecover, raiseFn).asSum
     assertEquals(outerRecover.variant, 3)
-    assertEquals(outerRecover.value.get(0), innerRecover)
-    assertEquals(outerRecover.value.get(1), raiseFn)
+    assertEquals(outerRecover.get(0), innerRecover)
+    assertEquals(outerRecover.get(1), raiseFn)
   }
 
   test("binds nested on the left run without growing the JVM stack") {
     val depth = 100000
     val inc = FnValue {
       case NonEmptyList(VInt(n), _) => PredefImpl.prog_pure(VInt(n.intValue + 1))
-      case other                    => fail(s"expected an integer: $other")
+      case other                    => fail(s"expected an integer: ${other.show}")
     }
     val maps = (0 until depth).foldLeft(PredefImpl.prog_pure(VInt(0))) {
       (acc, _) => PredefImpl.prog_flat_map(acc, inc)
@@ -4584,14 +4586,14 @@ tests = TestSuite("lazy eval", [
 
     val firstCell = PredefImpl.runProg(alloc).result match {
       case Right(value) => value
-      case Left(err)    => fail(s"unexpected error allocating first var: $err")
+      case Left(err)    => fail(s"unexpected error allocating first var: ${err.show}")
     }
     val secondCell = PredefImpl.runProg(alloc).result match {
       case Right(value) => value
-      case Left(err)    => fail(s"unexpected error allocating second var: $err")
+      case Left(err)    => fail(s"unexpected error allocating second var: ${err.show}")
     }
 
-    assertNotEquals(firstCell.asExternal.toAny, secondCell.asExternal.toAny)
+    assertNotEquals(firstCell, secondCell)
     assertEquals(PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result, Right(VInt(1)))
     assertEquals(
       PredefImpl.runProg(PredefImpl.prog_var_set(firstCell, VInt(2))).result,
@@ -4794,7 +4796,7 @@ not_found: IOError = NotFound("fixture working_dir")
       case Some(bytes) => Right(
           pathFromBytes.applyAll(NonEmptyList.one(bytesValue(bytes))) match {
             case VOption(Some(path)) => path
-            case other => fail(s"expected a valid cwd Path, found: $other")
+            case other => fail(s"expected a valid cwd Path, found: ${other.show}")
           }
         )
     }
@@ -4945,7 +4947,7 @@ main = Main(args -> (
 
           run.result match {
             case Right(VInt(i)) => assertEquals(i.intValue, 0)
-            case other          => fail(s"unexpected prog result: $other")
+            case other          => fail(s"unexpected prog result: ${other.show}")
           }
 
           assertEquals(
@@ -4981,7 +4983,7 @@ main = Main(args -> (
             case Right(VInt(i)) =>
               assertEquals(i.intValue, 0, s"stderr: ${run.stderr}")
             case other =>
-              fail(s"unexpected prog result: $other; stderr: ${run.stderr}")
+              fail(s"unexpected prog result: ${other.show}; stderr: ${run.stderr}")
           }
         }
       )
@@ -5089,7 +5091,7 @@ main = Main(_ ->
 
           run.result match {
             case Right(VInt(i)) => assertEquals(i.intValue, 0)
-            case other          => fail(s"unexpected prog result: $other")
+            case other          => fail(s"unexpected prog result: ${other.show}")
           }
         }
       )

@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import cats.Eval
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Par, TestUtils, Value}
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.SortedMap
 import Syntax.ml
@@ -117,7 +118,8 @@ class InlineProductsTest extends munit.FunSuite {
     val run = ToValue.traverse(List(out)) { (_, _, name) =>
       assertEquals(name, tick)
       Eval.now(Value.FnValue { args =>
-        assert(args.head eq args.tail.head)
+        // One box means that both arguments are the same object.
+        assert(args.head.asInstanceOf[AnyRef] eq args.tail.head.asInstanceOf[AnyRef])
         args.tail.last
       })
     }

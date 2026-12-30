@@ -393,14 +393,14 @@ object Output {
         case Value.ExternalValue(BInt(i)) =>
           Right(ExitCode.fromInt(i.toBigInteger.intValue))
         case other =>
-          Left(s"expected Main to return an Int exit code, found: $other")
+          Left(s"expected Main to return an Int exit code, found: ${other.show}")
       }
 
     run.result match {
       case Left(err) =>
         (
           ExitCode.Error,
-          Some(Doc.text(s"Main program raised an uncaught error: $err"))
+          Some(Doc.text(s"Main program raised an uncaught error: ${err.show}"))
         )
       case Right(value) =>
         asExitCode(value) match {

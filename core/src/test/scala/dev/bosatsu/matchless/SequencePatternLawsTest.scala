@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import cats.data.NonEmptyList
 import cats.Eval
 import dev.bosatsu.IorMethods.*
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.{
   CompileOptions,
   Evaluation,

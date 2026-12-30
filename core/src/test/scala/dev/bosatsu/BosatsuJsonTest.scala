@@ -1,6 +1,8 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
+import cats.syntax.all.*
+import EqCompare.given
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAllNoShrink
 import scala.concurrent.duration.DurationInt
@@ -297,7 +299,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
   property("parse_Json recovers the independent model with surrounding whitespace") {
     forAllNoShrink(genJson) { model =>
       val text = expectedJson(model)
-      callPublicParse(s"\t \n$text\r ").contains(toBosatsuValue(model))
+      callPublicParse(s"\t \n$text\r ") === toBosatsuValue(model).some
     }
   }
 

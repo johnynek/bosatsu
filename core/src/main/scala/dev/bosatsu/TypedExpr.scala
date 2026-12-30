@@ -19,7 +19,7 @@ sealed abstract class TypedExpr[+T] { self: Product =>
   // It is really important to cache the hashcode and these large dags if
   // we use them as hash keys
   final override val hashCode: Int =
-    MurmurHash3.caseClassHash(this)
+    MurmurHash3.caseClassHash(this: @unchecked)
 
   def tag: T
 

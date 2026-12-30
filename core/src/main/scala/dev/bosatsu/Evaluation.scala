@@ -146,7 +146,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
                 case Left(errValue)   =>
                   Test.Assertion(
                     false,
-                    s"ProgTest ${ps.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: $errValue"
+                    s"ProgTest ${ps.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: ${errValue.show}"
                   )
               }
             }

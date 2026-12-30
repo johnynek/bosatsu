@@ -4,34 +4,35 @@ import Expr.{foldApp2, isIdentity}
 import dev.bosatsu.{
   Identifier,
   InSetCompiler,
-  Nullable,
   PackageName,
   StringUtil,
   Value
 }
-import cats.{Eval, Functor, Applicative}
+import cats.{Eval, Functor}
 import cats.data.NonEmptyList
-import cats.evidence.Is
-import dev.bosatsu.BosatsuInt as BInt
+import dev.bosatsu.BosatsuInt.compare
+import java.lang.Long as JLong
+import scala.collection.immutable.SortedMap
 
 import Identifier.Bindable
 import Value._
-import BInt.*
 
+/** Evaluates Matchless by compiling each expression to a tree of closures.
+  *
+  * A Matchless closure copies what it captures, so no variable is shared
+  * between two calls. Each call therefore keeps its variables in an array of
+  * its own, the frame, and the compiler replaces every variable by its index
+  * in the frame.
+  */
 object ToValue {
-  // reuse some cache structures across a number of calls
   def traverse[F[_]: Functor, A](
       me: F[Expr[A]]
   )(resolve: (A, PackageName, Identifier) => Eval[Value]): F[Eval[Value]] = {
     val env = new Impl.Env(resolve)
-    val fns = Functor[F].map(me) { expr =>
-      env.loop(expr)
-    }
-    // now that we computed all the functions, compute the values
 
-    Functor[F].map(fns) { fn =>
-      Eval.later(fn(Impl.Scope.empty()))
-    }
+    // Most programs use a small part of the packages they import, so nothing
+    // is compiled before it is needed.
+    Functor[F].map(me)(expr => Eval.later(env.evaluate(expr)))
   }
 
   private object Impl {
@@ -40,377 +41,365 @@ object ToValue {
     private final case class Cursor(offset: Int)
     private val cursorZero = ExternalValue(Cursor(0))
 
-    private val zeroNat: Value = Value.VInt.Zero
-    private val succNat: Value =
-      FnValue { case NonEmptyList(a, _) => Value.VInt.increment(a) }
+    private val zeroNat: Value = VInt.Zero
+    private val succNat: Value = FnValue.fn1(VInt.increment(_))
 
-    def makeCons(c: ConsExpr): Value =
+    // A constructor that is used as a function. Env.construct compiles the
+    // usual case, a constructor that is applied.
+    private def makeCons(c: ConsExpr): Value =
       c match {
         case MakeEnum(variant, arity, _) =>
           if (arity == 0) SumValue(variant, UnitValue)
-          else if (arity == 1) {
-            FnValue { case NonEmptyList(v, _) =>
-              SumValue(variant, ProductValue.single(v))
-            }
-          } else
-            // arity > 1
-            FnValue { args =>
-              val prod = ProductValue.fromNonEmptyList(args)
-              SumValue(variant, prod)
-            }
+          else FnValue(args => SumValue(variant, ProductValue.fromNonEmptyList(args)))
         case MakeStruct(arity) =>
           if (arity == 0) UnitValue
-          else
-            FnValue { args =>
-              ProductValue.fromNonEmptyList(args)
-            }
+          else FnValue(ProductValue.fromNonEmptyList(_))
         case ZeroNat => zeroNat
         case SuccNat => succNat
       }
 
-    case object Uninitialized
-    val uninit: Value = ExternalValue(Uninitialized)
+    private case object Uninitialized
+    private val uninit: Value = ExternalValue(Uninitialized)
 
-    class DebugStr(prefix: String = "") {
-      private var message: String = ""
-      def set(msg: String): Unit =
-        message = msg;
+    /** The variables of one call: what the function captured, then its own name
+      * if it is recursive, then its arguments, then what its body binds.
+      */
+    private type Frame = Array[Value]
 
-      def append(msg: String): Unit =
-        message = message + " :: " + msg
-
-      override def toString = prefix + message
-
-      def scope(outer: String): DebugStr =
-        new DebugStr(prefix + "/" + outer)
+    // Compiled code. These are traits and not function types, because calling
+    // a function type casts the frame and boxes a Boolean or an Int.
+    private trait Code {
+      def run(frame: Frame): Value
+    }
+    private trait Cond {
+      def run(frame: Frame): Boolean
+    }
+    private trait Text {
+      def run(frame: Frame): String
+    }
+    // The next three also use the private cells of a cursor block.
+    private trait Position {
+      def run(frame: Frame, scratch: Array[Int]): Int
+    }
+    private trait SetPosition {
+      def run(frame: Frame, scratch: Array[Int], position: Int): Unit
+    }
+    private trait Step {
+      def run(frame: Frame, scratch: Array[Int]): Boolean
     }
 
-    class Cell {
-      private var value = uninit
-      def set(v: Value): Unit =
-        value = v
-
-      def get(): Value = value
+    /** The result of compiling an expression: a constant, or code to run. */
+    private enum Compiled[+A, +R] {
+      case Static(value: A) extends Compiled[A, Nothing]
+      case Dynamic(code: R) extends Compiled[Nothing, R]
     }
+    import Compiled.{Dynamic, Static}
 
-    sealed abstract class LocalEnv derives CanEqual {
-      def get(b: Bindable): Value
-      def updated(b: Bindable, v: Value): LocalEnv =
-        LocalEnv.Node(b, v, this)
+    private type CompiledValue = Compiled[Value, Code]
+    private type CompiledBool = Compiled[Boolean, Cond]
 
-      def prependAll(bs: NonEmptyList[Bindable], vs: NonEmptyList[Value]): LocalEnv = {
-        val b = bs.iterator
-        val v = vs.iterator
-        var env: LocalEnv = this
-        while (b.hasNext) {
-          env = LocalEnv.Node(b.next(), v.next(), env)
-        }
-        env
+    private def codeOf(c: CompiledValue): Code =
+      c match {
+        case Static(v)     => _ => v
+        case Dynamic(code) => code
       }
 
-      def keySet: Set[Bindable]
-    }
-
-    object LocalEnv {
-      case object Empty extends LocalEnv {
-        def get(b: Bindable): Value =
-          sys.error(s"missing local binding: $b")
-        val keySet: Set[Bindable] = Set.empty
+    private def condOf(c: CompiledBool): Cond =
+      c match {
+        case Static(b)     => _ => b
+        case Dynamic(cond) => cond
       }
 
-      final case class Node(
-          name: Bindable,
-          value: Value,
-          tail: LocalEnv
-      ) extends LocalEnv {
-        def get(b: Bindable): Value = {
-          @annotation.tailrec
-          def loop(env: LocalEnv): Value =
-            env match {
-              case Node(n, v, t) =>
-                if (n == b) v
-                else loop(t)
-              case LocalEnv.Empty =>
-                sys.error(s"missing local binding: $b")
-            }
-
-          loop(this)
-        }
-
-        lazy val keySet: Set[Bindable] = tail.keySet + name
-      }
-    }
-
-    // What one function call has bound to numbered names, latest first. A call
-    // has few of them, so a scan is faster than the steps through a LongMap,
-    // which work on 64-bit keys that Scala.js has to emulate.
-    sealed abstract class IdEnv[+A] derives CanEqual {
-      final def updated[B >: A](id: Long, value: B): IdEnv[B] =
-        IdEnv.Node(id, value, this)
-
-      final def get(id: Long): Nullable[A] = {
-        @annotation.tailrec
-        def loop(env: IdEnv[A]): Nullable[A] =
-          env match {
-            case IdEnv.Node(i, v, t) => if (i == id) Nullable(v) else loop(t)
-            case IdEnv.Empty         => Nullable.empty
-          }
-
-        loop(this)
+    // These are inline so that each use has code of its own. Otherwise all of
+    // them would share one call to a function that the JIT can't predict.
+    private inline def mapValue(c: CompiledValue)(
+        inline fn: Value => Value
+    ): CompiledValue =
+      c match {
+        case Static(v)     => Static(fn(v))
+        case Dynamic(code) => Dynamic(frame => fn(code.run(frame)))
       }
 
-      final def ids: List[Long] = {
-        @annotation.tailrec
-        def loop(env: IdEnv[A], acc: List[Long]): List[Long] =
-          env match {
-            case IdEnv.Node(i, _, t) => loop(t, i :: acc)
-            case IdEnv.Empty         => acc.distinct.sorted
-          }
-
-        loop(this, Nil)
+    private inline def testValue(c: CompiledValue)(
+        inline fn: Value => Boolean
+    ): CompiledBool =
+      c match {
+        case Static(v)     => Static(fn(v))
+        case Dynamic(code) => Dynamic(frame => fn(code.run(frame)))
       }
+
+    // A value that doesn't depend on the frame. It is computed when it is
+    // first needed, and then kept.
+    private final class Once(compute: => Value) extends Code {
+      private lazy val value: Value = compute
+      def run(frame: Frame): Value = value
     }
 
-    object IdEnv {
-      case object Empty extends IdEnv[Nothing]
-      final case class Node[+A](id: Long, value: A, tail: IdEnv[A])
-          extends IdEnv[A]
+    /** Records how many slots the frame of one function needs. */
+    private final class FrameSize(initial: Int) {
+      private var size = initial
+      def get: Int = size
+      def include(index: Int): Unit =
+        if (index >= size) size = index + 1
     }
 
-    final case class Scope(
-        locals: LocalEnv,
-        anon: IdEnv[Value],
-        muts: IdEnv[Cell],
-        slots: Vector[Value],
-        extra: DebugStr
+    /** The slots of the variables in scope. A binding takes the next free slot,
+      * so bindings that are never in scope together can share one.
+      */
+    private final case class Vars(
+        named: SortedMap[Bindable, Int],
+        anon: SortedMap[Long, Int],
+        muts: SortedMap[Long, Int],
+        captured: Int,
+        next: Int,
+        size: FrameSize
     ) {
+      private def advance: Vars = {
+        size.include(next)
+        copy(next = next + 1)
+      }
 
-      def let(b: Bindable, v: Value): Scope =
-        copy(locals = locals.updated(b, v))
+      def bind(name: Bindable): Vars =
+        advance.copy(named = named.updated(name, next))
 
-      // The binding ids are fixed at compilation. Only allocate the cells per call.
-      def letMuts(idxs: Array[Long]): Scope = {
-        var next = muts
+      def bindEither(name: Either[LocalAnon, Bindable]): Vars =
+        name match {
+          case Right(b)            => bind(b)
+          case Left(LocalAnon(id)) => advance.copy(anon = anon.updated(id, next))
+        }
+
+      def bindMut(m: LocalAnonMut): Vars =
+        advance.copy(muts = muts.updated(m.ident, next))
+
+      def slot(c: Capture): Int =
+        c match {
+          case Local(b)         => named.getOrElse(b, unbound(b.sourceCodeRepr))
+          case LocalAnon(id)    => anon.getOrElse(id, unbound(s"anon $id"))
+          case ClosureSlot(idx) =>
+            if (idx < captured) idx else unbound(s"closure slot $idx")
+        }
+
+      def slot(m: LocalAnonMut): Int =
+        muts.getOrElse(m.ident, unbound(s"mut ${m.ident}"))
+
+      // Every variable in Matchless is bound, so this is a compiler bug.
+      private def unbound(what: String): Nothing = {
+        val names = named.keysIterator.map(_.sourceCodeRepr).toList
+        sys.error(
+          s"no binding for $what. locals: $names, anons: ${anon.keys.toList}, muts: ${muts.keys.toList}, closure slots: $captured"
+        )
+      }
+    }
+
+    private object Vars {
+      def captured(count: Int): Vars =
+        Vars(
+          SortedMap.empty,
+          SortedMap.empty,
+          SortedMap.empty,
+          count,
+          count,
+          new FrameSize(count)
+        )
+    }
+
+    private final class FnCode(val arity: Int, val frameSize: Int, val body: Code)
+
+    // captured fills the start of each frame.
+    private final class Closure(code: FnCode, captured: Array[Value]) extends Fn {
+      private def newFrame(args: Int): Frame = {
+        if (args != code.arity) FnValue.wrongArity(code.arity, args)
+        val frame = new Array[Value](code.frameSize)
         var i = 0
-        while (i < idxs.length) {
-          next = next.updated(idxs(i), new Cell)
+        while (i < captured.length) {
+          frame(i) = captured(i)
           i += 1
         }
-        copy(muts = next)
-      }
-      def letMut(idx: Long): Scope =
-        copy(muts = muts.updated(idx, new Cell))
-
-      def letAll(bs: NonEmptyList[Bindable], vs: NonEmptyList[Value]): Scope = {
-        copy(locals = locals.prependAll(bs, vs))
+        frame
       }
 
-      def debugString: String =
-        s"local keys: ${locals.keySet}, anon keys: ${anon.ids}, anonMut keys: ${muts.ids}\nextra=$extra"
-
-      def updateMut(mutIdx: Long, v: Value): Unit =
-        muts.get(mutIdx).fold {
-          sys.error(s"updateMut($mutIdx, _) but $mutIdx is empty: $debugString")
-        }(_.set(v))
-
-    }
-
-    object Scope {
-      def empty(): Scope =
-        Scope(
-          LocalEnv.Empty,
-          IdEnv.Empty,
-          IdEnv.Empty,
-          Vector.empty,
-          new DebugStr
-        )
-
-      def capture(it: Vector[Value], dbg: DebugStr = new DebugStr): Scope =
-        Scope(
-          LocalEnv.Empty,
-          IdEnv.Empty,
-          IdEnv.Empty,
-          it,
-          dbg.scope("capture")
-        )
-    }
-
-    sealed abstract class Scoped[A] {
-      def apply(s: Scope): A
-      def map[B](fn: A => B): Scoped[B]
-      def and(
-          that: Scoped[Boolean]
-      )(implicit ev: Is[A, Boolean]): Scoped[Boolean] = {
-        // boolean conditions are generally never static, so we can't easily exercise
-        // this code if we specialize it. So, we assume it is dynamic here
-        val thisBool = ev.substitute[Scoped](this)
-        Dynamic { scope =>
-          // this must be lazy in that it only
-          // calls that if thisBool is true
-          thisBool(scope) && that(scope)
-        }
+      override def apply(a: Value): Value = {
+        val frame = newFrame(1)
+        frame(captured.length) = a
+        code.body.run(frame)
       }
-      def toFn: Scope => A
 
-      // mapI builds each closure at the call site, so every
-      // interpreter node gets its own monomorphic closure instead of sharing
-      // one megamorphic andThen.
-      inline def mapI[B](inline fn: A => B): Scoped[B] =
-        this match {
-          case Static(a)  => Static(fn(a))
-          case Dynamic(f) => Dynamic(s => fn(f(s)))
-        }
-    }
-    case class Dynamic[A](toFn: Scope => A) extends Scoped[A] {
-      def apply(s: Scope) = toFn(s)
-      def map[B](fn: A => B): Scoped[B] = Dynamic(toFn.andThen(fn))
-    }
-    case class Static[A](value: A) extends Scoped[A] {
-      def apply(s: Scope) = value
-      def map[B](fn: A => B): Scoped[B] = Static(fn(value))
-      def toFn = Function.const(value)
-    }
+      override def apply(a: Value, b: Value): Value = {
+        val frame = newFrame(2)
+        val i = captured.length
+        frame(i) = a
+        frame(i + 1) = b
+        code.body.run(frame)
+      }
 
-    object Scoped {
-      implicit val matchlessScopedApplicative: Applicative[Scoped] =
-        new Applicative[Scoped] {
-          def pure[A](a: A): Scoped[A] = Static(a)
-          override def map[A, B](aa: Scoped[A])(fn: A => B): Scoped[B] =
-            aa.map(fn)
-          override def map2[A, B, C](aa: Scoped[A], ab: Scoped[B])(
-              fn: (A, B) => C
-          ): Scoped[C] =
-            (aa, ab) match {
-              case (Static(a), Static(b)) => Static(fn(a, b))
-              case (Static(a), db)        =>
-                db.map(fn(a, _))
-              case (da, Static(b)) =>
-                da.map(fn(_, b))
-              case (da, db) =>
-                val fa = da.toFn
-                val fb = db.toFn
-                Dynamic(s => fn(fa(s), fb(s)))
-            }
-          override def ap[A, B](sf: Scoped[A => B])(sa: Scoped[A]): Scoped[B] =
-            map2(sf, sa)(_(_))
+      override def apply(a: Value, b: Value, c: Value): Value = {
+        val frame = newFrame(3)
+        val i = captured.length
+        frame(i) = a
+        frame(i + 1) = b
+        frame(i + 2) = c
+        code.body.run(frame)
+      }
+
+      def apply(args: NonEmptyList[Value]): Value = {
+        val frame = newFrame(args.length)
+        var i = captured.length
+        args.iterator.foreach { a =>
+          frame(i) = a
+          i += 1
         }
+        code.body.run(frame)
+      }
     }
 
     class Env[F](resolve: (F, PackageName, Identifier) => Eval[Value]) {
-      private def compareValues(
-          domain: BuiltinCompareDomain,
-          left: Value,
-          rel: CompareRel,
-          right: Value
-      ): Boolean =
-        domain match {
-          case BuiltinCompareDomain.IntDomain =>
-            (left, right) match {
-              case (ExternalValue(BInt(l)), ExternalValue(BInt(r))) =>
-                rel.holds(l.compare(r))
-              case _ => false
-            }
-          case BuiltinCompareDomain.Int64Domain =>
-            (left, right) match {
-              case (ExternalValue(l: java.lang.Long), ExternalValue(r: java.lang.Long)) =>
-                rel.holds(java.lang.Long.compare(l.longValue, r.longValue))
-              case _ => false
-            }
-          case BuiltinCompareDomain.Float64Domain =>
-            (left, right) match {
-              case (VFloat(l), VFloat(r)) => rel.compareFloat64(l, r)
-              case _                      => false
-            }
-          case BuiltinCompareDomain.CharDomain =>
-            (left, right) match {
-              case (Str(l), Str(r)) if l.codePointCount(0, l.length) == 1 &&
-                    r.codePointCount(0, r.length) == 1 =>
-                rel.holds(Integer.compare(l.codePointAt(0), r.codePointAt(0)))
-              case _ => false
-            }
-          case BuiltinCompareDomain.StringDomain =>
-            (left, right) match {
-              case (Str(l), Str(r)) => rel.holds(StringUtil.codePointCompare(l, r))
-              case _                => false
-            }
-        }
 
-      private def bind[A](
-          name: Either[LocalAnon, Bindable],
-          value: Scoped[Value],
-          in: Scoped[A]
-      ): Scoped[A] =
-        in match {
-          case Static(result) =>
-            // A constant body needs no binding, but the initializer can write cells.
-            value.mapI(_ => result)
-          case Dynamic(body) =>
-            name match {
-              case Right(b) =>
-                Dynamic(scope => body(scope.let(b, value(scope))))
-              case Left(LocalAnon(id)) =>
-                Dynamic { scope =>
-                  val v = value(scope)
-                  body(scope.copy(anon = scope.anon.updated(id, v)))
-                }
-            }
-        }
-
-      // Compile each operation once. Scans call String's UTF-16 primitives
-      // directly, without an argument list or a partition object per attempt.
-      private def stringAt(e: Expr[F]): Scope => String = {
-        val v = loop(e).toFn
-        s => v(s) match {
-          case ExternalValue(str: String) => str
-          case other => sys.error(s"expected string, got $other")
+      def evaluate(expr: Expr[F]): Value = {
+        val vars = Vars.captured(0)
+        compile(expr, vars) match {
+          case Static(value) => value
+          case Dynamic(code) => code.run(new Array[Value](vars.size.get))
         }
       }
 
-      private def offset(e: Expr[F]): Scope => Int = e match {
-        case CursorZero => _ => 0
-        case _ =>
-          val v = loop(e).toFn
-          s => v(s) match {
-            case ExternalValue(Cursor(i)) => i
-            case other => sys.error(s"expected position, got $other")
+      private inline def compareWith(left: CompiledValue, right: CompiledValue)(
+          inline test: (Value, Value) => Boolean
+      ): CompiledBool =
+        (left, right) match {
+          case (Static(l), Static(r)) => Static(test(l, r))
+          // comparing with a literal is very common
+          case (Dynamic(lhs), Static(r)) =>
+            Dynamic(frame => test(lhs.run(frame), r))
+          case _ =>
+            val lhs = codeOf(left)
+            val rhs = codeOf(right)
+            Dynamic { frame =>
+              val l = lhs.run(frame)
+              val r = rhs.run(frame)
+              test(l, r)
+            }
+        }
+
+      private def compare(
+          domain: BuiltinCompareDomain,
+          left: CompiledValue,
+          rel: CompareRel,
+          right: CompiledValue
+      ): CompiledBool =
+        domain match {
+          case BuiltinCompareDomain.IntDomain =>
+            compareWith(left, right) { (l, r) =>
+              rel.holds(VInt.get(l).compare(VInt.get(r)))
+            }
+          case BuiltinCompareDomain.Int64Domain =>
+            compareWith(left, right) { (l, r) =>
+              rel.holds(JLong.compare(VInt64.get(l), VInt64.get(r)))
+            }
+          case BuiltinCompareDomain.Float64Domain =>
+            compareWith(left, right) { (l, r) =>
+              rel.compareFloat64(VFloat.get(l), VFloat.get(r))
+            }
+          case BuiltinCompareDomain.CharDomain =>
+            // a Char is a String with one code point
+            compareWith(left, right) { (l, r) =>
+              rel.holds(
+                Integer.compare(Str.get(l).codePointAt(0), Str.get(r).codePointAt(0))
+              )
+            }
+          case BuiltinCompareDomain.StringDomain =>
+            compareWith(left, right) { (l, r) =>
+              rel.holds(StringUtil.codePointCompare(Str.get(l), Str.get(r)))
+            }
+        }
+
+      private def compileLambda(fn: Lambda[F], vars: Vars): CompiledValue = {
+        val inner = Vars.captured(fn.captures.length)
+        val withSelf = fn.recursiveName.fold(inner)(inner.bind(_))
+        val withArgs = fn.args.foldLeft(withSelf)(_.bind(_))
+        val body = codeOf(compile(fn.body, withArgs))
+        val code = new FnCode(fn.args.length, withArgs.size.get, body)
+
+        val captures = fn.captures.iterator.map(vars.slot(_)).toArray
+        val size = captures.length
+        val recursive = fn.recursiveName.isDefined
+
+        def closure(frame: Frame): Value = {
+          val captured = new Array[Value](withSelf.next)
+          var i = 0
+          while (i < size) {
+            captured(i) = frame(captures(i))
+            i += 1
+          }
+          val result = FnValue.fromFn(new Closure(code, captured))
+          if (recursive) captured(size) = result
+          result
+        }
+
+        // we can allocate once if there is no closure
+        if (size == 0) Static(closure(Array.empty[Value]))
+        else Dynamic(closure(_))
+      }
+
+      // Compile each operation once. Scans call String's UTF-16 primitives
+      // directly, without an argument list or a partition object per attempt.
+      private def stringAt(e: Expr[F], vars: Vars): Text = {
+        val code = codeOf(compile(e, vars))
+        frame =>
+          code.run(frame) match {
+            case ExternalValue(str: String) => str
+            case other => sys.error(s"expected string, got ${other.show}")
           }
       }
 
       import CursorBlock.Slots
-      private type Step = (Scope, Array[Int]) => Boolean
 
-      private def cursorRead(e: CheapExpr[F], slots: Slots): (Scope, Array[Int]) => Int =
+      private def position(e: CheapExpr[F], vars: Vars, slots: Slots): Position =
         e match {
           case m: LocalAnonMut if slots.contains(m) =>
             val i = slots(m)
             (_, scratch) => scratch(i)
           case CursorZero => (_, _) => 0
           case _ =>
-            val get = offset(e)
-            (scope, _) => get(scope)
+            val code = codeOf(compile(e, vars))
+            (frame, _) =>
+              code.run(frame) match {
+                case ExternalValue(Cursor(i)) => i
+                case other => sys.error(s"expected position, got ${other.show}")
+              }
         }
 
-      private def stringTest(test: StringTest[F], slots: Slots): Step = {
-        val subject = stringAt(test.str)
-        val start = cursorRead(test.start, slots)
-        def writer(out: Option[LocalAnonMut]): (Scope, Array[Int], Int) => Unit =
-          out match {
-            case None => (_, _, _) => ()
-            case Some(m) if slots.contains(m) =>
-              val idx = slots(m)
-              (_, scratch, pos) => scratch(idx) = pos
-            case Some(m) => (s, _, pos) => s.updateMut(m.ident, ExternalValue(Cursor(pos)))
-          }
+      private def setPosition(
+          out: Option[LocalAnonMut],
+          vars: Vars,
+          slots: Slots
+      ): SetPosition =
+        out match {
+          case None => (_, _, _) => ()
+          case Some(m) if slots.contains(m) =>
+            val i = slots(m)
+            (_, scratch, pos) => scratch(i) = pos
+          case Some(m) =>
+            val i = vars.slot(m)
+            (frame, _, pos) => frame(i) = ExternalValue(Cursor(pos))
+        }
+
+      private def stringTest(
+          test: StringTest[F],
+          vars: Vars,
+          slots: Slots
+      ): Step = {
+        val subject = stringAt(test.str, vars)
+        val start = position(test.start, vars, slots)
 
         test match {
           case StringFind(mode, _, _, limit, lit, at, end) =>
-            val bound = limit.map(cursorRead(_, slots))
-            val writeStart = writer(at)
-            val writeEnd = writer(end)
-            (s, scratch) => {
-              val str = subject(s)
-              val i = start(s, scratch)
-              val last = bound.fold(str.length)(_(s, scratch)) - lit.length
+            val bound = limit.map(position(_, vars, slots))
+            val setStart = setPosition(at, vars, slots)
+            val setEnd = setPosition(end, vars, slots)
+            (frame, scratch) => {
+              val str = subject.run(frame)
+              val i = start.run(frame, scratch)
+              val last = bound.fold(str.length)(_.run(frame, scratch)) - lit.length
               val pos =
                 if (i > last) -1
                 else mode match {
@@ -420,24 +409,25 @@ object ToValue {
                 }
               val hit = pos >= 0 && pos <= last
               if (hit) {
-                writeStart(s, scratch, pos)
-                writeEnd(s, scratch, pos + lit.length)
+                setStart.run(frame, scratch, pos)
+                setEnd.run(frame, scratch, pos + lit.length)
               }
               hit
             }
           case StringNext(mode, _, _, ch, end) =>
-            val write = writer(end)
+            val chSlot = ch.map(vars.slot(_))
+            val setEnd = setPosition(end, vars, slots)
             val exact = mode == StringNextMode.RequireEnd
-            (s, scratch) => {
-              val str = subject(s)
-              val i = start(s, scratch)
+            (frame, scratch) => {
+              val str = subject.run(frame)
+              val i = start.run(frame, scratch)
               if (i >= str.length) false
               else {
                 val j = i + Character.charCount(str.codePointAt(i))
                 val hit = !exact || j == str.length
                 if (hit) {
-                  ch.foreach(m => s.updateMut(m.ident, Str(str.substring(i, j))))
-                  write(s, scratch, j)
+                  chSlot.foreach(c => frame(c) = Str(str.substring(i, j)))
+                  setEnd.run(frame, scratch, j)
                 }
                 hit
               }
@@ -445,362 +435,397 @@ object ToValue {
         }
       }
 
-      private def cursorBlock(plan: CursorBlock.Plan[F]): Scoped[Boolean] = {
+      private def cursorBlock(plan: CursorBlock.Plan[F], vars: Vars): Cond = {
         val program = plan.steps.iterator.map[Step] {
-          case CursorBlock.Step.Test(t, slots) => stringTest(t, slots)
+          case CursorBlock.Step.Test(t, slots) => stringTest(t, vars, slots)
           case CursorBlock.Step.Slice(m, slice, slots) =>
-            val subject = stringAt(slice.str)
-            val i = cursorRead(slice.start, slots)
-            val j = slice.end.map(cursorRead(_, slots))
-            (s, scratch) => {
-              val text = subject(s)
-              val result = text.substring(i(s, scratch), j.fold(text.length)(_(s, scratch)))
-              s.updateMut(m.ident, Str(result))
+            val dest = vars.slot(m)
+            val subject = stringAt(slice.str, vars)
+            val start = position(slice.start, vars, slots)
+            val end = slice.end.map(position(_, vars, slots))
+            (frame, scratch) => {
+              val text = subject.run(frame)
+              frame(dest) = Str(
+                text.substring(
+                  start.run(frame, scratch),
+                  end.fold(text.length)(_.run(frame, scratch))
+                )
+              )
               true
             }
         }.toArray
         val size = plan.slotCount
-        Dynamic { scope =>
+        frame => {
           val scratch = new Array[Int](size)
           var i = 0
-          while (i < program.length && program(i)(scope, scratch)) i += 1
+          while (i < program.length && program(i).run(frame, scratch)) i += 1
           i == program.length
         }
       }
 
-      // evaluating boolExpr can mutate an existing value in muts
-      private def boolExpr(ix: BoolExpr[F]): Scoped[Boolean] =
+      // Clear the cells each time they come into scope, so that no read can
+      // see what an earlier iteration of a loop left in them.
+      private def clearCells(frame: Frame, start: Int, end: Int): Unit = {
+        var i = start
+        while (i < end) {
+          frame(i) = uninit
+          i += 1
+        }
+      }
+
+      // running a condition can write to cells
+      private def compileBool(ix: BoolExpr[F], vars: Vars): CompiledBool =
         ix match {
           case t: StringTest[F] =>
-            val test = stringTest(t, Map.empty)
-            Dynamic(s => test(s, Array.emptyIntArray))
+            val test = stringTest(t, vars, Map.empty)
+            Dynamic(test.run(_, Array.emptyIntArray))
           case Compare(domain, left, rel, right) =>
-            Applicative[Scoped].map2(loop(left), loop(right)) { (lhs, rhs) =>
-              compareValues(domain, lhs, rel, rhs)
-            }
-
+            compare(domain, compile(left, vars), rel, compile(right, vars))
           case EqualsNat(nat, zeroOrSucc) =>
-            val natF = loop(nat)
-
-            if (zeroOrSucc.isZero)
-              natF.mapI { v =>
-                Value.VInt.isZero(v)
-              }
-            else
-              natF.mapI { v =>
-                !Value.VInt.isZero(v)
-              }
-
-          case TrueConst     => Static(true)
-          case And(ix1, ix2) =>
-            boolExpr(ix1).and(boolExpr(ix2))
-
+            val n = compile(nat, vars)
+            if (zeroOrSucc.isZero) testValue(n)(v => VInt.isZero(v))
+            else testValue(n)(v => !VInt.isZero(v))
+          case TrueConst        => Static(true)
+          case And(left, right) =>
+            val l = condOf(compileBool(left, vars))
+            val r = condOf(compileBool(right, vars))
+            Dynamic(frame => l.run(frame) && r.run(frame))
           case CheckVariantSet(enumV, NonEmptyList(idx, Nil), _, _) =>
-            loop(enumV).mapI(_.asSum.variant == idx)
+            testValue(compile(enumV, vars))(v => v.asSum.variant == idx)
           case CheckVariantSet(enumV, idxs, _, famArities) =>
             val inSet = InSetCompiler.compile(famArities.length, idxs)
-            loop(enumV).mapI(v => InSetCompiler.eval(inSet, v.asSum.variant))
-
-          case SetMut(LocalAnonMut(mut), expr) =>
-            val exprF = loop(expr)
-            // this is always dynamic
-            Dynamic { (scope: Scope) =>
-              scope.updateMut(mut, exprF(scope))
+            testValue(compile(enumV, vars))(v => InSetCompiler.eval(inSet, v.asSum.variant))
+          case SetMut(mut, expr) =>
+            val slot = vars.slot(mut)
+            val value = codeOf(compile(expr, vars))
+            Dynamic { frame =>
+              frame(slot) = value.run(frame)
               true
             }
-          case LetBool(localOrBind, value, in) =>
-            bind(localOrBind, loop(value), boolExpr(in))
-          case lm @ LetMutBool(_, _) =>
-            val (anonMuts, in) = lm.flatten
-            val compiled = in match {
-              case And(_: StringTest[F], _) => CursorBlock.plan(lm).map(cursorBlock)
-              case _ => None
+          case LetBool(name, value, in) =>
+            val slot = vars.next
+            val init = compile(value, vars)
+            (init, compileBool(in, vars.bindEither(name))) match {
+              case (Static(_), result @ Static(_)) => result
+              // A constant body needs no binding, but the initializer can
+              // write cells.
+              case (Dynamic(code), Static(result)) =>
+                Dynamic { frame =>
+                  code.run(frame): Unit
+                  result
+                }
+              case (_, Dynamic(body)) =>
+                val code = codeOf(init)
+                Dynamic { frame =>
+                  frame(slot) = code.run(frame)
+                  body.run(frame)
+                }
             }
-            compiled.getOrElse {
-              val ids = anonMuts.iterator.map(_.ident).toArray
-              val inF = boolExpr(in)
-              Dynamic(scope => inF(scope.letMuts(ids)))
+          case lm @ LetMutBool(_, _) =>
+            val (cells, in) = lm.flatten
+            val block = in match {
+              case And(_: StringTest[F], _) => CursorBlock.plan(lm)
+              case _                        => None
+            }
+            block match {
+              case Some(plan) => Dynamic(cursorBlock(plan, vars))
+              case None       =>
+                val inner = cells.foldLeft(vars)(_.bindMut(_))
+                val body = condOf(compileBool(in, inner))
+                Dynamic { frame =>
+                  clearCells(frame, vars.next, inner.next)
+                  body.run(frame)
+                }
             }
         }
-
-      private def compileAppSpine(app: Expr[F]): Scoped[Value] = {
-        @annotation.tailrec
-        def evaluateStaticTail(
-            stepsRev: List[(Scoped[Value], Scoped[Value])],
-            tail: Scoped[Value]
-        ): Scoped[Value] =
-          (stepsRev, tail) match {
-            case (Nil, _) =>
-              tail
-            case ((Static(fn), Static(arg)) :: rest, Static(right)) =>
-              evaluateStaticTail(
-                rest,
-                Static(fn.applyAll(NonEmptyList.of(arg, right)))
-              )
-            case _ =>
-              val steps = stepsRev.reverse
-              Dynamic { scope =>
-                // Evaluate function and left argument before descending into
-                // the right argument. Apply the functions on the way back out.
-                val valuesRev = steps.foldLeft(List.empty[(Value, Value)]) {
-                  case (acc, (fn, arg)) => (fn(scope), arg(scope)) :: acc
-                }
-                valuesRev.foldLeft(tail(scope)) { case (right, (fn, arg)) =>
-                  fn.applyAll(NonEmptyList.of(arg, right))
-                }
-              }
-          }
-
-        val (stepsRev, tail) =
-          foldApp2(app, List.empty[(Scoped[Value], Scoped[Value])]) { (acc, fn, arg) =>
-            (loop(fn), loop(arg)) :: acc
-          }
-        evaluateStaticTail(stepsRev, loop(tail))
-      }
-
-      private def getMut(scope: Scope, id: Long): Value =
-        scope.muts.get(id).fold {
-          sys.error(s"could not get: $id. ${scope.debugString}")
-        }(_.get())
 
       // Evaluate the function, then its arguments in order.
-      private def compileApp(
-          fn: Scoped[Value],
-          args: NonEmptyList[Scoped[Value]]
-      ): Scoped[Value] = {
-        def dynamic: Scoped[Value] =
-          args match {
-            // most calls have one or two arguments
-            case NonEmptyList(a, Nil) =>
-              Dynamic { s =>
-                val f = fn(s)
-                f.applyAll(NonEmptyList(a(s), Nil))
-              }
-            case NonEmptyList(a, b :: Nil) =>
-              Dynamic { s =>
-                val f = fn(s)
-                val av = a(s)
-                f.applyAll(NonEmptyList(av, b(s) :: Nil))
-              }
-            case _ =>
-              Dynamic { s =>
-                val f = fn(s)
-                f.applyAll(args.map(_(s)))
-              }
-          }
+      private def call(fn: Code, args: NonEmptyList[Code]): Code =
+        args match {
+          case NonEmptyList(a, Nil) =>
+            frame => {
+              val f = fn.run(frame).asFn
+              f(a.run(frame))
+            }
+          case NonEmptyList(a, b :: Nil) =>
+            frame => {
+              val f = fn.run(frame).asFn
+              val av = a.run(frame)
+              f(av, b.run(frame))
+            }
+          case NonEmptyList(a, b :: c :: Nil) =>
+            frame => {
+              val f = fn.run(frame).asFn
+              val av = a.run(frame)
+              val bv = b.run(frame)
+              f(av, bv, c.run(frame))
+            }
+          case _ =>
+            frame => {
+              val f = fn.run(frame).asFn
+              f(args.map(_.run(frame)))
+            }
+        }
 
+      private def construct(cons: ConsExpr, args: NonEmptyList[Code]): Code =
+        cons match {
+          case MakeEnum(index, _, _) =>
+            val variant = Variant(index)
+            args match {
+              case NonEmptyList(a, Nil)      => frame => variant(a.run(frame))
+              case NonEmptyList(a, b :: Nil) =>
+                frame => variant(a.run(frame), b.run(frame))
+              case _ =>
+                val fields = args.iterator.toArray
+                frame => variant.tabulate(fields.length)(i => fields(i).run(frame))
+            }
+          case MakeStruct(_) =>
+            args match {
+              case NonEmptyList(a, b :: Nil) =>
+                frame => ProductValue(a.run(frame), b.run(frame))
+              case _ =>
+                val fields = args.iterator.toArray
+                frame =>
+                  ProductValue.tabulate(fields.length)(i => fields(i).run(frame))
+            }
+          case SuccNat =>
+            val prev = args.head
+            frame => VInt.increment(prev.run(frame))
+          case ZeroNat =>
+            // $COVERAGE-OFF$ zero is not a function
+            sys.error(s"nat/zero applied to ${args.length} arguments")
+            // $COVERAGE-ON$
+        }
+
+      private def compileApp(
+          fn: Expr[F],
+          args: NonEmptyList[CompiledValue],
+          vars: Vars
+      ): CompiledValue = {
+        val constants = args.traverse {
+          case Static(a)  => Some(a)
+          case Dynamic(_) => None
+        }
         fn match {
-          case Static(f) =>
-            args
-              .traverse {
-                case Static(a)  => Some(a)
-                case Dynamic(_) => None
-              }
-              .fold(dynamic)(as => Static(f.applyAll(as)))
-          case Dynamic(_) => dynamic
+          case cons: ConsExpr =>
+            constants.fold(Dynamic(construct(cons, args.map(codeOf(_))))) {
+              values => Static(makeCons(cons).applyAll(values))
+            }
+          case _ =>
+            (compile(fn, vars), constants) match {
+              // This can take a long time, and this code might never run.
+              case (Static(f), Some(values)) =>
+                Dynamic(new Once(f.applyAll(values)))
+              case (f, _) =>
+                Dynamic(call(codeOf(f), args.map(codeOf(_))))
+            }
         }
       }
 
-      def loop(me: Expr[F]): Scoped[Value] =
+      // Compiling or running longer spines as nested calls could overflow the
+      // stack.
+      private val maxNestedSpine = 32
+
+      // stepsRev has the functions and left arguments, innermost first.
+      @annotation.tailrec
+      private def compileSpine(
+          stepsRev: List[(Expr[F], CompiledValue)],
+          size: Int,
+          tail: CompiledValue,
+          vars: Vars
+      ): CompiledValue =
+        (stepsRev, tail) match {
+          case (Nil, _)                                                 => tail
+          case ((fn: ConsExpr, arg @ Static(_)) :: rest, Static(_)) =>
+            compileSpine(rest, size - 1, compileApp(fn, NonEmptyList(arg, tail :: Nil), vars), vars)
+          case ((fn, arg) :: rest, _) if size <= maxNestedSpine =>
+            compileSpine(rest, size - 1, compileApp(fn, NonEmptyList(arg, tail :: Nil), vars), vars)
+          case _ =>
+            val steps = stepsRev.reverse
+            val fns = steps.iterator.map { case (fn, _) => codeOf(compile(fn, vars)) }.toArray
+            val args = steps.iterator.map { case (_, arg) => codeOf(arg) }.toArray
+            val last = codeOf(tail)
+            Dynamic { frame =>
+              // Evaluate function and left argument before descending into
+              // the right argument. Apply the functions on the way back out.
+              val fnValues = new Array[Value](fns.length)
+              val argValues = new Array[Value](fns.length)
+              var i = 0
+              while (i < fns.length) {
+                fnValues(i) = fns(i).run(frame)
+                argValues(i) = args(i).run(frame)
+                i += 1
+              }
+              var result = last.run(frame)
+              while (i > 0) {
+                i -= 1
+                result = fnValues(i).asFn(argValues(i), result)
+              }
+              result
+            }
+        }
+
+      private def compileSwitch(
+          switch: SwitchVariant[F],
+          vars: Vars
+      ): CompiledValue = {
+        val on = codeOf(compile(switch.on, vars))
+        val size = switch.famArities.length
+        val default = switch.default.map(d => codeOf(compile(d, vars)))
+        // Keep variant dispatch O(1) while preserving explicit default fallback.
+        val branches = Array.tabulate[Code](size) { variant =>
+          default.getOrElse { _ =>
+            throw new IllegalStateException(
+              s"SwitchVariant missing case for variant=$variant in family size=$size"
+            )
+          }
+        }
+        switch.cases.iterator.foreach { case (variant, branch) =>
+          branches(variant) = codeOf(compile(branch, vars))
+        }
+
+        Dynamic { frame =>
+          val variant = on.run(frame).asSum.variant
+          if ((variant >= 0) && (variant < size)) branches(variant).run(frame)
+          else
+            throw new IllegalStateException(
+              s"SwitchVariant variant out of bounds: variant=$variant, family size=$size"
+            )
+        }
+      }
+
+      private def compile(me: Expr[F], vars: Vars): CompiledValue =
         me match {
-          case fn: Lambda[F] if isIdentity(fn) =>
-            Static(FnValue.identity)
-          case Lambda(Nil, None, args, res) =>
-            val resFn = loop(res)
-            // we can allocate once if there is no closure
-            val scope1 = Scope.empty()
-            val fn = FnValue { argV =>
-              val scope2 = scope1.letAll(args, argV)
-              resFn(scope2)
-            }
-            Static(fn)
-          case Lambda(caps, None, args, res) =>
-            val resFn = loop(res)
-            val capScoped = caps.map(loop).toVector
-            Dynamic { scope =>
-              val valuesInScope = capScoped.map(scoped => scoped(scope))
-              // now we ignore the scope after reading from it
-              val scope1 = Scope.capture(valuesInScope, scope.extra)
-
-              // hopefully optimization/normalization has lifted anything
-              // that doesn't depend on argV above this lambda
-              FnValue { argV =>
-                val scope2 = scope1.letAll(args, argV)
-                resFn(scope2)
-              }
-            }
-          case Lambda(caps, Some(name), args, res) =>
-            val resFn = loop(res)
-            val capScoped = caps.map(loop).toVector
-            Dynamic { scope =>
-              val valuesInScope = capScoped.map(scoped => scoped(scope))
-
-              // The function reads scope1 only when it is called, after fn
-              // is initialized, so the recursive name can hold fn itself.
-              lazy val scope1: Scope = Scope
-                .capture(valuesInScope)
-                .let(name, fn)
-
-              // hopefully optimization/normalization has lifted anything
-              // that doesn't depend on argV above this lambda
-              lazy val fn: Value = FnValue { argV =>
-                val scope2 = scope1.letAll(args, argV)
-                resFn(scope2)
-              }
-
-              fn
-            }
+          case fn: Lambda[F] =>
+            if (isIdentity(fn)) Static(FnValue.identity)
+            else compileLambda(fn, vars)
           case WhileExpr(cond, effect, result) =>
-            val condF = boolExpr(cond)
-            val effectF = loop(effect)
-
             // conditions are never static
             // or a previous optimization/normalization
             // has failed
-            Dynamic { (scope: Scope) =>
-              var c = condF(scope)
-              while (c) {
-                effectF(scope): Unit
-                c = condF(scope)
+            val condC = condOf(compileBool(cond, vars))
+            val effectC = codeOf(compile(effect, vars))
+            val slot = vars.slot(result)
+            Dynamic { frame =>
+              while (condC.run(frame)) {
+                effectC.run(frame): Unit
               }
-              getMut(scope, result.ident)
+              frame(slot)
             }
           case Global(f, p, n) =>
-            val res = resolve(f, p, n)
-
             // this has to be lazy because it could be
             // in this package, which isn't complete yet
-            Dynamic((_: Scope) => res.value)
-          case Local(b)        => Dynamic(_.locals.get(b))
-          case LocalAnon(a)    =>
-            Dynamic { s =>
-              s.anon.get(a).fold {
-                sys.error(s"could not get: $a. ${s.debugString}")
-              }(v => v)
-            }
-          case LocalAnonMut(m) => Dynamic(getMut(_, m))
-          case ClosureSlot(idx) => Dynamic(_.slots(idx))
+            Dynamic(new Once(resolve(f, p, n).value))
+          case c: Capture =>
+            val slot = vars.slot(c)
+            Dynamic(frame => frame(slot))
+          case m: LocalAnonMut =>
+            val slot = vars.slot(m)
+            Dynamic(frame => frame(slot))
           case StringSlice(str, start, end) =>
-            val subject = stringAt(str)
-            val i = offset(start)
-            val j = end.map(offset)
-            Dynamic { s =>
-              val text = subject(s)
-              Str(text.substring(i(s), j.fold(text.length)(_(s))))
+            val subject = stringAt(str, vars)
+            val i = position(start, vars, Map.empty)
+            val j = end.map(position(_, vars, Map.empty))
+            Dynamic { frame =>
+              val text = subject.run(frame)
+              val scratch = Array.emptyIntArray
+              Str(
+                text.substring(
+                  i.run(frame, scratch),
+                  j.fold(text.length)(_.run(frame, scratch))
+                )
+              )
             }
           case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
-            compileAppSpine(app)
-          case App(expr, args)  =>
+            val ((stepsRev, size), tail) =
+              foldApp2(app, (List.empty[(Expr[F], CompiledValue)], 0)) {
+                case ((acc, size), fn, arg) =>
+                  ((fn, compile(arg, vars)) :: acc, size + 1)
+              }
+            compileSpine(stepsRev, size, compile(tail, vars), vars)
+          case App(fn, args) =>
             // TODO: App(lambda(while
             // can be optimized into a while
             // loop, but there isn't any prior optimization
             // that would do this.... maybe it should
             // be in Matchless
-            compileApp(loop(expr), args.map(loop(_)))
-          case Let(localOrBind, value, in) =>
-            bind(localOrBind, loop(value), loop(in))
+            compileApp(fn, args.map(compile(_, vars)), vars)
+          case Let(name, value, in) =>
+            val slot = vars.next
+            val init = compile(value, vars)
+            (init, compile(in, vars.bindEither(name))) match {
+              case (Static(_), result @ Static(_)) => result
+              // as in LetBool
+              case (Dynamic(code), Static(result)) =>
+                Dynamic { frame =>
+                  code.run(frame): Unit
+                  result
+                }
+              case (_, Dynamic(body)) =>
+                val code = codeOf(init)
+                Dynamic { frame =>
+                  frame(slot) = code.run(frame)
+                  body.run(frame)
+                }
+            }
           case lm @ LetMut(_, _) =>
-            val (anonMuts, in) = lm.flatten
-            val ids = anonMuts.iterator.map(_.ident).toArray
-            val inF = loop(in)
-            Dynamic { (scope: Scope) =>
-              // we make sure there is
-              // a value that will show up
-              // strange in tests,
-              // for an optimization we could
-              // avoid this
-              val scope1 = scope.letMuts(ids)
-              inF(scope1)
+            val (cells, in) = lm.flatten
+            val inner = cells.foldLeft(vars)(_.bindMut(_))
+            val body = codeOf(compile(in, inner))
+            Dynamic { frame =>
+              clearCells(frame, vars.next, inner.next)
+              body.run(frame)
             }
-          case Literal(lit) =>
-            Static(Value.fromLit(lit))
-          case CursorZero => Static(cursorZero)
+          case Literal(lit)    => Static(Value.fromLit(lit))
+          case CursorZero      => Static(cursorZero)
           case If(cond, thenExpr, elseExpr) =>
-            val condF = boolExpr(cond)
-            // compile each branch at most once, and only if needed
-            lazy val thenF = loop(thenExpr)
-            lazy val elseF = loop(elseExpr)
-
-            condF match {
-              case Static(true)  => thenF
-              case Static(false) => elseF
-              case _             =>
-                Dynamic { (scope: Scope) =>
-                  if (condF(scope)) thenF(scope)
-                  else elseF(scope)
+            compileBool(cond, vars) match {
+              case Static(true)   => compile(thenExpr, vars)
+              case Static(false)  => compile(elseExpr, vars)
+              case Dynamic(condC) =>
+                val thenC = codeOf(compile(thenExpr, vars))
+                val elseC = codeOf(compile(elseExpr, vars))
+                Dynamic { frame =>
+                  if (condC.run(frame)) thenC.run(frame)
+                  else elseC.run(frame)
                 }
             }
-          case SwitchVariant(on, famArities, cases, default) =>
-            val onF = loop(on)
-            // Keep variant dispatch O(1) while preserving explicit default fallback.
-            val caseFns =
-              Array.fill[Option[Scoped[Value]]](famArities.length)(None)
-            cases.iterator.foreach { case (variant, branch) =>
-              caseFns(variant) = Some(loop(branch))
-            }
-            lazy val defaultF = default.map(loop)
-
-            Dynamic { (scope: Scope) =>
-              val variant = onF(scope).asSum.variant
-              if ((variant >= 0) && (variant < caseFns.length)) {
-                caseFns(variant) match {
-                  case Some(fn) => fn(scope)
-                  case None     =>
-                    defaultF match {
-                      case Some(df) => df(scope)
-                      case None     =>
-                        throw new IllegalStateException(
-                          s"SwitchVariant missing case for variant=$variant in family size=${caseFns.length}"
-                        )
-                    }
-                }
-              } else {
-                throw new IllegalStateException(
-                  s"SwitchVariant variant out of bounds: variant=$variant, family size=${caseFns.length}"
-                )
-              }
-            }
+          case switch: SwitchVariant[F]     => compileSwitch(switch, vars)
           case Always.SetChain(muts, expr) =>
-            val values = muts.map { case (m, e) => (m, loop(e)) }
-            val exprF = loop(expr)
-
-            Dynamic { scope =>
-              values.iterator.foreach { case (m, e) =>
-                val ev = e(scope)
-                scope.updateMut(m.ident, ev)
+            val slots = muts.iterator.map { case (m, _) => vars.slot(m) }.toArray
+            val values =
+              muts.iterator.map { case (_, e) => codeOf(compile(e, vars)) }.toArray
+            val result = codeOf(compile(expr, vars))
+            Dynamic { frame =>
+              var i = 0
+              while (i < slots.length) {
+                frame(slots(i)) = values(i).run(frame)
+                i += 1
               }
-
-              exprF(scope)
+              result.run(frame)
             }
           case Always(cond, expr) =>
-            val condF = boolExpr(cond)
-            val exprF = loop(expr)
-
-            Applicative[Scoped].map2(condF, exprF) { (cond, res) =>
-              assert(cond)
-              res
+            val condC = condOf(compileBool(cond, vars))
+            val result = codeOf(compile(expr, vars))
+            Dynamic { frame =>
+              assert(condC.run(frame))
+              result.run(frame)
             }
-          case GetEnumElement(expr, v, idx, _, _) =>
-            loop(expr).mapI { e =>
-              val sum = e.asSum
-              // we could assert e.asSum.variant == v
+          case GetEnumElement(expr, variant, idx, _, _) =>
+            mapValue(compile(expr, vars)) { v =>
+              val sum = v.asSum
               // we can comment this out when bugs
               // are fixed
-              assert(sum.variant == v)
-              sum.value.get(idx)
+              assert(sum.variant == variant)
+              sum.get(idx)
             }
-
           case GetStructElement(expr, idx, _) =>
-            loop(expr).mapI(_.asProduct.get(idx))
+            mapValue(compile(expr, vars))(v => v.asProduct.get(idx))
           case PrevNat(expr) =>
-            loop(expr).mapI { bv =>
-              Value.VInt.decrement(bv)
-            }
+            mapValue(compile(expr, vars))(v => VInt.decrement(v))
           case cons: ConsExpr =>
-            val c = makeCons(cons)
-            Static(c)
+            Static(makeCons(cons))
         }
-
     }
   }
 }

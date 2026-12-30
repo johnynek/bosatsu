@@ -41,7 +41,7 @@ private[bosatsu] object JvmCommands {
 
   private def prepared(cmd: Value): Either[Value, ProcessBuilder] =
     cmd match {
-      case Value.Tuple(List(program, args, cwd, replace, VList(edits))) =>
+      case Value.Tuple(program, args, cwd, replace, VList(edits)) =>
         for {
           builder <- command(program, args)
           dir <- asOptionJavaPath(cwd, "command cwd")
@@ -59,9 +59,9 @@ private[bosatsu] object JvmCommands {
             val env = builder.environment()
             if (clear) env.clear()
             edits.foreach {
-              case Value.Tuple(List(Str(key), VOption(Some(Str(value))))) =>
+              case Value.Tuple(Str(key), VOption(Some(Str(value)))) =>
                 val _ = env.put(key, value)
-              case Value.Tuple(List(Str(key), VOption(None))) =>
+              case Value.Tuple(Str(key), VOption(None)) =>
                 val _ = env.remove(key)
               case _ => throw new IllegalArgumentException("invalid environment edit")
             }
@@ -125,7 +125,7 @@ private[bosatsu] object JvmCommands {
       val started = System.nanoTime()
       launch {
         (in, config) match {
-          case (VOption(data), Value.Tuple(List(total, idle, VInt(grace), VInt(cap)))) =>
+          case (VOption(data), Value.Tuple(total, idle, VInt(grace), VInt(cap))) =>
             prepared(c).map { builder =>
               val capture = new Capture(started, timeout(total), timeout(idle), nanos(grace), cap.intValue)
               val bytes = data.map {

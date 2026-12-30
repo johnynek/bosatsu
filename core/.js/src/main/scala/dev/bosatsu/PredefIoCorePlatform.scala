@@ -1,6 +1,5 @@
 package dev.bosatsu
 
-import cats.data.NonEmptyList
 import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
 import java.math.BigInteger
 import scala.annotation.unused
@@ -330,7 +329,7 @@ private[bosatsu] object PredefIoCorePlatform {
     SumValue(
       ProgTagEffect,
       ProductValue.fromList(
-        arg :: FnValue { case NonEmptyList(a, _) => fn(a) } :: Nil
+        arg :: FnValue.fn1(fn) :: Nil
       )
     )
 
@@ -342,10 +341,10 @@ private[bosatsu] object PredefIoCorePlatform {
     prog_effect(
       Value.Tuple(a, b),
       {
-        case p: ProductValue if p.values.length == 2 =>
+        case p: ProductValue if p.size == 2 =>
           fn(p.get(0), p.get(1))
         case other =>
-          sys.error(s"invalid effect2 payload: $other")
+          sys.error(s"invalid effect2 payload: ${other.show}")
       }
     )
 
@@ -358,10 +357,10 @@ private[bosatsu] object PredefIoCorePlatform {
     prog_effect(
       Value.Tuple(a, b, c),
       {
-        case p: ProductValue if p.values.length == 3 =>
+        case p: ProductValue if p.size == 3 =>
           fn(p.get(0), p.get(1), p.get(2))
         case other =>
-          sys.error(s"invalid effect3 payload: $other")
+          sys.error(s"invalid effect3 payload: ${other.show}")
       }
     )
 
@@ -443,11 +442,8 @@ private[bosatsu] object PredefIoCorePlatform {
 
   private def asBool(v: Value): Either[Value, Boolean] =
     v match {
-      case s: SumValue if s.variant == 1 && (s.value == UnitValue) =>
-        Right(true)
-      case s: SumValue if s.variant == 0 && (s.value == UnitValue) =>
-        Right(false)
-      case _ =>
+      case VBool(b) => Right(b)
+      case _        =>
         Left(ioerror_invalid_argument("expected Bool"))
     }
 
@@ -1013,7 +1009,7 @@ private[bosatsu] object PredefIoCorePlatform {
         Left(ioerror_known(IOErrorTagUnsupported, "private creation"))
       case 0 => Right(if (isDir) 448 else 384)
       case _ =>
-        asPosixModeBits(value.asSum.value.get(0), "creation mode").flatMap {
+        asPosixModeBits(value.asSum.get(0), "creation mode").flatMap {
           bits =>
             if (bits <= 511) Right(bits)
             else Left(ioerror_known(IOErrorTagUnsupported, "special mode bits"))
@@ -1039,7 +1035,7 @@ private[bosatsu] object PredefIoCorePlatform {
         s"$op(path=$p, mode=<invalid OpenMode>): invalid OpenMode value"
       )
       bits <-
-        if (tag >= 4) creationBits(mode.asSum.value.get(0), false) else Right(0)
+        if (tag >= 4) creationBits(mode.asSum.get(0), false) else Right(0)
       h <-
         if (
           !follow && (isNodeWindows || js.isUndefined(
@@ -1424,13 +1420,13 @@ private[bosatsu] object PredefIoCorePlatform {
       prog_effect(
         Value.Tuple(src, dst, chunkSize, maxTotal),
         {
-          case p: ProductValue if p.values.length == 4 =>
+          case p: ProductValue if p.size == 4 =>
             core_copy_bytes_impl(p.get(0), p.get(1), p.get(2), p.get(3)) match {
               case Right(count) => PredefImpl.prog_pure(VInt(count))
               case Left(err)    => PredefImpl.prog_raise_error(err)
             }
           case other =>
-            sys.error(s"invalid effect payload for copy_bytes: $other")
+            sys.error(s"invalid effect payload for copy_bytes: ${other.show}")
         }
       )
 

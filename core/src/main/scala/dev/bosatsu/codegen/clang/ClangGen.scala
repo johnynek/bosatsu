@@ -430,7 +430,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
   }
 
   private val env = Impl.Env.impl
-  private val deps = {
+  private lazy val deps = {
     import env._
     val layouts = workers.valuesIterator.map(_.layout).toList.distinct.sortBy(_.size)
     layouts.traverse_(l => appendStatement(l.definition)) *>

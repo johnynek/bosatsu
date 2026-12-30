@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value.{ExternalValue, Str, Tuple, VInt, VOption}
+import EqCompare.given
 import java.nio.charset.CharacterCodingException
 import java.nio.file.{Files, NoSuchFileException, Path, Paths}
 
@@ -14,13 +15,13 @@ class JvmSystemTest extends munit.FunSuite {
   private def success(prog: Value): Value =
     UnownedEffect(prog) match {
       case Right(value) => value
-      case Left(err)    => fail(s"expected success, got error: $err")
+      case Left(err)    => fail(s"expected success, got error: ${err.show}")
     }
 
   private def asPath(value: Value): Path =
     value match {
       case ExternalValue(b: PredefImpl.BytesValue) => JvmPathBytes.toPath(b)
-      case other => fail(s"expected a Path value, found: $other")
+      case other => fail(s"expected a Path value, found: ${other.show}")
     }
 
   test("home_dir takes the variable before user.home") {
@@ -130,14 +131,14 @@ class JvmSystemTest extends munit.FunSuite {
     success(JvmSystem.homeDir) match {
       case VOption(Some(home)) => assert(asPath(home).isAbsolute)
       case VOption(None)       => ()
-      case other               => fail(s"expected an Option, found: $other")
+      case other               => fail(s"expected an Option, found: ${other.show}")
     }
   }
 
   test("hostname is not empty") {
     success(JvmSystem.hostname) match {
       case Str(name) => assert(name.nonEmpty)
-      case other     => fail(s"expected a String, found: $other")
+      case other     => fail(s"expected a String, found: ${other.show}")
     }
   }
 
@@ -145,23 +146,23 @@ class JvmSystemTest extends munit.FunSuite {
     success(JvmSystem.processId) match {
       case VInt(pid) =>
         assertEquals(pid.longValueExact, ProcessHandle.current().pid())
-      case other => fail(s"expected an Int, found: $other")
+      case other => fail(s"expected an Int, found: ${other.show}")
     }
   }
 
   test("available_parallelism is at least one") {
     success(JvmSystem.availableParallelism) match {
       case VInt(cpus) => assert(cpus.signum > 0, cpus.toString)
-      case other      => fail(s"expected an Int, found: $other")
+      case other      => fail(s"expected an Int, found: ${other.show}")
     }
   }
 
   test("native_platform is os.name and os.arch") {
     success(JvmSystem.nativePlatform) match {
-      case Tuple(List(Str(os), Str(arch))) =>
+      case Tuple(Str(os), Str(arch)) =>
         assertEquals(os, System.getProperty("os.name"))
         assertEquals(arch, System.getProperty("os.arch"))
-      case other => fail(s"expected two Strings, found: $other")
+      case other => fail(s"expected two Strings, found: ${other.show}")
     }
   }
 }

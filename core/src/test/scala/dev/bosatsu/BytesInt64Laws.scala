@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import Value.*
+import EqCompare.given
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -14,18 +15,18 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       .withMinSuccessfulTests(if (Platform.isScalaJvm) 2000 else 200)
 
   private def int64(value: Long): Value =
-    ExternalValue(java.lang.Long.valueOf(value))
+    VInt64(value)
 
   private def int64Value(value: Value): Long =
     value match {
       case ExternalValue(v: java.lang.Long) => v.longValue
-      case other                            => fail(s"expected Int64 value, found: $other")
+      case other                            => fail(s"expected Int64 value, found: ${other.show}")
     }
 
   private def int64Option(value: Value): Option[Long] =
     value match {
       case VOption(found) => found.map(int64Value)
-      case other          => fail(s"expected Option[Int64], found: $other")
+      case other          => fail(s"expected Option[Int64], found: ${other.show}")
     }
 
   private def bytesValue(values: Vector[Byte]): Value =
@@ -40,7 +41,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       case ExternalValue(bytes: PredefImpl.BytesValue) =>
         Vector.tabulate(bytes.len)(idx => bytes.data(bytes.offset + idx))
       case other =>
-        fail(s"expected bytes value, found: $other")
+        fail(s"expected bytes value, found: ${other.show}")
     }
 
   // What reading a byte gives: its unsigned value, from 0 through 255.
@@ -290,7 +291,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val got = PredefImpl.utf8_Char_at(value, int64(idx)) match {
         case VOption(None)            => None
         case VOption(Some(Str(char))) => Some(char)
-        case other                    => fail(s"expected Option[Char], found: $other")
+        case other                    => fail(s"expected Option[Char], found: ${other.show}")
       }
       assertEquals(got, starts.get(idx))
     }
@@ -320,7 +321,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     def assertOutOfMemory(operation: String)(result: => Value): Unit =
       try {
         val value = result
-        fail(s"$operation returned $value for a length no Bytes can have")
+        fail(s"$operation returned ${value.show} for a length no Bytes can have")
       } catch {
         case err: OutOfMemoryError =>
           assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)

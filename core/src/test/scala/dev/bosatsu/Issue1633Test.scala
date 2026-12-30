@@ -1,6 +1,7 @@
 package dev.bosatsu
 
 import dev.bosatsu.matchless.FromTypedExpr
+import EqCompare.given
 import cats.Order
 
 class Issue1633Test extends munit.FunSuite with ParTest {

@@ -1,5 +1,6 @@
 package dev.bosatsu
 
+import dev.bosatsu.EqCompare.given
 import dev.bosatsu.matchless.{BuiltinCompareDomain, CompareRel}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.ShowEdn
@@ -16,7 +17,7 @@ class Int64LiteralTest extends munit.ScalaCheckSuite {
       assertEquals(Lit.parser.parseAll(text), Right(lit))
       assertEquals(Type.getTypeOf(lit), Int64Intrinsics.int64Type)
       assertEquals(lit.unboxToAny, n: Any)
-      assertEquals(Value.fromLit(lit), Value.ExternalValue(PredefImpl.Int64Value(n)))
+      assertEquals(Value.fromLit(lit), Value.VInt64(n))
       val encoded = ProtoConverter.litToProto(lit)
       assertNotEquals(encoded, ProtoConverter.litToProto(Lit.Integer(n)))
       assertEquals(ProtoConverter.litFromProto(encoded).get, lit)
