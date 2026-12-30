@@ -911,16 +911,24 @@ static inline _Bool bsts_width_in_range(int64_t idx, size_t len, size_t width) {
   return idx >= 0 && len >= width && (uint64_t)idx <= (uint64_t)(len - width);
 }
 
-// These loads require 4 or 8 readable bytes. Check the visible length
+// These loads require 2, 4 or 8 readable bytes. Check the visible length
 // with bsts_width_in_range before forming the pointer into a Bytes view.
 // Shifting individual bytes works at any alignment on either byte order.
 // Compilers can use one load with a byte swap when the orders differ.
+static inline uint16_t bsts_load_le16(const uint8_t* p) {
+  return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static inline uint16_t bsts_load_be16(const uint8_t* p) {
+  return (uint16_t)(p[1] | ((uint16_t)p[0] << 8));
+}
+
 static inline uint32_t bsts_load_le32(const uint8_t* p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+  return (uint32_t)bsts_load_le16(p) | ((uint32_t)bsts_load_le16(p + 2) << 16);
 }
 
 static inline uint32_t bsts_load_be32(const uint8_t* p) {
-  return (uint32_t)p[3] | ((uint32_t)p[2] << 8) | ((uint32_t)p[1] << 16) | ((uint32_t)p[0] << 24);
+  return (uint32_t)bsts_load_be16(p + 2) | ((uint32_t)bsts_load_be16(p) << 16);
 }
 
 static inline uint64_t bsts_load_le64(const uint8_t* p) {

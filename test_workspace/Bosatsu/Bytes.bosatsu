@@ -28,10 +28,14 @@ export (
   get_map_Bytes,
   get_or_Bytes,
   get_Bytes,
+  get_le16_Bytes,
+  get_be16_Bytes,
   get_le32_Bytes,
   get_be32_Bytes,
   get_le64_Bytes,
   get_be64_Bytes,
+  get_le16_or_Bytes,
+  get_be16_or_Bytes,
   get_le32_or_Bytes,
   get_be32_or_Bytes,
   get_le64_map_Bytes,
@@ -116,6 +120,16 @@ external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn:
 # `default(idx)` if `idx` is out of range. `default` is called only in that
 # case.
 external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+
+# Reads two bytes starting at `idx` as an unsigned little-endian number.
+# The bytes 1 and 2 give 0x0201. Returns `default` unless both bytes are
+# in range. A value outside 0 through 0xffff, such as `-1i64`, marks a miss.
+external def get_le16_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
+
+# Reads two bytes starting at `idx` as an unsigned big-endian number.
+# The bytes 1 and 2 give 0x0102. Returns `default` unless both bytes are
+# in range. A value outside 0 through 0xffff, such as `-1i64`, marks a miss.
+external def get_be16_or_Bytes(bytes: Bytes, idx: Int64, default: Int64) -> Int64
 
 # Reads the four bytes of `bytes` that start at `idx` as one little-endian
 # number: the byte at `idx` is the least significant. The bytes 1, 2, 3 and
@@ -237,25 +251,35 @@ external def utf8_Char_at(bytes: Bytes, idx: Int64) -> Option[Char]
 def eq_Bytes(left: Bytes, right: Bytes) -> Bool:
   cmp_Bytes(left, right) matches EQ
 
-# Checked reads return None unless all four or eight bytes are in range.
-# A 32-bit read is unsigned, so the negative fallback is unambiguous.
-def checked32(value: Int64) -> Option[Int64]:
+# Both 16-bit and 32-bit reads are unsigned, so a negative fallback is
+# unambiguous.
+def checked_unsigned(value: Int64) -> Option[Int64]:
   if cmp_Int64(value, 0i64) matches LT: None
   else: Some(value)
+
+# Reads two bytes starting at `idx` in little-endian order. Returns `Some`
+# of a number from 0 through 0xffff, or `None` unless both bytes are in range.
+def get_le16_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
+  checked_unsigned(get_le16_or_Bytes(bytes, idx, -1i64))
+
+# Reads two bytes starting at `idx` in big-endian order. Returns `Some`
+# of a number from 0 through 0xffff, or `None` unless both bytes are in range.
+def get_be16_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
+  checked_unsigned(get_be16_or_Bytes(bytes, idx, -1i64))
 
 # Reads the four bytes of `bytes` that start at `idx` as one little-endian
 # number: the byte at `idx` is the least significant. Returns `Some` of a
 # number from 0 through 0xffffffff, or `None` if the four bytes are not all
 # in range.
 def get_le32_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
-  checked32(get_le32_or_Bytes(bytes, idx, -1i64))
+  checked_unsigned(get_le32_or_Bytes(bytes, idx, -1i64))
 
 # Reads the four bytes of `bytes` that start at `idx` as one big-endian
 # number: the byte at `idx` is the most significant. Returns `Some` of a
 # number from 0 through 0xffffffff, or `None` if the four bytes are not all
 # in range.
 def get_be32_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
-  checked32(get_be32_or_Bytes(bytes, idx, -1i64))
+  checked_unsigned(get_be32_or_Bytes(bytes, idx, -1i64))
 
 # Reads the eight bytes of `bytes` that start at `idx` as the bits of one
 # `Int64`, in little-endian order: the byte at `idx` is the least
@@ -309,8 +333,7 @@ wide = 4294967297i64
 words = int_List_to_Bytes([1, 2, 3, 4, 5, 6, 7, 8, 255, 128])
 # The eight bytes 2 through 255.
 words_view = slice_Bytes(words, 1i64, 9i64)
-# Nine bytes of 255: every 64-bit read is -1, and every 32-bit read is
-# 0xffffffff.
+# Nine bytes of 255 give -1 at 64 bits, 0xffffffff at 32 and 0xffff at 16.
 ones = tabulate_Bytes(9i64, _ -> 255i64)
 miss = -1i64
 utf8_sample = string_to_utf8_Bytes("Aé🙂")
@@ -369,6 +392,19 @@ tests = TestSuite("Bytes tests", [
   Assertion(eq_Int64(get_or_Bytes(view, max_value_Int64, i -> i), max_value_Int64), "highest index misses"),
   Assertion(eq_Bytes(slice_Bytes(base, 2i64, 4i64), needle), "equal slices"),
   Assertion(eq_Bytes(view, needle) matches False, "different bytes"),
+  Assertion(get_le16_Bytes(words_view, 0i64) matches Some(0x0302i64), "le16 at the start of a slice"),
+  Assertion(get_be16_Bytes(words_view, 6i64) matches Some(0x08ffi64), "be16 at the end of a slice"),
+  Assertion(get_le16_Bytes(ones, 0i64) matches Some(0xffffi64), "le16 is unsigned"),
+  Assertion(get_be16_Bytes(ones, 0i64) matches Some(0xffffi64), "be16 is unsigned"),
+  Assertion(get_le16_Bytes(words_view, 7i64) matches None, "le16 stops at the slice boundary"),
+  Assertion(get_be16_Bytes(words, -1i64) matches None, "be16 below zero"),
+  Assertion(get_le16_or_Bytes(words, 8i64, miss) matches 0x80ffi64, "le16 of the last two bytes"),
+  Assertion(get_be16_or_Bytes(words, 8i64, miss) matches 0xff80i64, "be16 of the last two bytes"),
+  Assertion(get_le16_or_Bytes(needle, 0i64, miss) matches 0x0403i64, "le16 of exactly two bytes"),
+  Assertion(get_be16_or_Bytes(needle, 1i64, 7i64) matches 7i64, "be16 returns the given default with one byte left"),
+  Assertion(get_le16_or_Bytes(words, wide, miss) matches -1i64, "le16 index is not narrowed"),
+  Assertion(get_be16_or_Bytes(words, max_value_Int64, miss) matches -1i64, "be16 highest index misses"),
+  Assertion(get_le16_or_Bytes(empty_Bytes, 0i64, miss) matches -1i64, "le16 of empty misses"),
   Assertion(get_le32_Bytes(words_view, 0i64) matches Some(0x05040302i64), "checked le32 on slice"),
   Assertion(get_be32_Bytes(words_view, 4i64) matches Some(0x060708ffi64), "checked be32 at end"),
   Assertion(get_le32_Bytes(ones, 0i64) matches Some(0xffffffffi64), "checked le32 is unsigned"),

@@ -897,7 +897,7 @@ def get_or_Bytes(bytes_value, idx, default):
     return default(idx)
 
 # The `width` bytes that start at idx as one number, or None when they are
-# not all in range. Four bytes are unsigned. Eight are the bits of an
+# not all in range. Two and four bytes are unsigned. Eight are the bits of an
 # Int64, so they are read as signed.
 def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
     b = _as_bosatsu_bytes(bytes_value)
@@ -911,8 +911,15 @@ def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
         )
     return None
 
-# A 32-bit read is 0 through 0xffffffff, so a default outside that range
-# marks a miss.
+# A negative default marks a miss for either unsigned width.
+def get_le16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "little")
+    return default if number is None else number
+
+def get_be16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "big")
+    return default if number is None else number
+
 def get_le32_or_Bytes(bytes_value, idx, default):
     number = _read_fixed_Bytes(bytes_value, idx, 4, "little")
     return default if number is None else number

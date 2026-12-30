@@ -120,6 +120,8 @@
     cmp_Bytes: ProgExt.cmp_Bytes,
     get_map_Bytes: ProgExt.get_map_Bytes,
     get_or_Bytes: ProgExt.get_or_Bytes,
+    get_le16_or_Bytes: ProgExt.get_le16_or_Bytes,
+    get_be16_or_Bytes: ProgExt.get_be16_or_Bytes,
     get_le32_or_Bytes: ProgExt.get_le32_or_Bytes,
     get_be32_or_Bytes: ProgExt.get_be32_or_Bytes,
     get_le64_map_Bytes: ProgExt.get_le64_map_Bytes,

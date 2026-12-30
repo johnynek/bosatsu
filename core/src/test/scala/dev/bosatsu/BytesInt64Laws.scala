@@ -128,7 +128,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       default <- Gen.oneOf(Gen.const(-1L), Gen.choose(Long.MinValue, Long.MaxValue))
     } yield (values.toVector, start, end, idx, default)
 
-  test("the 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
+  test("the 16, 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
     forAll(genWordCase) { case (values, start, end, idx, default) =>
       val sliced =
         PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
@@ -145,19 +145,21 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
           )
         } else None
 
-      // A 32-bit read is 0 through 0xffffffff, and a miss is the default
-      // it was given, whatever that is.
+      // Two and four bytes are unsigned. A miss returns the given default.
       List(
-        (false, PredefImpl.get_le32_or_Bytes),
-        (true, PredefImpl.get_be32_or_Bytes)
-      ).foreach { case (isBig, reader) =>
+        (2, false, PredefImpl.get_le16_or_Bytes),
+        (2, true, PredefImpl.get_be16_or_Bytes),
+        (4, false, PredefImpl.get_le32_or_Bytes),
+        (4, true, PredefImpl.get_be32_or_Bytes)
+      ).foreach { case (width, isBig, reader) =>
         val got = int64Value(reader(sliced, int64(idx), int64(default)))
-        model(4, isBig) match {
+        val bits = width * 8
+        model(width, isBig) match {
           case Some(value) =>
-            assertEquals(got, value, s"32 bits, big endian $isBig")
-            assert(0L <= got && got <= 0xffffffffL, got.toString)
+            assertEquals(got, value, s"$bits bits, big endian $isBig")
+            assert(0L <= got && got < (1L << bits), got.toString)
           case None =>
-            assertEquals(got, default, s"32 bits, big endian $isBig")
+            assertEquals(got, default, s"$bits bits, big endian $isBig")
         }
       }
 

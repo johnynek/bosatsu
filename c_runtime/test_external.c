@@ -161,6 +161,9 @@ int main(void) {
   assert(!bsts_index_in_range(INT64_MAX, array->len));
   assert(bsts_width_in_range(0, view.len, 8) && !bsts_width_in_range(1, view.len, 8));
   assert(!bsts_width_in_range(INT64_MAX, view.len, 4));
+  assert(bsts_width_in_range(6, view.len, 2) && !bsts_width_in_range(7, view.len, 2));
+  assert(bsts_load_le16(view.data + 6) == UINT16_C(0x0807));
+  assert(bsts_load_be16(view.data + 6) == UINT16_C(0x0708));
   assert(bsts_load_le32(view.data) == UINT32_C(0x04030201));
   assert(bsts_load_be32(view.data) == UINT32_C(0x01020304));
   assert(bsts_load_le64(view.data) == UINT64_C(0x0807060504030201));
