@@ -18,10 +18,14 @@ public dependencies: [`Bosatsu/Array`](Array.html), [`Bosatsu/Num/Int64`](Num/In
 [`concat_all_Bytes`](#value-concat-all-bytes), [`empty_Bytes`](#value-empty-bytes),
 [`ends_with_Bytes`](#value-ends-with-bytes), [`eq_Bytes`](#value-eq-bytes),
 [`foldl_Bytes`](#value-foldl-bytes), [`foldr_Bytes`](#value-foldr-bytes),
-[`get_Bytes`](#value-get-bytes), [`get_be32_Bytes`](#value-get-be32-bytes),
+[`get_Bytes`](#value-get-bytes), [`get_be16_Bytes`](#value-get-be16-bytes),
+[`get_be16_or_Bytes`](#value-get-be16-or-bytes), [`get_be32_Bytes`](#value-get-be32-bytes),
 [`get_be32_or_Bytes`](#value-get-be32-or-bytes), [`get_be64_Bytes`](#value-get-be64-bytes),
-[`get_be64_map_Bytes`](#value-get-be64-map-bytes), [`get_le32_Bytes`](#value-get-le32-bytes),
+[`get_be64_array_Bytes`](#value-get-be64-array-bytes),
+[`get_be64_map_Bytes`](#value-get-be64-map-bytes), [`get_le16_Bytes`](#value-get-le16-bytes),
+[`get_le16_or_Bytes`](#value-get-le16-or-bytes), [`get_le32_Bytes`](#value-get-le32-bytes),
 [`get_le32_or_Bytes`](#value-get-le32-or-bytes), [`get_le64_Bytes`](#value-get-le64-bytes),
+[`get_le64_array_Bytes`](#value-get-le64-array-bytes),
 [`get_le64_map_Bytes`](#value-get-le64-map-bytes), [`get_map_Bytes`](#value-get-map-bytes),
 [`get_or_Bytes`](#value-get-or-bytes), [`index_in_range_Bytes`](#value-index-in-range-bytes),
 [`index_of_Bytes`](#value-index-of-bytes), [`int_Array_to_Bytes`](#value-int-array-to-bytes),
@@ -209,6 +213,33 @@ references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#
 def get_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
 ```
 
+<a id="value-get-be16-bytes"></a>
+
+### `get_be16_Bytes`
+
+Reads two bytes starting at `idx` in big-endian order. Returns `Some`
+of a number from 0 through 0xffff, or `None` unless both bytes are in range.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_be16_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-be16-or-bytes"></a>
+
+### `get_be16_or_Bytes`
+
+Reads two bytes starting at `idx` as an unsigned big-endian number.
+The bytes 1 and 2 give 0x0102. Returns `default` unless both bytes are
+in range. A value outside 0 through 0xffff, such as `-1i64`, marks a miss.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_be16_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
+```
+
 <a id="value-get-be32-bytes"></a>
 
 ### `get_be32_Bytes`
@@ -257,6 +288,21 @@ references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#
 def get_be64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
 ```
 
+<a id="value-get-be64-array-bytes"></a>
+
+### `get_be64_array_Bytes`
+
+Reads up to `max_words` consecutive big-endian `Int64` values starting
+at byte `offset`. Each word uses eight bytes, most significant first.
+Ignores a final partial word. Returns an empty array if `offset` is out
+of range, fewer than eight bytes remain or `max_words` is zero or less.
+
+references: [`Bosatsu/Array::Array`](Array.html#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_be64_array_Bytes(bytes: Bytes, offset: Bosatsu/Num/Int64::Int64, max_words: Bosatsu/Num/Int64::Int64) -> Bosatsu/Array::Array[Bosatsu/Num/Int64::Int64]
+```
+
 <a id="value-get-be64-map-bytes"></a>
 
 ### `get_be64_map_Bytes`
@@ -282,6 +328,33 @@ def get_be64_map_Bytes[a](
     default: Bosatsu/Num/Int64::Int64 -> a,
     fn: Bosatsu/Num/Int64::Int64 -> a
 ) -> a
+```
+
+<a id="value-get-le16-bytes"></a>
+
+### `get_le16_Bytes`
+
+Reads two bytes starting at `idx` in little-endian order. Returns `Some`
+of a number from 0 through 0xffff, or `None` unless both bytes are in range.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes), [`Option`](Predef.html#type-option)
+
+```bosatsu
+def get_le16_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-le16-or-bytes"></a>
+
+### `get_le16_or_Bytes`
+
+Reads two bytes starting at `idx` as an unsigned little-endian number.
+The bytes 1 and 2 give 0x0201. Returns `default` unless both bytes are
+in range. A value outside 0 through 0xffff, such as `-1i64`, marks a miss.
+
+references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_le16_or_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64, default: Bosatsu/Num/Int64::Int64) -> Bosatsu/Num/Int64::Int64
 ```
 
 <a id="value-get-le32-bytes"></a>
@@ -331,6 +404,21 @@ references: [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#
 
 ```bosatsu
 def get_le64_Bytes(bytes: Bytes, idx: Bosatsu/Num/Int64::Int64) -> Option[Bosatsu/Num/Int64::Int64]
+```
+
+<a id="value-get-le64-array-bytes"></a>
+
+### `get_le64_array_Bytes`
+
+Reads up to `max_words` consecutive little-endian `Int64` values starting
+at byte `offset`. Each word uses eight bytes, least significant first.
+Ignores a final partial word. Returns an empty array if `offset` is out
+of range, fewer than eight bytes remain or `max_words` is zero or less.
+
+references: [`Bosatsu/Array::Array`](Array.html#type-array), [`Bosatsu/Num/Int64::Int64`](Num/Int64.html#type-int64), [`Bytes`](#type-bytes)
+
+```bosatsu
+def get_le64_array_Bytes(bytes: Bytes, offset: Bosatsu/Num/Int64::Int64, max_words: Bosatsu/Num/Int64::Int64) -> Bosatsu/Array::Array[Bosatsu/Num/Int64::Int64]
 ```
 
 <a id="value-get-le64-map-bytes"></a>

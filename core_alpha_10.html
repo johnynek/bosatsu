@@ -426,12 +426,20 @@ test = Assertion(
       <td>New. Calls <code>fn(byte, acc)</code> from the last byte to the first, like <code>foldr_Array</code>. </td>
     </tr>
     <tr>
-      <td><code>get_le32_Bytes</code>, <code>get_be32_Bytes</code>, <code>get_le64_Bytes</code>, <code>get_be64_Bytes</code> </td>
+      <td><code>get_le16_Bytes</code>, <code>get_be16_Bytes</code>, <code>get_le32_Bytes</code>, <code>get_be32_Bytes</code>, <code>get_le64_Bytes</code>, <code>get_be64_Bytes</code> </td>
       <td>Return <code>Option[Int64]</code>. A negative index or too few bytes gives <code>None</code>. </td>
     </tr>
     <tr>
-      <td><code>get_le32_or_Bytes</code>, <code>get_be32_or_Bytes</code>, <code>get_le64_map_Bytes</code>, <code>get_be64_map_Bytes</code> </td>
-      <td>New. Read 4 or 8 bytes at an <code>Int64</code> index as one <code>Int64</code>. See below. </td>
+      <td><code>get_le16_or_Bytes</code>, <code>get_be16_or_Bytes</code>, <code>get_le32_or_Bytes</code>, <code>get_be32_or_Bytes</code> </td>
+      <td>Read 2 or 4 bytes as an unsigned number. A miss returns the supplied <code>Int64</code>. </td>
+    </tr>
+    <tr>
+      <td><code>get_le64_map_Bytes</code>, <code>get_be64_map_Bytes</code> </td>
+      <td>Read 8 bytes as an <code>Int64</code>. Call one function on a hit and another on a miss. </td>
+    </tr>
+    <tr>
+      <td><code>get_le64_array_Bytes</code>, <code>get_be64_array_Bytes</code> </td>
+      <td>Read up to a given number of complete 8-byte words into an <code>Array[Int64]</code>. </td>
     </tr>
     <tr>
       <td><code>slice_Bytes(bs, start, end)</code> </td>
@@ -463,10 +471,12 @@ test = Assertion(
   &quot;Int64 length and byte&quot;
 )
 </code></pre>
-<p><code>get_le32_or_Bytes(bs, i, default)</code> reads the four bytes that start at <code>i</code> as one number, with the byte at <code>i</code> the least significant. <code>get_be32_or_Bytes</code> reads the byte at <code>i</code> as the most significant. Both give a number from 0 through <code>0xffffffff</code>, or <code>default</code> when the bytes are not all in range. <code>default</code> is an <code>Int64</code>, not a function, so a value outside that range, such as <code>-1i64</code>, marks a miss.</p>
+<p>The index <code>i</code> counts bytes from the start of <code>bs</code>, even on a slice. <code>get_le16_or_Bytes(bs, i, default)</code> reads two bytes with the least significant byte first. <code>get_be16_or_Bytes</code> reads the most significant byte first. Both give a number from 0 through <code>0xffff</code>. <code>get_le32_or_Bytes</code> and <code>get_be32_or_Bytes</code> read four bytes and give 0 through <code>0xffffffff</code>. All four functions return <code>default</code> if any byte is out of range, so <code>-1i64</code> marks a miss without building an <code>Option</code>.</p>
 <p>Eight bytes are the bits of an <code>Int64</code>, and every <code>Int64</code> is a possible read, so no <code>Int64</code> can mark a miss. <code>get_le64_map_Bytes(bs, i, default, fn)</code> and <code>get_be64_map_Bytes</code> return <code>fn</code> of the number on a hit and <code>default(i)</code> on a miss. The fallback receives the original index, even for a slice. For a checked read use <code>get_le64_Bytes(bs, i)</code> or <code>get_be64_Bytes(bs, i)</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import (
   int_List_to_Bytes,
+  get_le16_or_Bytes,
+  get_be16_or_Bytes,
   get_le32_or_Bytes,
   get_be32_or_Bytes,
   get_le64_map_Bytes,
@@ -481,6 +491,11 @@ missing = get_le32_or_Bytes(header, 6i64, -1i64)
 
 def le64(bs, i): get_le64_map_Bytes(bs, i, _ -&gt; None, bits -&gt; Some(int64_to_Int(bits)))
 
+short_test = Assertion(
+  (get_le16_or_Bytes(header, 1i64, -1i64), get_be16_or_Bytes(header, 1i64, -1i64)) matches (0x0302i64, 0x0203i64),
+  &quot;16-bit reads at byte offset 1&quot;
+)
+
 read_test = Assertion(
   (int64_to_Int(little), int64_to_Int(big), int64_to_Int(missing)) matches (0x04030201, 0x01020304, -1),
   &quot;32-bit reads&quot;
@@ -489,6 +504,28 @@ read_test = Assertion(
 wide_test = Assertion(
   (le64(header, 1i64), le64(header, 2i64)) matches (Some(0x05040302), None),
   &quot;64-bit reads&quot;
+)
+
+tests = TestSuite(&quot;Word reads&quot;, [short_test, read_test, wide_test])
+</code></pre>
+<p>Use <code>get_le64_array_Bytes(bs, offset, max_words)</code> or <code>get_be64_array_Bytes(bs, offset, max_words)</code> to read consecutive 64-bit words. The offset counts bytes from the start of <code>bs</code> and may be unaligned. The limit counts words. For example, a 19-byte input with offset <code>2i64</code> and limit <code>3i64</code> gives two words and skips the final byte. An invalid offset, a nonpositive limit or fewer than eight bytes left gives an empty array. These functions keep the same bits as the single-word readers and avoid building an <code>Option</code> for each word.</p>
+<p>For 16- or 32-bit words, count the complete words left after the byte offset, then cap that count before calling <code>tabulate_Array</code>. This avoids overflow even when <code>max_words</code> is the largest <code>Int64</code>. An invalid offset, a nonpositive limit or less than one complete word gives an empty array.</p>
+<pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Array import Array, array_to_List, empty_Array, tabulate_Array
+from Bosatsu/Bytes import Bytes, get_le16_or_Bytes, index_in_range_Bytes, int_List_to_Bytes, length_Bytes
+from Bosatsu/Num/Int64 import Int64, cmp_Int64, operator +, operator -, operator *, operator /
+
+def le16_words(bs: Bytes, offset: Int64, max_words: Int64) -&gt; Array[Int64]:
+  if index_in_range_Bytes(bs, offset):
+    available = (length_Bytes(bs) - offset) / 2i64
+    count = max_words if cmp_Int64(max_words, available) matches LT else available
+    tabulate_Array(count, i -&gt; get_le16_or_Bytes(bs, offset + i * 2i64, -1i64))
+  else:
+    empty_Array
+
+data = int_List_to_Bytes([0, 1, 2, 3, 4, 5])
+test = Assertion(
+  array_to_List(le16_words(data, 1i64, 3i64)) matches [0x0201i64, 0x0403i64],
+  &quot;skip the first byte and ignore the last incomplete word&quot;
 )
 </code></pre>
 <p><code>tabulate_Bytes(n, fn)</code> builds Bytes from an index function and keeps the low eight bits of each result. <code>float64_bits_to_Int64</code> and <code>int64_bits_to_Float64</code> in <code>Bosatsu/Num/Int64</code> convert float bits without going through <code>Int</code>. <code>insert_or_self_Array</code>, <code>remove_or_self_Array</code> and <code>append_Array</code> copy an Array once for a single-element change. <code>insert_Array</code> and <code>remove_Array</code> return <code>None</code> for invalid indexes, as <code>set_Array</code> does. Inserting at the length appends. For equality, use <code>eq_Array(eq_item)(left, right)</code> or <code>eq_Bytes(left, right)</code>.</p>
