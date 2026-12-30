@@ -175,6 +175,7 @@ Try
   <li><a href="generating_json.html#generating-json-and-yaml" class="header">Generating JSON and YAML</a>
   <ul>
     <li><a href="generating_json.html#quick-start" class="header">Quick start</a></li>
+    <li><a href="generating_json.html#run-it-locally" class="header">Run it locally</a></li>
     <li><a href="generating_json.html#write-json" class="header">Write JSON</a></li>
     <li><a href="generating_json.html#write-yaml" class="header">Write YAML</a></li>
     <li><a href="generating_json.html#command-reference" class="header">Command reference</a></li>
@@ -195,9 +196,9 @@ Try
 </ul></nav>
 <article>
 <h1><a href="#generating-json-and-yaml" name="generating-json-and-yaml" class="anchor"><span class="anchor-link"></span></a>Generating JSON and YAML</h1>
-<p>Use <code>json write</code> to turn a Bosatsu value into a file that another program can read. The CLI uses the type of the value to choose how to encode it. If your consumer expects a <code>.proto</code> schema, see <a href="generating_protobuf.html#encode-a-message">Generating protobuf</a>.</p>
+<p>Bosatsu uses a value&rsquo;s type to encode it as JSON or YAML. You can preview the result in your browser or use <code>json write</code> to save it to a file. If your consumer expects a <code>.proto</code> schema, see <a href="generating_protobuf.html#encode-a-message">Generating protobuf</a>.</p>
 <h2><a href="#quick-start" name="quick-start" class="anchor"><span class="anchor-link"></span></a>Quick start</h2>
-<p>In the <a href="getting_started.html">quickstart project</a>, save the package from <a href="why_bosatsu.html#try-changing-a-rule">Why Bosatsu?</a> as <code>src/MyLib/Config.bosatsu</code>. It uses only Predef and works with 0.0.71.</p>
+<p>Try this example without installing anything. Open the <a href="https://johnynek.github.io/bosatsu/compiler/">Bosatsu playground</a>, paste the package below into an empty tab and click <strong>JSON</strong>. Then click <strong>YAML</strong> to see the same record in the other format. If the tab is called <code>WebDemo</code>, you can click <strong>Rename tab</strong> to match the package name.</p>
 <pre class="prettyprint"><button class="snippet-button copy-snippet" title="Copy snippet to clipboard">copy</button><a class="snippet-button go-to-source" href="https://github.com/johnynek/bosatsu/tree/main/docs/examples/config/Config.bosatsu" target="_blank" title="Go to snippet source">source</a><code class="language-bosatsu">package MyLib/Config
 
 export (Config(), production)
@@ -216,9 +217,12 @@ test = Assertion(
 )
 
 production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</code></pre>
-<p>Run <code>./bosatsu check</code> and <code>./bosatsu test</code> from the project root. The test checks the production replica count. The commands below select the exported <code>production</code> record by its package and value name.</p>
+<p>Like <strong>Evaluate</strong>, both buttons use the last top-level value in the active tab. Here that&rsquo;s <code>production</code>. Look for three replicas in both the <a href="#write-json">JSON</a> and the <a href="#write-yaml">YAML</a>. Click <strong>Test</strong> to check the production count.</p>
+<p>Try changing <code>replicas(Production)</code> to <code>replicas(Preview)</code> on the last line and click <strong>YAML</strong> again. You should see <code>replicas: 1</code>.</p>
+<h2><a href="#run-it-locally" name="run-it-locally" class="anchor"><span class="anchor-link"></span></a>Run it locally</h2>
+<p>Save the original package from <a href="why_bosatsu.html#try-changing-a-rule">Why Bosatsu?</a> as <code>src/MyLib/Config.bosatsu</code> in the <a href="getting_started.html">quickstart project</a>. It uses only Predef and works with 0.0.71. Run <code>./bosatsu check</code> and <code>./bosatsu test</code> from the project root. The commands below select the exported <code>production</code> record by its package and value name.</p>
 <h2><a href="#write-json" name="write-json" class="anchor"><span class="anchor-link"></span></a>Write JSON</h2>
-<p>With <a href="#quick-start">the shop package</a> in place, run this command.</p>
+<p>With <a href="#run-it-locally">the shop package</a> in place, run this command.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu json write --main MyLib/Config::production
 </code></pre>
 <p>The record&rsquo;s field names become object keys. The replica count stays a number.</p>
@@ -229,7 +233,7 @@ production = Config { name: &quot;shop&quot;, replicas: replicas(Production) }</
 </code></pre>
 <p>Add <code>--output shop.json</code> to write the result to a file.</p>
 <h2><a href="#write-yaml" name="write-yaml" class="anchor"><span class="anchor-link"></span></a>Write YAML</h2>
-<p>Use <code>--yaml</code> with <a href="#quick-start">the same package</a>. Only the output format changes.</p>
+<p>Use <code>--yaml</code> with <a href="#run-it-locally">the same package</a>. Only the output format changes.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu json write --main MyLib/Config::production --yaml --output shop.yaml
 </code></pre>
 <p>Open <code>shop.yaml</code>. It contains the two fields below.</p>
