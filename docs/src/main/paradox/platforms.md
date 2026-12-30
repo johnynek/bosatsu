@@ -21,9 +21,10 @@ values for 0.0.71.
 | `java` | JVM with JDK 17 or later | `bosatsu.jar` |
 | `node` | Node.js | `bosatsu_node.js` |
 
-For examples that use only the built-in Predef package, try the
-[browser compiler](start.html). You can run tests, evaluate the final
-value in the active tab or [generate JSON and YAML](generating_json.html#quick-start).
+The [browser compiler](start.html) includes [`core_alpha`](generated/core_alpha/index.html).
+You can [run a `Main` with empty standard input](debugging_with_eval.html#run-code-in-the-playground),
+run tests, evaluate the final value in the active tab or
+[generate JSON and YAML](generating_json.html#quick-start).
 
 ## Choose how to run your code
 

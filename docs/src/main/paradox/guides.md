@@ -27,6 +27,8 @@
 
 ## Run a program
 
+- [Run code in the playground](debugging_with_eval.html#run-code-in-the-playground)
+  to try `Main` and `println` without installing anything.
 - If `eval` prints `Prog(...)`, [wrap the program in `Main` and run it](debugging_with_eval.html#opaque-prog-values)
   with `./bosatsu eval --main App/CheckJson --run`. The example checks
   JSON from standard input and returns an exit code you can use in CI.

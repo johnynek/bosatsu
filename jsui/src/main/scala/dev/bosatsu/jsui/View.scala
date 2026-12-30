@@ -64,6 +64,7 @@ trait View { dsl: Dsl[State, Action] =>
     def cmdName(cmd: Cmd): String =
       cmd match {
         case Cmd.Eval       => "Evaluate"
+        case Cmd.Run        => "Run"
         case Cmd.Json       => "JSON"
         case Cmd.Yaml       => "YAML"
         case Cmd.Test       => "Test"
@@ -190,6 +191,7 @@ trait View { dsl: Dsl[State, Action] =>
           cls := "run-buttons",
           runButton(Cmd.Inspect(state.inspection), "quiet", state),
           runButton(Cmd.Eval, "quiet", state),
+          runButton(Cmd.Run, "quiet", state),
           runButton(Cmd.Json, "quiet", state),
           runButton(Cmd.Yaml, "quiet", state),
           runButton(Cmd.Test, "primary", state)
@@ -465,8 +467,14 @@ trait View { dsl: Dsl[State, Action] =>
               div(
                 cls := "output-empty",
                 "Evaluate shows the last value in the active tab and its type. " +
-                  "JSON and YAML encode that value. Test runs every package's tests. " +
-                  "Inspect shows the typed AST, Matchless and Python for the active tab, or the C program for all tests."
+                  "JSON and YAML encode that value. Run executes a Main with empty stdin. ",
+                a(
+                  href := View.runExample,
+                  target := "_blank",
+                  rel := "noopener",
+                  "Try an example with core_alpha."
+                ),
+                " Test runs every tab's tests. Inspect shows the typed AST, Matchless and Python for the active tab, or the C program for all tests."
               )
             )
           case Run.Running(cmd) =>
@@ -489,7 +497,9 @@ trait View { dsl: Dsl[State, Action] =>
               s"$word in ${duration.toMillis} ms",
               style,
               // A package with nothing in it has, for one, an empty module.
-              if (result.output.isEmpty)
+              if (cmd == Cmd.Run && result.output.isEmpty)
+                div(cls := "output-empty", "The program produced no output.")
+              else if (result.output.isEmpty)
                 div(cls := "output-empty", "The compiler's answer is empty.")
               else
                 // What the compiler printed is only ever text in the page.
@@ -575,4 +585,7 @@ object View {
   /** Where the language is taught, for a reader who came to the page first. */
   val languageGuide: String =
     "https://johnynek.github.io/bosatsu/language_guide.html"
+
+  val runExample: String =
+    "https://johnynek.github.io/bosatsu/debugging_with_eval.html#run-code-in-the-playground"
 }

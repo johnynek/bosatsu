@@ -18,13 +18,14 @@ for a comparison with hand-written C.
 ### What runs in the browser?
 
 The [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
-provides [Predef](generated/core_alpha/Bosatsu/Predef.html) and a tab
-for each package. **Evaluate** shows the active package's final value
-and its type. **Test** runs tests across all packages. **Inspect**
-shows the typed tree, Matchless, C and Python the compiler makes. Both
-[introductory tours](learn.html) work there. Use a
-[local project](getting_started.html) for library dependencies and
-command-line programs.
+includes [Predef and the rest of `core_alpha`](generated/core_alpha/index.html).
+**Evaluate** shows the active tab's final value and its type.
+**Run** [executes a `Main`](debugging_with_eval.html#run-code-in-the-playground)
+with empty standard input. **JSON** and **YAML** [encode the final value](generating_json.html#quick-start).
+**Test** runs tests across your tabs. **Inspect** shows the typed tree,
+Matchless, C and Python the compiler makes. Use a
+[local project](getting_started.html) for other dependencies or programs
+that need host files, arguments or input.
 
 ### How do I read a compiler error?
 

@@ -463,7 +463,8 @@ def check_project_reference():
         # Run the programs against the checkout's core sources.
         (src / "Main.bosatsu").write_text(program, encoding="utf-8")
         guide = SOURCE / "debugging_with_eval.md"
-        (checker,) = examples(guide)
+        hello, checker = examples(guide)
+        (src / "WebDemo.bosatsu").write_text("package WebDemo\n\n" + hello, encoding="utf-8")
         (src / "CheckJson.bosatsu").write_text(checker, encoding="utf-8")
         evaluate = [
             "./bosatsuj", "tool", "eval", "--color", "none",
@@ -473,6 +474,10 @@ def check_project_reference():
         output = subprocess.check_output([*evaluate, "App/Main", "--run"], text=True)
         if output.strip() != "Shipping costs 5":
             raise SystemExit(f"Unexpected platforms.md output: {output}")
+
+        output = subprocess.check_output([*evaluate, "WebDemo", "--run"], input="", text=True)
+        if output.strip() != "Hello, world!":
+            raise SystemExit(f"Unexpected playground output: {output}")
 
         opaque = subprocess.check_output(
             [*evaluate, "App/CheckJson::check"], input="", text=True,

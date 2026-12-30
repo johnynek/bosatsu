@@ -5,7 +5,7 @@ import cats.syntax.all._
 import dev.bosatsu.{CompilerBuildInfo, MemoryMain, PackageName, Test, rankn}
 import dev.bosatsu.codegen.python.PythonGen
 import dev.bosatsu.matchless.Pass
-import dev.bosatsu.tool.{Output, ShowEdn}
+import dev.bosatsu.tool.{ExitCode, Output, ShowEdn}
 import org.typelevel.paiges.Doc
 
 /** Runs the command line compiler on a project, in memory. The page passes the
@@ -28,6 +28,22 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
       out: Output[Chain[String]]
   ): Result =
     (cmd, out) match {
+      case (Cmd.Run, Output.RunMainResult(result)) =>
+        val run = result.value
+        val (code, error) = Output.mainRunResult(run)
+        // Keep stdout verbatim, even when the program exits unsuccessfully.
+        // The evaluator buffers the two streams separately.
+        def append(text: String, more: String): String =
+          if (more.isEmpty) text
+          else if (text.isEmpty || text.endsWith("\n")) text + more
+          else text + "\n" + more
+
+        val text = append(run.stdout, run.stderr)
+        if (code == ExitCode.Success) Result.Succeeded(text)
+        else {
+          val reason = error.fold(s"Exited with code ${code.toInt}.")(_.render(width))
+          Result.Failed(append(text, reason))
+        }
       case (_, Output.EvaluationResult(_, tpe, resDoc)) =>
         val tDoc = rankn.Type.fullyResolvedDocument.document(tpe)
         val doc =
@@ -71,10 +87,11 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
       project: Project,
       fileSystem: MemoryMain.State
   ): (MemoryMain.State, Result) =
-    withSources(fileSystem, project) match {
-      case None =>
+    Either.catchNonFatal(withSources(fileSystem, project)) match {
+      case Left(err) => (fileSystem, Result.Failed(describe(err)))
+      case Right(None) =>
         (fileSystem, Result.Failed("internal error. could not lay out the packages"))
-      case Some(start) =>
+      case Right(Some(start)) =>
         // The compiler reports most failures as values, but it can also
         // throw, and so can rendering, which is when evaluation happens.
         Either
@@ -111,6 +128,7 @@ object Compiler {
   val emptyFileSystem: MemoryMain.State = MemoryMain.State.empty
 
   private val sourceDir: Chain[String] = Chain.one("src")
+  private val coreAlpha = "core_alpha.bosatsu_package"
   private val cacheDir: String = "cache"
 
   // Where a generator is told to write. Nothing is written: a run answers
@@ -163,23 +181,32 @@ object Compiler {
       case Project.Header.Named(_) | Project.Header.Malformed => text
     }
 
-  /** `fileSystem` with exactly the project's packages as its sources. Nothing
-    * else in it changes, and what earlier runs printed is dropped.
+  /** Replace the sources and their library dependencies together, keeping
+    * the compile cache and dropping what earlier runs printed.
     */
   def withSources(
       fileSystem: MemoryMain.State,
       project: Project
-  ): Option[MemoryMain.State] =
-    project.files.toSortedMap.toList.foldM(
+  ): Option[MemoryMain.State] = {
+    val sources = project.files.toSortedMap.toList.map { case (name, text) =>
+      (name, sourceText(name, text))
+    }
+    sources.foldM(
       fileSystem
         .remove(sourceDir)
         .copy(stdOut = Doc.empty, stdErr = Doc.empty)
     ) { case (state, (name, text)) =>
       state.withFile(
         sourcePath(name),
-        MemoryMain.FileContent.Str(sourceText(name, text))
+        MemoryMain.FileContent.Str(text)
+      )
+    }.flatMap { state =>
+      state.withFile(
+        Chain.one(coreAlpha),
+        MemoryMain.FileContent.Packages(CoreAlpha.dependencies(sources.map(_._2)))
       )
     }
+  }
 
   /** The name the compiler knows the package in front by: the one its
     * `package` line gives, or the one it is filed under when it has no such
@@ -207,7 +234,7 @@ object Compiler {
         }
     }
 
-  /** The command line for `cmd`. Every package is an input. Evaluate, JSON
+  /** The command line for `cmd`. Every package is an input. Evaluate, Run, JSON
     * and YAML use the last value of the package in front. Inspect shows that
     * package too, except for C, which shows the test program for all packages.
     */
@@ -215,12 +242,14 @@ object Compiler {
     val inputs = project.names.toList.flatMap { name =>
       "--input" :: pathArg(sourcePath(name)) :: Nil
     }
-    val common = inputs ::: List("--cache_dir", cacheDir, "--color", "ansi")
+    val common =
+      inputs ::: List("--include", coreAlpha, "--cache_dir", cacheDir, "--color", "ansi")
     val front = frontName(project).asString
     val main = "--main" :: front :: common
     val outDir = "--outdir" :: pathArg(generatedDir) :: Nil
     cmd match {
       case Cmd.Eval => "tool" :: "eval" :: main
+      case Cmd.Run  => "tool" :: "eval" :: "--run" :: main
       case Cmd.Json => "tool" :: "json" :: "write" :: main
       case Cmd.Yaml => "tool" :: "json" :: "write" :: "--yaml" :: main
       case Cmd.Test => "tool" :: "test" :: common

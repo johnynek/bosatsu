@@ -17,6 +17,8 @@ lazy val generatePredef =
   taskKey[File]("Generate the compiled Predef snapshot source for core")
 lazy val generatePredefSources =
   taskKey[Seq[File]]("Provide the generated Predef snapshot source to core")
+lazy val generateCoreAlpha =
+  taskKey[Seq[File]]("Compile the core_alpha packages for the playground")
 
 lazy val versionString = "3.8.2"
 
@@ -850,6 +852,17 @@ lazy val jsapi =
 
 lazy val jsapiJS = jsapi.js
 
+// Build the playground's copy of core_alpha with the same compiler as the
+// page, without fetching a release or depending on the CLI assembly.
+lazy val jsuiBundle = (project in file("jsui/bundle"))
+  .settings(
+    commonSettings,
+    name := "bosatsu-jsui-bundle",
+    publish / skip := true,
+    coverageEnabled := false
+  )
+  .dependsOn(coreJVM)
+
 // jsui is browser-only: ff4s has no JVM build.
 lazy val jsui =
   crossProject(JSPlatform)
@@ -883,6 +896,21 @@ lazy val jsui =
     .dependsOn(base, core)
 
 lazy val jsuiJS = jsui.js
+
+jsuiJS / generateCoreAlpha := Def.uncached {
+  val converter = (Global / Keys.fileConverter).value
+  val cp = (jsuiBundle / Compile / fullClasspath).value.map(entry => converter.toPath(entry.data))
+  val workspace = (ThisBuild / baseDirectory).value / "test_workspace"
+  val output = (jsuiJS / Compile / sourceManaged).value / "core-alpha" / "CoreAlphaData.scala"
+  val inputs = Seq(output, workspace / "core_alpha_conf.json") ++
+    (workspace ** "*.bosatsu").get().sortBy(_.getPath)
+  (jsuiBundle / Compile / runner).value
+    .run("dev.bosatsu.GenerateCoreAlpha", cp, inputs.map(_.getAbsolutePath), streams.value.log)
+    .get
+  Seq(output)
+}
+
+jsuiJS / Compile / sourceGenerators += (jsuiJS / generateCoreAlpha).taskValue
 
 lazy val bench = project
   .dependsOn(core.jvm)

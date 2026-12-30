@@ -7,7 +7,8 @@ price, or should the compiler ask you to set one?
 These are style recommendations. Each section calls out what the
 compiler requires. You can paste any `Shipping.bosatsu` example into
 a fresh [browser compiler](https://johnynek.github.io/bosatsu/compiler/)
-and click **evaluate**. The `Int64` example needs the core library.
+and click **evaluate**. The playground also includes the core library
+used by the `Int64` example.
 
 ## Choose a branch
 

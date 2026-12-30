@@ -16,6 +16,7 @@ for (const [query, url] of [
   ["Int vs Int64", "idiomatic_bosatsu.html#choose-between-int-and-int64"],
   ["--summary", "debugging_with_show.html#discover-stable-values-with-summary"],
   ["run Prog", "guides.html#run-a-program"],
+  ["run playground", "debugging_with_eval.html#run-code-in-the-playground"],
   ["Prog(...)", "debugging_with_eval.html#opaque-prog-values"],
   ["map_List", api + "Predef.html#value-map-list"],
   ["map list", api + "Predef.html#value-map-list"],

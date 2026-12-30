@@ -913,6 +913,28 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     assertEquals(errorTag(terminalSize(UnitValue)), ioErrInvalidArgument)
   }
 
+  test("browser text handles validate direction and read size even at EOF") {
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      val io = PredefIoCorePlatform
+      def read(handle: Value, count: Int): Either[Value, Value] =
+        runProg(io.prog_core_read_utf8(handle, VInt(count)))
+
+      assertEquals(expectRight(read(io.core_stdin, 1)), VOption.none)
+      assertEquals(errorTag(read(io.core_stdin, 0)), ioErrInvalidArgument)
+      assertEquals(errorTag(read(io.core_stdout, 1)), ioErrBadFileDescriptor)
+      assertEquals(errorTag(read(io.core_stderr, 1)), ioErrBadFileDescriptor)
+      assertEquals(
+        errorTag(runProg(io.prog_core_write_utf8(io.core_stdin, Str("x")))),
+        ioErrBadFileDescriptor
+      )
+      // There is no host stream to fall back to outside a captured run.
+      assertEquals(
+        errorTag(runProg(io.prog_core_write_utf8(io.core_stdout, Str("x")))),
+        ioErrUnsupported
+      )
+    }
+  }
+
   test("browser runtime returns IOError.Unsupported instead of missing externals") {
     val result =
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {
