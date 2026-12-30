@@ -24,11 +24,17 @@ object InlineBenefitModel {
       isKnownValue: Boolean
   )
 
+  /** @param makesClosureStatic
+    *   the callee creates a closure that captures nothing but arguments
+    *   which are literals or globals at this call site, so the caller could
+    *   create it without allocating if the call were inlined
+    */
   final case class CallSiteSummary(
       calleeWeight: Int,
       containsLoopLike: Boolean,
       exposesBranching: Boolean,
       exposesFollowOnReduction: Boolean,
+      makesClosureStatic: Boolean,
       args: Vector[ArgSummary]
   ) {
     def allArgsCheap: Boolean = args.forall(_.isCheap)
@@ -106,8 +112,15 @@ object InlineBenefitModel {
           summary.args.exists(arg => arg.isKnownValue || arg.isKnownDirectCallee)
         ) 2
         else 0
+      // The callee allocates such a closure each time it reaches it. In
+      // the caller the captures are known values, so the closure needs no
+      // slots and is a static function value. Score it like a known
+      // direct callee: each saves one closure operation per call.
+      val staticClosureBenefit =
+        if (summary.makesClosureStatic) 5 else 0
       val totalBenefit =
         structuralBenefit +
+          staticClosureBenefit +
           loopDevirtualizationBenefit +
           branchingBenefit +
           selectorBenefit +

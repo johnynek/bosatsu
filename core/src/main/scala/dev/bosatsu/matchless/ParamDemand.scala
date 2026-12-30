@@ -18,9 +18,32 @@ final case class ParamDemand(
 }
 
 object ParamDemand {
+  /** How a lambda uses its parameters.
+    *
+    * @param params
+    *   one summary for each parameter, in order
+    * @param closuresOverParams
+    *   one entry for each closure that the body creates outside any other
+    *   closure and that captures nothing but parameters: the indices of
+    *   those parameters. A call that passes a static value for each of them
+    *   can build that closure without allocating once it is inlined,
+    *   because SimplifyKnownConditions.inlineStaticCaptures then replaces
+    *   every slot. A closure with any other capture is not listed: it keeps
+    *   a slot whatever the arguments are.
+    */
+  final case class LambdaDemand(
+      params: Vector[ParamDemand],
+      closuresOverParams: List[Set[Int]]
+  )
+
   def parameterDemandSummary[A](
       lambda: Lambda[A]
-  ): Vector[ParamDemand] = {
+  ): Vector[ParamDemand] =
+    lambdaDemand(lambda).params
+
+  def lambdaDemand[A](
+      lambda: Lambda[A]
+  ): LambdaDemand = {
     val args = lambda.args.toList
     val indexOf = args.zipWithIndex.toMap
     val totalUses = Array.fill(args.length)(0)
@@ -29,6 +52,7 @@ object ParamDemand {
     val directCalleeUses = Array.fill(args.length)(0)
     val nonDirectCalleeUses = Array.fill(args.length)(0)
     val cheapPositionUses = Array.fill(args.length)(0)
+    val closuresOverParams = List.newBuilder[Set[Int]]
 
     inline def record(
         name: Bindable,
@@ -69,6 +93,19 @@ object ParamDemand {
             case Local(_) =>
               loop(tail)
             case Lambda(captures, recName, lamArgs, body) =>
+              // Captures are read in the scope that creates the closure,
+              // so a let that shadows a parameter there hides it here too.
+              // A closure inside another one captures that one's slots and
+              // locals, never a parameter, so only the body's own closures
+              // can qualify.
+              if (!insideLambda && captures.nonEmpty) {
+                val params = captures.collect {
+                  case Local(name) if !shadowed(name) && indexOf.contains(name) =>
+                    indexOf(name)
+                }
+                if (params.length == captures.length)
+                  closuresOverParams += params.toSet
+              }
               val captureStates =
                 captures.foldRight(tail) { (capture, acc) =>
                   LoopState(capture, branchOnly, false, insideLambda, cheapContext, shadowed) :: acc
@@ -208,15 +245,18 @@ object ParamDemand {
       ) :: Nil
     )
 
-    Vector.tabulate(args.length) { idx =>
-      ParamDemand(
-        totalUses(idx),
-        eagerUses(idx),
-        branchOnlyUses(idx),
-        directCalleeUses(idx),
-        nonDirectCalleeUses(idx),
-        cheapPositionUses(idx)
-      )
-    }
+    LambdaDemand(
+      Vector.tabulate(args.length) { idx =>
+        ParamDemand(
+          totalUses(idx),
+          eagerUses(idx),
+          branchOnlyUses(idx),
+          directCalleeUses(idx),
+          nonDirectCalleeUses(idx),
+          cheapPositionUses(idx)
+        )
+      },
+      closuresOverParams.result()
+    )
   }
 }

@@ -6111,6 +6111,95 @@ ${tmpLines}
     }
   }
 
+  test("optimized Matchless inlines a helper that only captures its argument when the argument is static") {
+    val helperPack = PackageName.parts("Helper", "Fallback")
+    val callerPack = PackageName.parts("Caller", "Fallback")
+    val getOrName = Identifier.Name("get_or")
+    val getOrElseName = Identifier.Name("get_or_else")
+    val limitName = Identifier.Name("limit")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        // get_or_else is external so that nothing but the closure is at
+        // stake: no branch or call in get_or depends on the default.
+        """package Helper/Fallback
+          |
+          |export get_or, get_or_else, limit
+          |
+          |external def get_or_else(xs: List[Int], idx: Int, on_miss: Int -> Int) -> Int
+          |external limit: Int
+          |
+          |def get_or(xs: List[Int], idx: Int, default: Int) -> Int:
+          |  get_or_else(xs, idx, _ -> default)
+          |""".stripMargin,
+        """package Caller/Fallback
+          |
+          |from Helper/Fallback import get_or, limit
+          |
+          |export literal, global, dynamic
+          |
+          |def literal(xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, 0)
+          |
+          |def global(xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, limit)
+          |
+          |# The parameters are in another order so that this is not an
+          |# alias of get_or.
+          |def dynamic(default: Int, xs: List[Int], idx: Int) -> Int:
+          |  get_or(xs, idx, default)
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val caller = compiled(callerPack).toMap
+
+      // The function that the caller passes to get_or_else.
+      def fallbackOf(name: String): Matchless.Expr[Unit] = {
+        val expr = caller(Identifier.Name(name))
+        if (containsGlobal(expr, helperPack, getOrName)) {
+          fail(s"$name still calls get_or: $expr")
+        }
+        ApplyArgs.recoverTopLevelLambda(expr) match {
+          case Matchless.Lambda(
+                Nil,
+                None,
+                _,
+                Matchless.App(
+                  Matchless.Global(_, `helperPack`, `getOrElseName`),
+                  args
+                )
+              ) =>
+            args.last
+          case other =>
+            fail(s"expected $name to call get_or_else directly, found: $other")
+        }
+      }
+
+      // With no captures the function is a static value in each backend.
+      fallbackOf("literal") match {
+        case Matchless.Lambda(Nil, None, _, Matchless.Literal(lit)) =>
+          assertEquals(lit, Lit.fromInt(0))
+        case other =>
+          fail(s"expected a closed function returning 0, found: $other")
+      }
+      fallbackOf("global") match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              _,
+              Matchless.Global(_, `helperPack`, `limitName`)
+            ) =>
+          ()
+        case other =>
+          fail(s"expected a closed function returning limit, found: $other")
+      }
+      // A local default needs its slot wherever the closure is created, so
+      // inlining would copy get_or and save nothing.
+      val dynamic = caller(Identifier.Name("dynamic"))
+      assert(containsGlobal(dynamic, helperPack, getOrName), dynamic.toString)
+    }
+  }
+
   test("optimized Matchless inlines mixed eager and deferrable helpers") {
     val helperPack = PackageName.parts("Helper", "Mixed")
     val callerPack = PackageName.parts("Caller", "Mixed")

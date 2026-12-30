@@ -3543,6 +3543,9 @@ object TypedExprNormalization {
               containsLoopLike = containsLoopOrRecur(body),
               exposesBranching = exposesBranching(body),
               exposesFollowOnReduction = exposesFollowOnReduction(body),
+              // What a lambda captures is decided when Matchless lowers
+              // it, so only GlobalInlining can count these.
+              makesClosureStatic = false,
               args = parameterDemandSummary(lamArgs, body)
                 .iterator
                 .zip(callArgs.iterator)
