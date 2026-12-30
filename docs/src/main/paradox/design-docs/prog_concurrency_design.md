@@ -693,7 +693,7 @@ prompt cleanup.
 Every backend keeps one registry per run and follows the same rules.
 
 1. The run owns each handle that `open_file`, `open_file_follow`,
-   `open_at`, `open_dir`, `open_dir_at` or `create_temp_file` returns,
+   `open_file_at`, `open_dir`, `open_dir_at` or `create_temp_file` returns,
    each `Pipe` end in a `SpawnResult`, and each child that `spawn` or
    `spawn_command` starts. The helpers built on these acquire through
    them, so their resources are owned too.

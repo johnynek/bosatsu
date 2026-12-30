@@ -21,7 +21,7 @@ private[matchless] object FoldConstants {
   private val charToInt = PredefName.value("char_to_Int")
   private val shiftLeft = PredefName.value("shift_left_Int")
   private val mod = PredefName.value("mod_Int")
-  private val divMod = PredefName.value("div_mod")
+  private val divMod = PredefName.value("divmod")
 
   // Bound both compiler work and the size of constants propagated to
   // callers. Repeated squaring can grow exponentially even without shifts.

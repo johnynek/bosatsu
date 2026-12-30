@@ -51,7 +51,7 @@ def restructure[
   RecordSet(reshaper_f(fields), rows.map_List(reshaper_v), new_getters, traverse, record_to_list)
 
 def concat_records(RecordSet(fields, rows, getters, traverse, record_to_list), more_rows):
-  RecordSet(fields, rows.concat(more_rows), getters, traverse, record_to_list)
+  RecordSet(fields, rows.concat_List(more_rows), getters, traverse, record_to_list)
 
 struct NilShape[w: * -> *]
 struct PS[t,rest,w](left: w[t], right: rest[w])
@@ -79,7 +79,7 @@ def ps[
     sh1 -> PS(f_v(sh1), reshaper_1_v(sh1)),
     PS(RecordGetter(PS(x,_) -> x, PS(x,_) -> x), getters2),
     PS(x, sh2) -> g -> PS(g(x), sh2.traverse1()(g)),
-    PS(RecordRowEntry(row_entry), sh2) -> [row_entry].concat(record_to_list1(sh2))
+    PS(RecordRowEntry(row_entry), sh2) -> [row_entry].concat_List(record_to_list1(sh2))
   )
 
 def string_field[shape: (* -> *) -> *](name, fn: shape[RecordValue] -> String): RecordField(name, REString).create_field(fn)

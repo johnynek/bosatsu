@@ -59,7 +59,7 @@ private[matchless] object PatternCompiler {
   private val cons = (PackageName.PredefName, PredefNames.NonEmptyList)
 
   private def reverseFn[A](from: A) =
-    Global[A](from, PackageName.PredefName, PredefNames.reverse)
+    Global[A](from, PackageName.PredefName, PredefNames.reverse_List)
 }
 
 private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](

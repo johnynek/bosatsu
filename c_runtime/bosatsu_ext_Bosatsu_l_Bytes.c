@@ -546,7 +546,7 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Bytes__to__String(BValue bytes)
   return bsts_option_some(bsts_string_from_utf8_bytes_static(b.len, (const char *)data));
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(BValue bytes, BValue index)
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(BValue bytes, BValue index)
 {
   BSTS_Bytes b = bsts_bytes_view(&bytes);
   int64_t idx = bsts_int64_to_int64(index);

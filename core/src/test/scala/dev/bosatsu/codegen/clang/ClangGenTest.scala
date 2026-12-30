@@ -729,10 +729,10 @@ def guard(xs: List[Int]) -> List[Int]:
         val main = Identifier.Name(name)
         val (_, expr) = pm.toMap(pack).program._1.getLet(main)
           .getOrElse(fail(s"missing $name"))
-        assert(!expr.globals((predef, PredefNames.reverse)))
+        assert(!expr.globals((predef, PredefNames.reverse_List)))
         val shaken = PackageMap.treeShake(pm, Set((pack, main)))
         assertEquals(
-          shaken.toMap(predef).program._1.getLet(PredefNames.reverse).isDefined,
+          shaken.toMap(predef).program._1.getLet(PredefNames.reverse_List).isDefined,
           needsReverse
         )
         Par.withEC {
@@ -1745,7 +1745,7 @@ def chars(s: String) -> List[(Char, String)]:
   def loop(remaining: String, rev_chars: List[(Char, String)]) -> List[(Char, String)]:
     loop remaining:
       case "":
-        rev_chars.reverse()
+        rev_chars.reverse_List()
       case "$.{c}${tail}":
         loop(tail, [(c, tail), *rev_chars])
 
@@ -1800,7 +1800,7 @@ def dots(s: String) -> Int:
 def collect(s: String) -> List[Char]:
   def loop(rest: String, acc: List[Char]) -> List[Char]:
     loop rest:
-      case "": acc.reverse()
+      case "": acc.reverse_List()
       case "$.{c}${t}": loop(t, [c, *acc])
 
   loop(s, [])
@@ -2349,7 +2349,7 @@ main = (arith, 0)
 
     val nestedItems =
       (List.fill(34)("offset") ::: "*middle" :: last :: Nil).mkString(", ")
-    assertTraceOrder(renderBuild(s"[$first, *reverse([$nestedItems])]"))
+    assertTraceOrder(renderBuild(s"[$first, *reverse_List([$nestedItems])]"))
   }
 
   private def maxParenDepth(code: String): Int =
@@ -2359,8 +2359,8 @@ main = (arith, 0)
       case (acc, _)                 => acc
     }._2
 
-  test("check foldl_List and reverse_concat") {
-    assertPredefFns("foldl_List", "reverse_concat")(
+  test("check foldl_List and reverse_concat_List") {
+    assertPredefFns("foldl_List", "reverse_concat_List")(
       """#include "bosatsu_runtime.h"
 #include <stdlib.h>
 #include "gc.h"
@@ -2402,7 +2402,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_foldl__List(BValue bsts_c_b_lst0,
     return bsts_c_a_1;
 }
 
-static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front0,
+static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List(BValue bsts_c_b_front0,
     BValue bsts_c_b_back0) {
     BValue bsts_c_a_8;
     BValue bsts_c_a_9;
@@ -2434,7 +2434,7 @@ static BValue bsts_glob_Bosatsu_l_Predef_l_reverse__concat(BValue bsts_c_b_front
 }
 
 static const BSTS_Closure bsts_c_fn_0 = BSTS_STATIC_FN_INIT(2,
-    bsts_glob_Bosatsu_l_Predef_l_reverse__concat);
+    bsts_glob_Bosatsu_l_Predef_l_reverse__concat__List);
 
 int run_main(BValue main_value, int argc, char** argv);
 

@@ -51,7 +51,7 @@ export (
   and,
   add_all_Dict,
   add_all_Set,
-  add_key,
+  add_Dict,
   add_Set,
   build_List,
   char_to_Int,
@@ -62,8 +62,9 @@ export (
   cmp_Comparison,
   cmp_Int,
   cmp_Float64,
-  concat,
-  concat_String,
+  concat_List,
+  concat_all_List,
+  concat_all_String,
   div,
   divf,
   clear_Dict,
@@ -79,10 +80,10 @@ export (
   flat_map_List,
   foldl_List,
   foldr_List,
-  div_mod,
+  divmod,
   gcd_Int,
   implies,
-  get_key,
+  get_Dict,
   int_Dict,
   int_Set,
   int_to_Char,
@@ -96,7 +97,7 @@ export (
   string_to_Int,
   tail_or_empty_String,
   uncons_String,
-  items,
+  items_Dict,
   map_List,
   mod_Int,
   shift_left_Int,
@@ -111,11 +112,11 @@ export (
   range,
   remove_all_Dict,
   remove_all_Set,
-  remove_key,
+  remove_Dict,
   remove_Set,
   replicate_List,
-  reverse,
-  reverse_concat,
+  reverse_List,
+  reverse_concat_List,
   set_to_List,
   sub,
   subf,
@@ -347,32 +348,40 @@ def foldl_List(lst: List[a], item: b, fn: (b, a) -> b) -> b:
   loop(lst, item)
 
 # Returns the items of `front` in reverse order followed by the items of
-# `back`: `reverse_concat([1, 2], [3])` is `[2, 1, 3]`. The result shares
+# `back`: `reverse_concat_List([1, 2], [3])` is `[2, 1, 3]`. The result shares
 # `back`, so the cost depends only on the length of `front`.
-def reverse_concat(front: List[a], back: List[a]) -> List[a]:
+def reverse_concat_List(front: List[a], back: List[a]) -> List[a]:
   foldl_List(front, back, (tail, h) -> [h, *tail])
 
 # Returns the items of `as` in the opposite order.
-def reverse(as: List[a]) -> List[a]:
-  reverse_concat(as, [])
+def reverse_List(as: List[a]) -> List[a]:
+  reverse_concat_List(as, [])
 
 # Returns the items of `front` followed by the items of `back`, both in
 # their original order. `[*front, *back]` means the same. The result shares
 # `back`, so the cost depends only on the length of `front`.
-def concat(front: List[a], back: List[a]) -> List[a]:
+def concat_List(front: List[a], back: List[a]) -> List[a]:
   match back:
     case []: front
-    case _: reverse_concat(reverse(front), back)
+    case _: reverse_concat_List(reverse_List(front), back)
 
 # Returns a list of the same length as `lst` that holds `fn(item)` for each
 # `item`, in the same order.
 def map_List(lst: List[a], fn: a -> b) -> List[b]:
-  lst.foldl_List([], (t, a) -> [fn(a), *t]).reverse()
+  lst.foldl_List([], (t, a) -> [fn(a), *t]).reverse_List()
 
 # Calls `fn` on each item of `lst` and joins the lists it returns, in order.
 # Returns `[]` if `lst` is empty or every call returns `[]`.
 def flat_map_List(lst: List[a], fn: a -> List[b]) -> List[b]:
-  lst.foldl_List([], (t, a) -> fn(a).reverse_concat(t)).reverse()
+  lst.foldl_List([], (t, a) -> fn(a).reverse_concat_List(t)).reverse_List()
+
+# Returns the items of every list in `lists` joined in order into one list:
+# `concat_all_List([[1, 2], [], [3]])` is `[1, 2, 3]`. Returns `[]` if
+# `lists` is empty or every list in it is empty. It takes time proportional
+# to the number of lists plus the number of items. Use `concat_List` to join
+# two lists.
+def concat_all_List(lists: List[List[a]]) -> List[a]:
+  flat_map_List(lists, items -> items)
 
 # Returns the number of items in `lst`. The result is never negative. It
 # walks the whole list, so it takes time proportional to that length.
@@ -463,9 +472,9 @@ external def mul(a: Int, b: Int) -> Int
 external def div(a: Int, b: Int) -> Int
 
 # Returns the pair `(div(a, b), mod_Int(a, b))`, computed together. It is
-# total: `div_mod(a, 0) == (0, a)`. If the result is `(q, r)`, then `a`
+# total: `divmod(a, 0) == (0, a)`. If the result is `(q, r)`, then `a`
 # equals `b * q + r`.
-external def div_mod(a: Int, b: Int) -> (Int, Int)
+external def divmod(a: Int, b: Int) -> (Int, Int)
 
 # Returns `True` if `a` and `b` are the same integer.
 external def eq_Int(a: Int, b: Int) -> Bool
@@ -560,11 +569,11 @@ def replicate_List[a](item: a, cnt: Int) -> List[a]:
 
   go(cnt, EmptyList)
 
-# Returns the integers from 0 up to but not including `exclusiveUpper`, in
+# Returns the integers from 0 up to but not including `exclusive_upper`, in
 # increasing order: `range(3)` is `[0, 1, 2]`. Returns `[]` if
-# `exclusiveUpper` is zero or negative. Otherwise the length of the result
-# is `exclusiveUpper`.
-def range(exclusiveUpper: Int) -> List[Int]:
+# `exclusive_upper` is zero or negative. Otherwise the length of the result
+# is `exclusive_upper`.
+def range(exclusive_upper: Int) -> List[Int]:
   def go(i: Int, tail: List[Int]) -> List[Int]:
     loop i:
       case _ if cmp_Int(i, 0) matches GT:
@@ -573,7 +582,7 @@ def range(exclusiveUpper: Int) -> List[Int]:
       case _:
         tail
 
-  go(exclusiveUpper, [])
+  go(exclusive_upper, [])
 
 #############
 # String functions
@@ -635,7 +644,7 @@ string_Order = Order(cmp_String)
 # Returns the strings in `items` joined in order with nothing between them.
 # An empty list gives `""`. Joining a whole list at once is faster than
 # joining two strings at a time.
-external def concat_String(items: List[String]) -> String
+external def concat_all_String(items: List[String]) -> String
 
 # Returns the number of Unicode code points in `s`, which is the number of
 # `Char` values. The result is never negative. It walks the whole string, so
@@ -653,7 +662,7 @@ def length_String(s: String) -> Int:
 # Splits `arg` around the first place where `sep` occurs. If this returns
 # `Some((a, b))`, then:
 #
-# - `arg` equals `concat_String([a, sep, b])`.
+# - `arg` equals `concat_all_String([a, sep, b])`.
 # - `a` does not contain `sep`, so `partition_String(a, sep)` is `None`.
 # - `a` and `b` are both shorter than `arg`. Either can be empty.
 #
@@ -663,7 +672,7 @@ external def partition_String(arg: String, sep: String) -> Option[(String, Strin
 # Splits `arg` around the last place where `sep` occurs. If this returns
 # `Some((a, b))`, then:
 #
-# - `arg` equals `concat_String([a, sep, b])`.
+# - `arg` equals `concat_all_String([a, sep, b])`.
 # - `b` does not contain `sep`, so `partition_String(b, sep)` is `None`.
 # - `a` and `b` are both shorter than `arg`. Either can be empty.
 #
@@ -673,7 +682,7 @@ external def rpartition_String(arg: String, sep: String) -> Option[(String, Stri
 # Splits off the first character of `arg`. Returns `None` if `arg` is `""`.
 # If this returns `Some((h, t))`, then `h` is exactly one code point, `t` is
 # the rest of the string and `arg` equals
-# `concat_String([char_to_String(h), t])`.
+# `concat_all_String([char_to_String(h), t])`.
 external def uncons_String(arg: String) -> Option[(Char, String)]
 
 # Returns `arg` without its first character, or `""` if `arg` is empty. This
@@ -889,8 +898,8 @@ def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -> b) -> b:
 # from `empty_Dict`.
 #
 # Each key appears once, and the entries are kept in the order of the
-# `Order` the dictionary was made with. `add_key`, `get_key` and
-# `remove_key` take time proportional to the logarithm of the number of
+# `Order` the dictionary was made with. `add_Dict`, `get_Dict` and
+# `remove_Dict` take time proportional to the logarithm of the number of
 # entries. An update returns a new dictionary that shares most of the old
 # one, which does not change.
 #
@@ -915,16 +924,16 @@ string_Dict: forall v. Dict[String, v] = empty_Dict(string_Order)
 
 # Returns `dict` with `key` set to `value`. If `key` was already present,
 # the new key and value replace the old ones. Every other entry is
-# unchanged, and `get_key` with this `key` on the result gives
+# unchanged, and `get_Dict` with this `key` on the result gives
 # `Some(value)`.
-def add_key(dict: Dict[k, v], key: k, value: v) -> Dict[k, v]:
+def add_Dict(dict: Dict[k, v], key: k, value: v) -> Dict[k, v]:
     Dict(ord, tree) = dict
     new_tree = add_item(ord, tree, (key, value))
     Dict(ord, new_tree)
 
 # Returns `Some` of the value stored for `key` in `dict`, or `None` if `key`
 # is not present.
-def get_key(dict: Dict[k, v], key: k) -> Option[v]:
+def get_Dict(dict: Dict[k, v], key: k) -> Option[v]:
     Dict(ord, tree) = dict
     match tree:
         case Branch { key: (_, v), ... }:
@@ -937,7 +946,7 @@ def get_key(dict: Dict[k, v], key: k) -> Option[v]:
 # Returns `dict` without the entry for `key`. Every other entry is
 # unchanged. If `key` is not present, the result has the same entries as
 # `dict`.
-def remove_key(dict: Dict[k, v], key: k) -> Dict[k, v]:
+def remove_Dict(dict: Dict[k, v], key: k) -> Dict[k, v]:
     Dict(ord, tree) = dict
     match tree:
         case Branch { key: (_, v), ... }:
@@ -947,15 +956,15 @@ def remove_key(dict: Dict[k, v], key: k) -> Dict[k, v]:
         case Empty: dict
 
 # Returns `dict` with every `(key, value)` pair of `items` added, in list
-# order. It is the same as calling `add_key` once for each pair, so a pair
+# order. It is the same as calling `add_Dict` once for each pair, so a pair
 # replaces an earlier entry with the same key, whether that entry came from
 # `dict` or from earlier in `items`. An empty list gives `dict` back.
 #
-# `left.add_all_Dict(right.items())` holds the entries of both
+# `left.add_all_Dict(right.items_Dict())` holds the entries of both
 # dictionaries, with the value from `right` for a key they share.
 #
-# Each pair costs one `add_key`: time proportional to the logarithm of the
-# number of entries. Prefer it to a fold with `add_key` for a whole list,
+# Each pair costs one `add_Dict`: time proportional to the logarithm of the
+# number of entries. Prefer it to a fold with `add_Dict` for a whole list,
 # since it does the same work on the tree without building a `Dict` for
 # each step.
 def add_all_Dict(dict: Dict[k, v], items: List[(k, v)]) -> Dict[k, v]:
@@ -963,9 +972,9 @@ def add_all_Dict(dict: Dict[k, v], items: List[(k, v)]) -> Dict[k, v]:
     Dict(ord, items.foldl_List(tree, (tree, item) -> add_item(ord, tree, item)))
 
 # Returns `dict` without the entries for the keys in `keys`. It is the same
-# as calling `remove_key` once for each key. A key with no entry is skipped,
+# as calling `remove_Dict` once for each key. A key with no entry is skipped,
 # so `keys` may name a key twice or name keys that `dict` never held. Every
-# other entry is unchanged. Each key costs one `remove_key`: time
+# other entry is unchanged. Each key costs one `remove_Dict`: time
 # proportional to the logarithm of the number of entries.
 def remove_all_Dict(dict: Dict[k, v], keys: List[k]) -> Dict[k, v]:
     Dict(ord, tree) = dict
@@ -980,12 +989,12 @@ def remove_all_Dict(dict: Dict[k, v], keys: List[k]) -> Dict[k, v]:
 # appears twice, and the list has `length_Dict(dict)` pairs. It takes time
 # proportional to that length. `keys_Dict` and `values_Dict` in
 # `Bosatsu/Dict` give one half of each pair.
-def items(dict: Dict[k, v]) -> List[(k, v)]:
+def items_Dict(dict: Dict[k, v]) -> List[(k, v)]:
     Dict(_, tree) = dict
     tree.fold_right_Tree([], (kv, tail) -> [kv, *tail])
 
 # Returns the number of entries in `dict`, which is the length of
-# `items(dict)`: `{"a": 1, "b": 2}.length_Dict()` is `2`. Each key counts
+# `items_Dict(dict)`: `{"a": 1, "b": 2}.length_Dict()` is `2`. Each key counts
 # once, and the result is never negative. The dictionary keeps its length,
 # so this takes constant time however large it is.
 def length_Dict(dict: Dict[k, v]) -> Int:

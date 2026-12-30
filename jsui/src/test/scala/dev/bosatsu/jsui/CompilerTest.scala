@@ -384,9 +384,9 @@ class CompilerTest extends munit.ScalaCheckSuite {
     val project = Project.blank.edit(
       """from Bosatsu/List import any_List
         |
-        |yes = any_List([False, True])
+        |yes = any_List([False, True], flag -> flag)
         |test = Assertion(yes, "playground")
-        |answer = any_List([yes])
+        |answer = any_List([yes], flag -> flag)
         |""".stripMargin
     )
     assertEquals(succeeded(run(Cmd.Eval, project)), "True: Bosatsu/Predef::Bool")
@@ -402,11 +402,11 @@ class CompilerTest extends munit.ScalaCheckSuite {
   test("the active tab can use a core_alpha import in another tab") {
     val project = demoWith(
       util,
-      """from Bosatsu/Json import parse_Json, JInt
+      """from Bosatsu/Json import string_to_Json, JInt
         |
         |export valid
         |
-        |valid = parse_Json("123") matches Some(JInt(123))
+        |valid = string_to_Json("123") matches Some(JInt(123))
         |""".stripMargin
     )
     val active = project.select(main).getOrElse(fail("missing Demo/Main"))
@@ -416,7 +416,7 @@ class CompilerTest extends munit.ScalaCheckSuite {
 
   test("a local package takes precedence over an import from core_alpha") {
     val source = Project.blank.edit(
-      "from Bosatsu/List import any_List\n\nanswer = any_List([True])\n"
+      "from Bosatsu/List import any_List\n\nanswer = any_List([True], flag -> flag)\n"
     )
     val (cached, first) = compiler.run(Cmd.Json, source, Compiler.emptyFileSystem)
     assertEquals(succeeded(first), "true")
@@ -425,7 +425,7 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |
         |export any_List
         |
-        |def any_List(xs: List[Bool]) -> Bool: xs matches []
+        |def any_List(xs: List[Bool], pred: Bool -> Bool) -> Bool: pred(xs matches [])
         |""".stripMargin)
       .toOption.flatMap(_.select(Project.snippetName)).getOrElse(fail("missing WebDemo"))
     val (next, second) = compiler.run(Cmd.Json, local, cached)

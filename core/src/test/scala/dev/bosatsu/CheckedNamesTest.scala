@@ -60,9 +60,9 @@ class CheckedNamesTest extends munit.FunSuite {
         s"`ad` is not one of the external declarations of Bosatsu/Predef in $predefSource. Did you mean `add`?"
       )
     )
-    // concat is defined in Bosatsu, not external
+    // concat_List is defined in Bosatsu, not external
     assertEquals(
-      typeCheckErrors("""PredefName.external("concat")""").length,
+      typeCheckErrors("""PredefName.external("concat_List")""").length,
       1
     )
     // an external of another package
@@ -108,7 +108,7 @@ class CheckedNamesTest extends munit.FunSuite {
     assert(!names.constructors.contains("Int"), names.constructors)
     assert(names.externals.contains("cmp_Int"), names.externals)
     // a Bosatsu def, not an external
-    assert(!names.externals.contains("reverse"), names.externals)
+    assert(!names.externals.contains("reverse_List"), names.externals)
   }
 
   test("scanning a source reads each layout the reserved packages use") {

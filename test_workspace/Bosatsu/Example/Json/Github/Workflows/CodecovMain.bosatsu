@@ -1,6 +1,6 @@
 package Bosatsu/Example/Json/Github/Workflows/CodecovMain
 
-from Bosatsu/Json import Set
+from Bosatsu/Json import Present
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   action_codecov,
@@ -41,18 +41,18 @@ workflow =
           checkout_v2_fetch_depth_0_step,
           sbt_ci_coverage_step,
           Step {
-            name: Set("run tests with coverage"),
-            run: Set(cat_lines([
+            name: Present("run tests with coverage"),
+            run: Present(cat_lines([
               "sbt \"coverage; clean; intdecideJVM/testOnly * -- --log=failure; coreJVM/testOnly * -- --log=failure; cli/testOnly * -- --log=failure; coverageReport\"",
               "",
             ])),
           },
           Step {
-            uses: Set(action_codecov),
-            name: Set("Upload to Codecov"),
-            with: Set(FetchJavaWith {
-              token: Set(codecov_token_secret),
-              override_branch: Set(main_branch),
+            uses: Present(action_codecov),
+            name: Present("Upload to Codecov"),
+            with: Present(FetchJavaWith {
+              token: Present(codecov_token_secret),
+              override_branch: Present(main_branch),
             }),
           },
         ],

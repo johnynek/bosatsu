@@ -23,7 +23,7 @@ from Bosatsu/Char import (
   char_to_Int,
   string_to_Char_List,
   int_List_to_Char_List,
-  int_List_to_String,
+  code_point_List_to_String,
 )
 
 export (
@@ -36,6 +36,7 @@ export (
   eq_Array,
   get_Array,
   get_or_Array,
+  get_or_else_Array,
   foldl_Array,
   foldl_with_index_Array,
   foldr_Array,
@@ -59,9 +60,9 @@ export (
   char_Array_to_String,
   string_to_Char_Array,
   char_Array_to_Int_Array,
-  string_to_Int_Array,
+  string_to_code_point_Array,
   int_Array_to_Char_Array,
-  int_Array_to_String,
+  code_point_Array_to_String,
   index_in_range_Array,
   get_map_Array,
   set_Array,
@@ -121,8 +122,15 @@ external def length_Array[a](ary: Array[a]) -> Int64
 external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
 
 # Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
-# range. `default` is called only in that case.
-external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+# range. `default` is called only in that case. Use `get_or_Array` when the
+# fallback is a value you already have.
+external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+
+# Returns the item of `ary` at `idx`, or `default` if `idx` is out of range.
+# `default` is a plain value, so it is computed before the call whether or
+# not it is used. Use `get_or_else_Array` to compute it only on a miss.
+def get_or_Array[a](ary: Array[a], idx: Int64, default: a) -> a:
+  get_or_else_Array(ary, idx, _ -> default)
 
 # Folds an array from the first item to the last.
 #
@@ -263,7 +271,7 @@ def char_Array_to_Int_Array(chars: Array[Char]) -> Array[Int]:
 # Returns the Unicode code point of each character of `s`, in order. For the
 # bytes of its UTF-8 encoding, use `string_to_utf8_Bytes` from
 # `Bosatsu/Bytes`.
-def string_to_Int_Array(s: String) -> Array[Int]:
+def string_to_code_point_Array(s: String) -> Array[Int]:
   char_Array_to_Int_Array(string_to_Char_Array(s))
 
 # Converts each Unicode code point in `code_points` to its character.
@@ -277,8 +285,8 @@ def int_Array_to_Char_Array(code_points: Array[Int]) -> Option[Array[Char]]:
 # Returns `Some` of the string whose characters have the Unicode code points
 # in `code_points`, in order. Returns `None` if any item is not a code point
 # that `int_to_Char` accepts.
-def int_Array_to_String(code_points: Array[Int]) -> Option[String]:
-  int_List_to_String(array_to_List(code_points))
+def code_point_Array_to_String(code_points: Array[Int]) -> Option[String]:
+  code_point_List_to_String(array_to_List(code_points))
 
 # Returns `Some` of the item of `ary` at `idx`, or `None` if `idx` is out of
 # range.
@@ -337,10 +345,12 @@ def range_Array(n: Int) -> Array[Int]:
     case Some(n64): tabulate_Array(n64, int64_to_Int)
     case None: oversized_range(n)
 
-# Returns the `n` integers that start at `start`, in increasing order:
-# `range_from_Array(5, 3)` holds 5, 6 and 7. Note that `n` is a count and
-# not an end. Returns `empty_Array` if `n` is zero or negative.
-def range_from_Array(start: Int, n: Int) -> Array[Int]:
+# Returns the integers from `start` up to but not including `end`, in
+# increasing order: `range_from_Array(5, 8)` holds 5, 6 and 7, as
+# `range(5, 8)` does in Python. Returns `empty_Array` if `end` is not
+# greater than `start`.
+def range_from_Array(start: Int, end: Int) -> Array[Int]:
+  n = end.sub(start)
   match range_count(n):
     case Some(n64): tabulate_Array(n64, i -> add(start, int64_to_Int(i)))
     case None: oversized_range(n)
@@ -421,7 +431,7 @@ a5_copy = list_to_Array([0, 1, 2, 3, 4])
 a5_first_diff = list_to_Array([99, 1, 2, 3, 4])
 a5_last_diff = list_to_Array([0, 1, 2, 3, 99])
 a5_tail = slice_Array(a5, 2i64, 5i64)
-a_from = range_from_Array(10, 4)
+a_from = range_from_Array(10, 14)
 a_set = set_or_self_Array(a5, 2i64, 99)
 a_sorted = sort_Array(
   list_to_Array([(1, "a"), (0, "z"), (1, "b"), (1, "c")]),
@@ -441,7 +451,7 @@ def int_to_char_array_some() -> Bool:
 rand_Int: Rand[Int] = map_Rand(int_range(200), i -> i.sub(100))
 rand_Array_and_Init: Rand[(Array[Int], Int)] = map_Rand(
   prod_Rand(prod_Rand(rand_Int, int_range(40)), rand_Int),
-  (((start, len), init)) -> (range_from_Array(start, len), init)
+  (((start, len), init)) -> (range_from_Array(start, start.add(len)), init)
 )
 rand_StartAndLen: Rand[(Int, Int)] =
   map_Rand(prod_Rand(rand_Int, int_range(30)), ((start, len)) -> (start, len))
@@ -490,7 +500,7 @@ indexed_slice_law = forall_Prop(
   rand_SliceCase,
   "indexed Array functions use slice-relative visible indices",
   ((start, base_len, slice_start, visible_len)) -> (
-    base = range_from_Array(start, base_len)
+    base = range_from_Array(start, start.add(base_len))
     view = slice_Array(base, i64(slice_start), i64(slice_start.add(visible_len)))
     expected = int_range_list(start.add(slice_start), visible_len)
     mapped = array_to_List(map_with_index_Array(view, (_, idx) -> int64_to_Int(idx)))
@@ -507,11 +517,11 @@ indexed_slice_law = forall_Prop(
     )
     head_ok =
       if cmp_Int(visible_len, 0) matches GT:
-        eq_Int(get_or_Array(view, 0i64, int64_to_Int), add(start, slice_start))
+        eq_Int(get_or_else_Array(view, 0i64, int64_to_Int), add(start, slice_start))
       else:
-        eq_Int(get_or_Array(view, 0i64, int64_to_Int), 0)
+        eq_Int(get_or_else_Array(view, 0i64, int64_to_Int), 0)
     miss_idx = visible_len.add(1)
-    miss_ok = eq_Int(get_or_Array(view, i64(miss_idx), int64_to_Int), miss_idx)
+    miss_ok = eq_Int(get_or_else_Array(view, i64(miss_idx), int64_to_Int), miss_idx)
     ok = and(
       head_ok,
       and(
@@ -529,8 +539,8 @@ zip_and_float_law = forall_Prop(
   rand_ZipCase,
   "zip_List helpers and Float64 reductions follow list-prefix models",
   ((left_start, left_len, right_start, right_len)) -> (
-    left = range_from_Array(left_start, left_len)
-    right = range_from_Array(right_start, right_len)
+    left = range_from_Array(left_start, left_start.add(left_len))
+    right = range_from_Array(right_start, right_start.add(right_len))
     left_list = int_range_list(left_start, left_len)
     right_list = int_range_list(right_start, right_len)
     zipped = array_to_List(zip_map_Array(left, right, (l, r) -> sub(l, r)))
@@ -565,7 +575,10 @@ tests = TestSuite("Array tests", [
   Assertion(eq_ai(range_Array(-9223372036854775809), a0), "a negative overflow gives an empty range"),
   Assertion(eq_ai(range_from_Array(1, -9223372036854775809), a0), "a negative overflow gives an empty range from a start"),
   Assertion(eq_ai(range_Array(0), a0), "zero gives an empty range"),
-  Assertion(array_to_List(a_from) matches [10, 11, 12, 13], "range_from 10,4"),
+  Assertion(array_to_List(a_from) matches [10, 11, 12, 13], "range_from 10 to 14"),
+  Assertion(eq_ai(range_from_Array(7, 7), a0), "range_from an end equal to the start is empty"),
+  Assertion(eq_ai(range_from_Array(7, 3), a0), "range_from an end below the start is empty"),
+  Assertion(array_to_List(range_from_Array(-2, 1)) matches [-2, -1, 0], "range_from a negative start"),
   Assertion(eq_ai(a0, a0_copy), "eq_Array empty"),
   Assertion(eq_ai(a1, a1_copy), "eq_Array singleton equal"),
   Assertion(eq_ai(a1, a1_diff) matches False, "eq_Array singleton mismatch"),
@@ -576,8 +589,10 @@ tests = TestSuite("Array tests", [
   Assertion(get_Array(a5, 4i64).eq_oi(Some(4)), "get last"),
   Assertion(get_Array(a5, -1i64).eq_oi(None), "get negative"),
   Assertion(get_Array(a5, 5i64).eq_oi(None), "get out of range"),
-  Assertion(get_or_Array(a5, 2i64, int64_to_Int) matches 2, "get_or in range"),
-  Assertion(get_or_Array(a5, 10i64, int64_to_Int) matches 10, "get_or fallback forwards idx"),
+  Assertion(get_or_else_Array(a5, 2i64, int64_to_Int) matches 2, "get_or_else in range"),
+  Assertion(get_or_else_Array(a5, 10i64, int64_to_Int) matches 10, "get_or_else fallback forwards idx"),
+  Assertion(get_or_Array(a5, 2i64, -1) matches 2, "get_or in range"),
+  Assertion(get_or_Array(a5, 10i64, -1) matches -1, "get_or fallback value"),
   Assertion(foldl_Array(a5, 0, add) matches 10, "foldl add"),
   Assertion(
     foldl_with_index_Array(a5, 0, (acc, item, idx) -> add(acc, add(item, int64_to_Int(idx)))) matches 20,
@@ -651,18 +666,18 @@ tests = TestSuite("Array tests", [
   Assertion(array_to_List(slice_Array(a5, 3i64, 3i64)) matches [], "slice empty"),
   Assertion(array_to_List(slice_Array(a5, 4i64, 1i64)) matches [], "slice invalid order"),
   Assertion(array_to_List(slice_Array(a5, 1i64, -1i64)) matches [], "slice invalid end"),
-  Assertion(get_or_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
+  Assertion(get_or_else_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
   Assertion(
-    array_to_List(zip_map_Array(a5, range_from_Array(10, 3), (l, r) -> add(l, r))) matches [10, 12, 14],
+    array_to_List(zip_map_Array(a5, range_from_Array(10, 13), (l, r) -> add(l, r))) matches [10, 12, 14],
     "zip_map truncates"
   ),
   Assertion(
-    zip_foldl_Array(a5, range_from_Array(10, 3), 0, (acc, l, r) -> add(acc, add(l, r))) matches 36,
+    zip_foldl_Array(a5, range_from_Array(10, 13), 0, (acc, l, r) -> add(acc, add(l, r))) matches 36,
     "zip_foldl truncates"
   ),
   Assertion(
     eq_Float64(
-      zip_sumf_Array(a5, range_from_Array(10, 3), (l, r) -> int_to_Float64(mul(l, r))),
+      zip_sumf_Array(a5, range_from_Array(10, 13), (l, r) -> int_to_Float64(mul(l, r))),
       35.0
     ),
     "zip_sumf truncates"
@@ -670,7 +685,7 @@ tests = TestSuite("Array tests", [
   Assertion(eq_Float64(sumf_Array(map_Array(a5, int_to_Float64)), 10.0), "sumf"),
   Assertion(eq_Float64(sumsqf_Array(map_Array(a5, int_to_Float64)), 30.0), "sumsqf"),
   Assertion(
-    eq_Float64(dotf_Array(map_Array(a5, int_to_Float64), map_Array(range_from_Array(10, 3), int_to_Float64)), 35.0),
+    eq_Float64(dotf_Array(map_Array(a5, int_to_Float64), map_Array(range_from_Array(10, 13), int_to_Float64)), 35.0),
     "dotf truncates"
   ),
   Assertion(eq_Float64(sumf_Array(empty_Array), 0.0), "sumf empty"),
@@ -683,22 +698,22 @@ tests = TestSuite("Array tests", [
   Assertion(char_Array_to_String(list_to_Array([.'👋', .'a'])) matches "👋a", "char_Array_to_String unicode"),
   Assertion(array_to_List(string_to_Char_Array("hi👋")) matches [.'h', .'i', .'👋'], "string_to_Char_Array"),
   Assertion(array_to_List(char_Array_to_Int_Array(list_to_Array([.'A', .'👋']))) matches [65, 128075], "char_Array_to_Int_Array"),
-  Assertion(array_to_List(string_to_Int_Array("A👋")) matches [65, 128075], "string_to_Int_Array"),
+  Assertion(array_to_List(string_to_code_point_Array("A👋")) matches [65, 128075], "string_to_code_point_Array"),
   Assertion(int_to_char_array_some(), "int_Array_to_Char_Array some"),
   Assertion(
     int_Array_to_Char_Array(list_to_Array([55296])) matches None,
     "int_Array_to_Char_Array none"
   ),
   Assertion(
-    int_Array_to_String(list_to_Array([65, 128075])) matches Some("A👋"),
-    "int_Array_to_String some"
+    code_point_Array_to_String(list_to_Array([65, 128075])) matches Some("A👋"),
+    "code_point_Array_to_String some"
   ),
   Assertion(
-    int_Array_to_String(list_to_Array([55296])) matches None,
-    "int_Array_to_String none"
+    code_point_Array_to_String(list_to_Array([55296])) matches None,
+    "code_point_Array_to_String none"
   ),
   Assertion(array_to_List(reverse_Array(a5)) matches [4, 3, 2, 1, 0], "reverse"),
-  Assertion(array_to_List(flatten_Array(list_to_Array([range_Array(2), range_from_Array(10, 2), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
+  Assertion(array_to_List(flatten_Array(list_to_Array([range_Array(2), range_from_Array(10, 12), empty_Array]))) matches [0, 1, 10, 11], "flatten"),
   Assertion(array_to_List(a_sorted) matches [(0, "z"), (1, "a"), (1, "b"), (1, "c")], "stable sort"),
   Assertion(array_to_List(sort_Array(list_to_Array([2, 3, 1]), cmp_Int)) matches [1, 2, 3], "sort moves an item past several"),
   Assertion(get_map_Array(a5, 3i64, _ -> 100, x -> x.add(7)) matches 10, "get_map some"),

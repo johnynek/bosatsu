@@ -10,7 +10,7 @@ export IOError(), error_to_String, first_error, flatten_errors
 # choose what to do.
 #
 # - `NotFound(context)`: the file, directory or program does not exist.
-# - `AccessDenied(context)`: the host refused permission.
+# - `PermissionDenied(context)`: the host refused permission.
 # - `AlreadyExists(context)`: the name to create is already in use.
 # - `NotDirectory(context)`: a directory was needed and something else was
 #   found.
@@ -47,7 +47,7 @@ export IOError(), error_to_String, first_error, flatten_errors
 # when an error arrives, including in a callback or in cleanup.
 enum IOError:
   NotFound(context: String)
-  AccessDenied(context: String)
+  PermissionDenied(context: String)
   AlreadyExists(context: String)
   NotDirectory(context: String)
   IsDirectory(context: String)
@@ -104,7 +104,7 @@ def message_for(err: IOError) -> String:
 
   match err:
     case NotFound(context): add_context("not found", context)
-    case AccessDenied(context): add_context("access denied", context)
+    case PermissionDenied(context): add_context("permission denied", context)
     case AlreadyExists(context): add_context("already exists", context)
     case NotDirectory(context): add_context("not a directory", context)
     case IsDirectory(context): add_context("is a directory", context)
@@ -140,13 +140,13 @@ def render(err: IOError, acc: List[String]) -> Eval[List[String]]:
 # Returns a description of `err` for a person to read, such as
 # `not found: config.json`. It has no newline at the end. A `MultipleErrors`
 # shows its context and then both errors in brackets, as in
-# `write [no space left on device: file, access denied: dir]`. Do not match
-# on the text, which can change.
+# `write [no space left on device: file, permission denied: dir]`. Do not
+# match on the text, which can change.
 def error_to_String(err: IOError) -> String:
-  concat_String(eval(render(err, [])).reverse())
+  concat_all_String(eval(render(err, [])).reverse_List())
 
 example = MultipleErrors("write", NoSpace("file"),
-  MultipleErrors("close", AccessDenied("dir"), Interrupted("sync")))
+  MultipleErrors("close", PermissionDenied("dir"), Interrupted("sync")))
 def deep_error() -> IOError:
   range(4096).foldl_List(NotFound("first"), (acc, _) -> MultipleErrors("cleanup", acc, Interrupted("")))
 
@@ -154,6 +154,6 @@ tests = TestSuite("compound IO errors", [
   Assertion(flatten_errors(deep_error()) matches (NotFound("first"), rest) if length_List(rest).eq_Int(4096), "deeply nested errors"),
   Assertion(first_error(example) matches NoSpace("file"), "primary error"),
   Assertion(flatten_errors(NotFound("x")) matches (NotFound("x"), []), "one leaf"),
-  Assertion(flatten_errors(example) matches (NoSpace("file"), [AccessDenied("dir"), Interrupted("sync")]), "ordered leaves"),
-  Assertion(error_to_String(example) matches "write [no space left on device: file, close [access denied: dir, interrupted: sync]]", "nested contexts"),
+  Assertion(flatten_errors(example) matches (NoSpace("file"), [PermissionDenied("dir"), Interrupted("sync")]), "ordered leaves"),
+  Assertion(error_to_String(example) matches "write [no space left on device: file, close [permission denied: dir, interrupted: sync]]", "nested contexts"),
 ])

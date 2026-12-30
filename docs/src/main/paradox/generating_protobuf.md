@@ -121,10 +121,10 @@ as signed `-1`. Mask the signed result to recover the unsigned magnitude.
 
 ```bosatsu
 from Bosatsu/Num/Int64 import int_low_bits_to_Int64, int64_to_Int
-from Bosatsu/Proto/Wire import encode_varint_u64, decode_packed_varints
+from Bosatsu/Proto/Wire import varint_to_Bytes, decode_packed_varints
 
 maximum = 18446744073709551615
-encoded = encode_varint_u64(int_low_bits_to_Int64(maximum))
+encoded = varint_to_Bytes(int_low_bits_to_Int64(maximum))
 test = Assertion(
   match decode_packed_varints(encoded):
     case Some([bits]): eq_Int(and_Int(int64_to_Int(bits), maximum), maximum)

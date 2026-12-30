@@ -218,8 +218,8 @@ object OperatorHints {
       case "<>" | "<" | "<=" | ">" | ">=" =>
         compareFns(site)
       case "++" =>
-        if (hasStringLikeLit(site)) "concat_String" :: Nil
-        else "concat" :: "concat_String" :: Nil
+        if (hasStringLikeLit(site)) "concat_all_String" :: Nil
+        else "concat_List" :: "concat_all_String" :: Nil
       case _ =>
         Nil
     }

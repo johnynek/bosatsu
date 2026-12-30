@@ -165,9 +165,9 @@ char_u_10000 = scalar_char(65536)
 string_u_e000 = char_to_String(char_u_e000)
 string_u_ffff = char_to_String(char_u_ffff)
 string_u_10000 = char_to_String(char_u_10000)
-string_a_u_e000 = concat_String(["a", string_u_e000])
-string_a_u_ffff = concat_String(["a", string_u_ffff])
-string_a_u_10000 = concat_String(["a", string_u_10000])
+string_a_u_e000 = concat_all_String(["a", string_u_e000])
+string_a_u_ffff = concat_all_String(["a", string_u_ffff])
+string_a_u_10000 = concat_all_String(["a", string_u_10000])
 
 test_cmp_eq = TestSuite("Comparison/equality tests", [
   Assertion(cmp_Bool(False, False) matches EQ, "cmp_Bool EQ"),
@@ -355,6 +355,12 @@ test_list = TestSuite("List tests", [
   Assertion(length_List([]) matches 0, "length_List empty"),
   Assertion(length_List([1, 2, 3]) matches 3, "length_List items"),
   Assertion(length_List(["a", "b"]) matches 2, "length_List polymorphic"),
+  Assertion(reverse_List([1, 2, 3]) matches [3, 2, 1], "reverse_List"),
+  Assertion(reverse_concat_List([1, 2], [3]) matches [2, 1, 3], "reverse_concat_List"),
+  Assertion(concat_List([1, 2], [3]) matches [1, 2, 3], "concat_List"),
+  Assertion(concat_all_List([[1, 2], [], [3]]) matches [1, 2, 3], "concat_all_List joins in order"),
+  Assertion(concat_all_List([[], []]: List[List[Int]]) matches [], "concat_all_List of empty lists"),
+  Assertion(concat_all_List([]: List[List[Int]]) matches [], "concat_all_List of no lists"),
 ])
 
 def eqf(a, b): eq_Float64(a, b)
@@ -387,7 +393,7 @@ def split_last_loop(items: List[Int]) -> Option[(List[Int], Int)]:
       case []:
         None
       case [last]:
-        Some((rev_init.reverse(), last))
+        Some((rev_init.reverse_List(), last))
       case [head, *tail]:
         loop_split(tail, [head, *rev_init])
   loop_split(items, [])
@@ -430,7 +436,7 @@ def split_last_equivalence_law(trials: Int, seed0: Int) -> Bool:
       (list_seed1, [item, *rev_items])
     ))
     (seed2, rev_items) = list_state
-    items = rev_items.reverse()
+    items = rev_items.reverse_List()
     expected = split_last_loop(items)
     got = split_last_match(items)
     ok1 = andb(ok, eq_split_last_result(expected, got))

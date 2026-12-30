@@ -1,7 +1,7 @@
 package Bosatsu/Dict
 
 from Bosatsu/Char import char_Dict
-from Bosatsu/List import eq_List, for_all_List, partition_List
+from Bosatsu/List import eq_List, all_List, partition_List
 from Bosatsu/Num/Float64 import float64_Dict
 from Bosatsu/Num/Int64 import int64_Dict
 from Bosatsu/Option import eq_Option, or_else_Option
@@ -14,6 +14,7 @@ export (
   values_Dict,
   contains_Dict,
   get_or_Dict,
+  get_or_else_Dict,
   filter_Dict,
   union_Dict,
   intersection_Dict,
@@ -24,12 +25,12 @@ export (
 )
 
 # Returns the keys of `dict` from least to greatest in the order the
-# dictionary was made with, which is the order `items` lists the entries
+# dictionary was made with, which is the order `items_Dict` lists the entries
 # in. `{"b": 2, "a": 1}.keys_Dict()` is `["a", "b"]`. No key appears twice,
 # and the list has `length_Dict(dict)` keys. It takes time proportional to
 # that length.
 def keys_Dict(dict: Dict[k, v]) -> List[k]:
-  [key for (key, _) in dict.items()]
+  [key for (key, _) in dict.items_Dict()]
 
 # Returns the values of `dict` in the order of their keys, so each value is
 # at the position its key has in `keys_Dict(dict)`.
@@ -37,26 +38,37 @@ def keys_Dict(dict: Dict[k, v]) -> List[k]:
 # value, so a value can appear more than once. It takes time proportional
 # to `length_Dict(dict)`.
 def values_Dict(dict: Dict[k, v]) -> List[v]:
-  [value for (_, value) in dict.items()]
+  [value for (_, value) in dict.items_Dict()]
 
 # Returns `True` if `dict` has an entry for `key`: a key that compares `EQ`
 # to `key` in the order of the dictionary. `{"a": 1}.contains_Dict("a")` is
 # `True` and `{"a": 1}.contains_Dict("b")` is `False`. The values are not
-# looked at, and an empty dictionary gives `False`. Use `get_key` when you
-# also need the value. Like `get_key`, it takes time proportional to the
+# looked at, and an empty dictionary gives `False`. Use `get_Dict` when you
+# also need the value. Like `get_Dict`, it takes time proportional to the
 # logarithm of the number of entries.
 def contains_Dict(dict: Dict[k, v], key: k) -> Bool:
-  dict.get_key(key) matches Some(_)
+  dict.get_Dict(key) matches Some(_)
 
 # Returns the value stored for `key` in `dict`, or `default(key)` if `key`
-# is not present. `{"a": 1}.get_or_Dict("a", _ -> 0)` is `1` and
-# `{"a": 1}.get_or_Dict("b", _ -> 0)` is `0`. `default` is called only when
+# is not present. `{"a": 1}.get_or_else_Dict("a", _ -> 0)` is `1` and
+# `{"a": 1}.get_or_else_Dict("b", _ -> 0)` is `0`. `default` is called only when
 # the key is missing, with the key that was asked for, and nothing is
-# added to `dict`. Use `get_key` to tell a missing key from a stored value.
-def get_or_Dict(dict: Dict[k, v], key: k, default: k -> v) -> v:
-  match dict.get_key(key):
+# added to `dict`. Use `get_Dict` to tell a missing key from a stored value.
+def get_or_else_Dict(dict: Dict[k, v], key: k, default: k -> v) -> v:
+  match dict.get_Dict(key):
     case Some(value): value
     case None: default(key)
+
+# Returns the value stored for `key` in `dict`, or `default` if `key` is not
+# present. `{"a": 1}.get_or_Dict("a", 0)` is `1` and
+# `{"a": 1}.get_or_Dict("b", 0)` is `0`. `default` is a plain value, so it is
+# computed before the call whether or not it is used. Use `get_or_else_Dict`
+# to compute it only for a missing key, and `get_Dict` to tell a missing key
+# from a stored value.
+def get_or_Dict(dict: Dict[k, v], key: k, default: v) -> v:
+  match dict.get_Dict(key):
+    case Some(value): value
+    case None: default
 
 # Returns the entries of `dict` for which `pred(key, value)` returns
 # `True`, in a dictionary with the same order.
@@ -65,7 +77,7 @@ def get_or_Dict(dict: Dict[k, v], key: k, default: k -> v) -> v:
 # so this visits every entry however few it keeps. If `pred` accepts no
 # entry, the result is empty and still orders its keys as `dict` does.
 def filter_Dict(dict: Dict[k, v], pred: (k, v) -> Bool) -> Dict[k, v]:
-  (kept, dropped) = dict.items().partition_List(((key, value)) -> pred(key, value))
+  (kept, dropped) = dict.items_Dict().partition_List(((key, value)) -> pred(key, value))
   # Do the smaller job: take out what was dropped if that is less than half
   # of the entries, or start again from what was kept.
   if cmp_Int(dropped.length_List().mul(2), dict.length_Dict()) matches LT:
@@ -78,7 +90,7 @@ def filter_Dict(dict: Dict[k, v], pred: (k, v) -> Bool) -> Dict[k, v]:
 # as `left | right` does in Python:
 # `union_Dict({"a": 1, "b": 2}, {"b": 20, "c": 30})` holds `"a": 1`,
 # `"b": 20` and `"c": 30`. It is the same as
-# `left.add_all_Dict(right.items())`, so the result has the order of
+# `left.add_all_Dict(right.items_Dict())`, so the result has the order of
 # `left`.
 #
 # Both dictionaries should be built with the same order. If they are not,
@@ -88,7 +100,7 @@ def filter_Dict(dict: Dict[k, v], pred: (k, v) -> Bool) -> Dict[k, v]:
 # It adds each entry of `right` to `left`, so it is fastest with the
 # smaller dictionary on the right.
 def union_Dict(left: Dict[k, v], right: Dict[k, v]) -> Dict[k, v]:
-  left.add_all_Dict(right.items())
+  left.add_all_Dict(right.items_Dict())
 
 # Returns the entries of `left` whose key is also a key of `right`:
 # `intersection_Dict({"a": 1, "b": 2}, {"b": 20, "c": 30})` holds only
@@ -105,8 +117,8 @@ def union_Dict(left: Dict[k, v], right: Dict[k, v]) -> Dict[k, v]:
 # dictionary is larger.
 def intersection_Dict(left: Dict[k, a], right: Dict[k, b]) -> Dict[k, a]:
   if cmp_Int(right.length_Dict(), left.length_Dict()) matches LT:
-    in_left = right.items().flat_map_List(((key, _)) ->
-      match left.get_key(key):
+    in_left = right.items_Dict().flat_map_List(((key, _)) ->
+      match left.get_Dict(key):
         case Some(value): [(key, value)]
         case None: []
     )
@@ -143,7 +155,7 @@ def difference_Dict(left: Dict[k, a], right: Dict[k, b]) -> Dict[k, a]:
 # well-formed dictionary. That makes it fastest with the smaller dictionary
 # on the right.
 def symmetric_difference_Dict(left: Dict[k, v], right: Dict[k, v]) -> Dict[k, v]:
-  (both, only_right) = right.items().partition_List(((key, _)) -> left.contains_Dict(key))
+  (both, only_right) = right.items_Dict().partition_List(((key, _)) -> left.contains_Dict(key))
   left.remove_all_Dict([key for (key, _) in both]).add_all_Dict(only_right)
 
 # Returns `True` if every entry of `left` is in `right`: `right` has the
@@ -165,8 +177,8 @@ def symmetric_difference_Dict(left: Dict[k, v], right: Dict[k, v]) -> Dict[k, v]
 def is_subset_Dict(eq_value: (v, v) -> Bool)(left: Dict[k, v], right: Dict[k, v]) -> Bool:
   if cmp_Int(left.length_Dict(), right.length_Dict()) matches GT: False
   else:
-    left.items().for_all_List(((key, left_value)) ->
-      match right.get_key(key):
+    left.items_Dict().all_List(((key, left_value)) ->
+      match right.get_Dict(key):
         case Some(right_value): eq_value(left_value, right_value)
         case None: False
     )
@@ -180,7 +192,7 @@ def is_subset_Dict(eq_value: (v, v) -> Bool)(left: Dict[k, v], right: Dict[k, v]
 # Two keys are the same when the order of the dictionaries says they are
 # `EQ`, so no equality function for the keys is needed. The order the
 # entries were added in does not matter, and neither does the order in
-# which `items` lists them: a dictionary made from `int_Dict` equals one
+# which `items_Dict` lists them: a dictionary made from `int_Dict` equals one
 # with the same entries whose order lists its keys from greatest to least.
 #
 # Both dictionaries should be built with the same order. Dictionaries of
@@ -224,47 +236,47 @@ def show_keys(keys: List[Int]) -> String:
 
 eq_ints = eq_List(eq_Int)
 
-# Compares the lists of entries, so it does not depend on `get_key` or
+# Compares the lists of entries, so it does not depend on `get_Dict` or
 # `length_Dict` as `eq_Dict` does.
 def same_items(left: Dict[Int, Int], right: Dict[Int, Int]) -> Bool:
-  eq_List(((k1, v1), (k2, v2)) -> and(eq_Int(k1, k2), eq_Int(v1, v2)))(left.items(), right.items())
+  eq_List(((k1, v1), (k2, v2)) -> and(eq_Int(k1, k2), eq_Int(v1, v2)))(left.items_Dict(), right.items_Dict())
 
 dict_laws = suite_Prop(
   "dict properties",
   [
     forall_Prop(rand_List_Int, "every added key can be found", keys -> (
       d = from_keys(keys)
-      Assertion(keys.for_all_List(k -> (d.get_key(k) matches Some(_))), "added:${show_keys(keys)}")
+      Assertion(keys.all_List(k -> (d.get_Dict(k) matches Some(_))), "added:${show_keys(keys)}")
     )),
     forall_Prop(rand_List_Int, "items are in strictly increasing key order", keys -> (
       d = from_keys(keys)
-      Assertion(d.items().map_List(((k, _)) -> k).strictly_increasing(), "added:${show_keys(keys)}")
+      Assertion(d.items_Dict().map_List(((k, _)) -> k).strictly_increasing(), "added:${show_keys(keys)}")
     )),
     forall_Prop(prod_Rand(rand_int, rand_List_Int), "a removed key is gone", ((k, keys)) -> (
-      d = from_keys([k, *keys]).remove_key(k)
-      Assertion(d.get_key(k) matches None, "removed ${int_to_String(k)} from:${show_keys([k, *keys])}")
+      d = from_keys([k, *keys]).remove_Dict(k)
+      Assertion(d.get_Dict(k) matches None, "removed ${int_to_String(k)} from:${show_keys([k, *keys])}")
     )),
     forall_Prop(prod_Rand(rand_int, rand_List_Int), "removing a key keeps the others", ((k, keys)) -> (
-      d = from_keys(keys).remove_key(k)
-      kept = keys.for_all_List(k1 -> True if eq_Int(k1, k) else (d.get_key(k1) matches Some(_)))
+      d = from_keys(keys).remove_Dict(k)
+      kept = keys.all_List(k1 -> True if eq_Int(k1, k) else (d.get_Dict(k1) matches Some(_)))
       Assertion(kept, "removed ${int_to_String(k)} from:${show_keys(keys)}")
     )),
-    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "add_all_Dict is a fold of add_key", ((keys, more)) -> (
+    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "add_all_Dict is a fold of add_Dict", ((keys, more)) -> (
       d = from_keys(keys)
       pairs = more.map_List(k -> (k, k.add(1)))
-      folded = pairs.foldl_List(d, (d, (k, v)) -> d.add_key(k, v))
+      folded = pairs.foldl_List(d, (d, (k, v)) -> d.add_Dict(k, v))
       Assertion(same_items(d.add_all_Dict(pairs), folded), "added:${show_keys(more)} to:${show_keys(keys)}")
     )),
-    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "remove_all_Dict is a fold of remove_key", ((keys, gone)) -> (
+    forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "remove_all_Dict is a fold of remove_Dict", ((keys, gone)) -> (
       d = from_keys(keys)
-      folded = gone.foldl_List(d, remove_key)
+      folded = gone.foldl_List(d, remove_Dict)
       Assertion(same_items(d.remove_all_Dict(gone), folded), "removed:${show_keys(gone)} from:${show_keys(keys)}")
     )),
     forall_Prop(prod_Rand(rand_List_Int, rand_List_Int), "length_Dict counts the entries after adding and removing", ((keys, gone)) -> (
       # The tree keeps its size at each node through every rotation, and
       # this is the check that the kept number is the true one.
       d = from_keys(keys)
-      counted = d -> eq_Int(d.length_Dict(), d.items().length_List())
+      counted = d -> eq_Int(d.length_Dict(), d.items_Dict().length_List())
       Assertion(counted(d) if counted(d.remove_all_Dict(gone)) else False, "removed:${show_keys(gone)} from:${show_keys(keys)}")
     )),
   ]
@@ -314,7 +326,7 @@ eq_found = eq_Option(eq_Int)
 # for it. Every law about which entries a dictionary holds is checked this
 # way.
 def holds(dict: Dict[Int, Int], expect: Int -> Option[Int]) -> Bool:
-  range(universe).for_all_List(key -> eq_found(dict.get_key(key), expect(key)))
+  range(universe).all_List(key -> eq_found(dict.get_Dict(key), expect(key)))
 
 # Every result must also be a well-formed dictionary: keys strictly
 # increasing, with a length that matches its list.
@@ -347,50 +359,50 @@ two_dict_laws = suite_Prop(
   [
     forall_Prop(small_List_Int, "keys_Dict and values_Dict are the two halves of items", keys -> (
       d = right_of(keys)
-      same_keys = eq_ints(d.keys_Dict(), d.items().map_List(((k, _)) -> k))
-      same_values = eq_ints(d.values_Dict(), d.items().map_List(((_, v)) -> v))
+      same_keys = eq_ints(d.keys_Dict(), d.items_Dict().map_List(((k, _)) -> k))
+      same_values = eq_ints(d.values_Dict(), d.items_Dict().map_List(((_, v)) -> v))
       Assertion(same_values if same_keys else False, "added:${show_keys(keys)}")
     )),
-    forall_Prop(small_List_Int, "contains_Dict and get_or_Dict agree with get_key", keys -> (
+    forall_Prop(small_List_Int, "contains_Dict and get_or_else_Dict agree with get_Dict", keys -> (
       d = right_of(keys)
-      agree = range(universe).for_all_List(key ->
-        match d.get_key(key):
-          case Some(value): eq_Int(d.get_or_Dict(key, k -> k.sub(1)), value) if d.contains_Dict(key) else False
-          case None: False if d.contains_Dict(key) else eq_Int(d.get_or_Dict(key, k -> k.sub(1)), key.sub(1))
+      agree = range(universe).all_List(key ->
+        match d.get_Dict(key):
+          case Some(value): eq_Int(d.get_or_else_Dict(key, k -> k.sub(1)), value) if d.contains_Dict(key) else False
+          case None: False if d.contains_Dict(key) else eq_Int(d.get_or_else_Dict(key, k -> k.sub(1)), key.sub(1))
       )
       Assertion(agree, "added:${show_keys(keys)}")
     )),
     forall_Prop(small_pair, "union_Dict holds the entries of both, and of right for a shared key", ((left, right)) -> (
       (l, r) = (left_of(left), right_of(right))
-      Assertion(check(union_Dict(l, r), i -> in_union(l.get_key(i), r.get_key(i))), show_pair(left, right))
+      Assertion(check(union_Dict(l, r), i -> in_union(l.get_Dict(i), r.get_Dict(i))), show_pair(left, right))
     )),
     forall_Prop(small_pair, "intersection_Dict holds the entries of left with a key in right", ((left, right)) -> (
       (l, r) = (left_of(left), right_of(right))
-      Assertion(check(intersection_Dict(l, r), i -> in_intersection(l.get_key(i), r.get_key(i))), show_pair(left, right))
+      Assertion(check(intersection_Dict(l, r), i -> in_intersection(l.get_Dict(i), r.get_Dict(i))), show_pair(left, right))
     )),
     forall_Prop(small_pair, "difference_Dict holds the entries of left with no key in right", ((left, right)) -> (
       (l, r) = (left_of(left), right_of(right))
-      Assertion(check(difference_Dict(l, r), i -> in_difference(l.get_key(i), r.get_key(i))), show_pair(left, right))
+      Assertion(check(difference_Dict(l, r), i -> in_difference(l.get_Dict(i), r.get_Dict(i))), show_pair(left, right))
     )),
     forall_Prop(small_pair, "symmetric_difference_Dict holds the entries with a key in exactly one", ((left, right)) -> (
       (l, r) = (left_of(left), right_of(right))
-      Assertion(check(symmetric_difference_Dict(l, r), i -> in_symmetric_difference(l.get_key(i), r.get_key(i))), show_pair(left, right))
+      Assertion(check(symmetric_difference_Dict(l, r), i -> in_symmetric_difference(l.get_Dict(i), r.get_Dict(i))), show_pair(left, right))
     )),
-    forall_Prop(small_pair, "is_subset_Dict agrees with get_key when the values agree", ((left, right)) -> (
+    forall_Prop(small_pair, "is_subset_Dict agrees with get_Dict when the values agree", ((left, right)) -> (
       (l, r) = (left_of(left), left_of(right))
-      expect = left.for_all_List(key -> r.contains_Dict(key))
+      expect = left.all_List(key -> r.contains_Dict(key))
       Assertion(eq_Bool(is_subset_Dict(eq_Int)(l, r), expect), show_pair(left, right))
     )),
     forall_Prop(prod_Rand(small_int, small_List_Int), "is_subset_Dict and eq_Dict compare the values", ((key, keys)) -> (
       d = left_of([key, *keys])
-      changed = d.add_key(key, key.add(1))
+      changed = d.add_Dict(key, key.add(1))
       facts = [
         not(is_subset_Dict(eq_Int)(d, changed)),
         not(eq_Dict(eq_Int)(d, changed)),
-        is_subset_Dict(eq_Int)(d.remove_key(key), changed),
-        eq_Dict(eq_Int)(d, changed.add_key(key, key)),
+        is_subset_Dict(eq_Int)(d.remove_Dict(key), changed),
+        eq_Dict(eq_Int)(d, changed.add_Dict(key, key)),
       ]
-      Assertion(facts.for_all_List(ok -> ok), "changed ${int_to_String(key)} in:${show_keys([key, *keys])}")
+      Assertion(facts.all_List(ok -> ok), "changed ${int_to_String(key)} in:${show_keys([key, *keys])}")
     )),
     forall_Prop(small_pair, "each result is a subset of the dictionaries its entries come from", ((left, right)) -> (
       (l, r) = (left_of(left), right_of(right))
@@ -402,21 +414,21 @@ two_dict_laws = suite_Prop(
         sub(l, union_Dict(r, l)),
         sub(symmetric_difference_Dict(l, r), union_Dict(l, r)),
       ]
-      Assertion(facts.for_all_List(ok -> ok), show_pair(left, right))
+      Assertion(facts.all_List(ok -> ok), show_pair(left, right))
     )),
     forall_Prop(small_pair, "eq_Dict agrees with the lists of items", ((left, right)) -> (
       (l, r) = (left_of(left), left_of(right))
       Assertion(eq_Bool(eq_Dict(eq_Int)(l, r), same_items(l, r)), show_pair(left, right))
     )),
     forall_Prop(small_List_Int, "eq_Dict does not depend on the order entries were added", keys -> (
-      Assertion(eq_Dict(eq_Int)(left_of(keys), left_of(keys.reverse())), "added:${show_keys(keys)}")
+      Assertion(eq_Dict(eq_Int)(left_of(keys), left_of(keys.reverse_List())), "added:${show_keys(keys)}")
     )),
     forall_Prop(prod_Rand(small_int, small_List_Int), "filter_Dict keeps the entries the predicate accepts", ((bound, keys)) -> (
       d = right_of(keys)
       below = i -> cmp_Int(i, bound) matches LT
-      by_key = check(d.filter_Dict((k, _) -> below(k)), i -> d.get_key(i) if below(i) else None)
+      by_key = check(d.filter_Dict((k, _) -> below(k)), i -> d.get_Dict(i) if below(i) else None)
       # the values are 100 more than the keys
-      by_value = check(d.filter_Dict((_, v) -> below(v.sub(100))), i -> d.get_key(i) if below(i) else None)
+      by_value = check(d.filter_Dict((_, v) -> below(v.sub(100))), i -> d.get_Dict(i) if below(i) else None)
       Assertion(by_value if by_key else False, "below ${int_to_String(bound)} of:${show_keys(keys)}")
     )),
     forall_Prop(small_pair, "a right dictionary in another direction gives the same entries", ((left, right)) -> (
@@ -424,17 +436,17 @@ two_dict_laws = suite_Prop(
       # keys are equal matters, not the direction of the order of right.
       (l, r) = (left_of(left), tagged(right, 100, empty_Dict(descending)))
       same_values = tagged(right, 0, empty_Dict(descending))
-      got_l = i -> l.get_key(i)
-      got_r = i -> r.get_key(i)
+      got_l = i -> l.get_Dict(i)
+      got_r = i -> r.get_Dict(i)
       same = [
         check(union_Dict(l, r), i -> in_union(got_l(i), got_r(i))),
         check(intersection_Dict(l, r), i -> in_intersection(got_l(i), got_r(i))),
         check(difference_Dict(l, r), i -> in_difference(got_l(i), got_r(i))),
         check(symmetric_difference_Dict(l, r), i -> in_symmetric_difference(got_l(i), got_r(i))),
-        eq_Bool(is_subset_Dict(eq_Int)(l, same_values), left.for_all_List(key -> r.contains_Dict(key))),
+        eq_Bool(is_subset_Dict(eq_Int)(l, same_values), left.all_List(key -> r.contains_Dict(key))),
         eq_Bool(eq_Dict(eq_Int)(l, same_values), same_items(l, left_of(right))),
       ]
-      Assertion(same.for_all_List(ok -> ok), show_pair(left, right))
+      Assertion(same.all_List(ok -> ok), show_pair(left, right))
     )),
     forall_Prop(small_pair, "dictionaries with unrelated orders still give well-formed dictionaries", ((left, right)) -> (
       # Here the orders disagree about which keys are equal. Which entries
@@ -447,7 +459,7 @@ two_dict_laws = suite_Prop(
         well_formed(difference_Dict(l, r)),
         well_formed(symmetric_difference_Dict(l, r)),
       ]
-      Assertion(formed.for_all_List(ok -> ok), show_pair(left, right))
+      Assertion(formed.all_List(ok -> ok), show_pair(left, right))
     )),
   ]
 )
@@ -466,24 +478,24 @@ thirteen = {13: "thirteen", ..empty_Dict(by_last_digit)}
 eq_names = eq_Dict(eq_String)
 
 tests = TestSuite("dict tests", [
-  Assertion(updated.items() matches [(1, "a"), (2, "B"), (3, "c")], "last literal entry wins"),
-  Assertion(base.get_key(2) matches Some("b"), "updates leave the base unchanged"),
-  Assertion(filtered.items() matches [(1, "last"), (2, "b")], "last included entry wins"),
-  Assertion({base: "x" for base in [], ..base}.get_key(1) matches Some("a"), "base is in the outer scope"),
-  Assertion({k: k for k in [3], ..reversed}.items() matches [(3, 3), (2, 20), (1, 10)], "custom order survives updates"),
-  Assertion(index_by([1, 2], int_to_String, string_Dict).get_key("2") matches Some(2), "string keys"),
-  Assertion(index_by([1, 2], x -> x, int_Dict).get_key(2) matches Some(2), "integer keys"),
-  Assertion({.'b': 2, .'a': 1, ..char_Dict}.items() matches [(.'a', 1), (.'b', 2)], "character keys"),
-  Assertion({large_key: 1, ..int64_Dict}.get_key(large_key) matches Some(1), "Int64 keys"),
-  Assertion({.NaN: 1, 0.0: 2, ..float64_Dict}.get_key(-0.0) matches Some(2), "Float64 keys"),
-  Assertion(base.add_all_Dict([(2, "B"), (3, "c"), (3, "C")]).items() matches [(1, "a"), (2, "B"), (3, "C")], "add_all_Dict keeps the last value for a key"),
-  Assertion(base.add_all_Dict([]).items() matches [(1, "a"), (2, "b")], "adding no entries"),
-  Assertion(base.remove_all_Dict([2, 9, 2]).items() matches [(1, "a")], "remove_all_Dict ignores absent and repeated keys"),
-  Assertion(int_Dict.remove_all_Dict([1]).add_key(1, "a").items() matches [(1, "a")], "remove_all_Dict on an empty dictionary"),
-  Assertion(reversed.add_all_Dict([(3, 30)]).remove_all_Dict([2]).items() matches [(3, 30), (1, 10)], "bulk updates keep a custom order"),
+  Assertion(updated.items_Dict() matches [(1, "a"), (2, "B"), (3, "c")], "last literal entry wins"),
+  Assertion(base.get_Dict(2) matches Some("b"), "updates leave the base unchanged"),
+  Assertion(filtered.items_Dict() matches [(1, "last"), (2, "b")], "last included entry wins"),
+  Assertion({base: "x" for base in [], ..base}.get_Dict(1) matches Some("a"), "base is in the outer scope"),
+  Assertion({k: k for k in [3], ..reversed}.items_Dict() matches [(3, 3), (2, 20), (1, 10)], "custom order survives updates"),
+  Assertion(index_by([1, 2], int_to_String, string_Dict).get_Dict("2") matches Some(2), "string keys"),
+  Assertion(index_by([1, 2], x -> x, int_Dict).get_Dict(2) matches Some(2), "integer keys"),
+  Assertion({.'b': 2, .'a': 1, ..char_Dict}.items_Dict() matches [(.'a', 1), (.'b', 2)], "character keys"),
+  Assertion({large_key: 1, ..int64_Dict}.get_Dict(large_key) matches Some(1), "Int64 keys"),
+  Assertion({.NaN: 1, 0.0: 2, ..float64_Dict}.get_Dict(-0.0) matches Some(2), "Float64 keys"),
+  Assertion(base.add_all_Dict([(2, "B"), (3, "c"), (3, "C")]).items_Dict() matches [(1, "a"), (2, "B"), (3, "C")], "add_all_Dict keeps the last value for a key"),
+  Assertion(base.add_all_Dict([]).items_Dict() matches [(1, "a"), (2, "b")], "adding no entries"),
+  Assertion(base.remove_all_Dict([2, 9, 2]).items_Dict() matches [(1, "a")], "remove_all_Dict ignores absent and repeated keys"),
+  Assertion(int_Dict.remove_all_Dict([1]).add_Dict(1, "a").items_Dict() matches [(1, "a")], "remove_all_Dict on an empty dictionary"),
+  Assertion(reversed.add_all_Dict([(3, 30)]).remove_all_Dict([2]).items_Dict() matches [(3, 30), (1, 10)], "bulk updates keep a custom order"),
   Assertion(updated.length_Dict() matches 3, "length_Dict counts each key once"),
   Assertion(clear_Dict(base).length_Dict() matches 0, "an empty dictionary has length 0"),
-  Assertion(base.remove_key(1).length_Dict() matches 1, "length_Dict after a removal"),
+  Assertion(base.remove_Dict(1).length_Dict() matches 1, "length_Dict after a removal"),
   Assertion(base.keys_Dict() matches [1, 2], "keys_Dict"),
   Assertion(base.values_Dict() matches ["a", "b"], "values_Dict"),
   Assertion(reversed.keys_Dict() matches [2, 1], "keys_Dict follows a custom order"),
@@ -494,24 +506,26 @@ tests = TestSuite("dict tests", [
   Assertion(base.contains_Dict(3) matches False, "contains_Dict misses an absent key"),
   Assertion(clear_Dict(base).contains_Dict(1) matches False, "an empty dictionary contains no key"),
   Assertion(digits.contains_Dict(21), "contains_Dict uses the order of the dictionary"),
-  Assertion(base.get_or_Dict(2, _ -> "none") matches "b", "get_or_Dict returns a stored value"),
-  Assertion(base.get_or_Dict(7, int_to_String) matches "7", "get_or_Dict calls the default with the key"),
-  Assertion(union_Dict(reversed, {3: 30, 1: 11, ..int_Dict}).items() matches [(3, 30), (2, 20), (1, 11)], "union_Dict has the order of left and the values of right"),
-  Assertion(union_Dict({3: 30, 1: 11, ..int_Dict}, reversed).items() matches [(1, 10), (2, 20), (3, 30)], "union_Dict with the arguments swapped"),
-  Assertion(union_Dict(digits, thirteen).items() matches [(1, "one"), (2, "two"), (13, "thirteen")], "union_Dict holds the key of right"),
-  Assertion(union_Dict(base, clear_Dict(base)).items() matches [(1, "a"), (2, "b")], "union_Dict with an empty right"),
-  Assertion(intersection_Dict(reversed, {2: "b", ..int_Dict}).items() matches [(2, 20)], "intersection_Dict with a smaller right of another type"),
-  Assertion(intersection_Dict({2: 0, 5: 0, ..empty_Dict(descending)}, updated).items() matches [(2, 0)], "intersection_Dict has the order and values of a smaller left"),
-  Assertion(intersection_Dict(reversed, base).items() matches [(2, 20), (1, 10)], "intersection_Dict has the order of left on a tie"),
-  Assertion(intersection_Dict(digits, thirteen).items() matches [(13, "three")], "intersection_Dict holds the key of a smaller right and the value of left"),
-  Assertion(intersection_Dict(thirteen, digits).items() matches [(13, "thirteen")], "intersection_Dict holds the entry of a smaller left"),
-  Assertion(intersection_Dict(digits, {11: 0, 12: 0, 13: 0, ..empty_Dict(by_last_digit)}).items() matches [(1, "one"), (2, "two"), (3, "three")], "intersection_Dict holds the keys of left on a tie"),
+  Assertion(base.get_or_else_Dict(2, _ -> "none") matches "b", "get_or_else_Dict returns a stored value"),
+  Assertion(base.get_or_else_Dict(7, int_to_String) matches "7", "get_or_else_Dict calls the default with the key"),
+  Assertion(base.get_or_Dict(2, "none") matches "b", "get_or_Dict returns a stored value"),
+  Assertion(base.get_or_Dict(7, "none") matches "none", "get_or_Dict returns the default"),
+  Assertion(union_Dict(reversed, {3: 30, 1: 11, ..int_Dict}).items_Dict() matches [(3, 30), (2, 20), (1, 11)], "union_Dict has the order of left and the values of right"),
+  Assertion(union_Dict({3: 30, 1: 11, ..int_Dict}, reversed).items_Dict() matches [(1, 10), (2, 20), (3, 30)], "union_Dict with the arguments swapped"),
+  Assertion(union_Dict(digits, thirteen).items_Dict() matches [(1, "one"), (2, "two"), (13, "thirteen")], "union_Dict holds the key of right"),
+  Assertion(union_Dict(base, clear_Dict(base)).items_Dict() matches [(1, "a"), (2, "b")], "union_Dict with an empty right"),
+  Assertion(intersection_Dict(reversed, {2: "b", ..int_Dict}).items_Dict() matches [(2, 20)], "intersection_Dict with a smaller right of another type"),
+  Assertion(intersection_Dict({2: 0, 5: 0, ..empty_Dict(descending)}, updated).items_Dict() matches [(2, 0)], "intersection_Dict has the order and values of a smaller left"),
+  Assertion(intersection_Dict(reversed, base).items_Dict() matches [(2, 20), (1, 10)], "intersection_Dict has the order of left on a tie"),
+  Assertion(intersection_Dict(digits, thirteen).items_Dict() matches [(13, "three")], "intersection_Dict holds the key of a smaller right and the value of left"),
+  Assertion(intersection_Dict(thirteen, digits).items_Dict() matches [(13, "thirteen")], "intersection_Dict holds the entry of a smaller left"),
+  Assertion(intersection_Dict(digits, {11: 0, 12: 0, 13: 0, ..empty_Dict(by_last_digit)}).items_Dict() matches [(1, "one"), (2, "two"), (3, "three")], "intersection_Dict holds the keys of left on a tie"),
   Assertion(intersection_Dict(base, clear_Dict(base)).length_Dict() matches 0, "intersection_Dict with an empty right"),
-  Assertion(difference_Dict(reversed, {2: "b", ..int_Dict}).items() matches [(1, 10)], "difference_Dict with a smaller right of another type"),
-  Assertion(difference_Dict({1: 0, 5: 0, ..empty_Dict(descending)}, updated).items() matches [(5, 0)], "difference_Dict has the order of left when left is smaller"),
-  Assertion(difference_Dict(digits, thirteen).items() matches [(1, "one"), (2, "two")], "difference_Dict removes an equal key"),
-  Assertion(difference_Dict(base, clear_Dict(base)).items() matches [(1, "a"), (2, "b")], "difference_Dict with an empty right"),
-  Assertion(symmetric_difference_Dict(reversed, {2: 0, 5: 50, ..int_Dict}).items() matches [(5, 50), (1, 10)], "symmetric_difference_Dict has the order of left"),
+  Assertion(difference_Dict(reversed, {2: "b", ..int_Dict}).items_Dict() matches [(1, 10)], "difference_Dict with a smaller right of another type"),
+  Assertion(difference_Dict({1: 0, 5: 0, ..empty_Dict(descending)}, updated).items_Dict() matches [(5, 0)], "difference_Dict has the order of left when left is smaller"),
+  Assertion(difference_Dict(digits, thirteen).items_Dict() matches [(1, "one"), (2, "two")], "difference_Dict removes an equal key"),
+  Assertion(difference_Dict(base, clear_Dict(base)).items_Dict() matches [(1, "a"), (2, "b")], "difference_Dict with an empty right"),
+  Assertion(symmetric_difference_Dict(reversed, {2: 0, 5: 50, ..int_Dict}).items_Dict() matches [(5, 50), (1, 10)], "symmetric_difference_Dict has the order of left"),
   Assertion(symmetric_difference_Dict(base, base).length_Dict() matches 0, "symmetric_difference_Dict of a dictionary with itself is empty"),
   Assertion(is_subset_Dict(eq_String)(clear_Dict(base), base), "the empty dictionary is a subset"),
   Assertion(is_subset_Dict(eq_String)(base, base), "a dictionary is a subset of itself"),
@@ -520,7 +534,7 @@ tests = TestSuite("dict tests", [
   Assertion(is_subset_Dict(eq_String)(updated, base) matches False, "a larger dictionary is not a subset"),
   Assertion(is_subset_Dict(eq_String)({1: "a", 5: "e", ..int_Dict}, updated) matches False, "a dictionary with a missing key is not a subset"),
   Assertion(is_subset_Dict(eq_Int)({1: 10, ..int_Dict}, reversed), "is_subset_Dict asks right in its own order"),
-  Assertion(is_subset_Dict(eq_String)({3: "three", 13: "three", ..int_Dict}, clear_Dict(digits).add_key(3, "three")) matches False, "is_subset_Dict compares lengths before entries"),
+  Assertion(is_subset_Dict(eq_String)({3: "three", 13: "three", ..int_Dict}, clear_Dict(digits).add_Dict(3, "three")) matches False, "is_subset_Dict compares lengths before entries"),
   Assertion(eq_Dict(eq_Int)({1: 10, 2: 20, ..int_Dict}, reversed), "eq_Dict with a right dictionary in another direction"),
   Assertion(eq_names(base, {2: "b", 1: "a", ..int_Dict}), "eq_Dict ignores the order entries were written"),
   Assertion(eq_names(base, updated) matches False, "eq_Dict with different lengths"),
@@ -529,8 +543,8 @@ tests = TestSuite("dict tests", [
   Assertion(eq_names(clear_Dict(base), clear_Dict(base)), "empty dictionaries are equal"),
   Assertion(eq_Dict(eq_ints)({1: [1, 2], ..int_Dict}, {1: [1, 2], ..int_Dict}), "eq_Dict takes any equality for the values"),
   Assertion(base.filter_Dict((_, _) -> False).length_Dict() matches 0, "filter_Dict can drop every entry"),
-  Assertion({1: 10, 2: 20, 3: 30, ..reversed}.filter_Dict((k, _) -> cmp_Int(k, 1) matches GT).items() matches [(3, 30), (2, 20)], "filter_Dict keeps the order when it drops few entries"),
-  Assertion({1: 10, 2: 20, 3: 30, ..reversed}.filter_Dict((_, v) -> eq_Int(v, 10)).items() matches [(1, 10)], "filter_Dict keeps the order when it drops most entries"),
+  Assertion({1: 10, 2: 20, 3: 30, ..reversed}.filter_Dict((k, _) -> cmp_Int(k, 1) matches GT).items_Dict() matches [(3, 30), (2, 20)], "filter_Dict keeps the order when it drops few entries"),
+  Assertion({1: 10, 2: 20, 3: 30, ..reversed}.filter_Dict((_, v) -> eq_Int(v, 10)).items_Dict() matches [(1, 10)], "filter_Dict keeps the order when it drops most entries"),
   run_Prop(dict_laws, 100, 4242),
   run_Prop(two_dict_laws, 100, 4242),
 ])

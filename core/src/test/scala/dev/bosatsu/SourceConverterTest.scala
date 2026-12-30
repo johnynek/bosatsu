@@ -1134,9 +1134,9 @@ main = later(())"""
   private def mainWithPredef(code: String): Expr[Unit] =
     mainOf(TestUtils.sourceConvertedProgramWithPredefOf(code)).eraseTags
 
-  test("dict literals desugar to add_key calls in source order") {
+  test("dict literals desugar to add_Dict calls in source order") {
     // Later duplicate keys must replace earlier ones, exactly as chained
-    // add_key calls do, so the literal must insert entries left to right.
+    // add_Dict calls do, so the literal must insert entries left to right.
     val genEntries = for {
       size <- Gen.choose(0, 8)
       entries <- Gen.listOfN(
@@ -1150,7 +1150,7 @@ main = later(())"""
         .map { case (key, value) => s"\"$key\": $value" }
         .mkString("{", ", ", "}")
       val inserted = entries.foldLeft("string_Dict") {
-        case (dict, (key, value)) => s"$dict.add_key(\"$key\", $value)"
+        case (dict, (key, value)) => s"$dict.add_Dict(\"$key\", $value)"
       }
       assertEquals(
         mainWithPredef(s"main = $literal"),
@@ -1174,10 +1174,10 @@ main = later(())"""
   }
 
   test("dict updates use the base once, outside the comprehension step") {
-    val base = "int_Dict.add_key(0, 10)"
+    val base = "int_Dict.add_Dict(0, 10)"
     assertEquals(
       mainWithPredef(s"main = {1: 20, 1: 30, ..$base}"),
-      mainWithPredef(s"main = $base.add_key(1, 20).add_key(1, 30)")
+      mainWithPredef(s"main = $base.add_Dict(1, 20).add_Dict(1, 30)")
     )
 
     val comp = mainWithPredef(

@@ -37,9 +37,9 @@ from Bosatsu/Num/Int64 import (
 
 export (
   FieldValue(),
-  encode_varint_u64,
-  encode_fixed32,
-  encode_fixed64,
+  varint_to_Bytes,
+  fixed32_to_Bytes,
+  fixed64_to_Bytes,
   field_varint,
   field_fixed32,
   field_fixed64,
@@ -54,14 +54,14 @@ export (
   encode_uint64,
   encode_sint32,
   encode_sint64,
-  encode_fixed32_bits,
-  encode_fixed64_bits,
-  encode_sfixed32_bits,
-  encode_sfixed64_bits,
+  encode_fixed32,
+  encode_fixed64,
+  encode_sfixed32,
+  encode_sfixed64,
   encode_bool,
   encode_enum,
-  encode_double_bits,
-  encode_float_bits,
+  encode_double,
+  encode_float,
   decode_int32,
   decode_int64,
   decode_uint32,
@@ -166,7 +166,7 @@ def varint_length(value: Int64) -> Int64:
 # Returns `value` as a variable-length integer: seven bits to a byte, the
 # least significant first. It reads `value` as unsigned, so the result has
 # from 1 through 10 bytes, and always 10 if `value` is negative.
-def encode_varint_u64(value: Int64) -> Bytes:
+def varint_to_Bytes(value: Int64) -> Bytes:
   size = varint_length(value)
   last = sub_Int64(size, 1i64)
   # Every group but the last sets the continuation bit.
@@ -183,35 +183,35 @@ def encode_fixed(value: Int64, width: Int64) -> Bytes:
 
 # Returns the low 32 bits of `value` as four bytes, the least significant
 # first. Higher bits are ignored.
-def encode_fixed32(value: Int64) -> Bytes:
+def fixed32_to_Bytes(value: Int64) -> Bytes:
   encode_fixed(value, 4i64)
 
 # Returns `value` as eight bytes, the least significant first.
-def encode_fixed64(value: Int64) -> Bytes:
+def fixed64_to_Bytes(value: Int64) -> Bytes:
   encode_fixed(value, 8i64)
 
 # Field numbers come from the schema and must be in 1..0x1fffffff.
 def field_key(field_number: Int, wire_type: Int) -> Bytes:
-  encode_varint_u64(i64(or_Int(shift_left_Int(field_number, 3), wire_type)))
+  varint_to_Bytes(i64(or_Int(shift_left_Int(field_number, 3), wire_type)))
 
 # Returns one encoded field that holds a variable-length integer: the key
-# and then `encode_varint_u64(value)`.
+# and then `varint_to_Bytes(value)`.
 #
 # - `field_number`: the number of the field in the schema. It must be from 1
 #   through 0x1fffffff, which is not checked.
 # - `value`: the bits to write. Get them from the function for the type of
 #   the field, such as `encode_int32` or `encode_bool`.
 def field_varint(field_number: Int, value: Int64) -> Bytes:
-  concat_all_Bytes([field_key(field_number, 0), encode_varint_u64(value)])
+  concat_all_Bytes([field_key(field_number, 0), varint_to_Bytes(value)])
 
 # Returns one encoded field that holds eight bytes: the key and then
-# `encode_fixed64(value)`.
+# `fixed64_to_Bytes(value)`.
 #
 # - `field_number`: the number of the field in the schema. It must be from 1
 #   through 0x1fffffff, which is not checked.
-# - `value`: the bits to write, such as the result of `encode_double_bits`.
+# - `value`: the bits to write, such as the result of `encode_double`.
 def field_fixed64(field_number: Int, value: Int64) -> Bytes:
-  concat_all_Bytes([field_key(field_number, 1), encode_fixed64(value)])
+  concat_all_Bytes([field_key(field_number, 1), fixed64_to_Bytes(value)])
 
 # Protobuf length-delimited fields have a signed 32-bit length limit.
 max_payload_length = 0x7fffffffi64
@@ -238,20 +238,20 @@ def field_length_delimited(field_number: Int, payload: Bytes) -> Bytes:
   if valid_payload_length(size):
     concat_all_Bytes([
       field_key(field_number, 2),
-      encode_varint_u64(size),
+      varint_to_Bytes(size),
       payload,
     ])
   else:
     oversized_payload(size, max_payload_length)
 
 # Returns one encoded field that holds four bytes: the key and then
-# `encode_fixed32(value)`.
+# `fixed32_to_Bytes(value)`.
 #
 # - `field_number`: the number of the field in the schema. It must be from 1
 #   through 0x1fffffff, which is not checked.
-# - `value`: the bits to write, such as the result of `encode_float_bits`.
+# - `value`: the bits to write, such as the result of `encode_float`.
 def field_fixed32(field_number: Int, value: Int64) -> Bytes:
-  concat_all_Bytes([field_key(field_number, 5), encode_fixed32(value)])
+  concat_all_Bytes([field_key(field_number, 5), fixed32_to_Bytes(value)])
 
 def read_payload(bytes: Bytes, start: Int64) -> Option[(Bytes, Int64)]:
   pair <- read_varint(bytes, start).if_Some()
@@ -296,7 +296,7 @@ def decode_all[a](bytes: Bytes, read: (Bytes, Int64) -> Option[(a, Int64)]) -> O
   def go(pos, rev_items):
     loop pos:
       if eq_Int64(pos, end):
-        Some(rev_items.reverse())
+        Some(rev_items.reverse_List())
       else:
         match read(bytes, pos):
           case Some((item, next)) if cmp_Int64(pos, next) matches LT:
@@ -378,23 +378,23 @@ def encode_sint64(value: Int64) -> Int64:
 
 # Returns the bits for `field_fixed32` that encode `value` as a `fixed32`:
 # its low 32 bits, from 0 through 0xffffffff.
-def encode_fixed32_bits(value: Int64) -> Int64:
+def encode_fixed32(value: Int64) -> Int64:
   to_u32(value)
 
 # Returns the bits for `field_fixed64` that encode `value` as a `fixed64`,
 # which are `value` itself. A number of 2^63 or more is a negative `Int64`
 # with the same bits.
-def encode_fixed64_bits(value: Int64) -> Int64:
+def encode_fixed64(value: Int64) -> Int64:
   value
 
 # Returns the bits for `field_fixed32` that encode `value` as an `sfixed32`:
 # its low 32 bits, from 0 through 0xffffffff.
-def encode_sfixed32_bits(value: Int64) -> Int64:
+def encode_sfixed32(value: Int64) -> Int64:
   to_u32(value)
 
 # Returns the bits for `field_fixed64` that encode `value` as an `sfixed64`,
 # which are `value` itself.
-def encode_sfixed64_bits(value: Int64) -> Int64:
+def encode_sfixed64(value: Int64) -> Int64:
   value
 
 # Returns the bits for `field_varint` that encode `value` as a `bool`: 1 for
@@ -411,13 +411,13 @@ def encode_enum(value: Int64) -> Int64:
 
 # Returns the bits for `field_fixed64` that encode `value` as a `double`:
 # its IEEE 754 binary64 form.
-def encode_double_bits(value: Float64) -> Int64:
+def encode_double(value: Float64) -> Int64:
   float64_bits_to_Int64(value)
 
 # Returns the bits for `field_fixed32` that encode `value` as a `float`: the
 # IEEE 754 binary32 form of the nearest binary32 number, from 0 through
 # 0xffffffff. A finite `value` too large for a `float` becomes an infinity.
-def encode_float_bits(value: Float64) -> Int64:
+def encode_float(value: Float64) -> Int64:
   i64(float64_to_float32_bits(value))
 
 # Returns the `int32` that the `Varint` value `bits` encodes: its low 32

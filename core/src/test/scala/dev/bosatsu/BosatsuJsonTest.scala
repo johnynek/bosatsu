@@ -28,12 +28,12 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
     Predef
       .loadFileInCompile("test_workspace/Bosatsu/Json.bosatsu")
       .replace(
-        "export Json(), parse_Json, render_Json, render_Json_to_List, eq_Json, Optional(), Nullable()",
+        "export Json(), string_to_Json, json_to_String, json_to_String_List, eq_Json, Optional(), Nullable()",
         """export (
   Json(),
-  parse_Json,
-  render_Json,
-  render_Json_to_List,
+  string_to_Json,
+  json_to_String,
+  json_to_String_List,
   eq_Json,
   Optional(),
   Nullable(),
@@ -72,7 +72,7 @@ def json_test_render_budget(value: Json) -> Int:
 def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
   match render_tasks_with_budget(budget, [EmitValue(value)], []):
     case Some(rev_parts):
-      Some(concat_String(rev_parts.reverse()))
+      Some(concat_all_String(rev_parts.reverse_List()))
     case None:
       None
 """
@@ -107,8 +107,8 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     topLevelValue("json_test_render_budget")
   private lazy val renderWithBudgetFunction =
     topLevelValue("json_test_render_with_budget")
-  private lazy val publicParseFunction = topLevelValue("parse_Json")
-  private lazy val publicRenderFunction = topLevelValue("render_Json")
+  private lazy val publicParseFunction = topLevelValue("string_to_Json")
+  private lazy val publicRenderFunction = topLevelValue("json_to_String")
 
   private def callIntFunction(fn: Value, arg: Value): Int =
     fn.applyAll(NonEmptyList.one(arg)) match {
@@ -296,14 +296,14 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(testValue.failureCount, 0)
   }
 
-  property("parse_Json recovers the independent model with surrounding whitespace") {
+  property("string_to_Json recovers the independent model with surrounding whitespace") {
     forAllNoShrink(genJson) { model =>
       val text = expectedJson(model)
       callPublicParse(s"\t \n$text\r ") === toBosatsuValue(model).some
     }
   }
 
-  test("parse_Json preserves repeated keys and many short strings") {
+  test("string_to_Json preserves repeated keys and many short strings") {
     val model = ObjectModel(List.tabulate(512) { i =>
       s"k${i % 7}" -> StringModel(s"👋$i")
     })
@@ -312,7 +312,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicParse(text.dropRight(2)), None)
   }
 
-  test("parse_Json handles long whitespace and escape runs without growing the stack") {
+  test("string_to_Json handles long whitespace and escape runs without growing the stack") {
     val padding = " \r\t\n" * 512
     val value = "a\"\\\n👋" * 512
     val text = expectedJsonString(value)
@@ -330,7 +330,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     }
   }
 
-  test("parse_Json retains its explicit stack for deeply nested arrays") {
+  test("string_to_Json retains its explicit stack for deeply nested arrays") {
     val text = "[" * 4096 + "null" + "]" * 4096
     assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
     assertEquals(callPublicParse(text.dropRight(1)), None)

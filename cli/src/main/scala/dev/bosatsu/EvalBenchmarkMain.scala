@@ -59,9 +59,9 @@ object EvalBenchmarkMain extends IOApp {
       |      case []: s
       |      case [_, *rest]:
       |        tailS = tail_or_empty_String(s)
-      |        rotated = concat_String([tailS, "x"])
+      |        rotated = concat_all_String([tailS, "x"])
       |        part = match partition_String(rotated, "ab"):
-      |          case Some((left, right)): concat_String([right, left])
+      |          case Some((left, right)): concat_all_String([right, left])
       |          case None: rotated
       |        clipped = match partition_String(part, "xxxx"):
       |          case Some((left, _)): left

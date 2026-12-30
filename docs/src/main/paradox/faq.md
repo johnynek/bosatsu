@@ -89,9 +89,9 @@ APIs is part of the design of your program.
 
 ### What about division by zero?
 
-[`div_mod`](generated/core_alpha/Bosatsu/Predef.html#value-div-mod)
+[`divmod`](generated/core_alpha/Bosatsu/Predef.html#value-divmod)
 takes two integers and returns a quotient and remainder. Even zero
-gets an answer. `div_mod(7, 0)` returns `(0, 7)`, so the usual identity
+gets an answer. `divmod(7, 0)` returns `(0, 7)`, so the usual identity
 still holds, `7 = 0 * 0 + 7`. If dividing by zero means a price is
 unavailable in your application, check the divisor and return `None`.
 Totality requires an answer. You still decide what it should mean.

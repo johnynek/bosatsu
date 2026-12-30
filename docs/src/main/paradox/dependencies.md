@@ -135,9 +135,9 @@ save this second test in `src/Shop/ReceiptTest.bosatsu`.
 ```bosatsu
 package Shop/ReceiptTest
 
-from Bosatsu/Json import parse_Json
+from Bosatsu/Json import string_to_Json
 
-test = Assertion(parse_Json('{"shipping": 5}') matches Some(_), "valid JSON")
+test = Assertion(string_to_Json('{"shipping": 5}') matches Some(_), "valid JSON")
 ```
 
 Run `./bosatsu check` and `./bosatsu test`. Both packages should pass.

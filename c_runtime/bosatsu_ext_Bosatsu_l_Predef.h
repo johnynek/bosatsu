@@ -58,13 +58,13 @@ static inline BValue bsts_glob_Bosatsu_l_Predef_l_eq__Float64(BValue a, BValue b
   return bsts_bool(bsts_float64_equals(a, b));
 }
 
-BValue bsts_glob_Bosatsu_l_Predef_l_concat__String(BValue a);
+BValue bsts_glob_Bosatsu_l_Predef_l_concat__all__String(BValue a);
 
 static inline BValue bsts_glob_Bosatsu_l_Predef_l_div(BValue a, BValue b) {
   return bsts_integer_div(a, b);
 }
 
-static inline BValue bsts_glob_Bosatsu_l_Predef_l_div__mod(BValue a, BValue b) {
+static inline BValue bsts_glob_Bosatsu_l_Predef_l_divmod(BValue a, BValue b) {
   return bsts_integer_div_mod(a, b);
 }
 

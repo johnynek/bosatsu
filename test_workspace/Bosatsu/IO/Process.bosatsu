@@ -286,8 +286,8 @@ def prepare_command(cmd: Command) -> Option[PreparedCommand]:
     case InDirectory(path): Some(path)
   (replace, edits) = match env:
     case InheritEnv: (False, [])
-    case EditEnv(changes): (False, items(changes))
-    case ReplaceEnv(values): (True, [(k, Some(v)) for (k, v) in items(values)])
+    case EditEnv(changes): (False, items_Dict(changes))
+    case ReplaceEnv(values): (True, [(k, Some(v)) for (k, v) in items_Dict(values)])
   if program matches "": None
   elif valid_args([program, *args]) matches False: None
   elif valid_edits(edits): Some(PreparedCommand(program, args, cwd, replace, edits))

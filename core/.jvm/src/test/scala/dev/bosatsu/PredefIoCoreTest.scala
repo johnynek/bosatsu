@@ -188,7 +188,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         )
         val parent = expectRight(runProg(PredefImpl.prog_core_open_dir(base)))
         try {
-          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_at(parent)))
+          val names = expectRight(runProg(PredefImpl.prog_core_list_dir_handle(parent)))
           val name = PredefImpl.pathValue(Bytes.unsafeFromArray(Array[Byte](120, -1)))
           assertEquals(names, VList(List(bytesValue("x�"), name)))
           val _ = expectRight(runProg(PredefImpl.prog_core_stat_at(parent, name)))
@@ -370,7 +370,7 @@ class PredefIoCoreTest extends munit.FunSuite {
         PredefImpl.prog_core_set_mtime(h, VInt.Zero),
         PredefImpl.prog_core_set_mtime_at(h, bytesValue("child"), VInt.Zero),
         PredefImpl.prog_core_same_file(h, h),
-        PredefImpl.prog_core_list_dir_at(h)
+        PredefImpl.prog_core_list_dir_handle(h)
       ).foreach(assertIoError(_, ioErrBadFileDescriptor))
       val reader = expectRight(
         runProg(PredefImpl.prog_core_open_file(path, SumValue(0, UnitValue)))
@@ -432,7 +432,7 @@ class PredefIoCoreTest extends munit.FunSuite {
                 ioErrUnsupported
               )
               assertEquals(
-                runProg(PredefImpl.prog_core_list_dir_at(child)),
+                runProg(PredefImpl.prog_core_list_dir_handle(child)),
                 Right(VList(Nil))
               )
               assertIoError(
@@ -466,7 +466,7 @@ class PredefIoCoreTest extends munit.FunSuite {
             val _ = expectRight(runProg(PredefImpl.prog_core_close(parent)))
           }
           assertIoError(
-            PredefImpl.prog_core_list_dir_at(parent),
+            PredefImpl.prog_core_list_dir_handle(parent),
             ioErrBadFileDescriptor
           )
       }

@@ -1183,9 +1183,9 @@ main = [1, 2]
       List("""
 package Foo
 
-def concat(a): a
+def concat_List(a): a
 
-main = concat([1, 2])
+main = concat_List([1, 2])
 """),
       "Foo",
       VList.Cons(VInt(1), VList.Cons(VInt(2), VList.VNil))
@@ -1338,7 +1338,7 @@ def check(s):
     case _:
       False
 
-input = concat_String([char_to_String(.'a'), char_to_String(.'b'), char_to_String(.'c'), "z"])
+input = concat_all_String([char_to_String(.'a'), char_to_String(.'b'), char_to_String(.'c'), "z"])
 main = check(input)
 """),
       "StringGlobCapture",
@@ -1359,7 +1359,7 @@ def check(s):
     case _:
       False
 
-input = concat_String([char_to_String(.'é'), char_to_String(.'β'), "z"])
+input = concat_all_String([char_to_String(.'é'), char_to_String(.'β'), "z"])
 main = check(input)
 """),
       "StringGlobCaptureUnicode",
@@ -1380,7 +1380,7 @@ def check(s):
     case _:
       True
 
-input = concat_String([char_to_String(.'a'), char_to_String(.'b'), char_to_String(.'c')])
+input = concat_all_String([char_to_String(.'a'), char_to_String(.'b'), char_to_String(.'c')])
 main = check(input)
 """),
       "StringGlobCaptureNoMatch",
@@ -2106,9 +2106,9 @@ package A
 
 e = empty_Dict(string_Order)
 
-e1 = e.add_key("hello", "world")
+e1 = e.add_Dict("hello", "world")
 
-main = e1.get_key("hello")
+main = e1.get_Dict("hello")
 """),
       "A",
       VOption.some(Str("world"))
@@ -2120,9 +2120,9 @@ package A
 
 e = empty_Dict(string_Order)
 
-e1 = e.clear_Dict().add_key("hello2", "world2")
+e1 = e.clear_Dict().add_Dict("hello2", "world2")
 
-main = e1.get_key("hello")
+main = e1.get_Dict("hello")
 """),
       "A",
       VOption.none
@@ -2134,10 +2134,10 @@ package A
 
 e = empty_Dict(string_Order)
 
-e1 = e.add_key("hello", "world")
-e2 = e1.remove_key("hello")
+e1 = e.add_Dict("hello", "world")
+e2 = e1.remove_Dict("hello")
 
-main = e2.get_key("hello")
+main = e2.get_Dict("hello")
 """),
       "A",
       VOption.none
@@ -2147,11 +2147,11 @@ main = e2.get_key("hello")
       List("""
 package A
 
-e1 = empty_Dict(string_Order).add_key("hello", "world")
-e2 = e1.add_key("hello1", "world1").add_key("hello", "again")
+e1 = empty_Dict(string_Order).add_Dict("hello", "world")
+e2 = e1.add_Dict("hello1", "world1").add_Dict("hello", "again")
 
 # length_Dict counts a key once, and the empty dictionary has none
-main = [e2.length_Dict(), e2.remove_key("hello").length_Dict(), clear_Dict(e2).length_Dict()]
+main = [e2.length_Dict(), e2.remove_Dict("hello").length_Dict(), clear_Dict(e2).length_Dict()]
 """),
       "A",
       VList(List(VInt(2), VInt(1), VInt(0)))
@@ -2162,8 +2162,8 @@ main = [e2.length_Dict(), e2.remove_key("hello").length_Dict(), clear_Dict(e2).l
 package A
 
 e1 = empty_Dict(string_Order)
-e2 = e1.add_key("hello", "world").add_key("hello1", "world1")
-lst = e2.items()
+e2 = e1.add_Dict("hello", "world").add_Dict("hello1", "world1")
+lst = e2.items_Dict()
 
 main = match lst:
   case [("hello", "world"), ("hello1", "world1")]: "good"
@@ -2178,8 +2178,8 @@ main = match lst:
 package A
 
 e1 = {}
-e2 = e1.add_key("hello", "world").add_key("hello1", "world1")
-lst = e2.items()
+e2 = e1.add_Dict("hello", "world").add_Dict("hello1", "world1")
+lst = e2.items_Dict()
 
 main = match lst:
   case [("hello", "world"), ("hello1", "world1")]: "good"
@@ -2197,7 +2197,7 @@ e = {
       "hello": "world",
       "hello1":
         "world1" }
-lst = e.items()
+lst = e.items_Dict()
 
 main = match lst:
   case [("hello", "world"), ("hello1", "world1")]: "good"
@@ -2214,7 +2214,7 @@ package A
 pairs = [("hello", "world"), ("hello1", "world1")]
 
 e = { k: v for (k, v) in pairs }
-lst = e.items()
+lst = e.items_Dict()
 
 main = match lst:
   case [("hello", "world"), ("hello1", "world1")]: "good"
@@ -2234,7 +2234,7 @@ def is_hello(s):
   s.cmp_String("hello") matches EQ
 
 e = { k: v for (k, v) in pairs if is_hello(k) }
-lst = e.items()
+lst = e.items_Dict()
 
 main = match lst:
   case [("hello", res)]: res
@@ -2371,12 +2371,12 @@ package A
 
 literal = {"k": 1, "k": 2}
 comprehension = {"k": n for n in [1, 2]}
-explicit = empty_Dict(string_Order).add_key("k", 1).add_key("k", 2)
+explicit = empty_Dict(string_Order).add_Dict("k", 1).add_Dict("k", 2)
 
 main = (
-  literal.get_key("k"),
-  comprehension.get_key("k"),
-  explicit.get_key("k"),
+  literal.get_Dict("k"),
+  comprehension.get_Dict("k"),
+  explicit.get_Dict("k"),
 )
 """),
       "A",
@@ -2398,13 +2398,13 @@ main = (
 package A
 
 def items_for(k):
-  pairs = [(k, 1), ("other", 9), (concat_String(["", k]), 2)]
-  literal = {k: 1, "other": 9, concat_String(["", k]): 2}
+  pairs = [(k, 1), ("other", 9), (concat_all_String(["", k]), 2)]
+  literal = {k: 1, "other": 9, concat_all_String(["", k]): 2}
   comprehension = {key: value for (key, value) in pairs}
   explicit = pairs.foldl_List(
     empty_Dict(string_Order),
-    (dict, (key, value)) -> dict.add_key(key, value))
-  (literal.items(), comprehension.items(), explicit.items())
+    (dict, (key, value)) -> dict.add_Dict(key, value))
+  (literal.items_Dict(), comprehension.items_Dict(), explicit.items_Dict())
 
 main = items_for("k")
 """),
@@ -2421,7 +2421,7 @@ package A
 kept = {"k": n for n in [1, 2, 3] if n.cmp_Int(3) matches LT}
 none_kept = {"k": n for n in [1, 2, 3] if n.cmp_Int(0) matches LT}
 
-main = (kept.get_key("k"), none_kept.items())
+main = (kept.get_Dict("k"), none_kept.items_Dict())
 """),
       "A",
       Tuple(VOption.some(VInt(2)), VList.VNil)
@@ -2661,7 +2661,7 @@ def restructure[
   RecordSet(reshaperF(fields), rows.map_List(reshaperV), new_getters, traverse, record_to_list)
 
 def concat_records(RecordSet(fields, rows, getters, traverse, record_to_list), more_rows):
-  RecordSet(fields, rows.concat(more_rows), getters, traverse, record_to_list)
+  RecordSet(fields, rows.concat_List(more_rows), getters, traverse, record_to_list)
 
 struct NilShape[w: * -> *]
 struct PS[t, rest, w](left: w[t], right: rest[w])
@@ -2689,7 +2689,7 @@ def ps[
     sh1 -> PS(fV(sh1), reshaper1V(sh1)),
     PS(RecordGetter(PS(x,_) -> x, PS(x,_) -> x), getters2),
     PS(x, sh2) -> g -> PS(g(x), sh2.traverse1()(g)),
-    PS(RecordRowEntry(row_entry), sh2) -> [row_entry].concat(record_to_list1(sh2))
+    PS(RecordRowEntry(row_entry), sh2) -> [row_entry].concat_List(record_to_list1(sh2))
   )
 
 def string_field[shape: (* -> *) -> *](name, fn: shape[RecordValue] -> String): RecordField(name, REString).create_field(fn)
@@ -3104,7 +3104,7 @@ struct Queue[a](front: List[a], back: List[a])
 
 def fold_Queue(Queue(f, b): Queue[a], binit: b, fold_fn: (b, a) -> b) -> b:
   front = f.foldl_List(binit, fold_fn)
-  b.reverse().foldl_List(front, fold_fn)
+  b.reverse_List().foldl_List(front, fold_fn)
 
 test = Assertion(Queue([1], [2]).fold_Queue(0, add).eq_Int(3), "foldQueue")
 """),
@@ -4151,8 +4151,8 @@ test = TestSuite("recursive bool guards", [
 
   test("List and Option skip callbacks with and without optimization") {
     val client = """package ShortCircuit
-      |from Bosatsu/List import exists_List, for_all_List, find_List, sort_List, split_at_List
-      |from Bosatsu/Option import get_or_Option, or_else_Option, if_Some, map_Option
+      |from Bosatsu/List import any_List, all_List, find_List, sort_List, split_at_List
+      |from Bosatsu/Option import get_or_else_Option, or_else_Option, if_Some, map_Option
       |
       |external def unexpected(n: Int) -> Int
       |
@@ -4161,10 +4161,10 @@ test = TestSuite("recursive bool guards", [
       |  else: eq_Int(unexpected(n), 0)
       |
       |main = (
-      |  exists_List([0, 1], pred),
-      |  for_all_List([0, 2], n -> not(pred(n))),
+      |  any_List([0, 1], pred),
+      |  all_List([0, 2], n -> not(pred(n))),
       |  find_List([0, 3], pred),
-      |  get_or_Option(Some(1), () -> unexpected(4)),
+      |  get_or_else_Option(Some(1), () -> unexpected(4)),
       |  or_else_Option(Some(2), () -> Some(unexpected(5))),
       |  if_Some(None, n -> Some(unexpected(n))),
       |  map_Option(None, unexpected),
@@ -4249,7 +4249,7 @@ external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
 external def list_to_Array[a](xs: List[a]) -> Array[a]
 external def array_to_List[a](ary: Array[a]) -> List[a]
 external def length_Array[a](ary: Array[a]) -> Int64
-external def get_or_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
 external def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -> b) -> b
 external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
 external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
@@ -4274,8 +4274,8 @@ external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
 def i64(i: Int) -> Int64:
   int_low_bits_to_Int64(i)
 
-def range_from_Array(start: Int, n: Int) -> Array[Int]:
-  tabulate_Array(i64(n), idx -> add(start, int64_to_Int(idx)))
+def range_from_Array(start: Int, end: Int) -> Array[Int]:
+  tabulate_Array(i64(end.sub(start)), idx -> add(start, int64_to_Int(idx)))
 
 def cmp_pair(left: (Int, String), right: (Int, String)) -> Comparison:
   (li, _) = left
@@ -4285,14 +4285,14 @@ def cmp_pair(left: (Int, String), right: (Int, String)) -> Comparison:
 a5 = tabulate_Array(5i64, int64_to_Int)
 a5_tail = slice_Array(a5, 2i64, 5i64)
 f5 = map_Array(a5, int_to_Float64)
-f3 = map_Array(range_from_Array(10, 3), int_to_Float64)
+f3 = map_Array(range_from_Array(10, 13), int_to_Float64)
 
 tests = TestSuite("array eval", [
   Assertion(array_to_List(a5) matches [0, 1, 2, 3, 4], "tabulate"),
   Assertion(eq_Int64(length_Array(a5), 5i64), "size"),
   Assertion(array_to_List(tabulate_Array(-3i64, int64_to_Int)) matches [], "tabulate negative"),
-  Assertion(get_or_Array(a5, 20i64, int64_to_Int) matches 20, "get_or forwards miss idx"),
-  Assertion(get_or_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
+  Assertion(get_or_else_Array(a5, 20i64, int64_to_Int) matches 20, "get_or forwards miss idx"),
+  Assertion(get_or_else_Array(a5_tail, 0i64, int64_to_Int) matches 2, "slice index is relative"),
   Assertion(foldl_Array(a5, 0, add) matches 10, "fold"),
   Assertion(
     foldl_with_index_Array(
@@ -4313,11 +4313,11 @@ tests = TestSuite("array eval", [
     "flat_map slice"
   ),
   Assertion(
-    array_to_List(zip_map_Array(a5, range_from_Array(10, 3), (x, y) -> add(x, y))) matches [10, 12, 14],
+    array_to_List(zip_map_Array(a5, range_from_Array(10, 13), (x, y) -> add(x, y))) matches [10, 12, 14],
     "zip_map"
   ),
   Assertion(
-    zip_foldl_Array(a5, range_from_Array(10, 3), 0, (acc, x, y) -> add(acc, add(x, y))) matches 36,
+    zip_foldl_Array(a5, range_from_Array(10, 13), 0, (acc, x, y) -> add(acc, add(x, y))) matches 36,
     "zip_foldl"
   ),
   Assertion(
@@ -4325,7 +4325,7 @@ tests = TestSuite("array eval", [
     "zip_foldl empty prefix"
   ),
   Assertion(
-    eq_Float64(zip_sumf_Array(a5, range_from_Array(10, 3), (x, y) -> int_to_Float64(mul(x, y))), 35.0),
+    eq_Float64(zip_sumf_Array(a5, range_from_Array(10, 13), (x, y) -> int_to_Float64(mul(x, y))), 35.0),
     "zip_sumf"
   ),
   Assertion(eq_Float64(sumf_Array(empty_Array), 0.0), "sumf empty"),
@@ -4410,7 +4410,7 @@ external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
 external def length_Bytes(bytes: Bytes) -> Int64
 external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
-external def get_or_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+external def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
 external def slice_Bytes(bytes: Bytes, start: Int64, end: Int64) -> Bytes
@@ -4434,7 +4434,7 @@ tests = TestSuite("bytes eval", [
   Assertion(int64_to_Int(length_Bytes(b)) matches 6, "size"),
   Assertion(get_Bytes(b, 1i64) matches Some(0), "get some"),
   Assertion(get_Bytes(b, 6i64) matches None, "get none"),
-  Assertion(int64_to_Int(get_or_Bytes(b, 100i64, _ -> 7i64)) matches 7, "get_or"),
+  Assertion(int64_to_Int(get_or_else_Bytes(b, 100i64, _ -> 7i64)) matches 7, "get_or"),
   Assertion(int64_to_Int(foldl_Bytes(b, 0i64, add_Int64)) matches 512, "foldl"),
   Assertion(bytes_to_Int_List(slice_Bytes(b, 1i64, 4i64)) matches [0, 1, 255], "slice"),
   Assertion(
@@ -4570,8 +4570,8 @@ tests = TestSuite("lazy eval", [
     assertEquals(PredefImpl.runProg(fails).result, Left(Str("boom")))
   }
 
-  test("prog observe evaluates to unit and composes with flat_map") {
-    val observed = PredefImpl.prog_observe(VInt(123))
+  test("prog black_box evaluates to unit and composes with flat_map") {
+    val observed = PredefImpl.prog_black_box(VInt(123))
     assertEquals(PredefImpl.runProg(observed).result, Right(UnitValue))
 
     val continueWith = FnValue { case NonEmptyList(_, _) =>
@@ -4608,7 +4608,7 @@ tests = TestSuite("lazy eval", [
       Tuple(PredefImpl.add(current, VInt(1)), PredefImpl.mul(current, VInt(10)))
     }
     assertEquals(
-      PredefImpl.runProg(PredefImpl.prog_var_update(firstCell, updateFn)).result,
+      PredefImpl.runProg(PredefImpl.prog_var_modify(firstCell, updateFn)).result,
       Right(VInt(50))
     )
     assertEquals(PredefImpl.runProg(PredefImpl.prog_var_get(firstCell)).result, Right(VInt(6)))
@@ -4627,10 +4627,10 @@ tests = ProgTest(_ -> (
     _ <- set(v, 2).await()
     after_set <- get(v).await()
     swapped <- swap(v, 5).await()
-    update_result <- update(v, current -> (add(current, 1), mul(current, 10))).await()
+    modify_result <- modify(v, current -> (add(current, 1), mul(current, 10))).await()
     old_value <- get_and_update(v, current -> add(current, 3)).await()
     new_value <- update_and_get(v, current -> mul(current, 2)).await()
-    _ <- modify(v, current -> sub(current, 1)).await()
+    _ <- update(v, current -> sub(current, 1)).await()
     final <- get(v).await()
     pure(
       TestSuite(
@@ -4639,10 +4639,10 @@ tests = ProgTest(_ -> (
           Assertion(initial matches 1, "initial"),
           Assertion(after_set matches 2, "get after set"),
           Assertion(swapped matches 2, "swap returns old value"),
-          Assertion(update_result matches 50, "update returns projection"),
+          Assertion(modify_result matches 50, "modify returns projection"),
           Assertion(old_value matches 6, "get_and_update returns old value"),
           Assertion(new_value matches 18, "update_and_get returns new value"),
-          Assertion(final matches 17, "modify updates final state")
+          Assertion(final matches 17, "update changes final state")
         ]
       )
     )
@@ -4894,10 +4894,10 @@ not_found: IOError = NotFound("fixture working_dir")
       val progRunPack = """
 package ProgRun
 
-from Bosatsu/Prog import Prog, Main, pure, recover, await, recursive, observe
+from Bosatsu/Prog import Prog, Main, pure, recover, await, recursive, black_box
 from Bosatsu/IO/Std import println, print, print_err, print_errln
 from Bosatsu/IO/Handle import stdin, read_utf8
-from Bosatsu/Option import get_or_Option
+from Bosatsu/Option import get_or_else_Option
 from Bosatsu/IO/Error import IOError
 
 sum_to = recursive(loop -> (
@@ -4913,15 +4913,15 @@ sum_to = recursive(loop -> (
 main = Main(args -> (
     bad_chunk <- read_utf8(stdin, -1).recover(_ -> pure(Some("<bad>"))).await()
     chunk <- read_utf8(stdin, 1).await()
-    bad = get_or_Option(bad_chunk, () -> "")
-    text = get_or_Option(chunk, () -> "")
+    bad = get_or_else_Option(bad_chunk, () -> "")
+    text = get_or_else_Option(chunk, () -> "")
     _ <- print("start|").await()
     _ <- println("stdin=${text}|bad=${bad}").await()
     arg_count = args.foldl_List(0, (n, _) -> add(n, 1))
     _ <- print_err("args=").await()
     _ <- print_errln(int_to_String(arg_count)).await()
     s <- sum_to((10000, 0)).await()
-    _ <- observe(s).await()
+    _ <- black_box(s).await()
     _ <- println("sum=${int_to_String(s)}").await()
     pure(0)
   ).recover(_ -> pure(0))

@@ -32,10 +32,10 @@ class DictTest extends munit.ScalaCheckSuite with ParTest {
     resolve(PredefName.value("empty_Dict")).applyAll(NonEmptyList.one(intOrder))
   }
 
-  private lazy val addKey = resolve(PredefName.value("add_key")).asFn
-  private lazy val getKey = resolve(PredefName.value("get_key")).asFn
-  private lazy val removeKey = resolve(PredefName.value("remove_key")).asFn
-  private lazy val items = resolve(PredefName.value("items")).asFn
+  private lazy val addKey = resolve(PredefName.value("add_Dict")).asFn
+  private lazy val getKey = resolve(PredefName.value("get_Dict")).asFn
+  private lazy val removeKey = resolve(PredefName.value("remove_Dict")).asFn
+  private lazy val items = resolve(PredefName.value("items_Dict")).asFn
 
   // Read the private Tree representation and compute each size and height
   // independently of the caches.

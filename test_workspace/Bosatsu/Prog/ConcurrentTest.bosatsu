@@ -2,7 +2,7 @@ package Bosatsu/Prog/ConcurrentTest
 
 from Bosatsu/Prog import (
   Prog, ProgTest, Var, pure, raise_error, recover, await, map, map_error,
-  recursive, new_var, get, set, modify,
+  recursive, new_var, get, set, update,
 )
 from Bosatsu/Prog/Concurrent import (
   Outcome, Canceled, Errored, Succeeded, compute, cede, both_outcomes, both,
@@ -29,7 +29,7 @@ def combine(x: Int, y: Int) -> Int: add(mul(x, 10), y)
 def fails(err: Int) -> Prog[Int, String]: raise_error(err)
 
 def note[e](log: Var[List[String]], event: String) -> Prog[e, Unit]:
-  modify(log, events -> [event, *events])
+  update(log, events -> [event, *events])
 
 def open[e](gate: Var[Bool]) -> Prog[e, Unit]:
   set(gate, True)
@@ -103,7 +103,7 @@ def run_case(
     out <- recover(body(log).map(Succeeded), err -> pure(Errored(err))).await()
     events <- get(log).await()
     got = show(out)
-    got_events = join_events(events.reverse())
+    got_events = join_events(events.reverse_List())
     ok = eq_String(got, expect).and(eq_String(got_events, expect_events))
     pure(Assertion(ok, "${name}: got ${got} [${got_events}]"))
   )
@@ -848,7 +848,7 @@ budget_preempts = run_case("a fiber that never cedes gives up its turn at the st
 def count_rounds[e](counter: Var[Int], rounds: Int) -> Prog[e, Unit]:
   recursive(loop -> n ->
     if cmp_Int(n, 0) matches GT:
-      modify(counter, x -> x.add(1)).map(x -> x).map(x -> x).map(x -> x).await(_ -> loop(n.sub(1)))
+      update(counter, x -> x.add(1)).map(x -> x).map(x -> x).map(x -> x).await(_ -> loop(n.sub(1)))
     else: pure(())
   )(rounds)
 
@@ -1079,7 +1079,7 @@ def run_all[e](cases: List[forall f. Prog[f, Test]]) -> Prog[e, List[Test]]:
   recursive(loop -> state -> (
     (todo, done) = state
     match todo:
-      case []: pure(done.reverse())
+      case []: pure(done.reverse_List())
       case [head, *tail]: head.await(test -> loop((tail, [test, *done])))
   ))((cases, []))
 

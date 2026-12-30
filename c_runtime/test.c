@@ -4745,14 +4745,14 @@ static void test_bytes_immediate(void) {
         from_left = (from_left << 8) + source[i];
         from_right = (from_right << 8) + source[len - 1 - i];
         assert_int64_bits(
-            bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
+            bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
             (int64_t)source[i],
-            "get_or_Bytes reads each byte in both forms");
+            "get_or_else_Bytes reads each byte in both forms");
       }
       assert_int64_bits(
-          bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64((int64_t)len), echo_fn),
+          bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64((int64_t)len), echo_fn),
           (int64_t)len,
-          "get_or_Bytes past the end calls the default");
+          "get_or_else_Bytes past the end calls the default");
       if (len <= 7) {
         // more bytes than that would overflow the Int64 that shows the order
         assert_int64_bits(
@@ -5003,19 +5003,19 @@ static void test_bytes_int64(void) {
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(bytes), UINT64_C(9), "length_Bytes returns Int64");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(5), echo_fn),
-      UINT64_C(255), "get_or_Bytes reads an unsigned byte");
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(5), echo_fn),
+      UINT64_C(255), "get_or_else_Bytes reads an unsigned byte");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(9), echo_fn),
-      UINT64_C(9), "get_or_Bytes passes a high index to the fallback");
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(9), echo_fn),
+      UINT64_C(9), "get_or_else_Bytes passes a high index to the fallback");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(bytes, bsts_int64_from_int64(-1), echo_fn),
-      UINT64_C(0xffffffffffffffff), "get_or_Bytes passes a negative index to the fallback");
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(-1), echo_fn),
+      UINT64_C(0xffffffffffffffff), "get_or_else_Bytes passes a negative index to the fallback");
   // An index whose low 32 bits are in range is still out of range.
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(
           bytes, bsts_int64_from_int64((INT64_C(1) << 32) + 1), echo_fn),
-      UINT64_C(0x0000000100000001), "get_or_Bytes does not narrow the index");
+      UINT64_C(0x0000000100000001), "get_or_else_Bytes does not narrow the index");
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(
           bytes, bsts_int64_from_int64(0), echo_fn, alloc_boxed_pure_fn1(bytes_index_plus_250_fn)),
@@ -5051,11 +5051,11 @@ static void test_bytes_int64(void) {
               bytes, bsts_int64_from_int64(0), bsts_int64_from_int64(-1))) == 0,
       "slice_Bytes with a negative end is empty");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(tail_view, bsts_int64_from_int64(2), echo_fn),
-      UINT64_C(2), "get_or_Bytes indexes within a slice");
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(tail_view, bsts_int64_from_int64(2), echo_fn),
+      UINT64_C(2), "get_or_else_Bytes indexes within a slice");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(tail_view, bsts_int64_from_int64(3), echo_fn),
-      UINT64_C(3), "get_or_Bytes misses past the end of a slice");
+      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(tail_view, bsts_int64_from_int64(3), echo_fn),
+      UINT64_C(3), "get_or_else_Bytes misses past the end of a slice");
 
   // ((0 * 3 + 0) * 3 + 1) * 3 + 2
   assert_int64_bits(
@@ -5095,14 +5095,14 @@ static void test_bytes_int64(void) {
   BValue utf8 = bsts_bytes_wrap((const uint8_t*)text, 3);
   assert(
       get_variant_tagless(
-          bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(1)), 1),
-      "utf8_Char_at decodes at an Int64 index");
+          bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(utf8, bsts_int64_from_int64(1)), 1),
+      "get_utf8_Char_Bytes decodes at an Int64 index");
   assert_option_none(
-      bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64(2)),
-      "utf8_Char_at rejects a continuation byte");
+      bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(utf8, bsts_int64_from_int64(2)),
+      "get_utf8_Char_Bytes rejects a continuation byte");
   assert_option_none(
-      bsts_glob_Bosatsu_l_Bytes_l_utf8__Char__at(utf8, bsts_int64_from_int64((INT64_C(1) << 32) + 1)),
-      "utf8_Char_at does not narrow the index");
+      bsts_glob_Bosatsu_l_Bytes_l_get__utf8__Char__Bytes(utf8, bsts_int64_from_int64((INT64_C(1) << 32) + 1)),
+      "get_utf8_Char_Bytes does not narrow the index");
 
   assert(
       bsts_tag_of(bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(bytes, tail_view)) == 2,
@@ -5161,19 +5161,19 @@ void test_array_int64(void) {
           bsts_int64_from_int64(5));
 
   assert_int_string(
-      bsts_glob_Bosatsu_l_Array_l_get__or__Array(
+      bsts_glob_Bosatsu_l_Array_l_get__or__else__Array(
           sliced,
           bsts_int64_from_int64(0),
           default_fn),
       "2",
-      "get_or_Array uses slice-relative visible indices");
+      "get_or_else_Array uses slice-relative visible indices");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Array_l_get__or__Array(
+      bsts_glob_Bosatsu_l_Array_l_get__or__else__Array(
           sliced,
           bsts_int64_from_int64(9),
           default_fn),
       9,
-      "get_or_Array forwards the original miss index");
+      "get_or_else_Array forwards the original miss index");
 
   assert_int_string(
       bsts_glob_Bosatsu_l_Array_l_foldl__with__index__Array(

@@ -8,6 +8,30 @@ Use `UpperCamelCase` for types and constructors and `snake_case` for values,
 functions, parameters and locals. When a type distinguishes an operation,
 append an underscore and the full type name, as in `foldl_List`.
 
+## Choosing the word
+
+Bosatsu's syntax follows Python, and many readers know Python first. To
+pick the word for an operation, ask these questions in order.
+
+1. **Does Python have a name for it?** Use that name. `any_List` and
+   `all_List` take their words from `any` and `all`. `range`, `divmod`,
+   `copysign` and `items_Dict` come from Python too, and so do `path_join`
+   and `path_sep`, after `os.path.join` and `os.path.sep`.
+2. **If not, do functional languages share a name?** Use theirs, as in
+   `foldl_List` and `flat_map_List`.
+3. **If not, does another widely used language have one?** Rust is the
+   usual source for systems work. `black_box` is `std::hint::black_box`,
+   `PermissionDenied` is a case of `std::io::ErrorKind`, and `path_parent`,
+   `path_file_name` and `is_absolute` are methods of `std::path::Path`.
+
+Spell the word as its source does. Python writes `divmod` and `copysign`
+without an underscore, so Bosatsu does too. A name that already matches one
+of these sources stays as it is.
+
+The source gives the word, not the whole name. `any_List` takes a predicate
+and carries a type suffix, though Python's `any` has neither. The rest of
+this page covers those parts.
+
 ## Choosing a name
 
 Start with the clearest short name. Write a typical call with its imports.
@@ -40,6 +64,59 @@ rules in order.
 When the choice is close, keep the shorter name for a new operation and
 the existing name for a published one. A possible future collision is
 weak evidence for a rename.
+
+## Types with a parameter
+
+When a name mentions a type such as `List[Char]`, write the item first and
+the container last: `char_List`, `int_Array`. The outermost type comes last.
+
+- A value name starts lowercase, so the first letter of the whole name is
+  lowered and nothing else is: `char_List_to_String`, `string_to_Char_List`,
+  `get_le64_Array_Bytes`.
+- Name the item only when the function fixes it. `list_to_Array` works for
+  any item. `int_List_to_Bytes` needs a `List[Int]`.
+- A qualifier that is not a type stays lowercase and goes before the type it
+  describes: `string_to_utf8_Bytes`, `bytes_to_hex_String`,
+  `string_to_code_point_List`.
+
+## Names with a fixed shape
+
+These families have one spelling each. `T` is the type the function reads
+or builds.
+
+| Name | Meaning | Example |
+| --- | --- | --- |
+| `get_T` | Read one item as an `Option`. | `get_Dict(dict, key)` |
+| `get_or_T` | Read one item, with a plain value for a miss. | `get_or_Dict(dict, key, 0)` |
+| `get_or_else_T` | Read one item, with a function called on a miss. It takes the key or index that missed, or nothing when there is none. | `get_or_else_Array(ary, idx, _ -> 0)` |
+| `get_map_T` | Read one item and transform the hit or the miss, without building an `Option`. | `get_map_Bytes(bytes, idx, _ -> 0, byte_fn)` |
+| `or_else_T` | Keep the value, or use another of the same type. | `or_else_Option(opt, () -> other)` |
+| `concat_T` | Join two. | `concat_List(front, back)` |
+| `concat_all_T` | Join a list of them. | `concat_all_String(parts)` |
+| `any_T`, `all_T` | Test the items with a predicate. | `all_List(xs, is_even)` |
+
+A name with `or` uses a plain value on a miss. The caller passes it, as in
+`get_or_Dict` and `get_le32_or_Bytes`, or the name states it, as in
+`set_or_self_Array` and `tail_or_empty_String`. A name with `or_else` takes
+a function, so its cost is paid only on a miss.
+
+A few names follow a pattern of their own.
+
+- **Empty collections with a key type.** A `Set` or `Dict` needs an order
+  for its keys. The ready-made empty values are named for the key type and
+  the collection: `int_Set`, `string_Dict`, `char_Set`. A literal ends with
+  one, as in `{2, 3, ..int_Set}`, so the name reads like a type there.
+  `string_Order` names an order the same way.
+- **Functions for `<-`.** Name a function meant for
+  [left-apply syntax](language_functions.html#left-apply-syntax) for how
+  the line reads: `x <- prog.await()`, `x <- opt.if_Some()`.
+- **`Float64` arithmetic.** Add `f` to the word: `addf`, `mulf`,
+  `sumf_Array`. Bosatsu has no other floating-point type, so the letter is
+  enough.
+- **Open handles in `Bosatsu/IO/File`.** A plain name takes a path. `_at`
+  takes a directory handle and a name inside it. `_handle` acts on the
+  handle itself. So there are `stat`, `stat_at` and `stat_handle`, and
+  `list_dir` and `list_dir_handle`.
 
 ## Choosing Int or Int64
 
@@ -131,3 +208,10 @@ put the alias there.
 For a signature that takes or returns a number, say which rule of
 [Choosing Int or Int64](#choosing-int-or-int64) picks its type. If it is
 `Int64`, show the loop and confirm its body converts nothing.
+
+For a new word, say which question of [Choosing the word](#choosing-the-word)
+picks it and name the Python, functional or Rust source.
+
+When a name changes, remove the old one in the same release. Do not leave
+the old name behind as a forwarder. Removing it later is a second breaking
+change for the same rename.

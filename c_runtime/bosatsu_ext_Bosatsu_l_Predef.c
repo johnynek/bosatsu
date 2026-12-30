@@ -38,7 +38,7 @@ BValue bsts_glob_Bosatsu_l_Predef_l_char__List__to__String(BValue a) {
 }
 
 // a is a List[String]
-BValue bsts_glob_Bosatsu_l_Predef_l_concat__String(BValue a) {
+BValue bsts_glob_Bosatsu_l_Predef_l_concat__all__String(BValue a) {
   BValue amut = a;
   BValue res;
   ENUM_TAG v = get_variant_tagless(amut, 1);

@@ -1,6 +1,6 @@
 package Bosatsu/Example/Json/Github/Workflows/Util
 
-from Bosatsu/Json import Optional, Missing, Set
+from Bosatsu/Json import Optional, Missing, Present
 
 export (
   action_cache_v4,
@@ -180,7 +180,7 @@ codecov_token_secret = "\${{ secrets.CODECOV_TOKEN }}"
 buildbuddy_api_key_secret = "\${{ secrets.BUILDBUDDY_API_KEY }}"
 
 # Only steps that run sbt get the BuildBuddy key, so other actions never see it.
-sbt_remote_cache_env = StepEnv { `BUILDBUDDY_API_KEY`: Set(buildbuddy_api_key_secret) }
+sbt_remote_cache_env = StepEnv { `BUILDBUDDY_API_KEY`: Present(buildbuddy_api_key_secret) }
 
 timeout_minutes_default = 30
 
@@ -217,24 +217,24 @@ verify_graalvm_native_image_pin_cmd =
     "",
   ])
 
-checkout_v2_step = Step { uses: Set(action_checkout_v2) }
+checkout_v2_step = Step { uses: Present(action_checkout_v2) }
 
-checkout_v4_step = Step { uses: Set(action_checkout_v4) }
+checkout_v4_step = Step { uses: Present(action_checkout_v4) }
 
 sbt_cache_fetch_step =
   Step {
-    uses: Set(action_cache_v4),
-    name: Set("Cache sbt directories"),
-    with: Set(FetchJavaWith {
-      path: Set(cat_lines([
+    uses: Present(action_cache_v4),
+    name: Present("Cache sbt directories"),
+    with: Present(FetchJavaWith {
+      path: Present(cat_lines([
         ".sbt-local",
         "~/.ivy2/cache",
         "~/.sbt",
         "~/.cache/coursier",
         "",
       ])),
-      key: Set("sbt-\${{ runner.os }}-\${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"),
-      `restore-keys`: Set(cat_lines([
+      key: Present("sbt-\${{ runner.os }}-\${{ hashFiles('**/*.sbt', 'project/**/*.scala', 'project/build.properties', 'project/plugins.sbt', '.sbtopts') }}"),
+      `restore-keys`: Present(cat_lines([
         "sbt-\${{ runner.os }}-",
         "",
       ])),
@@ -242,25 +242,25 @@ sbt_cache_fetch_step =
   }
 
 def setup_sbt_ci_step[with_t](with: with_t) -> Step[with_t]:
-  Step { uses: Set("./.github/actions/setup-sbt-ci"), with: Set(with) }
+  Step { uses: Present("./.github/actions/setup-sbt-ci"), with: Present(with) }
 
-sbt_ci_matrix_inputs = FetchJavaWith { `java-version`: Set("\${{ matrix.java }}") }
+sbt_ci_matrix_inputs = FetchJavaWith { `java-version`: Present("\${{ matrix.java }}") }
 
 sbt_ci_coverage_step =
   setup_sbt_ci_step(FetchJavaWith {
-    `cache-profile`: Set("coverage"),
+    `cache-profile`: Present("coverage"),
     ..sbt_ci_matrix_inputs,
   })
 
-setup_sbt_step = Step { uses: Set(action_setup_sbt), name: Set(install_sbt_step_name) }
+setup_sbt_step = Step { uses: Present(action_setup_sbt), name: Present(install_sbt_step_name) }
 
-setup_sbt_title_step = Step { name: Set(install_sbt_step_name_title), ..setup_sbt_step }
+setup_sbt_title_step = Step { name: Present(install_sbt_step_name_title), ..setup_sbt_step }
 
 def setup_java_step[with_t](step_name: String, with: with_t) -> Step[with_t]:
   Step {
-    uses: Set(action_setup_java),
-    name: Set(step_name),
-    with: Set(with),
+    uses: Present(action_setup_java),
+    name: Present(step_name),
+    with: Present(with),
   }
 
 matrix_java_step =
@@ -273,28 +273,28 @@ java17_title_fetch_step =
   setup_java_step(
     java_17_setup_name_title,
     FetchJavaWith {
-      distribution: Set(java_distribution_temurin),
-      `java-version`: Set(java_version_17),
+      distribution: Present(java_distribution_temurin),
+      `java-version`: Present(java_version_17),
     },
   )
 
 checkout_v2_fetch_depth_0_step =
   Step {
-    with: Set(FetchJavaWith { `fetch-depth`: Set(0) }),
+    with: Present(FetchJavaWith { `fetch-depth`: Present(0) }),
     ..checkout_v2_step,
   }
 
 checkout_v4_fetch_depth_0_step =
   Step {
-    name: Set("Check out code"),
-    with: Set(FetchJavaWith { `fetch-depth`: Set(0) }),
+    name: Present("Check out code"),
+    with: Present(FetchJavaWith { `fetch-depth`: Present(0) }),
     ..checkout_v4_step,
   }
 
 install_b3sum_step =
   Step {
-    name: Set("Install b3sum"),
-    run: Set("sudo apt-get update && sudo apt-get install -y b3sum"),
+    name: Present("Install b3sum"),
+    run: Present("sudo apt-get update && sudo apt-get install -y b3sum"),
   }
 
 def upload_artifact_step(
@@ -303,9 +303,9 @@ def upload_artifact_step(
   path: String,
 ) -> Step[FetchJavaWith]:
   Step {
-    uses: Set(action_upload_artifact),
-    name: Set(step_name),
-    with: Set(FetchJavaWith { name: Set(artifact_name), path: Set(path) }),
+    uses: Present(action_upload_artifact),
+    name: Present(step_name),
+    with: Present(FetchJavaWith { name: Present(artifact_name), path: Present(path) }),
   }
 
 run_publish_bosatsu_libs =

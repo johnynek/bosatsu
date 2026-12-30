@@ -62,7 +62,7 @@ def trim_trailing_cr(s: String) -> String:
       s
 
 def concat_rev_chunks(rev_chunks: List[String]) -> String:
-  concat_String(rev_chunks.reverse())
+  concat_all_String(rev_chunks.reverse_List())
 
 # Reads one line from standard input. Succeeds with `Some` of the line,
 # without its newline or the carriage return before that. An empty line

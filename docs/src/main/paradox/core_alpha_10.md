@@ -61,10 +61,21 @@ now calls `spawn_command` with those settings.
 
 ## Rename calls
 
-The package column omits the `Bosatsu/` prefix.
+The package column omits the `Bosatsu/` prefix. No old name is kept as an
+alias. The [naming guide](naming_conventions.html) gives the rules behind
+the new names.
 
 | Package | Old name | New name |
 |---|---|---|
+| Predef | `add_key` | `add_Dict` |
+| Predef | `get_key` | `get_Dict` |
+| Predef | `remove_key` | `remove_Dict` |
+| Predef | `items` | `items_Dict` |
+| Predef | `reverse` | `reverse_List` |
+| Predef | `reverse_concat` | `reverse_concat_List` |
+| Predef | `concat` | `concat_List` |
+| Predef | `concat_String` | `concat_all_String` |
+| Predef | `div_mod` | `divmod` |
 | Bytes | `from_List_Int` | `int_List_to_Bytes` |
 | Bytes | `to_List_Int` | `bytes_to_Int_List` |
 | Bytes | `from_Array_Int` | `int_Array_to_Bytes` |
@@ -73,20 +84,54 @@ The package column omits the `Bosatsu/` prefix.
 | Bytes | `utf8_bytes_from_String` | `string_to_utf8_Bytes` |
 | Bytes | `utf8_bytes_to_String` | `utf8_Bytes_to_String` |
 | Bytes | `size_Bytes` | `length_Bytes` |
+| Bytes | `utf8_Char_at` | `get_utf8_Char_Bytes` |
 | Array | `from_List_Array` | `list_to_Array` |
 | Array | `to_List_Array` | `array_to_List` |
 | Array | `size_Array` | `length_Array` |
+| Array | `string_to_Int_Array` | `string_to_code_point_Array` |
+| Array | `int_Array_to_String` | `code_point_Array_to_String` |
 | Num/Int64 | `min_i64` | `min_value_Int64` |
 | Num/Int64 | `max_i64` | `max_value_Int64` |
 | Char | `max_Char` | `max_value_Char` |
 | Char | `utf8_len` | `utf8_length` |
+| Char | `to_ascii_lower_case` | `to_ascii_lower` |
+| Char | `to_ascii_upper_case` | `to_ascii_upper` |
+| Char | `string_to_Int_List` | `string_to_code_point_List` |
+| Char | `int_List_to_String` | `code_point_List_to_String` |
+| Num/Float64 | `copy_sign` | `copysign` |
 | IO/Time | `duration_from_nanos` | `nanos_to_Duration` |
 | IO/Time | `duration_from_millis` | `millis_to_Duration` |
 | IO/Time | `duration_from_seconds` | `seconds_to_Duration` |
 | IO/File | `posix_mode` | `int_to_PosixMode` |
+| IO/Error | `AccessDenied` | `PermissionDenied` |
+| Json | `parse_Json` | `string_to_Json` |
+| Json | `render_Json` | `json_to_String` |
+| Json | `Set`, the constructor of `Optional` | `Present` |
 | Eval | `from_Lazy` | `lazy_to_Eval` |
 | Prog | `map_err` | `map_error` |
 | Prog | `ignore_err` | `ignore_error` |
+| Prog | `observe` | `black_box` |
+| Prog | `update` | `modify` |
+| Prog | `modify` | `update` |
+| Proto/Wire | `encode_varint_u64` | `varint_to_Bytes` |
+| Proto/Wire | `encode_fixed32` | `fixed32_to_Bytes` |
+| Proto/Wire | `encode_fixed64` | `fixed64_to_Bytes` |
+| Proto/Wire | `encode_fixed32_bits`, `encode_fixed64_bits`, `encode_sfixed32_bits`, `encode_sfixed64_bits`, `encode_double_bits`, `encode_float_bits` | The same name without `_bits`, such as `encode_fixed32` |
+
+Four old names now belong to a different function. A call you miss does
+not type check.
+
+- In `Bosatsu/Prog`, `update` and `modify` trade names, so rename one of
+  them through a temporary name. `update(v, fn)` now takes `fn: a -> a` and
+  returns `()`. `modify(v, fn)` takes `fn: a -> (a, b)` and returns the `b`.
+- In `Bosatsu/Proto/Wire`, rename `encode_fixed32` and `encode_fixed64`
+  before the names that end in `_bits`. The functions that return `Bytes`
+  are now `fixed32_to_Bytes` and `fixed64_to_Bytes`. `encode_fixed32` and
+  `encode_fixed64` return the `Int64` bits for `field_fixed32` and
+  `field_fixed64`.
+
+`concat_List` joins two lists and `concat_all_String` joins a list of
+strings. Predef adds `concat_all_List`, which joins a list of lists.
 
 Byte conversions keep the low eight bits of each integer. Decoding UTF-8
 and constructing a POSIX mode can fail. The `FileStat.posix_mode` field
@@ -123,7 +168,9 @@ an out-of-range length returns `None`.
 | Previous call | Replacement |
 |---|---|
 | `foldr_Array(xs, init, fn)` | `foldr_Array(xs, fn, init)`. The callback takes the item first and accumulator second. |
-| `get_or_Bytes(bs, i, () -> value)` | `get_or_Bytes(bs, i, _ -> value)`. The fallback receives the requested `Int64` index, even on a slice. |
+| `get_or_Bytes(bs, i, () -> value)` | `get_or_Bytes(bs, i, value)` when the fallback is a plain `Int64`, or `get_or_else_Bytes(bs, i, _ -> value)` to compute it only on a miss. The function receives the requested `Int64` index, even on a slice. |
+| `get_or_Array(xs, i, _ -> value)` | `get_or_Array(xs, i, value)` when the fallback is a plain value, or `get_or_else_Array(xs, i, fn)` to keep the function. |
+| `range_from_Array(start, n)` | `range_from_Array(start, add(start, n))`. The second argument is now the end, which the result leaves out, as in Python's `range(start, stop)`. The types are the same as before, so the compiler does not report an old call. |
 | `get_map_Bytes(bs, i, default, fn)` | On a miss call `default(i)`. On a hit call only `fn(byte)`. |
 | `find_Bytes(bs, needle, start)` | `index_of_Bytes(bs, needle, start)` returns `Some(index)` or `None` for a miss. An empty needle matches at `start` clamped to the range from zero through `length_Bytes(bs)`. |
 
@@ -136,13 +183,13 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | Function | Change |
 |---|---|
 | `length_Bytes(bs)` | Returns `Int64`. |
-| `get_Bytes`, `get_or_Bytes`, `get_map_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
+| `get_Bytes`, `get_or_Bytes`, `get_or_else_Bytes`, `get_map_Bytes`, `get_utf8_Char_Bytes`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
 | `foldl_Bytes(bs, init, fn)` | Calls `fn(acc, byte)` with an `Int64` byte. |
 | `foldr_Bytes(bs, fn, init)` | New. Calls `fn(byte, acc)` from the last byte to the first, like `foldr_Array`. |
 | `get_le16_Bytes`, `get_be16_Bytes`, `get_le32_Bytes`, `get_be32_Bytes`, `get_le64_Bytes`, `get_be64_Bytes` | Return `Option[Int64]`. A negative index or too few bytes gives `None`. |
 | `get_le16_or_Bytes`, `get_be16_or_Bytes`, `get_le32_or_Bytes`, `get_be32_or_Bytes` | Read 2 or 4 bytes as an unsigned number. A miss returns the supplied `Int64`. |
 | `get_le64_map_Bytes`, `get_be64_map_Bytes` | Read 8 bytes as an `Int64`. Call one function on a hit and another on a miss. |
-| `get_le64_array_Bytes`, `get_be64_array_Bytes` | Read up to a given number of complete 8-byte words into an `Array[Int64]`. |
+| `get_le64_Array_Bytes`, `get_be64_Array_Bytes` | Read up to a given number of complete 8-byte words into an `Array[Int64]`. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |
@@ -157,7 +204,7 @@ from Bosatsu/Bytes import int_List_to_Bytes, get_or_Bytes, length_Bytes
 from Bosatsu/Num/Int64 import int64_to_Int
 
 data = int_List_to_Bytes([7, 8, 9])
-last = get_or_Bytes(data, 2i64, _ -> 0i64)
+last = get_or_Bytes(data, 2i64, 0i64)
 
 test = Assertion(
   (int64_to_Int(length_Bytes(data)), int64_to_Int(last)) matches (3, 9),
@@ -217,8 +264,8 @@ wide_test = Assertion(
 tests = TestSuite("Word reads", [short_test, read_test, wide_test])
 ```
 
-Use `get_le64_array_Bytes(bs, offset, max_words)` or
-`get_be64_array_Bytes(bs, offset, max_words)` to read consecutive 64-bit
+Use `get_le64_Array_Bytes(bs, offset, max_words)` or
+`get_be64_Array_Bytes(bs, offset, max_words)` to read consecutive 64-bit
 words. The offset counts bytes from the start of `bs` and may be unaligned.
 The limit counts words. For example, a 19-byte input with offset `2i64`
 and limit `3i64` gives two words and skips the final byte. An invalid
@@ -265,8 +312,8 @@ a message that names the function, the length and the limit, as running
 out of memory does. Before, `tabulate_Array`, `flat_map_Array`,
 `concat_all_Array`, `concat_all_Bytes` and `string_to_utf8_Bytes` could
 return an empty value instead, depending on the runtime. `range_Array`
-and `range_from_Array` also reject positive counts beyond the `Int64`
-range. Counts of zero or less still give an empty array.
+and `range_from_Array` also reject a range with more items than an `Int64`
+can count. A range with no items still gives an empty array.
 
 You can [recur directly on an `Int64` index](language_recursion.html#counting-with-int64).
 A guard that checks the index against the length ensures the next index
@@ -282,7 +329,7 @@ def first_zero(bytes: Bytes) -> Int64:
   def go(idx: Int64) -> Int64:
     loop idx:
       if cmp_Int64(idx, size) matches LT:
-        if get_or_Bytes(bytes, idx, _ -> 0i64) matches 0i64: idx
+        if get_or_Bytes(bytes, idx, 0i64) matches 0i64: idx
         else: go(add_Int64(idx, 1i64))
       else: idx
   go(0i64)
@@ -307,16 +354,21 @@ bytes. A short read can precede more data, so keep reading until `None`.
 ## Use List and Option
 
 `Bosatsu/List` exports `eq_List`, `get_List`, `set_List`, `zip_List`,
-`any_List`, `exists_List`, `for_all_List`, `find_List`, `take_List`,
-`drop_List`, `split_at_List`, `partition_List` and `sort_List`.
-`any_List` stops at the first `True` in a `List[Bool]` and returns `False`
-for an empty list. Counts clamp to the list endpoints. Partition preserves
+`any_List`, `all_List`, `find_List`, `take_List`, `drop_List`,
+`split_at_List`, `partition_List` and `sort_List`. `any_List(xs, pred)` and
+`all_List(xs, pred)` test the items with a predicate and stop at the first
+item that decides the answer. For an empty list `any_List` is `False` and
+`all_List` is `True`. They replace `exists(xs, pred)` and
+`for_all(xs, pred)` from version 9, and `any(flags)` becomes
+`any_List(flags, flag -> flag)`. Counts clamp to the list endpoints. Partition preserves
 order on each side. Sort is stable and takes a comparison function, as in
 `sort_List(xs, cmp_Int)`. Use Predef's `length_List` for the element count.
 
 `Bosatsu/Option` exports `eq_Option`, `cmp_Option`, `map_Option`, `if_Some`,
-`get_or_Option` and `or_else_Option`. `None` orders before every `Some`.
-The two fallback functions evaluate their thunk only for `None`.
+`get_or_Option`, `get_or_else_Option` and `or_else_Option`. `None` orders
+before every `Some`. `get_or_Option(opt, value)` takes a plain value.
+`get_or_else_Option` and `or_else_Option` take a thunk and call it only
+for `None`.
 
 ```bosatsu
 from Bosatsu/List import find_List
@@ -326,7 +378,7 @@ def first_limit(texts):
   text <- find_List(texts, s -> not(eq_String(s, ""))).if_Some()
   string_to_Int(text)
 
-limit = get_or_Option(first_limit(["", "12"]), () -> 1)
+limit = get_or_Option(first_limit(["", "12"]), 1)
 ```
 
 Use a [local alias](naming_conventions.html) when two imports collide, for
@@ -347,9 +399,8 @@ ordering. The result has the ordering of the left one. `char_Set`,
 `int64_Set` and `float64_Set` come from the packages that export the
 matching empty dictionaries.
 
-A package that imports the `Set` constructor of `Bosatsu/Json` hides the
-new type name, though literals still work. To write `Set[a]` there, import
-one of the two [under another name](language_values.html#set-literals-and-comprehensions).
+The constructor of `Optional` in `Bosatsu/Json` that was named `Set` is
+now `Present`, so importing it no longer hides the new type name.
 
 ## Use Dict
 
@@ -359,9 +410,11 @@ counts the entries in constant time.
 
 [`Bosatsu/Dict`](generated/core_alpha/Bosatsu/Dict.html) is a new export
 with [functions on one or two dictionaries](language_values.html#dictionary-literals-and-comprehensions):
-`keys_Dict`, `values_Dict`, `contains_Dict`, `get_or_Dict`, `filter_Dict`,
-`union_Dict`, `intersection_Dict`, `difference_Dict`,
-`symmetric_difference_Dict`, `is_subset_Dict` and `eq_Dict`. The functions
+`keys_Dict`, `values_Dict`, `contains_Dict`, `get_or_Dict`,
+`get_or_else_Dict`, `filter_Dict`, `union_Dict`, `intersection_Dict`,
+`difference_Dict`, `symmetric_difference_Dict`, `is_subset_Dict` and
+`eq_Dict`. `get_or_Dict(dict, key, value)` takes a plain fallback, and
+`get_or_else_Dict(dict, key, fn)` calls `fn(key)` for a missing key. The functions
 on two dictionaries follow the rule for sets: give both the same ordering,
 and the result has the ordering of the left one.
 

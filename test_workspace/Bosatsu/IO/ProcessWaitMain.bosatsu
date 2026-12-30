@@ -421,7 +421,7 @@ def with_process_caller_owned_handle_case() -> Prog[IOError, Bool]:
 # would block until the child exits normally. Measure the capacity on this
 # host rather than assuming a particular pipe size.
 def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
-  script = concat_String([
+  script = concat_all_String([
     "import fcntl, os, time\n",
     "if hasattr(fcntl, 'F_GETPIPE_SZ'):\n",
     "    capacity = fcntl.fcntl(0, fcntl.F_GETPIPE_SZ)\n",
@@ -453,7 +453,7 @@ def buffered_cleanup_case(fail_use: Bool) -> Prog[IOError, Bool]:
                 match string_to_Int(s):
                   case Some(n):
                     (
-                      _ <- write_utf8(input, concat_String(replicate_List("x", n))).await()
+                      _ <- write_utf8(input, concat_all_String(replicate_List("x", n))).await()
                       _ <- flush(input).await()
                       _ <- write_utf8(input, "x").await()
                       _ <- set(saved, Some(proc)).await()

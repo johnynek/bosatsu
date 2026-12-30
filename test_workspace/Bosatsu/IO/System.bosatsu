@@ -3,7 +3,7 @@ package Bosatsu/IO/System
 from Bosatsu/Prog import Prog, map, pure
 from Bosatsu/IO/Error import IOError
 from Bosatsu/IO/Path import Path, is_absolute, path_join
-from Bosatsu/Char import string_to_Char_List, to_ascii_lower_case
+from Bosatsu/Char import string_to_Char_List, to_ascii_lower
 
 export (
   get_env,
@@ -97,7 +97,7 @@ struct Platform(os: OperatingSystem, arch: Architecture)
 external native_platform: forall e. Prog[e, (String, String)]
 
 def ascii_lower(s: String) -> String:
-  char_List_to_String(string_to_Char_List(s).map_List(to_ascii_lower_case))
+  char_List_to_String(string_to_Char_List(s).map_List(to_ascii_lower))
 
 # The one table of host spellings, compared without regard to ASCII case:
 # uname's sysname, Python's sys.platform, Java's os.name and Node's

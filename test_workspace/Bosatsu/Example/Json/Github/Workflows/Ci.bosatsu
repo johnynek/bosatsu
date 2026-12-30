@@ -1,6 +1,6 @@
 package Bosatsu/Example/Json/Github/Workflows/Ci
 
-from Bosatsu/Json import Set
+from Bosatsu/Json import Present
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   action_check_typed_ast,
@@ -47,23 +47,23 @@ from Bosatsu/Example/Json/Github/Workflows/Util import (
 )
 
 build_assembly_step = Step {
-  name: Set("build assembly"),
-  run: Set("sbt \"cli/assembly\""),
-  env: Set(sbt_remote_cache_env),
+  name: Present("build assembly"),
+  run: Present("sbt \"cli/assembly\""),
+  env: Present(sbt_remote_cache_env),
 }
 
 emit_c_suite_step = Step {
-  name: Set("link and run tests emitted from compiled package bundles"),
-  run: Set('python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'),
+  name: Present("link and run tests emitted from compiled package bundles"),
+  run: Present('python3 scripts/test_emit_c.py --jar target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar --cc-conf ".bosatsuc/$(./bosatsuj version -g)/cc_conf.json"'),
 }
 
 # Linux testC produces the toolchain tuple in the release's order: archive the
 # runtime once, build the jar stamped with its digest, build core with that
 # jar, write the manifest, then qualify the exact staged files.
 stamped_assembly_step = Step {
-  name: Set("archive c runtime and build stamped assembly"),
-  env: Set(sbt_remote_cache_env),
-  run: Set(cat_lines([
+  name: Present("archive c runtime and build stamped assembly"),
+  env: Present(sbt_remote_cache_env),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "staged=\"$RUNNER_TEMP/staged\"",
     "mkdir -p \"$staged\"",
@@ -78,8 +78,8 @@ stamped_assembly_step = Step {
 }
 
 install_staged_c_runtime_step = Step {
-  name: Set("install vendored c runtime"),
-  run: Set(cat_lines([
+  name: Present("install vendored c runtime"),
+  run: Present(cat_lines([
     "export SHA=$(./bosatsuj version -g)",
     "CFLAGS=\"-O1 -g\" CPPFLAGS=\"-DBSTS_CI=1\" ./bosatsuj c-runtime install --repo_root . --archive \"$RUNNER_TEMP/staged/bosatsu-c-runtime.tar.gz\" --git_sha \"$SHA\" --profile release",
     "",
@@ -87,16 +87,16 @@ install_staged_c_runtime_step = Step {
 }
 
 toolchain_manifest_step = Step {
-  name: Set("build core with the staged jar and write the toolchain manifest"),
-  env: Set(StepEnv {
-    `REPO_ROOT`: Set("\${{ github.workspace }}"),
-    `OUTDIR`: Set("\${{ runner.temp }}/staged/libs"),
-    `GIT_SHA`: Set("\${{ github.sha }}"),
-    `URI_BASE`: Set("https://example.invalid/"),
-    `PUBLISH_DRY_RUN`: Set("1"),
-    `BOSATSU_JAR`: Set("\${{ runner.temp }}/staged/bosatsu.jar"),
+  name: Present("build core with the staged jar and write the toolchain manifest"),
+  env: Present(StepEnv {
+    `REPO_ROOT`: Present("\${{ github.workspace }}"),
+    `OUTDIR`: Present("\${{ runner.temp }}/staged/libs"),
+    `GIT_SHA`: Present("\${{ github.sha }}"),
+    `URI_BASE`: Present("https://example.invalid/"),
+    `PUBLISH_DRY_RUN`: Present("1"),
+    `BOSATSU_JAR`: Present("\${{ runner.temp }}/staged/bosatsu.jar"),
   }),
-  run: Set(cat_lines([
+  run: Present(cat_lines([
     "set -euo pipefail",
     "scripts/publish_bosatsu_libs.sh",
     "staged=\"$RUNNER_TEMP/staged\"",
@@ -113,8 +113,8 @@ toolchain_manifest_step = Step {
 }
 
 qualify_toolchain_step = Step {
-  name: Set("qualify the staged toolchain tuple"),
-  run: Set(cat_lines([
+  name: Present("qualify the staged toolchain tuple"),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "staged=\"$RUNNER_TEMP/staged\"",
     "python3 scripts/qualify_toolchain.py \\",
@@ -130,18 +130,18 @@ qualify_toolchain_step = Step {
 }
 
 staged_emit_c_suite_step = Step {
-  name: Set("link and run tests emitted from compiled package bundles"),
-  run: Set("python3 scripts/test_emit_c.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\""),
+  name: Present("link and run tests emitted from compiled package bundles"),
+  run: Present("python3 scripts/test_emit_c.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\""),
 }
 
 workspace_emit_c_tests_step = Step {
-  name: Set("run workspace tests emitted from compiled package bundles"),
-  run: Set("python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/System.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/Random.bosatsu --src test_workspace/Bosatsu/IO/Terminal.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm"),
+  name: Present("run workspace tests emitted from compiled package bundles"),
+  run: Present("python3 scripts/emit_c_tests.py --jar \"$RUNNER_TEMP/staged/bosatsu.jar\" --cc-conf \".bosatsuc/$(./bosatsuj version -g)/cc_conf.json\" --out-dir c_out --src-dir test_workspace --src test_workspace/Bosatsu/IO/Error.bosatsu --src test_workspace/Bosatsu/Array.bosatsu --src test_workspace/Bosatsu/Eval.bosatsu --src test_workspace/Bosatsu/Lazy.bosatsu --src test_workspace/Bosatsu/IO/Path.bosatsu --src test_workspace/Bosatsu/Prog/Concurrent.bosatsu --src test_workspace/Bosatsu/IO/Handle.bosatsu --src test_workspace/Bosatsu/IO/Time.bosatsu --src test_workspace/Bosatsu/IO/System.bosatsu --src test_workspace/Bosatsu/IO/Process.bosatsu --src test_workspace/Bosatsu/IO/Random.bosatsu --src test_workspace/Bosatsu/IO/Terminal.bosatsu --src test_workspace/Bosatsu/IO/File.bosatsu --src test_workspace/Bosatsu/Bytes.bosatsu --src test_workspace/Bosatsu/IO/Std.bosatsu --cc-flag=-O0 --cc-lib=-lm"),
 }
 
 single_assertion_emit_c_tests_step = Step {
-  name: Set("check single assertion test output"),
-  run: Set(cat_lines([
+  name: Present("check single assertion test output"),
+  run: Present(cat_lines([
     "rm -rf issue1642_repro",
     "mkdir issue1642_repro",
     "cat > issue1642_repro/Foo.bosatsu <<'EOF'",
@@ -157,8 +157,8 @@ single_assertion_emit_c_tests_step = Step {
 
 # The launcher pinned in scripts/container_setup.sh; .bazelversion selects Bazel.
 install_bazelisk_step = Step {
-  name: Set("install pinned bazelisk"),
-  run: Set(cat_lines([
+  name: Present("install pinned bazelisk"),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "curl --fail --location --retry 3 --output \"$RUNNER_TEMP/bazelisk\" \\",
     "  \"https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64\"",
@@ -175,8 +175,8 @@ install_bazelisk_step = Step {
 
 # The same launcher for macos-latest, which runs on Apple silicon.
 install_bazelisk_macos_step = Step {
-  name: Set("install pinned bazelisk"),
-  run: Set(cat_lines([
+  name: Present("install pinned bazelisk"),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "curl --fail --location --retry 3 --output \"$RUNNER_TEMP/bazelisk\" \\",
     "  \"https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-arm64\"",
@@ -187,9 +187,9 @@ install_bazelisk_macos_step = Step {
 }
 
 qualify_bazel_rules_step = Step {
-  name: Set("qualify rules_bosatsu with Bazel"),
-  id: Set("qualify"),
-  run: Set(cat_lines([
+  name: Present("qualify rules_bosatsu with Bazel"),
+  id: Present("qualify"),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
     "python3 scripts/test_bazel_rules.py --jar \"$jar_path\" --bazel \"$RUNNER_TEMP/bazelisk\" \\",
@@ -354,8 +354,8 @@ java_matrix_bootstrap_steps = [
 
 run_bosatsu_tests_step =
   Step {
-    name: Set("run bosatsu tests"),
-    run: Set(cat_lines([
+    name: Present("run bosatsu tests"),
+    run: Present(cat_lines([
       tool_test_workspace_cmd,
       "",
     ])),
@@ -363,7 +363,7 @@ run_bosatsu_tests_step =
 
 run_bosatsu_node_tests_step =
   Step {
-    run: Set(cat_lines([
+    run: Present(cat_lines([
       tool_test_workspace_node_cmd,
       "",
     ])),
@@ -380,10 +380,10 @@ workflow =
         WorkflowJobsTypedAstCompatibilityPermissions("read"),
         [
           Step {
-            with: Set(FetchJavaWith { `persist-credentials`: Set(False) }),
+            with: Present(FetchJavaWith { `persist-credentials`: Present(False) }),
             ..checkout_v4_step,
           },
-          Step { uses: Set(action_check_typed_ast) },
+          Step { uses: Present(action_check_typed_ast) },
         ],
       ),
       WorkflowJobsTest(
@@ -391,9 +391,9 @@ workflow =
         [
           *java_matrix_bootstrap_steps,
           Step {
-            name: Set("run JVM tests"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("run JVM tests"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "sbt \"intdecideJVM/test; coreJVM/test; cli/test; doc; paradox\"",
               "python3 scripts/check_docs.py",
               "",
@@ -412,14 +412,14 @@ workflow =
         [
           *java_matrix_bootstrap_steps,
           Step {
-            name: Set("run CLI acceptance tests"),
-            env: Set(sbt_remote_cache_env),
-            run: Set("./test_cli.sh"),
+            name: Present("run CLI acceptance tests"),
+            env: Present(sbt_remote_cache_env),
+            run: Present("./test_cli.sh"),
           },
           Step {
-            name: Set("check generated protobuf bindings"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("check generated protobuf bindings"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "if ! command -v protoc >/dev/null 2>&1; then",
               "  sudo apt-get update",
               "  sudo apt-get install -y protobuf-compiler",
@@ -455,13 +455,13 @@ workflow =
         [
           *java_matrix_bootstrap_steps,
           Step {
-            name: Set("install tree-sitter cli"),
-            run: Set("npm install -g tree-sitter-cli@0.24.7"),
+            name: Present("install tree-sitter cli"),
+            run: Present("npm install -g tree-sitter-cli@0.24.7"),
           },
           Step {
-            name: Set("run tree-sitter and differential parser checks"),
-            env: Set(sbt_remote_cache_env),
-            run: Set("./scripts/test_tree_sitter.sh"),
+            name: Present("run tree-sitter and differential parser checks"),
+            env: Present(sbt_remote_cache_env),
+            run: Present("./scripts/test_tree_sitter.sh"),
           },
         ],
         java_strategy_17,
@@ -473,8 +473,8 @@ workflow =
         [
           checkout_v2_step,
           Step {
-            name: Set("run proof checks"),
-            run: Set("./scripts/check_proofs.sh"),
+            name: Present("run proof checks"),
+            run: Present("./scripts/check_proofs.sh"),
           },
         ],
         timeout_minutes_default,
@@ -486,14 +486,14 @@ workflow =
         [
           *java_matrix_bootstrap_steps,
           Step {
-            uses: Set(action_setup_python),
-            name: Set("python setup"),
-            with: Set(FetchJavaWith {
-              `python-version`: Set(python_version_matrix),
+            uses: Present(action_setup_python),
+            name: Present("python setup"),
+            with: Present(FetchJavaWith {
+              `python-version`: Present(python_version_matrix),
             }),
           },
           build_assembly_step,
-          Step { name: Set("generate Python code and run runtime and workspace tests"), run: Set(run_python_tests_cmd) },
+          Step { name: Present("generate Python code and run runtime and workspace tests"), run: Present(run_python_tests_cmd) },
         ],
         WorkflowJobsTestPYStrategy(
           WorkflowJobsTestPYStrategyMatrix(
@@ -509,23 +509,23 @@ workflow =
         [
           checkout_v2_step,
           setup_sbt_ci_step(FetchJavaWith {
-            `cache-family`: Set("scala-js"),
-            `cache-profile`: Set("tests"),
+            `cache-family`: Present("scala-js"),
+            `cache-profile`: Present("tests"),
             ..sbt_ci_matrix_inputs,
           }),
           Step {
-            name: Set("run coreJS tests"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("run coreJS tests"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "sbt \"intdecideJS/test; coreJS/test; jsapiJS/test\"",
               "sbt \"jsuiJS/test\"",
               "",
             ])),
           },
           Step {
-            name: Set("verify jsui browser bundle"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("verify jsui browser bundle"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "sbt \"jsuiJS/fullLinkJS\"",
               "",
             ])),
@@ -542,8 +542,8 @@ workflow =
         [
           checkout_v2_step,
           Step {
-            name: Set("build and test the playground editor"),
-            run: Set(cat_lines([
+            name: Present("build and test the playground editor"),
+            run: Present(cat_lines([
               "cd jsui/editor",
               "npm ci",
               "npm run check",
@@ -561,16 +561,16 @@ workflow =
           checkout_v2_fetch_depth_0_step,
           sbt_ci_coverage_step,
           Step {
-            name: Set("run tests with coverage"),
-            run: Set(cat_lines([
+            name: Present("run tests with coverage"),
+            run: Present(cat_lines([
               "sbt \"coverage; clean; intdecideJVM/testOnly * -- --log=failure; coreJVM/testOnly * -- --log=failure; cli/testOnly * -- --log=failure; coverageReport\"",
               "",
             ])),
           },
           Step {
-            uses: Set(action_codecov),
-            name: Set("Upload to Codecov"),
-            with: Set(FetchJavaWith { token: Set(codecov_token_secret) }),
+            uses: Present(action_codecov),
+            name: Present("Upload to Codecov"),
+            with: Present(FetchJavaWith { token: Present(codecov_token_secret) }),
           },
         ],
         java_strategy_17,
@@ -582,23 +582,23 @@ workflow =
         [
           checkout_v2_step,
           setup_sbt_ci_step(FetchJavaWith {
-            `cache-profile`: Set("native"),
+            `cache-profile`: Present("native"),
             ..sbt_ci_matrix_inputs,
           }),
           Step {
-            name: Set("verify graalvm native image pin"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(verify_graalvm_native_image_pin_cmd),
+            name: Present("verify graalvm native image pin"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(verify_graalvm_native_image_pin_cmd),
           },
           Step {
-            name: Set("build native image"),
-            run: Set(cat_lines([
+            name: Present("build native image"),
+            run: Present(cat_lines([
               "sbt \"cli/nativeImage\"",
               "cp target/out/jvm/scala-*/compiler-cli/native-image/bosatsu-cli bosatsu",
               "",
             ])),
-            env: Set(StepEnv {
-              `BOSATSU_NATIVE_IMAGE_THREADS`: Set("2"),
+            env: Present(StepEnv {
+              `BOSATSU_NATIVE_IMAGE_THREADS`: Present("2"),
               ..sbt_remote_cache_env
             }),
           },
@@ -612,26 +612,26 @@ workflow =
         [
           checkout_v2_step,
           setup_sbt_ci_step(FetchJavaWith {
-            `cache-family`: Set("scala-js"),
-            `cache-profile`: Set("node"),
+            `cache-family`: Present("scala-js"),
+            `cache-profile`: Present("node"),
             ..sbt_ci_matrix_inputs,
           }),
           Step {
-            name: Set("build node"),
-            env: Set(sbt_remote_cache_env),
-            run: Set(cat_lines([
+            name: Present("build node"),
+            env: Present(sbt_remote_cache_env),
+            run: Present(cat_lines([
               "sbt \"cliJSJS/fullOptJS\"",
               "",
             ])),
           },
           run_bosatsu_node_tests_step,
           Step {
-            name: Set("install c runtime"),
-            run: Set(install_vendored_c_runtime_node_cmd),
+            name: Present("install c runtime"),
+            run: Present(install_vendored_c_runtime_node_cmd),
           },
           Step {
-            name: Set("run test"),
-            run: Set(cat_lines([
+            name: Present("run test"),
+            run: Present(cat_lines([
               "./bosatsu_node fetch",
               "lib_eval_out=$(${node_lib_eval_run_create_mode_cmd})",
               "echo \"$lib_eval_out\"",
@@ -646,7 +646,7 @@ workflow =
               "",
             ])),
           },
-          Step { name: Set("run build"), run: Set(run_lib_build_node_c) },
+          Step { name: Present("run build"), run: Present(run_lib_build_node_c) },
         ],
         java_strategy_17,
       ),
@@ -658,15 +658,15 @@ workflow =
           *java_matrix_bootstrap_steps,
           stamped_assembly_step,
           install_staged_c_runtime_step,
-          Step { name: Set("test runtime code"), run: Set(run_c_runtime_ci) },
-          Step { name: Set("run testc"), run: Set(run_testc) },
+          Step { name: Present("test runtime code"), run: Present(run_c_runtime_ci) },
+          Step { name: Present("run testc"), run: Present(run_testc) },
           toolchain_manifest_step,
           qualify_toolchain_step,
           staged_emit_c_suite_step,
           workspace_emit_c_tests_step,
           single_assertion_emit_c_tests_step,
-          Step { name: Set("run test"), run: Set(run_lib_test_c) },
-          Step { name: Set("run build"), run: Set(run_lib_build_c) },
+          Step { name: Present("run test"), run: Present(run_lib_test_c) },
+          Step { name: Present("run build"), run: Present(run_lib_build_c) },
         ],
         timeout_minutes_default,
       ),
@@ -678,8 +678,8 @@ workflow =
           *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
-            name: Set("run c sanitizer checks"),
-            run: Set("./scripts/test_c_sanitizers.sh"),
+            name: Present("run c sanitizer checks"),
+            run: Present("./scripts/test_c_sanitizers.sh"),
           },
         ],
         60,
@@ -692,12 +692,12 @@ workflow =
           *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
-            name: Set("install c toolchain and valgrind"),
-            run: Set("sudo apt-get update && sudo apt install -y valgrind"),
+            name: Present("install c toolchain and valgrind"),
+            run: Present("sudo apt-get update && sudo apt install -y valgrind"),
           },
           Step {
-            name: Set("run c valgrind checks"),
-            run: Set("./scripts/test_c_valgrind.sh"),
+            name: Present("run c valgrind checks"),
+            run: Present("./scripts/test_c_valgrind.sh"),
           },
         ],
         90,
@@ -738,16 +738,16 @@ workflow =
           *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
-            name: Set("install vendored c runtime"),
-            run: Set(install_vendored_c_runtime_cmd),
+            name: Present("install vendored c runtime"),
+            run: Present(install_vendored_c_runtime_cmd),
           },
-          Step { name: Set("test runtime code"), run: Set(run_c_runtime_ci) },
-          Step { name: Set("run testc"), run: Set(run_testc) },
+          Step { name: Present("test runtime code"), run: Present(run_c_runtime_ci) },
+          Step { name: Present("run testc"), run: Present(run_testc) },
           emit_c_suite_step,
-          Step { name: Set("generate and compile c code"), run: Set(transpile_c_cmd) },
-          Step { name: Set("run generated c code"), run: Set("./c_out/test_exe") },
-          Step { name: Set("run test"), run: Set(run_lib_test_c) },
-          Step { name: Set("run build"), run: Set(run_lib_build_c) },
+          Step { name: Present("generate and compile c code"), run: Present(transpile_c_cmd) },
+          Step { name: Present("run generated c code"), run: Present("./c_out/test_exe") },
+          Step { name: Present("run test"), run: Present(run_lib_test_c) },
+          Step { name: Present("run build"), run: Present(run_lib_build_c) },
         ],
         timeout_minutes_default,
       ),
@@ -758,14 +758,14 @@ workflow =
           *java_matrix_bootstrap_steps,
           build_assembly_step,
           Step {
-            name: Set("dry run bosatsu publish"),
-            run: Set(run_publish_bosatsu_libs),
-            env: Set(StepEnv {
-              `REPO_ROOT`: Set("\${{ github.workspace }}"),
-              `OUTDIR`: Set("\${{ runner.temp }}/bosatsu_lib_publish"),
-              `GIT_SHA`: Set("\${{ github.sha }}"),
-              `URI_BASE`: Set("https://example.invalid/"),
-              `PUBLISH_DRY_RUN`: Set("1"),
+            name: Present("dry run bosatsu publish"),
+            run: Present(run_publish_bosatsu_libs),
+            env: Present(StepEnv {
+              `REPO_ROOT`: Present("\${{ github.workspace }}"),
+              `OUTDIR`: Present("\${{ runner.temp }}/bosatsu_lib_publish"),
+              `GIT_SHA`: Present("\${{ github.sha }}"),
+              `URI_BASE`: Present("https://example.invalid/"),
+              `PUBLISH_DRY_RUN`: Present("1"),
             }),
           },
         ],

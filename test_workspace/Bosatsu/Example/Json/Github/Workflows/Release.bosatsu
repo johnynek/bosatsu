@@ -1,6 +1,6 @@
 package Bosatsu/Example/Json/Github/Workflows/Release
 
-from Bosatsu/Json import Optional, Missing, Set
+from Bosatsu/Json import Optional, Missing, Present
 
 from Bosatsu/Example/Json/Github/Workflows/Util import (
   action_cache_v4,
@@ -133,15 +133,15 @@ struct WorkflowJobs(
 struct Workflow(name: String, on: WorkflowOn, permissions: WorkflowPermissions, jobs: WorkflowJobs)
 
 def tag_env(tag_name: String) -> StepEnv:
-  StepEnv { `TAG_NAME`: Set(tag_name) }
+  StepEnv { `TAG_NAME`: Present(tag_name) }
 
 def runtime_hash_env(hash: String) -> StepEnv:
-  StepEnv { `BOSATSU_C_RUNTIME_HASH`: Set(hash) }
+  StepEnv { `BOSATSU_C_RUNTIME_HASH`: Present(hash) }
 
 def native_macos_env(hash: String) -> StepEnv:
   StepEnv {
-    `BOSATSU_C_RUNTIME_HASH`: Set(hash),
-    `BOSATSU_NATIVE_IMAGE_DEADLOCK_WATCHDOG_INTERVAL_MINUTES`: Set("0"),
+    `BOSATSU_C_RUNTIME_HASH`: Present(hash),
+    `BOSATSU_NATIVE_IMAGE_DEADLOCK_WATCHDOG_INTERVAL_MINUTES`: Present("0"),
   }
 
 def native_linux_env(
@@ -152,11 +152,11 @@ def native_linux_env(
   cc: String,
 ) -> StepEnv:
   StepEnv {
-    `BOSATSU_C_RUNTIME_HASH`: Set(hash),
-    `BOSATSU_STATIC_NATIVE_IMAGE`: Set(static_native),
-    `BOSATSU_NATIVE_IMAGE_LIBC`: Set(libc),
-    `BOSATSU_NATIVE_IMAGE_CLIB_PATH`: Set(clib_path),
-    `CC`: Set(cc),
+    `BOSATSU_C_RUNTIME_HASH`: Present(hash),
+    `BOSATSU_STATIC_NATIVE_IMAGE`: Present(static_native),
+    `BOSATSU_NATIVE_IMAGE_LIBC`: Present(libc),
+    `BOSATSU_NATIVE_IMAGE_CLIB_PATH`: Present(clib_path),
+    `CC`: Present(cc),
   }
 
 def release_env_sonatype(
@@ -167,11 +167,11 @@ def release_env_sonatype(
   sonatype_username: String,
 ) -> StepEnv:
   StepEnv {
-    `BOSATSU_C_RUNTIME_HASH`: Set(hash),
-    `PGP_PASSPHRASE`: Set(pgp_passphrase),
-    `PGP_SECRET`: Set(pgp_secret),
-    `SONATYPE_PASSWORD`: Set(sonatype_password),
-    `SONATYPE_USERNAME`: Set(sonatype_username),
+    `BOSATSU_C_RUNTIME_HASH`: Present(hash),
+    `PGP_PASSPHRASE`: Present(pgp_passphrase),
+    `PGP_SECRET`: Present(pgp_secret),
+    `SONATYPE_PASSWORD`: Present(sonatype_password),
+    `SONATYPE_USERNAME`: Present(sonatype_username),
   }
 
 def release_env_lib_publish(
@@ -182,11 +182,11 @@ def release_env_lib_publish(
   bosatsu_jar: String,
 ) -> StepEnv:
   StepEnv {
-    `REPO_ROOT`: Set(repo_root),
-    `OUTDIR`: Set(out_dir),
-    `GIT_SHA`: Set(git_sha),
-    `URI_BASE`: Set(uri_base),
-    `BOSATSU_JAR`: Set(bosatsu_jar),
+    `REPO_ROOT`: Present(repo_root),
+    `OUTDIR`: Present(out_dir),
+    `GIT_SHA`: Present(git_sha),
+    `URI_BASE`: Present(uri_base),
+    `BOSATSU_JAR`: Present(bosatsu_jar),
   }
 
 release_java17_bootstrap_steps = [
@@ -216,29 +216,29 @@ sbt_cache_restore_keys =
 
 native_macos_sbt_cache_step =
   Step {
-    name: Set("Cache sbt directories"),
-    uses: Set(action_cache_v4),
-    with: Set(WorkflowJobsNativeMacosStepsItemWith {
-      path: Set(sbt_cache_paths),
-      key: Set(sbt_cache_key),
-      `restore-keys`: Set(sbt_cache_restore_keys),
+    name: Present("Cache sbt directories"),
+    uses: Present(action_cache_v4),
+    with: Present(WorkflowJobsNativeMacosStepsItemWith {
+      path: Present(sbt_cache_paths),
+      key: Present(sbt_cache_key),
+      `restore-keys`: Present(sbt_cache_restore_keys),
     }),
   }
 
 native_macos_bootstrap_steps = [
   Step {
-    uses: Set(action_checkout_v4),
-    name: Set("Check out code"),
-    with: Set(WorkflowJobsNativeMacosStepsItemWith { `fetch-depth`: Set(0) }),
+    uses: Present(action_checkout_v4),
+    name: Present("Check out code"),
+    with: Present(WorkflowJobsNativeMacosStepsItemWith { `fetch-depth`: Present(0) }),
   },
   native_macos_sbt_cache_step,
   Step {
-    uses: Set(action_setup_java),
-    name: Set(java_17_setup_name_title),
-    with: Set(WorkflowJobsNativeMacosStepsItemWith {
-      distribution: Set(java_distribution_temurin),
-      `java-version`: Set(java_version_17),
-      architecture: Set("aarch64"),
+    uses: Present(action_setup_java),
+    name: Present(java_17_setup_name_title),
+    with: Present(WorkflowJobsNativeMacosStepsItemWith {
+      distribution: Present(java_distribution_temurin),
+      `java-version`: Present(java_version_17),
+      architecture: Present("aarch64"),
     }),
   },
   setup_sbt_title_step,
@@ -246,32 +246,32 @@ native_macos_bootstrap_steps = [
 
 release_job_bootstrap_steps = [
   Step {
-    uses: Set(action_checkout_v4),
-    name: Set("Check out code"),
-    with: Set(WorkflowJobsReleaseStepsItemWith { `fetch-depth`: Set(0) }),
+    uses: Present(action_checkout_v4),
+    name: Present("Check out code"),
+    with: Present(WorkflowJobsReleaseStepsItemWith { `fetch-depth`: Present(0) }),
   },
   Step {
-    uses: Set(action_check_typed_ast),
-    name: Set("Check TypedAst protobuf compatibility"),
+    uses: Present(action_check_typed_ast),
+    name: Present("Check TypedAst protobuf compatibility"),
   },
   Step {
-    name: Set("Cache sbt directories"),
-    uses: Set(action_cache_v4),
-    with: Set(WorkflowJobsReleaseStepsItemWith {
-      path: Set(sbt_cache_paths),
-      key: Set(sbt_cache_key),
-      `restore-keys`: Set(sbt_cache_restore_keys),
+    name: Present("Cache sbt directories"),
+    uses: Present(action_cache_v4),
+    with: Present(WorkflowJobsReleaseStepsItemWith {
+      path: Present(sbt_cache_paths),
+      key: Present(sbt_cache_key),
+      `restore-keys`: Present(sbt_cache_restore_keys),
     }),
   },
 ]
 
 release_job_setup_steps = [
   Step {
-    uses: Set(action_setup_java),
-    name: Set(java_17_setup_name_title),
-    with: Set(WorkflowJobsReleaseStepsItemWith {
-      distribution: Set(java_distribution_temurin),
-      `java-version`: Set(java_version_17),
+    uses: Present(action_setup_java),
+    name: Present(java_17_setup_name_title),
+    with: Present(WorkflowJobsReleaseStepsItemWith {
+      distribution: Present(java_distribution_temurin),
+      `java-version`: Present(java_version_17),
     }),
   },
   setup_sbt_title_step,
@@ -279,13 +279,13 @@ release_job_setup_steps = [
 ]
 
 release_assets_env =
-  Set(StepEnv {
-    `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
+  Present(StepEnv {
+    `C_RUNTIME_ARCHIVE`: Present("\${{ needs.prepare.outputs.c_runtime_archive }}"),
   })
 
 authenticate_staged_jar_step = Step {
-  name: Set("Authenticate the staged jar"),
-  run: Set(cat_lines([
+  name: Present("Authenticate the staged jar"),
+  run: Present(cat_lines([
     "set -euo pipefail",
     "echo \"$(cat release_assets/bosatsu.jar.sha256)  release_assets/bosatsu.jar\" | sha256sum -c -",
     "",
@@ -295,12 +295,12 @@ authenticate_staged_jar_step = Step {
 # Core is built by the exact jar the release ships; no full toolchain tuple is
 # published unless the manifest and those exact files pass qualification.
 write_toolchain_manifest_step = Step {
-  name: Set("Write the toolchain manifest"),
-  env: Set(StepEnv {
-    `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
-    `URI_BASE`: Set("https://github.com/\${{ github.repository }}/releases/download/\${{ github.ref_name }}/"),
+  name: Present("Write the toolchain manifest"),
+  env: Present(StepEnv {
+    `C_RUNTIME_ARCHIVE`: Present("\${{ needs.prepare.outputs.c_runtime_archive }}"),
+    `URI_BASE`: Present("https://github.com/\${{ github.repository }}/releases/download/\${{ github.ref_name }}/"),
   }),
-  run: Set(cat_lines([
+  run: Present(cat_lines([
     "set -euo pipefail",
     "python3 scripts/write_toolchain_manifest.py \\",
     "  --compiler-jar release_assets/bosatsu.jar \\",
@@ -315,12 +315,12 @@ write_toolchain_manifest_step = Step {
 }
 
 qualify_toolchain_step = Step {
-  name: Set("Qualify the toolchain tuple"),
-  env: Set(StepEnv {
-    `C_RUNTIME_ARCHIVE`: Set("\${{ needs.prepare.outputs.c_runtime_archive }}"),
-    `GIT_SHA`: Set("\${{ needs.prepare.outputs.git_sha }}"),
+  name: Present("Qualify the toolchain tuple"),
+  env: Present(StepEnv {
+    `C_RUNTIME_ARCHIVE`: Present("\${{ needs.prepare.outputs.c_runtime_archive }}"),
+    `GIT_SHA`: Present("\${{ needs.prepare.outputs.git_sha }}"),
   }),
-  run: Set(cat_lines([
+  run: Present(cat_lines([
     "set -euo pipefail",
     "java -jar release_assets/bosatsu.jar c-runtime install --repo_root . \\",
     "  --archive \"release_assets/\${C_RUNTIME_ARCHIVE}\" --git_sha \"$GIT_SHA\" --profile release",
@@ -339,8 +339,8 @@ qualify_toolchain_step = Step {
 
 stage_release_assets_step =
   Step {
-    name: Set("Stage release assets"),
-    run: Set(cat_lines([
+    name: Present("Stage release assets"),
+    run: Present(cat_lines([
       "set -euo pipefail",
       "mkdir -p release_assets",
       "cp bosatsu release_assets/",
@@ -372,8 +372,8 @@ stage_release_assets_step =
 
 create_sha256sums_step =
   Step {
-    name: Set("Create SHA256SUMS"),
-    run: Set(cat_lines([
+    name: Present("Create SHA256SUMS"),
+    run: Present(cat_lines([
       "set -euo pipefail",
       "cd release_assets",
       "find . -maxdepth 1 -type f ! -name 'SHA256SUMS' ! -name 'B3SUMS' -print0 \\",
@@ -386,8 +386,8 @@ create_sha256sums_step =
 
 create_b3sums_step =
   Step {
-    name: Set("Create B3SUMS"),
-    run: Set(cat_lines([
+    name: Present("Create B3SUMS"),
+    run: Present(cat_lines([
       "set -euo pipefail",
       "cd release_assets",
       "find . -maxdepth 1 -type f ! -name 'B3SUMS' -print0 \\",
@@ -417,13 +417,13 @@ workflow =
           *release_java17_bootstrap_steps,
           install_b3sum_step,
           Step {
-            name: Set("Verify tag matches sbt version"),
-            run: Set(cat_lines([
+            name: Present("Verify tag matches sbt version"),
+            run: Present(cat_lines([
               "set -euo pipefail",
               "python3 scripts/verify_release_tag.py",
               "",
             ])),
-            env: Set(tag_env("\${{ github.ref_name }}")),
+            env: Present(tag_env("\${{ github.ref_name }}")),
           },
         ],
       ),
@@ -440,8 +440,8 @@ workflow =
           checkout_v4_fetch_depth_0_step,
           install_b3sum_step,
           Step {
-            name: Set("Create c_runtime archive"),
-            run: Set(
+            name: Present("Create c_runtime archive"),
+            run: Present(
               cat_lines([
                 "set -euo pipefail",
                 "sha=\"$(git rev-parse HEAD)\"",
@@ -454,7 +454,7 @@ workflow =
                 "",
               ]),
             ),
-            id: Set("cruntime"),
+            id: Present("cruntime"),
           },
           upload_artifact_step(
             "Upload c_runtime archive",
@@ -470,8 +470,8 @@ workflow =
         [
           *release_java17_bootstrap_steps,
           Step {
-            name: Set("Build jar and node JS"),
-            run: Set(cat_lines([
+            name: Present("Build jar and node JS"),
+            run: Present(cat_lines([
               "sbt \"cli/assembly; cliJSJS/fullOptJS\"",
               "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar 2>/dev/null | head -n 1 || true)\"",
               "if [ -z \"$jar_path\" ]; then",
@@ -506,7 +506,7 @@ workflow =
               "exit 1",
               "",
             ])),
-            env: Set(runtime_hash_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
+            env: Present(runtime_hash_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
           },
           upload_artifact_step(
             "Upload jar",
@@ -523,16 +523,16 @@ workflow =
         [
           *release_java17_bootstrap_steps,
           Step {
-            name: Set("Verify GraalVM native image pin"),
-            run: Set(verify_graalvm_native_image_pin_cmd),
+            name: Present("Verify GraalVM native image pin"),
+            run: Present(verify_graalvm_native_image_pin_cmd),
           },
           Step {
-            name: Set("Install musl toolchain"),
-            run: Set("sudo apt-get update && sudo apt-get install -y musl-tools build-essential"),
+            name: Present("Install musl toolchain"),
+            run: Present("sudo apt-get update && sudo apt-get install -y musl-tools build-essential"),
           },
           Step {
-            name: Set("Build musl zlib"),
-            run: Set(cat_lines([
+            name: Present("Build musl zlib"),
+            run: Present(cat_lines([
               "set -euo pipefail",
               "zlib_version=\"1.3.1\"",
               "zlib_sha256=\"9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23\"",
@@ -550,13 +550,13 @@ workflow =
             ])),
           },
           Step {
-            name: Set("Build native image (linux static)"),
-            run: Set(cat_lines([
+            name: Present("Build native image (linux static)"),
+            run: Present(cat_lines([
               "sbt \"cli/nativeImage\"",
               "cp target/out/jvm/scala-*/compiler-cli/native-image/bosatsu-cli bosatsu-linux",
               "",
             ])),
-            env: Set(native_linux_env(
+            env: Present(native_linux_env(
               "\${{ needs.prepare.outputs.c_runtime_hash }}",
               "true",
               "musl",
@@ -578,12 +578,12 @@ workflow =
         [
           *native_macos_bootstrap_steps,
           Step {
-            name: Set("Verify GraalVM native image pin"),
-            run: Set(verify_graalvm_native_image_pin_cmd),
+            name: Present("Verify GraalVM native image pin"),
+            run: Present(verify_graalvm_native_image_pin_cmd),
           },
           Step {
-            name: Set("Build native image (macos)"),
-            run: Set(cat_lines([
+            name: Present("Build native image (macos)"),
+            run: Present(cat_lines([
               "sbt \"cli/nativeImage\"",
               "cp target/out/jvm/scala-*/compiler-cli/native-image/bosatsu-cli bosatsu-macos",
               "uname -m",
@@ -591,14 +591,14 @@ workflow =
               "file bosatsu-macos | grep -q \"arm64\" || { echo \"Expected arm64 binary\"; exit 1; }",
               "",
             ])),
-            env: Set(native_macos_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
+            env: Present(native_macos_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
           },
           Step {
-            uses: Set(action_upload_artifact),
-            name: Set("Upload macos native image"),
-            with: Set(WorkflowJobsNativeMacosStepsItemWith {
-              name: Set("bosatsu-native-macos"),
-              path: Set("bosatsu-macos"),
+            uses: Present(action_upload_artifact),
+            name: Present("Upload macos native image"),
+            with: Present(WorkflowJobsNativeMacosStepsItemWith {
+              name: Present("bosatsu-native-macos"),
+              path: Present("bosatsu-macos"),
             }),
           },
         ],
@@ -606,24 +606,24 @@ workflow =
       WorkflowJobsRelease(
         release_tag_push,
         runner_ubuntu_latest,
-        WorkflowPermissions { contents: permission_write, `pull-requests`: Set(permission_write) },
+        WorkflowPermissions { contents: permission_write, `pull-requests`: Present(permission_write) },
         WorkflowJobsReleaseConcurrency("bosatsu-release-publish", "max"),
         [ needs_prepare, "build_cli", "native_linux", "native_macos" ],
         [
           *release_job_bootstrap_steps,
           Step {
-            uses: Set("actions/download-artifact@v4"),
-            name: Set("Download artifacts"),
-            with: Set(WorkflowJobsReleaseStepsItemWith {
-              path: Set("release_assets"),
-              `merge-multiple`: Set(True),
+            uses: Present("actions/download-artifact@v4"),
+            name: Present("Download artifacts"),
+            with: Present(WorkflowJobsReleaseStepsItemWith {
+              path: Present("release_assets"),
+              `merge-multiple`: Present(True),
             }),
           },
           *release_job_setup_steps,
           Step {
-            name: Set("Publish JVM/JS artifacts to Sonatype"),
-            run: Set("sbt ci-release"),
-            env: Set(release_env_sonatype(
+            name: Present("Publish JVM/JS artifacts to Sonatype"),
+            run: Present("sbt ci-release"),
+            env: Present(release_env_sonatype(
               "\${{ needs.prepare.outputs.c_runtime_hash }}",
               "\${{ secrets.PGP_PASSPHRASE }}",
               "\${{ secrets.PGP_SECRET }}",
@@ -633,9 +633,9 @@ workflow =
           },
           authenticate_staged_jar_step,
           Step {
-            name: Set("Publish Bosatsu libraries"),
-            run: Set(run_publish_bosatsu_libs),
-            env: Set(release_env_lib_publish(
+            name: Present("Publish Bosatsu libraries"),
+            run: Present(run_publish_bosatsu_libs),
+            env: Present(release_env_lib_publish(
               "\${{ github.workspace }}",
               "\${{ github.workspace }}/.bosatsu_lib_publish",
               "\${{ needs.prepare.outputs.git_sha }}",
@@ -649,22 +649,22 @@ workflow =
           create_sha256sums_step,
           create_b3sums_step,
           Step {
-            uses: Set("softprops/action-gh-release@v2"),
-            name: Set("Create GitHub release"),
-            with: Set(WorkflowJobsReleaseStepsItemWith {
-              name: Set("Release \${{ github.ref_name }}"),
-              tag_name: Set("\${{ github.ref_name }}"),
-              generate_release_notes: Set(True),
-              files: Set(cat_lines([
+            uses: Present("softprops/action-gh-release@v2"),
+            name: Present("Create GitHub release"),
+            with: Present(WorkflowJobsReleaseStepsItemWith {
+              name: Present("Release \${{ github.ref_name }}"),
+              tag_name: Present("\${{ github.ref_name }}"),
+              generate_release_notes: Present(True),
+              files: Present(cat_lines([
                 "release_assets/*",
                 "",
               ])),
             }),
-            env: Set(StepEnv { `GITHUB_TOKEN`: Set(github_token_secret) }),
+            env: Present(StepEnv { `GITHUB_TOKEN`: Present(github_token_secret) }),
           },
           Step {
-            name: Set("Create PR for core_conf.json changes"),
-            run: Set(cat_lines([
+            name: Present("Create PR for core_conf.json changes"),
+            run: Present(cat_lines([
               "set -euo pipefail",
               "echo \"Changes after bosatsu publish:\"",
               "git status",
@@ -697,9 +697,9 @@ workflow =
               "  --body \"Automated updates for \${GITHUB_REF_NAME} release.\"",
               "",
             ])),
-            env: Set(StepEnv {
-              `GITHUB_REF_NAME`: Set("\${{ github.ref_name }}"),
-              `GH_TOKEN`: Set(github_token_secret),
+            env: Present(StepEnv {
+              `GITHUB_REF_NAME`: Present("\${{ github.ref_name }}"),
+              `GH_TOKEN`: Present(github_token_secret),
             }),
           },
         ],

@@ -60,7 +60,7 @@ object PredefNames {
   val uncons_String: Name = PredefName.value("uncons_String")
   val tail_or_empty_String: Name = PredefName.value("tail_or_empty_String")
   val char_to_String: Name = PredefName.value("char_to_String")
-  val concat: Name = PredefName.value("concat")
-  val reverse: Name = PredefName.value("reverse")
-  val concat_String: Name = PredefName.value("concat_String")
+  val concat_List: Name = PredefName.value("concat_List")
+  val reverse_List: Name = PredefName.value("reverse_List")
+  val concat_all_String: Name = PredefName.value("concat_all_String")
 }

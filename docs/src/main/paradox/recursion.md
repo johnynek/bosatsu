@@ -507,8 +507,8 @@ so the stack depth is logarithmic even for an already sorted input.
 def sort_List[a](xs: List[a], cmp: (a, a) -> Comparison) -> List[a]:
   def merge(left: List[a], right: List[a], rev: List[a]) -> List[a]:
     loop (left, right):
-      case ([], _): reverse_concat(rev, right)
-      case (_, []): reverse_concat(rev, left)
+      case ([], _): reverse_concat_List(rev, right)
+      case (_, []): reverse_concat_List(rev, left)
       case ([x, *xt], [y, *yt]):
         if cmp(x, y) matches GT: merge(left, yt, [y, *rev])
         else: merge(xt, right, [x, *rev])
@@ -570,7 +570,7 @@ def get_foos(s: String) -> List[String]:
   def collect(text, found):
     loop text:
       case "${_}foo: (${foo})${rest}": collect(rest, [foo, *found])
-      else: reverse(found)
+      else: reverse_List(found)
   collect(s, [])
 ```
 

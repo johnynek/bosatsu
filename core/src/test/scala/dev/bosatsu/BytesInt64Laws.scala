@@ -109,7 +109,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val fallback = Long.MinValue + 7L
       assertEquals(
         int64Value(
-          PredefImpl.get_or_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
+          PredefImpl.get_or_else_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
         ),
         expected.getOrElse(fallback)
       )
@@ -128,7 +128,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       default <- Gen.oneOf(Gen.const(-1L), Gen.choose(Long.MinValue, Long.MaxValue))
     } yield (values.toVector, start, end, idx, default)
 
-  test("the 16, 32 and 64 bit readers combine the bytes that get_or_Bytes reads") {
+  test("the 16, 32 and 64 bit readers combine the bytes that get_or_else_Bytes reads") {
     forAll(genWordCase) { case (values, start, end, idx, default) =>
       val sliced =
         PredefImpl.slice_Bytes(bytesValue(values), int64(start), int64(end))
@@ -314,7 +314,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     }
   }
 
-  test("utf8_Char_at decodes at an Int64 index and rejects every other index") {
+  test("get_utf8_Char_Bytes decodes at an Int64 index and rejects every other index") {
     val text = "a\u00e9\u20ac\ud83d\udc4b"
     val encoded = Bytes.fromUTF8String(text)
     val value = ExternalValue(PredefImpl.BytesValue(encoded, 0, encoded.length))
@@ -322,7 +322,7 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     val starts = Map(0L -> "a", 1L -> "\u00e9", 3L -> "\u20ac", 6L -> "\ud83d\udc4b")
 
     forAll(genPosition(encoded.length)) { idx =>
-      val got = PredefImpl.utf8_Char_at(value, int64(idx)) match {
+      val got = PredefImpl.get_utf8_Char_Bytes(value, int64(idx)) match {
         case VOption(None)            => None
         case VOption(Some(Str(char))) => Some(char)
         case other                    => fail(s"expected Option[Char], found: ${other.show}")

@@ -1,6 +1,6 @@
 package Bosatsu/Prog
 
-export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, observe, Var, new_var, update, set, get, swap, modify, get_and_update, update_and_get, Prog, Main(), ProgTest())
+export (unit, pure, raise_error, recover, ignore_error, await, recursive, map, map_error, black_box, Var, new_var, update, set, get, swap, modify, get_and_update, update_and_get, Prog, Main(), ProgTest())
 
 # A program that can read files, use a clock, change a `Var` or have other
 # effects. When it runs, it either succeeds with a value of type `res` or
@@ -74,7 +74,7 @@ external def apply_fix(a: a,
 # Returns a program that takes `a` and does nothing with it. Use it in a
 # benchmark, so that the computation of `a` counts as used and is not
 # removed.
-external def observe[a](a: a) -> forall err. Prog[err, Unit]
+external def black_box[a](a: a) -> forall err. Prog[err, Unit]
 
 # Returns a program that makes a new `Var` holding `a`. Each run makes a
 # separate cell.
@@ -89,7 +89,7 @@ external def new_var[a](a: a) -> forall e. Prog[e, Var[a]]
 # Returns a program that succeeds with the second item of that pair. Some
 # runtimes call `fn` more than once when fibers compete for the cell, but
 # only one result is stored.
-external def update[a, b](v: Var[a], fn: a -> (a, b)) -> forall e. Prog[e, b]
+external def modify[a, b](v: Var[a], fn: a -> (a, b)) -> forall e. Prog[e, b]
 
 # Returns a program that stores `value` in the cell `v`. The old value is
 # lost. Use `swap` to get it back.
@@ -133,22 +133,22 @@ def recursive(fn: (a -> Prog[err, b]) -> (a -> Prog[err, b])) -> (a -> Prog[err,
   a -> apply_fix(a, fn)
 
 # Returns a program that replaces the value of the cell `v` with `fn` of it,
-# in one atomic step. Some runtimes call `fn` more than once, as `update`
-# says.
-def modify[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, Unit]:
-  update(v, value -> (fn(value), ()))
+# in one atomic step. Some runtimes call `fn` more than once, as `modify`
+# says. Use `modify` when the program also needs a result.
+def update[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, Unit]:
+  modify(v, value -> (fn(value), ()))
 
 # Returns a program that replaces the value of the cell `v` with `fn` of it,
 # in one atomic step, and succeeds with the old value. Some runtimes call
-# `fn` more than once, as `update` says.
+# `fn` more than once, as `modify` says.
 def get_and_update[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, a]:
-  update(v, value -> (fn(value), value))
+  modify(v, value -> (fn(value), value))
 
 # Returns a program that replaces the value of the cell `v` with `fn` of it,
 # in one atomic step, and succeeds with the new value. Some runtimes call
-# `fn` more than once, as `update` says.
+# `fn` more than once, as `modify` says.
 def update_and_get[a](v: Var[a], fn: a -> a) -> forall e. Prog[e, a]:
-  update(v, value -> (
+  modify(v, value -> (
     next = fn(value)
     (next, next)
   ))

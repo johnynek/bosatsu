@@ -528,7 +528,7 @@ object ApplyArgs {
       // their slots directly, even inside another closure's capture list.
       val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
 
-      // A single syntactic use can run many times. In get_key, for example,
+      // A single syntactic use can run many times. In get_Dict, for example,
       // substituting (key, v) into contains rebuilds the pair at every tree
       // comparison. The callee's binders have already been freshened, so
       // a reference to this parameter inside a loop is unambiguous.

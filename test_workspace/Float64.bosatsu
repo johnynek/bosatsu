@@ -34,7 +34,7 @@ export (
   atan,
   atan2,
   ceil,
-  copy_sign,
+  copysign,
   cos,
   cosh,
   exp,
@@ -88,8 +88,8 @@ external def atan2(y: Float64, x: Float64) -> Float64
 external def ceil(x: Float64) -> Float64
 
 # Returns a number with the magnitude of `x` and the sign of `sign`. The
-# sign of a zero counts, so `copy_sign(3.0, -0.0)` is `-3.0`.
-external def copy_sign(x: Float64, sign: Float64) -> Float64
+# sign of a zero counts, so `copysign(3.0, -0.0)` is `-3.0`.
+external def copysign(x: Float64, sign: Float64) -> Float64
 
 # Returns the cosine of the angle `x`, which is in radians. The result is
 # from -1 through 1, or `.NaN` if `x` is NaN or an infinity.

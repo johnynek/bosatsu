@@ -281,7 +281,7 @@ walks through arity, sequencing and recursion in one checkout.
 
 ## How fast is the generated C?
 
-The project compared [Bosatsu's JSON parser](generated/core_alpha/Bosatsu/Json.html#value-parse-json)
+The project compared [Bosatsu's JSON parser](generated/core_alpha/Bosatsu/Json.html#value-string-to-json)
 compiled to C with a hand-written C parser on the same inputs. The
 optimized build took **2.35–3.45× the C reference time** on three
 repository files. For the library configuration, the median parse

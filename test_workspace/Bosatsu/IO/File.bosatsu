@@ -9,19 +9,19 @@ from Bosatsu/IO/Random import random_hex
 from Bosatsu/IO/Time import Instant, now_wall
 from Bosatsu/IO/Error import BadFileDescriptor, NotDirectory, NotFound, error_to_String, IOError, InvalidArgument, InvalidUtf8, AlreadyExists, MultipleErrors, Unsupported
 from Bosatsu/IO/Handle import Handle, with_handle, close, flush, read_utf8, write_utf8, write_bytes
-from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_error, new_var, get, set, modify
+from Bosatsu/Prog import ProgTest, Prog, Var, recover, raise_error, pure, recursive, await, map, map_error, new_var, get, set, update
 from Bosatsu/Prog/Concurrent import bracket, uncancelable, with_fiber, cancel, cede, Canceled
 
 export (
   PosixMode, int_to_PosixMode, posix_mode_to_Int,
   CreationMode(), OpenMode(), RenameMode(), FileKind(), FileStat(), TempFile(),
-  open_file, open_file_follow, open_at, create_file, create_file_at,
+  open_file, open_file_follow, open_file_at, create_file, create_file_at,
   with_file, with_file_follow, with_new_file,
   stat, stat_at, stat_handle, same_file, canonicalize,
   set_mode, set_mtime, set_mtime_at, seek, truncate, sync,
   create_hard_link, create_hard_link_at,
   create_symlink, create_symlink_at, read_link, read_link_at,
-  open_dir, open_dir_at, with_dir, list_dir, list_dir_at,
+  open_dir, open_dir_at, with_dir, list_dir, list_dir_handle,
   create_dir, create_dir_at, ensure_dirs, ensure_dirs_no_follow,
   remove_file, remove_file_at, remove_dir, remove_dir_at, remove_tree, remove_tree_at,
   rename, rename_at, create_temp_file, create_temp_dir, with_temp_file,
@@ -219,7 +219,7 @@ external def list_dir(path: Path) -> Prog[IOError, List[Path]]
 #
 # If unsupported, use `list_dir(base)` with the original trusted path. It
 # resolves the base again and returns joined paths instead of bare names.
-external def list_dir_at(dir: Handle) -> Prog[IOError, List[Path]]
+external def list_dir_handle(dir: Handle) -> Prog[IOError, List[Path]]
 external def native_create_dir(path: Path, permissions: CreationMode) -> Prog[IOError, Unit]
 external def native_create_dir_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Unit]
 external def native_remove(path: Path, directory: Bool) -> Prog[IOError, Unit]
@@ -318,7 +318,7 @@ def open_file_follow(path: Path, mode: OpenMode) -> Prog[IOError, Handle]:
 #
 # If unsupported, use `open_file(path_join(base, name), mode)` only with a
 # trusted stable base and a validated name. Ancestors are resolved again.
-def open_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]:
+def open_file_at(dir: Handle, name: Path, mode: OpenMode) -> Prog[IOError, Handle]:
   checked(name, native_open_at(dir, name, mode))
 
 # Creates the file `path` with these `permissions` and succeeds with a
@@ -344,7 +344,7 @@ def create_file(path: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
 # a validated name under a trusted stable base. The parent can change
 # between lookups.
 def create_file_at(dir: Handle, name: Path, permissions: CreationMode) -> Prog[IOError, Handle]:
-  open_at(dir, name, CreateNew(permissions))
+  open_file_at(dir, name, CreateNew(permissions))
 
 # Opens a file, lends it to a program and closes it. The close runs when the
 # program returns, fails or is canceled.
@@ -910,7 +910,7 @@ def remove_tree_at(dir: Handle, name: Path) -> Prog[IOError, Unit]:
       if unsafe: raise_error(InvalidArgument("refusing to remove filesystem root"))
       else:
         (
-          entries <- list_dir_at(current).await()
+          entries <- list_dir_handle(current).await()
           recursive(more -> remaining ->
             match remaining:
               case []: pure(())
@@ -990,7 +990,7 @@ def relative_replacement_test(dir: Handle, name: Path, path: Path) -> Prog[IOErr
   recover((
     _ <- replace_file_at(dir, name, Private, h -> write_utf8(h, "relative")).await()
     text <- read_text(path).await()
-    names <- list_dir_at(dir).await()
+    names <- list_dir_handle(dir).await()
     pure(TestSuite("directory-relative replacement", [
       Assertion(text matches Some("relative"), "write through an open directory"),
       Assertion(names matches [entry] if cmp_Path(entry, name) matches EQ, "no temporary names left"),
@@ -1396,7 +1396,7 @@ def canceled_scopes_test(root: Path, path: Path) -> Prog[IOError, Test]:
   )
 
 def join_log(log: Var[List[String]]) -> Prog[IOError, String]:
-  get(log).map(events -> match events.reverse():
+  get(log).map(events -> match events.reverse_List():
     case []: ""
     case [head, *tail]: tail.foldl_List(head, (acc, event) -> "${acc},${event}")
   )
@@ -1414,12 +1414,12 @@ def staged[a](
     stage(name, tmp -> create_file(path_join(root, tmp), Private)),
     write,
     tmp -> (
-      _ <- modify(log, events -> ["commit", *events]).await()
+      _ <- update(log, events -> ["commit", *events]).await()
       _ <- commit.await()
       remove_file(path_join(root, tmp))
     ),
     tmp -> (
-      _ <- modify(log, events -> ["discard", *events]).await()
+      _ <- update(log, events -> ["discard", *events]).await()
       _ <- remove_file(path_join(root, tmp)).await()
       discard
     )
@@ -1435,8 +1435,8 @@ def release_order_test() -> Prog[IOError, Test]:
       log <- new_var([]).await()
       result <- recover(
         release_both(
-          modify(log, events -> ["first", *events]).await(_ -> first),
-          modify(log, events -> ["second", *events]).await(_ -> second)
+          update(log, events -> ["first", *events]).await(_ -> first),
+          update(log, events -> ["second", *events]).await(_ -> second)
         ).map(_ -> "released"),
         err -> pure(error_to_String(err))
       ).await()
@@ -1601,9 +1601,9 @@ def run_file_tests(root: Path, name: Path, moved: Path, bad: Path, sub: Path) ->
     _ <- create_dir(path_join(root, sub), Private).await()
     child <- stat(path_join(root, sub)).await()
     _ <- remove_dir(path_join(root, sub)).await()
-    invalid <- expect_error(open_at(escaped, bad, Read), e -> e matches InvalidArgument(_)).await()
+    invalid <- expect_error(open_file_at(escaped, bad, Read), e -> e matches InvalidArgument(_)).await()
     wrong_kind <- with_file(path, Read, h ->
-      expect_error(open_at(h, name, Read), e -> e matches NotDirectory(_))
+      expect_error(open_file_at(h, name, Read), e -> e matches NotDirectory(_))
     ).await()
     replacement <- replacement_test(root, path, dst).await()
     relative <- recover(with_dir(root, dir -> relative_replacement_test(dir, name, path)), err -> match err:

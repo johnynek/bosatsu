@@ -17,7 +17,7 @@ scalacheck_version = '1.13.5'
 scalatest_version = '3.0.1'
 sourcecode_version = '0.1.4'
 
-operator ++ = concat
+operator ++ = concat_List
 
 main = Config(
   default_options_with_scala,
