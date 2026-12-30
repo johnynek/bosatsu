@@ -139,8 +139,10 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `get_Bytes`, `get_or_Bytes`, `get_map_Bytes`, `utf8_Char_at`, `index_in_range_Bytes` | Take an `Int64` index. A byte is an `Int64` from 0 through 255. |
 | `foldl_Bytes(bs, init, fn)` | Calls `fn(acc, byte)` with an `Int64` byte. |
 | `foldr_Bytes(bs, fn, init)` | New. Calls `fn(byte, acc)` from the last byte to the first, like `foldr_Array`. |
-| `get_le32_Bytes`, `get_be32_Bytes`, `get_le64_Bytes`, `get_be64_Bytes` | Return `Option[Int64]`. A negative index or too few bytes gives `None`. |
-| `get_le32_or_Bytes`, `get_be32_or_Bytes`, `get_le64_map_Bytes`, `get_be64_map_Bytes` | New. Read 4 or 8 bytes at an `Int64` index as one `Int64`. See below. |
+| `get_le16_Bytes`, `get_be16_Bytes`, `get_le32_Bytes`, `get_be32_Bytes`, `get_le64_Bytes`, `get_be64_Bytes` | Return `Option[Int64]`. A negative index or too few bytes gives `None`. |
+| `get_le16_or_Bytes`, `get_be16_or_Bytes`, `get_le32_or_Bytes`, `get_be32_or_Bytes` | Read 2 or 4 bytes as an unsigned number. A miss returns the supplied `Int64`. |
+| `get_le64_map_Bytes`, `get_be64_map_Bytes` | Read 8 bytes as an `Int64`. Call one function on a hit and another on a miss. |
+| `get_le64_array_Bytes`, `get_be64_array_Bytes` | Read up to a given number of complete 8-byte words into an `Array[Int64]`. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |
@@ -163,12 +165,13 @@ test = Assertion(
 )
 ```
 
-`get_le32_or_Bytes(bs, i, default)` reads the four bytes that start at
-`i` as one number, with the byte at `i` the least significant.
-`get_be32_or_Bytes` reads the byte at `i` as the most significant. Both
-give a number from 0 through `0xffffffff`, or `default` when the bytes
-are not all in range. `default` is an `Int64`, not a function, so a value
-outside that range, such as `-1i64`, marks a miss.
+The index `i` counts bytes from the start of `bs`, even on a slice.
+`get_le16_or_Bytes(bs, i, default)` reads two bytes with the least
+significant byte first. `get_be16_or_Bytes` reads the most significant
+byte first. Both give a number from 0 through `0xffff`.
+`get_le32_or_Bytes` and `get_be32_or_Bytes` read four bytes and give
+0 through `0xffffffff`. All four functions return `default` if any byte
+is out of range, so `-1i64` marks a miss without building an `Option`.
 
 Eight bytes are the bits of an `Int64`, and every `Int64` is a possible
 read, so no `Int64` can mark a miss.
@@ -180,6 +183,8 @@ receives the original index, even for a slice. For a checked read use
 ```bosatsu
 from Bosatsu/Bytes import (
   int_List_to_Bytes,
+  get_le16_or_Bytes,
+  get_be16_or_Bytes,
   get_le32_or_Bytes,
   get_be32_or_Bytes,
   get_le64_map_Bytes,
@@ -194,6 +199,11 @@ missing = get_le32_or_Bytes(header, 6i64, -1i64)
 
 def le64(bs, i): get_le64_map_Bytes(bs, i, _ -> None, bits -> Some(int64_to_Int(bits)))
 
+short_test = Assertion(
+  (get_le16_or_Bytes(header, 1i64, -1i64), get_be16_or_Bytes(header, 1i64, -1i64)) matches (0x0302i64, 0x0203i64),
+  "16-bit reads at byte offset 1"
+)
+
 read_test = Assertion(
   (int64_to_Int(little), int64_to_Int(big), int64_to_Int(missing)) matches (0x04030201, 0x01020304, -1),
   "32-bit reads"
@@ -202,6 +212,42 @@ read_test = Assertion(
 wide_test = Assertion(
   (le64(header, 1i64), le64(header, 2i64)) matches (Some(0x05040302), None),
   "64-bit reads"
+)
+
+tests = TestSuite("Word reads", [short_test, read_test, wide_test])
+```
+
+Use `get_le64_array_Bytes(bs, offset, max_words)` or
+`get_be64_array_Bytes(bs, offset, max_words)` to read consecutive 64-bit
+words. The offset counts bytes from the start of `bs` and may be unaligned.
+The limit counts words. For example, a 19-byte input with offset `2i64`
+and limit `3i64` gives two words and skips the final byte. An invalid
+offset, a nonpositive limit or fewer than eight bytes left gives an empty
+array. These functions keep the same bits as the single-word readers and
+avoid building an `Option` for each word.
+
+For 16- or 32-bit words, count the complete words left after the byte
+offset, then cap that count before calling `tabulate_Array`. This avoids
+overflow even when `max_words` is the largest `Int64`. An invalid offset,
+a nonpositive limit or less than one complete word gives an empty array.
+
+```bosatsu
+from Bosatsu/Array import Array, array_to_List, empty_Array, tabulate_Array
+from Bosatsu/Bytes import Bytes, get_le16_or_Bytes, index_in_range_Bytes, int_List_to_Bytes, length_Bytes
+from Bosatsu/Num/Int64 import Int64, cmp_Int64, operator +, operator -, operator *, operator /
+
+def le16_words(bs: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
+  if index_in_range_Bytes(bs, offset):
+    available = (length_Bytes(bs) - offset) / 2i64
+    count = max_words if cmp_Int64(max_words, available) matches LT else available
+    tabulate_Array(count, i -> get_le16_or_Bytes(bs, offset + i * 2i64, -1i64))
+  else:
+    empty_Array
+
+data = int_List_to_Bytes([0, 1, 2, 3, 4, 5])
+test = Assertion(
+  array_to_List(le16_words(data, 1i64, 3i64)) matches [0x0201i64, 0x0403i64],
+  "skip the first byte and ignore the last incomplete word"
 )
 ```
 

@@ -4691,14 +4691,13 @@ static BValue bytes_built(int how, const uint8_t* source, size_t len) {
       return bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(chunks);
     }
     default: {
-      // a slice out of the middle of a longer value
-      uint8_t padded[32];
-      memset(padded, 0xEE, sizeof(padded));
-      memcpy(padded + 7, source, len);
-      uint8_t* owned = bsts_bytes_alloc_data(sizeof(padded));
-      memcpy(owned, padded, sizeof(padded));
+      // Leave padding on both sides and start the slice at an odd offset.
+      size_t padded_len = 7 + len + 1;
+      uint8_t* owned = bsts_bytes_alloc_data(padded_len);
+      memset(owned, 0xEE, padded_len);
+      memcpy(owned + 7, source, len);
       return bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(
-          bsts_bytes_wrap(owned, sizeof(padded)),
+          bsts_bytes_wrap(owned, padded_len),
           bsts_int64_from_int64(7),
           bsts_int64_from_int64(7 + (int64_t)len));
     }
@@ -4710,7 +4709,10 @@ static BValue bytes_built(int how, const uint8_t* source, size_t len) {
 // A Bytes of at most BSTS_TINY_BYTES_MAX_LEN bytes is an immediate, however
 // it was made, and every external reads both forms alike.
 static void test_bytes_immediate(void) {
-  static const uint8_t source[] = { 0, 255, 1, 128, 97, 98, 99, 7, 0, 200, 31, 32 };
+  // Include a full 16-byte block and a tail in the conversion loops.
+  static const uint8_t source[] = {
+    0, 255, 1, 128, 97, 98, 99, 7, 0, 200, 31, 32, 33, 34, 35, 36, 254, 127, 128, 0, 255
+  };
   BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
 
   for (size_t len = 0; len <= sizeof(source); len++) {
@@ -4729,12 +4731,16 @@ static void test_bytes_immediate(void) {
       assert(
           bsts_tag_of(bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(bytes, first)) == 1,
           "cmp_Bytes of equal values is EQ");
+      BValue ints = bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(bytes);
+      const BSTS_Array* arr = bsts_array_unbox(ints);
+      assert(arr->len == len, "bytes_to_Int_Array preserves the visible length");
 
       // unsigned, since past seven bytes the shifts drop the high ones
       uint64_t sum = 0;
       uint64_t from_left = 0;
       uint64_t from_right = 0;
       for (size_t i = 0; i < len; i++) {
+        assert(arr->data[i] == bsts_integer_from_int(source[i]), "bytes_to_Int_Array widens unsigned bytes");
         sum += source[i];
         from_left = (from_left << 8) + source[i];
         from_right = (from_right << 8) + source[len - 1 - i];
@@ -4772,8 +4778,7 @@ static void test_bytes_immediate(void) {
               bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(bytes)),
           source, (int)len, "a Bytes survives the trip through an Int List");
       assert_bytes_equal(
-          bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(
-              bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(bytes)),
+          bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(ints),
           source, (int)len, "a Bytes survives the trip through an Int Array");
 
       // every prefix, suffix and place of a byte
@@ -4850,6 +4855,14 @@ static void test_bytes_immediate(void) {
   assert(
       bsts_tag_of(bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(by_hand_value, same)) == 1,
       "a short BSTS_Bytes equals the immediate with its bytes");
+  BValue zero = bsts_int64_from_int64(0);
+  BValue miss = bsts_int64_from_int64(-1);
+  assert_int64_bits(
+      bsts_glob_Bosatsu_l_Bytes_l_get__le16__or__Bytes(by_hand_value, zero, miss),
+      UINT64_C(0x0504), "le16 reads a short pointer-backed Bytes");
+  assert_int64_bits(
+      bsts_glob_Bosatsu_l_Bytes_l_get__be16__or__Bytes(by_hand_value, zero, miss),
+      UINT64_C(0x0405), "be16 reads a short pointer-backed Bytes");
   assert_bytes_equal(
       bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(
           by_hand_value, bsts_int64_from_int64(1), bsts_int64_from_int64(2)),
@@ -4872,25 +4885,27 @@ static BValue bytes_none_fn(BValue index) {
   return bsts_option_none();
 }
 
-// The 32 and 64 bit readers against a byte-by-byte model, at every index
+// The 16, 32 and 64 bit readers against a byte-by-byte model, at every index
 // around values of every short length, in both forms and on a slice.
 static void test_bytes_fixed_width(void) {
   static const uint8_t source[] = {
     0x01, 0x80, 0xFF, 0x00, 0x7F, 0xA5, 0x10, 0xFE, 0x02, 0x81, 0x33, 0xC0, 0x44, 0x9D, 0x00, 0xFF, 0x08
   };
-  typedef BValue (*Reader32)(BValue, BValue, BValue);
-  typedef BValue (*Reader64)(BValue, BValue, BValue, BValue);
-  static const struct { Reader32 read32; Reader64 read64; int big; const char* name; } readers[] = {
-    { bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes, NULL, 0, "get_le32_or_Bytes" },
-    { bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes, NULL, 1, "get_be32_or_Bytes" },
-    { NULL, bsts_glob_Bosatsu_l_Bytes_l_get__le64__map__Bytes, 0, "get_le64_map_Bytes" },
-    { NULL, bsts_glob_Bosatsu_l_Bytes_l_get__be64__map__Bytes, 1, "get_be64_map_Bytes" },
+  typedef BValue (*ReaderOr)(BValue, BValue, BValue);
+  typedef BValue (*ReaderMap)(BValue, BValue, BValue, BValue);
+  static const struct { size_t width; ReaderOr read_or; ReaderMap read_map; int big; const char* name; } readers[] = {
+    { 2, bsts_glob_Bosatsu_l_Bytes_l_get__le16__or__Bytes, NULL, 0, "get_le16_or_Bytes" },
+    { 2, bsts_glob_Bosatsu_l_Bytes_l_get__be16__or__Bytes, NULL, 1, "get_be16_or_Bytes" },
+    { 4, bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes, NULL, 0, "get_le32_or_Bytes" },
+    { 4, bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes, NULL, 1, "get_be32_or_Bytes" },
+    { 8, NULL, bsts_glob_Bosatsu_l_Bytes_l_get__le64__map__Bytes, 0, "get_le64_map_Bytes" },
+    { 8, NULL, bsts_glob_Bosatsu_l_Bytes_l_get__be64__map__Bytes, 1, "get_be64_map_Bytes" },
   };
   BValue some_fn = alloc_boxed_pure_fn1(bytes_some_fn);
   BValue none_fn = alloc_boxed_pure_fn1(bytes_none_fn);
   BValue echo_fn = alloc_boxed_pure_fn1(array_echo_i64_fn);
-  // Not a 32-bit read, and not an index the test asks for.
-  const uint64_t miss32 = UINT64_C(0xFFFFFFFFFFFFFFFF);
+  // Outside both unsigned ranges.
+  const uint64_t miss = UINT64_MAX;
   static const int64_t far[] = { INT64_MIN, INT64_MIN + 1, INT64_MAX, INT64_MAX - 3, INT64_MAX - 7, (INT64_C(1) << 32), (INT64_C(1) << 32) + 1 };
   const int64_t near_count = 9;
   const size_t far_count = sizeof(far) / sizeof(far[0]);
@@ -4900,7 +4915,7 @@ static void test_bytes_fixed_width(void) {
       // how is 0, a wrapped buffer, then the slice out of a longer one
       BValue bytes = bytes_built(how, source, len);
       for (size_t r = 0; r < sizeof(readers) / sizeof(readers[0]); r++) {
-        size_t width = readers[r].read32 != NULL ? 4 : 8;
+        size_t width = readers[r].width;
         // every index from near_count below zero to near_count past the
         // end, then the far ones
         size_t near_total = (size_t)(2 * near_count) + len + 1;
@@ -4916,21 +4931,28 @@ static void test_bytes_fixed_width(void) {
             }
           }
           BValue index = bsts_int64_from_int64(idx);
-          if (readers[r].read32 != NULL) {
+          if (readers[r].read_or != NULL) {
             assert_int64_bits(
-                readers[r].read32(bytes, index, bsts_int64_from_bits(miss32)),
-                hit ? expected : miss32, readers[r].name);
+                readers[r].read_or(bytes, index, bsts_int64_from_bits(miss)),
+                hit ? expected : miss, readers[r].name);
             // a miss is whatever default it is given
             assert_int64_bits(
-                readers[r].read32(bytes, index, bsts_int64_from_int64(idx)),
+                readers[r].read_or(bytes, index, bsts_int64_from_int64(idx)),
                 hit ? expected : (uint64_t)idx, readers[r].name);
           } else {
-            BValue read = readers[r].read64(bytes, index, none_fn, some_fn);
+            BValue words = bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(
+                bytes, index, bsts_int64_from_int64(INT64_MAX), bsts_bool(readers[r].big));
+            const BSTS_Array* arr = bsts_array_unbox(words);
+            assert(arr->len == (hit ? (len - (size_t)idx) / width : 0), "complete words only");
+            if (hit) {
+              assert_int64_bits(arr->data[0], expected, "array starts at the byte index");
+            }
+            BValue read = readers[r].read_map(bytes, index, none_fn, some_fn);
             assert(bsts_option_is_some(read) == hit, readers[r].name);
             if (hit) {
               assert_int64_bits(bsts_option_get(read), expected, readers[r].name);
             } else {
-              assert(readers[r].read64(bytes, index, echo_fn, some_fn) == index, readers[r].name);
+              assert(readers[r].read_map(bytes, index, echo_fn, some_fn) == index, readers[r].name);
             }
           }
         }

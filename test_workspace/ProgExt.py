@@ -897,7 +897,7 @@ def get_or_Bytes(bytes_value, idx, default):
     return default(idx)
 
 # The `width` bytes that start at idx as one number, or None when they are
-# not all in range. Four bytes are unsigned. Eight are the bits of an
+# not all in range. Two and four bytes are unsigned. Eight are the bits of an
 # Int64, so they are read as signed.
 def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
     b = _as_bosatsu_bytes(bytes_value)
@@ -911,8 +911,15 @@ def _read_fixed_Bytes(bytes_value, idx, width, byteorder):
         )
     return None
 
-# A 32-bit read is 0 through 0xffffffff, so a default outside that range
-# marks a miss.
+# A negative default marks a miss for either unsigned width.
+def get_le16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "little")
+    return default if number is None else number
+
+def get_be16_or_Bytes(bytes_value, idx, default):
+    number = _read_fixed_Bytes(bytes_value, idx, 2, "big")
+    return default if number is None else number
+
 def get_le32_or_Bytes(bytes_value, idx, default):
     number = _read_fixed_Bytes(bytes_value, idx, 4, "little")
     return default if number is None else number
@@ -930,6 +937,20 @@ def get_le64_map_Bytes(bytes_value, idx, default, fn):
 def get_be64_map_Bytes(bytes_value, idx, default, fn):
     bits = _read_fixed_Bytes(bytes_value, idx, 8, "big")
     return default(idx) if bits is None else fn(bits)
+
+def get64_array_Bytes(bytes_value, offset, max_words, big_endian):
+    b = _as_bosatsu_bytes(bytes_value)
+    if b is None:
+        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
+    i = _expect_int64(offset)
+    limit = _expect_int64(max_words)
+    if limit <= 0 or not 0 <= i <= b.length - 8:
+        return ((), 0, 0)
+    count = min(limit, (b.length - i) // 8)
+    start = b.offset + i
+    view = memoryview(b.data)[start:start + count * 8]
+    fmt = ">q" if _to_bool(big_endian) else "<q"
+    return (tuple(_box_int64(word) for word, in _struct.iter_unpack(fmt, view)), 0, count)
 
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)

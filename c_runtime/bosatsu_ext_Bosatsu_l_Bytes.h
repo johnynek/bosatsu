@@ -78,11 +78,12 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__Bytes(BValue bytes
   return call_fn1(default_fn, index);
 }
 
-// The 4 or 8 bytes that start at the index, read as one number with the
+// The 2, 4 or 8 bytes that start at the index, read as one number with the
 // first byte the least significant (le) or the most significant (be).
-// (Bytes, Int64, Int64) -> Int64: 4 bytes give 0 through 0xFFFFFFFF. If
-// they are not all in range the result is default_value, which a caller
-// can tell from a read by passing a value outside that range.
+// Two and four bytes give unsigned values, so a negative default_value
+// always distinguishes a miss from a successful read.
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__le16__or__Bytes(BValue bytes, BValue index, BValue default_value);
+BValue bsts_glob_Bosatsu_l_Bytes_l_get__be16__or__Bytes(BValue bytes, BValue index, BValue default_value);
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__le32__or__Bytes(BValue bytes, BValue index, BValue default_value);
 BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue index, BValue default_value);
 // (Bytes, Int64, Int64 -> a, Int64 -> a) -> a: 8 bytes give the bits of an
@@ -146,6 +147,7 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, 
   return acc;
 }
 
+BValue bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(BValue bytes, BValue offset, BValue max_words, BValue big_endian);
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks);
 BValue bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end);
 BValue bsts_glob_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix);
