@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen
 
-import dev.bosatsu.matchless.{LocalPassOptions, FromTypedExpr}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, TreeShake}
 import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Package, PackageName}
@@ -27,6 +27,28 @@ trait CompilationNamespace[K] {
       localPassOptions: LocalPassOptions,
       enableGlobalInlining: Boolean
   ): SortedMap[K, FromTypedExpr.Compiled[K]]
+
+  // Inlining and cleanup can remove the last use of a binding that survived
+  // the typed pass. Filter only the emission graph, leaving IR inspection
+  // at the requested pass settings. None means emit all definitions.
+  protected final def compileForEmission(
+      roots: Option[Set[(PackageName, Identifier)]]
+  ): SortedMap[K, FromTypedExpr.Compiled[K]] = {
+    val optimized = compiledWithMatchlessOptions(
+      LocalPassOptions.Default,
+      enableGlobalInlining = true
+    )
+    roots match {
+      case None => optimized
+      case Some(entries) =>
+        val scoped = entries.iterator.collect {
+          case (pack, name: Identifier.Bindable) =>
+            (depFor(rootKey, pack), pack, name)
+        }.toList
+        TreeShake(optimized, scoped, depFor)
+    }
+  }
+
   def exportedValues(
       packageName: PackageName
   ): Option[Map[Identifier.Bindable, Type]]

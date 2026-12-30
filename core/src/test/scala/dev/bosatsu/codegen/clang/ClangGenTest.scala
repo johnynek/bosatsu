@@ -26,7 +26,7 @@ import dev.bosatsu.{
   Require,
   StringUtil
 }
-import dev.bosatsu.codegen.CompilationNamespace
+import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.rankn.Type
 import java.math.BigInteger
@@ -895,6 +895,48 @@ main = use
               .findFirstIn(rendered)
               .isEmpty
           )
+      }
+    }
+  }
+
+  test("tree shaking drops the getter and cache of a bypassed newtype alias") {
+    val pm = typeCheckPackages(List(
+      """package Wrapper
+        |export Box(), compare
+        |struct Box(value: Int)
+        |external def raw(x: Int, y: Int) -> Comparison
+        |def compare(Box(x): Box, Box(y): Box) -> Comparison: raw(x, y)
+        |""".stripMargin,
+      """package Test
+        |from Wrapper import Box, compare
+        |def check(x: Box): compare(x, Box(1))
+        |""".stripMargin
+    ))
+    val pack = PackageName.parts("Test")
+    val check = Identifier.Name("check")
+    val wrapper = PackageName.parts("Wrapper")
+    val compare = Identifier.Name("compare")
+    val getter = "bsts_glob_Wrapper_l_compare"
+    val cache = "bsts_stat_Wrapper_l_compare"
+    Par.withEC {
+      val ns = CompilationSource.namespace(pm)
+      def render(mode: ClangTranspiler.EmitMode, roots: Set[(PackageName, Identifier)]): String =
+        new ClangGen(mode(ns, roots))
+          .renderMain(pack, check, Code.Ident("run_main"))
+          .fold(err => fail(err.display.render(80)), _.render(120))
+
+      val roots = Set(pack -> (check: Identifier))
+      val shaken = render(ClangTranspiler.EmitMode.Shake, roots)
+      val caller = extractCFunction(shaken, "bsts_glob_Test_l_check(BValue")
+      assert(caller.contains("bsts_glob_Wrapper_l_raw("), caller)
+      assert(!shaken.contains(getter), shaken)
+      assert(!shaken.contains(cache), shaken)
+
+      val selected = render(ClangTranspiler.EmitMode.Shake, roots + (wrapper -> compare))
+      val all = render(ClangTranspiler.EmitMode.All, roots)
+      List(selected, all).foreach { code =>
+        assert(code.contains(getter), code)
+        assert(code.contains(cache), code)
       }
     }
   }

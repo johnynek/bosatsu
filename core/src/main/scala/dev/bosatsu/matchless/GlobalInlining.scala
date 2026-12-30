@@ -212,15 +212,12 @@ object GlobalInlining {
       )
 
     val topo = Toposort.sort(nodeByName.values) { node =>
-      collectGlobals(exprFor(node.name))
-        .iterator
-        .collect {
-          case (from, `pack`, name)
-              if (name != node.name) && Order[K].eqv(depFor(from, pack), scope) =>
-            nodeByName.get(name)
-        }
-        .flatten
-        .toList
+      ExprTraversal.foldNodes(exprFor(node.name), Set.empty[LocalNode]) {
+        case (deps, Global(from, `pack`, name))
+            if name != node.name && Order[K].eqv(depFor(from, pack), scope) =>
+          nodeByName.get(name).fold(deps)(deps + _)
+        case (deps, _) => deps
+      }.toList
     }
 
     val ordered = topo.layers.iterator.flatMap(_.toList).map(_.name).toList
@@ -228,73 +225,6 @@ object GlobalInlining {
       lets.iterator.map(_._1).filterNot(ordered.toSet).toList
 
     ordered ::: missing
-  }
-
-  private def collectGlobals[A](
-      expr: Expr[A]
-  ): Set[(A, PackageName, Bindable)] = {
-    type Node = Expr[A] | BoolExpr[A]
-
-    @annotation.tailrec
-    def loop(
-        todo: List[Node],
-        acc: Set[(A, PackageName, Bindable)]
-    ): Set[(A, PackageName, Bindable)] =
-      todo match {
-        case head :: tail =>
-          head match {
-            case Lambda(_, _, _, body) =>
-              loop(body :: tail, acc)
-            case WhileExpr(cond, effectExpr, _) =>
-              loop(cond :: effectExpr :: tail, acc)
-            case App(fn, args) =>
-              loop(fn :: args.toList ::: tail, acc)
-            case Let(_, value, in) =>
-              loop(value :: in :: tail, acc)
-            case LetMut(_, in) =>
-              loop(in :: tail, acc)
-            case If(cond, thenExpr, elseExpr) =>
-              loop(cond :: thenExpr :: elseExpr :: tail, acc)
-            case SwitchVariant(on, _, cases, default) =>
-              loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
-            case Always(cond, thenExpr) =>
-              loop(cond :: thenExpr :: tail, acc)
-            case v: StringSlice[A] => loop(v.inputs ::: tail, acc)
-            case PrevNat(of) =>
-              loop(of :: tail, acc)
-            case Global(from, pkg, name) =>
-              loop(tail, acc + ((from, pkg, name)))
-            case ge: GetEnumElement[?] =>
-              loop(ge.arg :: tail, acc)
-            case gs: GetStructElement[?] =>
-              loop(gs.arg :: tail, acc)
-            case Compare(_, left, _, right) =>
-              loop(left :: right :: tail, acc)
-            case EqualsNat(arg, _) =>
-              loop(arg :: tail, acc)
-            case And(left, right) =>
-              loop(left :: right :: tail, acc)
-            case CheckVariantSet(arg, _, _, _) =>
-              loop(arg :: tail, acc)
-            case v: StringTest[A] => loop(v.inputs ::: tail, acc)
-            case SetMut(_, value) =>
-              loop(value :: tail, acc)
-            case LetBool(_, value, in) =>
-              loop(value :: in :: tail, acc)
-            case LetMutBool(_, in) =>
-              loop(in :: tail, acc)
-            case Local(_) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | _: CursorZero.type |
-                MakeEnum(_, _, _) | MakeStruct(_) |
-                _: SuccNat.type | _: ZeroNat.type |
-                _: TrueConst.type =>
-              loop(tail, acc)
-          }
-        case _ =>
-          acc
-      }
-
-    loop(expr :: Nil, Set.empty)
   }
 
   private def rewriteExpr[K](
