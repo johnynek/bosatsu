@@ -21,9 +21,9 @@ values for 0.0.71.
 | `java` | JVM with JDK 17 or later | `bosatsu.jar` |
 | `node` | Node.js | `bosatsu_node.js` |
 
-For a single file with the built-in Predef package, try the
-[browser compiler](start.html). It evaluates the final value or runs
-the package's test in your browser.
+For examples that use only the built-in Predef package, try the
+[browser compiler](start.html). You can run tests, evaluate the final
+value in the active tab or [generate JSON and YAML](generating_json.html#quick-start).
 
 ## Choose how to run your code
 

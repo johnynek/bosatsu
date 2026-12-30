@@ -64,6 +64,8 @@ trait View { dsl: Dsl[State, Action] =>
     def cmdName(cmd: Cmd): String =
       cmd match {
         case Cmd.Eval       => "Evaluate"
+        case Cmd.Json       => "JSON"
+        case Cmd.Yaml       => "YAML"
         case Cmd.Test       => "Test"
         case Cmd.Inspect(_) => "Inspect"
       }
@@ -188,6 +190,8 @@ trait View { dsl: Dsl[State, Action] =>
           cls := "run-buttons",
           runButton(Cmd.Inspect(state.inspection), "quiet", state),
           runButton(Cmd.Eval, "quiet", state),
+          runButton(Cmd.Json, "quiet", state),
+          runButton(Cmd.Yaml, "quiet", state),
           runButton(Cmd.Test, "primary", state)
         )
       )
@@ -460,7 +464,9 @@ trait View { dsl: Dsl[State, Action] =>
               "status",
               div(
                 cls := "output-empty",
-                "Test runs every package's tests. Evaluate is about the package in front. Inspect shows stages of compiling: the typed AST, Matchless and Python of the package in front, and the C program of the tests."
+                "Evaluate shows the last value in the active tab and its type. " +
+                  "JSON and YAML encode that value. Test runs every package's tests. " +
+                  "Inspect shows the typed AST, Matchless and Python for the active tab, or the C program for all tests."
               )
             )
           case Run.Running(cmd) =>

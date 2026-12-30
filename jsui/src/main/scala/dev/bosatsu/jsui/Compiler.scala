@@ -33,6 +33,10 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
         val doc =
           resDoc.value + (Doc.lineOrEmpty + Doc.text(": ") + tDoc).nested(4)
         Result.Succeeded(doc.render(width))
+      case (Cmd.Json, Output.JsonOutput(json, None)) =>
+        Result.Succeeded(json.toDoc.render(width))
+      case (Cmd.Yaml, Output.Basic(doc, None)) =>
+        Result.Succeeded(doc.render(width))
       case (_, Output.TestOutput(resMap, color, quiet)) =>
         // The command leaves out packages with no test, so that only a
         // project with no test at all has nothing to report.
@@ -203,9 +207,9 @@ object Compiler {
         }
     }
 
-  /** The command line for `cmd`. Every package is an input. Evaluating is
-    * about the package in front, and so is inspecting, but for the C, which
-    * is every package's tests as one program.
+  /** The command line for `cmd`. Every package is an input. Evaluate, JSON
+    * and YAML use the last value of the package in front. Inspect shows that
+    * package too, except for C, which shows the test program for all packages.
     */
   def args(cmd: Cmd, project: Project): List[String] = {
     val inputs = project.names.toList.flatMap { name =>
@@ -213,9 +217,12 @@ object Compiler {
     }
     val common = inputs ::: List("--cache_dir", cacheDir, "--color", "ansi")
     val front = frontName(project).asString
+    val main = "--main" :: front :: common
     val outDir = "--outdir" :: pathArg(generatedDir) :: Nil
     cmd match {
-      case Cmd.Eval => "tool" :: "eval" :: "--main" :: front :: common
+      case Cmd.Eval => "tool" :: "eval" :: main
+      case Cmd.Json => "tool" :: "json" :: "write" :: main
+      case Cmd.Yaml => "tool" :: "json" :: "write" :: "--yaml" :: main
       case Cmd.Test => "tool" :: "test" :: common
       case Cmd.Inspect(inspection) =>
         inspection match {

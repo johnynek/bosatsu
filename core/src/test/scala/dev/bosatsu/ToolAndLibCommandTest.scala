@@ -6857,6 +6857,26 @@ main = depBox
     }
   }
 
+  test("tool json --yaml keeps input type errors about JSON") {
+    val files = List(
+      Chain("Callback.bosatsu") -> "def call(f: Int -> Int) -> Int: f(42)\n"
+    )
+    val common = List("--input", "Callback.bosatsu", "--main", "Callback", "--yaml")
+    val cases = List(
+      (List("write"), "YAML"),
+      (List("apply", "--json_string", "[0]"), "Json"),
+      (List("traverse", "--json_string", "[[0]]"), "Json")
+    )
+    cases.foreach { case (args, format) =>
+      runWithFiles(files)("tool" :: "json" :: args ::: common) match {
+        case Left(CliException.Basic(message, _)) =>
+          assert(message.startsWith(s"cannot convert type to $format:"), message)
+        case other =>
+          fail(s"expected an unsupported function type for $args, got $other")
+      }
+    }
+  }
+
   test("tool check without inputs reports a cli error") {
     runWithFiles(Nil)(List("tool", "check")) match {
       case Right(out) =>

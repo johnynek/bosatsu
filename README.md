@@ -43,15 +43,16 @@ test = Assertion(
 production = Config { name: "shop", replicas: replicas(Production) }
 ```
 
-Click **evaluate** to inspect `production`. The CLI can
-[write that same value as YAML](https://johnynek.github.io/bosatsu/generating_json.html#write-yaml).
+Click **Evaluate** to inspect `production`. Try **JSON** and **YAML**
+to see the same value in both formats. The YAML matches what the
+[CLI writes to a file](https://johnynek.github.io/bosatsu/generating_json.html#write-yaml).
 
 ```yaml
 name: shop
 replicas: 3
 ```
 
-**Add `Staging` to the enum** and click **evaluate** again. Even though
+**Add `Staging` to the enum** and click **Evaluate** again. Even though
 you're still generating production config, the compiler points to
 `replicas` and reports `non-total match, missing: Staging`. Add
 `case Staging: 2` to make the choice explicit. If you also list the
@@ -59,7 +60,7 @@ environments in rules for memory limits and database endpoints, the
 compiler flags each rule that needs a staging case.
 
 **Change `case Production: 3` to `case Production: 30`.** Every environment
-still has a replica count, so the code compiles. Click **test** and the
+still has a replica count, so the code compiles. Click **Test** and the
 assertion catches the extra zero.
 
 For a larger example, compare [this repository's CI configuration](test_workspace/Bosatsu/Example/Json/Github/Workflows/Ci.bosatsu)

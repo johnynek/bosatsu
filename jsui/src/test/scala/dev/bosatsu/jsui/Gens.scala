@@ -203,6 +203,8 @@ object Gens {
   val cmd: Gen[Cmd] =
     Gen.oneOf(
       Gen.const(Cmd.Eval),
+      Gen.const(Cmd.Json),
+      Gen.const(Cmd.Yaml),
       Gen.const(Cmd.Test),
       inspection.map(Cmd.Inspect(_))
     )

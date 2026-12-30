@@ -199,14 +199,15 @@ def check_config_outputs():
     write = [
         "./bosatsuj", "tool", "json", "write",
         "--input", CONFIG,
-        "--main", "MyLib/Config::production",
     ]
     guide = SOURCE / "generating_json.md"
     for language, flags in [("json", []), ("yaml", ["--yaml"])]:
         (expected,) = examples(guide, language)
-        actual = subprocess.check_output([*write, *flags], text=True)
-        if actual.strip() != expected.strip():
-            raise SystemExit(f"Unexpected {language} output for {guide}: {actual}")
+        # The playground selects the last value. The CLI examples name the export.
+        for main in ("MyLib/Config", "MyLib/Config::production"):
+            actual = subprocess.check_output([*write, "--main", main, *flags], text=True)
+            if actual.strip() != expected.strip():
+                raise SystemExit(f"Unexpected {language} output for {main} in {guide}: {actual}")
         if language == "yaml" and expected not in examples(readme, "yaml"):
             raise SystemExit("The README should show the same production YAML as the guide")
 
