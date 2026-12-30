@@ -815,7 +815,13 @@ private[bosatsu] object PredefIoCorePlatform {
         maxCharsValue,
         "read_utf8 max_chars must be > 0"
       )
-      out <- readNodeUtf8(handle, limit)
+      out <- if (isNodeRuntime) readNodeUtf8(handle, limit)
+        else handle match {
+          case HandleStdin => Right(None)
+          case HandleStdout | HandleStderr =>
+            Left(ioerror_known(IOErrorTagBadFileDescriptor, "reading from write-only handle"))
+          case _: NodeFileHandle => unsupported("read_utf8")
+        }
     } yield out
 
   private def core_write_utf8_impl(
@@ -825,11 +831,17 @@ private[bosatsu] object PredefIoCorePlatform {
     for {
       handle <- asHandleValue(handleValue)
       text <- asString(textValue, "expected String for write_utf8")
-      _ <- writeNodeBuffer(
-        handle,
-        NodeBuffer.from(text),
-        "writing utf8 to handle"
-      )
+      // A browser has no Node Buffer. Append the string when the effect
+      // runs, while the evaluator has the program's output buffers installed.
+      _ <- if (isNodeRuntime)
+        writeNodeBuffer(handle, NodeBuffer.from(text), "writing utf8 to handle")
+      else handle match {
+        case HandleStdout if runtimeAppendStdout(text) => Right(())
+        case HandleStderr if runtimeAppendStderr(text) => Right(())
+        case HandleStdin =>
+          Left(ioerror_known(IOErrorTagBadFileDescriptor, "writing to read-only handle"))
+        case _ => unsupported("write_utf8")
+      }
     } yield ()
 
   private def core_read_all_bytes_impl(
@@ -1339,32 +1351,28 @@ private[bosatsu] object PredefIoCorePlatform {
   val core_stderr: Value = ExternalValue(HandleStderr)
 
   def prog_core_read_utf8(handle: Value, maxChars: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("read_utf8")
-    else
-      prog_effect2(
-        handle,
-        maxChars,
-        (h, n) =>
-          core_read_utf8_impl(h, n) match {
-            case Right(result) =>
-              PredefImpl.prog_pure(optionValue(result.map(Str(_))))
-            case Left(err) =>
-              PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect2(
+      handle,
+      maxChars,
+      (h, n) =>
+        core_read_utf8_impl(h, n) match {
+          case Right(result) =>
+            PredefImpl.prog_pure(optionValue(result.map(Str(_))))
+          case Left(err) =>
+            PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_write_utf8(handle: Value, text: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("write_utf8")
-    else
-      prog_effect2(
-        handle,
-        text,
-        (h, t) =>
-          core_write_utf8_impl(h, t) match {
-            case Right(_)  => PredefImpl.prog_pure(UnitValue)
-            case Left(err) => PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect2(
+      handle,
+      text,
+      (h, t) =>
+        core_write_utf8_impl(h, t) match {
+          case Right(_)  => PredefImpl.prog_pure(UnitValue)
+          case Left(err) => PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_read_bytes(handle: Value, maxBytes: Value): Value =
     if (!isNodeRuntime) unsupportedProg("read_bytes")
@@ -1431,16 +1439,14 @@ private[bosatsu] object PredefIoCorePlatform {
       )
 
   def prog_core_flush(handle: Value): Value =
-    if (!isNodeRuntime) unsupportedProg("flush")
-    else
-      prog_effect(
-        handle,
-        h =>
-          core_flush_impl(h) match {
-            case Right(_)  => PredefImpl.prog_pure(UnitValue)
-            case Left(err) => PredefImpl.prog_raise_error(err)
-          }
-      )
+    prog_effect(
+      handle,
+      h =>
+        core_flush_impl(h) match {
+          case Right(_)  => PredefImpl.prog_pure(UnitValue)
+          case Left(err) => PredefImpl.prog_raise_error(err)
+        }
+    )
 
   def prog_core_close(handle: Value): Value =
     if (!isNodeRuntime) unsupportedProg("close")

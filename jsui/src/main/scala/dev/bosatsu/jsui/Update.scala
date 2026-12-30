@@ -242,7 +242,7 @@ object Update {
                 run = Run.Running(cmd),
                 inspection = cmd match {
                   case Cmd.Inspect(asked) => asked
-                  case Cmd.Eval | Cmd.Json | Cmd.Yaml | Cmd.Test =>
+                  case Cmd.Eval | Cmd.Run | Cmd.Json | Cmd.Yaml | Cmd.Test =>
                     state.inspection
                 }
               ),

@@ -1,7 +1,13 @@
 package dev.bosatsu.jsui
 
 import cats.data.Chain
-import dev.bosatsu.{CompileOptions, CompilerBuildInfo, MemoryMain, PackageName}
+import dev.bosatsu.{
+  CompileOptions,
+  CompilerBuildInfo,
+  MemoryMain,
+  PackageName,
+  PredefIoCorePlatform
+}
 import dev.bosatsu.matchless.Pass
 import org.typelevel.paiges.Doc
 import org.scalacheck.Prop.forAll
@@ -66,6 +72,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
       "src/Demo/Main.bosatsu",
       "--input",
       "src/Demo/Util.bosatsu",
+      "--include",
+      "core_alpha.bosatsu_package",
       "--cache_dir",
       "cache",
       "--color",
@@ -78,6 +86,10 @@ class CompilerTest extends munit.ScalaCheckSuite {
     assertEquals(
       Compiler.args(Cmd.Eval, demo),
       "tool" :: "eval" :: "--main" :: "Demo/Main" :: inputs
+    )
+    assertEquals(
+      Compiler.args(Cmd.Run, demo),
+      "tool" :: "eval" :: "--run" :: "--main" :: "Demo/Main" :: inputs
     )
     assertEquals(
       Compiler.args(Cmd.Json, demo),
@@ -138,6 +150,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
         "Real/Name",
         "--input",
         "src/Tab.bosatsu",
+        "--include",
+        "core_alpha.bosatsu_package",
         "--cache_dir",
         "cache",
         "--color",
@@ -183,6 +197,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
         "WebDemo",
         "--input",
         "src/WebDemo.bosatsu",
+        "--include",
+        "core_alpha.bosatsu_package",
         "--cache_dir",
         "cache",
         "--color",
@@ -286,6 +302,135 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |""".stripMargin
     )
     assertEquals(succeeded(run(Cmd.Eval, project)), "49: Bosatsu/Predef::Int")
+  }
+
+  private val hello =
+    """from Bosatsu/Prog import Main, await, pure
+      |from Bosatsu/IO/Std import println, show_error
+      |
+      |main = Main(_ -> show_error((
+      |  _ <- println("Hello, world!").await()
+      |  pure(0)
+      |), 1))
+      |""".stripMargin
+
+  test("Run prints the example once, with no type or extra newline") {
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      val project = Project.blank.edit(hello)
+      val (cached, result) = compiler.run(Cmd.Run, project, Compiler.emptyFileSystem)
+      assertEquals(result, Result.Succeeded("Hello, world!\n"))
+      val edited = project.edit(hello.replace("println", "print").replace("world", "🌍"))
+      assertEquals(compiler.run(Cmd.Run, edited, cached)._2, Result.Succeeded("Hello, 🌍!"))
+    }
+  }
+
+  test("Run reads EOF, preserves stdout and reports stderr and the exit code") {
+    val project = Project.blank.edit(
+      """from Bosatsu/Prog import Main, await, pure
+        |from Bosatsu/IO/Std import read_line, read_all_stdin, print, print_errln, show_error
+        |
+        |main = Main(args -> show_error((
+        |  line <- read_line.await()
+        |  rest <- read_all_stdin.await()
+        |  if (line, rest, args) matches (None, "", ["bosatsu-eval"]):
+        |    _ <- print("out").await()
+        |    _ <- print_errln("err").await()
+        |    pure(7)
+        |  else:
+        |    pure(2)
+        |), 1))
+        |""".stripMargin
+    )
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      assertEquals(failed(run(Cmd.Run, project)), "out\nerr\nExited with code 7.")
+    }
+  }
+
+  test("Run rejects an ordinary value and accepts a silent Main") {
+    val error = failed(run(Cmd.Run, Project.blank.edit("n = 42\n")))
+    assert(error.contains("--run requires a Bosatsu/Prog::Main value"), error)
+    val silent = "from Bosatsu/Prog import Main, pure\n\nmain = Main(_ -> pure(0))\n"
+    assertEquals(run(Cmd.Run, Project.blank.edit(silent)), Result.Succeeded(""))
+  }
+
+  test("Run reports unsupported host operations through IO/Std") {
+    val project = Project.blank.edit(
+      """from Bosatsu/Prog import Main, await, pure
+        |from Bosatsu/IO/Std import show_error
+        |from Bosatsu/IO/System import get_env
+        |
+        |main = Main(_ -> show_error((
+        |  _ <- get_env("HOME").await()
+        |  pure(0)
+        |), 1))
+        |""".stripMargin
+    )
+    PredefIoCorePlatform.withNodeRuntimeForTest(false) {
+      val error = failed(run(Cmd.Run, project))
+      assert(error.contains("get_env requires Node.js"), error)
+    }
+  }
+
+  test("the snapshot includes every exported package and its dependencies") {
+    val imports = CoreAlpha.exported.toList.map(p => s"from ${p.asString} import x\n")
+    val sources = List("package Example\n" + imports.mkString)
+    val included = CoreAlpha.dependencies(sources).map(_.name).toSet
+    assert(CoreAlpha.exported.nonEmpty)
+    assert(CoreAlpha.exported.subsetOf(included))
+    assert(!included.contains(PackageName.PredefName))
+  }
+
+  test("all commands can import core_alpha, without running its tests") {
+    val project = Project.blank.edit(
+      """from Bosatsu/List import any_List
+        |
+        |yes = any_List([False, True])
+        |test = Assertion(yes, "playground")
+        |answer = any_List([yes])
+        |""".stripMargin
+    )
+    assertEquals(succeeded(run(Cmd.Eval, project)), "True: Bosatsu/Predef::Bool")
+    assertEquals(succeeded(run(Cmd.Json, project)), "true")
+    assertEquals(succeeded(run(Cmd.Yaml, project)), "true")
+    assert(succeeded(run(Cmd.Test, project)).contains("1 passed"))
+    assert(succeeded(run(typed, project)).contains("WebDemo"))
+    assert(succeeded(run(matchless, project)).contains("WebDemo"))
+    assert(succeeded(run(c, project)).contains("playground"))
+    assert(succeeded(run(python, project)).contains("answer"))
+  }
+
+  test("the active tab can use a core_alpha import in another tab") {
+    val project = demoWith(
+      util,
+      """from Bosatsu/Json import parse_Json, JInt
+        |
+        |export valid
+        |
+        |valid = parse_Json("123") matches Some(JInt(123))
+        |""".stripMargin
+    )
+    val active = project.select(main).getOrElse(fail("missing Demo/Main"))
+    val source = active.edit("from Demo/Util import valid\n\nanswer = valid\n")
+    assertEquals(succeeded(run(Cmd.Json, source)), "true")
+  }
+
+  test("a local package takes precedence over an import from core_alpha") {
+    val source = Project.blank.edit(
+      "from Bosatsu/List import any_List\n\nanswer = any_List([True])\n"
+    )
+    val (cached, first) = compiler.run(Cmd.Json, source, Compiler.emptyFileSystem)
+    assertEquals(succeeded(first), "true")
+    val local = source
+      .add(PackageName.parts("Local"), """package Bosatsu/List
+        |
+        |export any_List
+        |
+        |def any_List(xs: List[Bool]) -> Bool: xs matches []
+        |""".stripMargin)
+      .toOption.flatMap(_.select(Project.snippetName)).getOrElse(fail("missing WebDemo"))
+    val (next, second) = compiler.run(Cmd.Json, local, cached)
+    assertEquals(succeeded(second), "false")
+    assertEquals(succeeded(compiler.run(Cmd.Json, source, next)._2), "true")
   }
 
   test("JSON and YAML encode the last value in a pasted package") {

@@ -23,6 +23,34 @@ selected value and its type.
 Assertion { value: True, message: 'shipping costs 5' }: Bosatsu/Predef::Test
 ```
 
+## Run code in the playground
+
+Open the [Bosatsu playground](https://johnynek.github.io/bosatsu/compiler/)
+and paste this into an empty tab. The playground includes every public
+package in [`core_alpha`](generated/core_alpha/index.html), so you can
+try the imports without installing anything.
+
+```bosatsu
+from Bosatsu/Prog import Main, await, pure
+from Bosatsu/IO/Std import println, show_error
+
+main = Main(_ -> show_error((
+  _ <- println("Hello, world!").await()
+  pure(0)
+), 1))
+```
+
+Click **Evaluate** to inspect the last value in the active tab. Then
+click **Run** to execute that `Main` with `eval --run`. You should see
+`Hello, world!` in the output pane. Try changing `pure(0)` to `pure(7)`
+and running it again to see how the playground reports a nonzero exit.
+
+The program gets no extra arguments and reads an empty standard input.
+When it finishes, the pane shows standard output followed by any standard
+error. Operations that need access to the host, such as opening a file
+or reading an environment variable, can return `IOError.Unsupported`.
+Long-running programs can make the page unresponsive.
+
 ## Finding values to inspect
 
 On the development compiler, `eval` and `tool eval` accept three kinds of
