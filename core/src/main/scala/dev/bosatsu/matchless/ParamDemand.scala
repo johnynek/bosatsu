@@ -25,15 +25,18 @@ object ParamDemand {
     * @param closuresOverParams
     *   one entry for each closure that the body creates outside any other
     *   closure and that captures nothing but parameters: the indices of
-    *   those parameters. A call that passes a static value for each of them
-    *   can build that closure without allocating once it is inlined,
-    *   because SimplifyKnownConditions.inlineStaticCaptures then replaces
-    *   every slot. A closure with any other capture is not listed: it keeps
-    *   a slot whatever the arguments are.
+    *   those parameters, each with the number of times the closure body
+    *   reads it (see ExprTraversal.countReads, stopped above one for each
+    *   slot). A call that passes a literal, a global
+    *   or a closed value that moves cheaply (see ClosedValue) for each of
+    *   them can build that closure without allocating once it is inlined,
+    *   because SimplifyKnownConditions.inlineStaticCaptures then takes
+    *   every capture out of it. A closure with any other capture is not
+    *   listed: it keeps a slot whatever the arguments are.
     */
   final case class LambdaDemand(
       params: Vector[ParamDemand],
-      closuresOverParams: List[Set[Int]]
+      closuresOverParams: List[Map[Int, Int]]
   )
 
   def parameterDemandSummary[A](
@@ -52,7 +55,7 @@ object ParamDemand {
     val directCalleeUses = Array.fill(args.length)(0)
     val nonDirectCalleeUses = Array.fill(args.length)(0)
     val cheapPositionUses = Array.fill(args.length)(0)
-    val closuresOverParams = List.newBuilder[Set[Int]]
+    val closuresOverParams = List.newBuilder[Map[Int, Int]]
 
     inline def record(
         name: Bindable,
@@ -104,7 +107,12 @@ object ParamDemand {
                     indexOf(name)
                 }
                 if (params.length == captures.length)
-                  closuresOverParams += params.toSet
+                  // Slot i holds params(i). A parameter in two slots is
+                  // read as often as both together.
+                  closuresOverParams += params.zipWithIndex.groupMapReduce(_._1) {
+                    case (_, slot) =>
+                      ExprTraversal.countReads(body, ClosureSlot(slot), 1)
+                  }(_ + _)
               }
               val captureStates =
                 captures.foldRight(tail) { (capture, acc) =>
