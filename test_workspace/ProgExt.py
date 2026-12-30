@@ -938,6 +938,20 @@ def get_be64_map_Bytes(bytes_value, idx, default, fn):
     bits = _read_fixed_Bytes(bytes_value, idx, 8, "big")
     return default(idx) if bits is None else fn(bits)
 
+def get64_array_Bytes(bytes_value, offset, max_words, big_endian):
+    b = _as_bosatsu_bytes(bytes_value)
+    if b is None:
+        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
+    i = _expect_int64(offset)
+    limit = _expect_int64(max_words)
+    if limit <= 0 or not 0 <= i <= b.length - 8:
+        return ((), 0, 0)
+    count = min(limit, (b.length - i) // 8)
+    start = b.offset + i
+    view = memoryview(b.data)[start:start + count * 8]
+    fmt = ">q" if _to_bool(big_endian) else "<q"
+    return (tuple(_box_int64(word) for word, in _struct.iter_unpack(fmt, view)), 0, count)
+
 def foldl_Bytes(bytes_value, init, fn):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:

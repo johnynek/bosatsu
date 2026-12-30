@@ -4940,6 +4940,13 @@ static void test_bytes_fixed_width(void) {
                 readers[r].read_or(bytes, index, bsts_int64_from_int64(idx)),
                 hit ? expected : (uint64_t)idx, readers[r].name);
           } else {
+            BValue words = bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(
+                bytes, index, bsts_int64_from_int64(INT64_MAX), bsts_bool(readers[r].big));
+            const BSTS_Array* arr = bsts_array_unbox(words);
+            assert(arr->len == (hit ? (len - (size_t)idx) / width : 0), "complete words only");
+            if (hit) {
+              assert_int64_bits(arr->data[0], expected, "array starts at the byte index");
+            }
             BValue read = readers[r].read_map(bytes, index, none_fn, some_fn);
             assert(bsts_option_is_some(read) == hit, readers[r].name);
             if (hit) {

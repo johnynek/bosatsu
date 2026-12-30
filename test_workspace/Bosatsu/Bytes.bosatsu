@@ -40,6 +40,8 @@ export (
   get_be32_or_Bytes,
   get_le64_map_Bytes,
   get_be64_map_Bytes,
+  get_le64_array_Bytes,
+  get_be64_array_Bytes,
   foldl_Bytes,
   foldr_Bytes,
   concat_all_Bytes,
@@ -176,6 +178,8 @@ external def get_le64_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a
 # possible read, so no single `Int64` could mark a miss.
 external def get_be64_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
 
+external def get64_array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64, big_endian: Bool) -> Array[Int64]
+
 # Folds bytes from the first to the last.
 #
 # - `bytes`: the bytes to fold.
@@ -296,6 +300,20 @@ def get_le64_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
 def get_be64_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
   get_be64_map_Bytes(bytes, idx, _ -> None, bits -> Some(bits))
 
+# Reads up to `max_words` consecutive little-endian `Int64` values starting
+# at byte `offset`. Each word uses eight bytes, least significant first.
+# Ignores a final partial word. Returns an empty array if `offset` is out
+# of range, fewer than eight bytes remain or `max_words` is zero or less.
+def get_le64_array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
+  get64_array_Bytes(bytes, offset, max_words, False)
+
+# Reads up to `max_words` consecutive big-endian `Int64` values starting
+# at byte `offset`. Each word uses eight bytes, most significant first.
+# Ignores a final partial word. Returns an empty array if `offset` is out
+# of range, fewer than eight bytes remain or `max_words` is zero or less.
+def get_be64_array_Bytes(bytes: Bytes, offset: Int64, max_words: Int64) -> Array[Int64]:
+  get64_array_Bytes(bytes, offset, max_words, True)
+
 # Returns `Some` of the byte of `bytes` at `idx`, from 0 through 255, or
 # `None` if `idx` is out of range.
 def get_Bytes(bytes: Bytes, idx: Int64) -> Option[Int64]:
@@ -335,6 +353,7 @@ words = int_List_to_Bytes([1, 2, 3, 4, 5, 6, 7, 8, 255, 128])
 words_view = slice_Bytes(words, 1i64, 9i64)
 # Nine bytes of 255 give -1 at 64 bits, 0xffffffff at 32 and 0xffff at 16.
 ones = tabulate_Bytes(9i64, _ -> 255i64)
+two_words = concat_all_Bytes([words, ones])
 miss = -1i64
 utf8_sample = string_to_utf8_Bytes("Aé🙂")
 # 54 bytes, so the C runtime validates its first 32 bytes as a block
@@ -461,6 +480,23 @@ tests = TestSuite("Bytes tests", [
   Assertion(get_be64_Bytes(words, max_value_Int64) matches None, "be64 highest index misses"),
   Assertion(get_be64_Bytes(view, 0i64) matches None, "be64 of three bytes misses"),
   Assertion(get_le64_Bytes(empty_Bytes, 0i64) matches None, "le64 of empty misses"),
+  Assertion(
+    array_to_List(get_le64_array_Bytes(two_words, 2i64, max_value_Int64)) matches [0x80ff080706050403i64, -1i64],
+    "le64 array skips two bytes and drops a trailing byte"
+  ),
+  Assertion(
+    array_to_List(get_be64_array_Bytes(two_words, 2i64, wide)) matches [0x030405060708ff80i64, -1i64],
+    "be64 array keeps word order and does not narrow the limit"
+  ),
+  Assertion(array_to_List(get_le64_array_Bytes(two_words, 1i64, 1i64)) matches [0xff08070605040302i64], "limit counts words"),
+  Assertion(array_to_List(get_be64_array_Bytes(words_view, 0i64, 2i64)) matches [0x02030405060708ffi64], "read an unaligned slice"),
+  Assertion(array_to_List(get_le64_array_Bytes(words_view, 1i64, 1i64)) matches [], "stop at the slice boundary"),
+  Assertion(array_to_List(get_be64_array_Bytes(words, -1i64, 1i64)) matches [], "negative offset"),
+  Assertion(array_to_List(get_le64_array_Bytes(words, wide, 1i64)) matches [], "wide offset"),
+  Assertion(array_to_List(get_be64_array_Bytes(words, max_value_Int64, 1i64)) matches [], "highest offset"),
+  Assertion(array_to_List(get_le64_array_Bytes(words, 0i64, 0i64)) matches [], "zero word limit"),
+  Assertion(array_to_List(get_be64_array_Bytes(words, 0i64, min_value_Int64)) matches [], "negative word limit"),
+  Assertion(array_to_List(get_le64_array_Bytes(empty_Bytes, 0i64, 1i64)) matches [], "no complete words"),
   Assertion(foldl_Bytes(base, 0i64, add_Int64) matches 15i64, "foldl add"),
   Assertion(
     foldl_Bytes(view, 0i64, (acc, byte) -> add_Int64(mul_Int64(acc, 10i64), byte)) matches 234i64,

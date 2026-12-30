@@ -147,6 +147,7 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(BValue bytes, 
   return acc;
 }
 
+BValue bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(BValue bytes, BValue offset, BValue max_words, BValue big_endian);
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks);
 BValue bsts_glob_Bosatsu_l_Bytes_l_slice__Bytes(BValue bytes, BValue start, BValue end);
 BValue bsts_glob_Bosatsu_l_Bytes_l_starts__with__Bytes(BValue bytes, BValue prefix);

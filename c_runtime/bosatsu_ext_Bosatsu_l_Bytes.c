@@ -336,6 +336,44 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_get__be32__or__Bytes(BValue bytes, BValue ind
   return default_value;
 }
 
+// The destination is a fresh array. Typed stores let the compiler turn
+// the native-order loop into a copy even for an unaligned source slice.
+static void bsts_bytes_to_words(BValue *restrict dst, const uint8_t *restrict src,
+                                size_t count, _Bool big_endian)
+{
+  if (big_endian)
+  {
+    for (size_t i = 0; i < count; ++i)
+    {
+      dst[i] = bsts_int64_from_bits(bsts_load_be64(src + 8 * i));
+    }
+  }
+  else
+  {
+    for (size_t i = 0; i < count; ++i)
+    {
+      dst[i] = bsts_int64_from_bits(bsts_load_le64(src + 8 * i));
+    }
+  }
+}
+
+BValue bsts_glob_Bosatsu_l_Bytes_l_get64__array__Bytes(BValue bytes, BValue offset, BValue max_words, BValue big_endian)
+{
+  BSTS_Bytes b = bsts_bytes_view(&bytes);
+  int64_t idx = bsts_int64_to_int64(offset);
+  int64_t limit = bsts_int64_to_int64(max_words);
+  if (limit <= 0 || !bsts_width_in_range(idx, b.len, 8))
+  {
+    return bsts_array_wrap(NULL, 0);
+  }
+
+  size_t available = (b.len - (size_t)idx) / 8;
+  size_t count = (size_t)limit < available ? (size_t)limit : available;
+  BValue *data = bsts_array_alloc_data("get64_array_Bytes", count);
+  bsts_bytes_to_words(data, b.data + idx, count, bsts_bool_value(big_endian));
+  return bsts_array_wrap(data, count);
+}
+
 BValue bsts_glob_Bosatsu_l_Bytes_l_concat__all__Bytes(BValue chunks)
 {
   size_t total = 0;

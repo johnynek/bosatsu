@@ -126,6 +126,7 @@
     get_be32_or_Bytes: ProgExt.get_be32_or_Bytes,
     get_le64_map_Bytes: ProgExt.get_le64_map_Bytes,
     get_be64_map_Bytes: ProgExt.get_be64_map_Bytes,
+    get64_array_Bytes: ProgExt.get64_array_Bytes,
     foldl_Bytes: ProgExt.foldl_Bytes,
     foldr_Bytes: ProgExt.foldr_Bytes,
     concat_all_Bytes: ProgExt.concat_all_Bytes,

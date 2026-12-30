@@ -196,6 +196,38 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
     }
   }
 
+  test("64-bit arrays read only complete words in the slice, up to the limit") {
+    val cases = for {
+      size <- Gen.choose(0, 256)
+      values <- Gen.listOfN(size, Gen.choose(Byte.MinValue, Byte.MaxValue))
+      idx <- genPosition(size)
+      limit <- genPosition(size / 8)
+    } yield (values.toVector, idx, limit)
+
+    forAll(cases) { case (values, idx, limit) =>
+      val padded = bytesValue(0.toByte +: values :+ 0.toByte)
+      val sliced = PredefImpl.slice_Bytes(padded, int64(1L), int64(values.length + 1L))
+      List(false, true).foreach { isBig =>
+        val result = PredefImpl.get64_array_Bytes(sliced, int64(idx), int64(limit), VBool(isBig))
+        val got = result match {
+          case ExternalValue(arr: PredefImpl.ArrayValue) =>
+            Vector.tabulate(arr.len)(i => int64Value(arr.data(arr.offset + i)))
+          case other => fail(s"expected array, found: ${other.show}")
+        }
+        val expected =
+          if (idx < 0 || idx >= values.length || limit <= 0) Vector.empty
+          else
+            values.drop(idx.toInt).grouped(8).filter(_.size == 8)
+              .take(math.min(limit, Int.MaxValue.toLong).toInt)
+              .map { word =>
+                (if (isBig) word else word.reverse)
+                  .foldLeft(0L)((acc, byte) => (acc << 8) | unsigned(byte))
+              }.toVector
+        assertEquals(got, expected, s"big endian $isBig")
+      }
+    }
+  }
+
   test("foldl_Bytes visits each unsigned byte from left to right") {
     forAll(genSliceCase) { case (values, start, end, _) =>
       val sliced =

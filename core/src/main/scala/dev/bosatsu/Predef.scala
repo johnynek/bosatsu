@@ -138,6 +138,10 @@ object Predef {
         FfiCall.Fn4(PredefImpl.get_be64_map_Bytes(_, _, _, _))
       )
       .add(
+        BytesPackage.external("get64_array_Bytes"),
+        FfiCall.Fn4(PredefImpl.get64_array_Bytes(_, _, _, _))
+      )
+      .add(
         BytesPackage.external("foldl_Bytes"),
         FfiCall.Fn3(PredefImpl.foldl_Bytes(_, _, _))
       )
@@ -4233,6 +4237,24 @@ object PredefImpl {
   def get_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
     get_map_Bytes(bytesValue, index, default, FnValue.identity)
 
+  // The caller has checked that the whole word is in the visible slice.
+  private inline def loadWord(
+      data: Bytes,
+      start: Int,
+      width: Int,
+      bigEndian: Boolean
+  ): Long = {
+    var acc = 0L
+    var read = 0
+    while (read < width) {
+      // Read from the most significant byte down.
+      val at = if (bigEndian) read else width - 1 - read
+      acc = (acc << 8) | (data(start + at).toLong & 0xffL)
+      read = read + 1
+    }
+    acc
+  }
+
   /** Read 2, 4 or 8 bytes at `index`. Only an eight-byte read can set the
     * sign bit. Inline the two cases to avoid an intermediate Option[Long]
     * and evaluate only the selected branch.
@@ -4247,18 +4269,9 @@ object PredefImpl {
     val idx = asInt64(index)
     // len - width is negative for a Bytes shorter than width, so no idx
     // passes, and no sum here can overflow.
-    if (idx >= 0L && idx <= (bytes.len - width).toLong) {
-      val start = bytes.offset + idx.toInt
-      var acc = 0L
-      var read = 0
-      while (read < width) {
-        // Read from the most significant byte down.
-        val at = if (bigEndian) read else width - 1 - read
-        acc = (acc << 8) | (bytes.data(start + at).toLong & 0xffL)
-        read = read + 1
-      }
-      onHit(acc)
-    } else onMiss
+    if (idx >= 0L && idx <= (bytes.len - width).toLong)
+      onHit(loadWord(bytes.data, bytes.offset + idx.toInt, width, bigEndian))
+    else onMiss
   }
 
   def get_le16_or_Bytes(bytesValue: Value, index: Value, default: Value): Value =
@@ -4296,6 +4309,30 @@ object PredefImpl {
       default.asFn(index),
       bits => fn.asFn(vi64(bits))
     )
+
+  def get64_array_Bytes(
+      bytesValue: Value,
+      offset: Value,
+      maxWords: Value,
+      bigEndian: Value
+  ): Value = {
+    val bytes = asBytes(bytesValue)
+    val idx = asInt64(offset)
+    val limit = asInt64(maxWords)
+    if (idx < 0L || idx > (bytes.len - 8).toLong || limit <= 0L) emptyArray
+    else {
+      val count = math.min(limit, (bytes.len - idx.toInt) / 8L).toInt
+      val start = bytes.offset + idx.toInt
+      val isBig = VBool.get(bigEndian)
+      val data = new Array[Value](count)
+      var i = 0
+      while (i < count) {
+        data(i) = vi64(loadWord(bytes.data, start + 8 * i, 8, isBig))
+        i += 1
+      }
+      ExternalValue(ArrayValue(data, 0, count))
+    }
+  }
 
   def foldl_Bytes(bytesValue: Value, init: Value, fn: Value): Value = {
     val bytes = asBytes(bytesValue)

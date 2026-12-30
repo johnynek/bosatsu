@@ -142,6 +142,7 @@ gives the rule. Shift counts and `popcount_Int64` follow it too.
 | `get_le16_Bytes`, `get_be16_Bytes`, `get_le32_Bytes`, `get_be32_Bytes`, `get_le64_Bytes`, `get_be64_Bytes` | Return `Option[Int64]`. A negative index or too few bytes gives `None`. |
 | `get_le16_or_Bytes`, `get_be16_or_Bytes`, `get_le32_or_Bytes`, `get_be32_or_Bytes` | Read 2 or 4 bytes as an unsigned number. A miss returns the supplied `Int64`. |
 | `get_le64_map_Bytes`, `get_be64_map_Bytes` | Read 8 bytes as an `Int64`. Call one function on a hit and another on a miss. |
+| `get_le64_array_Bytes`, `get_be64_array_Bytes` | Read up to a given number of complete 8-byte words into an `Array[Int64]`. |
 | `slice_Bytes(bs, start, end)` | Takes `Int64` bounds. |
 | `index_of_Bytes(bs, needle, start)` | Takes an `Int64` start and returns `Option[Int64]`. |
 | `shift_left_Int64`, `shift_right_Int64`, `shift_right_unsigned_Int64`, `<<`, `>>` | Take an `Int64` count. |
@@ -216,10 +217,19 @@ wide_test = Assertion(
 tests = TestSuite("Word reads", [short_test, read_test, wide_test])
 ```
 
-To read several words, count the complete words left after the byte
+Use `get_le64_array_Bytes(bs, offset, max_words)` or
+`get_be64_array_Bytes(bs, offset, max_words)` to read consecutive 64-bit
+words. The offset counts bytes from the start of `bs` and may be unaligned.
+The limit counts words. For example, a 19-byte input with offset `2i64`
+and limit `3i64` gives two words and skips the final byte. An invalid
+offset, a nonpositive limit or fewer than eight bytes left gives an empty
+array. These functions keep the same bits as the single-word readers and
+avoid building an `Option` for each word.
+
+For 16- or 32-bit words, count the complete words left after the byte
 offset, then cap that count before calling `tabulate_Array`. This avoids
 overflow even when `max_words` is the largest `Int64`. An invalid offset,
-a nonpositive limit or fewer than two remaining bytes gives an empty array.
+a nonpositive limit or less than one complete word gives an empty array.
 
 ```bosatsu
 from Bosatsu/Array import Array, array_to_List, empty_Array, tabulate_Array
