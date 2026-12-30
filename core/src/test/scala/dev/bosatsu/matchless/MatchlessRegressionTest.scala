@@ -760,7 +760,7 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("lambdaDemand lists the closures that capture only parameters") {
-    def closures(fn: Expr[Unit]): List[Set[Int]] =
+    def closures(fn: Expr[Unit]): List[Map[Int, Int]] =
       fn match {
         case lam: Matchless.Lambda[Unit] =>
           ParamDemand.lambdaDemand(lam).closuresOverParams
@@ -773,7 +773,7 @@ def branch_blowup(args: L) -> Nat:
         (fn [xs idx default]
           (Helper/get_or_else xs idx (fn [i] {:captures [default]} slot-0)))
       """),
-      List(Set(2))
+      List(Map(2 -> 1))
     )
     // every slot must be a parameter, however many there are
     assertEquals(
@@ -781,7 +781,18 @@ def branch_blowup(args: L) -> Nat:
         (fn [a b]
           (Helper/run (fn [i] {:captures [a b]} (Helper/pair slot-0 slot-1))))
       """),
-      List(Set(0, 1))
+      List(Map(0 -> 1, 1 -> 1))
+    )
+    // each parameter comes with the number of reads of its slot, counted
+    // as far as two. Creating the inner closure is one read, whatever that
+    // closure does with it
+    assertEquals(
+      closures(ml"""
+        (fn [a b c]
+          (Helper/run (fn [i] {:captures [a b c]}
+            (Helper/pair (slot-0 (slot-0 (slot-0 i))) (fn [j] {:captures [slot-1]} (slot-0 (slot-0 j)))))))
+      """),
+      List(Map(0 -> 2, 1 -> 1, 2 -> 0))
     )
     // y keeps its slot whatever the caller passes for b
     assertEquals(
@@ -808,7 +819,7 @@ def branch_blowup(args: L) -> Nat:
           (Helper/run (fn [i] {:captures [a]}
             (Helper/run (fn [j] {:captures [slot-0]} slot-0)))))
       """),
-      List(Set(0))
+      List(Map(0 -> 1))
     )
     // a closure that captures nothing is static already
     assertEquals(closures(ml"(fn [a] (Helper/run (fn [i] i) a))"), Nil)

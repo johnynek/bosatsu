@@ -4,7 +4,7 @@ import cats.{Applicative, Eq, Id, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
-import dev.bosatsu.{Identifier, Lit, PackageName, RecursionKind, Require}
+import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, RecursionKind, Require}
 
 import cats.implicits._
 
@@ -546,7 +546,78 @@ sealed trait CheapExpr[+A] extends Expr[A]
   * A projection may depend on a guard and a mutable read may change, so
   * neither is an atom. Lambda.withCaptures binds each to a fresh local.
   */
-sealed trait Atom[+A] extends CheapExpr[A]
+sealed trait Atom[+A] extends CheapExpr[A] with SlotValue[A]
+
+/** What the scope that creates a closure can supply for one of its slots.
+  *
+  * {{{
+  * SlotValue[A] = Atom[A] | ClosedValue[A]
+  * }}}
+  *
+  * Only a Capture has to be stored in the closure. ClosureSlots.fromSlotValues
+  * moves the other two kinds into the body.
+  */
+sealed trait SlotValue[+A]
+
+/** A value that means the same in every scope and that no backend allocates:
+  * a lambda with no captures and no recursive name, or a constructor that is
+  * not applied. A constructor with no fields is a constant, and one with
+  * fields is the function that builds a value. Building any of these again
+  * inside a closure costs nothing, so the closure never has to store it.
+  *
+  * It is not a CheapExpr, so unlike a StaticAtom it cannot stand where a
+  * predicate or projection reads the slot. ClosureSlots binds it to a local
+  * at the top of the closure body instead.
+  *
+  * A recursive lambda with no captures is just as closed, but the known
+  * values of SimplifyKnownConditions never include one, so nothing could
+  * resolve a capture to it.
+  */
+final case class ClosedValue[+A] private (expr: Expr[A]) extends SlotValue[A] {
+
+  /** Whether a closure may take this value out of a capture. A constructor
+    * is no code, so it always may. A lambda is code: it goes to each place
+    * where the closure body reads the slot, and the original stays behind
+    * if anything else refers to it. So the move is free when the capture is
+    * the only reference and the body reads the slot once. Otherwise it
+    * makes copies, and ClosedValue.mayCopy has to allow them.
+    *
+    * @param slotReads
+    *   how many times the closure body reads the slot, counting a capture
+    *   by a nested closure as one read. The count may stop above one.
+    * @param shared
+    *   the scope that creates the closure refers to the lambda in some
+    *   other place too
+    */
+  def movesCheaply(slotReads: Int, shared: Boolean): Boolean =
+    expr match {
+      case lam: Lambda[A] =>
+        (!shared && (slotReads <= 1)) || ClosedValue.mayCopy(lam)
+      case _ => true
+    }
+}
+
+object ClosedValue {
+  def fromExpr[A](expr: Expr[A]): Option[ClosedValue[A]] =
+    expr match {
+      case Lambda(Nil, None, _, _) | (_: ConsExpr) => Some(ClosedValue(expr))
+      case _                                       => None
+    }
+
+  /** Whether the code of a closed lambda may go to more than one place:
+    * every direct call of a local that holds it, and every closure that
+    * captures that local. The limit is the largest callee GlobalInlining
+    * copies into a caller.
+    *
+    * A larger lambda only ever moves, to the one place that refers to it.
+    * Without this limit the size of a definition could double at each of a
+    * sequence of local functions that use the one before twice: once a
+    * local function can take the one before it out of its captures it is
+    * closed as well, and the next one can take it in turn.
+    */
+  def mayCopy[A](lam: Lambda[A]): Boolean =
+    ExprAnalysis.exprWeight(lam) <= InlineBenefitModel.MaxCallWeightBudget
+}
 
 /** A reference in the enclosing scope. The closure stores the value it
   * denotes at creation, even if a lambda parameter shadows its name.
@@ -574,8 +645,8 @@ case class Lambda[+A](
 object Lambda {
   /** The input captures correspond to the original slots in the body.
     * Evaluate each non-atom once, in capture order, in the enclosing scope.
-    * ClosureSlots.fromAtoms then substitutes static atoms and leaves only
-    * dynamic references in Lambda.captures.
+    * ClosureSlots.fromSlotValues then substitutes static atoms and leaves
+    * only dynamic references in Lambda.captures.
     */
   def withCaptures[A](
       captures: List[Expr[A]],
@@ -599,7 +670,7 @@ object Lambda {
         bindings += ((local, value))
         local
     }
-    val fn = ClosureSlots.fromAtoms(atoms, recursiveName, args, body)
+    val fn = ClosureSlots.fromSlotValues(atoms, recursiveName, args, body)
     Let.bindAnons(bindings.result(), fn)
   }
 }

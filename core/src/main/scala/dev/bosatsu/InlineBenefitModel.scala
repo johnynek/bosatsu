@@ -26,8 +26,10 @@ object InlineBenefitModel {
 
   /** @param makesClosureStatic
     *   the callee creates a closure that captures nothing but arguments
-    *   which are literals or globals at this call site, so the caller could
-    *   create it without allocating if the call were inlined
+    *   which at this call site are literals, globals, or closed values that
+    *   the closure can take in without copying much code (see
+    *   matchless.ClosedValue.movesCheaply), so the caller could create it
+    *   without allocating if the call were inlined
     */
   final case class CallSiteSummary(
       calleeWeight: Int,

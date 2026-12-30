@@ -6200,6 +6200,219 @@ ${tmpLines}
     }
   }
 
+  test("optimized Matchless inlines a helper that only captures its argument when the argument is a closed function or a constructor") {
+    val helperPack = PackageName.parts("Helper", "Prog")
+    val callerPack = PackageName.parts("Caller", "Prog")
+    val predef = PackageName.PredefName
+    val flatMapName = Identifier.Name("flat_map")
+    val pureName = Identifier.Name("pure")
+    val modifyName = Identifier.Name("modify")
+    val mapName = Identifier.Name("map")
+    val updateName = Identifier.Name("update")
+    val orModeName = Identifier.Name("or_mode")
+    val addName = Identifier.Name("add")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        // The shapes of map and update in Bosatsu/Prog. The primitives are
+        // external so that nothing but the closure is at stake.
+        """package Helper/Prog
+          |
+          |export Prog, Var, Mode(), pure, flat_map, modify, map, update, or_mode
+          |
+          |external type Prog[a: +*]
+          |external type Var[a]
+          |external def pure[a](a: a) -> Prog[a]
+          |external def flat_map[a, b](prog: Prog[a], fn: a -> Prog[b]) -> Prog[b]
+          |external def modify[a, b](v: Var[a], fn: a -> (a, b)) -> Prog[b]
+          |
+          |enum Mode: Strict, Lenient
+          |
+          |def map[a, b](prog: Prog[a], fn: a -> b) -> Prog[b]:
+          |  prog.flat_map(res -> pure(fn(res)))
+          |
+          |def update[a](v: Var[a], fn: a -> a) -> Prog[Unit]:
+          |  modify(v, value -> (fn(value), ()))
+          |
+          |def or_mode(prog: Prog[Int], mode: Mode) -> Prog[Int]:
+          |  prog.flat_map(res -> match mode:
+          |    case Strict: pure(res)
+          |    case Lenient: pure(0))
+          |""".stripMargin,
+        """package Caller/Prog
+          |
+          |from Helper/Prog import Prog, Var, Mode, Lenient, map, update, or_mode
+          |
+          |export mapped, wrapped, updated, lenient, dynamic
+          |exposes Helper/Prog
+          |
+          |def mapped(prog: Prog[Int]) -> Prog[Int]:
+          |  prog.map(x -> x.add(1))
+          |
+          |def wrapped(prog: Prog[Int]) -> Prog[Option[Int]]:
+          |  prog.map(Some)
+          |
+          |def updated(v: Var[Int]) -> Prog[Unit]:
+          |  v.update(x -> x.add(1))
+          |
+          |def lenient(prog: Prog[Int]) -> Prog[Int]:
+          |  prog.or_mode(Lenient)
+          |
+          |# The function captures n, so map would only move its closure here.
+          |def dynamic(n: Int, prog: Prog[Int]) -> Prog[Int]:
+          |  prog.map(x -> x.add(n))
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val caller = compiled(callerPack).toMap
+
+      // The function that `name` passes to the external `primitive`, once
+      // the call of `helper` is inlined.
+      def callbackOf(name: String, helper: Bindable, primitive: Bindable): Matchless.Expr[Unit] = {
+        val expr = caller(Identifier.Name(name))
+        if (containsGlobal(expr, helperPack, helper)) {
+          fail(s"$name still calls ${helper.asString}: $expr")
+        }
+        ApplyArgs.recoverTopLevelLambda(expr) match {
+          case Matchless.Lambda(
+                Nil,
+                None,
+                _,
+                Matchless.App(Matchless.Global(_, `helperPack`, `primitive`), args)
+              ) =>
+            args.last
+          case other =>
+            fail(s"expected $name to call ${primitive.asString} directly, found: $other")
+        }
+      }
+
+      // The n of add(n, arg): normalization puts the literal first.
+      def addend(expr: Matchless.Expr[Unit], arg: Bindable): Option[Lit] =
+        expr match {
+          case Matchless.App(
+                Matchless.Global(_, `predef`, `addName`),
+                NonEmptyList(Matchless.Literal(n), Matchless.Local(`arg`) :: Nil)
+              ) =>
+            Some(n)
+          case _ => None
+        }
+      val one: Option[Lit] = Some(Lit.fromInt(1))
+
+      // With no captures each of these is a static value in every backend,
+      // and the function the caller wrote is called directly inside it.
+      callbackOf("mapped", mapName, flatMapName) match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              NonEmptyList(res, Nil),
+              Matchless.App(Matchless.Global(_, `helperPack`, `pureName`), NonEmptyList(sum, Nil))
+            ) =>
+          assertEquals(addend(sum, res), one, sum.toString)
+        case other =>
+          fail(s"expected a closed function returning pure(res + 1), found: $other")
+      }
+      // A constructor passed as the function builds its value in place.
+      callbackOf("wrapped", mapName, flatMapName) match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              NonEmptyList(res, Nil),
+              Matchless.App(
+                Matchless.Global(_, `helperPack`, `pureName`),
+                NonEmptyList(
+                  Matchless.App(Matchless.MakeEnum(1, 1, _), NonEmptyList(Matchless.Local(field), Nil)),
+                  Nil
+                )
+              )
+            ) =>
+          assertEquals(field, res)
+        case other =>
+          fail(s"expected a closed function returning pure(Some(res)), found: $other")
+      }
+      callbackOf("updated", updateName, modifyName) match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              NonEmptyList(value, Nil),
+              Matchless.App(Matchless.MakeStruct(2), NonEmptyList(sum, Matchless.MakeStruct(0) :: Nil))
+            ) =>
+          assertEquals(addend(sum, value), one, sum.toString)
+        case other =>
+          fail(s"expected a closed function returning (value + 1, ()), found: $other")
+      }
+      // The mode is known inside the closure, so the match is decided.
+      callbackOf("lenient", orModeName, flatMapName) match {
+        case Matchless.Lambda(
+              Nil,
+              None,
+              _,
+              Matchless.App(
+                Matchless.Global(_, `helperPack`, `pureName`),
+                NonEmptyList(Matchless.Literal(zero), Nil)
+              )
+            ) =>
+          assertEquals(zero, Lit.fromInt(0))
+        case other =>
+          fail(s"expected a closed function returning pure(0), found: $other")
+      }
+      // A function that captures a local needs its slot wherever it is
+      // created, so inlining map would copy it and save nothing.
+      val dynamic = caller(Identifier.Name("dynamic"))
+      assert(containsGlobal(dynamic, helperPack, mapName), dynamic.toString)
+    }
+  }
+
+  test("local functions that each use the one before twice do not double in size") {
+    val pack = PackageName.parts("Chain")
+    val steps = 12
+    // Each fN is closed once the ones before it are, and a direct call of
+    // a closed lambda is reduced. Moving and reducing them without a limit
+    // would give 2^12 copies of f0 in each of these.
+    def chain(name: String, local: String, step: Int => String): String = {
+      val defs = (1 to steps).map(i => s"  def f$i(a: Int) -> Int: ${step(i)}")
+      s"""def $name(x: Int, ys: List[Int]) -> List[Int]:
+         |$local
+         |  def f0(a: Int) -> Int:
+         |    b = a.mul(x.sub(x).add(3))
+         |    c = b.add(7).mul(b)
+         |    c.sub(a).mul(c).add(b)
+         |${defs.mkString("\n")}
+         |  ys.map_List(y -> f$steps(y))
+         |""".stripMargin
+    }
+    val names = List("calls", "passes", "wraps", "binds")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.one(
+        s"""package Chain
+           |
+           |export ${names.mkString(", ")}
+           |
+           |def twice(fn: Int -> Int, a: Int) -> Int: fn(fn(a))
+           |
+           |${chain("calls", "", i => s"f${i - 1}(f${i - 1}(a).add($i))")}
+           |${chain("passes", "", i => s"twice(f${i - 1}, a.add($i))")}
+           |${chain(
+            "wraps",
+            "  def again(fn: Int -> Int, a: Int) -> Int: fn(fn(a))",
+            i => s"again(b -> f${i - 1}(b.add($i)), a)"
+          )}
+           |${chain(
+            "binds",
+            "  def again(fn: Int -> Int, a: Int) -> Int: fn(fn(a))",
+            i => s"(\n    g = b -> f${i - 1}(b.add($i))\n    again(g, a))"
+          )}
+           |""".stripMargin
+      )
+    ) { compiled =>
+      val defs = compiled(pack).toMap
+      names.foreach { name =>
+        val weight = ExprAnalysis.exprWeight(defs(Identifier.Name(name)))
+        assert(weight < 100 * steps, s"$name weighs $weight")
+      }
+    }
+  }
+
   test("optimized Matchless inlines mixed eager and deferrable helpers") {
     val helperPack = PackageName.parts("Helper", "Mixed")
     val callerPack = PackageName.parts("Caller", "Mixed")

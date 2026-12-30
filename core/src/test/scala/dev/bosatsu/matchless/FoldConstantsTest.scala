@@ -96,6 +96,280 @@ class FoldConstantsTest extends FunSuite {
     }
   }
 
+  test("a captured closed lambda moves into the body, where its call is reduced") {
+    val input = ml"""
+      (fn [p]
+        (let [f (fn [x] (Bosatsu.Predef/add x 1))]
+          (Test/flat_map p (fn [a] {:captures [f]} (Test/pure (slot-0 a))))))
+    """
+    val expected =
+      ml"(fn [p] (Test/flat_map p (fn [a] (Test/pure (Bosatsu.Predef/add a 1)))))"
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a small captured closed lambda is copied to each direct call") {
+    val input = ml"""
+      (fn [p]
+        (let [f (fn [x] (Bosatsu.Predef/add x 1))]
+          (Test/use p (fn [a] {:captures [f]} (slot-0 (slot-0 a))))))
+    """
+    val expected = ml"""
+      (fn [p]
+        (Test/use p (fn [a] (Bosatsu.Predef/add (Bosatsu.Predef/add a 1) 1))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  // `arg` passed through `calls` calls, which weighs 4 * calls + 1.
+  private def nestedOn(arg: String, calls: Int): Expr[Unit] =
+    (1 to calls).foldLeft[Expr[Unit]](Local(Identifier.Name(arg))) { (inner, _) =>
+      ml"(Test/g $inner 1)"
+    }
+
+  // A closed lambda of weight 4 * calls + 2.
+  private def nested(calls: Int): Expr[Unit] = {
+    val body = nestedOn("x", calls)
+    ml"(fn [x] $body)"
+  }
+
+  test("a closed lambda of any size moves when that copies nothing") {
+    val f = nested(40)
+    assert(ExprAnalysis.exprWeight(f) > InlineBenefitModel.MaxCallWeightBudget)
+    val input = ml"""
+      (fn [p]
+        (let [f $f] (Test/use p (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    // the code is in the closure now, and nowhere else
+    val moved = nestedOn("a", 40)
+    assertEquals(optimize(input), ml"(fn [p] (Test/use p (fn [a] (Test/pair a $moved))))")
+  }
+
+  test("a closed lambda that would be copied stays in its slot above the limit") {
+    val large = nested(20)
+    assertEquals(ExprAnalysis.exprWeight(large), InlineBenefitModel.MaxCallWeightBudget + 2)
+    // the body reads the slot twice, so one copy would be new
+    val twice = ml"""
+      (fn [p]
+        (let [f $large] (Test/use p (fn [a] {:captures [f]} (slot-0 (slot-0 a))))))
+    """
+    assertEquals(optimize(twice), twice)
+    // two closures read it once each, so each would need its own
+    def shared(f: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [p]
+        (let [f $f]
+          (Test/use
+            (fn [a] {:captures [f]} (Test/pair a (slot-0 a)))
+            (fn [b] {:captures [f]} (Test/pair (slot-0 b) b)))))
+    """
+    assertEquals(optimize(shared(large)), shared(large))
+    // a reference that is not a capture counts as well
+    val passed = ml"""
+      (fn [p]
+        (let [f $large] (Test/use f (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    assertEquals(optimize(passed), passed)
+
+    // up to the limit it is copied into both closures, and the original goes
+    val small = nested(19)
+    assertEquals(ExprAnalysis.exprWeight(small), InlineBenefitModel.MaxCallWeightBudget - 2)
+    val onA = nestedOn("a", 19)
+    val onB = nestedOn("b", 19)
+    val expected = ml"""
+      (fn [p]
+        (Test/use
+          (fn [a] (Test/pair a $onA))
+          (fn [b] (Test/pair $onB b))))
+    """
+    assertEquals(optimize(shared(small)), expected)
+  }
+
+  test("a closed lambda with two references is called above the limit, not copied") {
+    def calls(f: Expr[Unit]): Expr[Unit] =
+      ml"(fn [p] (let [f $f] (Test/pair (f p) (f 1))))"
+
+    val large = nested(20)
+    assertEquals(optimize(calls(large)), calls(large))
+    // with one reference the call is where the code goes
+    val once = nestedOn("p", 20)
+    assertEquals(optimize(ml"(fn [p] (let [f $large] (f p)))"), ml"(fn [p] $once)")
+
+    // up to the limit each call gets its own copy
+    val onP = nestedOn("p", 19)
+    val onOne = (1 to 19).foldLeft[Expr[Unit]](ml"1")((inner, _) => ml"(Test/g $inner 1)")
+    assertEquals(optimize(calls(nested(19))), ml"(fn [p] (Test/pair $onP $onOne))")
+  }
+
+  test("a reference that inlining a call duplicates makes its lambda shared") {
+    val large = nested(20)
+    // f has one reference until twice is reduced, and two after that
+    val input = ml"""
+      (fn [p]
+        (let [twice (fn [g a] (g (g a)))
+              f $large]
+          (twice f p)))
+    """
+    assertEquals(optimize(input), ml"(fn [p] (let [f $large] (f (f p))))")
+  }
+
+  test("movesCheaply is free for the only reference read once, and a copy otherwise") {
+    def closed(expr: Expr[Unit]): ClosedValue[Unit] =
+      ClosedValue.fromExpr(expr).getOrElse(fail(s"expected a closed value: $expr"))
+
+    val small = closed(nested(19))
+    val large = closed(nested(20))
+    assert(small.movesCheaply(1, false))
+    assert(large.movesCheaply(1, false))
+    // a second read in the body, or a reference outside it, is a copy
+    assert(small.movesCheaply(2, false))
+    assert(small.movesCheaply(1, true))
+    assert(!large.movesCheaply(2, false))
+    assert(!large.movesCheaply(1, true))
+    // a constructor is no code
+    assert(closed(ml"(make-enum 1 [0 1])").movesCheaply(2, true))
+  }
+
+  test("countReads counts captures and stops above the limit") {
+    val body = ml"""
+      (Test/pair (slot-0 slot-1)
+        (fn [b] {:captures [slot-0 slot-0]} (slot-0 (slot-0 (slot-0 b)))))
+    """
+    // the nested body has its own slots
+    assertEquals(ExprTraversal.countReads(body, ClosureSlot(0), 10), 3)
+    assertEquals(ExprTraversal.countReads(body, ClosureSlot(1), 10), 1)
+    assertEquals(ExprTraversal.countReads(body, ClosureSlot(2), 10), 0)
+    assertEquals(ExprTraversal.countReads(body, ClosureSlot(0), 1), 2)
+    val x = Identifier.Name("x")
+    assertEquals(ExprTraversal.countReads(ml"(Test/pair x (let [y x] %0))", Local(x), 10), 2)
+    assertEquals(ExprTraversal.countReads(ml"(Test/pair %0 x)", LocalAnon(0), 10), 1)
+  }
+
+  test("a captured closed lambda that is only passed on is bound once in the body") {
+    val f = ml"(fn [x] (Bosatsu.Predef/add x 1))"
+    val input = ml"""
+      (fn [p]
+        (let [f $f]
+          (Test/use p (fn [a] {:captures [f]} (Test/twice slot-0 slot-0 a)))))
+    """
+    optimize(input) match {
+      case Lambda(Nil, None, _, App(_, NonEmptyList(_, made :: Nil))) =>
+        made match {
+          case Lambda(Nil, None, NonEmptyList(a, Nil), Let(Left(bound), value, App(_, args))) =>
+            // one function value, read twice
+            assertEquals(value, f)
+            assertEquals(args.toList, List(bound, bound, Local(a)))
+          case other => fail(s"expected the lambda bound once in a closed function, found $other")
+        }
+      case other => fail(s"expected a call of Test/use, found $other")
+    }
+  }
+
+  test("a closure that only forwards to a captured closed lambda is that lambda") {
+    val input = ml"""
+      (fn [p]
+        (let [f (fn [x] (Bosatsu.Predef/add x 1))]
+          (Test/use f (fn [a] {:captures [f]} (slot-0 a)))))
+    """
+    val expected = ml"""
+      (fn [p]
+        (let [f (fn [x] (Bosatsu.Predef/add x 1))] (Test/use f f)))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a captured constructor with no fields decides a branch in the body") {
+    val input = ml"""
+      (fn [p]
+        (let [mode (enum 1 [0 0])]
+          (Test/use p
+            (fn [a] {:captures [mode]}
+              (if (variant? slot-0 1 [0 0]) (Test/yes a 1) (Test/no a 2))))))
+    """
+    assertEquals(optimize(input), ml"(fn [p] (Test/use p (fn [a] (Test/yes a 1))))")
+  }
+
+  test("a captured constructor becomes a construction where the body calls it") {
+    val input = ml"""
+      (fn [p]
+        (let [some (make-enum 1 [0 1])]
+          (Test/flat_map p (fn [a] {:captures [some]} (Test/pure (slot-0 a))))))
+    """
+    val expected =
+      ml"(fn [p] (Test/flat_map p (fn [a] (Test/pure (enum 1 [0 1] a)))))"
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a constructor called with the wrong number of arguments stays a call") {
+    // App(cons, args) is a construction with one argument for each field.
+    val input = ml"(fn [a b] (let [some (make-enum 1 [0 1])] (some a b)))"
+    assertEquals(optimize(input), input)
+  }
+
+  test("a closed lambda reaches a nested closure through the slot that forwarded it") {
+    val input = ml"""
+      (fn [p]
+        (let [f (fn [x y] (Bosatsu.Predef/add x y))]
+          (Test/use p
+            (fn [a] {:captures [f]}
+              (fn [b] {:captures [slot-0 a]} (slot-0 slot-1 b))))))
+    """
+    val expected = ml"""
+      (fn [p]
+        (Test/use p
+          (fn [a] (fn [b] {:captures [a]} (Bosatsu.Predef/add slot-0 b)))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a closed value and a dynamic capture share a closure, which keeps one slot") {
+    val input = ml"""
+      (fn [p q]
+        (let [f (fn [x] (Bosatsu.Predef/add x 1))]
+          (Test/use p (fn [a] {:captures [q f]} (Test/pair slot-0 (slot-1 a))))))
+    """
+    val expected = ml"""
+      (fn [p q]
+        (Test/use p
+          (fn [a] {:captures [q]} (Test/pair slot-0 (Bosatsu.Predef/add a 1)))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a moved closed value is bound above every anonymous id of the body") {
+    val f = ml"(fn [x] [x 1])"
+    val closed = ClosedValue.fromExpr(f).getOrElse(fail(s"expected a closed value: $f"))
+    val a = Identifier.Name("a")
+    // %0 and !1 are taken, and the lambda's own %0 is in another scope
+    val body = ml"(let [%0 [a a]] (let-mut [!1] (do (set! !1 %0) (slot-0 !1))))"
+    val made = ClosureSlots.fromSlotValues(closed :: Nil, None, NonEmptyList.one(a), body)
+    assertEquals(
+      made,
+      ml"(fn [a] (let [%2 $f] (let [%0 [a a]] (let-mut [!1] (do (set! !1 %0) (%2 !1))))))"
+    )
+
+    // The value of the closure is the same with and without its slot.
+    val stored = ml"(let [f $f] ((fn [a] {:captures [f]} $body) 7))"
+    val seven = Value.VInt(7)
+    val expected = Value.Tuple(Value.Tuple(seven, seven), Value.VInt(1))
+    assertEquals(evaluateClosed(stored), expected)
+    assertEquals(evaluateClosed(optimize(stored)), expected)
+  }
+
+  test("a recursive lambda and a constructed value stay in their slots") {
+    val recursive = ml"""
+      (fn [p]
+        (let [f (fn loop [x] (loop x))]
+          (Test/use p (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    assertEquals(optimize(recursive), recursive)
+
+    val boxed = ml"""
+      (fn [p]
+        (let [some (enum 1 [0 1] 42)]
+          (Test/use p (fn [a] {:captures [some]} (Test/pair a slot-0)))))
+    """
+    assertEquals(optimize(boxed), boxed)
+  }
+
   test("a folded middle capture is resolved before the lambda argument shadows it") {
     val input = ml"""
       (fn [a b]
