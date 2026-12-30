@@ -1772,12 +1772,13 @@ def import_cases(bazel: Bazel, toolchain_tags: str) -> None:
     shutil.copy2(INSPECT_FIXTURES / "public_child-v1.0.0.bosatsu_lib", ws.root / "imports")
 
     # Parser's private Left and Right reach Shared/Api 1.0.0 and 2.0.0,
-    # whose `pick`s take different types; both link into one program.
+    # whose `pick`s take different types. Both contribute to the score
+    # and disappear from the generated program after inlining.
     run_program(ws, "//imports:score_demo", 83)
     generated = (ws.root / "bazel-bin" / "imports" / "score_demo.c").read_text()
     for version in ("1", "2"):
         symbol = f"bsts_glob___shared_l_{version}_k_0_k_0_l_Shared_l_Api_l_pick"
-        check(symbol in generated, f"score_demo.c does not define {symbol}")
+        check(symbol not in generated, f"score_demo.c retained inlined {symbol}")
     # Loose bundles need the public owners to validate their interface
     # digests. Private dependencies must remain in the library's scope.
     manifest = json.loads((ws.root / "bazel-bin" / "imports" / "score_demo.runtime.json").read_bytes())
