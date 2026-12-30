@@ -5,8 +5,7 @@ the check needs to run an effect, such as reading a file.
 
 ## Testing
 
-Write a value of type `Test` to check a pure function. The two
-constructors you need are in [Predef](language_packages.html#the-bosatsu-predef).
+The two constructors for `Test` are in [Predef](language_packages.html#the-bosatsu-predef).
 `Assertion` takes a `Bool` and a message to report if it is false.
 
 ```bosatsu
@@ -69,9 +68,10 @@ You can pass `--filter` more than once.
 
 ## Purity, effects, and `Prog`
 
-Calling `println` builds a value describing a program. The runtime
-performs the write when it runs that program. This separation lets you
-test the function that builds a message without capturing standard output.
+Every Bosatsu function is pure, including `println`. Calling it
+builds a value describing a program. The runtime performs the write
+when it runs that program. This separation lets you test the function
+that builds a message without capturing standard output.
 
 [`Prog[err, a]`](generated/core_alpha/Bosatsu/Prog.html#type-prog)
 describes a computation that can fail with `err` or succeed with `a`.
@@ -81,8 +81,9 @@ effects in a pure language. Use `map` to transform a result and
 choose the next program from that result.
 
 The runtime runs a [`Main`](generated/core_alpha/Bosatsu/Prog.html#type-main)
-for a command-line program or a `ProgTest` for a test. A pure function
-cannot run a `Prog` itself. Try [running a JSON checker with `eval --run`](debugging_with_eval.html#opaque-prog-values)
+for a command-line program or a `ProgTest` for a test. No Bosatsu
+function can run a `Prog` to extract its result.
+Try [running a JSON checker with `eval --run`](debugging_with_eval.html#opaque-prog-values)
 or [building a checkout program with Bazel](bazel.html#connect-source-files-and-targets).
 
 ### Mutable cells

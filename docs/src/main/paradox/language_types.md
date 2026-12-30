@@ -30,7 +30,7 @@ Now consider `cast: forall a, b. a -> b`. The caller could pass an
 can't access. Returning the input would require `a` and `b` to be
 the same type. A type annotation can't make that true. Since a
 [total function](language_recursion.html#note-on-totality) must
-return, there's no implementation in pure Bosatsu.
+return, there's no implementation in Bosatsu.
 
 You can still convert between specific types. For example,
 [`string_to_Int`](generated/core_alpha/Bosatsu/Predef.html#value-string-to-int)
@@ -39,7 +39,7 @@ returns `Option[Int]` so that even invalid text has a well-typed result.
 ## Type soundness and System F
 
 To the best of our knowledge, **Bosatsu's type system is fully sound**.
-In strictly checked pure code, evaluation preserves types and can't
+Evaluating a Bosatsu expression preserves its type and can't
 get stuck on a type error. If `string_to_Int("3")` has type
 `Option[Int]`, a caller can safely match on `Some(n)` and `None` and
 use `n` as an integer. [Totality](language_recursion.html#note-on-totality)

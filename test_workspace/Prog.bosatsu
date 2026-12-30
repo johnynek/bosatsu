@@ -117,9 +117,10 @@ def await(p, fn): p.flat_map(fn)
 # - `fn`: takes the function being defined and returns its body. The body
 #   calls that function to go around again.
 #
-# Returns the finished function. A loop can run any number of times without
-# overflowing the stack, and nothing checks that it ends. This one runs
-# `step` until it returns `False`:
+# Calling the returned function always finishes building a `Prog`. Only
+# the runtime can run it. The runtime can repeat the program indefinitely
+# without adding a stack frame per step. Here it runs `step` until it
+# returns `False`.
 # ```bosatsu
 # def repeat(step: Prog[IOError, Bool]) -> Prog[IOError, Unit]:
 #   recursive(again -> _ -> (

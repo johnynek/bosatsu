@@ -1,29 +1,41 @@
 # Loops and recursion
 
-Start with a [comprehension](language_values.html#lists-and-list-comprehensions)
-or a [fold](idiomatic_bosatsu.html#choose-a-fold-or-a-loop) for a list.
-When you need to control the traversal, use a recursive `def`.
-Bosatsu checks that each call makes progress toward a stopping point.
+Look for `loop` or `recur` in a `def`. **If neither appears for that
+definition, it can't call itself.** You don't have to search the
+branches for the function's name. A nested `def` makes its own choice.
+
+| What you see | What you know in a strictly checked definition |
+|---|---|
+| Neither keyword | The function can branch with `match`, call other functions or use a fold. It has no self-calls. |
+| `loop xs:` | Every self-call is in tail position. The compiler turns those calls into a constant-stack loop. |
+| `recur xs:` | At least one self-call is outside tail position. Check how much work can wait on the stack. |
+
+Both forms name the argument the compiler checks for progress.
+The stack guarantee covers the self-calls. For example,
+[`foldl_List`](generated/core_alpha/Bosatsu/Predef.html#value-foldl-list)
+uses constant stack space to traverse the list. The function you
+pass to it has its own stack cost.
 
 ## Recursive functions
 
-Use `loop` when the recursive call gives the result of its branch.
-Here `tail` is smaller than `lst`. The accumulator `acc` counts the
-items already visited, so the empty list case can return the answer
-immediately.
+For a list, start with a [comprehension](language_values.html#lists-and-list-comprehensions)
+or a [fold](idiomatic_bosatsu.html#choose-a-fold-or-a-loop).
+To see how a loop works, count the items yourself.
 
 ```bosatsu
 def len(lst):
-  def loop(acc, lst):
-    loop lst:
+  def count(remaining, acc):
+    loop remaining:
       case []: acc
-      case [_, *tail]: loop(acc.add(1), tail)
+      case [_, *tail]: count(tail, acc.add(1))
 
-  loop(0, lst)
+  count(lst, 0)
 ```
 
-Bosatsu compiles these tail calls into a loop that uses constant
-stack space. Compare this shorter definition of the same function.
+`len` calls `count` once. Only `count` calls itself. It adds one
+**before** the call, so its branch can return the result directly.
+This is [tail position](glossary.html#patterns-and-recursion).
+Now put the addition **after** the call.
 
 ```bosatsu
 def len(lst):
@@ -32,15 +44,21 @@ def len(lst):
     case [_, *tail]: len(tail).add(1)
 ```
 
-Each call has to wait for `len(tail)` before it can add one.
-`recur` allows that extra work. The list still gets shorter on each
-call, but a long list can exhaust the stack.
+Both versions terminate because `tail` is shorter. In the second,
+`len([7, 8])` leaves two additions waiting when it reaches `[]`.
+A long list can exhaust the stack. For deeper traversals see
+[stack space and termination](recursion.html#stack-space-and-termination).
 
-Generally reserve direct non-tail recursion for depths at most
-logarithmic in the size of one argument, as with a balanced tree.
-For deeper traversals, try [`Bosatsu/Eval` for pure code](recursion.html#defer-pure-recursion)
-or [`Prog` for effects](recursion.html#sequence-effects).
-If there is no recursive call, use [`match`](language_patterns.html).
+The compiler checks the choice **in both directions**. A non-tail
+self-call under `loop` is always an error. If all the calls under
+`recur` are tail calls, the default check requires `loop`. If you
+remove the last self-call, it asks for `match`.
+
+[`--warn` and `--lax`](cli.html#check-test-and-inspect) can postpone
+the last two diagnostics. They can't allow unmarked recursion, a
+non-tail self-call under `loop`, an incomplete match or a failure to prove
+termination. [Try changing just the keyword](already_functional.html#show-what-gets-smaller)
+and compare the result with Scala's `@tailrec`.
 
 ## Counting down
 
@@ -108,8 +126,8 @@ practical time bound. Subtracting one until zero from `-1i64` takes
 
 ### Delayed values
 
-`recur` can also follow delayed values. If a branch binds `th: () -> T` or
-`l: Lazy[T]`, then `th()` and `get_Lazy(l)` are treated like smaller children
+Both `loop` and `recur` can follow delayed values. If a branch binds
+`th: () -> T` or `l: Lazy[T]`, then `th()` and `get_Lazy(l)` are smaller children
 of the current value. Those facts compose through `let` bindings and nested
 `match` destructuring.
 
@@ -159,7 +177,7 @@ divide and conquer, strings and trees.
 
 ## Note on totality
 
-The compiler checks that a pure function produces a value for
+The compiler checks that a function produces a value for
 every input of its type. This rules out using an infinite loop to
 satisfy an impossible return type. It puts no practical upper bound
 on running time.

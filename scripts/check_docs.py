@@ -272,6 +272,24 @@ def check_compiler_errors():
             (broken / filename).write_text(edited, encoding="utf-8")
             expected[filename] = "not lexicographically smaller"
 
+        # Change one keyword or argument at a time in the two sums.
+        (sums,) = [
+            snippet for snippet in examples(SOURCE / "already_functional.md")
+            if snippet.startswith("def sum_left(")
+        ]
+        for name, before, after, message in [
+            ("Unmarked", "loop xs:", "match xs:", "invalid recursion on sum_left"),
+            ("PendingAdd", "recur xs:", "loop xs:", "loop requires all recursive calls to sum_right"),
+            ("AllTail", "loop xs:", "recur xs:", "recursive calls to sum_left are all tail-position"),
+            ("SameInput", "sum_left(rest,", "sum_left(xs,", "not lexicographically smaller"),
+        ]:
+            filename = name + ".bosatsu"
+            edited = sums.replace(before, after, 1)
+            (broken / filename).write_text(
+                f"package Errors/{name}\n\n{edited}", encoding="utf-8"
+            )
+            expected[filename] = message
+
         # Remove one branch or one alternative as in the pattern matching guide.
         parcels = regions(PARCELS)
         for region, remove, missing in [
@@ -347,6 +365,10 @@ def check_introductions():
         SOURCE / "pythonistas.md"
     )
     calls, mapping, sums, lines, monoid, monad, step = examples(SOURCE / "already_functional.md")
+    loop_len, recur_len = [
+        snippet for snippet in examples(SOURCE / "language_recursion.md")
+        if snippet.startswith("def len(")
+    ]
     source = Path("docs/examples/learn/Orders.bosatsu").read_text(encoding="utf-8")
     test = ["./bosatsuj", "tool", "test", "--color", "none"]
 
@@ -383,6 +405,8 @@ def check_introductions():
             ("Calls", calls, "bill matches 30"),
             ("Mapping", mapping, "prices matches [17, 13]"),
             ("Sums", sums, "sums matches (25, 25)"),
+            ("LoopLength", loop_len, "len([7, 8]) matches 2"),
+            ("RecurLength", recur_len, "len([7, 8]) matches 2"),
             ("Lines", lines, 'labels matches ["pickup", "25"]'),
             ("Monoid", monoid, "results matches (5, 6, 6)"),
             ("Monad", monad, "results matches ([17, 13], Some(17), None)"),

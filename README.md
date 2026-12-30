@@ -70,16 +70,23 @@ check that the generated values match the checked-in YAML.
 
 ## What can you rely on?
 
-**Every pure function must return a value of the promised type for
-every input of its declared type.** Even if `replicas` calls a dozen
-helpers, none can panic, throw an exception, make an unchecked cast
-or loop forever. Purity and totality let the optimizer
-[reorder independent calculations](https://johnynek.github.io/bosatsu/why_bosatsu.html#substitution-and-evaluation-order)
-without changing the result.
+**Every Bosatsu function is pure and total.** Given enough resources,
+`replicas` returns an `Int` for every `Environment`. This holds even
+if a helper three libraries away computes the count. No library can
+opt out of exhaustive matching or termination checking, throw an
+exception, panic or make an unchecked cast.
+
+You can also [spot a change in stack use](https://johnynek.github.io/bosatsu/already_functional.html#show-what-gets-smaller)
+from the source. Without `loop` or `recur`, a function can't call
+itself. `loop` guarantees constant stack space for self-calls.
+`recur` flags calls that can grow the stack. Moving work after a
+self-call in a `loop` breaks the build.
 
 [Resource exhaustion](https://johnynek.github.io/bosatsu/faq.html#can-well-typed-code-crash-)
-is the remaining way pure code can crash. You can run out of memory (OOM),
-including stack space. Ordinary errors are values you handle or pass on.
+is still possible, including running out of stack space. Ordinary
+errors are values you handle or pass on. See
+[how these guarantees compare across languages](https://johnynek.github.io/bosatsu/why_bosatsu.html#how-does-bosatsu-compare-)
+and [what they let the optimizer do](https://johnynek.github.io/bosatsu/why_bosatsu.html#substitution-and-evaluation-order).
 
 Bosatsu is designed for [safe composition](https://johnynek.github.io/bosatsu/why_bosatsu.html#safe-composition)
 from individual functions to whole libraries.
@@ -109,7 +116,7 @@ Both introductions build the same checkout and run in the browser.
 - [Build with Bazel](https://johnynek.github.io/bosatsu/bazel.html) to lock
   dependencies, run native tests and compile a command-line program.
 - [Write a command-line tool](https://johnynek.github.io/bosatsu/language_testing.html#purity-effects-and-prog)
-  by separating pure functions from I/O. See [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu).
+  by describing I/O with `Prog`. See [Zafu's JSON formatter](https://github.com/johnynek/zafu/blob/main/src/Zafu/Tool/JsonFormat.bosatsu).
 
 The [documentation](https://johnynek.github.io/bosatsu/) follows `main`
 and covers `core_alpha` 10. The quickstart uses

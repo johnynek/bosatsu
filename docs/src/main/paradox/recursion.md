@@ -1,16 +1,13 @@
 # Recursion in Bosatsu
-Bosatsu is a total language. Recursion is restricted so every `def` is guaranteed
-to terminate.
+When you read a recursive function, ask two questions. **What makes
+it stop? What has to wait for the answer?** In `loop xs:` and
+`recur xs:`, `xs` tells you where to look for progress. The keyword
+tells you whether the compiler guarantees constant stack space for
+the self-calls. Without either form, the function can't call itself.
 
-Loops in Bosatsu are intentionally stricter than loops in most programming
-languages. We support recursive loops through `recur` and `loop`, but each loop
-must have a decreasing structural argument (or explicit decreasing fuel) so
-termination is provable. This is required for the main safety goal: a sound type
-system we can trust.
-
-This page expands [Loops and recursion](language_recursion.html) with concrete patterns
-from examples in the bosatsu compiler repository, plus background on the fuel
-pattern and Bove-Capretta/domain-predicate styles.
+[Loops and recursion](language_recursion.html) explains the checks.
+This page shows how to satisfy them using the shape of your data,
+a count, or an explicit step budget called *fuel*.
 
 ## Stack space and termination
 
@@ -18,7 +15,7 @@ The compiler checks that recursive calls make progress. A terminating
 function can still run out of stack space. Ask how many calls can be
 waiting for a result **at the same time**.
 
-- Prefer `loop` when each self-call is the last thing its branch does.
+- Use `loop` when each self-call is the last thing its branch does.
   Bosatsu compiles those calls into a loop that uses constant stack space.
 - Generally use direct non-tail `recur` only when the maximum depth is
   at most logarithmic in the size of one argument. A balanced tree with
@@ -105,9 +102,10 @@ def len(lst: List[a]) -> Int:
 ```
 
 This `len` example illustrates the termination rule. It uses linear
-stack space, so prefer a `loop` for long lists. If every
-valid self-call is tail-position, Bosatsu warns and asks for `loop`. If there
-is no self-call at all, use `match` instead.
+stack space, so use an accumulator and `loop` for long lists.
+[Strict checking](language_recursion.html#recursive-functions) rejects
+`recur` if every self-call is in tail position or if there are no
+self-calls.
 
 At a high level:
 
@@ -443,7 +441,11 @@ def fold_right_Tree(t: Tree[a], right_v: b, fn: (a, b) -> b) -> b:
       fold_right_Tree(left, v2, fn)
 ```
 
-Also used in `TreeList.bosatsu` (`fold_Tree`).
+Here the call on `right` has to return before we can apply `fn`.
+The call on `left` is in tail position. **One non-tail call is enough
+to require `recur`**, even when other branches or calls are tail calls.
+
+See also `fold_Tree` in `TreeList.bosatsu`.
 
 ## Pattern 4: Fuel / Step-Indexed Recursion On `Nat`
 The fuel pattern means one function input is designated as "fuel" and consumed
@@ -644,9 +646,9 @@ How that maps to Bosatsu practice:
 ## Choosing A Pattern
 1. If the recursive call is on an obvious subvalue, use structural recursion.
 1. If not, compute a bound and recurse on that fuel (`Nat` is usually easiest).
-1. If recursion uses multiple arguments, prefer `recur (a, b, ...)` and check
-   lexicographic decrease in that order.
-1. Prefer `loop` for tail recursion. Check the [maximum stack depth](#stack-space-and-termination)
+1. If progress depends on multiple arguments, use `loop (a, b, ...)` or
+   `recur (a, b, ...)` and check lexicographic decrease in that order.
+1. Use `loop` for tail recursion. Check the [maximum stack depth](#stack-space-and-termination)
    before choosing direct non-tail `recur`.
 1. Use `match` for non-recursive branching instead of `recur` or `loop`.
 

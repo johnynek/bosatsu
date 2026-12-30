@@ -49,7 +49,7 @@ customer record. Even a pricing function could close over that record.
 To know whether substitution is safe or the order of evaluation matters,
 I may have to understand every type and function involved.
 
-In pure Bosatsu, values are immutable and functions have no hidden
+In Bosatsu, values are immutable and functions have no hidden
 effects. I can use equational reasoning even with code I've never
 read. I can share the result of `shipping_fee(order)` and evaluate
 independent calls in either order. If I want to consume the offer,
@@ -61,12 +61,12 @@ I also want to know that I'll get a result at all. That led me to
 [totality](faq.html#what-does-totality-buy-me-).
 
 People often hear “total” and think “no infinite loops.” That's true
-of pure Bosatsu, but imagine visiting every subset of a million items.
+of Bosatsu functions, but imagine visiting every subset of a million items.
 That's at least `2^1000000` steps. If you keep the results, you'll
 also need space for that many subsets. Knowing the computation is
 finite is of little help here.
 
-What I care about is the promise in `A -> B`. If you give me a pure
+What I care about is the promise in `A -> B`. If you give me a
 function `f: A -> B` and I have `g: B -> C`, I can write `g(f(a))`.
 For every input of type `A`, given
 [enough resources](faq.html#can-a-terminating-function-still-run-out-of-resources-),
@@ -116,16 +116,17 @@ can run `./bosatsu check`, read the [diagnostics](compiler_errors.html)
 and revise the code before I ever see the diff.
 
 * If you [read Python](pythonistas.html), you can usually follow the
-  control flow right away. Pure functions can't hide I/O or mutation.
-  You can see effects in types such as [`Prog`](language_testing.html#purity-effects-and-prog).
+  control flow right away. You can see effects in types such as
+  [`Prog`](language_testing.html#purity-effects-and-prog).
 * There are no glob imports. Apart from [Predef](language_packages.html#the-bosatsu-predef),
   you can trace each name to a definition or an explicit import
   without an IDE. By default, the compiler rejects unused imports
   and [unused values](language_packages.html#value-usage-requirements).
-* Every [recursive function](language_recursion.html) marks its
-  recursion with `loop` or `recur`. With `loop`, the compiler requires
-  tail calls and uses constant stack space. With `recur`, calls can
-  grow the stack. The compiler checks that both make progress.
+* I can see a change from `loop` to `recur` in a diff. That's my
+  cue to ask [how deep the stack can get](recursion.html#stack-space-and-termination).
+  If the assistant leaves `loop` in place and adds work after a
+  self-call, the compiler catches it. Adding the first self-call
+  requires [marking the recursion](language_recursion.html).
 
 Suppose an assistant [adds express delivery](start.html#find-a-missing-case)
 to the shop in the tutorial. If it adds `Express` to `Delivery` and

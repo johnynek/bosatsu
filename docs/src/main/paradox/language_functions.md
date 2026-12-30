@@ -78,9 +78,10 @@ sum = ((x, y)) -> add(x, y)
 
 ### Scope difference for defs
 
-The name of a `def` is in scope in its own body. You can call it
-[recursively](language_recursion.html) under `loop` or `recur`.
-You cannot shadow the function's own name in its body.
+The name of a `def` is in scope in its own body. You cannot shadow
+it there. A self-call requires [`loop` or `recur`](language_recursion.html)
+for that definition. If you see neither, you know the function
+doesn't call itself.
 
 ### Method syntax
 

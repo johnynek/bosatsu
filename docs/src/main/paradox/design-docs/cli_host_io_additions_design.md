@@ -67,7 +67,7 @@ had to walk back.
 
 ## Summary
 
-| Section | Package | New externals | Pure Bosatsu utilities |
+| Section | Package | New externals | Utilities written in Bosatsu |
 |---|---|---|---|
 | 1. Timeouts | `Bosatsu/Prog/Concurrent`, `Bosatsu/IO/Time` | none (`sleep` changes type and becomes infallible) | `cancel_when`, `timeout`, `timeout_or`, `duration_from_millis`, `duration_from_seconds` |
 | 2. System info | `Bosatsu/IO/System` (new) | `working_dir`, `home_dir`, `hostname`, `process_id`, `available_parallelism`, `native_platform` | `platform`, `absolute_path`, the `Platform`, `OperatingSystem` and `Architecture` types |
@@ -103,7 +103,7 @@ outlives its scope is exactly what structured concurrency rules out.
 
 ### API
 
-Everything new in this section is pure Bosatsu.
+All the new functions in this section can be written in Bosatsu.
 
 In `Bosatsu/Prog/Concurrent`, one general combinator. It lives here
 because it needs the private `run_pair`.
@@ -376,7 +376,7 @@ external because the account-database fallback and the Windows rule cannot
 be written that way.
 
 Per-user configuration and cache directories (Haskell's `getXdgDirectory`,
-Rust's `dirs` crate) are a pure Bosatsu utility over `home_dir`, `get_env`
+Rust's `dirs` crate) can be implemented in Bosatsu using `home_dir`, `get_env`
 and `platform`. They are left to a follow-up, since the macOS convention
 needs its own decision.
 
