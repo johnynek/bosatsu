@@ -2093,6 +2093,77 @@ main = (constant, passed)
     assert(passed.contains("bsts_glob_Helper_l_get__or("), passed)
   }
 
+  test("map and update called with a function that captures nothing allocate no closure") {
+    val rendered = renderedC(
+      List(
+        // The definitions of map and update in Bosatsu/Prog.
+        """package Helper
+
+export Prog, Var, pure, flat_map, modify, map, update
+
+external type Prog[a: +*]
+external type Var[a]
+external def pure[a](a: a) -> Prog[a]
+external def flat_map[a, b](prog: Prog[a], fn: a -> Prog[b]) -> Prog[b]
+external def modify[a, b](v: Var[a], fn: a -> (a, b)) -> Prog[b]
+
+def map[a, b](prog: Prog[a], fn: a -> b) -> Prog[b]:
+  prog.flat_map(res -> pure(fn(res)))
+
+def update[a](v: Var[a], fn: a -> a) -> Prog[Unit]:
+  modify(v, value -> (fn(value), ()))
+""",
+        """package Test
+
+from Helper import Prog, Var, map, update
+
+def mapped(prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(1))
+def updated(v: Var[Int]) -> Prog[Unit]: v.update(x -> x.add(1))
+def captured(n: Int, prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(n))
+main = (mapped, updated, captured)
+"""
+      ),
+      "main"
+    )
+    // Each helper builds its closure on every call: fn is a parameter.
+    List("map", "update").foreach { helper =>
+      val fn = extractCFunction(rendered, s"bsts_glob_Helper_l_$helper(")
+      assert(fn.contains("BSTS_NEW_CLOSURE(1, 1,"), fn)
+    }
+
+    // Inlined with a function that captures nothing, the closure captures
+    // nothing either, so the caller passes a static function.
+    def staticCallback(caller: String, helper: String, primitive: String, arg: String): String = {
+      val fn = extractCFunction(rendered, s"bsts_glob_Test_l_$caller(")
+      assert(!fn.contains("BSTS_NEW_CLOSURE"), fn)
+      assert(!fn.contains(s"bsts_glob_Helper_l_$helper("), fn)
+      val call =
+        s"""bsts_glob_Helper_l_$primitive\\($arg,\\s*BSTS_VALUE_FROM_PTR\\(&(bsts_c_fn_\\d+)\\)\\)""".r
+      val static = call.findFirstMatchIn(fn).getOrElse(fail(fn)).group(1).nn
+      val lifted =
+        s"""$static = BSTS_STATIC_FN_INIT\\(1,\\s*(bsts_c_t_lambda\\d+)\\)""".r
+          .findFirstMatchIn(rendered)
+          .getOrElse(fail(rendered))
+          .group(1)
+          .nn
+      extractCFunction(rendered, s"$lifted(")
+    }
+
+    // That function calls no closure: the caller's function is inlined in it.
+    val mapped = staticCallback("mapped", "map", "flat__map", "bsts_c_b_prog0")
+    assert(mapped.contains("bsts_glob_Helper_l_pure("), mapped)
+    assert(!mapped.contains("call_fn"), mapped)
+    assert(!mapped.contains("bsts_c_slots"), mapped)
+    val updated = staticCallback("updated", "update", "modify", "bsts_c_b_v0")
+    assert(!updated.contains("call_fn"), updated)
+    assert(!updated.contains("bsts_c_slots"), updated)
+
+    // A function that captures a local is still passed to map.
+    val captured = extractCFunction(rendered, "bsts_glob_Test_l_captured(")
+    assert(captured.contains("bsts_glob_Helper_l_map("), captured)
+    assert(captured.contains("BSTS_NEW_CLOSURE(1, 1,"), captured)
+  }
+
   test("an Int64 conversion of a literal exposed by inlining a helper is folded") {
     val rendered = renderedC(
       List(

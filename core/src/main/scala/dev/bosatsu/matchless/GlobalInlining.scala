@@ -31,7 +31,7 @@ object GlobalInlining {
       lambda: Lambda[A],
       bodyWeight: Int,
       paramDemand: Vector[ParamDemand],
-      closuresOverParams: List[Set[Int]],
+      closuresOverParams: List[Map[Int, Int]],
       containsWhileExpr: Boolean,
       exposesFreeMutableAnon: Boolean,
       exposesBranching: Boolean,
@@ -540,7 +540,15 @@ object GlobalInlining {
             exposesBranching = summary.exposesBranching,
             exposesFollowOnReduction = summary.exposesFollowOnReduction,
             makesClosureStatic = summary.closuresOverParams.exists(
-              _.forall(idx => isStaticCaptureArgument(argList(idx)))
+              _.forall { case (idx, slotReads) =>
+                isStaticCaptureArgument(
+                  argList(idx),
+                  slotReads,
+                  // The capture is one use. With another, the inlined
+                  // body refers to the argument in two places.
+                  shared = summary.paramDemand(idx).totalUses > 1
+                )
+              }
             ),
             args = summary.paramDemand.iterator
               .zip(argList.iterator)
@@ -613,13 +621,28 @@ object GlobalInlining {
           Expr.isStable(expr)
     }
 
-  // What SimplifyKnownConditions.inlineStaticCaptures can put in place of a
-  // closure slot. Keep the two in step: a benefit claimed here for a value
-  // that pass leaves in a slot would inline a call and save nothing.
-  private def isStaticCaptureArgument[A](expr: Expr[A]): Boolean =
+  // What SimplifyKnownConditions.inlineStaticCaptures takes out of a closure
+  // once the call is inlined: a literal or a global replaces the slot, and a
+  // closed value is bound in the closure body if ClosedValue.movesCheaply
+  // accepts the copies of its code. Keep the two in step: a benefit claimed
+  // here for a value that pass leaves in a slot would inline a call and
+  // save nothing. slotReads and shared are the arguments of movesCheaply,
+  // as the callee's summary gives them.
+  //
+  // inlineApplyArgs puts such an argument in the capture list or binds it
+  // to a fresh local first. Lambda.withCaptures binds a capture that is not
+  // an atom in the same way, so the closure is always created in the scope
+  // of a let whose value is this argument, and the known-value pass
+  // resolves the capture to it.
+  private def isStaticCaptureArgument[A](
+      expr: Expr[A],
+      slotReads: Int,
+      shared: Boolean
+  ): Boolean =
     expr match {
       case _: StaticAtom[A] => true
-      case _                => false
+      case _                =>
+        ClosedValue.fromExpr(expr).exists(_.movesCheaply(slotReads, shared))
     }
 
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {

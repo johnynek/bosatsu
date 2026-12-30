@@ -52,6 +52,21 @@ object ExprTraversal {
       case (used, _) => used
     }
 
+  /** How many times evaluating expr reads `of`, where creating a closure
+    * that captures it is one read. Counting stops once the result is above
+    * limit. A binder inside expr that shadows a local is not tracked, so
+    * the count of a local can be too high and is never too low.
+    */
+  def countReads[A](expr: ExprOrBool[A], of: Capture, limit: Int): Int =
+    walk(expr, 0, Walk.Evaluation)(_ <= limit) { (count, node) =>
+      (node, of) match {
+        case (Local(x), Local(y)) if x == y             => count + 1
+        case (LocalAnon(x), LocalAnon(y)) if x == y     => count + 1
+        case (ClosureSlot(x), ClosureSlot(y)) if x == y => count + 1
+        case _                                          => count
+      }
+    }
+
   private def walk[A, B](expr: ExprOrBool[A], initial: B, mode: Walk)(
       more: B => Boolean
   )(

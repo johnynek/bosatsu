@@ -28,9 +28,11 @@ enum ParseStep:
 
 # The lambda must capture a value for this repro. Sharing used to bind the
 # repeated ParseDone(None) outside the lambda, but sharing never moves work
-# out of a lambda body now, so the captured value is written out here.
+# out of a lambda body now, so the captured value is written out here. It
+# has a field because a constructor with no fields needs no slot: the
+# optimizer builds it inside the lambda.
 parse_value = (
-  not_null = ParseDone(None)
+  not_null = ParseDone(Some("other"))
   (input: String) -> (
     rest = drop_ws(input)
     match rest:
