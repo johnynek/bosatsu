@@ -33,7 +33,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("capture computations become ordered lets and preserve existing locals") {
+  test(
+    "capture computations become ordered lets and preserve existing locals"
+  ) {
     import Syntax.*
     val input = ml"""
       (fn [x] {:captures [!0 %0 (do (set! !0 2) !0) (get-struct p 0 2)]} slot-0)
@@ -88,12 +90,15 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   }
 
   test("a surrounding parser owns its closing delimiter") {
-    import cats.parse.{Parser as P}
+    import cats.parse.Parser as P
     List(('(', ')'), ('[', ']'), ('{', '}')).foreach { case (open, close) =>
       val group = P.char(open) *> Edn.parser.rep0 <* P.char(close)
       val expressions = P.char(open) *> codec.parser.rep0 <* P.char(close)
       assertEquals(group.parseAll(s"$open$close"), Right(Nil))
-      assertEquals(group.parseAll(s"${open}x$close"), Right(List(Edn.ESymbol("x"))))
+      assertEquals(
+        group.parseAll(s"${open}x$close"),
+        Right(List(Edn.ESymbol("x")))
+      )
       assertEquals(
         expressions.parseAll(s"${open}(f x)[x y]$close"),
         Right(List(value("(f x)"), value("[x y]")))
@@ -102,7 +107,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     assert(Edn.parseAll("([)]").isLeft)
   }
 
-  test("a wide switch preserves every arm and checks the last tag against the family size") {
+  test(
+    "a wide switch preserves every arm and checks the last tag against the family size"
+  ) {
     val size = if (Platform.isScalaJvm) 32768 else 4096
     val family = Edn.EVector(List.fill(size)(Edn.ESymbol("0")))
     val header = Edn.EList(List(Edn.ESymbol("tag"), Edn.ESymbol("x"), family))
@@ -274,7 +281,10 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
       GetEnumElement(variable, 2, 1, 2, family),
       "(get-enum x 2 1 [0 2 2])"
     )
-    checkBool(CheckVariantSet.one(variable, 1, family), "(variant? x 1 [0 2 2])")
+    checkBool(
+      CheckVariantSet.one(variable, 1, family),
+      "(variant? x 1 [0 2 2])"
+    )
     val same = NonEmptyList.of(1, 2)
     val mixed = NonEmptyList.of(0, 2)
     checkBool(
@@ -359,7 +369,10 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val h = Global(second, pack, x)
     val b = Compare(BuiltinCompareDomain.IntDomain, g, CompareRel.Ne, h)
     val tree = Lambda.withCaptures(
-      List(g, h), None, NonEmptyList.one(x), If(b, ClosureSlot(1), ClosureSlot(0))
+      List(g, h),
+      None,
+      NonEmptyList.one(x),
+      If(b, ClosureSlot(1), ClosureSlot(0))
     )
     assertEquals(tree, Lambda(Nil, None, NonEmptyList.one(x), If(b, h, g)))
     MatchlessEdnLaws.expr(tree, 20)
@@ -389,7 +402,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     exact(read(decodeIndexedExpr(data, scopes)), tree)
   }
 
-  test("swapping equal but distinct opaque origins fails both tree comparisons") {
+  test(
+    "swapping equal but distinct opaque origins fails both tree comparisons"
+  ) {
     final case class Scope(label: String)
     given cats.Eq[Scope] = cats.Eq.instance(_ eq _)
     val first = Scope("same")
@@ -404,8 +419,15 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val (test, scopes) = encodeIndexed(predicate)
     exact(read(decodeIndexedExpr(body, refs)), tree)
     exact(read(decodeIndexedBool(test, scopes)), predicate)
-    assert(difference(read(decodeIndexedExpr(body, refs.reverse)), tree).nonEmpty)
-    assert(difference(read(decodeIndexedBool(test, scopes.reverse)), predicate).nonEmpty)
+    assert(
+      difference(read(decodeIndexedExpr(body, refs.reverse)), tree).nonEmpty
+    )
+    assert(
+      difference(
+        read(decodeIndexedBool(test, scopes.reverse)),
+        predicate
+      ).nonEmpty
+    )
   }
 
   property("opaque origin tables are sufficient for both root kinds") {
@@ -442,7 +464,8 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     val first = Global("first", pack, x)
     val second = Global("second", pack, x)
-    val test = Compare(BuiltinCompareDomain.IntDomain, first, CompareRel.Eq, second)
+    val test =
+      Compare(BuiltinCompareDomain.IntDomain, first, CompareRel.Eq, second)
     val tree = Let(Right(y), second, If(test, first, second))
     MatchlessEdnLaws.expr(tree, 24)
     MatchlessEdnLaws.bool(test, 24)
@@ -453,14 +476,17 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     assert(parseExpr[String]("(with-origins [nil] A/x)").isLeft)
   }
 
-  test("deep origin keys deduplicate on structure and preserve distinct leaves") {
+  test(
+    "deep origin keys deduplicate on structure and preserve distinct leaves"
+  ) {
     given EdnCodec[Expr[Unit]] = codec
-    given cats.Eq[Expr[Unit]] = cats.Eq.instance((a, b) =>
-      difference[Unit](a, b).isEmpty
-    )
+    given cats.Eq[Expr[Unit]] =
+      cats.Eq.instance((a, b) => difference[Unit](a, b).isEmpty)
     val depth = if (Platform.isScalaJvm) 10000 else 2000
     def nested(leaf: Expr[Unit]): Expr[Unit] =
-      (0 until depth).foldLeft(leaf)((tail, _) => App(variable, NonEmptyList.one(tail)))
+      (0 until depth).foldLeft(leaf)((tail, _) =>
+        App(variable, NonEmptyList.one(tail))
+      )
 
     // "Aa" and "BB" have the same string hash. Force the table to compare
     // both distinct and equal keys all the way down to their leaves.
@@ -470,7 +496,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     val tree = App(a, NonEmptyList.of(b, again))
     val c = exprCodec[Expr[Unit]]
     c.encode(tree) match {
-      case Edn.EList(Edn.ESymbol("with-origins") :: Edn.EVector(entries) :: _ :: Nil) =>
+      case Edn.EList(
+            Edn.ESymbol("with-origins") :: Edn.EVector(entries) :: _ :: Nil
+          ) =>
         assertEquals(entries.size, 2)
         val hash = cats.Hash[Edn]
         assertEquals(hash.hash(entries.head), hash.hash(entries.last))
@@ -498,7 +526,11 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
   test(
     "different constructors, fields and identifier variants remain distinguishable"
   ) {
-    def distinct[T <: MatchlessTreeDiff.Node[Unit]](c: EdnCodec[T], a: T, b: T): Unit = {
+    def distinct[T <: MatchlessTreeDiff.Node[Unit]](
+        c: EdnCodec[T],
+        a: T,
+        b: T
+    ): Unit = {
       assert(difference[Unit](a, b).nonEmpty)
       assert(!cats.Eq[Edn].eqv(c.encode(a), c.encode(b)))
       assertNotEquals(c.render(a), c.render(b))
@@ -580,7 +612,10 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     }
     List(Long.MinValue, Long.MaxValue).foreach { n =>
       MatchlessEdnLaws
-        .expr[Unit](Let(Left(LocalAnon(n)), Literal(Lit.Int64(n)), LocalAnonMut(n)), 12)
+        .expr[Unit](
+          Let(Left(LocalAnon(n)), Literal(Lit.Int64(n)), LocalAnonMut(n)),
+          12
+        )
     }
   }
 
@@ -643,7 +678,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("compaction remaps projections, predicates, loops and both switch paths") {
+  test(
+    "compaction remaps projections, predicates, loops and both switch paths"
+  ) {
     val body = """
       (case (tag slot-1 [0 2 0])
         0 nil
@@ -663,7 +700,9 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("an out-of-range slot stays out of range when compacting an open fragment") {
+  test(
+    "an out-of-range slot stays out of range when compacting an open fragment"
+  ) {
     exact(
       value("(fn [x] {:captures [42]} [slot-0 slot-9])"),
       value("(fn [x] [42 slot-9])")
@@ -677,14 +716,25 @@ class MatchlessEdnTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("static capture substitution is stack safe through deep expressions and conditions") {
+  test(
+    "static capture substitution is stack safe through deep expressions and conditions"
+  ) {
     val n = if (Platform.isScalaJvm) 20000 else 3000
     val deep = (0 until n).foldLeft(TrueConst: BoolExpr[Unit])((test, _) =>
       And(TrueConst, test)
     )
     val input = If(deep, ClosureSlot(0), ClosureSlot(1))
-    val fn = Lambda.withCaptures(List(one, variable), None, NonEmptyList.one(x), input)
-    exact(fn, Lambda(List(variable), None, NonEmptyList.one(x), If(deep, one, ClosureSlot(0))))
+    val fn =
+      Lambda.withCaptures(List(one, variable), None, NonEmptyList.one(x), input)
+    exact(
+      fn,
+      Lambda(
+        List(variable),
+        None,
+        NonEmptyList.one(x),
+        If(deep, one, ClosureSlot(0))
+      )
+    )
   }
 
   test("deep spines round trip through the text reader and both decoders") {

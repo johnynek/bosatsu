@@ -46,26 +46,35 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         true
       case Matchless.Lambda(captures, _, _, body) =>
         captures.exists(containsGlobal(_, pack, name)) ||
-          containsGlobal(body, pack, name)
+        containsGlobal(body, pack, name)
       case Matchless.WhileExpr(cond, effectExpr, _) =>
-        containsGlobal(cond, pack, name) || containsGlobal(effectExpr, pack, name)
+        containsGlobal(cond, pack, name) || containsGlobal(
+          effectExpr,
+          pack,
+          name
+        )
       case Matchless.App(fn, args) =>
-        containsGlobal(fn, pack, name) || args.exists(containsGlobal(_, pack, name))
+        containsGlobal(fn, pack, name) || args.exists(
+          containsGlobal(_, pack, name)
+        )
       case Matchless.Let(_, value, in) =>
         containsGlobal(value, pack, name) || containsGlobal(in, pack, name)
       case Matchless.LetMut(_, in) =>
         containsGlobal(in, pack, name)
       case Matchless.If(cond, thenExpr, elseExpr) =>
         containsGlobal(cond, pack, name) ||
-          containsGlobal(thenExpr, pack, name) ||
-          containsGlobal(elseExpr, pack, name)
+        containsGlobal(thenExpr, pack, name) ||
+        containsGlobal(elseExpr, pack, name)
       case Matchless.SwitchVariant(on, _, cases, default) =>
         containsGlobal(on, pack, name) ||
-          cases.exists { case (_, branch) => containsGlobal(branch, pack, name) } ||
-          default.exists(containsGlobal(_, pack, name))
+        cases.exists { case (_, branch) =>
+          containsGlobal(branch, pack, name)
+        } ||
+        default.exists(containsGlobal(_, pack, name))
       case Matchless.Always(cond, thenExpr) =>
         containsGlobal(cond, pack, name) || containsGlobal(thenExpr, pack, name)
-      case v: Matchless.StringSlice[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
+      case v: Matchless.StringSlice[Unit] =>
+        v.inputs.exists(containsGlobal(_, pack, name))
       case Matchless.PrevNat(of) =>
         containsGlobal(of, pack, name)
       case ge: Matchless.GetEnumElement[?] =>
@@ -90,7 +99,8 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         containsGlobal(left, pack, name) || containsGlobal(right, pack, name)
       case Matchless.CheckVariantSet(arg, _, _, _) =>
         containsGlobal(arg, pack, name)
-      case v: Matchless.StringTest[Unit] => v.inputs.exists(containsGlobal(_, pack, name))
+      case v: Matchless.StringTest[Unit] =>
+        v.inputs.exists(containsGlobal(_, pack, name))
       case Matchless.SetMut(_, value) =>
         containsGlobal(value, pack, name)
       case Matchless.LetBool(_, value, in) =>
@@ -136,7 +146,9 @@ class MatchlessInterfaceTest extends munit.FunSuite {
     }
   }
 
-  test("optimized Matchless only inlines imported helpers when implementations are available") {
+  test(
+    "optimized Matchless only inlines imported helpers when implementations are available"
+  ) {
     val helperPack = PackageName.parts("Helper", "Bool")
     val callerPack = PackageName.parts("Caller", "Bool")
     val choose = Identifier.Name("choose")
@@ -170,8 +182,10 @@ class MatchlessInterfaceTest extends munit.FunSuite {
     val combinedPm = helperPm ++ callerPm.toMap.values
 
     Par.withEC {
-      val optimizedWithImpl = CompilationSource.namespace(combinedPm).compiled(())
-      val optimizedIfaceOnly = CompilationSource.namespace(callerPm).compiled(())
+      val optimizedWithImpl =
+        CompilationSource.namespace(combinedPm).compiled(())
+      val optimizedIfaceOnly =
+        CompilationSource.namespace(callerPm).compiled(())
 
       assertEquals(
         containsGlobal(
@@ -189,11 +203,15 @@ class MatchlessInterfaceTest extends munit.FunSuite {
         ),
         true
       )
-      ApplyArgs.recoverTopLevelLambda(optimizedWithImpl(callerPack).toMap.apply(use)) match {
+      ApplyArgs.recoverTopLevelLambda(
+        optimizedWithImpl(callerPack).toMap.apply(use)
+      ) match {
         case Matchless.Lambda(Nil, None, _, Matchless.Literal(lit)) =>
           assertEquals(lit, Lit.fromInt(0))
         case other =>
-          fail(s"expected inlined helper to reduce to a constant-zero lambda, found: $other")
+          fail(
+            s"expected inlined helper to reduce to a constant-zero lambda, found: $other"
+          )
       }
     }
   }

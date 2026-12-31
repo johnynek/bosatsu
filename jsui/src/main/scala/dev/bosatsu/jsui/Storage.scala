@@ -9,8 +9,8 @@ import io.circe.parser.decode
 import io.circe.syntax._
 import scala.collection.immutable.SortedMap
 
-/** A string store with string keys, which is all the page asks of the
-  * browser. Tests supply one that is a plain value.
+/** A string store with string keys, which is all the page asks of the browser.
+  * Tests supply one that is a plain value.
   */
 trait KeyValue[F[_]] {
   def get(key: String): F[Option[String]]
@@ -21,10 +21,10 @@ trait KeyValue[F[_]] {
   def keys: F[List[String]]
 }
 
-/** How a [[Workspace]] is kept: one entry for each branch, and one saying
-  * which branch is current. No entry lists the branches, so none can disagree
-  * with them: a branch is there when its entry is. Typing rewrites only the
-  * branch being typed in, and another page's branches are left alone.
+/** How a [[Workspace]] is kept: one entry for each branch, and one saying which
+  * branch is current. No entry lists the branches, so none can disagree with
+  * them: a branch is there when its entry is. Typing rewrites only the branch
+  * being typed in, and another page's branches are left alone.
   */
 object Storage {
   // Every site under one host shares one store, so the keys say whose they are.
@@ -94,7 +94,11 @@ object Storage {
       // The package to bring to the front is a hint: a project with none, or
       // with one that is not the name of a package, still opens.
       val front =
-        cursor.downField("active").as[String].toOption.flatMap(PackageName.parse)
+        cursor
+          .downField("active")
+          .as[String]
+          .toOption
+          .flatMap(PackageName.parse)
       for {
         named <- filesCursor.as[Map[String, String]]
         files <- named.toList.traverse { case (name, text) =>
@@ -107,7 +111,9 @@ object Storage {
         }
         project <- NonEmptyMap
           .fromMap(SortedMap.from(files))
-          .toRight(DecodingFailure("a branch with no packages", filesCursor.history))
+          .toRight(
+            DecodingFailure("a branch with no packages", filesCursor.history)
+          )
           .map(Project.fromFiles(_, front))
       } yield project
     }
@@ -142,9 +148,9 @@ object Storage {
         store.remove(branchKey(name))
     }
 
-  /** The writes in order. In an `F` that can fail, the first that fails is
-    * the last that is tried: what a later write would remove or point at was
-    * to be there first.
+  /** The writes in order. In an `F` that can fail, the first that fails is the
+    * last that is tried: what a later write would remove or point at was to be
+    * there first.
     */
   def commit[F[_]: Monad](
       store: KeyValue[F],
@@ -163,12 +169,11 @@ object Storage {
   /** What a store had to open.
     *
     * @param saved
-    *   whether the workspace is what the store's branch entries hold. It is
-    *   not when it came from the old snippet or is the starter: loading
-    *   writes nothing, so those are saved with the first change.
+    *   whether the workspace is what the store's branch entries hold. It is not
+    *   when it came from the old snippet or is the starter: loading writes
+    *   nothing, so those are saved with the first change.
     */
-  final case class Loaded(workspace: Workspace, saved: Boolean)
-      derives CanEqual
+  final case class Loaded(workspace: Workspace, saved: Boolean) derives CanEqual
 
   private def loadBranches[F[_]: Monad](
       store: KeyValue[F]
@@ -199,7 +204,9 @@ object Storage {
     store.get(snippetKey).map { entry =>
       entry
         .flatMap(snippetText)
-        .map(text => Workspace.single(BranchName.main, Project.fromSnippet(text)))
+        .map(text =>
+          Workspace.single(BranchName.main, Project.fromSnippet(text))
+        )
     }
 
   /** The saved branches. With none, the old snippet becomes the first branch;

@@ -107,7 +107,7 @@ class Z3ApiTest extends munit.FunSuite {
       case Right(res) =>
         assertEquals(res.status, Z3Api.Status.Sat)
         assertEquals(res.model, None)
-      case Left(err)  =>
+      case Left(err) =>
         fail(s"unexpected error: ${err.message}")
     }
   }
@@ -138,7 +138,7 @@ class Z3ApiTest extends munit.FunSuite {
       case Right(res) =>
         assertEquals(res.status, Z3Api.Status.Sat)
         assertEquals(res.model, None)
-      case Left(err)  =>
+      case Left(err) =>
         fail(s"unexpected error: ${err.message}")
     }
   }
@@ -182,14 +182,22 @@ class Z3ApiTest extends munit.FunSuite {
     val commands = productQuery.script.commands
     assertEquals(
       commands.take(2),
-      Vector[SmtCommand](SetLogic.QF_NIA, SetOption("rlimit", Z3Api.NonlinearResourceLimit))
+      Vector[SmtCommand](
+        SetLogic.QF_NIA,
+        SetOption("rlimit", Z3Api.NonlinearResourceLimit)
+      )
     )
     assertEquals(commands.last, CheckSatUsing("smt"))
     assert(
-      SmtLibRender.renderScript(productQuery.script).contains("(set-option :rlimit 100000)")
+      SmtLibRender
+        .renderScript(productQuery.script)
+        .contains("(set-option :rlimit 100000)")
     )
     assertEquals(
-      Z3Api.run(productQuery.script, parseModel = false, liveRunner).toOption.map(_.status),
+      Z3Api
+        .run(productQuery.script, parseModel = false, liveRunner)
+        .toOption
+        .map(_.status),
       Some(Z3Api.Status.Sat)
     )
     // a linear one has neither
@@ -214,7 +222,9 @@ class Z3ApiTest extends munit.FunSuite {
     assert(Z3Api.run(SmtScript(oneStep), parseModel = false, liveRunner).isLeft)
   }
 
-  test("runAll answers many queries in one run, each with its own declarations") {
+  test(
+    "runAll answers many queries in one run, each with its own declarations"
+  ) {
     var runs = 0
     val counting: Z3Api.RunSmt2 = { smt2 =>
       runs += 1
@@ -234,7 +244,12 @@ class Z3ApiTest extends munit.FunSuite {
     )
     assertEquals(
       Z3Api.runAll(queries, counting),
-      Vector(Z3Api.Status.Sat, Z3Api.Status.Unsat, Z3Api.Status.Sat, Z3Api.Status.Sat).map(Right(_))
+      Vector(
+        Z3Api.Status.Sat,
+        Z3Api.Status.Unsat,
+        Z3Api.Status.Sat,
+        Z3Api.Status.Sat
+      ).map(Right(_))
     )
     assertEquals(runs, 1)
     assertEquals(Z3Api.runAll(Vector.empty, counting), Vector.empty)
@@ -250,9 +265,15 @@ class Z3ApiTest extends munit.FunSuite {
     // z3 fails on the first query, on the last and on one between
     val queries = Vector(trapQuery, sat, undeclared, unsat, trapQuery)
     val alone = queries.map { query =>
-      Z3Api.run(query.script, parseModel = false, liveRunner).toOption.map(_.status)
+      Z3Api
+        .run(query.script, parseModel = false, liveRunner)
+        .toOption
+        .map(_.status)
     }
-    assertEquals(alone, Vector(None, Some(Z3Api.Status.Sat), None, Some(Z3Api.Status.Unsat), None))
+    assertEquals(
+      alone,
+      Vector(None, Some(Z3Api.Status.Sat), None, Some(Z3Api.Status.Unsat), None)
+    )
     assertEquals(Z3Api.runAll(queries, liveRunner).map(_.toOption), alone)
   }
 }

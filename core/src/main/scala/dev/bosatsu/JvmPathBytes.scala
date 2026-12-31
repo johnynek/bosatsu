@@ -5,18 +5,19 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.{Path, Paths}
 
 /** The default Unix provider accepts percent-quoted native bytes in file URIs.
-  * Keep ordinary text on the fast path. A provider which cannot round-trip
-  * an entry must fail the listing rather than silently redirect later IO.
+  * Keep ordinary text on the fast path. A provider which cannot round-trip an
+  * entry must fail the listing rather than silently redirect later IO.
   */
 private[bosatsu] object JvmPathBytes {
   private val windows = Platform.detectOs() eq OsPlatformId.Windows
-  private lazy val utf8 = "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding"))
+  private lazy val utf8 =
+    "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding"))
 
   def toPath(bytes: PredefImpl.BytesValue): Path =
     bytes.data.decodeUtf8Slice(bytes.offset, bytes.len) match {
       case Right(s) if windows || utf8 => Paths.get(s)
-      case _ if windows => throw new CharacterCodingException
-      case _ =>
+      case _ if windows                => throw new CharacterCodingException
+      case _                           =>
         val url = new StringBuilder("file:///")
         val digits = "0123456789ABCDEF"
         var i = 0
@@ -54,16 +55,25 @@ private[bosatsu] object JvmPathBytes {
     var start = bytes.length
     while (start > 0 && bytes(start - 1) != 47) start -= 1
     if (start == 0) bytes
-    else Bytes.unsafeFromArray(
-      java.util.Arrays.copyOfRange(bytes.unsafeReadOnlyView, start, bytes.length)
-    )
+    else
+      Bytes.unsafeFromArray(
+        java.util.Arrays
+          .copyOfRange(bytes.unsafeReadOnlyView, start, bytes.length)
+      )
   }
 
   def child(base: PredefImpl.BytesValue, entry: Path): Bytes = {
     val bytes = fileNameBytes(entry)
-    val prefix = base.len + (if (base.data(base.offset + base.len - 1) == 47) 0 else 1)
+    val prefix =
+      base.len + (if (base.data(base.offset + base.len - 1) == 47) 0 else 1)
     val result = new Array[Byte](prefix + bytes.length)
-    System.arraycopy(base.data.unsafeReadOnlyView, base.offset, result, 0, base.len)
+    System.arraycopy(
+      base.data.unsafeReadOnlyView,
+      base.offset,
+      result,
+      0,
+      base.len
+    )
     if (prefix > base.len) result(base.len) = 47
     System.arraycopy(bytes.unsafeReadOnlyView, 0, result, prefix, bytes.length)
     Bytes.unsafeFromArray(result)
@@ -93,7 +103,9 @@ private[bosatsu] object JvmPathBytes {
         n += 1
       }
       val result = Bytes.unsafeFromArray(java.util.Arrays.copyOf(out, n))
-      if (!toPath(PredefImpl.BytesValue(result, 0, n)).equals(path.toAbsolutePath))
+      if (
+        !toPath(PredefImpl.BytesValue(result, 0, n)).equals(path.toAbsolutePath)
+      )
         throw new CharacterCodingException
       result
     }

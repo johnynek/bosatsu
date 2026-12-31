@@ -7,23 +7,29 @@ import org.typelevel.paiges.Doc
 
 /** Versioned package metadata, independent of the EDN and JSON IR formats. */
 private[tool] object ShowSummary {
-  private final case class Binding(name: Identifier.Bindable, tpe: Type) {
+  final private case class Binding(name: Identifier.Bindable, tpe: Type) {
     def spelling: String = name.sourceCodeRepr
 
     // Optimized expressions can retain source type-variable names while
     // interfaces and unoptimized expressions use canonical binders.
     private def signatureType: String =
-      Type.fullyResolvedDocument.document(tpe.normalize).renderWideStream.mkString
+      Type.fullyResolvedDocument
+        .document(tpe.normalize)
+        .renderWideStream
+        .mkString
 
     def signature: String = s"$spelling: $signatureType"
 
     def fields: List[(String, Json)] =
-      List("name" -> Json.JString(spelling), "type" -> Json.JString(signatureType))
+      List(
+        "name" -> Json.JString(spelling),
+        "type" -> Json.JString(signatureType)
+      )
   }
 
-  private final case class Roles(test: Option[Binding], main: Option[Binding])
+  final private case class Roles(test: Option[Binding], main: Option[Binding])
 
-  private final case class Summary(
+  final private case class Summary(
       name: PackageName,
       exports: List[Binding],
       roles: Option[Roles]
@@ -34,32 +40,38 @@ private[tool] object ShowSummary {
 
     private def roleJson(role: Option[Binding]): Json =
       role match {
-        case None => Json.JNull
+        case None        => Json.JNull
         case Some(value) =>
-          val publicName = exportedAs(value).fold[Json](Json.JNull)(Json.JString(_))
+          val publicName =
+            exportedAs(value).fold[Json](Json.JNull)(Json.JString(_))
           Json.JObject(value.fields :+ ("exported_as" -> publicName))
       }
 
     def json: Json =
-      Json.JObject(List(
-        "package" -> Json.JString(name.asString),
-        "exports" -> Json.JArray(exports.toVector.map(v => Json.JObject(v.fields))),
-        "interface_only" -> Json.JBool(roles.isEmpty),
-        "test" -> roleJson(roles.flatMap(_.test)),
-        "main" -> roleJson(roles.flatMap(_.main))
-      ))
+      Json.JObject(
+        List(
+          "package" -> Json.JString(name.asString),
+          "exports" -> Json.JArray(
+            exports.toVector.map(v => Json.JObject(v.fields))
+          ),
+          "interface_only" -> Json.JBool(roles.isEmpty),
+          "test" -> roleJson(roles.flatMap(_.test)),
+          "main" -> roleJson(roles.flatMap(_.main))
+        )
+      )
 
     def doc: Doc = {
       def role(label: String, select: Roles => Option[Binding]): Doc = {
         val description = roles match {
-          case None => "unavailable (interface only)"
+          case None          => "unavailable (interface only)"
           case Some(entries) =>
             select(entries) match {
-              case None => "none"
+              case None        => "none"
               case Some(value) =>
                 val visibility = exportedAs(value) match {
                   case None => "private"
-                  case Some(publicName) if publicName == value.spelling => "exported"
+                  case Some(publicName) if publicName == value.spelling =>
+                    "exported"
                   case Some(publicName) => s"exported as $publicName"
                 }
                 s"${value.signature} ($visibility)"
@@ -77,15 +89,22 @@ private[tool] object ShowSummary {
     }
   }
 
-  private def sortedExports(exports: Map[Identifier.Bindable, Type]): List[Binding] =
-    exports.iterator.map { case (name, tpe) => Binding(name, tpe) }.toList
+  private def sortedExports(
+      exports: Map[Identifier.Bindable, Type]
+  ): List[Binding] =
+    exports.iterator
+      .map { case (name, tpe) => Binding(name, tpe) }
+      .toList
       .sortBy(_.spelling)
 
   private def summarize(
       pack: Package.Typed[Any]
   ): Either[CliException.Basic, Summary] =
-    Package.testEntry(pack)
-      .leftMap(err => CliException.Basic(s"invalid test discovery:\n${err.message}"))
+    Package
+      .testEntry(pack)
+      .leftMap(err =>
+        CliException.Basic(s"invalid test discovery:\n${err.message}")
+      )
       .map { test =>
         val roles = Roles(
           test.map(e => Binding(e.bindable, e.expr.getType)),
@@ -93,7 +112,11 @@ private[tool] object ShowSummary {
             Binding(name, expr.getType)
           }
         )
-        Summary(pack.name, sortedExports(Package.exportedValues(pack.exports)), Some(roles))
+        Summary(
+          pack.name,
+          sortedExports(Package.exportedValues(pack.exports)),
+          Some(roles)
+        )
       }
 
   def output[P](
@@ -105,12 +128,19 @@ private[tool] object ShowSummary {
     // A dependency can supply both its interface and its implementation.
     // Only the latter has the complete list of test and main candidates.
     val implemented = packs.iterator.map(_.name).toSet
-    val interfaceOnly = interfaces.filterNot(i => implemented(i.name)).groupBy(_.name)
+    val interfaceOnly =
+      interfaces.filterNot(i => implemented(i.name)).groupBy(_.name)
     for {
       full <- packs.sortBy(_.name).traverse(summarize)
       partial <- interfaceOnly.toList.sortBy(_._1).traverse {
         case (name, iface :: Nil) =>
-          Right(Summary(name, sortedExports(Package.exportedValues(iface.exports)), None))
+          Right(
+            Summary(
+              name,
+              sortedExports(Package.exportedValues(iface.exports)),
+              None
+            )
+          )
         case (name, _) =>
           Left(CliException.Basic(s"duplicate interfaces for ${name.asString}"))
       }
@@ -118,10 +148,12 @@ private[tool] object ShowSummary {
       val summaries = (full ::: partial).sortBy(_.name)
       if (json)
         Output.JsonOutput(
-          Json.JObject(List(
-            "schema_version" -> Json.JNumberStr("1"),
-            "packages" -> Json.JArray(summaries.toVector.map(_.json))
-          )),
+          Json.JObject(
+            List(
+              "schema_version" -> Json.JNumberStr("1"),
+              "packages" -> Json.JArray(summaries.toVector.map(_.json))
+            )
+          ),
           path
         )
       else

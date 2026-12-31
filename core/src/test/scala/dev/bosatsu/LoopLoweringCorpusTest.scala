@@ -10,12 +10,12 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import scala.concurrent.duration.DurationInt
 
-/** Runs one recursive function written in every combination of the things
-  * loop lowering has to handle, with the lowering and without it.
+/** Runs one recursive function written in every combination of the things loop
+  * lowering has to handle, with the lowering and without it.
   *
-  * A tree comparison says the lowering gave the shape somebody expected.
-  * This says the shape computes the right answer: a rewrite that reads a
-  * stale value, or drops a call, gives a different number here.
+  * A tree comparison says the lowering gave the shape somebody expected. This
+  * says the shape computes the right answer: a rewrite that reads a stale
+  * value, or drops a call, gives a different number here.
   */
 class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   import LoopLoweringCorpusTest.*
@@ -30,7 +30,7 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
 
   // One compile of the corpus. It also checks the kinds: a `loop` that is
   // not one is an error, and so is a `recur` that could be a `loop`.
-  private final class Build(options: CompileOptions) {
+  final private class Build(options: CompileOptions) {
     lazy val pm: PackageMap.Compiled = {
       val parsed = Parser.unsafeParse(Package.parser, source)
       val locations = LocationMap(source)
@@ -123,7 +123,9 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
   ): TypedExpr[Region] =
     pm.toMap(packageName)
       .lets
-      .collectFirst { case (name, _, te) if name.sourceCodeRepr == d.name => te }
+      .collectFirst {
+        case (name, _, te) if name.sourceCodeRepr == d.name => te
+      }
       .getOrElse(fail(s"no ${d.name} in the corpus"))
 
   // The names of the top-level lets with a lambda that still calls itself.
@@ -158,15 +160,22 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
     // Far more calls than the stack holds. On Scala.js the loops that are not
     // lowered already overflow it at 1,000.
     val calls = if (Platform.isScalaJvm) 100000 else 20000
-    val in = Input(BigInt(3), BigInt(-2), List.tabulate(calls)(i => BigInt(i % 10)))
+    val in =
+      Input(BigInt(3), BigInt(-2), List.tabulate(calls)(i => BigInt(i % 10)))
     assertModel(lowered.deep, loops, in, "with lowering")
   }
 
   test("issue 2820: long tail runs between non-tail calls reuse the frame") {
     // Each odd item leaves an addition pending. The even items between
     // them make far more calls than the stack holds.
-    val items = List.tabulate(40000)(i => BigInt(if (i % 10000 == 0) 3 else i % 5 * 2))
-    assertModel(lowered.mixed, mixed, Input(BigInt(3), BigInt(-2), items), "mixed")
+    val items =
+      List.tabulate(40000)(i => BigInt(if (i % 10000 == 0) 3 else i % 5 * 2))
+    assertModel(
+      lowered.mixed,
+      mixed,
+      Input(BigInt(3), BigInt(-2), items),
+      "mixed"
+    )
   }
 
   test("issue 2820: normalization keeps mixed recursion on an earlier group") {
@@ -190,7 +199,8 @@ def local(items: List[Int], bias: Int) -> Int:
 main = local(range(20000), 7)
 """
       TestUtils.checkMatchless(program) { binds =>
-        val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
+        val expr =
+          binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
         assert(LoopLoweringEvidence.selfCalling(expr).nonEmpty, step)
         assert(hasWhile(expr), step)
       }
@@ -199,7 +209,9 @@ main = local(range(20000), 7)
 
     check("go(t, Box(x))(id, acc.add(h))")
     check("(go(t, Box(x)): (forall b. b -> b, Int) -> Int)(id, acc.add(h))")
-    check("((g: forall b. b -> b, n: Int) -> go(t, Box(x))(g, n))(id, acc.add(h))")
+    check(
+      "((g: forall b. b -> b, n: Int) -> go(t, Box(x))(g, n))(id, acc.add(h))"
+    )
   }
 
   test("typed lowering makes a loop of every tail call it can type") {
@@ -222,13 +234,19 @@ main = local(range(20000), 7)
       case _                  => false
     }
 
-  test("issue 2820: only mixed definitions have both a while and a recursive call") {
+  test(
+    "issue 2820: only mixed definitions have both a while and a recursive call"
+  ) {
     List(lowered, onlyLowered).foreach { build =>
       val defs = LoopLoweringEvidence.matchless(build.pm)(packageName).toMap
       all.foreach { d =>
         val expr = defs(Identifier.Name(d.name))
         assertEquals(hasWhile(expr), d.calls != Calls.NonTail, d.name)
-        assertEquals(LoopLoweringEvidence.selfCalling(expr).nonEmpty, !d.isLoop, d.name)
+        assertEquals(
+          LoopLoweringEvidence.selfCalling(expr).nonEmpty,
+          !d.isLoop,
+          d.name
+        )
       }
       val report = LoopLoweringEvidence.report(build.pm)
       assertEquals(report.notLoops, Nil)
@@ -285,23 +303,27 @@ object LoopLoweringCorpusTest {
       items <- Gen.choose(0, 12).flatMap(Gen.listOfN(_, Gen.choose(0, 9)))
     } yield Input(BigInt(step), BigInt(bias), items.map(BigInt(_)))
 
-  /** One recursive definition over (step, acc, rest), in source as `source`
-    * and in Scala as `model`.
+  /** One recursive definition over (step, acc, rest), in source as `source` and
+    * in Scala as `model`.
     *
     * With an even item h it calls itself with h as the step and acc plus h
     * times the old step, with an odd one it keeps the step and takes h from
-    * acc. So a value that should have changed and did not shows in the
-    * result.
+    * acc. So a value that should have changed and did not shows in the result.
     *
-    * @param groups how the parameters are split into groups
-    * @param calls which recursive calls are tail calls
-    * @param leadingLet whether a let before the match reads acc, so it has to
-    *   be computed again on every call
-    * @param nested whether it is a def inside another one whose parameter
-    *   bias it reads
-    * @param guard whether the two calls are two branches with a guard or the
-    *   two sides of an if
-    * @param poly what it does with a type parameter
+    * @param groups
+    *   how the parameters are split into groups
+    * @param calls
+    *   which recursive calls are tail calls
+    * @param leadingLet
+    *   whether a let before the match reads acc, so it has to be computed again
+    *   on every call
+    * @param nested
+    *   whether it is a def inside another one whose parameter bias it reads
+    * @param guard
+    *   whether the two calls are two branches with a guard or the two sides of
+    *   an if
+    * @param poly
+    *   what it does with a type parameter
     */
   final case class RecDef(
       groups: Groups,
@@ -327,8 +349,8 @@ object LoopLoweringCorpusTest {
     // Type-changing calls must wait for erasure, for any number of groups.
     val isLoop: Boolean = calls == Calls.Tail
 
-    /** Whether typed lowering leaves a loop: it has a tail call to make one
-      * of, and the types to do it.
+    /** Whether typed lowering leaves a loop: it has a tail call to make one of,
+      * and the types to do it.
       */
     val typedLoop: Boolean =
       calls != Calls.NonTail && poly != Poly.Recursive
@@ -345,8 +367,8 @@ object LoopLoweringCorpusTest {
     private def recursiveCall(step: String, acc: String): String = {
       val first =
         poly match {
-          case Poly.Mono      => step
-          case Poly.Generic   => s"$step, x, show"
+          case Poly.Mono    => step
+          case Poly.Generic => s"$step, x, show"
           // a new function each time: one that called the old show would
           // be as deep as the list is long
           case Poly.Recursive => s"$step, Box(x), (_ -> h)"
@@ -416,8 +438,8 @@ object LoopLoweringCorpusTest {
     def call: String =
       if (nested) s"$name(step, bias, xs)" else firstCall
 
-    /** What `call` computes. The calls that are not tail calls are done
-      * after the base case, last call first.
+    /** What `call` computes. The calls that are not tail calls are done after
+      * the base case, last call first.
       */
     def model(in: Input): BigInt = {
       val start = Model(in.step, BigInt(0), in.step * 3, Nil)
@@ -450,7 +472,7 @@ object LoopLoweringCorpusTest {
 
   // The arguments of the call in progress, what show(x) is now, and what is
   // still to be done with the result of each call that is not a tail call.
-  private final case class Model(
+  final private case class Model(
       step: BigInt,
       acc: BigInt,
       shown: BigInt,

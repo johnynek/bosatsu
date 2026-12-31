@@ -161,15 +161,19 @@ object ShowCommand {
             enableGlobalInlining = true
           )
 
-        ShowSupport.matchlessShowValue(selectedPacks, request, pack => {
-          val scope = namespace.depFor(namespace.rootKey, pack.name)
-          val lets =
-            compiled
-              .get(scope)
-              .flatMap(_.get(pack.name))
-              .getOrElse(Nil)
-          defsInOriginalOrder(pack, lets)
-        })
+        ShowSupport.matchlessShowValue(
+          selectedPacks,
+          request,
+          pack => {
+            val scope = namespace.depFor(namespace.rootKey, pack.name)
+            val lets =
+              compiled
+                .get(scope)
+                .flatMap(_.get(pack.name))
+                .getOrElse(Nil)
+            defsInOriginalOrder(pack, lets)
+          }
+        )
       } else {
         val compiled =
           FromTypedExpr.compile(
@@ -178,8 +182,10 @@ object ShowCommand {
             localPassOptions
           )
 
-        ShowSupport.matchlessShowValue(selectedPacks, request, pack =>
-          defsInOriginalOrder(pack, compiled.getOrElse(pack.name, Nil))
+        ShowSupport.matchlessShowValue(
+          selectedPacks,
+          request,
+          pack => defsInOriginalOrder(pack, compiled.getOrElse(pack.name, Nil))
         )
       }
     }
@@ -235,7 +241,8 @@ object ShowCommand {
       Opts
         .flag(
           "no-opt",
-          help = "disable all typed passes to inspect the unoptimized typed pipeline"
+          help =
+            "disable all typed passes to inspect the unoptimized typed pipeline"
         )
         .orFalse,
       commonOpts.outputPathOpt.orNone,
@@ -293,8 +300,10 @@ object ShowCommand {
               errColor
             )
             packs1 =
-              if (request.mode == ShowSupport.Mode.Summary &&
-                  request.selection.hasFullPackage(PackageName.PredefName)) packs0
+              if (
+                request.mode == ShowSupport.Mode.Summary &&
+                request.selection.hasFullPackage(PackageName.PredefName)
+              ) packs0
               else packs0.filterNot(_.name.isPredef)
             selectedInterfaces =
               ShowSelection.selectInterfaces(interfaces, request.selection)

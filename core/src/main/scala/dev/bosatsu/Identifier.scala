@@ -177,7 +177,6 @@ object Identifier {
       freshPrefixedSyntheticIterator(prefix, avoid.apply)
   }
 
-
   implicit def document[A <: Identifier]: Document[A] =
     Document.instance[A](i => Doc.text(i.sourceCodeRepr))
 

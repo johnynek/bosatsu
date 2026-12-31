@@ -34,7 +34,7 @@ class JvmTerminalTest extends munit.FunSuite {
   private def errorTag(prog: Value): Int =
     UnownedEffect(prog) match {
       case Left(err: SumValue) => err.variant
-      case other               => fail(s"expected an IOError, found: ${other.show}")
+      case other => fail(s"expected an IOError, found: ${other.show}")
     }
 
   private def isTerminal(h: Value, console: () => Boolean): Value =
@@ -50,14 +50,17 @@ class JvmTerminalTest extends munit.FunSuite {
     PredefImpl.prog_flat_map(prog, fn1(next))
 
   private def right(v: Value): Value = SumValue(1, ProductValue.single(v))
-  private def left(tag: Int): Value = SumValue(0, ProductValue.single(VInt(tag)))
+  private def left(tag: Int): Value =
+    SumValue(0, ProductValue.single(VInt(tag)))
 
   // The standard handles as one run sees them, each as right(is_terminal)
   // or left(the IOError's tag), with the console saying it is a terminal.
   private val askStandardHandles: Value = {
     def attempt(h: Value): Value =
       PredefImpl.prog_recover(
-        bind(isTerminal(h, terminal))(answer => PredefImpl.prog_pure(right(answer))),
+        bind(isTerminal(h, terminal))(answer =>
+          PredefImpl.prog_pure(right(answer))
+        ),
         fn1(err => PredefImpl.prog_pure(left(err.asSum.variant)))
       )
     bind(attempt(PredefImpl.core_stdin)) { in =>
@@ -85,7 +88,9 @@ class JvmTerminalTest extends munit.FunSuite {
     assertEquals(next.map(_(Collections.emptyIterator[String]())), Some(false))
   }
 
-  test("the console is a terminal only when it is there, can be asked and says so") {
+  test(
+    "the console is a terminal only when it is there, can be asked and says so"
+  ) {
     val says: Option[String => Boolean] = Some(_ == "terminal")
     assert(JvmTerminal.consoleIsTerminal(Some("terminal"), says))
     assert(!JvmTerminal.consoleIsTerminal(Some("redirected"), says))
@@ -96,24 +101,47 @@ class JvmTerminalTest extends munit.FunSuite {
     assert(!JvmTerminal.consoleIsTerminal[String](None, None))
   }
 
-  test("stdin and stdout of the process are terminals when the console is one") {
-    assertEquals(success(isTerminal(PredefImpl.core_stdin, terminal)), True: Value)
-    assertEquals(success(isTerminal(PredefImpl.core_stdout, terminal)), True: Value)
+  test(
+    "stdin and stdout of the process are terminals when the console is one"
+  ) {
+    assertEquals(
+      success(isTerminal(PredefImpl.core_stdin, terminal)),
+      True: Value
+    )
+    assertEquals(
+      success(isTerminal(PredefImpl.core_stdout, terminal)),
+      True: Value
+    )
   }
 
-  test("a console that is not a terminal does not say which of the two was redirected") {
-    assertEquals(errorTag(isTerminal(PredefImpl.core_stdin, redirected)), ioErrUnsupported)
-    assertEquals(errorTag(isTerminal(PredefImpl.core_stdout, redirected)), ioErrUnsupported)
+  test(
+    "a console that is not a terminal does not say which of the two was redirected"
+  ) {
+    assertEquals(
+      errorTag(isTerminal(PredefImpl.core_stdin, redirected)),
+      ioErrUnsupported
+    )
+    assertEquals(
+      errorTag(isTerminal(PredefImpl.core_stdout, redirected)),
+      ioErrUnsupported
+    )
   }
 
   test("the console says nothing about stderr") {
-    assertEquals(errorTag(isTerminal(PredefImpl.core_stderr, unasked)), ioErrUnsupported)
+    assertEquals(
+      errorTag(isTerminal(PredefImpl.core_stderr, unasked)),
+      ioErrUnsupported
+    )
   }
 
   test("terminal_size has no answer for the standard handles of the process") {
-    List(PredefImpl.core_stdin, PredefImpl.core_stdout, PredefImpl.core_stderr).foreach { h =>
-      assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrUnsupported)
-    }
+    List(PredefImpl.core_stdin, PredefImpl.core_stdout, PredefImpl.core_stderr)
+      .foreach { h =>
+        assertEquals(
+          errorTag(PredefImpl.prog_core_terminal_size(h)),
+          ioErrUnsupported
+        )
+      }
   }
 
   test("a run that reads a string has no terminal on its standard handles") {
@@ -122,8 +150,14 @@ class JvmTerminalTest extends munit.FunSuite {
       PredefImpl.runProg(askStandardHandles, "input").result,
       Right(Tuple(no, no, no))
     )
-    val sizes = List(PredefImpl.core_stdin, PredefImpl.core_stdout, PredefImpl.core_stderr)
-      .map(h => PredefImpl.runProg(PredefImpl.prog_core_terminal_size(h), "").result)
+    val sizes = List(
+      PredefImpl.core_stdin,
+      PredefImpl.core_stdout,
+      PredefImpl.core_stderr
+    )
+      .map(h =>
+        PredefImpl.runProg(PredefImpl.prog_core_terminal_size(h), "").result
+      )
     assertEquals(sizes, List.fill(3)(Right(VOption.none)))
   }
 
@@ -140,10 +174,16 @@ class JvmTerminalTest extends munit.FunSuite {
     try {
       val h = success(PredefImpl.prog_core_open_file(pathValue(path), readMode))
       assertEquals(errorTag(isTerminal(h, unasked)), ioErrUnsupported)
-      assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrUnsupported)
+      assertEquals(
+        errorTag(PredefImpl.prog_core_terminal_size(h)),
+        ioErrUnsupported
+      )
       val _ = success(PredefImpl.prog_core_close(h))
       assertEquals(errorTag(isTerminal(h, unasked)), ioErrBadFileDescriptor)
-      assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrBadFileDescriptor)
+      assertEquals(
+        errorTag(PredefImpl.prog_core_terminal_size(h)),
+        ioErrBadFileDescriptor
+      )
     } finally Files.delete(path)
   }
 
@@ -153,10 +193,16 @@ class JvmTerminalTest extends munit.FunSuite {
       UnownedEffect(PredefImpl.prog_core_open_dir(pathValue(dir))) match {
         case Right(h) =>
           assertEquals(success(isTerminal(h, unasked)), False: Value)
-          assertEquals(success(PredefImpl.prog_core_terminal_size(h)), VOption.none)
+          assertEquals(
+            success(PredefImpl.prog_core_terminal_size(h)),
+            VOption.none
+          )
           val _ = success(PredefImpl.prog_core_close(h))
           assertEquals(errorTag(isTerminal(h, unasked)), ioErrBadFileDescriptor)
-          assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrBadFileDescriptor)
+          assertEquals(
+            errorTag(PredefImpl.prog_core_terminal_size(h)),
+            ioErrBadFileDescriptor
+          )
         case Left(err) =>
           // The macOS JDK can lack SecureDirectoryStream.
           assertEquals(err.asSum.variant, ioErrUnsupported)
@@ -168,7 +214,13 @@ class JvmTerminalTest extends munit.FunSuite {
     if (Platform.detectOs() ne OsPlatformId.Windows) {
       val spawned = success(
         JvmCommands.spawnPrepared(
-          Tuple(Str("/bin/sh"), VList(List(Str("-c"), Str("cat"))), VOption.none, False, VList(Nil)),
+          Tuple(
+            Str("/bin/sh"),
+            VList(List(Str("-c"), Str("cat"))),
+            VOption.none,
+            False,
+            VList(Nil)
+          ),
           Tuple(pipe, pipe, discard)
         )
       ).asProduct
@@ -178,13 +230,22 @@ class JvmTerminalTest extends munit.FunSuite {
           case (VOption(Some(input)), VOption(Some(output))) =>
             List(input, output).foreach { h =>
               assertEquals(success(isTerminal(h, unasked)), False: Value)
-              assertEquals(success(PredefImpl.prog_core_terminal_size(h)), VOption.none)
+              assertEquals(
+                success(PredefImpl.prog_core_terminal_size(h)),
+                VOption.none
+              )
             }
             // Closing its stdin ends cat.
             List(input, output).foreach { h =>
               val _ = success(PredefImpl.prog_core_close(h))
-              assertEquals(errorTag(isTerminal(h, unasked)), ioErrBadFileDescriptor)
-              assertEquals(errorTag(PredefImpl.prog_core_terminal_size(h)), ioErrBadFileDescriptor)
+              assertEquals(
+                errorTag(isTerminal(h, unasked)),
+                ioErrBadFileDescriptor
+              )
+              assertEquals(
+                errorTag(PredefImpl.prog_core_terminal_size(h)),
+                ioErrBadFileDescriptor
+              )
             }
           case other => fail(s"expected two pipes, found: ${other.show}")
         }
@@ -197,6 +258,9 @@ class JvmTerminalTest extends munit.FunSuite {
 
   test("is_terminal rejects a value that is not a handle") {
     assertEquals(errorTag(isTerminal(UnitValue, unasked)), ioErrInvalidArgument)
-    assertEquals(errorTag(PredefImpl.prog_core_terminal_size(UnitValue)), ioErrInvalidArgument)
+    assertEquals(
+      errorTag(PredefImpl.prog_core_terminal_size(UnitValue)),
+      ioErrInvalidArgument
+    )
   }
 }

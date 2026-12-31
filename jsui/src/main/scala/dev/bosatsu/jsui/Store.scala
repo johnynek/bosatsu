@@ -38,9 +38,9 @@ final class Store(buildInfo: CompilerBuildInfo, browser: Browser) {
         } yield ()
     }
 
-  /** The saved workspace. Opening it writes nothing: what is not in storage
-    * yet is owed to it. When storage cannot be read, the page opens on the
-    * starter, says so, and saves nothing.
+  /** The saved workspace. Opening it writes nothing: what is not in storage yet
+    * is owed to it. When storage cannot be read, the page opens on the starter,
+    * says so, and saves nothing.
     */
   val initialState: IO[State] =
     Storage.load(browser.storage).attempt.map {

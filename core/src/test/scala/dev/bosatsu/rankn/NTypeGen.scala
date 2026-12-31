@@ -237,19 +237,26 @@ object NTypeGen {
   /** An exists directly over a forall, such as `exists b. forall a. (a, b)`,
     * which is not the same type as the forall over the exists.
     */
-  def genExistsOverForAll(d: Int, genC: Option[Gen[Type.Const]]): Gen[Type.Exists] =
+  def genExistsOverForAll(
+      d: Int,
+      genC: Option[Gen[Type.Const]]
+  ): Gen[Type.Exists] =
     for {
       fa <- genForAll(d, genC)
       free = Type.freeBoundTyVars(fa :: Nil)
       qs <- NonEmptyList.fromList(free) match {
         case Some(nel) => genQuantifiersFromFree(nel)
-        case None      => genQuantifiersFromFree(NonEmptyList.one(Type.Var.Bound("unused")))
+        case None      =>
+          genQuantifiersFromFree(NonEmptyList.one(Type.Var.Bound("unused")))
       }
     } yield Type.exists(qs, fa)
 
   lazy val genQuant: Gen[TypedExpr.Quantification] =
     genQuantifiers(genBound).flatMap { vars =>
-      Gen.oneOf(TypedExpr.Quantification.ForAll(vars), TypedExpr.Quantification.Exists(vars))
+      Gen.oneOf(
+        TypedExpr.Quantification.ForAll(vars),
+        TypedExpr.Quantification.Exists(vars)
+      )
     }
 
   def genTypeRho(d: Int, genC: Option[Gen[Type.Const]]): Gen[Type.Rho] = {
@@ -286,7 +293,15 @@ object NTypeGen {
       Gen.frequency(
         (2, recurse),
         (1, genApply),
-        (1, Gen.oneOf(genForAll(d, genC), genExists(d, genC), genExistsOverForAll(d, genC), genQ))
+        (
+          1,
+          Gen.oneOf(
+            genForAll(d, genC),
+            genExists(d, genC),
+            genExistsOverForAll(d, genC),
+            genQ
+          )
+        )
       )
     }
 

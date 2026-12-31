@@ -123,7 +123,11 @@ lazy val reservedNamesDigest =
 ThisBuild / reservedNamesDigest := Def.uncached {
   val root = (ThisBuild / baseDirectory).value
   val sourceRoots =
-    List("core/src/main/scala", "core/.jvm/src/main/scala", "core/.js/src/main/scala")
+    List(
+      "core/src/main/scala",
+      "core/.jvm/src/main/scala",
+      "core/.js/src/main/scala"
+    )
   val namingSources =
     sourceRoots
       .flatMap(r => ((root / r) ** "*.scala").get())
@@ -153,7 +157,9 @@ lazy val coreMacroInputPaths = List(
 )
 
 lazy val coreMacroInputDigest =
-  taskKey[Digest]("Hash of the repo files that core's macros read at compile time")
+  taskKey[Digest](
+    "Hash of the repo files that core's macros read at compile time"
+  )
 
 ThisBuild / coreMacroInputDigest := Def.uncached(
   repoFilesDigest((ThisBuild / baseDirectory).value, coreMacroInputPaths)
@@ -168,7 +174,9 @@ lazy val nodeVersion =
   taskKey[String]("Version of the Node.js that runs the Scala.js tests")
 
 lazy val jsTestRuntimeDigest =
-  taskKey[Digest]("Hash of the linker settings and Node.js version JS tests run with")
+  taskKey[Digest](
+    "Hash of the linker settings and Node.js version JS tests run with"
+  )
 
 ThisBuild / nodeVersion := Def.uncached(
   Try(Seq("node", "--version").!!.trim).getOrElse("unknown")
@@ -277,20 +285,23 @@ lazy val docs = (project in file("docs"))
           |""".stripMargin
       def rewriteMarkdownLinksToHtml(content: String): String = {
         val linkPattern = raw"\]\(([^)]+)\)".r
-        linkPattern.replaceAllIn(content, m => {
-          val target = m.group(1)
-          val hashIdx = target.indexOf('#')
-          val (path, suffix) =
-            if (hashIdx >= 0) {
-              (target.substring(0, hashIdx), target.substring(hashIdx))
-            } else (target, "")
+        linkPattern.replaceAllIn(
+          content,
+          m => {
+            val target = m.group(1)
+            val hashIdx = target.indexOf('#')
+            val (path, suffix) =
+              if (hashIdx >= 0) {
+                (target.substring(0, hashIdx), target.substring(hashIdx))
+              } else (target, "")
 
-          if (path.endsWith(".md") && !path.contains("://")) {
-            s"](${path.stripSuffix(".md")}.html$suffix)"
-          } else {
-            m.matched
+            if (path.endsWith(".md") && !path.contains("://")) {
+              s"](${path.stripSuffix(".md")}.html$suffix)"
+            } else {
+              m.matched
+            }
           }
-        })
+        )
       }
 
       // Paradox builds a second set of anchors for its outline, folding case
@@ -304,17 +315,21 @@ lazy val docs = (project in file("docs"))
         val seen = scala.collection.mutable.Set.empty[String]
         var id = ""
         def heading(line: String, title: String): String = {
-          val key = punctuation.replaceAllIn(title.toLowerCase(java.util.Locale.ROOT), "-")
+          val key = punctuation
+            .replaceAllIn(title.toLowerCase(java.util.Locale.ROOT), "-")
           if (seen.add(key)) line else s"$line <!-- $id -->"
         }
-        content.linesIterator.map {
-          case line @ entry(anchor) =>
-            id = anchor
-            line
-          case line @ symbol(title) => heading(line, title)
-          case "#### Constructors"  => heading("#### Constructors", "Constructors")
-          case line => line
-        }.mkString("\n") + "\n"
+        content.linesIterator
+          .map {
+            case line @ entry(anchor) =>
+              id = anchor
+              line
+            case line @ symbol(title) => heading(line, title)
+            case "#### Constructors"  =>
+              heading("#### Constructors", "Constructors")
+            case line => line
+          }
+          .mkString("\n") + "\n"
       }
 
       // Ensure bosatsuj has an up-to-date CLI assembly before generating docs.
@@ -351,7 +366,8 @@ lazy val docs = (project in file("docs"))
       }
 
       val markdownFiles =
-        (paradoxGeneratedRoot ** "*.md").get()
+        (paradoxGeneratedRoot ** "*.md")
+          .get()
           .filterNot(_.getName == "index.md")
 
       val packages = markdownFiles.map { file =>
@@ -363,7 +379,9 @@ lazy val docs = (project in file("docs"))
       }.sorted
       val predef = "Bosatsu/Predef"
       if (!packages.contains(predef) || packages.size < 2) {
-        sys.error("expected Predef and exported core_alpha packages in generated docs")
+        sys.error(
+          "expected Predef and exported core_alpha packages in generated docs"
+        )
       }
 
       val groups = packages
@@ -375,13 +393,12 @@ lazy val docs = (project in file("docs"))
               "Bosatsu/Lazy" =>
             "Effects and evaluation"
           case "Bosatsu/Json" | "Bosatsu/Proto/Wire" => "JSON and protobuf"
-          case _                                     => "Data types and collections"
+          case _ => "Data types and collections"
         }
         .toSeq
         .sortBy(_._1)
-      val tocLinkLines = (predef +: groups.flatMap(_._2)).map(name =>
-        s"* [$name]($name.md)"
-      )
+      val tocLinkLines =
+        (predef +: groups.flatMap(_._2)).map(name => s"* [$name]($name.md)")
       val sections = groups.map { case (heading, names) =>
         val links = names.map(name => s"* [$name]($name.html)")
         s"## $heading\n\n${links.mkString("\n")}"
@@ -409,7 +426,9 @@ lazy val docs = (project in file("docs"))
         val markdown = disambiguateApiHeadings(IO.read(file))
         IO.write(
           file,
-          disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(markdown)
+          disableParadoxSourceMarkdownLink + rewriteMarkdownLinksToHtml(
+            markdown
+          )
         )
       }
       IO.write(
@@ -477,7 +496,11 @@ lazy val docs = (project in file("docs"))
         }
       }
       val repoRoot = (LocalRootProject / baseDirectory).value
-      val indexDocs = Seq("python3", "scripts/docs_search.py", paradoxSiteRoot.getAbsolutePath)
+      val indexDocs = Seq(
+        "python3",
+        "scripts/docs_search.py",
+        paradoxSiteRoot.getAbsolutePath
+      )
       if (Process(indexDocs, repoRoot).! != 0) {
         sys.error("failed to build documentation search index")
       }
@@ -739,9 +762,15 @@ lazy val predefBootstrap =
           val classpath = (Compile / fullClasspath).value.map { entry =>
             fileConverter.toPath(entry.data)
           }
-          val output = target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
+          val output =
+            target.value / "predef-snapshot" / "PrecompiledPredefData.scala"
           (Compile / runner).value
-            .run("dev.bosatsu.GeneratePredef", classpath, Seq(output.getAbsolutePath), streams.value.log)
+            .run(
+              "dev.bosatsu.GeneratePredef",
+              classpath,
+              Seq(output.getAbsolutePath),
+              streams.value.log
+            )
             .get
           output
         }
@@ -788,14 +817,16 @@ lazy val coreJS =
 
 coreJVM / generatePredefSources := Def.uncached {
   val snapshot = (predefBootstrap / generatePredef).value
-  val output = (coreJVM / Compile / sourceManaged).value / "predef" / snapshot.getName
+  val output =
+    (coreJVM / Compile / sourceManaged).value / "predef" / snapshot.getName
   IO.copyFile(snapshot, output, preserveLastModified = true)
   Seq(output)
 }
 
 coreJS / generatePredefSources := Def.uncached {
   val snapshot = (predefBootstrap / generatePredef).value
-  val output = (coreJS / Compile / sourceManaged).value / "predef" / snapshot.getName
+  val output =
+    (coreJS / Compile / sourceManaged).value / "predef" / snapshot.getName
   IO.copyFile(snapshot, output, preserveLastModified = true)
   Seq(output)
 }
@@ -907,13 +938,21 @@ lazy val jsuiJS = jsui.js
 
 jsuiJS / generateCoreAlpha := Def.uncached {
   val converter = (Global / Keys.fileConverter).value
-  val cp = (jsuiBundle / Compile / fullClasspath).value.map(entry => converter.toPath(entry.data))
+  val cp = (jsuiBundle / Compile / fullClasspath).value.map(entry =>
+    converter.toPath(entry.data)
+  )
   val workspace = (ThisBuild / baseDirectory).value / "test_workspace"
-  val output = (jsuiJS / Compile / sourceManaged).value / "core-alpha" / "CoreAlphaData.scala"
+  val output =
+    (jsuiJS / Compile / sourceManaged).value / "core-alpha" / "CoreAlphaData.scala"
   val inputs = Seq(output, workspace / "core_alpha_conf.json") ++
     (workspace ** "*.bosatsu").get().sortBy(_.getPath)
   (jsuiBundle / Compile / runner).value
-    .run("dev.bosatsu.GenerateCoreAlpha", cp, inputs.map(_.getAbsolutePath), streams.value.log)
+    .run(
+      "dev.bosatsu.GenerateCoreAlpha",
+      cp,
+      inputs.map(_.getAbsolutePath),
+      streams.value.log
+    )
     .get
   Seq(output)
 }

@@ -35,7 +35,8 @@ object GenValue {
     val genFn: Gen[FnValue] = {
       val fn: Gen[NonEmptyList[Value] => Value] = Gen.function1(recur)(using
         Cogen[Long].contramap[NonEmptyList[Value]](vs =>
-          vs.map(Hash[Value].hash(_).toLong).reduceLeft(_ * Int.MaxValue.toLong + _)
+          vs.map(Hash[Value].hash(_).toLong)
+            .reduceLeft(_ * Int.MaxValue.toLong + _)
         )
       )
 

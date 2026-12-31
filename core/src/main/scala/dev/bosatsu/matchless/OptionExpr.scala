@@ -3,9 +3,9 @@ package dev.bosatsu.matchless
 import ApplyArgs.applyArgs
 import cats.data.NonEmptyList
 
-/** `Bosatsu/Predef::Option` values for constant folding. The layout is that
-  * of `enum Option[a]: None, Some(v: a)`. MatchlessTest checks the folded
-  * values against ordinary applications of the Predef constructors.
+/** `Bosatsu/Predef::Option` values for constant folding. The layout is that of
+  * `enum Option[a]: None, Some(v: a)`. MatchlessTest checks the folded values
+  * against ordinary applications of the Predef constructors.
   */
 object OptionExpr {
   private val optionFamArities = List(0, 1)

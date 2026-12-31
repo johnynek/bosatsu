@@ -25,7 +25,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
   private val typed = Cmd.Inspect(Inspection.Typed(Level.Optimized))
   private val typedRaw = Cmd.Inspect(Inspection.Typed(Level.Unoptimized))
   private val matchless = Cmd.Inspect(Inspection.Matchless(Level.Optimized))
-  private val matchlessRaw = Cmd.Inspect(Inspection.Matchless(Level.Unoptimized))
+  private val matchlessRaw =
+    Cmd.Inspect(Inspection.Matchless(Level.Unoptimized))
   private val c = Cmd.Inspect(Inspection.C)
   private val python = Cmd.Inspect(Inspection.Python)
 
@@ -59,7 +60,10 @@ class CompilerTest extends munit.ScalaCheckSuite {
     }
 
   test("each package is a file named for it") {
-    assertEquals(Compiler.sourcePath(main), Chain("src", "Demo", "Main.bosatsu"))
+    assertEquals(
+      Compiler.sourcePath(main),
+      Chain("src", "Demo", "Main.bosatsu")
+    )
     assertEquals(
       Compiler.sourcePath(PackageName.parts("Top")),
       Chain("src", "Top.bosatsu")
@@ -131,7 +135,11 @@ class CompilerTest extends munit.ScalaCheckSuite {
     assertEquals(demo.select(util).map(Compiler.args(c, _)), Some(cArgs))
     assertEquals(
       Compiler.args(python, demo),
-      ("tool" :: "transpile" :: inputs) ::: List("python", "--outdir", "generated")
+      ("tool" :: "transpile" :: inputs) ::: List(
+        "python",
+        "--outdir",
+        "generated"
+      )
     )
   }
 
@@ -179,7 +187,10 @@ class CompilerTest extends munit.ScalaCheckSuite {
 
   private val lessonFixed =
     lesson
-      .replace("    case Shipping: 5\n", "    case Shipping: 5\n    case Express: 10\n")
+      .replace(
+        "    case Shipping: 5\n",
+        "    case Shipping: 5\n    case Express: 10\n"
+      )
       .replace("quote = fee(Shipping)", "quote = fee(Express)")
 
   private val lessonTested =
@@ -317,10 +328,15 @@ class CompilerTest extends munit.ScalaCheckSuite {
   test("Run prints the example once, with no type or extra newline") {
     PredefIoCorePlatform.withNodeRuntimeForTest(false) {
       val project = Project.blank.edit(hello)
-      val (cached, result) = compiler.run(Cmd.Run, project, Compiler.emptyFileSystem)
+      val (cached, result) =
+        compiler.run(Cmd.Run, project, Compiler.emptyFileSystem)
       assertEquals(result, Result.Succeeded("Hello, world!\n"))
-      val edited = project.edit(hello.replace("println", "print").replace("world", "🌍"))
-      assertEquals(compiler.run(Cmd.Run, edited, cached)._2, Result.Succeeded("Hello, 🌍!"))
+      val edited =
+        project.edit(hello.replace("println", "print").replace("world", "🌍"))
+      assertEquals(
+        compiler.run(Cmd.Run, edited, cached)._2,
+        Result.Succeeded("Hello, 🌍!")
+      )
     }
   }
 
@@ -342,14 +358,18 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |""".stripMargin
     )
     PredefIoCorePlatform.withNodeRuntimeForTest(false) {
-      assertEquals(failed(run(Cmd.Run, project)), "out\nerr\nExited with code 7.")
+      assertEquals(
+        failed(run(Cmd.Run, project)),
+        "out\nerr\nExited with code 7."
+      )
     }
   }
 
   test("Run rejects an ordinary value and accepts a silent Main") {
     val error = failed(run(Cmd.Run, Project.blank.edit("n = 42\n")))
     assert(error.contains("--run requires a Bosatsu/Prog::Main value"), error)
-    val silent = "from Bosatsu/Prog import Main, pure\n\nmain = Main(_ -> pure(0))\n"
+    val silent =
+      "from Bosatsu/Prog import Main, pure\n\nmain = Main(_ -> pure(0))\n"
     assertEquals(run(Cmd.Run, Project.blank.edit(silent)), Result.Succeeded(""))
   }
 
@@ -372,7 +392,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
   }
 
   test("the snapshot includes every exported package and its dependencies") {
-    val imports = CoreAlpha.exported.toList.map(p => s"from ${p.asString} import x\n")
+    val imports =
+      CoreAlpha.exported.toList.map(p => s"from ${p.asString} import x\n")
     val sources = List("package Example\n" + imports.mkString)
     val included = CoreAlpha.dependencies(sources).map(_.name).toSet
     assert(CoreAlpha.exported.nonEmpty)
@@ -389,7 +410,10 @@ class CompilerTest extends munit.ScalaCheckSuite {
         |answer = any_List([yes], flag -> flag)
         |""".stripMargin
     )
-    assertEquals(succeeded(run(Cmd.Eval, project)), "True: Bosatsu/Predef::Bool")
+    assertEquals(
+      succeeded(run(Cmd.Eval, project)),
+      "True: Bosatsu/Predef::Bool"
+    )
     assertEquals(succeeded(run(Cmd.Json, project)), "true")
     assertEquals(succeeded(run(Cmd.Yaml, project)), "true")
     assert(succeeded(run(Cmd.Test, project)).contains("1 passed"))
@@ -418,16 +442,22 @@ class CompilerTest extends munit.ScalaCheckSuite {
     val source = Project.blank.edit(
       "from Bosatsu/List import any_List\n\nanswer = any_List([True], flag -> flag)\n"
     )
-    val (cached, first) = compiler.run(Cmd.Json, source, Compiler.emptyFileSystem)
+    val (cached, first) =
+      compiler.run(Cmd.Json, source, Compiler.emptyFileSystem)
     assertEquals(succeeded(first), "true")
     val local = source
-      .add(PackageName.parts("Local"), """package Bosatsu/List
+      .add(
+        PackageName.parts("Local"),
+        """package Bosatsu/List
         |
         |export any_List
         |
         |def any_List(xs: List[Bool], pred: Bool -> Bool) -> Bool: pred(xs matches [])
-        |""".stripMargin)
-      .toOption.flatMap(_.select(Project.snippetName)).getOrElse(fail("missing WebDemo"))
+        |""".stripMargin
+      )
+      .toOption
+      .flatMap(_.select(Project.snippetName))
+      .getOrElse(fail("missing WebDemo"))
     val (next, second) = compiler.run(Cmd.Json, local, cached)
     assertEquals(succeeded(second), "false")
     assertEquals(succeeded(compiler.run(Cmd.Json, source, next)._2), "true")
@@ -456,7 +486,8 @@ class CompilerTest extends munit.ScalaCheckSuite {
     val (afterYaml, yaml) = compiler.run(Cmd.Yaml, project, cached)
     assertEquals(succeeded(yaml), "name: shop\nreplicas: 3")
 
-    val edited = project.edit(project.activeText.replace("count = 3", "count = 1"))
+    val edited =
+      project.edit(project.activeText.replace("count = 3", "count = 1"))
     val (_, preview) = compiler.run(Cmd.Yaml, edited, afterYaml)
     assertEquals(succeeded(preview), "name: shop\nreplicas: 1")
   }
@@ -562,7 +593,9 @@ class CompilerTest extends munit.ScalaCheckSuite {
     assert(module.contains("x = 1"), module)
   }
 
-  test("of the files a generator answers with, the page shows the one it names") {
+  test(
+    "of the files a generator answers with, the page shows the one it names"
+  ) {
     val files = List(
       Chain("generated", "Bosatsu", "__init__.py") -> Doc.empty,
       Compiler.pythonModule(main) -> Doc.text("total = 14"),

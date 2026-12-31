@@ -7,6 +7,7 @@ import org.scalacheck.{Gen, Prop}
 import scala.collection.immutable.SortedMap
 
 class LibraryLockTest extends munit.ScalaCheckSuite {
+
   /** `/libraries/dep_1/uris[0]`, and nothing for the whole file. */
   private def pathText(path: Json.Path): String =
     path match {
@@ -34,7 +35,10 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
     for {
       blake3 <- genHex
       sha256 <- genHex
-    } yield LibraryDigests(HashValue[Algo.Blake3](blake3), HashValue[Algo.Sha256](sha256))
+    } yield LibraryDigests(
+      HashValue[Algo.Blake3](blake3),
+      HashValue[Algo.Sha256](sha256)
+    )
 
   private val genName: Gen[Name] =
     Gen.oneOf("a", "b", "c", "lib_1", "core_alpha").map(Name(_))
@@ -47,25 +51,44 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
     } yield Version(major, minor, patch)
 
   private val genUris: Gen[List[String]] =
-    Gen.listOf(Gen.oneOf("https://example.com/a", "https://mirror.example/b", "file:///tmp/c"))
+    Gen
+      .listOf(
+        Gen.oneOf(
+          "https://example.com/a",
+          "https://mirror.example/b",
+          "file:///tmp/c"
+        )
+      )
       .map(_.distinct)
 
   private def genStandIns(version: Version): Gen[List[LockStandIn]] =
     Gen.oneOf(
       Nil,
-      List(LockStandIn(Version(version.major, 0L, version.patch), StandInEvidence.History))
+      List(
+        LockStandIn(
+          Version(version.major, 0L, version.patch),
+          StandInEvidence.History
+        )
+      )
     )
 
   private val genLock: Gen[LibraryLock] =
     for {
       identities <- Gen.listOf(Gen.zip(genName, genVersion))
-      keyed = identities.map(identity => LockKey.of(identity) -> identity).to(SortedMap)
+      keyed = identities
+        .map(identity => LockKey.of(identity) -> identity)
+        .to(SortedMap)
       core <- Gen.option(
         for {
           version <- genVersion
           digests <- genDigests
           standsInFor <- genStandIns(version)
-        } yield LockedCore(Name("toolchain_core"), version, digests, standsInFor)
+        } yield LockedCore(
+          Name("toolchain_core"),
+          version,
+          digests,
+          standsInFor
+        )
       )
       edgeKeys = keyed.keys.toList ::: core.toList.map(_.key)
       libraries <- keyed.toList.traverse { case (key, (name, version)) =>
@@ -85,12 +108,19 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
           standsInFor
         )
       }
-      wanted <- Gen.someOf(keyed.toList).flatMap(_.toList.traverse { case (key, (name, version)) =>
-        for {
-          uris <- genUris
-          hashes <- Gen.oneOf(Nil, List(zeroSha256))
-        } yield key -> WantedLibrary(name, version, NonEmptyList("https://example.com/w", uris), hashes)
-      })
+      wanted <- Gen
+        .someOf(keyed.toList)
+        .flatMap(_.toList.traverse { case (key, (name, version)) =>
+          for {
+            uris <- genUris
+            hashes <- Gen.oneOf(Nil, List(zeroSha256))
+          } yield key -> WantedLibrary(
+            name,
+            version,
+            NonEmptyList("https://example.com/w", uris),
+            hashes
+          )
+        })
     } yield LibraryLock(wanted.to(SortedMap), core, libraries.to(SortedMap))
 
   extension [A](values: List[A])
@@ -238,29 +268,44 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
     )
     assertEquals(
       altered("        \"dep_1\"\n", "        \"gone_1\"\n"),
-      Left("/libraries/user_1/exports: user_1 names 'gone_1', which this lock does not hold")
+      Left(
+        "/libraries/user_1/exports: user_1 names 'gone_1', which this lock does not hold"
+      )
     )
     assertEquals(
       altered("        \"core_alpha_10\"\n", "        \"core_alpha_9\"\n"),
-      Left("/libraries/user_1/deps: user_1 names 'core_alpha_9', which this lock does not hold")
+      Left(
+        "/libraries/user_1/deps: user_1 names 'core_alpha_9', which this lock does not hold"
+      )
     )
     assertEquals(
       altered("\"key\": \"core_alpha_10\"", "\"key\": \"core_alpha_9\""),
       Left("/core/key: the core's key is core_alpha_10")
     )
     assertEquals(
-      altered("          \"evidence\": \"history\"", "          \"evidence\": \"hope\""),
-      Left("/libraries/dep_1/stands_in_for[0]/evidence: unknown evidence 'hope', expected one of: history")
+      altered(
+        "          \"evidence\": \"history\"",
+        "          \"evidence\": \"hope\""
+      ),
+      Left(
+        "/libraries/dep_1/stands_in_for[0]/evidence: unknown evidence 'hope', expected one of: history"
+      )
     )
     assertEquals(
-      altered("          \"version\": \"1.0.0\",", "          \"version\": \"2.0.0\","),
+      altered(
+        "          \"version\": \"1.0.0\",",
+        "          \"version\": \"2.0.0\","
+      ),
       Left(
         "/libraries/dep_1/stands_in_for: dep 1.1.0 cannot stand in for 2.0.0: a release stands " +
           "in only for older releases of its major version"
       )
     )
     assertEquals(
-      altered(s"\n    \"blake3\": \"${"b" * 64}\"", s"\n    \"blake3\": \"${"B" * 64}\""),
+      altered(
+        s"\n    \"blake3\": \"${"b" * 64}\"",
+        s"\n    \"blake3\": \"${"B" * 64}\""
+      ),
       Left("/core/blake3: expected 64 lowercase hex digits")
     )
     assertEquals(
@@ -283,21 +328,27 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
       Left("/libraries: expected an object of libraries")
     )
     // Two entries under one key cannot both be the release for it.
-    val twice = lock.render.replace("\"user_1\": {\n      \"name\": \"user\",\n      \"version\": \"1.0.0\",\n      \"sha256\"", "\"dep_1\": {\n      \"name\": \"dep\",\n      \"version\": \"1.0.0\",\n      \"sha256\"")
+    val twice = lock.render.replace(
+      "\"user_1\": {\n      \"name\": \"user\",\n      \"version\": \"1.0.0\",\n      \"sha256\"",
+      "\"dep_1\": {\n      \"name\": \"dep\",\n      \"version\": \"1.0.0\",\n      \"sha256\""
+    )
     assertEquals(
       read(LibraryLock.lockReader, twice),
       Left("/libraries/dep_1: repeated entry 'dep_1'")
     )
   }
 
-  test("the wanted list keeps one release for each key and may leave hashes out") {
+  test(
+    "the wanted list keeps one release for each key and may leave hashes out"
+  ) {
     val text =
       """{"schema_version": 1, "libraries": [
         |  {"name": "b", "version": "2.1.0", "uris": ["https://example.com/b"], "hashes": ["ZERO"]},
         |  {"name": "a", "version": "1.0.0", "uris": ["file:///a", "https://example.com/a"]},
         |  {"name": "a", "version": "2.0.0", "uris": ["https://example.com/a2"]}
         |]}""".stripMargin.replace("ZERO", zeroSha256.toIdent)
-    val wanted = read(LibraryLock.wantedListReader, text).fold(fail(_), identity)
+    val wanted =
+      read(LibraryLock.wantedListReader, text).fold(fail(_), identity)
     assertEquals(wanted.keys.toList.map(_.text), List("a_1", "a_2", "b_2"))
     assertEquals(wanted(LockKey(Name("a"), 1)).hashes, Nil)
     assertEquals(
@@ -305,7 +356,10 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
       NonEmptyList.of("file:///a", "https://example.com/a")
     )
     assertEquals(wanted(LockKey(Name("b"), 2)).hashes, List(zeroSha256))
-    assertEquals(wanted(LockKey(Name("b"), 2)).identity, (Name("b"), Version(2, 1, 0)))
+    assertEquals(
+      wanted(LockKey(Name("b"), 2)).identity,
+      (Name("b"), Version(2, 1, 0))
+    )
 
     // What was read is what a lock copies, and what the list writes back.
     assertEquals(
@@ -355,7 +409,10 @@ class LibraryLockTest extends munit.ScalaCheckSuite {
       )
     }
     assertEquals(
-      read(LibraryLock.wantedListReader, """{"schema_version": 1, "libraries": [], "x": 1}"""),
+      read(
+        LibraryLock.wantedListReader,
+        """{"schema_version": 1, "libraries": [], "x": 1}"""
+      ),
       Left(": unknown wanted libraries fields: x")
     )
   }

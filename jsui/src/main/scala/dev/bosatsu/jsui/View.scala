@@ -165,7 +165,9 @@ trait View { dsl: Dsl[State, Action] =>
             "Rename",
             onClick := (_ =>
               Some(
-                Action.OpenPrompt(Prompt.RenameBranch(workspace.current.asString))
+                Action.OpenPrompt(
+                  Prompt.RenameBranch(workspace.current.asString)
+                )
               )
             )
           ),
@@ -273,9 +275,21 @@ trait View { dsl: Dsl[State, Action] =>
       state.prompt match {
         case Prompt.Closed           => empty
         case Prompt.NewPackage(text) =>
-          asking("New package", "prompt-new-package", "Demo/Util", text, "Create")
+          asking(
+            "New package",
+            "prompt-new-package",
+            "Demo/Util",
+            text,
+            "Create"
+          )
         case Prompt.ForkBranch(text) =>
-          asking(s"Fork $current as", "prompt-fork", "branch name", text, "Fork")
+          asking(
+            s"Fork $current as",
+            "prompt-fork",
+            "branch name",
+            text,
+            "Fork"
+          )
         case Prompt.RenameBranch(text) =>
           asking(
             s"Rename $current to",
@@ -328,7 +342,8 @@ trait View { dsl: Dsl[State, Action] =>
 
     def tabs(workspace: Workspace) = {
       val project = workspace.project
-      val keepsPackage = refusal(Prompt.DeletePackage(project.active), workspace)
+      val keepsPackage =
+        refusal(Prompt.DeletePackage(project.active), workspace)
       val deletePackage =
         reason(keepsPackage, show"Delete the package ${project.active}")
       div(
@@ -478,7 +493,12 @@ trait View { dsl: Dsl[State, Action] =>
               )
             )
           case Run.Running(cmd) =>
-            (cmdName(cmd), "running…", "status running", div(cls := "output-empty"))
+            (
+              cmdName(cmd),
+              "running…",
+              "status running",
+              div(cls := "output-empty")
+            )
           case Run.Abandoned(cmd) =>
             (
               cmdName(cmd),

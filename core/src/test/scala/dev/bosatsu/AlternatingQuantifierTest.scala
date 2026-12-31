@@ -5,22 +5,23 @@ import dev.bosatsu.rankn.Type
 import SubtypeJudgmentHunt.{Outcome, check}
 
 /** Issue #2567: forall and exists alternate in any order, and each keeps the
-  * place it is written in. `exists b. forall a. T` has one witness for `b`
-  * that works for every `a`; `forall a. exists b. T` lets each `a` have its
-  * own. The first is the stronger type.
+  * place it is written in. `exists b. forall a. T` has one witness for `b` that
+  * works for every `a`; `forall a. exists b. T` lets each `a` have its own. The
+  * first is the stronger type.
   */
 class AlternatingQuantifierTest extends munit.FunSuite {
 
   private def accepted(src: String)(using munit.Location): Unit =
     check(src) match {
       case Outcome.Accepted => ()
-      case other            => fail(s"expected the program to type check, got ${other.kind}:\n$other")
+      case other            =>
+        fail(s"expected the program to type check, got ${other.kind}:\n$other")
     }
 
   private def rejected(src: String)(using munit.Location): Unit =
     check(src) match {
       case Outcome.Rejected(_) => ()
-      case other               => fail(s"expected a type error, got ${other.kind}:\n$other")
+      case other => fail(s"expected a type error, got ${other.kind}:\n$other")
     }
 
   private val a = Type.Var.Bound("a")
@@ -33,17 +34,26 @@ class AlternatingQuantifierTest extends munit.FunSuite {
     val forAllExists = Type.forAll(one(a), Type.exists(one(b), pair))
     assert(!existsForAll.sameAs(forAllExists))
     assert(existsForAll.sameAs(existsForAll.normalize))
-    assertEquals(Type.prefix(existsForAll)._1.map(_._1),
-      List(Type.Quantifier.Existential, Type.Quantifier.Universal))
+    assertEquals(
+      Type.prefix(existsForAll)._1.map(_._1),
+      List(Type.Quantifier.Existential, Type.Quantifier.Universal)
+    )
   }
 
   test("normalizing drops a block of unused binders and merges its neighbors") {
     val c = Type.Var.Bound("c")
     // forall a. exists c. forall b. (a, b) with c unused is forall a, b. (a, b)
     val t = Type.forAll(one(a), Type.exists(one(c), Type.forAll(one(b), pair)))
-    assert(t.sameAs(Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), pair)))
+    assert(
+      t.sameAs(
+        Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), pair)
+      )
+    )
     // exists c. forall a, b. (a, b) with c unused is a forall at the root
-    val u = Type.exists(one(c), Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), pair))
+    val u = Type.exists(
+      one(c),
+      Type.forAll(NonEmptyList.of((a, Kind.Type), (b, Kind.Type)), pair)
+    )
     assert(u.normalize match {
       case _: Type.ForAll => true
       case _              => false
@@ -83,7 +93,9 @@ class AlternatingQuantifierTest extends munit.FunSuite {
     )
   }
 
-  test("the stronger type is a subtype of the weaker one, and not the other way") {
+  test(
+    "the stronger type is a subtype of the weaker one, and not the other way"
+  ) {
     accepted(
       """def weaken(y: exists b. forall a. (a -> b, b -> a)) -> forall a. exists b. (a -> b, b -> a):
         |  y
@@ -117,7 +129,9 @@ class AlternatingQuantifierTest extends munit.FunSuite {
   }
 
   // One hidden a for the value, and its own hidden c for each b.
-  test("opening exists-forall-exists gives one hidden type and keeps the rest polymorphic") {
+  test(
+    "opening exists-forall-exists gives one hidden type and keeps the rest polymorphic"
+  ) {
     accepted(
       """struct Iso[r, b](to: r -> b, from: b -> r)
         |def get(b: Box[a]) -> a:
@@ -135,7 +149,9 @@ class AlternatingQuantifierTest extends munit.FunSuite {
   // In forall r. exists b. forall c. T the payload is itself polymorphic,
   // so a pattern that destructures it can't keep the outer forall over its
   // fields, and each use instantiates c.
-  test("a constructor pattern on forall-exists-forall binds an instance of the payload") {
+  test(
+    "a constructor pattern on forall-exists-forall binds an instance of the payload"
+  ) {
     accepted(
       """def const1(_: t) -> Int: 1
         |def use(v: forall r. exists b. forall c. Box[(r, (b, c))]) -> Int:
@@ -147,7 +163,9 @@ class AlternatingQuantifierTest extends munit.FunSuite {
 
   // A let checked against forall a. exists b. (a, b) skolemizes a only, and
   // x has one type, the lambda's parameter type, which can't be every a.
-  test("a let checked against forall-exists can't give a skolem to an outer type") {
+  test(
+    "a let checked against forall-exists can't give a skolem to an outer type"
+  ) {
     rejected(
       """def const1(_: t) -> Int: 1
         |def use(_: Int) -> Int:
@@ -217,14 +235,15 @@ class AlternatingQuantifierTest extends munit.FunSuite {
     }
   }
 
-  /** The kinds of the variables of the first `exists` that is directly
-    * around a pack (an Annotation with a proof) in the def `use` of src, or
-    * None if there is no such exists. Fails if an exists is around the whole
-    * def.
+  /** The kinds of the variables of the first `exists` that is directly around a
+    * pack (an Annotation with a proof) in the def `use` of src, or None if
+    * there is no such exists. Fails if an exists is around the whole def.
     */
-  private def abstractWitnesses(src: String)(using munit.Location): Option[List[Kind]] =
+  private def abstractWitnesses(
+      src: String
+  )(using munit.Location): Option[List[Kind]] =
     SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + src) match {
-      case Left(err) => fail(err)
+      case Left(err)        => fail(err)
       case Right((_, prog)) =>
         val use = prog.lets
           .collectFirst { case (Identifier.Name("use"), _, te) => te }
@@ -236,11 +255,20 @@ class AlternatingQuantifierTest extends munit.FunSuite {
         }
         TypedExpr
           .findIn(use) {
-            case TypedExpr.Generic(quant, TypedExpr.Annotation(_, _, TypedExpr.SubtypeEvidence.Proved(_))) =>
+            case TypedExpr.Generic(
+                  quant,
+                  TypedExpr.Annotation(
+                    _,
+                    _,
+                    TypedExpr.SubtypeEvidence.Proved(_)
+                  )
+                ) =>
               quant.forallList.isEmpty && quant.existList.nonEmpty
             case _ => false
           }
-          .collect { case TypedExpr.Generic(quant, _) => quant.existList.map(_._2) }
+          .collect { case TypedExpr.Generic(quant, _) =>
+            quant.existList.map(_._2)
+          }
     }
 
   // The witness is bound where it is packed, under the lambda, and not by

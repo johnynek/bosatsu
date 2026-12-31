@@ -69,57 +69,109 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     }
   }
 
-  test("separate proto_library actions keep type names stable and alias conflicting imports") {
+  test(
+    "separate proto_library actions keep type names stable and alias conflicting imports"
+  ) {
     val message = DescriptorProto.defaultInstance.withName("Item")
-    val left = FileDescriptorProto.defaultInstance.withSyntax("proto3")
-      .withName("left.proto").withPackage("left")
-      .withMessageType(Vector(message.withField(Vector(
-        FieldDescriptorProto.defaultInstance.withName("name").withNumber(1)
-          .withType(FieldDescriptorProto.Type.TYPE_STRING)
-      ))))
+    val left = FileDescriptorProto.defaultInstance
+      .withSyntax("proto3")
+      .withName("left.proto")
+      .withPackage("left")
+      .withMessageType(
+        Vector(
+          message.withField(
+            Vector(
+              FieldDescriptorProto.defaultInstance
+                .withName("name")
+                .withNumber(1)
+                .withType(FieldDescriptorProto.Type.TYPE_STRING)
+            )
+          )
+        )
+      )
     val right = left.withName("right.proto").withPackage("right")
-    val wrapper = left.withName("wrapper.proto").withPackage("wrapper")
+    val wrapper = left
+      .withName("wrapper.proto")
+      .withPackage("wrapper")
       .withDependency(Vector(left.getName, right.getName))
-      .withMessageType(Vector(message.withField(Vector("left", "right").zipWithIndex.map {
-        case (name, idx) =>
-          FieldDescriptorProto.defaultInstance.withName(name).withNumber(idx + 1)
-            .withType(FieldDescriptorProto.Type.TYPE_MESSAGE).withTypeName(s".$name.Item")
-      })))
+      .withMessageType(
+        Vector(message.withField(Vector("left", "right").zipWithIndex.map {
+          case (name, idx) =>
+            FieldDescriptorProto.defaultInstance
+              .withName(name)
+              .withNumber(idx + 1)
+              .withType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+              .withTypeName(s".$name.Item")
+        }))
+      )
     val dependencies = Vector(left, right)
-    val generated = CodeGenerator.generateFiles(Vector(wrapper), dependencies)
+    val generated = CodeGenerator
+      .generateFiles(Vector(wrapper), dependencies)
       .fold(err => fail(err.mkString_("\n")), identity)
     assertEquals(generated.size, 1)
     val source = generated.head.content
     assert(source.contains("Item as Item2"), source)
     assert(source.contains("encode_Item as encode_Item3"), source)
-    val together = CodeGenerator.generateFiles(wrapper +: dependencies.reverse, Vector.empty)
+    val together = CodeGenerator
+      .generateFiles(wrapper +: dependencies.reverse, Vector.empty)
       .fold(err => fail(err.mkString_("\n")), identity)
     assertEquals(together.last, generated.head)
     assertGeneratedCodeCompiles(together)
-    val collision = CodeGenerator.generateFiles(Vector(left), Vector(right.withName("LEFT.proto")))
+    val collision = CodeGenerator.generateFiles(
+      Vector(left),
+      Vector(right.withName("LEFT.proto"))
+    )
     assertEquals(
       collision.left.toOption,
-      Some(NonEmptyChain.one("multiple proto files map to Proto/Left: LEFT.proto, left.proto"))
+      Some(
+        NonEmptyChain.one(
+          "multiple proto files map to Proto/Left: LEFT.proto, left.proto"
+        )
+      )
     )
   }
 
-  test("schema types, variants and synthetic cases share one PascalCase namespace") {
-    val mode = EnumDescriptorProto.defaultInstance.withName("Mode").withValue(
-      Vector("UNKNOWN", "MODE_ACTIVE", "MODEL").zipWithIndex.map { case (name, idx) =>
-        EnumValueDescriptorProto.defaultInstance.withName(name).withNumber(idx)
-      }
-    )
-    val payload = DescriptorProto.defaultInstance.withName("Payload")
-      .withNestedType(Vector(DescriptorProto.defaultInstance.withName("BodyText")))
-      .withOneofDecl(Vector(OneofDescriptorProto.defaultInstance.withName("body")))
-      .withField(Vector("text", "not_set").zipWithIndex.map { case (name, idx) =>
-        FieldDescriptorProto.defaultInstance.withName(name).withNumber(idx + 1)
-          .withType(FieldDescriptorProto.Type.TYPE_STRING).withOneofIndex(0)
+  test(
+    "schema types, variants and synthetic cases share one PascalCase namespace"
+  ) {
+    val mode = EnumDescriptorProto.defaultInstance
+      .withName("Mode")
+      .withValue(
+        Vector("UNKNOWN", "MODE_ACTIVE", "MODEL").zipWithIndex.map {
+          case (name, idx) =>
+            EnumValueDescriptorProto.defaultInstance
+              .withName(name)
+              .withNumber(idx)
+        }
+      )
+    val payload = DescriptorProto.defaultInstance
+      .withName("Payload")
+      .withNestedType(
+        Vector(DescriptorProto.defaultInstance.withName("BodyText"))
+      )
+      .withOneofDecl(
+        Vector(OneofDescriptorProto.defaultInstance.withName("body"))
+      )
+      .withField(Vector("text", "not_set").zipWithIndex.map {
+        case (name, idx) =>
+          FieldDescriptorProto.defaultInstance
+            .withName(name)
+            .withNumber(idx + 1)
+            .withType(FieldDescriptorProto.Type.TYPE_STRING)
+            .withOneofIndex(0)
       })
-    val file = FileDescriptorProto.defaultInstance.withSyntax("proto3").withName("payload.proto")
+    val file = FileDescriptorProto.defaultInstance
+      .withSyntax("proto3")
+      .withName("payload.proto")
       .withEnumType(Vector(mode))
-      .withMessageType(Vector(payload, DescriptorProto.defaultInstance.withName("PayloadBodyText2")))
-    val generated = CodeGenerator.generateFiles(Vector(file), Vector.empty)
+      .withMessageType(
+        Vector(
+          payload,
+          DescriptorProto.defaultInstance.withName("PayloadBodyText2")
+        )
+      )
+    val generated = CodeGenerator
+      .generateFiles(Vector(file), Vector.empty)
       .fold(err => fail(err.mkString_("\n")), identity)
     val source = generated.head.content
     assert(source.contains("ModeUnknown(value: Int64)"), source)
@@ -135,7 +187,9 @@ class ProtoToBosatsuTest extends munit.FunSuite {
   test("wire rejects malformed numbers and preserves all 64 bits") {
     TestUtils.runBosatsuTest(
       ProtoTestSources.wire :+
-        Predef.loadFileInCompile("test_workspace/Bosatsu/Proto/WireTest.bosatsu"),
+        Predef.loadFileInCompile(
+          "test_workspace/Bosatsu/Proto/WireTest.bosatsu"
+        ),
       "Bosatsu/Proto/WireTest",
       64
     )
@@ -144,7 +198,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
   test("schema types cannot shadow the generated numeric types") {
     assertEquals(ProtoNaming.flattenedTypeName(List("Int64")), "ProtoInt64")
     assertEquals(ProtoNaming.flattenedTypeName(List("Float64")), "ProtoFloat64")
-    assertEquals(ProtoNaming.flattenedTypeName(List("Entry", "Int64")), "EntryInt64")
+    assertEquals(
+      ProtoNaming.flattenedTypeName(List("Entry", "Int64")),
+      "EntryInt64"
+    )
   }
 
   test("render emits enums, oneofs, maps, and codecs") {
@@ -305,7 +362,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
     assert(content.contains("enum Mode:"), content)
     assert(content.contains("ModeUnknown(value: Int64)"), content)
     assert(content.contains("from Bosatsu/Num/Int64 import "), content)
-    assert(content.contains("exposes Bosatsu/Bytes, Bosatsu/Num/Int64"), content)
+    assert(
+      content.contains("exposes Bosatsu/Bytes, Bosatsu/Num/Int64"),
+      content
+    )
     assert(content.contains("port: Int64"), content)
     assert(content.contains("encode_int64: Option[Int64]"), content)
     assert(content.contains("weights: List[Int64]"), content)
@@ -476,7 +536,10 @@ class ProtoToBosatsuTest extends munit.FunSuite {
       )
 
     val rendered = ProtoToBosatsu.renderAll(Vector(sharedFile, appFile))
-    assertEquals(rendered.map(_.outputFilePath), Vector("Proto/App.bosatsu", "Proto/Shared.bosatsu"))
+    assertEquals(
+      rendered.map(_.outputFilePath),
+      Vector("Proto/App.bosatsu", "Proto/Shared.bosatsu")
+    )
 
     val appContent = rendered.head.content
     assert(appContent.contains("from Proto/Shared import "), appContent)

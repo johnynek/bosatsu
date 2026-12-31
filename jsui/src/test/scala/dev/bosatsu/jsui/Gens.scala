@@ -6,8 +6,7 @@ import dev.bosatsu.PackageName
 import org.scalacheck.{Arbitrary, Gen}
 import scala.concurrent.duration.DurationInt
 
-/** Generators for the page's model, and a string store that is a plain
-  * value.
+/** Generators for the page's model, and a string store that is a plain value.
   */
 object Gens {
 
@@ -38,15 +37,15 @@ object Gens {
   /** A store whose writes can fail.
     *
     * @param script
-    *   whether each write to come fails, the next one first; once it runs
-    *   out, writes succeed
+    *   whether each write to come fails, the next one first; once it runs out,
+    *   writes succeed
     */
   final case class Disk(entries: Map[String, String], script: List[Boolean])
 
   type OnDisk[A] = Pure[Disk, A]
 
-  /** What a failed write says, or what the store answered. A failure keeps
-    * what was written before it.
+  /** What a failed write says, or what the store answered. A failure keeps what
+    * was written before it.
     */
   type Flaky[A] = EitherT[OnDisk, String, A]
 
@@ -59,7 +58,7 @@ object Gens {
       ): Flaky[Unit] =
         EitherT(Pure { disk =>
           disk.script match {
-            case true :: rest => (disk.copy(script = rest), Left(diskFull))
+            case true :: rest  => (disk.copy(script = rest), Left(diskFull))
             case false :: rest => (Disk(change(disk.entries), rest), Right(()))
             case Nil => (disk.copy(entries = change(disk.entries)), Right(()))
           }
@@ -75,8 +74,7 @@ object Gens {
         EitherT.liftF(Pure.inspect(_.entries.keys.toList))
     }
 
-  /** Two packages, one importing the other, with a test. The first is in
-    * front.
+  /** Two packages, one importing the other, with a test. The first is in front.
     */
   val demo: Project =
     Project.fromFiles(

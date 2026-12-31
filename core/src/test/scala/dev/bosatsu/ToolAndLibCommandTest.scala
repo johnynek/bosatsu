@@ -77,7 +77,9 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(io) =>
         for {
           stateOut <- io.run(state)
-          (nextState, exitCode) <- module.reportOutput(stateOut._2).run(stateOut._1)
+          (nextState, exitCode) <- module
+            .reportOutput(stateOut._2)
+            .run(stateOut._1)
         } yield (nextState, stateOut._2, exitCode)
     }
 
@@ -110,13 +112,17 @@ class ToolAndLibCommandTest extends FunSuite {
     val json = Json.parserFile.parseAll(jsonStr) match {
       case Right(value) => value
       case Left(err)    =>
-        fail(s"expected valid json at ${path.mkString_("/")}, found error: $err")
+        fail(
+          s"expected valid json at ${path.mkString_("/")}, found error: $err"
+        )
     }
 
     Json.Reader[A].read(Json.Path.Root, json) match {
       case Right(value)         => value
       case Left((msg, got, jp)) =>
-        fail(show"failed to decode json at ${path.mkString_("/")}: $msg, json=$got, path=$jp")
+        fail(
+          show"failed to decode json at ${path.mkString_("/")}: $msg, json=$got, path=$jp"
+        )
     }
   }
 
@@ -162,13 +168,13 @@ class ToolAndLibCommandTest extends FunSuite {
     path.lastOption match {
       case Some(name) =>
         !name.contains(".") || name.endsWith(".bosatsu")
-      case None       =>
+      case None =>
         false
     }
 
   private def sourceParts(path: Chain[String]): List[String] =
     path.toList match {
-      case Nil => Nil
+      case Nil                                       => Nil
       case init :+ last if last.endsWith(".bosatsu") =>
         init :+ last.stripSuffix(".bosatsu")
       case parts => parts
@@ -233,9 +239,17 @@ class ToolAndLibCommandTest extends FunSuite {
       compileOptions: CompileOptions,
       lintMode: LintMode,
       compileCacheDirOpt: Option[Chain[String]]
-  ): ErrorOr[(MemoryMain.State, (PackageMap.Compiled, NonEmptyList[
-    (Chain[String], PackageName)
-  ]))] =
+  ): ErrorOr[
+    (
+        MemoryMain.State,
+        (
+            PackageMap.Compiled,
+            NonEmptyList[
+              (Chain[String], PackageName)
+            ]
+        )
+    )
+  ] =
     Par.noParallelism {
       given Par.EC = summon[Par.EC]
       CompilerApi
@@ -269,7 +283,9 @@ class ToolAndLibCommandTest extends FunSuite {
     casPath(repoCasDir(repoRoot), lib.hash.toIdent)
 
   // both hashes of a library file, taken from its bytes
-  private def fileHashes(lib: Hashed[Algo.Blake3, proto.Library]): List[String] = {
+  private def fileHashes(
+      lib: Hashed[Algo.Blake3, proto.Library]
+  ): List[String] = {
     val bytes = Bytes.fromMessage(lib.arg)
     List(
       Algo.hash[Algo.Blake3](bytes).toIdent,
@@ -529,7 +545,11 @@ class ToolAndLibCommandTest extends FunSuite {
   private def coreLibFiles(mainSrc: String): List[(Chain[String], String)] = {
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
     List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
@@ -754,14 +774,24 @@ class ToolAndLibCommandTest extends FunSuite {
   ): List[(Chain[String], String)] = {
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
 
     List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
       appPath -> appSrc,
       Chain("repo", "src", "Bosatsu", "Prog.bosatsu") -> minimalProgModuleSrc,
-      Chain("repo", "src", "Bosatsu", "IO", "Error.bosatsu") -> minimalIoErrorModuleSrc,
+      Chain(
+        "repo",
+        "src",
+        "Bosatsu",
+        "IO",
+        "Error.bosatsu"
+      ) -> minimalIoErrorModuleSrc,
       Chain("repo", "src", "Bosatsu", "IO", "Core.bosatsu") -> ioCoreSrc
     )
   }
@@ -803,9 +833,12 @@ class ToolAndLibCommandTest extends FunSuite {
 
     ShowEdn.packageCodec.encode(pack.void) match {
       case EList(ESymbol("package") :: args) =>
-        args.grouped(2).collect { case EKeyword(k) :: value :: Nil =>
-          k -> value
-        }.toMap
+        args
+          .grouped(2)
+          .collect { case EKeyword(k) :: value :: Nil =>
+            k -> value
+          }
+          .toMap
       case other =>
         fail(s"expected package edn, found: ${Edn.toDoc(other).render(120)}")
     }
@@ -819,7 +852,7 @@ class ToolAndLibCommandTest extends FunSuite {
         items.map {
           case EString(s) => s
           case ESymbol(s) => s
-          case other =>
+          case other      =>
             fail(
               s"expected string/symbol atom, found: ${Edn.toDoc(other).render(120)}"
             )
@@ -835,7 +868,7 @@ class ToolAndLibCommandTest extends FunSuite {
     edn match {
       case EString(s) => s
       case ESymbol(s) => s
-      case other =>
+      case other      =>
         fail(s"expected atom, found: ${Edn.toDoc(other).render(120)}")
     }
   }
@@ -864,7 +897,9 @@ class ToolAndLibCommandTest extends FunSuite {
     packageKeywordFields(pack).get("defs") match {
       case Some(EVector(items)) =>
         items.map {
-          case EList((ESymbol("def") | ESymbol("defrec")) :: nameEdn :: _ :: Nil) =>
+          case EList(
+                (ESymbol("def") | ESymbol("defrec")) :: nameEdn :: _ :: Nil
+              ) =>
             atomString(nameEdn)
           case other =>
             fail(s"unexpected def entry: ${Edn.toDoc(other).render(120)}")
@@ -876,7 +911,9 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  private def packageExternals(pack: Package.Typed[Any]): List[(String, Edn)] = {
+  private def packageExternals(
+      pack: Package.Typed[Any]
+  ): List[(String, Edn)] = {
     import Edn._
 
     packageKeywordFields(pack).get("externals") match {
@@ -888,7 +925,9 @@ class ToolAndLibCommandTest extends FunSuite {
             fail(s"unexpected external entry: ${Edn.toDoc(other).render(120)}")
         }
       case Some(other) =>
-        fail(s"expected :externals vector, found: ${Edn.toDoc(other).render(120)}")
+        fail(
+          s"expected :externals vector, found: ${Edn.toDoc(other).render(120)}"
+        )
       case None =>
         Nil
     }
@@ -907,7 +946,9 @@ class ToolAndLibCommandTest extends FunSuite {
               ) =>
             val parsedItems = items.map {
               case EList(
-                    ESymbol("item") :: EString(original) :: EString(local) :: _ :: _
+                    ESymbol("item") :: EString(original) :: EString(
+                      local
+                    ) :: _ :: _
                   ) =>
                 (original, local)
               case other =>
@@ -920,7 +961,9 @@ class ToolAndLibCommandTest extends FunSuite {
             fail(s"unexpected import entry: ${Edn.toDoc(other).render(120)}")
         }
       case Some(other) =>
-        fail(s"expected :imports vector, found: ${Edn.toDoc(other).render(120)}")
+        fail(
+          s"expected :imports vector, found: ${Edn.toDoc(other).render(120)}"
+        )
       case None =>
         fail("missing :imports field")
     }
@@ -931,7 +974,8 @@ class ToolAndLibCommandTest extends FunSuite {
   ): Map[String, Edn] = {
     import Edn._
 
-    val rendered = ShowEdn.showDoc(packs, Nil, packageNamesOnly = false).render(120)
+    val rendered =
+      ShowEdn.showDoc(packs, Nil, packageNamesOnly = false).render(120)
     val parsed = Edn.parseAll(rendered) match {
       case Right(value) => value
       case Left(err)    => fail(s"failed to parse show output: $err")
@@ -952,9 +996,12 @@ class ToolAndLibCommandTest extends FunSuite {
 
     packageEdn match {
       case EList(ESymbol("package") :: _ :: _ :: args) =>
-        args.grouped(2).collect { case EKeyword(k) :: value :: Nil =>
-          k -> value
-        }.toMap
+        args
+          .grouped(2)
+          .collect { case EKeyword(k) :: value :: Nil =>
+            k -> value
+          }
+          .toMap
       case other =>
         fail(s"expected package form, found: ${Edn.toDoc(other).render(120)}")
     }
@@ -965,7 +1012,7 @@ class ToolAndLibCommandTest extends FunSuite {
   ): Output.ShowValue.Typed =
     show match {
       case typed: Output.ShowValue.Typed => typed
-      case other                         => fail(s"expected typed show output, found: $other")
+      case other => fail(s"expected typed show output, found: $other")
     }
 
   private def typedShowPackages(
@@ -984,7 +1031,7 @@ class ToolAndLibCommandTest extends FunSuite {
   ): Output.ShowValue.Matchless =
     show match {
       case matchless: Output.ShowValue.Matchless => matchless
-      case other                                => fail(s"expected Matchless show output, found: $other")
+      case other => fail(s"expected Matchless show output, found: $other")
     }
 
   private def renderShow(show: Output.ShowValue): String =
@@ -1000,9 +1047,11 @@ class ToolAndLibCommandTest extends FunSuite {
       fail(s"missing Matchless package $packName")
     }
 
-    pack.defs.collectFirst {
-      case (name, expr) if name.sourceCodeRepr == bindableName => expr
-    }.getOrElse(fail(s"missing Matchless def $packName::$bindableName"))
+    pack.defs
+      .collectFirst {
+        case (name, expr) if name.sourceCodeRepr == bindableName => expr
+      }
+      .getOrElse(fail(s"missing Matchless def $packName::$bindableName"))
   }
 
   private def containsGlobalExpr[A](
@@ -1015,14 +1064,14 @@ class ToolAndLibCommandTest extends FunSuite {
 
     matchless.ExprTraversal.foldNodesWhile(expr, false)(found => !found) {
       case (_, matchless.Global(_, `targetPack`, `targetName`)) => true
-      case (found, _) => found
+      case (found, _)                                           => found
     }
   }
 
   private def showJsonPackageNames(json: Json): List[String] =
     def jsonNameAtom(value: Json): Option[String] =
       value match {
-        case Json.JString(name) => Some(name)
+        case Json.JString(name)                                => Some(name)
         case Json.JObject(("$str", Json.JString(name)) :: Nil) =>
           Some(name)
         case Json.JObject(("$sym", Json.JString(name)) :: Nil) =>
@@ -1032,7 +1081,7 @@ class ToolAndLibCommandTest extends FunSuite {
 
     def jsonListLike(value: Json): Option[Vector[Json]] =
       value match {
-        case Json.JArray(items) => Some(items)
+        case Json.JArray(items)                                => Some(items)
         case Json.JObject(("$vec", Json.JArray(items)) :: Nil) =>
           Some(items)
         case _ => None
@@ -1050,13 +1099,16 @@ class ToolAndLibCommandTest extends FunSuite {
             packs.toList.map {
               case Json.JObject(packFields) =>
                 val packMap = packFields.toMap
-                assertEquals(packMap.get("$form"), Some(Json.JString("package")))
+                assertEquals(
+                  packMap.get("$form"),
+                  Some(Json.JString("package"))
+                )
                 packMap.get("name") match {
                   case Some(nameJson) =>
                     jsonNameAtom(nameJson).getOrElse {
                       fail(s"missing package name in ${Some(nameJson)}")
                     }
-                  case other                    => fail(s"missing package name in $other")
+                  case other => fail(s"missing package name in $other")
                 }
               case other =>
                 fail(s"expected package object, found: $other")
@@ -1086,13 +1138,13 @@ class ToolAndLibCommandTest extends FunSuite {
   private def showJsonFieldKeys(json: Json): Set[String] =
     json match {
       case Json.JObject(fields) => fields.iterator.map(_._1).toSet
-      case other                => fail(s"expected show json object, found: $other")
+      case other => fail(s"expected show json object, found: $other")
     }
 
   private def showJsonPackageFieldKeys(json: Json): List[Set[String]] =
     def jsonListLike(value: Json): Option[Vector[Json]] =
       value match {
-        case Json.JArray(items) => Some(items)
+        case Json.JArray(items)                                => Some(items)
         case Json.JObject(("$vec", Json.JArray(items)) :: Nil) =>
           Some(items)
         case _ => None
@@ -1110,7 +1162,10 @@ class ToolAndLibCommandTest extends FunSuite {
             packs.toList.map {
               case Json.JObject(packFields) =>
                 val packMap = packFields.toMap
-                assertEquals(packMap.get("$form"), Some(Json.JString("package")))
+                assertEquals(
+                  packMap.get("$form"),
+                  Some(Json.JString("package"))
+                )
                 packMap.keySet
               case other =>
                 fail(s"expected package object, found: $other")
@@ -1330,15 +1385,18 @@ class ToolAndLibCommandTest extends FunSuite {
     } yield state4
   }
 
-  test("tool protoc-plugin writes the generator's response for stdin to stdout") {
+  test(
+    "tool protoc-plugin writes the generator's response for stdin to stdout"
+  ) {
     // The memory platform has empty stdin and renders stdout bytes as ISO-8859-1.
     val expected = new String(
       CodeGenerator.generateResponseBytes(Bytes.empty).copyToArray,
       StandardCharsets.ISO_8859_1
     )
     runWithState(List("tool", "protoc-plugin"), MemoryMain.State.empty) match {
-      case Right((state, _)) => assertEquals(state.stdOut.render(80), expected + "\n")
-      case Left(err)         => fail(err.toString)
+      case Right((state, _)) =>
+        assertEquals(state.stdOut.render(80), expected + "\n")
+      case Left(err) => fail(err.toString)
     }
   }
 
@@ -1485,7 +1543,9 @@ class ToolAndLibCommandTest extends FunSuite {
       |preview = increment(answer)
       |""".stripMargin
 
-  test("eval and tool eval select only stable values, including a private test") {
+  test(
+    "eval and tool eval select only stable values, including a private test"
+  ) {
     val files = baseLibFiles(stableValueSource)
     val lib = List("--repo_root", "repo")
     val inputs = List("--input", "repo/src/MyLib/Foo.bosatsu")
@@ -1501,7 +1561,8 @@ class ToolAndLibCommandTest extends FunSuite {
     List("eval" :: lib, "tool" :: "eval" :: inputs).foreach { cmd =>
       def evaluate(target: String): String =
         runWithFiles(files)(cmd ::: List("--main", target)) match {
-          case Right(Output.EvaluationResult(_, _, doc)) => doc.value.render(120)
+          case Right(Output.EvaluationResult(_, _, doc)) =>
+            doc.value.render(120)
           case other => fail(s"failed to evaluate $target with $cmd: $other")
         }
 
@@ -1513,15 +1574,29 @@ class ToolAndLibCommandTest extends FunSuite {
         val target = s"MyLib/Foo::$name"
         runWithFiles(files)(cmd ::: List("--main", target)) match {
           case Left(err) =>
-            val msg = module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
+            val msg =
+              module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
             val prefix = if (cmd.head == "tool") "tool " else ""
-            val reason = if (name == "main") "is private and is not a stable value"
+            val reason =
+              if (name == "main") "is private and is not a stable value"
               else "not found among stable values"
-            assert(msg.contains(s"value $target $reason for ${prefix}eval"), msg)
-            assert(msg.contains(s"Export $name or make it the final top-level value"), msg)
-            assert(msg.contains(s"${prefix}show --summary --package MyLib/Foo"), msg)
+            assert(
+              msg.contains(s"value $target $reason for ${prefix}eval"),
+              msg
+            )
+            assert(
+              msg.contains(
+                s"Export $name or make it the final top-level value"
+              ),
+              msg
+            )
+            assert(
+              msg.contains(s"${prefix}show --summary --package MyLib/Foo"),
+              msg
+            )
             assert(!msg.contains("last Test"), msg)
-          case Right(other) => fail(s"selected private $target with $cmd: $other")
+          case Right(other) =>
+            fail(s"selected private $target with $cmd: $other")
         }
       }
     }
@@ -1531,8 +1606,14 @@ class ToolAndLibCommandTest extends FunSuite {
     ) match {
       case Left(err) =>
         assert(err.getMessage.contains("not a stable value for json"), err)
-        assert(err.getMessage.contains("valid json values: [answer, checks, preview]"), err)
-      case Right(other) => fail(s"selected private main with json write: $other")
+        assert(
+          err.getMessage.contains(
+            "valid json values: [answer, checks, preview]"
+          ),
+          err
+        )
+      case Right(other) =>
+        fail(s"selected private main with json write: $other")
     }
 
     runWithFiles(files)(
@@ -1540,12 +1621,18 @@ class ToolAndLibCommandTest extends FunSuite {
     ) match {
       case Left(err) =>
         assert(err.getMessage.contains("not a stable value for tool json"), err)
-        assert(err.getMessage.contains("tool show --summary --package MyLib/Foo"), err)
-      case Right(other) => fail(s"selected private main with tool json write: $other")
+        assert(
+          err.getMessage.contains("tool show --summary --package MyLib/Foo"),
+          err
+        )
+      case Right(other) =>
+        fail(s"selected private main with tool json write: $other")
     }
   }
 
-  test("named evaluation distinguishes unavailable externals and non-selected tests") {
+  test(
+    "named evaluation distinguishes unavailable externals and non-selected tests"
+  ) {
     val src =
       """package MyLib/Foo
         |export host
@@ -1566,7 +1653,8 @@ class ToolAndLibCommandTest extends FunSuite {
 
     // The unoptimized bundle retains the earlier Test even if it is inlined
     // when compiling from source.
-    val state = stateFromFiles(files).fold(err => fail(err.getMessage), identity)
+    val state =
+      stateFromFiles(files).fold(err => fail(err.getMessage), identity)
     val compiled = runWithState(
       List("tool", "check", "--output", "out/foo.bosatsu_package") ::: input,
       state
@@ -1579,14 +1667,17 @@ class ToolAndLibCommandTest extends FunSuite {
     ).foreach { case (name, expected) =>
       runWithState(cmd ::: s"MyLib/Foo::$name" :: include, compiled) match {
         case Left(err) =>
-          val message = module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
+          val message =
+            module.mainExceptionToString(err).getOrElse(fail(err.getMessage))
           assert(message.contains(expected), message)
         case Right(_) => fail(s"unexpectedly evaluated $name")
       }
     }
   }
 
-  test("show --summary has the same versioned JSON for sources and compiled packages") {
+  test(
+    "show --summary has the same versioned JSON for sources and compiled packages"
+  ) {
     val files = baseLibFiles(stableValueSource) :+ (
       Chain("repo", "src", "MyLib", "Bar.bosatsu") ->
         """package MyLib/Bar
@@ -1595,8 +1686,9 @@ class ToolAndLibCommandTest extends FunSuite {
           |external def host(n: Int) -> Int
           |""".stripMargin
     )
-    val expected = Json.parserFile.parseAll(
-      """{
+    val expected = Json.parserFile
+      .parseAll(
+        """{
         |  "schema_version": 1,
         |  "packages": [
         |    {
@@ -1620,16 +1712,23 @@ class ToolAndLibCommandTest extends FunSuite {
         |    }
         |  ]
         |}""".stripMargin
-    ).fold(err => fail(err.toString), identity)
+      )
+      .fold(err => fail(err.toString), identity)
 
     val inputs = List(
-      "--input", "repo/src/MyLib/Foo.bosatsu",
-      "--input", "repo/src/MyLib/Bar.bosatsu"
+      "--input",
+      "repo/src/MyLib/Foo.bosatsu",
+      "--input",
+      "repo/src/MyLib/Bar.bosatsu"
     )
-    val state = stateFromFiles(files).fold(err => fail(err.getMessage), identity)
+    val state =
+      stateFromFiles(files).fold(err => fail(err.getMessage), identity)
     val compiled = runWithState(
       List("tool", "check") ::: inputs ::: List(
-        "--output", "out/all.bosatsu_package", "--interface_out", "out/all.bosatsig"
+        "--output",
+        "out/all.bosatsu_package",
+        "--interface_out",
+        "out/all.bosatsig"
       ),
       state
     ).fold(err => fail(err.getMessage), _._1)
@@ -1646,13 +1745,16 @@ class ToolAndLibCommandTest extends FunSuite {
       tool ::: include,
       tool ::: include ::: interfaces ::: selectors
     ).foreach { cmd =>
-      val args = cmd ::: List("--summary", "--json", "--output", "out/summary.json")
-      val result = runWithState(args, compiled).fold(err => fail(err.getMessage), _._1)
+      val args =
+        cmd ::: List("--summary", "--json", "--output", "out/summary.json")
+      val result =
+        runWithState(args, compiled).fold(err => fail(err.getMessage), _._1)
       val output = readStringFile(result, Chain("out", "summary.json"))
       assertEquals(Json.parserFile.parseAll(output), Right(expected), args)
     }
 
-    val selected = tool ::: interfaces ::: List("--summary", "--package", "MyLib/Foo")
+    val selected =
+      tool ::: interfaces ::: List("--summary", "--package", "MyLib/Foo")
     runWithState(selected, compiled) match {
       case Right((_, Output.Basic(doc, _))) =>
         val text = doc.render(80)
@@ -1678,7 +1780,9 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("summary signatures use the same bound variables before and after optimization") {
+  test(
+    "summary signatures use the same bound variables before and after optimization"
+  ) {
     val files = baseLibFiles("""export hold
       |def hold[res](value: res) -> forall e. e -> res: _ -> value
       |""".stripMargin)
@@ -1696,14 +1800,17 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("show --summary reports a shared exported role and rejects partial selectors") {
+  test(
+    "show --summary reports a shared exported role and rejects partial selectors"
+  ) {
     val files = baseLibFiles("""export `checks`
       |checks = Assertion(True, "ok")
       |""".stripMargin)
     val cmd = List("show", "--repo_root", "repo", "--summary")
     runWithFiles(files)(cmd :+ "--json") match {
       case Right(Output.JsonOutput(json, _)) =>
-        val role = """{"name":"checks","type":"Bosatsu/Predef::Test","exported_as":"`checks`"}"""
+        val role =
+          """{"name":"checks","type":"Bosatsu/Predef::Test","exported_as":"`checks`"}"""
         val expected =
           s"""{"schema_version":1,"packages":[{
              |  "package":"MyLib/Foo",
@@ -1720,7 +1827,8 @@ class ToolAndLibCommandTest extends FunSuite {
       List("--package-names")
     ).foreach { extra =>
       runWithFiles(files)(cmd ::: extra) match {
-        case Left(err) => assert(err.getMessage.contains("--summary cannot"), err)
+        case Left(err) =>
+          assert(err.getMessage.contains("--summary cannot"), err)
         case Right(other) => fail(s"unexpected summary with $extra: $other")
       }
     }
@@ -1812,7 +1920,13 @@ class ToolAndLibCommandTest extends FunSuite {
       baseLibFiles(callerSrc) ++
         List(
           Chain("repo", "src", "MyLib", "Helper.bosatsu") -> helperSrc,
-          Chain("repo", "src", "MyLib", "Deep", "Helper.bosatsu") -> deepHelperSrc
+          Chain(
+            "repo",
+            "src",
+            "MyLib",
+            "Deep",
+            "Helper.bosatsu"
+          ) -> deepHelperSrc
         )
 
     runWithFiles(files)(
@@ -1831,7 +1945,11 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val rendered = renderShow(show)
         assert(
-          containsGlobalExpr(matchlessDefExpr(show, "MyLib/Foo", "use"), "MyLib/Helper", "one")
+          containsGlobalExpr(
+            matchlessDefExpr(show, "MyLib/Foo", "use"),
+            "MyLib/Helper",
+            "one"
+          )
         )
         assert(
           containsGlobalExpr(
@@ -1869,7 +1987,12 @@ class ToolAndLibCommandTest extends FunSuite {
 
     val files = baseLibFiles(mainSrc) ++ List(
       Chain("repo", "src", "MyLib", "Dep.bosatsu") -> depSrc,
-      Chain("repo", "src", "MyLib", "ReproMinEval.bosatsu") -> unrelatedBrokenSrc
+      Chain(
+        "repo",
+        "src",
+        "MyLib",
+        "ReproMinEval.bosatsu"
+      ) -> unrelatedBrokenSrc
     )
 
     runWithFiles(files)(
@@ -1909,7 +2032,12 @@ class ToolAndLibCommandTest extends FunSuite {
 
     val files = baseLibFiles(mainSrc) ++ List(
       Chain("repo", "src", "MyLib", "Dep.bosatsu") -> depSrc,
-      Chain("repo", "src", "MyLib", "ReproMinShow.bosatsu") -> unrelatedBrokenSrc
+      Chain(
+        "repo",
+        "src",
+        "MyLib",
+        "ReproMinShow.bosatsu"
+      ) -> unrelatedBrokenSrc
     )
 
     runWithFiles(files)(
@@ -1924,7 +2052,8 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val packs = typedShowPackages(show)
         assertEquals(packs.map(_.name.asString), List("MyLib/Foo"))
-        val imports = importItems(packs.headOption.getOrElse(fail("expected one package")))
+        val imports =
+          importItems(packs.headOption.getOrElse(fail("expected one package")))
         assert(imports.exists(_._1 == "MyLib/Dep"), imports.toString)
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2002,8 +2131,10 @@ class ToolAndLibCommandTest extends FunSuite {
         val pack = packs.headOption.getOrElse(fail("expected one package"))
         val fields = packageKeywordFields(pack)
 
-        val typeNames = fields.get("exported-types").toList.flatMap(vectorStrings)
-        val valueNames = fields.get("exported-values").toList.flatMap(vectorStrings)
+        val typeNames =
+          fields.get("exported-types").toList.flatMap(vectorStrings)
+        val valueNames =
+          fields.get("exported-values").toList.flatMap(vectorStrings)
 
         assert(typeNames.contains("Opt"), typeNames.toString)
         assert(typeNames.contains("Pair"), typeNames.toString)
@@ -2122,7 +2253,10 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val packs = typedShowPackages(show)
         val pack = packs.headOption.getOrElse(fail("expected one package"))
-        assert(packageDefNames(pack).contains("helper"), packageDefNames(pack).toString)
+        assert(
+          packageDefNames(pack).contains("helper"),
+          packageDefNames(pack).toString
+        )
       case Right(other) =>
         fail(s"unexpected output: $other")
       case Left(err) =>
@@ -2233,7 +2367,10 @@ class ToolAndLibCommandTest extends FunSuite {
         fail(s"expected validation option error, got output: $other")
       case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("--validate-typedexpr requires --ir typedexpr"), msg)
+        assert(
+          msg.contains("--validate-typedexpr requires --ir typedexpr"),
+          msg
+        )
     }
   }
 
@@ -2402,7 +2539,9 @@ class ToolAndLibCommandTest extends FunSuite {
     )
   }
 
-  test("show --value includes local value dependencies and only needed imports") {
+  test(
+    "show --value includes local value dependencies and only needed imports"
+  ) {
     val src =
       """from Bosatsu/Predef import add, mul
 |
@@ -2423,7 +2562,10 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val packs = typedShowPackages(show)
         val pack = packs.headOption.getOrElse(fail("expected one package"))
-        assert(packageDefNames(pack).contains("main"), packageDefNames(pack).toString)
+        assert(
+          packageDefNames(pack).contains("main"),
+          packageDefNames(pack).toString
+        )
         val imports = importItems(pack)
         val predefItems =
           imports.find(_._1 == "Bosatsu/Predef").map(_._2).getOrElse(Nil)
@@ -2459,7 +2601,10 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         val packs = typedShowPackages(show)
         val pack = packs.headOption.getOrElse(fail("expected one package"))
-        assert(packageTypeNames(pack).contains("Box"), packageTypeNames(pack).toString)
+        assert(
+          packageTypeNames(pack).contains("Box"),
+          packageTypeNames(pack).toString
+        )
       case Right(other) =>
         fail(s"unexpected output: $other")
       case Left(err) =>
@@ -2504,7 +2649,10 @@ class ToolAndLibCommandTest extends FunSuite {
         assertEquals(externals.map(_._1), List("from_Int", "to_Int"))
         externals.foreach { case (_, tpeEdn) =>
           val rendered = Edn.toDoc(tpeEdn).render(120)
-          assert(rendered.nonEmpty, "expected encoded external type to be present")
+          assert(
+            rendered.nonEmpty,
+            "expected encoded external type to be present"
+          )
         }
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2513,7 +2661,9 @@ class ToolAndLibCommandTest extends FunSuite {
     }
   }
 
-  test("library show --ir matchless omits typed sections and reports matchless json") {
+  test(
+    "library show --ir matchless omits typed sections and reports matchless json"
+  ) {
     val src =
       """struct Box(value: Int)
 |
@@ -2550,7 +2700,10 @@ class ToolAndLibCommandTest extends FunSuite {
         assert(!rendered.contains(":interfaces"), rendered)
         assert(!rendered.contains(":types"), rendered)
         assert(rendered.contains("(def main"), rendered)
-        assert(rendered.contains("""(with-origins [["mylib" "0.0.1"]]"""), rendered)
+        assert(
+          rendered.contains("""(with-origins [["mylib" "0.0.1"]]"""),
+          rendered
+        )
         assert(rendered.contains("Bosatsu.Predef/char_to_Int"), rendered)
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2679,7 +2832,10 @@ class ToolAndLibCommandTest extends FunSuite {
         assertEquals(externals.map(_._1), List("mk_Token", "read_Token"))
         externals.foreach { case (_, tpeEdn) =>
           val rendered = Edn.toDoc(tpeEdn).render(120)
-          assert(rendered.nonEmpty, "expected encoded external type to be present")
+          assert(
+            rendered.nonEmpty,
+            "expected encoded external type to be present"
+          )
         }
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2738,7 +2894,11 @@ class ToolAndLibCommandTest extends FunSuite {
         val rendered = renderShow(show)
         assert(rendered.contains(":matchless-passes"), rendered)
         assert(
-          !containsGlobalExpr(matchlessDefExpr(show, "App/Caller", "use"), "App/Helper", "choose")
+          !containsGlobalExpr(
+            matchlessDefExpr(show, "App/Caller", "use"),
+            "App/Helper",
+            "choose"
+          )
         )
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2765,7 +2925,11 @@ class ToolAndLibCommandTest extends FunSuite {
       case Right(Output.ShowOutput(show, _)) =>
         MatchlessShowLaws.check(matchlessShowValue(show), 32, 120)
         assert(
-          containsGlobalExpr(matchlessDefExpr(show, "App/Caller", "use"), "App/Helper", "choose")
+          containsGlobalExpr(
+            matchlessDefExpr(show, "App/Caller", "use"),
+            "App/Helper",
+            "choose"
+          )
         )
       case Right(other) =>
         fail(s"unexpected output: $other")
@@ -2937,9 +3101,11 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Left(err) =>
-        val msg = module.mainExceptionToString(err).getOrElse(
-          fail(s"expected CliException, found: $err")
-        )
+        val msg = module
+          .mainExceptionToString(err)
+          .getOrElse(
+            fail(s"expected CliException, found: $err")
+          )
         assert(msg.contains("value MyLib/Foo::missing not found"), msg)
       case Right(other) =>
         fail(s"expected error, found output: $other")
@@ -3048,7 +3214,7 @@ class ToolAndLibCommandTest extends FunSuite {
         assertEquals(exitCode, ExitCode.Success)
         out match {
           case Output.EvaluationResult(_, _, _) => ()
-          case other                            => fail(s"unexpected output: $other")
+          case other => fail(s"unexpected output: $other")
         }
     }
   }
@@ -3070,9 +3236,11 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Left(err) =>
-        val msg = module.mainExceptionToString(err).getOrElse(
-          fail(s"expected CliException, found: $err")
-        )
+        val msg = module
+          .mainExceptionToString(err)
+          .getOrElse(
+            fail(s"expected CliException, found: $err")
+          )
         assert(msg.contains("value Tool/Foo::missing not found"), msg)
       case Right(other) =>
         fail(s"expected error, found output: $other")
@@ -3210,9 +3378,11 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Left(err) =>
-        val msg = module.mainExceptionToString(err).getOrElse(
-          fail(s"expected CliException, found: $err")
-        )
+        val msg = module
+          .mainExceptionToString(err)
+          .getOrElse(
+            fail(s"expected CliException, found: $err")
+          )
         assert(msg.contains("trailing args require --run"), msg)
       case Right(other) =>
         fail(s"expected error, found output: $other")
@@ -4142,9 +4312,11 @@ class ToolAndLibCommandTest extends FunSuite {
       )
     ) match {
       case Left(err) =>
-        val msg = module.mainExceptionToString(err).getOrElse(
-          fail(s"expected CliException, found: $err")
-        )
+        val msg = module
+          .mainExceptionToString(err)
+          .getOrElse(
+            fail(s"expected CliException, found: $err")
+          )
         assert(msg.contains("--run requires a Bosatsu/Prog::Main value"), msg)
       case Right(other) =>
         fail(s"expected error, found output: $other")
@@ -4282,7 +4454,9 @@ dep_main = depBox
         val markdown = readStringFile(state, Chain("docs", "App", "Main.md"))
         assert(markdown.contains("# `App/Main`"), markdown)
         assert(
-          markdown.contains("public dependencies: [`Dep/Util`](../Dep/Util.md)"),
+          markdown.contains(
+            "public dependencies: [`Dep/Util`](../Dep/Util.md)"
+          ),
           markdown
         )
         assert(markdown.contains("## Values"), markdown)
@@ -4397,7 +4571,9 @@ dep_main = depBox
     }
   }
 
-  test("tool doc falls back to relative links when dependency has no doc_base_url") {
+  test(
+    "tool doc falls back to relative links when dependency has no doc_base_url"
+  ) {
     val depSrc =
       """export DepBox(), depBox
 |
@@ -4470,7 +4646,9 @@ dep_main = depBox
       case Right((state, _)) =>
         val markdown = readStringFile(state, Chain("docs", "App", "Main.md"))
         assert(
-          markdown.contains("public dependencies: [`Dep/Util`](../Dep/Util.md)"),
+          markdown.contains(
+            "public dependencies: [`Dep/Util`](../Dep/Util.md)"
+          ),
           markdown
         )
         assert(
@@ -5541,10 +5719,9 @@ main = 1
       next_version = Version(0, 0, 1),
       previous = None,
       exported_packages = LibConfig.PackageFilter.Name(publicPack) :: Nil,
-      all_packages =
-        LibConfig.PackageFilter.Name(publicPack) ::
-          LibConfig.PackageFilter.Name(privatePack) ::
-          Nil,
+      all_packages = LibConfig.PackageFilter.Name(publicPack) ::
+        LibConfig.PackageFilter.Name(privatePack) ::
+        Nil,
       public_deps = Nil,
       private_deps = Nil,
       default_main = None
@@ -5726,7 +5903,9 @@ main = 1
     }
   }
 
-  test("trimmed core_alpha exports stay visible through dependency interfaces") {
+  test(
+    "trimmed core_alpha exports stay visible through dependency interfaces"
+  ) {
     val exportedPackages = List(
       "Bosatsu/Char",
       "Bosatsu/Array",
@@ -5747,7 +5926,8 @@ main = 1
     val conf = LibConfig
       .init(Name("core_alpha"), "https://example.com", Version(6, 0, 0))
       .copy(
-        exported_packages = exportedPackages.map(LibConfig.PackageFilter.Name(_))
+        exported_packages =
+          exportedPackages.map(LibConfig.PackageFilter.Name(_))
       )
 
     val allowedSrc =
@@ -5849,7 +6029,7 @@ main = 1
 |sample_error = Sample
 |""".stripMargin,
       Chain("repo", "src", "Bosatsu", "IO", "Std.bosatsu") ->
-      """package Bosatsu/IO/Std
+        """package Bosatsu/IO/Std
 |
 |from Bosatsu/IO/Core import core_char, core_error
 |
@@ -5963,14 +6143,21 @@ main = 1
 
         runWithState(
           List(
-            "tool", "eval", "--input", "app/Client.bosatsu",
-            "--pub_dep", "out/core_alpha-v6.0.0.bosatsu_lib", "--main", "Client"
+            "tool",
+            "eval",
+            "--input",
+            "app/Client.bosatsu",
+            "--pub_dep",
+            "out/core_alpha-v6.0.0.bosatsu_lib",
+            "--main",
+            "Client"
           ),
           state
         ) match {
           case Right((_, Output.EvaluationResult(value, _, _))) =>
             assertEquals(value.value, Value.VInt(2): Value)
-          case Right((_, other)) => fail(s"expected client evaluation, got: $other")
+          case Right((_, other)) =>
+            fail(s"expected client evaluation, got: $other")
           case Left(err) => fail(err.getMessage)
         }
 
@@ -6293,7 +6480,8 @@ y = x
                   case ("package", Json.JString(p)) => p
                 } match {
                   case Some(p) => p
-                  case None    => fail(show"missing package in output row: $fields")
+                  case None    =>
+                    fail(show"missing package in output row: $fields")
                 }
                 val deps = fields
                   .collectFirst { case ("dependsOn", Json.JArray(values)) =>
@@ -6709,7 +6897,9 @@ main = depBox
             Vector(
               Json.JNumberStr("1"),
               Json.JNumberStr("2"),
-              Json.JArray(Vector(Json.JString(bmp), Json.JString(supplementary)))
+              Json.JArray(
+                Vector(Json.JString(bmp), Json.JString(supplementary))
+              )
             )
           )
         )
@@ -6738,7 +6928,10 @@ main = depBox
       )
     ) match {
       case Right(Output.JsonOutput(Json.JObject(items), _)) =>
-        assertEquals(items, List("a" -> Json.JNumberStr("2"), "b" -> Json.JNumberStr("5")))
+        assertEquals(
+          items,
+          List("a" -> Json.JNumberStr("2"), "b" -> Json.JNumberStr("5"))
+        )
       case Right(out) =>
         fail(s"expected traverse object output, got output: $out")
       case Left(err) =>
@@ -6861,7 +7054,8 @@ main = depBox
     val files = List(
       Chain("Callback.bosatsu") -> "def call(f: Int -> Int) -> Int: f(42)\n"
     )
-    val common = List("--input", "Callback.bosatsu", "--main", "Callback", "--yaml")
+    val common =
+      List("--input", "Callback.bosatsu", "--main", "Callback", "--yaml")
     val cases = List(
       (List("write"), "YAML"),
       (List("apply", "--json_string", "[0]"), "Json"),
@@ -6870,7 +7064,10 @@ main = depBox
     cases.foreach { case (args, format) =>
       runWithFiles(files)("tool" :: "json" :: args ::: common) match {
         case Left(CliException.Basic(message, _)) =>
-          assert(message.startsWith(s"cannot convert type to $format:"), message)
+          assert(
+            message.startsWith(s"cannot convert type to $format:"),
+            message
+          )
         case other =>
           fail(s"expected an unsupported function type for $args, got $other")
       }
@@ -7015,7 +7212,10 @@ main = depBox
         assert(rendered.contains("unused value 'right'"), rendered)
         assert(rendered.contains("2 unused values"), rendered)
         assert(rendered.contains("1 type error"), rendered)
-        assert(rendered.contains("errors: 2 unused values, 1 type error"), rendered)
+        assert(
+          rendered.contains("errors: 2 unused values, 1 type error"),
+          rendered
+        )
         assert(
           rendered.linesIterator.exists(_.startsWith("----------------")),
           rendered
@@ -7171,14 +7371,16 @@ main = depBox
 
             def mainRegion(pack: Package.Compiled): Region =
               pack.lets
-                .collectFirst {
-                  case (Identifier.Name("main"), _, expr) =>
-                    HasRegion.region(expr)
+                .collectFirst { case (Identifier.Name("main"), _, expr) =>
+                  HasRegion.region(expr)
                 }
                 .getOrElse(fail(s"missing Cache/App::main in ${pack.name}"))
 
             assertEquals(packs2.map(_.name), packs1.map(_.name))
-            assertEquals(mainRegion(appPack(packs2)), mainRegion(appPack(packs1)))
+            assertEquals(
+              mainRegion(appPack(packs2)),
+              mainRegion(appPack(packs1))
+            )
           case other =>
             fail(s"unexpected outputs: $other")
         }
@@ -7402,12 +7604,19 @@ main = depBox
       case Right((state1, state2, out1, out2)) =>
         val keyPrefix =
           Chain("repo", ".bosatsuc", "infer-cache", "keys", "blake3")
-        val casPrefix = Chain("repo", ".bosatsuc", "infer-cache", "cas", "blake3")
+        val casPrefix =
+          Chain("repo", ".bosatsuc", "infer-cache", "cas", "blake3")
         val keyFiles1 = filePathsUnder(state1, keyPrefix)
         val casFiles1 = filePathsUnder(state1, casPrefix)
 
-        assert(keyFiles1.nonEmpty, "expected key cache files in default infer cache")
-        assert(casFiles1.nonEmpty, "expected cas cache files in default infer cache")
+        assert(
+          keyFiles1.nonEmpty,
+          "expected key cache files in default infer cache"
+        )
+        assert(
+          casFiles1.nonEmpty,
+          "expected cas cache files in default infer cache"
+        )
         assertEquals(filePathsUnder(state2, keyPrefix), keyFiles1)
         assertEquals(filePathsUnder(state2, casPrefix), casFiles1)
         assertEquals(out1, Output.Basic(Doc.text(""), None))
@@ -7454,7 +7663,9 @@ main = depBox
     module.run(cmd) match {
       case Left(_)  => ()
       case Right(_) =>
-        fail("expected parser error when both --cache_dir and --no_cache are supplied")
+        fail(
+          "expected parser error when both --cache_dir and --no_cache are supplied"
+        )
     }
   }
 
@@ -7750,7 +7961,9 @@ main = depBox
     }
   }
 
-  test("check strict mode still fails on recursion-form lint after a prior --warn cache hit") {
+  test(
+    "check strict mode still fails on recursion-form lint after a prior --warn cache hit"
+  ) {
     val warnCmd = List(
       "check",
       "--repo_root",
@@ -7780,8 +7993,14 @@ main = depBox
       case Right((state, exitCode)) =>
         val errOutput = state.stdErr.render(400)
         assertEquals(exitCode, ExitCode.Error)
-        assert(errOutput.contains("recur but no recursive call to fn."), errOutput)
-        assert(errOutput.contains("Use `match` for non-recursive branching."), errOutput)
+        assert(
+          errOutput.contains("recur but no recursive call to fn."),
+          errOutput
+        )
+        assert(
+          errOutput.contains("Use `match` for non-recursive branching."),
+          errOutput
+        )
     }
   }
 
@@ -7957,7 +8176,9 @@ main = depBox
       case Left(err: CliException) =>
         val rendered = err.errDoc.render(120)
         assert(
-          rendered.contains("loop requires all recursive calls to len to be in tail position."),
+          rendered.contains(
+            "loop requires all recursive calls to len to be in tail position."
+          ),
           rendered
         )
       case Left(err) =>
@@ -7974,7 +8195,9 @@ main = depBox
       case Left(err: CliException) =>
         val rendered = err.errDoc.render(120)
         assert(
-          rendered.contains("loop requires all recursive calls to len to be in tail position."),
+          rendered.contains(
+            "loop requires all recursive calls to len to be in tail position."
+          ),
           rendered
         )
       case Left(err) =>
@@ -7993,7 +8216,10 @@ main = depBox
         |}
         |""".stripMargin
     val files =
-      baseLibFiles(lintOnlyLibTestSrc) :+ (Chain("repo", "cc_conf.json") -> ccConfJson)
+      baseLibFiles(lintOnlyLibTestSrc) :+ (Chain(
+        "repo",
+        "cc_conf.json"
+      ) -> ccConfJson)
 
     runWithFiles(files)(
       List("test", "--repo_root", "repo", "--cc_conf", "repo/cc_conf.json")
@@ -8042,7 +8268,9 @@ main = depBox
     }
   }
 
-  test("warn lint replay stays stable across optimize cache hits used by test") {
+  test(
+    "warn lint replay stays stable across optimize cache hits used by test"
+  ) {
     val inputs = NonEmptyList.of(
       Chain("repo", "src", "MyLib", "Foo.bosatsu"),
       Chain("repo", "src", "MyLib", "Dep.bosatsu")
@@ -8090,7 +8318,9 @@ main = depBox
     }
   }
 
-  test("check --warn still prints cached lint when another package fails hard") {
+  test(
+    "check --warn still prints cached lint when another package fails hard"
+  ) {
     val cmd = List(
       "check",
       "--repo_root",
@@ -8680,7 +8910,9 @@ external def int64_to_Int(i: Int64) -> Int
           json,
           Json.JObject(
             List(
-              "k" -> Json.JArray(Vector(Json.JNumberStr("1"), Json.JBool(false)))
+              "k" -> Json.JArray(
+                Vector(Json.JNumberStr("1"), Json.JBool(false))
+              )
             )
           )
         )
@@ -8856,7 +9088,7 @@ external def int64_to_Int(i: Int64) -> Int
       )
     ) match {
       case Right(Output.JsonOutput(Json.JNull, _)) => ()
-      case Right(other) =>
+      case Right(other)                            =>
         fail(s"expected Nullable flatten-to-null output, got: $other")
       case Left(err) =>
         fail(err.getMessage)
@@ -8875,7 +9107,7 @@ external def int64_to_Int(i: Int64) -> Int
       )
     ) match {
       case Right(Output.JsonOutput(Json.JNull, _)) => ()
-      case Right(other) =>
+      case Right(other)                            =>
         fail(s"expected Nullable null decode, got: $other")
       case Left(err) =>
         fail(err.getMessage)
@@ -8894,7 +9126,7 @@ external def int64_to_Int(i: Int64) -> Int
       )
     ) match {
       case Right(Output.JsonOutput(Json.JNumberStr("1"), _)) => ()
-      case Right(other) =>
+      case Right(other)                                      =>
         fail(s"expected Nullable non-null decode, got: $other")
       case Left(err) =>
         fail(err.getMessage)
@@ -8994,7 +9226,7 @@ external def int64_to_Int(i: Int64) -> Int
       )
     ) match {
       case Right(Output.JsonOutput(Json.JNumberStr("3"), _)) => ()
-      case Right(other) =>
+      case Right(other)                                      =>
         fail(s"expected array apply output, got: $other")
       case Left(err) =>
         fail(err.getMessage)
@@ -9129,11 +9361,10 @@ external def int64_to_Int(i: Int64) -> Int
         Json.parserFile.parseAll(jsonStr) match {
           case Right(Json.JArray(items)) =>
             val deps = items.toList.collectFirst {
-              case Json.JObject(fields)
-                  if fields.exists {
+              case Json.JObject(fields) if fields.exists {
                     case ("package", Json.JString("Bosatsu/Array")) =>
                       true
-                    case _                                                     =>
+                    case _ =>
                       false
                   } =>
                 fields
@@ -9212,7 +9443,12 @@ external def int64_to_Int(i: Int64) -> Int
         fail(s"expected missing-value error, got: $out")
       case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("value MyLib/Foo::does_not_exist not found among stable values for json"), msg)
+        assert(
+          msg.contains(
+            "value MyLib/Foo::does_not_exist not found among stable values for json"
+          ),
+          msg
+        )
         assert(msg.contains("valid json values: [main]"), msg)
         assert(!msg.contains("unknown error"), msg)
     }
@@ -9244,7 +9480,12 @@ main = 0
         fail(s"expected missing-value error, got: $out")
       case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("value MyLib/Foo::nope not found among stable values for json"), msg)
+        assert(
+          msg.contains(
+            "value MyLib/Foo::nope not found among stable values for json"
+          ),
+          msg
+        )
         assert(msg.contains("valid json values: [alpha, main, zeta]"), msg)
         assert(!msg.contains("fn"), msg)
     }
@@ -9326,7 +9567,9 @@ main = 0
     }
   }
 
-  test("check malformed bosatsu_libs.json reports parse error without stack trace") {
+  test(
+    "check malformed bosatsu_libs.json reports parse error without stack trace"
+  ) {
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> "{ bad json"
     )
@@ -9356,7 +9599,9 @@ main = 0
     }
   }
 
-  test("check malformed <lib>_conf.json reports parse error without stack trace") {
+  test(
+    "check malformed <lib>_conf.json reports parse error without stack trace"
+  ) {
     val libs = Libraries(SortedMap(Name("qa") -> "src"))
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
@@ -9453,7 +9698,10 @@ main = 0
       case Left(err: CliException) =>
         val rendered = err.errDoc.render(120)
         assert(rendered.contains("dep 5.0.0:"), rendered)
-        assert(rendered.contains("cached library descriptor mismatch"), rendered)
+        assert(
+          rendered.contains("cached library descriptor mismatch"),
+          rendered
+        )
       case Left(err) =>
         fail(err.getMessage)
     }
@@ -9472,7 +9720,10 @@ main = 0
       case Left(err: CliException) =>
         val rendered = err.errDoc.render(120)
         assert(rendered.contains("not_dep 0.0.1:"), rendered)
-        assert(rendered.contains("cached library descriptor mismatch"), rendered)
+        assert(
+          rendered.contains("cached library descriptor mismatch"),
+          rendered
+        )
       case Left(err) =>
         fail(err.getMessage)
     }
@@ -9577,13 +9828,21 @@ main = 0
         val errOutput = state.stdErr.render(200)
         assert(errOutput.contains("failed: blake3:222"), errOutput)
         assert(errOutput.contains("download failed (1 failure)"), errOutput)
-        assert(errOutput.contains("uri=https://example.com/network.bosatsu_lib"), errOutput)
+        assert(
+          errOutput.contains("uri=https://example.com/network.bosatsu_lib"),
+          errOutput
+        )
         assert(errOutput.contains("reason=network error"), errOutput)
-        assert(errOutput.contains("message=connection reset by peer"), errOutput)
+        assert(
+          errOutput.contains("message=connection reset by peer"),
+          errOutput
+        )
     }
   }
 
-  test("fetch files a cached library under each declared hash instead of fetching it again") {
+  test(
+    "fetch files a cached library under each declared hash instead of fetching it again"
+  ) {
     val depSrc =
       """export DepBox(), depBox
         |
@@ -9611,7 +9870,9 @@ main = 0
 
     def fetch(pins: List[String]) = {
       val pinned = conf.copy(private_deps =
-        conf.privateDeps.map(dep => dep.copy(desc = dep.desc.map(_.copy(hashes = pins))))
+        conf.privateDeps.map(dep =>
+          dep.copy(desc = dep.desc.map(_.copy(hashes = pins)))
+        )
       )
       runWithState(
         List("fetch", "--repo_root", "repo"),
@@ -9642,16 +9903,19 @@ main = 0
       case Left(err) =>
         val msg = err match {
           case ce: CliException => ce.errDoc.render(200)
-          case other            => Option(other.getMessage).getOrElse(other.toString)
+          case other => Option(other.getMessage).getOrElse(other.toString)
         }
         assert(msg.contains("does not match the declared sha256:"), msg)
     }
   }
 
-  test("fetch does not file a cached library that is not the declared dependency") {
+  test(
+    "fetch does not file a cached library that is not the declared dependency"
+  ) {
     // the cache holds dep 0.0.1 under its BLAKE3, and dep 5.0.0 is asked for
-    val (state, depLib) = stateWithConfiguredCachedDep("main = 1\n", "dep", "5.0.0")
-      .fold(err => fail(err.getMessage), identity)
+    val (state, depLib) =
+      stateWithConfiguredCachedDep("main = 1\n", "dep", "5.0.0")
+        .fold(err => fail(err.getMessage), identity)
     val List(blake3, sha256) = fileHashes(depLib)
     val sha256Path = casPath(repoCasDir(Chain("repo")), sha256)
     val cas = new Command.Cas(
@@ -9668,31 +9932,39 @@ main = 0
       )
     )
     val (after, results) =
-      cas.fetchIfNeeded(dep).run(state).fold(err => fail(err.getMessage), identity)
+      cas
+        .fetchIfNeeded(dep)
+        .run(state)
+        .fold(err => fail(err.getMessage), identity)
 
     // both hashes name the same wrong library, so both are refused
     assertEquals(results.size, 2)
     results.values.foreach {
       case Left(err: CliException) =>
-        assert(err.getMessage.contains("cached library descriptor mismatch"), err.getMessage)
+        assert(
+          err.getMessage.contains("cached library descriptor mismatch"),
+          err.getMessage
+        )
       case other => fail(s"expected a descriptor mismatch, got: $other")
     }
     assertNoFile(after, sha256Path)
   }
 
-  /** `dep` 0.0.1 declared with both hashes, fetched into a cache directory
-    * that holds nothing yet. out/dep.bosatsu_lib in `state` stands for the
-    * remote artifact.
+  /** `dep` 0.0.1 declared with both hashes, fetched into a cache directory that
+    * holds nothing yet. out/dep.bosatsu_lib in `state` stands for the remote
+    * artifact.
     */
   private class ColdCacheFetch {
-    val (state, depLib) = stateWithConfiguredCachedDep("main = 1\n", "dep", "0.0.1")
-      .fold(err => fail(err.getMessage), identity)
+    val (state, depLib) =
+      stateWithConfiguredCachedDep("main = 1\n", "dep", "0.0.1")
+        .fold(err => fail(err.getMessage), identity)
     val List(blake3, sha256) = fileHashes(depLib)
     val artifact: MemoryMain.FileContent =
       MemoryMain.FileContent.Bytes(Bytes.fromMessage(depLib.arg))
     val remote: String = s"${MemoryMain.memoryUriPrefix}out/dep.bosatsu_lib"
     val casDir: Chain[String] = Chain("cold", "cas")
-    private val cas = new Command.Cas(casDir, MemoryMain.memoryPlatformIO[ErrorOr])
+    private val cas =
+      new Command.Cas(casDir, MemoryMain.memoryPlatformIO[ErrorOr])
 
     private def dep(uris: List[String]): proto.LibDependency =
       proto.LibDependency(
@@ -9712,44 +9984,82 @@ main = 0
         uris: List[String]
     ): (MemoryMain.State, Map[String, Either[Throwable, Boolean]]) = {
       val (after, results) =
-        cas.fetchIfNeeded(dep(uris)).run(from).fold(err => fail(err.getMessage), identity)
-      (after, results.iterator.map { case (hash, res) => (hash.toIdent, res) }.toMap)
+        cas
+          .fetchIfNeeded(dep(uris))
+          .run(from)
+          .fold(err => fail(err.getMessage), identity)
+      (
+        after,
+        results.iterator.map { case (hash, res) => (hash.toIdent, res) }.toMap
+      )
     }
 
     def failure(res: Either[Throwable, Boolean]): String =
       res match {
         case Left(err: CliException) => err.errDoc.render(200)
         case Left(err)               => err.getMessage
-        case Right(downloaded)       => fail(s"expected a failure, got downloaded=$downloaded")
+        case Right(downloaded)       =>
+          fail(s"expected a failure, got downloaded=$downloaded")
       }
 
     /** `state` with `content` already in the cache under `ident`. */
-    def cached(ident: String, content: MemoryMain.FileContent): MemoryMain.State =
+    def cached(
+        ident: String,
+        content: MemoryMain.FileContent
+    ): MemoryMain.State =
       state
         .withFile(casPath(casDir, ident), content)
         .getOrElse(fail(s"could not put $ident in the cache"))
   }
 
-  test("fetch downloads a library once for all its hashes, unless a cached copy serves") {
+  test(
+    "fetch downloads a library once for all its hashes, unless a cached copy serves"
+  ) {
     val cold = new ColdCacheFetch
-    import cold.{artifact, blake3, cached, casDir, depLib, failure, fetch, remote, sha256, state}
+    import cold.{
+      artifact,
+      blake3,
+      cached,
+      casDir,
+      depLib,
+      failure,
+      fetch,
+      remote,
+      sha256,
+      state
+    }
 
     // Cold cache: the first hash downloads, the second is filed from it.
     val (fetched, coldResults) = fetch(state, List(remote))
-    assertEquals(coldResults, Map(blake3 -> Right(true), sha256 -> Right(false)))
+    assertEquals(
+      coldResults,
+      Map(blake3 -> Right(true), sha256 -> Right(false))
+    )
     List(blake3, sha256).foreach { ident =>
-      assertEquals(fetched.get(casPath(casDir, ident)), Some(Right(artifact)), ident)
+      assertEquals(
+        fetched.get(casPath(casDir, ident)),
+        Some(Right(artifact)),
+        ident
+      )
     }
 
     // A cached copy whose bytes cannot be vouched for is not filed under the
     // other hash: that hash is downloaded.
     val unvouched = cached(
       blake3,
-      MemoryMain.FileContent.Lib(Hashed(Algo.hash[Algo.Blake3](Bytes.empty), depLib.arg))
+      MemoryMain.FileContent.Lib(
+        Hashed(Algo.hash[Algo.Blake3](Bytes.empty), depLib.arg)
+      )
     )
     val (redownloaded, unvouchedResults) = fetch(unvouched, List(remote))
-    assertEquals(unvouchedResults, Map(blake3 -> Right(false), sha256 -> Right(true)))
-    assertEquals(redownloaded.get(casPath(casDir, sha256)), Some(Right(artifact)))
+    assertEquals(
+      unvouchedResults,
+      Map(blake3 -> Right(false), sha256 -> Right(true))
+    )
+    assertEquals(
+      redownloaded.get(casPath(casDir, sha256)),
+      Some(Right(artifact))
+    )
     // When that download fails, the report says why the copy was not used.
     val (_, noUris) = fetch(unvouched, Nil)
     val why = failure(noUris(sha256))
@@ -9773,13 +10083,23 @@ main = 0
 
   test("fetch tries each location in turn and reports the ones that fail") {
     val cold = new ColdCacheFetch
-    import cold.{artifact, blake3, casDir, failure, fetch, remote, sha256, state}
+    import cold.{
+      artifact,
+      blake3,
+      casDir,
+      failure,
+      fetch,
+      remote,
+      sha256,
+      state
+    }
     val missing = s"${MemoryMain.memoryUriPrefix}out/missing.bosatsu_lib"
     val unreachable = "https://example.com/dep.bosatsu_lib"
 
     // The locations before the one that serves fail quietly, and the one
     // after it is not asked.
-    val (fetched, results) = fetch(state, List(missing, unreachable, remote, missing))
+    val (fetched, results) =
+      fetch(state, List(missing, unreachable, remote, missing))
     assertEquals(results, Map(blake3 -> Right(true), sha256 -> Right(false)))
     assertEquals(fetched.get(casPath(casDir, blake3)), Some(Right(artifact)))
 
@@ -9797,14 +10117,20 @@ main = 0
     // only of the hash it was for. Here a file is where the BLAKE3 directory
     // of the cache has to be.
     val blocked = state
-      .withFile(casDir :+ Algo.blake3Algo.name, MemoryMain.FileContent.Str("in the way"))
+      .withFile(
+        casDir :+ Algo.blake3Algo.name,
+        MemoryMain.FileContent.Str("in the way")
+      )
       .getOrElse(fail("could not block the cache directory"))
     val (afterBlocked, blockedResults) = fetch(blocked, List(remote))
     val why = failure(blockedResults(blake3))
     assert(why.contains(show"uri=$remote"), why)
     assert(why.contains("reason=network error"), why)
     assertEquals(blockedResults.get(sha256), Some(Right(true)))
-    assertEquals(afterBlocked.get(casPath(casDir, sha256)), Some(Right(artifact)))
+    assertEquals(
+      afterBlocked.get(casPath(casDir, sha256)),
+      Some(Right(artifact))
+    )
   }
 
   test("fetch reports hash mismatch with expected and found hashes") {
@@ -9850,7 +10176,9 @@ main = 0
         // The simulated remote serves no bytes for this URI: the hash found
         // is the hash of nothing.
         assert(
-          errOutput.contains(show"found=${Algo.hash[Algo.Blake3](Bytes.empty).toIdent}"),
+          errOutput.contains(
+            show"found=${Algo.hash[Algo.Blake3](Bytes.empty).toIdent}"
+          ),
           errOutput
         )
     }
@@ -9982,7 +10310,9 @@ main = 0
     }
   }
 
-  test("publish --dry-run validates without mutating config, CAS, or default cache") {
+  test(
+    "publish --dry-run validates without mutating config, CAS, or default cache"
+  ) {
     val conf =
       LibConfig.init(Name("mylib"), "https://example.com", Version(0, 0, 1))
     val files = baseLibFilesWithConf("main = 1\n", conf)
@@ -10062,22 +10392,28 @@ main = 0
         val publishedLib = readLibraryFile(state, publishedPath)
 
         val confAfter =
-          readJsonFile[LibConfig](state, Chain("repo", "src", "mylib_conf.json"))
+          readJsonFile[LibConfig](
+            state,
+            Chain("repo", "src", "mylib_conf.json")
+          )
         assertEquals(confAfter.nextVersion, Version(0, 0, 2))
         confAfter.previous match {
           case Some(prev) =>
             assertEquals(prev.version, Some(Version(0, 0, 1).toProto))
             assert(prev.hashes.contains(publishedLib.hash.toIdent))
-          case None       =>
+          case None =>
             fail("expected previous descriptor to be written during publish")
         }
 
-        val cachedLib = readLibraryFile(state, casPathFor(Chain("repo"), publishedLib))
+        val cachedLib =
+          readLibraryFile(state, casPathFor(Chain("repo"), publishedLib))
         assertEquals(cachedLib.hash, publishedLib.hash)
     }
   }
 
-  test("both assemble commands resolve the previous public dependency before decoding a patch") {
+  test(
+    "both assemble commands resolve the previous public dependency before decoding a patch"
+  ) {
     val appSrc =
       """from Dep/Util import depBox
         |export answer
@@ -10103,7 +10439,8 @@ main = 0
       )
       conf = readJsonFile[LibConfig](state, confPath)
       exporting = conf.copy(
-        exported_packages = List(LibConfig.PackageFilter.Name(PackageName.parts("MyLib", "Foo"))),
+        exported_packages =
+          List(LibConfig.PackageFilter.Name(PackageName.parts("MyLib", "Foo"))),
         public_deps = conf.privateDeps,
         private_deps = Nil
       )
@@ -10128,13 +10465,18 @@ main = 0
     } yield compiled._1
 
     val state = prepared.fold(err => fail(err.getMessage), identity)
-    val previous = readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
+    val previous =
+      readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
     val depLib = readLibraryFile(state, Chain("out", "dep.bosatsu_lib"))
     val previousArg = List("--previous_lib", "out/mylib-v0.0.1.bosatsu_lib")
     def assemble(args: List[String]): proto.Library = {
-      val cmd = args ::: previousArg ::: List("--output", "out/next.bosatsu_lib")
+      val cmd =
+        args ::: previousArg ::: List("--output", "out/next.bosatsu_lib")
       val (next, _) =
-        runWithState(cmd, state).fold(err => fail(s"$args: ${err.getMessage}"), identity)
+        runWithState(cmd, state).fold(
+          err => fail(s"$args: ${err.getMessage}"),
+          identity
+        )
       readLibraryFile(next, Chain("out", "next.bosatsu_lib")).arg
     }
 
@@ -10148,10 +10490,18 @@ main = 0
     val pack = List("-p", "out/Foo.bosatsu_package")
     val viaTool = tool ::: List("0.0.2", "--pub_dep", "out/dep.bosatsu_lib")
     val viaRepo =
-      "assemble" :: repo ::: List("--dep", "out/dep.bosatsu_lib", "--git_sha", "cafebabe")
+      "assemble" :: repo ::: List(
+        "--dep",
+        "out/dep.bosatsu_lib",
+        "--git_sha",
+        "cafebabe"
+      )
     List(viaTool, viaRepo).foreach { args =>
       val patch = assemble(args ::: pack)
-      assertEquals(patch.descriptor.flatMap(_.version), Some(Version(0, 0, 2).toProto))
+      assertEquals(
+        patch.descriptor.flatMap(_.version),
+        Some(Version(0, 0, 2).toProto)
+      )
       assertEquals(patch.publicDependencies.toList.map(_.name), List("dep"))
       // the edge gives both hashes of the dependency it was built against
       assertEquals(
@@ -10166,7 +10516,9 @@ main = 0
     }
   }
 
-  test("both assemble commands record where the previous release can be fetched") {
+  test(
+    "both assemble commands record where the previous release can be fetched"
+  ) {
     val repo = List("--repo_root", "repo")
     val prepared = for {
       s0 <- stateFromFiles(baseLibFiles("main = 1\n"))
@@ -10195,7 +10547,8 @@ main = 0
     } yield compiled._1
 
     val state = prepared.fold(err => fail(err.getMessage), identity)
-    val previous = readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
+    val previous =
+      readLibraryFile(state, Chain("out", "mylib-v0.0.1.bosatsu_lib"))
     val uri = "https://example.com/libs/mylib-v0.0.1.bosatsu_lib"
     val link = proto.LibDescriptor(
       version = Some(Version(0, 0, 1).toProto),
@@ -10204,10 +10557,14 @@ main = 0
     )
     // publish hashed the library it built both ways, for the next release
     assertEquals(
-      readJsonFile[LibConfig](state, Chain("repo", "src", "mylib_conf.json")).previous,
+      readJsonFile[LibConfig](
+        state,
+        Chain("repo", "src", "mylib_conf.json")
+      ).previous,
       Some(link)
     )
-    val pack = List("-p", "out/Foo.bosatsu_package", "--output", "out/next.bosatsu_lib")
+    val pack =
+      List("-p", "out/Foo.bosatsu_package", "--output", "out/next.bosatsu_lib")
     val previousArg = List("--previous_lib", "out/mylib-v0.0.1.bosatsu_lib")
     // the config exports no packages, so the tool command must not either:
     // exporting MyLib/Foo would be an API addition, which a patch cannot make
@@ -10228,7 +10585,10 @@ main = 0
     List(tool, viaRepo).foreach { args =>
       val cmd = args ::: previousArg ::: pack
       val (next, _) =
-        runWithState(cmd, state).fold(err => fail(s"$args: ${err.getMessage}"), identity)
+        runWithState(cmd, state).fold(
+          err => fail(s"$args: ${err.getMessage}"),
+          identity
+        )
       assertEquals(
         readLibraryFile(next, Chain("out", "next.bosatsu_lib")).arg.history,
         Some(proto.LibHistory(previousPatch = Some(link)))
@@ -10244,7 +10604,9 @@ main = 0
     }
   }
 
-  test("a dependency may be pinned by either hash, and every pin given must hold") {
+  test(
+    "a dependency may be pinned by either hash, and every pin given must hold"
+  ) {
     val depSrc =
       """export DepBox(), depBox
         |
@@ -10278,7 +10640,9 @@ main = 0
     // the repo with its dependency pinned by these hashes
     def pinnedBy(pins: List[String]): MemoryMain.State = {
       val pinned = conf.copy(private_deps =
-        conf.privateDeps.map(dep => dep.copy(desc = dep.desc.map(_.copy(hashes = pins))))
+        conf.privateDeps.map(dep =>
+          dep.copy(desc = dep.desc.map(_.copy(hashes = pins)))
+        )
       )
       writeStringFile(state, confPath, renderJson(pinned))
     }
@@ -10305,12 +10669,22 @@ main = 0
     // However the config pins it, the edge of the assembled library gives
     // both hashes of the dependency it was built against.
     val (published, _) = runWithState(
-      List("publish", "--repo_root", "repo", "--outdir", "out", "--git_sha", "deadbeef"),
+      List(
+        "publish",
+        "--repo_root",
+        "repo",
+        "--outdir",
+        "out",
+        "--git_sha",
+        "deadbeef"
+      ),
       pinnedBy(List(sha256))
     ).fold(err => fail(err.getMessage), identity)
     assertEquals(
-      readLibraryFile(published, Chain("out", "mylib-v0.0.1.bosatsu_lib")).arg
-        .privateDependencies.toList.flatMap(_.desc).flatMap(_.hashes),
+      readLibraryFile(
+        published,
+        Chain("out", "mylib-v0.0.1.bosatsu_lib")
+      ).arg.privateDependencies.toList.flatMap(_.desc).flatMap(_.hashes),
       List(blake3, sha256)
     )
   }
@@ -10357,7 +10731,11 @@ main = 0
 
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
     val files = List(
       Chain("dep", "Dep", "Foo.bosatsu") -> depSrc,
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
@@ -10464,13 +10842,22 @@ main = 0
                 |""".stripMargin
     val input = "Countdown.bosatsu"
     val files = List(Chain.one(input) -> src)
-    val cmd = List("tool", "transpile", "--input", input, "c", "--test", "--outdir", "out")
+    val cmd = List(
+      "tool",
+      "transpile",
+      "--input",
+      input,
+      "c",
+      "--test",
+      "--outdir",
+      "out"
+    )
     val disable = "--disable-int-loops"
     def render(args: List[String]): String =
       runWithFiles(files)(args) match {
         case Right(Output.TranspileOut((_, doc) :: Nil)) => doc.render(80)
         case Right(other) => fail(s"unexpected output: $other")
-        case Left(err) => fail(err.getMessage)
+        case Left(err)    => fail(err.getMessage)
       }
 
     val enabled = render(cmd)
@@ -10483,8 +10870,16 @@ main = 0
     List(
       List("build", "--repo_root", "repo", "--outdir", "out"),
       List("test", "--repo_root", "repo"),
-      List("tool", "emit-c", "--runtime-manifest", "runtime.json",
-        "--test-packages", "tests.pkg", "--out", "out.c")
+      List(
+        "tool",
+        "emit-c",
+        "--runtime-manifest",
+        "runtime.json",
+        "--test-packages",
+        "tests.pkg",
+        "--out",
+        "out.c"
+      )
     ).foreach { args =>
       module.run(args :+ disable).left.foreach(help => fail(help.toString))
     }
@@ -10563,7 +10958,11 @@ main = 0
 
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
@@ -10686,7 +11085,9 @@ main = 0
           msg
         )
         assert(
-          msg.contains("cc_conf file not found: repo/does_not_exist_cc_conf.json"),
+          msg.contains(
+            "cc_conf file not found: repo/does_not_exist_cc_conf.json"
+          ),
           msg
         )
         assert(
@@ -10714,7 +11115,9 @@ main = 0
     ) match {
       case Left(_)  => ()
       case Right(_) =>
-        fail("expected parser error when both --value and --filter are supplied")
+        fail(
+          "expected parser error when both --value and --filter are supplied"
+        )
     }
   }
 
@@ -10791,7 +11194,11 @@ main = 0
 |""".stripMargin
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
     val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+      LibConfig.init(
+        Name("core_alpha"),
+        "https://example.com",
+        Version(0, 0, 1)
+      )
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
@@ -11054,7 +11461,13 @@ main = 0
     val files = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "mylib_conf.json") -> renderJson(conf),
-      Chain("repo", "src", "MyLib", "Testing", "HedgeHog.bosatsu") -> noTestsSrc,
+      Chain(
+        "repo",
+        "src",
+        "MyLib",
+        "Testing",
+        "HedgeHog.bosatsu"
+      ) -> noTestsSrc,
       Chain("repo", "src", "MyLib", "ReproMin8.bosatsu") -> brokenSrc,
       Chain("repo", "cc_conf.json") -> ccConfJson
     )
@@ -11308,16 +11721,25 @@ main = 0
       "App/ProgTest.bosatsu"
     )
 
-    val summary = List("tool", "show", "--summary", "--package", "App/ProgTest") ::: cmd.drop(2)
+    val summary =
+      List("tool", "show", "--summary", "--package", "App/ProgTest") ::: cmd
+        .drop(2)
     runWithFiles(files)(summary) match {
       case Right(Output.Basic(doc, _)) =>
         val text = doc.render(120)
-        assert(text.contains("test prog_tests: Bosatsu/Prog::ProgTest (private)"), text)
-        assert(text.contains("main preview: Bosatsu/Predef::Int (private)"), text)
+        assert(
+          text.contains("test prog_tests: Bosatsu/Prog::ProgTest (private)"),
+          text
+        )
+        assert(
+          text.contains("main preview: Bosatsu/Predef::Int (private)"),
+          text
+        )
       case other => fail(s"expected ProgTest summary, got $other")
     }
 
-    val eval = List("tool", "eval", "--main", "App/ProgTest::prog_tests") ::: cmd.drop(2)
+    val eval =
+      List("tool", "eval", "--main", "App/ProgTest::prog_tests") ::: cmd.drop(2)
     runWithFiles(files)(eval) match {
       case Right(Output.EvaluationResult(_, tpe, _)) =>
         assert(tpe.sameAs(Type.ProgTestType))
@@ -11334,11 +11756,13 @@ main = 0
         fail(err.getMessage)
       case Right((_, Output.TestOutput(tests, _, _), exitCode)) =>
         assertEquals(exitCode, ExitCode.Success)
-        val appTest = tests.collectFirst {
-          case (pn, Some(test))
-              if pn == PackageName.parts("App", "ProgTest") =>
-            test.value
-        }.getOrElse(fail("missing App/ProgTest test output"))
+        val appTest = tests
+          .collectFirst {
+            case (pn, Some(test))
+                if pn == PackageName.parts("App", "ProgTest") =>
+              test.value
+          }
+          .getOrElse(fail("missing App/ProgTest test output"))
         assertEquals(appTest.assertions, 1)
         assertEquals(appTest.failureCount, 0)
       case Right((_, other, _)) =>
@@ -11371,14 +11795,18 @@ main = 0
     val summary = List("tool", "show", "--summary", "--json") ::: cmd.drop(2)
     runWithFiles(files)(summary) match {
       case Left(err) =>
-        assert(err.getMessage.contains("App/BadOrder: found top-level Test value(s) after ProgTest prog_tests: tests"))
+        assert(
+          err.getMessage.contains(
+            "App/BadOrder: found top-level Test value(s) after ProgTest prog_tests: tests"
+          )
+        )
       case Right(other) => fail(s"expected discovery failure, got $other")
     }
 
     runWithFiles(files)(cmd) match {
       case Right(out) =>
         fail(s"expected discovery error, got: $out")
-      case Left(err)  =>
+      case Left(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
         assert(msg.contains("invalid test discovery"), msg)
         assert(msg.contains("App/BadOrder"), msg)
@@ -11435,11 +11863,13 @@ main = 0
         fail(err.getMessage)
       case Right((_, Output.TestOutput(tests, _, _), exitCode)) =>
         assertEquals(exitCode, ExitCode.Error)
-        val appTest = tests.collectFirst {
-          case (pn, Some(test))
-              if pn == PackageName.parts("App", "ProgBoom") =>
-            test.value
-        }.getOrElse(fail("missing App/ProgBoom test output"))
+        val appTest = tests
+          .collectFirst {
+            case (pn, Some(test))
+                if pn == PackageName.parts("App", "ProgBoom") =>
+              test.value
+          }
+          .getOrElse(fail("missing App/ProgBoom test output"))
         assertEquals(appTest.assertions, 1)
         assertEquals(appTest.failureCount, 1)
         appTest match {
@@ -11499,7 +11929,7 @@ main = 0
       expected: String
   ): Unit =
     res match {
-      case Right(out)              => fail(s"expected reserved package failure, got: $out")
+      case Right(out) => fail(s"expected reserved package failure, got: $out")
       case Left(err: CliException) =>
         val rendered = err.errDoc.render(200)
         assert(rendered.contains(expected), rendered)
@@ -11512,7 +11942,9 @@ main = 0
       case Left(err) => fail(err.getMessage)
     }
 
-  test("lib commands reject Bosatsu/ source packages outside the core library") {
+  test(
+    "lib commands reject Bosatsu/ source packages outside the core library"
+  ) {
     val appSrc =
       """from Bosatsu/Anything import anything
 |
@@ -11544,7 +11976,8 @@ main = 0
   }
 
   test("assembling a non-core library from Bosatsu/ packages fails") {
-    val files = List(Chain("dep", "Bosatsu", "Anything.bosatsu") -> reservedAnythingSrc)
+    val files =
+      List(Chain("dep", "Bosatsu", "Anything.bosatsu") -> reservedAnythingSrc)
     val result = for {
       s0 <- stateFromFiles(files)
       s1 <- runWithState(
@@ -11582,7 +12015,9 @@ main = 0
     )
   }
 
-  test("the core library may define Bosatsu/ packages, including the core Int64") {
+  test(
+    "the core library may define Bosatsu/ packages, including the core Int64"
+  ) {
     val appSrc =
       """from Bosatsu/Anything import anything
 |from Bosatsu/Num/Int64 import eq_Int64
@@ -11591,7 +12026,12 @@ main = 0
 |""".stripMargin
     val int64Src = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
     val files = coreLibFiles(appSrc) ++ List(
-      Chain("repo", "src", "Bosatsu", "Anything.bosatsu") -> reservedAnythingSrc,
+      Chain(
+        "repo",
+        "src",
+        "Bosatsu",
+        "Anything.bosatsu"
+      ) -> reservedAnythingSrc,
       Chain("repo", "src", "Bosatsu", "Num", "Int64.bosatsu") -> int64Src
     )
 
@@ -11647,7 +12087,10 @@ main = 0
         coreLib.arg.withName("dep")
       )(_.toByteArray)
       state3 <- state2
-        .withFile(Chain("out", "dep.bosatsu_lib"), MemoryMain.FileContent.Lib(depLib))
+        .withFile(
+          Chain("out", "dep.bosatsu_lib"),
+          MemoryMain.FileContent.Lib(depLib)
+        )
         .toRight(new Exception("failed to write dep library"))
       s4 <- runWithState(
         List(
@@ -11670,8 +12113,13 @@ main = 0
       )
       (state4, _) = s4
       state5 <- state4
-        .withFile(casPathFor(Chain("repo"), depLib), MemoryMain.FileContent.Lib(depLib))
-        .toRight(new Exception("failed to inject dependency library into repo CAS"))
+        .withFile(
+          casPathFor(Chain("repo"), depLib),
+          MemoryMain.FileContent.Lib(depLib)
+        )
+        .toRight(
+          new Exception("failed to inject dependency library into repo CAS")
+        )
     } yield state5
   }
 
@@ -11687,7 +12135,10 @@ main = 0
 
     // check validates the direct dependencies; eval --main skips that
     // validation, but decoding the dependency graph for lowering still checks.
-    assertReservedPackageError(run(List("check", "--repo_root", "repo")), expected)
+    assertReservedPackageError(
+      run(List("check", "--repo_root", "repo")),
+      expected
+    )
     assertReservedPackageError(
       run(List("eval", "--repo_root", "repo", "--main", "MyLib/Foo")),
       expected

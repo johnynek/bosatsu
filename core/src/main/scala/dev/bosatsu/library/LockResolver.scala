@@ -9,11 +9,11 @@ import scala.collection.immutable.{SortedMap, SortedSet}
   * built. `exports` are its public edges, including the unused transitive
   * public ones, and `deps` its private edges.
   *
-  * `held` is whatever the caller has for the release, such as the file it
-  * read. Selection hands it back with each release it names, so a caller
-  * never has to look one up again.
+  * `held` is whatever the caller has for the release, such as the file it read.
+  * Selection hands it back with each release it names, so a caller never has to
+  * look one up again.
   */
-private[bosatsu] final case class LockRelease[+A](
+final private[bosatsu] case class LockRelease[+A](
     identity: LibraryIdentity,
     exports: List[LibraryIdentity],
     deps: List[LibraryIdentity],
@@ -25,11 +25,11 @@ private[bosatsu] final case class LockRelease[+A](
 /** The release selected for a key and what its edges resolve to.
   *
   * `standsInFor` are the older releases of this key that a kept release
-  * recorded, by version, each with what the caller holds for it. Selection
-  * only names them: each needs a proof that this release is compatible with
-  * it before a lock may say so.
+  * recorded, by version, each with what the caller holds for it. Selection only
+  * names them: each needs a proof that this release is compatible with it
+  * before a lock may say so.
   */
-private[bosatsu] final case class SelectedRelease[+A](
+final private[bosatsu] case class SelectedRelease[+A](
     identity: LibraryIdentity,
     exports: SortedSet[LockKey],
     deps: SortedSet[LockKey],
@@ -43,7 +43,7 @@ private[bosatsu] final case class SelectedRelease[+A](
 /** One release for each key the wanted libraries reach. The core, when the
   * toolchain supplies one, is always kept and is not among `libraries`.
   */
-private[bosatsu] final case class LockResolution[+A](
+final private[bosatsu] case class LockResolution[+A](
     core: Option[SelectedRelease[A]],
     libraries: SortedMap[LockKey, SelectedRelease[A]]
 )
@@ -78,13 +78,16 @@ private[bosatsu] enum LockResolveError derives CanEqual {
   case CoreHasDependencies(core: LibraryIdentity, first: LibraryIdentity)
 
   /** `neededBy` recorded a release that was not read. */
-  case UnreadRelease(release: LibraryIdentity, neededBy: Option[LibraryIdentity])
+  case UnreadRelease(
+      release: LibraryIdentity,
+      neededBy: Option[LibraryIdentity]
+  )
 
   /** With one release for each key, these keys depend on each other. */
   case Cycle(keys: NonEmptyList[LockKey])
 
-  /** `library` would see two major versions of one name: its own edges and
-    * what the libraries it depends on export.
+  /** `library` would see two major versions of one name: its own edges and what
+    * the libraries it depends on export.
     */
   case TwoMajorsVisible(library: LockKey, visible: NonEmptyList[LockKey])
 
@@ -125,26 +128,26 @@ private[bosatsu] enum LockResolveError derives CanEqual {
 
 /** Selects one release for each library name and major version.
   *
-  * Every release reachable from the wanted ones is visited through the edges
-  * it recorded, including releases that end up replaced. For each key the
-  * newest version visited is selected, which makes the answer the same
-  * whatever order the graph is read in. Keys that the selected releases no
-  * longer reach are then dropped.
+  * Every release reachable from the wanted ones is visited through the edges it
+  * recorded, including releases that end up replaced. For each key the newest
+  * version visited is selected, which makes the answer the same whatever order
+  * the graph is read in. Keys that the selected releases no longer reach are
+  * then dropped.
   */
 private[bosatsu] object LockResolver {
   private given Ordering[LibraryIdentity] = libraryIdentityOrdering
 
-  /** A release that was reached, the releases its edges record, and who
-    * named it first, which is nobody for a wanted one.
+  /** A release that was reached, the releases its edges record, and who named
+    * it first, which is nobody for a wanted one.
     */
-  private final case class Visit[A](
+  final private case class Visit[A](
       release: LockRelease[A],
       recorded: List[LockRelease[A]],
       neededBy: Option[LibraryIdentity]
   )
 
-  /** Every release reachable from `roots` through recorded edges. Left names
-    * a release `releases` lacks.
+  /** Every release reachable from `roots` through recorded edges. Left names a
+    * release `releases` lacks.
     */
   private def visited[A](
       roots: List[LibraryIdentity],
@@ -154,7 +157,9 @@ private[bosatsu] object LockResolver {
         identity: LibraryIdentity,
         neededBy: Option[LibraryIdentity]
     ): Either[LockResolveError, LockRelease[A]] =
-      releases.get(identity).toRight(LockResolveError.UnreadRelease(identity, neededBy))
+      releases
+        .get(identity)
+        .toRight(LockResolveError.UnreadRelease(identity, neededBy))
 
     @annotation.tailrec
     def loop(
@@ -162,9 +167,10 @@ private[bosatsu] object LockResolver {
         seen: SortedMap[LibraryIdentity, Visit[A]]
     ): Either[LockResolveError, SortedMap[LibraryIdentity, Visit[A]]] =
       todo match {
-        case Nil                                                     => Right(seen)
-        case (release, _) :: rest if seen.contains(release.identity) => loop(rest, seen)
-        case (release, neededBy) :: rest                             =>
+        case Nil => Right(seen)
+        case (release, _) :: rest if seen.contains(release.identity) =>
+          loop(rest, seen)
+        case (release, neededBy) :: rest =>
           // Its edges are read here, so a release that was visited holds
           // the releases it recorded and nothing looks them up again.
           release.edges.traverse(read(_, Some(release.identity))) match {
@@ -172,12 +178,17 @@ private[bosatsu] object LockResolver {
             case Right(recorded) =>
               loop(
                 rest ::: recorded.map(_ -> Some(release.identity)),
-                seen.updated(release.identity, Visit(release, recorded, neededBy))
+                seen.updated(
+                  release.identity,
+                  Visit(release, recorded, neededBy)
+                )
               )
           }
       }
 
-    roots.traverse(read(_, None)).flatMap(found => loop(found.map(_ -> None), SortedMap.empty))
+    roots
+      .traverse(read(_, None))
+      .flatMap(found => loop(found.map(_ -> None), SortedMap.empty))
   }
 
   /** The keys `from` reaches through `edges`, themselves included. */
@@ -186,11 +197,14 @@ private[bosatsu] object LockResolver {
       edges: LockKey => SortedSet[LockKey]
   ): SortedSet[LockKey] = {
     @annotation.tailrec
-    def loop(todo: List[LockKey], seen: SortedSet[LockKey]): SortedSet[LockKey] =
+    def loop(
+        todo: List[LockKey],
+        seen: SortedSet[LockKey]
+    ): SortedSet[LockKey] =
       todo match {
         case Nil                      => seen
         case key :: rest if seen(key) => loop(rest, seen)
-        case key :: rest              => loop(edges(key).toList ::: rest, seen + key)
+        case key :: rest => loop(edges(key).toList ::: rest, seen + key)
       }
     loop(from.toList, SortedSet.empty)
   }
@@ -213,8 +227,8 @@ private[bosatsu] object LockResolver {
     }
 
   /** `wanted` gives the one version asked for of each key. `core` is the
-    * release the toolchain supplies, if it supplies one. `releases` holds
-    * every release reachable from those through recorded edges.
+    * release the toolchain supplies, if it supplies one. `releases` holds every
+    * release reachable from those through recorded edges.
     */
   def resolve[A](
       wanted: SortedMap[LockKey, Version],
@@ -222,7 +236,9 @@ private[bosatsu] object LockResolver {
       releases: SortedMap[LibraryIdentity, LockRelease[A]]
   ): Either[LockResolveError, LockResolution[A]] = {
     val coreKey = core.map(LockKey.of)
-    val roots = wanted.iterator.map { case (key, version) => (key.name, version) }.toList
+    val roots = wanted.iterator.map { case (key, version) =>
+      (key.name, version)
+    }.toList
 
     def isCore(identity: LibraryIdentity): Option[LibraryIdentity] =
       core.filter(supplied => Ordering[Name].equiv(identity._1, supplied._1))
@@ -230,7 +246,8 @@ private[bosatsu] object LockResolver {
     for {
       _ <- coreNotWanted(roots, core)
       coreVisit <- core.traverse { supplied =>
-        releases.get(supplied)
+        releases
+          .get(supplied)
           .toRight(LockResolveError.UnreadRelease(supplied, None))
           .flatMap { release =>
             release.edges.sorted.headOption
@@ -240,12 +257,13 @@ private[bosatsu] object LockResolver {
       }
       seen <- visited(roots, releases)
       _ <- seen.toList.traverse_ { case (identity, visit) =>
-        (isCore(identity), visit.neededBy).tupled.traverse_ { case (supplied, by) =>
-          if (identity._2.major != supplied._2.major)
-            Left(LockResolveError.CoreOtherMajor(supplied, identity._2, by))
-          else if (Ordering[Version].gt(identity._2, supplied._2))
-            Left(LockResolveError.CoreTooOld(supplied, identity._2, by))
-          else Right(())
+        (isCore(identity), visit.neededBy).tupled.traverse_ {
+          case (supplied, by) =>
+            if (identity._2.major != supplied._2.major)
+              Left(LockResolveError.CoreOtherMajor(supplied, identity._2, by))
+            else if (Ordering[Version].gt(identity._2, supplied._2))
+              Left(LockResolveError.CoreTooOld(supplied, identity._2, by))
+            else Right(())
         }
       }
       // The newest version visited for each key. The core is what the
@@ -255,18 +273,32 @@ private[bosatsu] object LockResolver {
           val key = LockKey.of(visit.release.identity)
           selected.get(key) match {
             case Some(kept)
-                if Ordering[Version].gteq(kept.release.identity._2, visit.release.identity._2) =>
+                if Ordering[Version].gteq(
+                  kept.release.identity._2,
+                  visit.release.identity._2
+                ) =>
               selected
             case _ => selected.updated(key, visit)
           }
         }
       // A wanted release names itself, so a newer one was named by an edge.
       _ <- wanted.toList.traverse_ { case (key, version) =>
-        newest.get(key).flatMap { visit =>
-          visit.neededBy
-            .filter(_ => Ordering[Version].gt(visit.release.identity._2, version))
-            .map(LockResolveError.WantedTooOld((key.name, version), visit.release.identity._2, _))
-        }.toLeft(())
+        newest
+          .get(key)
+          .flatMap { visit =>
+            visit.neededBy
+              .filter(_ =>
+                Ordering[Version].gt(visit.release.identity._2, version)
+              )
+              .map(
+                LockResolveError.WantedTooOld(
+                  (key.name, version),
+                  visit.release.identity._2,
+                  _
+                )
+              )
+          }
+          .toLeft(())
       }
       exportsOf = (key: LockKey) =>
         newest.get(key).fold(SortedSet.empty[LockKey]) { visit =>
@@ -295,30 +327,36 @@ private[bosatsu] object LockResolver {
     } yield {
       val keptVisits = kept.toList.flatMap(key => newest.get(key).map(key -> _))
       // The releases a kept release recorded that are not the selected one.
-      val replaced = keptVisits.flatMap(_._2.recorded)
-        .foldLeft(SortedMap.empty[LockKey, SortedMap[Version, A]]) { (found, recorded) =>
-          val key = LockKey.of(recorded.identity)
-          val version = recorded.identity._2
-          val isSelected = newest.get(key).exists { visit =>
-            Ordering[Version].equiv(visit.release.identity._2, version)
-          }
-          if (isSelected) found
-          else
-            found.updated(
-              key,
-              found.getOrElse(key, SortedMap.empty[Version, A]).updated(version, recorded.held)
-            )
+      val replaced = keptVisits
+        .flatMap(_._2.recorded)
+        .foldLeft(SortedMap.empty[LockKey, SortedMap[Version, A]]) {
+          (found, recorded) =>
+            val key = LockKey.of(recorded.identity)
+            val version = recorded.identity._2
+            val isSelected = newest.get(key).exists { visit =>
+              Ordering[Version].equiv(visit.release.identity._2, version)
+            }
+            if (isSelected) found
+            else
+              found.updated(
+                key,
+                found
+                  .getOrElse(key, SortedMap.empty[Version, A])
+                  .updated(version, recorded.held)
+              )
         }
-      val selected = keptVisits.map { case (key, visit) =>
-        val exports = exportsOf(key)
-        key -> SelectedRelease(
-          visit.release.identity,
-          exports,
-          edgesOf(key) -- exports,
-          replaced.getOrElse(key, SortedMap.empty[Version, A]),
-          visit.release.held
-        )
-      }.to(SortedMap)
+      val selected = keptVisits
+        .map { case (key, visit) =>
+          val exports = exportsOf(key)
+          key -> SelectedRelease(
+            visit.release.identity,
+            exports,
+            edgesOf(key) -- exports,
+            replaced.getOrElse(key, SortedMap.empty[Version, A]),
+            visit.release.held
+          )
+        }
+        .to(SortedMap)
       LockResolution(
         coreKey.flatMap(selected.get),
         coreKey.fold(selected)(selected - _)

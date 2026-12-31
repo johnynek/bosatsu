@@ -6,12 +6,12 @@ import dev.bosatsu.Lit
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 
-
-/** Recognize a fold over the code points of a string. The tail is only
-  * passed back to the loop, so backends can iterate over the original
-  * string without constructing a new suffix at each step.
+/** Recognize a fold over the code points of a string. The tail is only passed
+  * back to the loop, so backends can iterate over the original string without
+  * constructing a new suffix at each step.
   */
 object StringLoop {
+
   /** Evaluate `input` and `seed` once, in the order given by `inputFirst`.
     * Initialize `state` to the seed. For each Unicode code point, bind `char`
     * if present and replace `state` with the value of `update`. Evaluate
@@ -28,16 +28,19 @@ object StringLoop {
   ) {
     def startsAtZero: Boolean = seed match {
       case Compare.intZero => true
-      case _      => false
+      case _               => false
     }
   }
 
   /** If the update counts code points, return the predicate for incrementing
-    * the count, or `TrueConst` for an unconditional increment. The predicate
-    * is independent of the running count, so a backend can accumulate the
-    * count separately and add it to the arbitrary-precision seed at the end.
+    * the count, or `TrueConst` for an unconditional increment. The predicate is
+    * independent of the running count, so a backend can accumulate the count
+    * separately and add it to the arbitrary-precision seed at the end.
     */
-  def countWhen[A](state: LocalAnonMut, update: Expr[A]): Option[BoolExpr[A]] = {
+  def countWhen[A](
+      state: LocalAnonMut,
+      update: Expr[A]
+  ): Option[BoolExpr[A]] = {
     def increments(e: Expr[A]): Boolean =
       e match {
         case App(fn, NonEmptyList(left, right :: Nil)) =>
@@ -52,10 +55,10 @@ object StringLoop {
     // observe a partial count. Also reject writes hidden in a predicate.
     def independent(test: BoolExpr[A]): Boolean =
       foldNodes(test, true) {
-        case (_, LocalAnonMut(id)) if id == state.ident => false
+        case (_, LocalAnonMut(id)) if id == state.ident  => false
         case (_, t: StringTest[A]) if t.outputs.nonEmpty => false
-        case (_, SetMut(_, _) | WhileExpr(_, _, _))     => false
-        case (ok, _)                                    => ok
+        case (_, SetMut(_, _) | WhileExpr(_, _, _))      => false
+        case (ok, _)                                     => ok
       }
 
     update match {
@@ -77,7 +80,10 @@ object StringLoop {
                 SetMut(`a`, first),
                 Always(
                   SetMut(`b`, second),
-                  Always(SetMut(`run`, TrueExpr), WhileExpr(`running`, body, `result`))
+                  Always(
+                    SetMut(`run`, TrueExpr),
+                    WhileExpr(`running`, body, `result`)
+                  )
                 )
               ) =>
             val slots = Set(run.ident, result.ident, a.ident, b.ident)
@@ -107,9 +113,20 @@ object StringLoop {
                 val hidden = slots - state.ident
                 for {
                   part <- readStep(rest, step)
-                  if avoids(first, slots) && avoids(second, slots) && avoids(finish, hidden)
+                  if avoids(first, slots) && avoids(second, slots) && avoids(
+                    finish,
+                    hidden
+                  )
                   next <- updateArgs(a, b, part, inputFirst, hidden)
-                } yield Fold(input, seed, inputFirst, state, part.char, next, finish)
+                } yield Fold(
+                  input,
+                  seed,
+                  inputFirst,
+                  state,
+                  part.char,
+                  next,
+                  finish
+                )
               case _ => None
             }
           case _ => None
@@ -145,7 +162,8 @@ object StringLoop {
                 )
               )
             )
-          ) if head == c && source == t && c != t && char != tail &&
+          )
+          if head == c && source == t && c != t && char != tail &&
             bindsCursorStep(test, rest, Some(c), t) =>
         Some(Step(Some(char), tail, Set(c.ident, t.ident), body))
       case _ => None
@@ -161,12 +179,18 @@ object StringLoop {
       case LetMutBool(
             pos,
             And(
-              StringNext(StringNextMode.Advance, `rest`, CursorZero, `char`, Some(out)),
+              StringNext(
+                StringNextMode.Advance,
+                `rest`,
+                CursorZero,
+                `char`,
+                Some(out)
+              ),
               SetMut(`tail`, StringSlice(`rest`, start: LocalAnonMut, None))
             )
           ) =>
         pos == out && pos == start && pos != rest && pos != tail &&
-          !char.contains(pos) && !char.contains(rest) && tail != rest
+        !char.contains(pos) && !char.contains(rest) && tail != rest
       case _ => false
     }
 
@@ -192,16 +216,17 @@ object StringLoop {
               )
             )
           ) if x != y && vx == x && vy == y =>
-        val (suffix, update) = if (inputFirst) (first, second) else (second, first)
+        val (suffix, update) =
+          if (inputFirst) (first, second) else (second, first)
         // The copy of the tail and both update temporaries disappear.
         // Reject even shadowed uses conservatively. This single walk also
         // checks closures, projections and reads of the hidden loop slots.
         def safe: Boolean =
           foldNodes(update, true) {
-            case (_, Local(part.tail))                              => false
-            case (_, LocalAnon(id)) if inputFirst && id == x.ident   => false
+            case (_, Local(part.tail))                                 => false
+            case (_, LocalAnon(id)) if inputFirst && id == x.ident     => false
             case (_, LocalAnonMut(id)) if hidden(id) || part.slots(id) => false
-            case (ok, _)                                            => ok
+            case (ok, _)                                               => ok
           }
         suffix match {
           case Local(part.tail) if safe => Some(update)

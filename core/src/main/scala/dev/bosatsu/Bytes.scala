@@ -20,13 +20,16 @@ object Bytes {
   /** Copy caller-owned mutable storage. */
   inline def copyFromArray(value: Array[Byte]): Bytes = value.clone()
 
-  /** Take ownership of fresh storage. The caller must not retain a mutable alias. */
+  /** Take ownership of fresh storage. The caller must not retain a mutable
+    * alias.
+    */
   private[bosatsu] inline def unsafeFromArray(value: Array[Byte]): Bytes = value
 
   // Share Eq between Hash and Order so implicit Eq lookup is unambiguous.
   given bytesInstances: (Hash[Bytes] & Order[Bytes]) =
     new Hash[Bytes] with Order[Bytes] {
-      override def eqv(left: Bytes, right: Bytes): Boolean = left.sameBytes(right)
+      override def eqv(left: Bytes, right: Bytes): Boolean =
+        left.sameBytes(right)
 
       def hash(bytes: Bytes): Int = bytes.contentHashCode
 
@@ -36,8 +39,12 @@ object Bytes {
 
   /** Lexicographic order of unsigned bytes, with shorter prefixes first. */
   private[bosatsu] def compareSlices(
-      left: Bytes, leftOffset: Int, leftLength: Int,
-      right: Bytes, rightOffset: Int, rightLength: Int
+      left: Bytes,
+      leftOffset: Int,
+      leftLength: Int,
+      right: Bytes,
+      rightOffset: Int,
+      rightLength: Int
   ): Int = {
     val limit = math.min(leftLength, rightLength)
     var i = 0
@@ -58,7 +65,10 @@ object Bytes {
   }
 
   private[bosatsu] def hexSlice(
-      bytes: Bytes, offset: Int, length: Int, limit: Int
+      bytes: Bytes,
+      offset: Int,
+      length: Int,
+      limit: Int
   ): String = {
     val digits = "0123456789abcdef"
     val result = new Array[Char](hexLength(length, limit))

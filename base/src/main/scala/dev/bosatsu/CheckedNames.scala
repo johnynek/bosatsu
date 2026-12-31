@@ -5,17 +5,17 @@ import scala.quoted.{Expr, Quotes}
 /** Checks, when the compiler is compiled, the Predef names it spells out
   * against the Predef source.
   *
-  * Each check takes string literals and expands to the name itself, so it
-  * costs nothing at runtime. A name the file doesn't define is a compile error
-  * that says which name and which list it was checked against, instead of a
-  * failure when some program reaches it.
+  * Each check takes string literals and expands to the name itself, so it costs
+  * nothing at runtime. A name the file doesn't define is a compile error that
+  * says which name and which list it was checked against, instead of a failure
+  * when some program reaches it.
   *
   * The file is read while core compiles, so build.sbt lists it in
-  * `coreMacroInputPaths`: that way, editing it recompiles core. Core embeds
-  * the Predef source anyway, so that recompile is needed regardless. That is
-  * why these check only Predef: the other reserved packages and the C runtime
-  * headers are checked by a test instead (`ReservedNamesTest`), so that
-  * editing them doesn't recompile core.
+  * `coreMacroInputPaths`: that way, editing it recompiles core. Core embeds the
+  * Predef source anyway, so that recompile is needed regardless. That is why
+  * these check only Predef: the other reserved packages and the C runtime
+  * headers are checked by a test instead (`ReservedNamesTest`), so that editing
+  * them doesn't recompile core.
   */
 object CheckedNames {
 
@@ -30,8 +30,7 @@ object CheckedNames {
   inline def exportedType(inline name: String): String =
     ${ exportedTypeImpl('name) }
 
-  /** `name`, a constructor of a type that Predef exports with its
-    * constructors
+  /** `name`, a constructor of a type that Predef exports with its constructors
     */
   inline def constructor(inline name: String): String =
     ${ constructorImpl('name) }
@@ -89,13 +88,17 @@ object CheckedNames {
       )
     } else
       report.errorAndAbort(
-        notFound(name, s"the $listName of ${names.packageName} in $path", known),
+        notFound(
+          name,
+          s"the $listName of ${names.packageName} in $path",
+          known
+        ),
         nameExpr
       )
   }
 
-  /** The message for a `name` that isn't one of `known`, with the nearest
-    * known names as suggestions
+  /** The message for a `name` that isn't one of `known`, with the nearest known
+    * names as suggestions
     */
   private[bosatsu] def notFound(
       name: String,
@@ -136,7 +139,9 @@ object CheckedNames {
       (1 to b.length).foreach { j =>
         val cost = if (a.charAt(i - 1) == b.charAt(j - 1)) 0 else 1
         var d =
-          (dist(i - 1)(j) + 1).min(dist(i)(j - 1) + 1).min(dist(i - 1)(j - 1) + cost)
+          (dist(i - 1)(j) + 1)
+            .min(dist(i)(j - 1) + 1)
+            .min(dist(i - 1)(j - 1) + cost)
         if (
           (i > 1) && (j > 1) &&
           (a.charAt(i - 1) == b.charAt(j - 2)) &&

@@ -105,7 +105,7 @@ private[matchless] object MatchlessEncoder {
     b.fold(a => ESymbol("%" + a.ident), bindable)
 
   def literal(l: Lit): Edn = l match {
-    case Lit.Int64(n) => form("i64", number(n))
+    case Lit.Int64(n)   => form("i64", number(n))
     case Lit.Integer(n) =>
       ESymbol(n.toString + (if (n.bitLength > 63) "N" else ""))
     case Lit.Str(s) => EString(s)
@@ -180,12 +180,13 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         Eval.now(form("enum", number(v), numbers(fam)))
       case MakeEnum(v, n, fam) =>
         Eval.now(enumForm("make-enum", n, fam, fam.lift(v))(number(v)))
-      case CursorZero                     => Eval.now(ESymbol("str/zero"))
-      case ZeroNat                        => Eval.now(ESymbol("nat/zero"))
-      case SuccNat                        => Eval.now(ESymbol("nat/succ"))
+      case CursorZero             => Eval.now(ESymbol("str/zero"))
+      case ZeroNat                => Eval.now(ESymbol("nat/zero"))
+      case SuccNat                => Eval.now(ESymbol("nat/succ"))
       case StringSlice(s, i, end) =>
         (expr(s), expr(i), end.traverse(expr)).mapN((a, b, c) =>
-          form("str/slice", a, b, c.getOrElse(ENil)))
+          form("str/slice", a, b, c.getOrElse(ENil))
+        )
       case PrevNat(of)                    => expr(of).map(form("nat/prev", _))
       case GetStructElement(c, idx, size) =>
         expr(c).map(form("get-struct", _, number(idx), number(size)))
@@ -281,22 +282,33 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
   ): Eval[Edn] =
     (expr(l), expr(r)).mapN((x, y) => form(ns + "/" + relations(rel), x, y))
 
-  private def output(dest: Option[LocalAnonMut]): Edn = dest.fold[Edn](ENil)(cell)
+  private def output(dest: Option[LocalAnonMut]): Edn =
+    dest.fold[Edn](ENil)(cell)
 
   def bool(b: BoolExpr[A]): Eval[Edn] = Eval.defer {
     b match {
-      case TrueConst             => Eval.now(EBool(true))
-      case Compare(domain, c, rel, Literal(l)) if BuiltinCompareDomain.ofLiteral(l) == domain =>
+      case TrueConst => Eval.now(EBool(true))
+      case Compare(domain, c, rel, Literal(l))
+          if BuiltinCompareDomain.ofLiteral(l) == domain =>
         expr(c).map(form(relations(rel), _, literal(l)))
       case Compare(domain, l, rel, r) => compare(domain.namespace, l, rel, r)
-      case EqualsNat(c, nat)         =>
+      case EqualsNat(c, nat)          =>
         expr(c).map(form(if (nat.isZero) "nat/zero?" else "nat/succ?", _))
-      case CheckVariantSet(c, NonEmptyList(tag @ (0 | 1), Nil), None, 0 :: 0 :: Nil) =>
+      case CheckVariantSet(
+            c,
+            NonEmptyList(tag @ (0 | 1), Nil),
+            None,
+            0 :: 0 :: Nil
+          ) =>
         expr(c).map { value =>
           // Only references may stand alone as a predicate. Some constants
           // (including str/zero) are also EDN symbols.
           (tag, c, value) match {
-            case (1, (_: Capture) | LocalAnonMut(_) | Global(_, _, _), ref: ESymbol) =>
+            case (
+                  1,
+                  (_: Capture) | LocalAnonMut(_) | Global(_, _, _),
+                  ref: ESymbol
+                ) =>
               ref
             case _ => form(if (tag == 1) "true?" else "false?", value)
           }
@@ -305,8 +317,10 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
         expr(c).map { value =>
           val layout = size.toList.map(s => number(s)) :+ numbers(fam)
           tags.tail match {
-            case Nil => form("variant?", (value :: number(tags.head) :: layout)*)
-            case _   => form("variant-set?", (value :: numbers(tags.toList) :: layout)*)
+            case Nil =>
+              form("variant?", (value :: number(tags.head) :: layout)*)
+            case _ =>
+              form("variant-set?", (value :: numbers(tags.toList) :: layout)*)
           }
         }
       case And(l, r) =>
@@ -324,13 +338,25 @@ final private[matchless] class MatchlessEncoder[A](origin: A => Int) {
           case StringFindMode.Anywhere => EKeyword("anywhere")
         }
         (expr(s), expr(i), limit.traverse(expr)).mapN((a, b, c) =>
-          form("str/find?", anchor, a, b, c.getOrElse(ENil), EString(lit), output(start), output(end)))
+          form(
+            "str/find?",
+            anchor,
+            a,
+            b,
+            c.getOrElse(ENil),
+            EString(lit),
+            output(start),
+            output(end)
+          )
+        )
       case StringNext(mode, s, i, ch, end) =>
         val step = mode match {
           case StringNextMode.Advance    => EKeyword("advance")
           case StringNextMode.RequireEnd => EKeyword("require-end")
         }
-        (expr(s), expr(i)).mapN(form("str/next?", step, _, _, output(ch), output(end)))
+        (expr(s), expr(i)).mapN(
+          form("str/next?", step, _, _, output(ch), output(end))
+        )
       case SetMut(m, v)        => expr(v).map(form("set!", cell(m), _))
       case LetBool(arg, v, in) =>
         (expr(v), bool(in)).mapN((x, b) =>

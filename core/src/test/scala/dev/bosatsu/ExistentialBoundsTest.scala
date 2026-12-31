@@ -3,11 +3,11 @@ package dev.bosatsu
 import dev.bosatsu.rankn.Type
 import SubtypeJudgmentHunt.{Outcome, check}
 
-/** Issue 2586: a witness that has to stand for the hidden types of many
-  * values at once. No one type is what every call of a function hides, or
-  * every item of a list, but `exists x. x` is above them all and
-  * `forall x. x` is below them all, and one of the two is a witness where
-  * the variable occurs only one way.
+/** Issue 2586: a witness that has to stand for the hidden types of many values
+  * at once. No one type is what every call of a function hides, or every item
+  * of a list, but `exists x. x` is above them all and `forall x. x` is below
+  * them all, and one of the two is a witness where the variable occurs only one
+  * way.
   *
   * Each program is type checked and, when accepted, its recorded proofs are
   * replayed by TypeValidator (SubtypeJudgmentHunt.check).
@@ -84,20 +84,29 @@ class ExistentialBoundsTest extends munit.FunSuite {
   private def accepted(src: String)(using munit.Location): Unit =
     check(prelude + src + "\n") match {
       case Outcome.Accepted => ()
-      case other            => fail(s"expected the program to type check, got ${other.kind}:\n$src\n$other")
+      case other            =>
+        fail(
+          s"expected the program to type check, got ${other.kind}:\n$src\n$other"
+        )
     }
 
   private def rejected(src: String)(using munit.Location): Unit =
     check(prelude + src + "\n") match {
       case Outcome.Rejected(_) => ()
-      case other               => fail(s"expected a type error, got ${other.kind}:\n$src\n$other")
+      case other               =>
+        fail(s"expected a type error, got ${other.kind}:\n$src\n$other")
     }
 
-  private def reports(src: String, errors: List[String])(using munit.Location): Unit =
+  private def reports(src: String, errors: List[String])(using
+      munit.Location
+  ): Unit =
     check(prelude + src + "\n") match {
       case Outcome.Rejected(message) =>
         errors.foreach { error =>
-          assert(message.contains(error), s"expected the error `$error` in:\n$message")
+          assert(
+            message.contains(error),
+            s"expected the error `$error` in:\n$message"
+          )
         }
       case other => fail(s"expected a type error, got ${other.kind}")
     }
@@ -106,7 +115,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // and each call of pick hides its own. It still has that type, with
   // `a := forall x. x`: whoever opens it can only pass the result a value
   // that has every type, which is fine whatever a call hid.
-  test("a function whose calls each hide a contravariant type has one hidden type for them all") {
+  test(
+    "a function whose calls each hide a contravariant type has one hidden type for them all"
+  ) {
     // a name, a lambda, and a lambda whose branches hide different types
     accepted("main: exists a. Bool -> (a -> Int) = pick")
     accepted("main: exists a. Bool -> (a -> Int) = b -> pick(b)")
@@ -127,7 +138,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     accepted("main: exists a. PickFn[a] = pick")
     accepted("main: List[exists a. PickFn[a]] = [pick]")
     accepted("main: exists a. Bool -> exists c. (a -> Int, c) = pick_c")
-    accepted("main: exists a. Bool -> exists c. (a -> Int, c) = b -> (pick(b), 1)")
+    accepted(
+      "main: exists a. Bool -> exists c. (a -> Int, c) = b -> (pick(b), 1)"
+    )
     // as a function argument, a list item, a constructor argument and a
     // branch
     accepted("main = use(pick)")
@@ -148,7 +161,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     // the variance is that of a type constructor the type itself binds:
     // under a contravariant f, the a of `(f[a] -> Int) -> Int` is
     // contravariant
-    accepted("main: forall f: -* -> *. exists a. Bool -> ((f[a] -> Int) -> Int) = hk")
+    accepted(
+      "main: forall f: -* -> *. exists a. Bool -> ((f[a] -> Int) -> Int) = hk"
+    )
     // and with a variable each way under it, neither bound is right for
     // both: read as invariant, they would be tried at one bound together
     accepted(
@@ -170,7 +185,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // of the function has a type of its own for the hidden type, as for any
   // existential. With `forall x. x` in its place, a parameter of that type
   // would be one no pattern matches.
-  test("the body of a function whose calls each hide a type is checked with a type for it") {
+  test(
+    "the body of a function whose calls each hide a type is checked with a type for it"
+  ) {
     accepted(
       """main: exists a. Bool -> (a -> Int) = b -> (
         |  if b: (x -> (
@@ -242,12 +259,16 @@ class ExistentialBoundsTest extends munit.FunSuite {
         |  else: (2, (x: Int) -> x.add(1)))""".stripMargin
     )
     // and one hidden type can always be hidden again by each call
-    accepted("def main(f: exists a. Bool -> (a, a -> Int)) -> (Bool -> exists a. (a, a -> Int)): f")
+    accepted(
+      "def main(f: exists a. Bool -> (a, a -> Int)) -> (Bool -> exists a. (a, a -> Int)): f"
+    )
   }
 
   // A polymorphic function is a function on packages: `len` takes a
   // `List[exists x. x]`, and each `exists a. List[a]` is one.
-  test("a polymorphic function is used where one on existential packages is expected") {
+  test(
+    "a polymorphic function is used where one on existential packages is expected"
+  ) {
     accepted("main: (exists a. List[a]) -> Int = len")
     accepted("main = on_pkg(len, pkgs(True))")
     accepted("main: List[(exists a. List[a]) -> Int] = [len]")
@@ -291,7 +312,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
 
   // Here no annotation names the instance: the function's own type
   // parameter is put at the bound, where it is not in the result type.
-  test("a polymorphic function is applied to packages that hide different types") {
+  test(
+    "a polymorphic function is applied to packages that hide different types"
+  ) {
     accepted("main = total(ps)")
     accepted("main = total([pkgs(True), pkgs(False)])")
     accepted("main = both_len(pkgs(True), pkgs(False))")
@@ -308,23 +331,35 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // Not a function this time, but a constructor: no one type is what every
   // item of the list hides, or both parts of the pair, and the witness is
   // the bound that all of them are below, or above.
-  test("a constructor applied to values that each hide a type is checked against an existential") {
+  test(
+    "a constructor applied to values that each hide a type is checked against an existential"
+  ) {
     accepted("main: exists a. List[List[a]] = [pkgs(True), pkgs(False)]")
     accepted("main: exists a. (a -> Int, a -> Int) = (pick(True), pick(False))")
-    accepted("main: exists a. Bool -> (a -> Int, a -> Int) = b -> (pick(b), pick(b))")
-    accepted("main: exists a. Option[(Pred[a], Pred[a])] = Some((preds(True), preds(False)))")
+    accepted(
+      "main: exists a. Bool -> (a -> Int, a -> Int) = b -> (pick(b), pick(b))"
+    )
+    accepted(
+      "main: exists a. Option[(Pred[a], Pred[a])] = Some((preds(True), preds(False)))"
+    )
     // as an argument, a result, and the branches of a match
     accepted("main = take([pkgs(True), pkgs(False)])")
     accepted("main = take_pair((pick(True), pick(False)))")
-    accepted("def main(b: Bool) -> exists a. (a -> Int, a -> Int): (pick(b), pick(True))")
+    accepted(
+      "def main(b: Bool) -> exists a. (a -> Int, a -> Int): (pick(b), pick(True))"
+    )
     accepted(
       """def main(b: Bool) -> exists a. (a -> Int, a -> Int):
         |  if b: (pick(b), pick(True))
         |  else: (pick(False), pick(b))""".stripMargin
     )
     // the existential is under a forall, over one, and both
-    accepted("main: forall b. exists a. (b -> (a -> Int), b -> (a -> Int)) = (_ -> pick(True), _ -> pick(False))")
-    accepted("main: exists a. forall c. (a -> Int, a -> Int, c -> c) = (pick(True), pick(False), x -> x)")
+    accepted(
+      "main: forall b. exists a. (b -> (a -> Int), b -> (a -> Int)) = (_ -> pick(True), _ -> pick(False))"
+    )
+    accepted(
+      "main: exists a. forall c. (a -> Int, a -> Int, c -> c) = (pick(True), pick(False), x -> x)"
+    )
     accepted(
       "main: forall b. exists a. forall c. (b -> (a -> Int), b -> (a -> Int), c -> c) = (_ -> pick(True), _ -> pick(False), x -> x)"
     )
@@ -336,27 +371,37 @@ class ExistentialBoundsTest extends munit.FunSuite {
     accepted(
       "main: exists a, c. (a -> Int, a -> Int, List[c], List[c]) = (pick(True), pick(False), pkgs(True), pkgs(False))"
     )
-    accepted("main: exists a, c. (a -> Int, a -> Int, c, c -> Int) = (pick(True), pick(False), 1, (x: Int) -> x)")
+    accepted(
+      "main: exists a, c. (a -> Int, a -> Int, c, c -> Int) = (pick(True), pick(False), 1, (x: Int) -> x)"
+    )
     // a variable that is both ways, at each bound
-    accepted("main: exists a. (List[List[a]], a -> a) = ([pkgs(True), pkgs(False)], x -> x)")
+    accepted(
+      "main: exists a. (List[List[a]], a -> a) = ([pkgs(True), pkgs(False)], x -> x)"
+    )
     accepted(
       "main: exists a. (a -> Int, a -> Int, List[a] -> List[a]) = (pick(True), pick(False), xs -> xs)"
     )
     // the variable that is solved for moves into the function's result,
     // so the term comes back with its type written that way
-    accepted("main: exists a, g: +* -> *. Bool -> (a -> Int, g[Int]) = b -> (pick(b), [1])")
+    accepted(
+      "main: exists a, g: +* -> *. Bool -> (a -> Int, g[Int]) = b -> (pick(b), [1])"
+    )
     accepted(
       """def pickl(b: Bool) -> exists a. (a -> Int, List[Int]): (pick(b), [1])
         |main: exists a, g: +* -> *. Bool -> (a -> Int, g[Int]) = pickl""".stripMargin
     )
   }
 
-  test("a constructor is not checked against an existential that has no witness") {
+  test(
+    "a constructor is not checked against an existential that has no witness"
+  ) {
     // the hidden type is both ways, so no bound is above and below it
     rejected("main: exists a. (a, a -> Int) = (hide(True), pick(False))")
     // the forall around the existential is still one the term has to be
     // polymorphic in
-    rejected("main: forall b. exists a. (b -> (a -> Int), b -> (a -> Int), b) = (_ -> pick(True), _ -> pick(False), 1)")
+    rejected(
+      "main: forall b. exists a. (b -> (a -> Int), b -> (a -> Int), b) = (_ -> pick(True), _ -> pick(False), 1)"
+    )
     // a hidden type is one side of this mismatch and Int is the other, so
     // no bound is tried, though `exists x. x` is a type for every item
     rejected("main: exists a. List[a] = [hide(True), 1]")
@@ -364,7 +409,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     rejected("main: exists a. a = inv3(hide(True), pick(False), 0)")
     // and these fail over no hidden type at all
     rejected("main: exists a. List[List[a]] = [pkgs(True), 1]")
-    rejected("main: exists f: * -> *. (f[Int], f[Int]) = (pkgs(True), pkgs(False))")
+    rejected(
+      "main: exists f: * -> *. (f[Int], f[Int]) = (pkgs(True), pkgs(False))"
+    )
   }
 
   // The retry of the outer check makes the inner one again. A term is
@@ -376,7 +423,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     // an application in an argument of an application
     accepted("main = total3(ps, total(ps))")
     accepted("main = total3(ps, total3(ps, total(ps)))")
-    accepted("main = on_pkg(xs -> total3(ps, len(xs).add(total(ps))), pkgs(True))")
+    accepted(
+      "main = on_pkg(xs -> total3(ps, len(xs).add(total(ps))), pkgs(True))"
+    )
     // a forall inside the instance of another: `exists x. x` for both a
     // and c of nestf
     accepted("main = use_nest(nestf)")
@@ -384,7 +433,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     // application, an application inside such a term, and such a term
     // inside another
     accepted("main = total3(ps, take([pkgs(True), pkgs(False)]))")
-    accepted("main: exists a. (a -> Int, a -> Int, Int) = (pick(True), pick(False), total(ps))")
+    accepted(
+      "main: exists a. (a -> Int, a -> Int, Int) = (pick(True), pick(False), total(ps))"
+    )
     accepted(
       "main: exists a. (a -> Int, a -> Int, exists c. List[List[c]]) = (pick(True), pick(False), [pkgs(True), pkgs(False)])"
     )
@@ -406,7 +457,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
     accepted("main = total3(ps, total4(ps, 1))")
     // the inner check needs a bound for a variable that is both ways
     accepted("main = total3(ps, with_all(ps, _ -> 0))")
-    accepted("main: exists a. (a -> Int, a -> Int, Int) = (pick(True), pick(False), with_all(ps, _ -> 0))")
+    accepted(
+      "main: exists a. (a -> Int, a -> Int, Int) = (pick(True), pick(False), with_all(ps, _ -> 0))"
+    )
     // the inner check comes after the failure, so the retry is where it is
     // first reached
     accepted(
@@ -422,14 +475,20 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // left of the existential once some of its variables are at their
   // bounds. Each of those checks has retries of its own
   // (Infer.RetrySite), also when the term is inside one that is retried.
-  test("a term checked against an existential inside another is retried as each of them needs") {
+  test(
+    "a term checked against an existential inside another is retried as each of them needs"
+  ) {
     val one = "(1, (x: Int) -> x, pick(True), pick(False), 0)"
     accepted(s"main = take_p($one)")
     accepted(s"main = total3(ps, take_p($one))")
-    accepted(s"main = take_p((1, (x: Int) -> x, pick(True), pick(False), take_p($one)))")
+    accepted(
+      s"main = take_p((1, (x: Int) -> x, pick(True), pick(False), take_p($one)))"
+    )
     // two variables, one at a bound and one that is solved for, three deep
     def nest(depth: Int): String =
-      if (depth == 0) "0" else s"take4((pick(True), pick(False), 1, (x: Int) -> x, ${nest(depth - 1)}))"
+      if (depth == 0) "0"
+      else
+        s"take4((pick(True), pick(False), 1, (x: Int) -> x, ${nest(depth - 1)}))"
     accepted(s"main = ${nest(3)}")
     accepted(s"main = total3(ps, total3(ps, ${nest(2)}))")
     // before and after the failure that gets the term around them retried
@@ -453,7 +512,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // against another existential, and has a record of its own
   // (Infer.RetrySite): read as the first one's, it would put `a` at
   // `exists x. x` for a tuple whose check never failed.
-  test("a check of a term inside another check of it is not made the way the outer one was") {
+  test(
+    "a check of a term inside another check of it is not made the way the outer one was"
+  ) {
     val src = prelude +
       """type P2[a] = exists c. (a, c -> Int, c -> Int, Int)
         |def take_p2(_: exists a. P2[a]) -> Int: 0
@@ -470,7 +531,8 @@ class ExistentialBoundsTest extends munit.FunSuite {
     SubtypeJudgmentHunt.infer(SubtypeJudgmentHunt.preamble + src) match {
       case Right((_, program)) =>
         val atTop = program.lets.collect {
-          case (name, _, te) if name.sourceCodeRepr == "main" => te.allTypes.filter(mentionsTop)
+          case (name, _, te) if name.sourceCodeRepr == "main" =>
+            te.allTypes.filter(mentionsTop)
         }.flatten
         assertEquals(atTop.map(SubtypeJudgmentHunt.render), Nil)
       case Left(err) => fail(err)
@@ -482,15 +544,21 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // outside any retry is not held against them (Infer.Impl.retryTerm).
   // One inside a retry is: the same application as an argument of another
   // that is retried first, `total3([[1]], feed2(...))`, is still rejected.
-  test("a term that fails every retry outside any has them again when the term around it is retried") {
-    accepted("main: exists a. (a -> Int) -> Int = k -> feed2(k, hide(True), hide(False), ps)")
+  test(
+    "a term that fails every retry outside any has them again when the term around it is retried"
+  ) {
+    accepted(
+      "main: exists a. (a -> Int) -> Int = k -> feed2(k, hide(True), hide(False), ps)"
+    )
     accepted(
       """main: exists a. (a -> Int) -> Int = k -> (
         |  r = feed2(k, hide(True), hide(False), ps)
         |  n = k(hide(True)).add(k(hide(False)))
         |  n.add(r))""".stripMargin
     )
-    accepted("main: exists a. (a -> Int) -> Int = k -> tp3((pick(True), pick(False), k))")
+    accepted(
+      "main: exists a. (a -> Int) -> Int = k -> tp3((pick(True), pick(False), k))"
+    )
   }
 
   // What is recorded for a term names the attempt that checked. `a` is
@@ -498,7 +566,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // tried first and `forall x. x` second, and needs the second. The inner
   // application is checked again inside both attempts for the tuple, and
   // inside the second it has to be checked the way it was recorded.
-  test("a term checked again is checked by the attempt that was recorded for it") {
+  test(
+    "a term checked again is checked by the attempt that was recorded for it"
+  ) {
     val feedx = "def feedx(_: a -> Int, _: a -> Int, _: List[a]) -> Int: 0\n"
     accepted(feedx + "main = feedx(pick(True), pick(False), [])")
     accepted(
@@ -514,7 +584,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // this check or an earlier one. A judgment inside the retry of another
   // goes to a bound only for a variable that faces hidden types and
   // nothing else.
-  test("a mismatch inside a term or a judgment that is retried at its bounds is still an error") {
+  test(
+    "a mismatch inside a term or a judgment that is retried at its bounds is still an error"
+  ) {
     rejected(
       """main: exists a. (a -> Int) -> Int = k -> (
         |  n = k(hide(True)).add(k(hide(False)))
@@ -548,19 +620,47 @@ class ExistentialBoundsTest extends munit.FunSuite {
     accepted(afterOne("(Int, Int)", "exists d. (d, d)"))
     // nor where the other side hides a type somewhere else: what `d`
     // faces is an Int and a String, or an Int and a hidden type
-    rejected(afterOne("forall d. (d, d) -> Option[Int]", "(Int, String) -> exists g. Option[g]"))
-    accepted(afterOne("forall d. (d, d) -> Option[Int]", "(Int, Int) -> exists g. Option[g]"))
+    rejected(
+      afterOne(
+        "forall d. (d, d) -> Option[Int]",
+        "(Int, String) -> exists g. Option[g]"
+      )
+    )
+    accepted(
+      afterOne(
+        "forall d. (d, d) -> Option[Int]",
+        "(Int, Int) -> exists g. Option[g]"
+      )
+    )
     rejected(afterOne("forall d. (d, d) -> Int", "(Int, exists g. g) -> Int"))
-    rejected(afterOne("forall d. (List[d], d, d) -> Int", "(exists g. List[g], Int, String) -> Int"))
+    rejected(
+      afterOne(
+        "forall d. (List[d], d, d) -> Int",
+        "(exists g. List[g], Int, String) -> Int"
+      )
+    )
     // nor where what `d` faces only has a hidden type in it: two function
     // types that differ in their results, two type constructors, and two
     // types that name an existential through an alias and are a List[Int]
     // and an Option[Int]
-    rejected(afterOne("forall d. (d, d) -> Int", "((exists g. g) -> Int, (exists h. h) -> String) -> Int"))
-    rejected(afterOne("forall d. Int -> (d, d)", "Int -> (Ph[exists g. g], Pred[exists h. h])"))
+    rejected(
+      afterOne(
+        "forall d. (d, d) -> Int",
+        "((exists g. g) -> Int, (exists h. h) -> String) -> Int"
+      )
+    )
+    rejected(
+      afterOne(
+        "forall d. Int -> (d, d)",
+        "Int -> (Ph[exists g. g], Pred[exists h. h])"
+      )
+    )
     rejected(
       "type Const[a] = Int\n" +
-        afterOne("forall d. (d, d) -> Int", "(List[Const[Hide]], Option[Const[Hide]]) -> Int")
+        afterOne(
+          "forall d. (d, d) -> Int",
+          "(List[Const[Hide]], Option[Const[Hide]]) -> Int"
+        )
     )
     // and where it faces the two hidden types themselves, it does
     accepted(afterOne("forall d. (d, d) -> Int", "exists g, h. (g, h) -> Int"))
@@ -623,7 +723,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // time with `x` of that type, as in f2, the same application fails over
   // a hidden type and an Int, and is not retried. Both are pinned here so
   // that a change to either is seen.
-  test("a term checked again at a recorded bound is not checked the ordinary way first") {
+  test(
+    "a term checked again at a recorded bound is not checked the ordinary way first"
+  ) {
     val g = "def g(_: c, _: c, _: b, _: b) -> Int: 0\n"
     accepted(
       g + """def f(_: a -> Int, _: a, _: a) -> Int: 0
@@ -691,7 +793,9 @@ class ExistentialBoundsTest extends munit.FunSuite {
   // at a bound, the application would be a `List[exists x. x]`, a type
   // nobody wrote, where every other application gets a type read off its
   // arguments.
-  test("a type parameter in the result of an application is never put at a bound") {
+  test(
+    "a type parameter in the result of an application is never put at a bound"
+  ) {
     rejected("main = cons(hide(True), pkgs(False))")
     rejected(
       """def main(p: exists a. List[a], q: exists a. a) -> Int:
@@ -705,7 +809,8 @@ class ExistentialBoundsTest extends munit.FunSuite {
     )
     // a function with a parameter of each kind: b goes to its bound, and t,
     // which is in the result, does not
-    val cons2 = "def cons2(h: t, tl: List[t], _: List[List[b]]) -> List[t]: [h, *tl]\n"
+    val cons2 =
+      "def cons2(h: t, tl: List[t], _: List[List[b]]) -> List[t]: [h, *tl]\n"
     accepted(cons2 + "main = cons2(1, [2], ps)")
     rejected(cons2 + "main = cons2(hide(True), pkgs(False), ps)")
   }
@@ -716,20 +821,29 @@ class ExistentialBoundsTest extends munit.FunSuite {
   test("an application that fails still reports each argument that is wrong") {
     reports(
       "main = f3((1, \"x\"), \"s\")",
-      List("type mismatch in call to f3, argument 1 of 2", "type mismatch in call to f3, argument 2 of 2")
+      List(
+        "type mismatch in call to f3, argument 1 of 2",
+        "type mismatch in call to f3, argument 2 of 2"
+      )
     )
     // the same one level up: the lambda fails inside an application that
     // could be tried at a bound, and what its check learned, that `a` is a
     // String, is why the second argument of app2 is wrong
     reports(
       "main = app2(n -> f3((n, \"x\"), \"s\"), 1)",
-      List("type mismatch in call to f3, argument 1 of 2", "type mismatch in call to app2, argument 2 of 2")
+      List(
+        "type mismatch in call to f3, argument 1 of 2",
+        "type mismatch in call to app2, argument 2 of 2"
+      )
     )
     // and for a judgment that could be tried at a bound: poly against
     // `(a, a, a) -> Int` fails, and makes `a` an Int on the way
     reports(
       "main = app3(poly, True)",
-      List("type mismatch in call to app3, argument 1 of 2", "type mismatch in call to app3, argument 2 of 2")
+      List(
+        "type mismatch in call to app3, argument 1 of 2",
+        "type mismatch in call to app3, argument 2 of 2"
+      )
     )
   }
 }

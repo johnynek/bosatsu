@@ -303,7 +303,10 @@ x""")
       Declaration.Var(Identifier.Name("y")),
       withoutRegions
     )
-    assertEquals(replaced.map(_.toDoc.render(80)), Some(source.replace('x', 'y')))
+    assertEquals(
+      replaced.map(_.toDoc.render(80)),
+      Some(source.replace('x', 'y'))
+    )
   }
 
   test("conditional matches bind names only in their true arm") {
@@ -364,7 +367,9 @@ x""")
     assertEquals(Declaration.substitute(y, zExpr, original), Some(expected))
   }
 
-  test("substitution preserves shorthand and scopes bindings from an if guard") {
+  test(
+    "substitution preserves shorthand and scopes bindings from an if guard"
+  ) {
     val value = unsafeParse(Identifier.bindableParser, "value")
     val source = unsafeParse(
       Declaration.parser(""),
@@ -382,10 +387,15 @@ x""")
 
     assert(source.freeVars(value))
     assert(source.allNames(value))
-    assertEquals(Declaration.substitute(value, replacement, source), Some(expected))
+    assertEquals(
+      Declaration.substitute(value, replacement, source),
+      Some(expected)
+    )
   }
 
-  test("conditional match branch guards expose inner bindings only in that branch body") {
+  test(
+    "conditional match branch guards expose inner bindings only in that branch body"
+  ) {
     val scrutinee = unsafeParse(Identifier.bindableParser, "scrutinee")
     val guardInput = unsafeParse(Identifier.bindableParser, "guard_input")
     val guardPred = unsafeParse(Identifier.bindableParser, "guard_pred")
@@ -423,7 +433,9 @@ x""")
     }
   }
 
-  test("substitute treats outer and inner match-guard binders as masking the guarded branch") {
+  test(
+    "substitute treats outer and inner match-guard binders as masking the guarded branch"
+  ) {
     val target = unsafeParse(Identifier.bindableParser, "target")
 
     forAll(simpleNameGen, simpleNameGen) { (outer, inner) =>
@@ -439,8 +451,10 @@ x""")
                |    fallback""".stripMargin
           )
 
-          val outerExpr = unsafeParse(Declaration.parser(""), outer).toNonBinding
-          val innerExpr = unsafeParse(Declaration.parser(""), inner).toNonBinding
+          val outerExpr =
+            unsafeParse(Declaration.parser(""), outer).toNonBinding
+          val innerExpr =
+            unsafeParse(Declaration.parser(""), inner).toNonBinding
 
           assertEquals(Declaration.substitute(target, outerExpr, decl), None)
           assertEquals(Declaration.substitute(target, innerExpr, decl), None)
@@ -515,7 +529,10 @@ x""")
     }
 
     law("{d, x, ..d}", Some("{base, x, ..base}"))
-    law("{f(d) for x in d if keep(d)}", Some("{f(base) for x in base if keep(base)}"))
+    law(
+      "{f(d) for x in d if keep(d)}",
+      Some("{f(base) for x in base if keep(base)}")
+    )
     // The loop variable shadows `d` in the item and the filter, but the base
     // is outside the comprehension.
     law(
@@ -548,7 +565,10 @@ x""")
       for {
         fn <- Generators.genNonBinding(2)
         args <- Generators.smallNonEmptyList(Generators.genNonBinding(2), 4)
-        kind <- Gen.oneOf(Declaration.ApplyKind.Dot, Declaration.ApplyKind.Parens)
+        kind <- Gen.oneOf(
+          Declaration.ApplyKind.Dot,
+          Declaration.ApplyKind.Parens
+        )
       } yield (
         Declaration.Apply(fn, args, kind)(using regionA),
         Declaration.Apply(fn, args, kind)(using regionB)

@@ -13,15 +13,23 @@ import scala.collection.immutable.SortedMap
   * also holds standalone programs and tests that do not belong on the page.
   */
 object GenerateCoreAlpha {
-  private case class Source(path: String, text: String, imports: List[PackageName])
+  private case class Source(
+      path: String,
+      text: String,
+      imports: List[PackageName]
+  )
 
-  private def readSources(paths: Iterator[String]): SortedMap[PackageName, Source] =
+  private def readSources(
+      paths: Iterator[String]
+  ): SortedMap[PackageName, Source] =
     paths.foldLeft(SortedMap.empty[PackageName, Source]) { (sources, path) =>
       val text = Files.readString(Path.of(path))
-      val (_, (name, imports, _, _)) = Package.headerParser.parse(text).fold(
-        err => sys.error(s"$path: $err"),
-        identity
-      )
+      val (_, (name, imports, _, _)) = Package.headerParser
+        .parse(text)
+        .fold(
+          err => sys.error(s"$path: $err"),
+          identity
+        )
       sources.get(name).foreach { other =>
         sys.error(show"$name is defined in both ${other.path} and $path")
       }
@@ -52,28 +60,39 @@ object GenerateCoreAlpha {
     val roots = needed.iterator.flatMap { name =>
       compiled.toMap(name).exports.iterator.flatMap {
         case ExportedName.Constructor(_, Referant.Constructor(_, fn)) =>
-          fn.args.iterator.flatMap(_.defaultBinding).map(b => name -> (b: Identifier))
+          fn.args.iterator
+            .flatMap(_.defaultBinding)
+            .map(b => name -> (b: Identifier))
         case e => Iterator.single(name -> e.name)
       }
     }.toSet
     val shaken = PackageMap.treeShake(compiled, roots)
-    val bundle = ProtoConverter.packagesToProto(needed.toList.map(shaken.toMap)).get
+    val bundle =
+      ProtoConverter.packagesToProto(needed.toList.map(shaken.toMap)).get
     Base64.getEncoder.encodeToString(bundle.toByteArray)
   }
 
   def main(args: Array[String]): Unit = {
     val output = Path.of(args(0))
-    val json = Parser.unsafeParse(Json.parserFile, Files.readString(Path.of(args(1))))
-    val conf = Json.Reader[LibConfig].read(Json.Path.Root, json).fold(
-      { case (message, _, path) => sys.error(show"$path: $message") },
-      identity
-    )
+    val json =
+      Parser.unsafeParse(Json.parserFile, Files.readString(Path.of(args(1))))
+    val conf = Json
+      .Reader[LibConfig]
+      .read(Json.Path.Root, json)
+      .fold(
+        { case (message, _, path) => sys.error(show"$path: $message") },
+        identity
+      )
     val sources = readSources(args.iterator.drop(2))
-    val exported = conf.exportedPackages.flatMap { filter =>
-      val names = sources.keysIterator.filter(filter.accepts).toList
-      if (names.isEmpty) sys.error(s"No core_alpha package matches ${filter.asString}")
-      names
-    }.distinct.sorted
+    val exported = conf.exportedPackages
+      .flatMap { filter =>
+        val names = sources.keysIterator.filter(filter.accepts).toList
+        if (names.isEmpty)
+          sys.error(s"No core_alpha package matches ${filter.asString}")
+        names
+      }
+      .distinct
+      .sorted
     val encoded = compile(sources, exported)
 
     // Each literal must fit in a class file's UTF-8 constant.

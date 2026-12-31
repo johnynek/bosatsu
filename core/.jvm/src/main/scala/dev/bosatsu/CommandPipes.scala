@@ -6,10 +6,10 @@ import java.nio.channels.{Channels, FileChannel}
 import java.nio.file.{Files, Path, StandardOpenOption}
 import scala.util.control.NonFatal
 
-/** Closing a Process stream can block behind the operation we need to
-  * cancel. Use interruptible FileChannels for runtime-owned transfers.
-  * These are kernel pipes. Only their names exist in the private directory,
-  * and those are removed as soon as both ends have been opened.
+/** Closing a Process stream can block behind the operation we need to cancel.
+  * Use interruptible FileChannels for runtime-owned transfers. These are kernel
+  * pipes. Only their names exist in the private directory, and those are
+  * removed as soon as both ends have been opened.
   */
 private[bosatsu] object CommandPipes {
   import StandardOpenOption.{READ, WRITE}
@@ -35,7 +35,7 @@ private[bosatsu] object CommandPipes {
     }
   }
 
-  private final class Setup(dir: Path) {
+  final private class Setup(dir: Path) {
     private var opened = List.empty[FileChannel]
 
     def open(name: String, mode: StandardOpenOption): FileChannel = {

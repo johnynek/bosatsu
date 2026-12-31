@@ -76,21 +76,22 @@ class UpdateTest extends munit.ScalaCheckSuite {
     }
 
   property("once saving, storage holds exactly the workspace on the page") {
-    forAll(opened, Gen.listOf(Gens.action)) { case ((start, entries), actions) =>
-      val (state, effects) = after(start, actions*)
-      state.saving match {
-        case Saving.On =>
-          assertEquals(stored(effects, entries), entriesOf(state.workspace))
-        case Saving.Owed =>
-          // What is owed is paid by the next change, or by asking.
-          val (paid, more) = after(state, Action.SaveAll)
-          assertEquals(paid.saving, Saving.On)
-          assertEquals(
-            stored(effects ::: more, entries),
-            entriesOf(state.workspace)
-          )
-        case Saving.Off => fail("saving was never off")
-      }
+    forAll(opened, Gen.listOf(Gens.action)) {
+      case ((start, entries), actions) =>
+        val (state, effects) = after(start, actions*)
+        state.saving match {
+          case Saving.On =>
+            assertEquals(stored(effects, entries), entriesOf(state.workspace))
+          case Saving.Owed =>
+            // What is owed is paid by the next change, or by asking.
+            val (paid, more) = after(state, Action.SaveAll)
+            assertEquals(paid.saving, Saving.On)
+            assertEquals(
+              stored(effects ::: more, entries),
+              entriesOf(state.workspace)
+            )
+          case Saving.Off => fail("saving was never off")
+        }
     }
   }
 
@@ -126,12 +127,13 @@ class UpdateTest extends munit.ScalaCheckSuite {
             disk: Disk,
             effects: List[Effect]
         ): (State, Disk) =
-          saves(effects).foldLeft((state, disk)) { case ((state, disk), writes) =>
-            Storage.commit(flakyStore, writes).value.run(disk).value match {
-              case (next, Right(()))    => (state, next)
-              case (next, Left(detail)) =>
-                (Update(Action.StorageFailed(detail), state)._1, next)
-            }
+          saves(effects).foldLeft((state, disk)) {
+            case ((state, disk), writes) =>
+              Storage.commit(flakyStore, writes).value.run(disk).value match {
+                case (next, Right(()))    => (state, next)
+                case (next, Left(detail)) =>
+                  (Update(Action.StorageFailed(detail), state)._1, next)
+              }
           }
 
         val (state, disk) =
@@ -171,7 +173,7 @@ class UpdateTest extends munit.ScalaCheckSuite {
         case ((state, _), action) =>
           val (next, effects) = Update(action, state)
           val asked = effects.count {
-            case Effect.RunCommand(_, _, _)      => true
+            case Effect.RunCommand(_, _, _)       => true
             case Effect.Save(_) | Effect.Focus(_) => false
           }
           (next, asked)
@@ -190,7 +192,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(state.workspace.project.activeText, "package X\n")
     assertEquals(
       saves(effects),
-      List(NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project)))
+      List(
+        NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project))
+      )
     )
   }
 
@@ -199,9 +203,12 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(state.workspace.project.active, util)
     assertEquals(
       saves(effects),
-      List(NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project)))
+      List(
+        NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project))
+      )
     )
-    val (same, none) = after(state, Action.SelectPackage(PackageName.parts("No")))
+    val (same, none) =
+      after(state, Action.SelectPackage(PackageName.parts("No")))
     assertEquals(same.workspace, state.workspace)
     assertEquals(none, Nil)
   }
@@ -254,7 +261,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
   test("an answer that cannot be used leaves the prompt open, and says why") {
     List(
       Prompt.ForkBranch("main") ->
-        Update.Refusal.InWorkspace(Workspace.Problem.BranchExists(BranchName.main)),
+        Update.Refusal.InWorkspace(
+          Workspace.Problem.BranchExists(BranchName.main)
+        ),
       Prompt.ForkBranch("try idea") ->
         Update.Refusal.NotABranchName(BranchName.Invalid.BadCharacter(' ')),
       Prompt.RenameBranch("") ->
@@ -301,7 +310,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(state.workspace.project.mismatch, None)
     assertEquals(
       saves(effects),
-      List(NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project)))
+      List(
+        NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project))
+      )
     )
   }
 
@@ -318,7 +329,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(state.prompt, Prompt.Closed)
     assertEquals(
       saves(effects),
-      List(NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project)))
+      List(
+        NonEmptyList.one(Write.Branch(BranchName.main, state.workspace.project))
+      )
     )
     val last = Prompt.DeletePackage(PackageName.parts("Demo", "Main"))
     val refusal = Update.submission(last, state.workspace).left.toOption
@@ -426,7 +439,8 @@ class UpdateTest extends munit.ScalaCheckSuite {
       Action.OpenPrompt(Prompt.ForkBranch("idea")),
       Action.PromptSubmitted
     )
-    val (failed, none) = after(forked, Action.StorageFailed("the store is full"))
+    val (failed, none) =
+      after(forked, Action.StorageFailed("the store is full"))
     assertEquals(none, Nil)
     assertEquals(failed.saving, Saving.Owed)
     assertEquals(failed.notice, Some(Notice.SaveFailed("the store is full")))
@@ -506,7 +520,11 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(renamed.workspace.project.mismatch, None)
     assertEquals(
       saves(effects),
-      List(NonEmptyList.one(Write.Branch(BranchName.main, renamed.workspace.project)))
+      List(
+        NonEmptyList.one(
+          Write.Branch(BranchName.main, renamed.workspace.project)
+        )
+      )
     )
 
     val (taken, _) = after(starting, Action.CodeEntered("package Demo/Util\n"))
@@ -524,7 +542,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assertEquals(after(starting, Action.RenameToDeclared)._2, Nil)
   }
 
-  test("a run is given the project and the file system, and one runs at a time") {
+  test(
+    "a run is given the project and the file system, and one runs at a time"
+  ) {
     val (running, effects) = after(starting, Action.Run(Cmd.Test))
     assertEquals(running.run, Run.Running(Cmd.Test))
     effects match {
@@ -564,7 +584,10 @@ class UpdateTest extends munit.ScalaCheckSuite {
     // The compiler is still busy.
     assertEquals(after(left, Action.Run(Cmd.Test))._2, Nil)
     // Coming back does not make the answer this branch's again.
-    assertEquals(after(left, Action.SwitchBranch(idea))._1.run, Run.Abandoned(Cmd.Test))
+    assertEquals(
+      after(left, Action.SwitchBranch(idea))._1.run,
+      Run.Abandoned(Cmd.Test)
+    )
 
     val (answered, _) =
       after(left, Action.CmdCompleted(Cmd.Test, passed, 7.millis, marked))
@@ -573,7 +596,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     assert(isMarked(answered))
   }
 
-  test("leaving a branch, by switching or deleting, clears what a run printed") {
+  test(
+    "leaving a branch, by switching or deleting, clears what a run printed"
+  ) {
     val (finished, _) = after(
       starting,
       Action.OpenPrompt(Prompt.ForkBranch("idea")),
@@ -582,7 +607,8 @@ class UpdateTest extends munit.ScalaCheckSuite {
       Action.CmdCompleted(Cmd.Test, passed, 7.millis, marked)
     )
     assertEquals(finished.run, Run.Finished(Cmd.Test, passed, 7.millis))
-    val (switched, effects) = after(finished, Action.SwitchBranch(BranchName.main))
+    val (switched, effects) =
+      after(finished, Action.SwitchBranch(BranchName.main))
     assertEquals(switched.run, Run.Idle)
     assertEquals(switched.workspace.current, BranchName.main)
     assertEquals(
@@ -605,7 +631,9 @@ class UpdateTest extends munit.ScalaCheckSuite {
     }
   }
 
-  property("what is inspected next is the last inspection the compiler was asked for") {
+  property(
+    "what is inspected next is the last inspection the compiler was asked for"
+  ) {
     forAll(Gens.workspace, Gen.listOf(Gens.action)) { (workspace, actions) =>
       val start = saved(workspace)
       val (end, asked) = actions.foldLeft((start, start.inspection)) {

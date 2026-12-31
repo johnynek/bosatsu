@@ -119,7 +119,9 @@ class InlineProductsTest extends munit.FunSuite {
       assertEquals(name, tick)
       Eval.now(Value.FnValue { args =>
         // One box means that both arguments are the same object.
-        assert(args.head.asInstanceOf[AnyRef] eq args.tail.head.asInstanceOf[AnyRef])
+        assert(
+          args.head.asInstanceOf[AnyRef] eq args.tail.head.asInstanceOf[AnyRef]
+        )
         args.tail.last
       })
     }

@@ -9,9 +9,9 @@ import dev.bosatsu.matchless.{Expr, ExprTraversal, FromTypedExpr, Lambda}
   * The recursion check accepts a `loop` when every recursive call can be one
   * step of a loop. Three separate pieces of code have to agree with it: the
   * check, the typed lowering, and the Matchless lowering that takes what the
-  * typed one leaves (polymorphic recursion). This reads the result instead:
-  * a definition that was not made a loop is a Matchless lambda that still
-  * refers to its own name.
+  * typed one leaves (polymorphic recursion). This reads the result instead: a
+  * definition that was not made a loop is a Matchless lambda that still refers
+  * to its own name.
   */
 object LoopLoweringEvidence {
 
@@ -24,15 +24,15 @@ object LoopLoweringEvidence {
       case TypedExpr.Let(_, value, in, _, _)     => value :: in :: Nil
       case TypedExpr.Loop(args, body, _)         =>
         body :: args.toList.map(_._2)
-      case TypedExpr.Recur(args, _, _)           => args.toList
-      case TypedExpr.Match(arg, branches, _)     =>
+      case TypedExpr.Recur(args, _, _)       => args.toList
+      case TypedExpr.Match(arg, branches, _) =>
         arg :: branches.toList.flatMap { branch =>
           val guards =
             branch.guardNode match {
               case Some(TypedExpr.BoolGuard(guard))             => guard :: Nil
               case Some(TypedExpr.MatchGuard(on, _, condition)) =>
                 on :: condition.toList
-              case None                                         => Nil
+              case None => Nil
             }
           branch.expr :: guards
         }
@@ -92,8 +92,8 @@ object LoopLoweringEvidence {
     }.toList
 
   /** The name of each lambda of `expr` that still calls itself, once for each
-    * such lambda. Matchless names every recursive lambda, including one it
-    * made a loop, so the name alone does not tell: its body has to use it.
+    * such lambda. Matchless names every recursive lambda, including one it made
+    * a loop, so the name alone does not tell: its body has to use it.
     */
   def selfCalling[A](expr: Expr[A]): List[Bindable] =
     ExprTraversal.foldNodes(expr, List.empty[Bindable]) {
@@ -103,8 +103,8 @@ object LoopLoweringEvidence {
       case (acc, _) => acc
     }
 
-  /** The Matchless of every top-level let of `pm` as lowering gives it,
-    * before the clean-up passes, so each let keeps the name it has in `pm`.
+  /** The Matchless of every top-level let of `pm` as lowering gives it, before
+    * the clean-up passes, so each let keeps the name it has in `pm`.
     */
   def matchless[A](
       pm: PackageMap.Typed[A]
@@ -115,22 +115,25 @@ object LoopLoweringEvidence {
 
   /** What became of the `loop` definitions of a package map.
     *
-    * Only a let that is still recursive after the typed passes can be a
-    * lambda that calls itself. Such a let written with `loop` is one that
-    * typed lowering left to Matchless, or a helper typed lowering made for
-    * a `loop` it could not make a loop of, which would be a bug.
+    * Only a let that is still recursive after the typed passes can be a lambda
+    * that calls itself. Such a let written with `loop` is one that typed
+    * lowering left to Matchless, or a helper typed lowering made for a `loop`
+    * it could not make a loop of, which would be a bug.
     *
     * Matchless has no source positions, so a lambda is matched to its let by
     * name inside one top-level let: with one name, there must be no more
     * lambdas that call themselves than recursive lets that are not a `loop`.
-    * The one case this can miss is a name both kinds have, when Matchless
-    * made a loop of the `recur`.
+    * The one case this can miss is a name both kinds have, when Matchless made
+    * a loop of the `recur`.
     *
-    * @param loops how many `loop` matches the typed trees have
-    * @param shared how many names of a top-level let both a recursive `loop`
-    *   and another recursive let have
-    * @param notLoops the package, top-level let and name of each lambda that
-    *   calls itself and can only be a `loop`
+    * @param loops
+    *   how many `loop` matches the typed trees have
+    * @param shared
+    *   how many names of a top-level let both a recursive `loop` and another
+    *   recursive let have
+    * @param notLoops
+    *   the package, top-level let and name of each lambda that calls itself and
+    *   can only be a `loop`
     */
   final case class Report(
       loops: Int,

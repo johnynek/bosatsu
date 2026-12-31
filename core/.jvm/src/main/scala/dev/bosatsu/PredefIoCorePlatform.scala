@@ -1,6 +1,14 @@
 package dev.bosatsu
 
-import dev.bosatsu.ReservedPackage.{IoPath, IoHandle, IoTime, IoProcess, IoSystem, IoFile, IoTerminal}
+import dev.bosatsu.ReservedPackage.{
+  IoPath,
+  IoHandle,
+  IoTime,
+  IoProcess,
+  IoSystem,
+  IoFile,
+  IoTerminal
+}
 import java.security.{ProviderException, SecureRandom}
 import java.util.Arrays
 
@@ -60,7 +68,13 @@ private[bosatsu] object PredefIoCorePlatform {
   private def pathBytes(path: Value): Either[Value, Array[Byte]] =
     path match {
       case Value.ExternalValue(b: PredefImpl.BytesValue) =>
-        Right(Arrays.copyOfRange(b.data.unsafeReadOnlyView, b.offset, b.offset + b.len))
+        Right(
+          Arrays.copyOfRange(
+            b.data.unsafeReadOnlyView,
+            b.offset,
+            b.offset + b.len
+          )
+        )
       case _ => Left(PredefImpl.ioerror_invalid_argument("expected Path"))
     }
 

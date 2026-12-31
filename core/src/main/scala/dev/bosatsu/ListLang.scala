@@ -55,9 +55,8 @@ object ListLang {
   object KVPair {
     private val sep: Doc = Doc.text(": ")
 
-    /** The `: value` that follows a key. The space before the `:` is given
-      * back if there is no `:`, so a caller can try something else after the
-      * key.
+    /** The `: value` that follows a key. The space before the `:` is given back
+      * if there is no `:`, so a caller can try something else after the key.
       */
     def valueParser[A](p: P[A]): P[A] =
       maybeSpacesAndCommentLines.with1.soft *> P.char(
@@ -82,8 +81,8 @@ object ListLang {
   ) extends ListLang[F, A, B]
 
   /** A literal with at least one element: one or more items, or a
-    * comprehension. The body of a set literal is one, because `{}` is the
-    * empty dictionary and no other spelling makes an empty set.
+    * comprehension. The body of a set literal is one, because `{}` is the empty
+    * dictionary and no other spelling makes an empty set.
     */
   enum NonEmpty[F[_], A, +B] {
     case Items[F[_], A](items: NonEmptyList[F[A]])
@@ -206,9 +205,8 @@ object ListLang {
       fromItems: (F[A], List[F[A]]) => L,
       fromComp: Comprehension[F, A, B] => L
   ): P0[(F[A] => L, T)] = {
-    val consTail = (comma.soft *> fa).rep0.map { tail =>
-      (a: F[A]) => fromItems(a, tail)
-    }
+    val consTail =
+      (comma.soft *> fa).rep0.map(tail => (a: F[A]) => fromItems(a, tail))
 
     val filterExpr = P.string("if") *> spacesAndCommentLines *> pa
 

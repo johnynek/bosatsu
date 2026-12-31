@@ -125,7 +125,8 @@ object TypeRef {
   implicit val typeRefOrdering: Ordering[TypeRef] =
     new Ordering[TypeRef] { self =>
       val list = ListOrdering.onType(this: @unchecked)
-      implicit val typeRefOrder: Order[TypeRef] = Order.fromOrdering(using self: @unchecked)
+      implicit val typeRefOrder: Order[TypeRef] =
+        Order.fromOrdering(using self: @unchecked)
       val nelistKind = implicitly[Order[NonEmptyList[(TypeRef, Option[Kind])]]]
       val nelTR = implicitly[Order[NonEmptyList[TypeRef]]]
 

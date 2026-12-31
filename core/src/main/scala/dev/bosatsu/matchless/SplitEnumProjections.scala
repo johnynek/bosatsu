@@ -5,14 +5,14 @@ import dev.bosatsu.StackSafe
 import scala.collection.mutable
 import SplitProducts.{Binding, MaxFields, ref}
 
-/** Replace a direct enum binding with immutable fields if all reads project
-  * the constructed variant. This works both after folding a tag test and
-  * on a constructor that never needed a test.
+/** Replace a direct enum binding with immutable fields if all reads project the
+  * constructed variant. This works both after folding a tag test and on a
+  * constructor that never needed a test.
   */
 object SplitEnumProjections {
   private type Ref = Local | LocalAnon
 
-  private final class Candidate(val name: Binding, cons: MakeEnum) {
+  final private class Candidate(val name: Binding, cons: MakeEnum) {
     val arity = cons.arity
     var declarations = 0
     var whole = 0
@@ -39,7 +39,7 @@ object SplitEnumProjections {
     ExprTraversal.foldNodes(expr, ()) {
       case (_, Let(name, rhs, _))     => consider(name, rhs)
       case (_, LetBool(name, rhs, _)) => consider(name, rhs)
-      case _ => ()
+      case _                          => ()
     }
     if (candidates.isEmpty) expr
     else {
@@ -61,9 +61,9 @@ object SplitEnumProjections {
             case Local(_)     => ()
           }
           candidates.get(id).foreach(_.whole += 1)
-        case (_, LocalAnonMut(n)) => largestId = largestId.max(n)
-        case (_, Let(name, _, _)) => declare(ref(name))
-        case (_, LetBool(name, _, _)) => declare(ref(name))
+        case (_, LocalAnonMut(n))         => largestId = largestId.max(n)
+        case (_, Let(name, _, _))         => declare(ref(name))
+        case (_, LetBool(name, _, _))     => declare(ref(name))
         case (_, Lambda(_, rec, args, _)) =>
           rec.foreach(n => declare(Local(n)))
           args.toList.foreach(n => declare(Local(n)))
@@ -76,21 +76,25 @@ object SplitEnumProjections {
       // can refer to a free variable with the same name as the new binding.
       val fresh = RefreshAnonBinders.freshIds(expr, largestId + 1)
       val fields = candidates.iterator.collect {
-        case (id, c) if c.declarations == 1 && c.whole == 0 &&
-            StackSafe.onStackOverflow(!Expr.usesBinding(expr, c.name))(false) =>
+        case (id, c)
+            if c.declarations == 1 && c.whole == 0 &&
+              StackSafe.onStackOverflow(!Expr.usesBinding(expr, c.name))(
+                false
+              ) =>
           id -> List.fill(c.arity)(LocalAnon(fresh()))
       }.toMap
       if (fields.isEmpty) expr else new Rewrite[A](fields).expr(expr).value
     }
   }
 
-  private final class Rewrite[A](fields: Map[Ref, List[LocalAnon]])
+  final private class Rewrite[A](fields: Map[Ref, List[LocalAnon]])
       extends ExprTraversal.Rewrite[A] {
-    override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = e match {
-      case GetEnumElement(id: Ref, _, i, _, _) if fields.contains(id) =>
-        Eval.now(fields(id)(i))
-      case _ => super.cheap(e)
-    }
+    override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] =
+      e match {
+        case GetEnumElement(id: Ref, _, i, _, _) if fields.contains(id) =>
+          Eval.now(fields(id)(i))
+        case _ => super.cheap(e)
+      }
 
     // Keep every argument in source order, even for unused, repeated or
     // reordered projections. A later field may write a cell an earlier one read.
@@ -104,7 +108,11 @@ object SplitEnumProjections {
       case _ => make(name, value, in)
     }
 
-    override protected def let(name: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
+    override protected def let(
+        name: Binding,
+        value: Expr[A],
+        in: Expr[A]
+    ): Expr[A] =
       bind(name, value, in)(Let(_, _, _))
 
     override protected def letBool(

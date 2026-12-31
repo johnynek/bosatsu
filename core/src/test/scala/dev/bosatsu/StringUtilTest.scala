@@ -7,8 +7,18 @@ class StringUtilTest extends munit.ScalaCheckSuite {
   // code points next to the ones prefixUpperBound treats specially: the end
   // of the surrogate gap and the last code point
   private val boundaryCodePoint: Gen[Int] =
-    Gen.oneOf(0, 'a'.toInt, 'b'.toInt, 0xd7fe, 0xd7ff, 0xe000, 0xffff,
-      0x10000, 0x10fffe, 0x10ffff)
+    Gen.oneOf(
+      0,
+      'a'.toInt,
+      'b'.toInt,
+      0xd7fe,
+      0xd7ff,
+      0xe000,
+      0xffff,
+      0x10000,
+      0x10fffe,
+      0x10ffff
+    )
 
   private val scalarValue: Gen[Int] =
     Gen.oneOf(Gen.choose(0, 0xd7ff), Gen.choose(0xe000, 0x10ffff))
@@ -44,12 +54,17 @@ class StringUtilTest extends munit.ScalaCheckSuite {
     assertEquals(StringUtil.prefixUpperBound(""), None)
     assertEquals(StringUtil.prefixUpperBound(cps(0x10ffff, 0x10ffff)), None)
     assertEquals(StringUtil.prefixUpperBound("ab"), Some("ac"))
-    assertEquals(StringUtil.prefixUpperBound(cps('a'.toInt, 0x10ffff)), Some("b"))
+    assertEquals(
+      StringUtil.prefixUpperBound(cps('a'.toInt, 0x10ffff)),
+      Some("b")
+    )
     assertEquals(StringUtil.prefixUpperBound(cps(0xd7ff)), Some(cps(0xe000)))
     assertEquals(StringUtil.prefixUpperBound(cps(0xffff)), Some(cps(0x10000)))
   }
 
-  property("a string starts with a prefix exactly when it is in the prefix range") {
+  property(
+    "a string starts with a prefix exactly when it is in the prefix range"
+  ) {
     val genPair =
       for {
         prefix <- genString

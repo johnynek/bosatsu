@@ -9,8 +9,8 @@ object SmtCommand {
     val QF_NIA: SetLogic = SetLogic("QF_NIA")
   }
 
-  /** `(set-option :name value)`, for an option whose value is a number, such
-    * as z3's `rlimit`.
+  /** `(set-option :name value)`, for an option whose value is a number, such as
+    * z3's `rlimit`.
     */
   final case class SetOption(name: String, value: BigInt) extends SmtCommand
 
@@ -31,8 +31,8 @@ object SmtCommand {
   case object CheckSat extends SmtCommand
 
   /** `(check-sat-using tactic)`, which is z3's own and not SMT-LIB's: the
-    * question `CheckSat` asks, answered by the named tactic instead of the
-    * one z3 picks for the logic.
+    * question `CheckSat` asks, answered by the named tactic instead of the one
+    * z3 picks for the logic.
     */
   final case class CheckSatUsing(tactic: String) extends SmtCommand
   case object GetModel extends SmtCommand

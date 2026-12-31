@@ -34,14 +34,14 @@ object CodeGenerator {
   // Matches protoc's FEATURE_PROTO3_OPTIONAL bit (1 << 0).
   private val Proto3OptionalFeatureBit: Long = 1L
 
-  private final case class EnumInfo(
+  final private case class EnumInfo(
       fileName: String,
       path: List[String],
       fullName: String,
       descriptor: EnumDescriptorProto
   )
 
-  private final case class MessageInfo(
+  final private case class MessageInfo(
       fileName: String,
       path: List[String],
       fullName: String,
@@ -51,7 +51,7 @@ object CodeGenerator {
       descriptor.options.flatMap(_.mapEntry).contains(true)
   }
 
-  private final case class TypeIndex(
+  final private case class TypeIndex(
       enumsByFullName: Map[String, EnumInfo],
       messagesByFullName: Map[String, MessageInfo],
       typeNameByFullName: Map[String, String],
@@ -64,7 +64,8 @@ object CodeGenerator {
     val response = buildModels(
       request.protoFile.toVector,
       request.fileToGenerate.toSet,
-      file => ProtoNaming.packageName(optionNonEmpty(file.getPackage), file.getName)
+      file =>
+        ProtoNaming.packageName(optionNonEmpty(file.getPackage), file.getName)
     ) match {
       case Left(errors) =>
         CodeGeneratorResponse.defaultInstance.withError(errors.mkString_("\n"))
@@ -86,7 +87,9 @@ object CodeGenerator {
   def generateResponseBytes(requestBytes: Bytes): Bytes = {
     val response =
       try {
-        generateResponse(CodeGeneratorRequest.parseFrom(requestBytes.unsafeReadOnlyView))
+        generateResponse(
+          CodeGeneratorRequest.parseFrom(requestBytes.unsafeReadOnlyView)
+        )
       } catch {
         case NonFatal(err) =>
           val msg = Option(err.getMessage).getOrElse(err.toString)
@@ -97,22 +100,28 @@ object CodeGenerator {
     Bytes.fromMessage(response)
   }
 
-  /** Bazel compiles each proto_library independently. Use logical import
-    * paths for package identity, including files owned by dependencies.
+  /** Bazel compiles each proto_library independently. Use logical import paths
+    * for package identity, including files owned by dependencies.
     */
   def generateFiles(
       direct: Vector[FileDescriptorProto],
       dependencies: Vector[FileDescriptorProto]
   ): Either[NonEmptyChain[String], Vector[ProtoToBosatsu.GeneratedFile]] = {
     val files = direct ++ dependencies
-    val packages = files.iterator.map(f => f.getName -> ProtoNaming.filePackage(f.getName)).toMap
-    val collisions = files.groupBy(f => packages(f.getName))
-      .toVector.sortBy(_._1).collect {
+    val packages = files.iterator
+      .map(f => f.getName -> ProtoNaming.filePackage(f.getName))
+      .toMap
+    val collisions =
+      files.groupBy(f => packages(f.getName)).toVector.sortBy(_._1).collect {
         case (pkg, group) if group.size > 1 =>
           s"multiple proto files map to ${pkg.asString}: ${group.map(_.getName).sorted.mkString(", ")}"
       }
     NonEmptyChain.fromSeq(collisions).toLeft(()).flatMap { _ =>
-      buildModels(files, direct.iterator.map(_.getName).toSet, file => packages(file.getName))
+      buildModels(
+        files,
+        direct.iterator.map(_.getName).toSet,
+        file => packages(file.getName)
+      )
         .map(_.map(ProtoToBosatsu.renderFile))
     }
   }
@@ -121,70 +130,80 @@ object CodeGenerator {
       descriptors: Vector[FileDescriptorProto],
       requested: Set[String],
       packageOf: FileDescriptorProto => PackageName
-  ): Either[NonEmptyChain[String], Vector[ProtoFileModel]] = {
-    NonEmptyChain.fromSeq(descriptors.flatMap(validateFile)).toLeft(()).map { _ =>
-      val packageByFileName = descriptors.map { file =>
-        file.getName -> packageOf(file)
-      }.toMap
+  ): Either[NonEmptyChain[String], Vector[ProtoFileModel]] =
+    NonEmptyChain.fromSeq(descriptors.flatMap(validateFile)).toLeft(()).map {
+      _ =>
+        val packageByFileName = descriptors.map { file =>
+          file.getName -> packageOf(file)
+        }.toMap
 
-      val allEnums = descriptors.flatMap(collectEnums)
-      val allMessages = descriptors.flatMap(collectMessages)
+        val allEnums = descriptors.flatMap(collectEnums)
+        val allMessages = descriptors.flatMap(collectMessages)
 
-      // A dependency must keep exactly the names it had when compiled
-      // alone, even if another file defines a type with the same basename.
-      val enumsByFile = allEnums.groupBy(_.fileName)
-      val messagesByFile = allMessages.filterNot(_.isMapEntry).groupBy(_.fileName)
-      val rootTypeNames = descriptors.iterator.flatMap { file =>
-        val enums = enumsByFile.getOrElse(file.getName, Vector.empty)
-        val messages = messagesByFile.getOrElse(file.getName, Vector.empty)
-        val names = new NameScope(Set.empty, "")
-        def assign(fullName: String, path: List[String]): (String, String) =
-          fullName -> names.fresh(ProtoNaming.flattenedTypeName(path))
-        enums.iterator.map(info => assign(info.fullName, info.path)) ++
-          messages.iterator.map(info => assign(info.fullName, info.path))
-      }.toMap
+        // A dependency must keep exactly the names it had when compiled
+        // alone, even if another file defines a type with the same basename.
+        val enumsByFile = allEnums.groupBy(_.fileName)
+        val messagesByFile =
+          allMessages.filterNot(_.isMapEntry).groupBy(_.fileName)
+        val rootTypeNames = descriptors.iterator.flatMap { file =>
+          val enums = enumsByFile.getOrElse(file.getName, Vector.empty)
+          val messages = messagesByFile.getOrElse(file.getName, Vector.empty)
+          val names = new NameScope(Set.empty, "")
+          def assign(fullName: String, path: List[String]): (String, String) =
+            fullName -> names.fresh(ProtoNaming.flattenedTypeName(path))
+          enums.iterator.map(info => assign(info.fullName, info.path)) ++
+            messages.iterator.map(info => assign(info.fullName, info.path))
+        }.toMap
 
-      val typeIndex = TypeIndex(
-        enumsByFullName = allEnums.map(info => info.fullName -> info).toMap,
-        messagesByFullName = allMessages.map(info => info.fullName -> info).toMap,
-        typeNameByFullName = rootTypeNames,
-        packageByFileName = packageByFileName
-      )
-
-      // Proto imports are acyclic. Only messages in requested files can
-      // participate in cycles that change a generated field's representation.
-      val cyclicMessageRefEdges =
-        cyclicMessageReferenceEdges(allMessages.filter(m => requested(m.fileName)), typeIndex)
-
-      val selected = descriptors.filter(f => requested(f.getName)).sortBy(_.getName)
-      selected.map { file =>
-        val fileEnums = enumsByFile.getOrElse(file.getName, Vector.empty).sortBy(_.fullName)
-        val fileMessages = messagesByFile.getOrElse(file.getName, Vector.empty).sortBy(_.fullName)
-        // Reserve all schema types before allocating oneofs and variants.
-        // For example, Payload.BodyText and Payload.body.text flatten alike.
-        val reserved = fileEnums.iterator.map(e => rootTypeNames(e.fullName)).toSet ++
-          fileMessages.iterator.map(m => rootTypeNames(m.fullName))
-        val names = new NameScope(reserved, "")
-        val enumModels = fileEnums.map(convertEnum(_, typeIndex, names))
-        val messageModels = fileMessages.map { info =>
-          convertMessage(info, typeIndex, names, cyclicMessageRefEdges)
-        }
-
-        val protoPackage = optionNonEmpty(file.getPackage)
-        val bosatsuPackage = packageByFileName(file.getName)
-
-        ProtoFileModel(
-          fileName = file.getName,
-          protoPackage = protoPackage,
-          bosatsuPackage = bosatsuPackage,
-          outputFilePath = ProtoNaming.outputFilePath(bosatsuPackage),
-          syntax = Syntax.Proto3,
-          enums = enumModels,
-          messages = messageModels
+        val typeIndex = TypeIndex(
+          enumsByFullName = allEnums.map(info => info.fullName -> info).toMap,
+          messagesByFullName =
+            allMessages.map(info => info.fullName -> info).toMap,
+          typeNameByFullName = rootTypeNames,
+          packageByFileName = packageByFileName
         )
-      }
+
+        // Proto imports are acyclic. Only messages in requested files can
+        // participate in cycles that change a generated field's representation.
+        val cyclicMessageRefEdges =
+          cyclicMessageReferenceEdges(
+            allMessages.filter(m => requested(m.fileName)),
+            typeIndex
+          )
+
+        val selected =
+          descriptors.filter(f => requested(f.getName)).sortBy(_.getName)
+        selected.map { file =>
+          val fileEnums =
+            enumsByFile.getOrElse(file.getName, Vector.empty).sortBy(_.fullName)
+          val fileMessages = messagesByFile
+            .getOrElse(file.getName, Vector.empty)
+            .sortBy(_.fullName)
+          // Reserve all schema types before allocating oneofs and variants.
+          // For example, Payload.BodyText and Payload.body.text flatten alike.
+          val reserved =
+            fileEnums.iterator.map(e => rootTypeNames(e.fullName)).toSet ++
+              fileMessages.iterator.map(m => rootTypeNames(m.fullName))
+          val names = new NameScope(reserved, "")
+          val enumModels = fileEnums.map(convertEnum(_, typeIndex, names))
+          val messageModels = fileMessages.map { info =>
+            convertMessage(info, typeIndex, names, cyclicMessageRefEdges)
+          }
+
+          val protoPackage = optionNonEmpty(file.getPackage)
+          val bosatsuPackage = packageByFileName(file.getName)
+
+          ProtoFileModel(
+            fileName = file.getName,
+            protoPackage = protoPackage,
+            bosatsuPackage = bosatsuPackage,
+            outputFilePath = ProtoNaming.outputFilePath(bosatsuPackage),
+            syntax = Syntax.Proto3,
+            enums = enumModels,
+            messages = messageModels
+          )
+        }
     }
-  }
 
   private def validateFile(file: FileDescriptorProto): Vector[String] = {
     val syntax = optionNonEmpty(file.getSyntax).getOrElse("proto2")
@@ -201,7 +220,8 @@ object CodeGenerator {
     val groupErrors =
       collectMessages(file).flatMap { info =>
         info.descriptor.field.toVector.collect {
-          case field if field.getType.equals(FieldDescriptorProto.Type.TYPE_GROUP) =>
+          case field
+              if field.getType.equals(FieldDescriptorProto.Type.TYPE_GROUP) =>
             s"${file.getName}: groups are not supported (${field.getName})"
         }
       }
@@ -230,7 +250,9 @@ object CodeGenerator {
     )
   }
 
-  private def collectMessages(file: FileDescriptorProto): Vector[MessageInfo] = {
+  private def collectMessages(
+      file: FileDescriptorProto
+  ): Vector[MessageInfo] = {
     val protoPackage = optionNonEmpty(file.getPackage)
     collectNestedMessages(
       file.getName,
@@ -248,14 +270,15 @@ object CodeGenerator {
   ): Vector[EnumInfo] =
     messages.flatMap { messageDescriptor =>
       val messagePath = parentPath :+ messageDescriptor.getName
-      val thisEnums = messageDescriptor.enumType.toVector.map { enumDescriptor =>
-        val enumPath = messagePath :+ enumDescriptor.getName
-        EnumInfo(
-          fileName = fileName,
-          path = enumPath,
-          fullName = fullNameOf(protoPackage, enumPath),
-          descriptor = enumDescriptor
-        )
+      val thisEnums = messageDescriptor.enumType.toVector.map {
+        enumDescriptor =>
+          val enumPath = messagePath :+ enumDescriptor.getName
+          EnumInfo(
+            fileName = fileName,
+            path = enumPath,
+            fullName = fullNameOf(protoPackage, enumPath),
+            descriptor = enumDescriptor
+          )
       }
 
       thisEnums ++ collectNestedEnums(
@@ -297,13 +320,16 @@ object CodeGenerator {
     val enumTypeName = typeIndex.typeNameByFullName(enumInfo.fullName)
     val packageName = typeIndex.packageByFileName(enumInfo.fileName)
     val unknownCaseName = names.fresh(enumTypeName + "Unknown")
-    val valueModels = enumInfo.descriptor.value.toVector.map { valueDescriptor =>
-      val raw = valueDescriptor.getName
-      EnumValueModel(
-        protoName = raw,
-        bosatsuName = names.fresh(ProtoNaming.enumCaseName(enumInfo.path.last, enumTypeName, raw)),
-        number = valueDescriptor.getNumber
-      )
+    val valueModels = enumInfo.descriptor.value.toVector.map {
+      valueDescriptor =>
+        val raw = valueDescriptor.getName
+        EnumValueModel(
+          protoName = raw,
+          bosatsuName = names.fresh(
+            ProtoNaming.enumCaseName(enumInfo.path.last, enumTypeName, raw)
+          ),
+          number = valueDescriptor.getNumber
+        )
     }
 
     EnumModel(
@@ -350,14 +376,16 @@ object CodeGenerator {
       }
       val isMessageField =
         field.getType.equals(FieldDescriptorProto.Type.TYPE_MESSAGE) && !isMap
-      val inOneof = field.oneofIndex.nonEmpty && realOneofIndexes(field.getOneofIndex)
+      val inOneof =
+        field.oneofIndex.nonEmpty && realOneofIndexes(field.getOneofIndex)
       val cardinality =
         fieldCardinality(field, resolvedType, isMap, inOneof, isMessageField)
       val packed = fieldPacked(field, resolvedType, cardinality)
 
       FieldModel(
         protoName = field.getName,
-        bosatsuName = fieldNames.fresh(ProtoNaming.bindableBaseName(field.getName)),
+        bosatsuName =
+          fieldNames.fresh(ProtoNaming.bindableBaseName(field.getName)),
         number = field.getNumber,
         cardinality = cardinality,
         fieldType = resolvedType,
@@ -368,8 +396,11 @@ object CodeGenerator {
     val oneofDecls = messageInfo.descriptor.oneofDecl.toVector
     val oneofModels = oneofDecls.zipWithIndex.collect {
       case (oneofDecl, oneofIdx) if realOneofIndexes(oneofIdx) =>
-        val oneofFieldName = fieldNames.fresh(ProtoNaming.bindableBaseName(oneofDecl.getName))
-        val oneofTypeName = names.fresh(messageTypeName + ProtoNaming.constructorBaseName(oneofDecl.getName))
+        val oneofFieldName =
+          fieldNames.fresh(ProtoNaming.bindableBaseName(oneofDecl.getName))
+        val oneofTypeName = names.fresh(
+          messageTypeName + ProtoNaming.constructorBaseName(oneofDecl.getName)
+        )
         val notSetCaseName = names.fresh(oneofTypeName + "NotSet")
         val oneofFields = fields.filter(field =>
           field.oneofIndex.contains(oneofIdx) && !field.getProto3Optional
@@ -378,7 +409,9 @@ object CodeGenerator {
         val oneofFieldModels = oneofFields.map { field =>
           OneofFieldModel(
             protoName = field.getName,
-            bosatsuCaseName = names.fresh(oneofTypeName + ProtoNaming.constructorBaseName(field.getName)),
+            bosatsuCaseName = names.fresh(
+              oneofTypeName + ProtoNaming.constructorBaseName(field.getName)
+            ),
             number = field.getNumber,
             fieldType = resolveFieldType(
               field,
@@ -490,12 +523,12 @@ object CodeGenerator {
             ownerMessageFullName,
             cyclicMessageRefEdges
           ) match {
-          case FieldType.Scalar(scalarType) => scalarType
-          case other                        =>
-            throw new IllegalArgumentException(
-              s"map keys must be scalar, found: $other"
-            )
-        }
+            case FieldType.Scalar(scalarType) => scalarType
+            case other                        =>
+              throw new IllegalArgumentException(
+                s"map keys must be scalar, found: $other"
+              )
+          }
 
         val valueType =
           resolveFieldType(
@@ -529,7 +562,9 @@ object CodeGenerator {
       inOneof: Boolean,
       isMessageField: Boolean
   ): Cardinality =
-    if (isMap || field.getLabel.equals(FieldDescriptorProto.Label.LABEL_REPEATED))
+    if (
+      isMap || field.getLabel.equals(FieldDescriptorProto.Label.LABEL_REPEATED)
+    )
       Cardinality.Repeated
     else if (field.getProto3Optional) Cardinality.Optional
     else if (inOneof) Cardinality.Singular
@@ -589,7 +624,9 @@ object CodeGenerator {
     sccs.iterator
       .flatMap { component =>
         val isSelfRecursive =
-          component.exists(node => edges.getOrElse(node, Set.empty).contains(node))
+          component.exists(node =>
+            edges.getOrElse(node, Set.empty).contains(node)
+          )
         if (component.size <= 1 && !isSelfRecursive) Iterator.empty
         else {
           val componentSet = component.toSet

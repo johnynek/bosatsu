@@ -14,9 +14,9 @@ enum Inspection derives CanEqual {
     */
   case Matchless(passes: Inspection.Level)
 
-  /** The C program that runs every package's tests. C is generated for a
-    * whole program, and the tests are the only program the page can name, so
-    * a project with no test has no C to show.
+  /** The C program that runs every package's tests. C is generated for a whole
+    * program, and the tests are the only program the page can name, so a
+    * project with no test has no C to show.
     */
   case C
 
@@ -51,8 +51,8 @@ enum Inspection derives CanEqual {
       .stages(level.getOrElse(Inspection.Level.Optimized))
       .map(stage => Inspection.Choice(stage, stage.sameStage(this)))
 
-  /** The levels of this stage to choose from, each with the level it is:
-    * none for a stage that has no levels.
+  /** The levels of this stage to choose from, each with the level it is: none
+    * for a stage that has no levels.
     */
   def levelChoices: List[(Inspection.Level, Inspection.Choice)] =
     level match {

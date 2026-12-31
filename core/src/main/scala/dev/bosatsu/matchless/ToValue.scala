@@ -1,13 +1,7 @@
 package dev.bosatsu.matchless
 
 import Expr.{foldApp2, isIdentity}
-import dev.bosatsu.{
-  Identifier,
-  InSetCompiler,
-  PackageName,
-  StringUtil,
-  Value
-}
+import dev.bosatsu.{Identifier, InSetCompiler, PackageName, StringUtil, Value}
 import cats.{Eval, Functor}
 import cats.data.NonEmptyList
 import dev.bosatsu.BosatsuInt.compare
@@ -21,8 +15,8 @@ import Value._
   *
   * A Matchless closure copies what it captures, so no variable is shared
   * between two calls. Each call therefore keeps its variables in an array of
-  * its own, the frame, and the compiler replaces every variable by its index
-  * in the frame.
+  * its own, the frame, and the compiler replaces every variable by its index in
+  * the frame.
   */
 object ToValue {
   def traverse[F[_]: Functor, A](
@@ -38,7 +32,7 @@ object ToValue {
   private object Impl {
     // Only the interpreter sees these UTF-16 offsets. Keep cursors in
     // ordinary cells distinct from Bosatsu integers, just like scratch slots.
-    private final case class Cursor(offset: Int)
+    final private case class Cursor(offset: Int)
     private val cursorZero = ExternalValue(Cursor(0))
 
     private val zeroNat: Value = VInt.Zero
@@ -50,7 +44,10 @@ object ToValue {
       c match {
         case MakeEnum(variant, arity, _) =>
           if (arity == 0) SumValue(variant, UnitValue)
-          else FnValue(args => SumValue(variant, ProductValue.fromNonEmptyList(args)))
+          else
+            FnValue(args =>
+              SumValue(variant, ProductValue.fromNonEmptyList(args))
+            )
         case MakeStruct(arity) =>
           if (arity == 0) UnitValue
           else FnValue(ProductValue.fromNonEmptyList(_))
@@ -130,13 +127,13 @@ object ToValue {
 
     // A value that doesn't depend on the frame. It is computed when it is
     // first needed, and then kept.
-    private final class Once(compute: => Value) extends Code {
+    final private class Once(compute: => Value) extends Code {
       private lazy val value: Value = compute
       def run(frame: Frame): Value = value
     }
 
     /** Records how many slots the frame of one function needs. */
-    private final class FrameSize(initial: Int) {
+    final private class FrameSize(initial: Int) {
       private var size = initial
       def get: Int = size
       def include(index: Int): Unit =
@@ -146,7 +143,7 @@ object ToValue {
     /** The slots of the variables in scope. A binding takes the next free slot,
       * so bindings that are never in scope together can share one.
       */
-    private final case class Vars(
+    final private case class Vars(
         named: SortedMap[Bindable, Int],
         anon: SortedMap[Long, Int],
         muts: SortedMap[Long, Int],
@@ -165,7 +162,8 @@ object ToValue {
       def bindEither(name: Either[LocalAnon, Bindable]): Vars =
         name match {
           case Right(b)            => bind(b)
-          case Left(LocalAnon(id)) => advance.copy(anon = anon.updated(id, next))
+          case Left(LocalAnon(id)) =>
+            advance.copy(anon = anon.updated(id, next))
         }
 
       def bindMut(m: LocalAnonMut): Vars =
@@ -203,10 +201,15 @@ object ToValue {
         )
     }
 
-    private final class FnCode(val arity: Int, val frameSize: Int, val body: Code)
+    final private class FnCode(
+        val arity: Int,
+        val frameSize: Int,
+        val body: Code
+    )
 
     // captured fills the start of each frame.
-    private final class Closure(code: FnCode, captured: Array[Value]) extends Fn {
+    final private class Closure(code: FnCode, captured: Array[Value])
+        extends Fn {
       private def newFrame(args: Int): Frame = {
         if (args != code.arity) FnValue.wrongArity(code.arity, args)
         val frame = new Array[Value](code.frameSize)
@@ -303,7 +306,10 @@ object ToValue {
             // a Char is a String with one code point
             compareWith(left, right) { (l, r) =>
               rel.holds(
-                Integer.compare(Str.get(l).codePointAt(0), Str.get(r).codePointAt(0))
+                Integer.compare(
+                  Str.get(l).codePointAt(0),
+                  Str.get(r).codePointAt(0)
+                )
               )
             }
           case BuiltinCompareDomain.StringDomain =>
@@ -353,13 +359,17 @@ object ToValue {
 
       import CursorBlock.Slots
 
-      private def position(e: CheapExpr[F], vars: Vars, slots: Slots): Position =
+      private def position(
+          e: CheapExpr[F],
+          vars: Vars,
+          slots: Slots
+      ): Position =
         e match {
           case m: LocalAnonMut if slots.contains(m) =>
             val i = slots(m)
             (_, scratch) => scratch(i)
           case CursorZero => (_, _) => 0
-          case _ =>
+          case _          =>
             val code = codeOf(compile(e, vars))
             (frame, _) =>
               code.run(frame) match {
@@ -374,7 +384,7 @@ object ToValue {
           slots: Slots
       ): SetPosition =
         out match {
-          case None => (_, _, _) => ()
+          case None                         => (_, _, _) => ()
           case Some(m) if slots.contains(m) =>
             val i = slots(m)
             (_, scratch, pos) => scratch(i) = pos
@@ -399,14 +409,18 @@ object ToValue {
             (frame, scratch) => {
               val str = subject.run(frame)
               val i = start.run(frame, scratch)
-              val last = bound.fold(str.length)(_.run(frame, scratch)) - lit.length
+              val last =
+                bound.fold(str.length)(_.run(frame, scratch)) - lit.length
               val pos =
                 if (i > last) -1
-                else mode match {
-                  case StringFindMode.Prefix => if (str.startsWith(lit, i)) i else -1
-                  case StringFindMode.Suffix => if (str.startsWith(lit, last)) last else -1
-                  case StringFindMode.Anywhere => str.indexOf(lit, i)
-                }
+                else
+                  mode match {
+                    case StringFindMode.Prefix =>
+                      if (str.startsWith(lit, i)) i else -1
+                    case StringFindMode.Suffix =>
+                      if (str.startsWith(lit, last)) last else -1
+                    case StringFindMode.Anywhere => str.indexOf(lit, i)
+                  }
               val hit = pos >= 0 && pos <= last
               if (hit) {
                 setStart.run(frame, scratch, pos)
@@ -436,24 +450,26 @@ object ToValue {
       }
 
       private def cursorBlock(plan: CursorBlock.Plan[F], vars: Vars): Cond = {
-        val program = plan.steps.iterator.map[Step] {
-          case CursorBlock.Step.Test(t, slots) => stringTest(t, vars, slots)
-          case CursorBlock.Step.Slice(m, slice, slots) =>
-            val dest = vars.slot(m)
-            val subject = stringAt(slice.str, vars)
-            val start = position(slice.start, vars, slots)
-            val end = slice.end.map(position(_, vars, slots))
-            (frame, scratch) => {
-              val text = subject.run(frame)
-              frame(dest) = Str(
-                text.substring(
-                  start.run(frame, scratch),
-                  end.fold(text.length)(_.run(frame, scratch))
+        val program = plan.steps.iterator
+          .map[Step] {
+            case CursorBlock.Step.Test(t, slots) => stringTest(t, vars, slots)
+            case CursorBlock.Step.Slice(m, slice, slots) =>
+              val dest = vars.slot(m)
+              val subject = stringAt(slice.str, vars)
+              val start = position(slice.start, vars, slots)
+              val end = slice.end.map(position(_, vars, slots))
+              (frame, scratch) => {
+                val text = subject.run(frame)
+                frame(dest) = Str(
+                  text.substring(
+                    start.run(frame, scratch),
+                    end.fold(text.length)(_.run(frame, scratch))
+                  )
                 )
-              )
-              true
-            }
-        }.toArray
+                true
+              }
+          }
+          .toArray
         val size = plan.slotCount
         frame => {
           val scratch = new Array[Int](size)
@@ -494,7 +510,9 @@ object ToValue {
             testValue(compile(enumV, vars))(v => v.asSum.variant == idx)
           case CheckVariantSet(enumV, idxs, _, famArities) =>
             val inSet = InSetCompiler.compile(famArities.length, idxs)
-            testValue(compile(enumV, vars))(v => InSetCompiler.eval(inSet, v.asSum.variant))
+            testValue(compile(enumV, vars))(v =>
+              InSetCompiler.eval(inSet, v.asSum.variant)
+            )
           case SetMut(mut, expr) =>
             val slot = vars.slot(mut)
             val value = codeOf(compile(expr, vars))
@@ -577,7 +595,8 @@ object ToValue {
                 frame => variant(a.run(frame), b.run(frame))
               case _ =>
                 val fields = args.iterator.toArray
-                frame => variant.tabulate(fields.length)(i => fields(i).run(frame))
+                frame =>
+                  variant.tabulate(fields.length)(i => fields(i).run(frame))
             }
           case MakeStruct(_) =>
             args match {
@@ -586,7 +605,9 @@ object ToValue {
               case _ =>
                 val fields = args.iterator.toArray
                 frame =>
-                  ProductValue.tabulate(fields.length)(i => fields(i).run(frame))
+                  ProductValue.tabulate(fields.length)(i =>
+                    fields(i).run(frame)
+                  )
             }
           case SuccNat =>
             val prev = args.head
@@ -594,7 +615,7 @@ object ToValue {
           case ZeroNat =>
             // $COVERAGE-OFF$ zero is not a function
             sys.error(s"nat/zero applied to ${args.length} arguments")
-            // $COVERAGE-ON$
+          // $COVERAGE-ON$
         }
 
       private def compileApp(
@@ -635,15 +656,29 @@ object ToValue {
           vars: Vars
       ): CompiledValue =
         (stepsRev, tail) match {
-          case (Nil, _)                                                 => tail
+          case (Nil, _)                                             => tail
           case ((fn: ConsExpr, arg @ Static(_)) :: rest, Static(_)) =>
-            compileSpine(rest, size - 1, compileApp(fn, NonEmptyList(arg, tail :: Nil), vars), vars)
+            compileSpine(
+              rest,
+              size - 1,
+              compileApp(fn, NonEmptyList(arg, tail :: Nil), vars),
+              vars
+            )
           case ((fn, arg) :: rest, _) if size <= maxNestedSpine =>
-            compileSpine(rest, size - 1, compileApp(fn, NonEmptyList(arg, tail :: Nil), vars), vars)
+            compileSpine(
+              rest,
+              size - 1,
+              compileApp(fn, NonEmptyList(arg, tail :: Nil), vars),
+              vars
+            )
           case _ =>
             val steps = stepsRev.reverse
-            val fns = steps.iterator.map { case (fn, _) => codeOf(compile(fn, vars)) }.toArray
-            val args = steps.iterator.map { case (_, arg) => codeOf(arg) }.toArray
+            val fns = steps.iterator.map { case (fn, _) =>
+              codeOf(compile(fn, vars))
+            }.toArray
+            val args = steps.iterator.map { case (_, arg) =>
+              codeOf(arg)
+            }.toArray
             val last = codeOf(tail)
             Dynamic { frame =>
               // Evaluate function and left argument before descending into
@@ -736,7 +771,10 @@ object ToValue {
                 )
               )
             }
-          case app @ App(_, NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)) =>
+          case app @ App(
+                _,
+                NonEmptyList(_, App(_, NonEmptyList(_, _ :: Nil)) :: Nil)
+              ) =>
             val ((stepsRev, size), tail) =
               foldApp2(app, (List.empty[(Expr[F], CompiledValue)], 0)) {
                 case ((acc, size), fn, arg) =>
@@ -776,8 +814,8 @@ object ToValue {
               clearCells(frame, vars.next, inner.next)
               body.run(frame)
             }
-          case Literal(lit)    => Static(Value.fromLit(lit))
-          case CursorZero      => Static(cursorZero)
+          case Literal(lit)                 => Static(Value.fromLit(lit))
+          case CursorZero                   => Static(cursorZero)
           case If(cond, thenExpr, elseExpr) =>
             compileBool(cond, vars) match {
               case Static(true)   => compile(thenExpr, vars)
@@ -790,11 +828,15 @@ object ToValue {
                   else elseC.run(frame)
                 }
             }
-          case switch: SwitchVariant[F]     => compileSwitch(switch, vars)
+          case switch: SwitchVariant[F]    => compileSwitch(switch, vars)
           case Always.SetChain(muts, expr) =>
-            val slots = muts.iterator.map { case (m, _) => vars.slot(m) }.toArray
+            val slots = muts.iterator.map { case (m, _) =>
+              vars.slot(m)
+            }.toArray
             val values =
-              muts.iterator.map { case (_, e) => codeOf(compile(e, vars)) }.toArray
+              muts.iterator.map { case (_, e) =>
+                codeOf(compile(e, vars))
+              }.toArray
             val result = codeOf(compile(expr, vars))
             Dynamic { frame =>
               var i = 0

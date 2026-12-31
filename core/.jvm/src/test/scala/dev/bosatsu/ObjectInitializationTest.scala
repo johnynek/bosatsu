@@ -57,7 +57,9 @@ class ObjectInitializationTest extends munit.FunSuite {
     assert(objects.contains("dev.bosatsu.rankn.Type$Tuple$"), objects.length)
 
     val failures =
-      objects.flatMap(name => failsFirst(name).map(err => s"$name: ${err.getCause}"))
+      objects.flatMap(name =>
+        failsFirst(name).map(err => s"$name: ${err.getCause}")
+      )
     assertEquals(failures, Nil)
   }
 }

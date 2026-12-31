@@ -13,9 +13,9 @@ import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Int64Intrinsics.{Intrinsic, LiteralConversion}
 import java.math.BigInteger
 
-/** Inline the operand lookups at their point of use. This dispatches on
-  * the primitive before resolving any bindings, without capturing a thunk
-  * for each argument of every global call.
+/** Inline the operand lookups at their point of use. This dispatches on the
+  * primitive before resolving any bindings, without capturing a thunk for each
+  * argument of every global call.
   */
 private[matchless] object FoldConstants {
   private val charToInt = PredefName.value("char_to_Int")

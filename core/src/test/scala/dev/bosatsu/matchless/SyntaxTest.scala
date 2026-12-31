@@ -68,7 +68,9 @@ class SyntaxTest extends munit.FunSuite {
     assert(tryMl("(str/slice s 0 nil)").isFailure)
     assert(tryMl("(str/slice s str/zero 1)").isFailure)
     assert(tryMlBool("(str/next? :advance s (i64 0) nil nil)").isFailure)
-    assert(tryMlBool("""(str/find? :prefix s str/zero 0 "x" nil nil)""").isFailure)
+    assert(
+      tryMlBool("""(str/find? :prefix s str/zero 0 "x" nil nil)""").isFailure
+    )
   }
 
   test("cursor modes, bounds and output cells agree with the runtime reader") {
@@ -96,7 +98,9 @@ class SyntaxTest extends munit.FunSuite {
     val arg = ml"slot-0"
     exact(
       ml"""["#ml0# $$" $arg "a\nλ" \space (global "Bosatsu/Predef" splice)]""",
-      ml("""["#ml0# $" slot-0 "a\nλ" \space (global "Bosatsu/Predef" splice)]""")
+      ml(
+        """["#ml0# $" slot-0 "a\nλ" \space (global "Bosatsu/Predef" splice)]"""
+      )
     )
   }
 

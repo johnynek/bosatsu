@@ -16,9 +16,12 @@ object GeneratePredef {
   }
 
   private def renderChunks(name: String, hex: String): String = {
-    val literals = hex.grouped(MaxHexCharsPerChunk).map { chunk =>
-      s"    \"$chunk\""
-    }.mkString(",\n")
+    val literals = hex
+      .grouped(MaxHexCharsPerChunk)
+      .map { chunk =>
+        s"    \"$chunk\""
+      }
+      .mkString(",\n")
     s"  val $name: List[String] = List(\n$literals\n  )"
   }
 
@@ -35,11 +38,14 @@ object GeneratePredef {
 
   private def writeIfChanged(output: Path, contents: Array[Byte]): Unit = {
     val existingMatches =
-      Files.exists(output) && Arrays.equals(Files.readAllBytes(output), contents)
+      Files
+        .exists(output) && Arrays.equals(Files.readAllBytes(output), contents)
     if (!existingMatches) {
       val parent = output.getParent
       if (parent == null)
-        throw new IllegalArgumentException("output path must have a parent directory")
+        throw new IllegalArgumentException(
+          "output path must have a parent directory"
+        )
       val _ = Files.createDirectories(parent)
       val _ = Files.write(output, contents)
     }
@@ -47,7 +53,9 @@ object GeneratePredef {
 
   def main(args: Array[String]): Unit = {
     if (args.length != 1)
-      throw new IllegalArgumentException("expected the generated Scala source path")
+      throw new IllegalArgumentException(
+        "expected the generated Scala source path"
+      )
 
     val emitHex = snapshotHex(CompileOptions.Mode.Emit)
     val typeCheckOnlyHex = snapshotHex(CompileOptions.Mode.TypeCheckOnly)

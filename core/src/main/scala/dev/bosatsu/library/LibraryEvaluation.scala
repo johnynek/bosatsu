@@ -89,7 +89,9 @@ case class LibraryEvaluation[K] private (
   private def depFor(src: K, pn: PackageName): K =
     scopes.get(src).flatMap(_.depForPackage(pn)).getOrElse {
       if (scopedExternals.nonEmpty)
-        throw CliException.Basic(s"no checked implementation for ${pn.asString} from ${renderScope(src)}")
+        throw CliException.Basic(
+          s"no checked implementation for ${pn.asString} from ${renderScope(src)}"
+        )
       rootScope
     }
 
@@ -117,9 +119,11 @@ case class LibraryEvaluation[K] private (
         // $COVERAGE-ON$
       }
       val value = externalValue(scope, pack.name, n, tpe).getOrElse {
-        Eval.later(throw CliException.Basic(
-          s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
-        ))
+        Eval.later(
+          throw CliException.Basic(
+            s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
+          )
+        )
       }
       n -> value
     }.toMap
@@ -167,7 +171,8 @@ case class LibraryEvaluation[K] private (
           .get(scope)
           .flatMap(_.get(packName))
           .getOrElse(Nil)
-      val environment = externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
+      val environment =
+        externalEnv(scope, pack) ++ evalLets(scope, packName, lets)
       envCache.update(key, environment)
       environment
     }(identity)
@@ -263,15 +268,18 @@ case class LibraryEvaluation[K] private (
           LookupError.ValueNotFound(
             pn,
             name,
-            if (pack.externalDefs.contains(name)) LookupError.Unavailable.External
+            if (pack.externalDefs.contains(name))
+              LookupError.Unavailable.External
             else
               pack.lets.findLast(_._1 == name) match {
-                case Some((_, _, expr)) => LookupError.Unavailable.Private(expr.getType)
-                case None               => LookupError.Unavailable.Missing
+                case Some((_, _, expr)) =>
+                  LookupError.Unavailable.Private(expr.getType)
+                case None => LookupError.Unavailable.Missing
               },
             // The file renderer reports the lookup error directly. The
             // interactive suggestions use its legacy, unqualified codec.
-            if (scopedExternals.isEmpty) validJsonValueNames(scope, pack, targets)
+            if (scopedExternals.isEmpty)
+              validJsonValueNames(scope, pack, targets)
             else Nil
           )
         )
@@ -282,7 +290,8 @@ case class LibraryEvaluation[K] private (
           externalValue(scope, pn, name, tpe)
             .toRight(LookupError.MissingExternal(pn, name))
         else
-          evaluate(scope, pn).get(name)
+          evaluate(scope, pn)
+            .get(name)
             .toRight(LookupError.ValueNotEvaluatable(pn, name))
     } yield (scope, value, tpe)
 
@@ -302,18 +311,25 @@ case class LibraryEvaluation[K] private (
 
   private def testEntryValue(
       pn: PackageName
-  ): Either[Package.TestDiscoveryError, Option[(Package.TestEntry[Any], Eval[
-    Value
-  ])]] =
+  ): Either[Package.TestDiscoveryError, Option[
+    (
+        Package.TestEntry[Any],
+        Eval[
+          Value
+        ]
+    )
+  ]] =
     selectScopeFor(pn).toOption match {
-      case None => Right(None)
+      case None        => Right(None)
       case Some(scope) =>
         packageInScope(scope, pn) match {
-          case None => Right(None)
+          case None       => Right(None)
           case Some(pack) =>
-            Package.testEntry(pack).map(_.flatMap { entry =>
-              evaluate(scope, pn).get(entry.bindable).map((entry, _))
-            })
+            Package
+              .testEntry(pack)
+              .map(_.flatMap { entry =>
+                evaluate(scope, pn).get(entry.bindable).map((entry, _))
+              })
         }
     }
 
@@ -330,7 +346,7 @@ case class LibraryEvaluation[K] private (
               PredefImpl.runProgTest(value, Nil) match {
                 case Right(testValue) =>
                   Test.fromValue(testValue)
-                case Left(errValue)   =>
+                case Left(errValue) =>
                   Test.Assertion(
                     false,
                     s"ProgTest ${pn.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: ${errValue.show}"
@@ -368,9 +384,10 @@ case class LibraryEvaluation[K] private (
       .filterNot(name => externals.toMap.contains((pack.name, name)))
       .toSet
     targets.iterator
-      .collect { case (bindable, tpe)
-          if !unsupported(bindable) && v2j.supported(tpe).isRight =>
-        bindable
+      .collect {
+        case (bindable, tpe)
+            if !unsupported(bindable) && v2j.supported(tpe).isRight =>
+          bindable
       }
       .toList
       .sorted
@@ -398,7 +415,7 @@ case class LibraryEvaluation[K] private (
         acc: List[Package.Typed[Any]]
     ): List[Package.Typed[Any]] =
       todo match {
-        case Nil => acc
+        case Nil                 => acc
         case (scope, pn) :: rest =>
           val node = (scope, pn)
           if (seen(node)) loop(rest, seen, acc)
@@ -438,7 +455,9 @@ case class LibraryEvaluation[K] private (
       .flatMap { rootData =>
         if (requested.isEmpty)
           Right(
-            rootData.packages.toMap.values.toList.sortBy(_.name).map(rootScope -> _)
+            rootData.packages.toMap.values.toList
+              .sortBy(_.name)
+              .map(rootScope -> _)
           )
         else
           requested.traverse { pn =>
@@ -467,8 +486,9 @@ object LibraryEvaluation {
     def message: String
     final def messageFor(command: String, showCommand: String): String =
       this match {
-        case missing: LookupError.ValueNotFound => missing.explain(command, showCommand)
-        case _                                 => message
+        case missing: LookupError.ValueNotFound =>
+          missing.explain(command, showCommand)
+        case _ => message
       }
     final def toException: Exception =
       new Exception(message)
@@ -503,7 +523,8 @@ object LibraryEvaluation {
       def explain(command: String, showCommand: String): String = {
         val local = name.sourceCodeRepr
         val target = s"${pn.asString}::$local"
-        val hint = s"Export $local or make it the final top-level value in ${pn.asString}."
+        val hint =
+          s"Export $local or make it the final top-level value in ${pn.asString}."
         val problem = reason match {
           case Unavailable.Missing =>
             s"value $target not found among stable values for $command.\n" +
@@ -524,7 +545,8 @@ object LibraryEvaluation {
         s"$problem\nList exports, test and main with '$showCommand --summary --package ${pn.asString}'."
       }
     }
-    final case class MissingExternal(pn: PackageName, name: Bindable) extends LookupError {
+    final case class MissingExternal(pn: PackageName, name: Bindable)
+        extends LookupError {
       def message: String =
         s"no evaluator implementation for external ${pn.asString}::${name.sourceCodeRepr}"
     }
@@ -558,7 +580,13 @@ object LibraryEvaluation {
       renderScope: K => String,
       externalFor: (K, PackageName, Bindable) => Option[FfiCall]
   )(implicit ec: Par.EC): LibraryEvaluation[K] =
-    new LibraryEvaluation(root, scopes, renderScope, Externals.empty, Some(externalFor))
+    new LibraryEvaluation(
+      root,
+      scopes,
+      renderScope,
+      Externals.empty,
+      Some(externalFor)
+    )
 
   def fromPackageMap[T](
       pm: PackageMap.Typed[T],

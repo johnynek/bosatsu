@@ -25,7 +25,7 @@ object Z3Oracle {
   def isNonlinear(e: SmtExpr[?]): Boolean = {
     def isConst(i: IntExpr) = LinearBounds.linear(i).exists(_.coeffs.isEmpty)
     e match {
-      case Mul(args)     =>
+      case Mul(args) =>
         args.count(a => !isConst(a)) > 1 || args.exists(isNonlinear)
       case Div(n, d)     => !isConst(d) || isNonlinear(n) || isNonlinear(d)
       case Mod(n, d)     => !isConst(d) || isNonlinear(n) || isNonlinear(d)

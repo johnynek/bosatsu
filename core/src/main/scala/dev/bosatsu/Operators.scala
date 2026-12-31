@@ -11,7 +11,7 @@ object Operators {
     case Plain, Leading, Trailing
   }
 
-  private final case class Rule(level: Precedence, angle: Angle)
+  final private case class Rule(level: Precedence, angle: Angle)
 
   // Weakest first. A spelling determines grouping even when the function
   // bound to it is local or imported under an alias.
@@ -81,7 +81,10 @@ object Operators {
   // Powers, shifts and comparisons cannot chain. Other levels associate left.
   // Stop at the nearest one-sided angle so the scans never overlap.
   @annotation.tailrec
-  private def reversedAngle(expr: NonBinding, level: Precedence): Option[ApplyOp] =
+  private def reversedAngle(
+      expr: NonBinding,
+      level: Precedence
+  ): Option[ApplyOp] =
     expr match {
       case op: ApplyOp =>
         val other = rule(op.op.asString)
@@ -98,7 +101,8 @@ object Operators {
     import Precedence.*
     val here = rule(node.op.asString)
     val right = node.right match {
-      case next: ApplyOp if here.level == Power && rule(next.op.asString).level == Power =>
+      case next: ApplyOp
+          if here.level == Power && rule(next.op.asString).level == Power =>
         Pair(node, Reason.ChainedPower, next) :: Nil
       case next: ApplyOp if here.level == Shift =>
         // Only arithmetic binds tighter than a shift.
@@ -161,8 +165,8 @@ object Operators {
   }
 
   /** Keep a pending left operand for each operator until its entire right
-    * operand is known. Each operator is pushed and reduced exactly once.
-    * For unrelated operators and chained comparisons, reduce left so
+    * operand is known. Each operator is pushed and reduced exactly once. For
+    * unrelated operators and chained comparisons, reduce left so
     * SourceConverter can report the conflict and keep checking the program.
     */
   def infixOps1(p: P[NonBinding]): P[NonBinding => NonBinding] = {

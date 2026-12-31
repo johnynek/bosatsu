@@ -4,7 +4,14 @@ import cats.{Applicative, Eq, Id, Order}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
-import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, RecursionKind, Require}
+import dev.bosatsu.{
+  Identifier,
+  InlineBenefitModel,
+  Lit,
+  PackageName,
+  RecursionKind,
+  Require
+}
 
 import cats.implicits._
 
@@ -119,7 +126,10 @@ object Expr {
         case (LocalAnonMut(left), LocalAnonMut(right)) =>
           java.lang.Long.compare(left, right)
 
-        case (App(_, NonEmptyList(_, _ :: Nil)), App(_, NonEmptyList(_, _ :: Nil))) =>
+        case (
+              App(_, NonEmptyList(_, _ :: Nil)),
+              App(_, NonEmptyList(_, _ :: Nil))
+            ) =>
           compareApp2(left, right)
         case (App(fnL, argsL), App(fnR, argsR)) =>
           val c1 = compareExpr(fnL, fnR)
@@ -248,9 +258,9 @@ object Expr {
       case _                  => false
     }
 
-  /** Can we re-evaluate this expression across writes to Matchless cells?
-    * The bindings and the facts that make field reads valid must still hold.
-    * This conservative check also excludes loops, which read a result cell.
+  /** Can we re-evaluate this expression across writes to Matchless cells? The
+    * bindings and the facts that make field reads valid must still hold. This
+    * conservative check also excludes loops, which read a result cell.
     */
   def isStable[A](expr: Expr[A]): Boolean =
     !hasSideEffect(expr) && !readsMutable(expr)
@@ -264,7 +274,7 @@ object Expr {
       case GetEnumElement(base, _, _, _, _) => readsMutable(base)
       case GetStructElement(base, _, _)     => readsMutable(base)
       case LocalAnonMut(_)                  => true
-      case _ =>
+      case _                                =>
         ExprTraversal.existsValue(expr, enterBodies = true) {
           case LocalAnonMut(_) | WhileExpr(_, _, _) => true
           case _                                    => false
@@ -281,7 +291,7 @@ object Expr {
         case head :: tail =>
           if (checkExpr(head)) true
           else loopExprList(tail)
-        case Nil          =>
+        case Nil =>
           false
       }
 
@@ -291,7 +301,7 @@ object Expr {
         case (_, branch) :: tail =>
           if (checkExpr(branch)) true
           else loopBranches(tail)
-        case Nil                 =>
+        case Nil =>
           false
       }
 
@@ -337,7 +347,7 @@ object Expr {
           if (BoolExpr.referencesBindable(cond, target)) true
           else loopExpr(thenExpr)
         case s: StringSlice[A] => loopExprList(s.inputs)
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
           loopExpr(ge.arg)
@@ -360,7 +370,7 @@ object Expr {
         case head :: tail =>
           if (checkExpr(head)) true
           else loopExprList(tail)
-        case Nil          =>
+        case Nil =>
           false
       }
 
@@ -370,7 +380,7 @@ object Expr {
         case (_, branch) :: tail =>
           if (checkExpr(branch)) true
           else loopBranches(tail)
-        case Nil                 =>
+        case Nil =>
           false
       }
 
@@ -415,7 +425,7 @@ object Expr {
           if (BoolExpr.referencesLocalAnon(cond, target)) true
           else loopExpr(thenExpr)
         case s: StringSlice[A] => loopExprList(s.inputs)
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           loopExpr(of)
         case ge: GetEnumElement[?] =>
           loopExpr(ge.arg)
@@ -445,7 +455,7 @@ object Expr {
   def isIdentity[A](expr: Expr[A]): Boolean =
     expr match {
       case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
-      case _                                                => false
+      case _                                                 => false
     }
 
   def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
@@ -499,8 +509,8 @@ object Expr {
       case _ =>
         ExprTraversal.existsValue(expr, enterBodies = false) {
           case SetMut(_, _) | WhileExpr(_, _, _) => true
-          case s: StringTest[A] => s.outputs.nonEmpty
-          case _                                  => false
+          case s: StringTest[A]                  => s.outputs.nonEmpty
+          case _                                 => false
         }
     }
 
@@ -518,24 +528,23 @@ object Expr {
     CheckVariantSet.one(e, 1, boolFamArities)
 }
 
-/** A side-effect-free Matchless operand. Start with a reference or literal
-  * and optionally follow a chain of field reads. Predicates and projections
-  * can use it directly because it contains no calls, bindings, control flow
-  * or writes.
+/** A side-effect-free Matchless operand. Start with a reference or literal and
+  * optionally follow a chain of field reads. Predicates and projections can use
+  * it directly because it contains no calls, bindings, control flow or writes.
   *
-  * Within the same scope and state, a valid read can be dropped or repeated.
-  * A LocalAnonMut or a projection of it can change across a write. Check
-  * Expr.isStable before moving a read across writes, or snapshot the value
-  * with Let or LetBool. Keep field reads under the guards that justify them.
+  * Within the same scope and state, a valid read can be dropped or repeated. A
+  * LocalAnonMut or a projection of it can change across a write. Check
+  * Expr.isStable before moving a read across writes, or snapshot the value with
+  * Let or LetBool. Keep field reads under the guards that justify them.
   *
-  * Aim for loads or immediates with no fresh allocation per use. The type
-  * makes no allocation guarantee. For example, C can initialize a global
-  * or allocate a cached large Int literal on its first read.
+  * Aim for loads or immediates with no fresh allocation per use. The type makes
+  * no allocation guarantee. For example, C can initialize a global or allocate
+  * a cached large Int literal on its first read.
   */
 sealed trait CheapExpr[+A] extends Expr[A]
 
-/** An immutable reference or literal. The sealed hierarchy groups the cases
-  * by what a closure needs to store.
+/** An immutable reference or literal. The sealed hierarchy groups the cases by
+  * what a closure needs to store.
   *
   * {{{
   * Atom[A]       = Capture | StaticAtom[A]
@@ -543,8 +552,8 @@ sealed trait CheapExpr[+A] extends Expr[A]
   * StaticAtom[A] = Global[A] | Literal | CursorZero
   * }}}
   *
-  * A projection may depend on a guard and a mutable read may change, so
-  * neither is an atom. Lambda.withCaptures binds each to a fresh local.
+  * A projection may depend on a guard and a mutable read may change, so neither
+  * is an atom. Lambda.withCaptures binds each to a fresh local.
   */
 sealed trait Atom[+A] extends CheapExpr[A] with SlotValue[A]
 
@@ -555,40 +564,40 @@ sealed trait Atom[+A] extends CheapExpr[A] with SlotValue[A]
   * }}}
   *
   * Only a Capture has to be stored in the closure. ClosureSlots.fromSlotValues
-  * moves the other kinds into the body. A CalledLambda brings its own
-  * captures with it, and the closure stores those in its place.
+  * moves the other kinds into the body. A CalledLambda brings its own captures
+  * with it, and the closure stores those in its place.
   */
 sealed trait SlotValue[+A]
 
-/** A value that means the same in every scope and that no backend allocates:
-  * a lambda with no captures and no recursive name, or a constructor that is
-  * not applied. A constructor with no fields is a constant, and one with
-  * fields is the function that builds a value. Building any of these again
-  * inside a closure costs nothing, so the closure never has to store it.
+/** A value that means the same in every scope and that no backend allocates: a
+  * lambda with no captures and no recursive name, or a constructor that is not
+  * applied. A constructor with no fields is a constant, and one with fields is
+  * the function that builds a value. Building any of these again inside a
+  * closure costs nothing, so the closure never has to store it.
   *
   * It is not a CheapExpr, so unlike a StaticAtom it cannot stand where a
-  * predicate or projection reads the slot. ClosureSlots binds it to a local
-  * at the top of the closure body instead.
+  * predicate or projection reads the slot. ClosureSlots binds it to a local at
+  * the top of the closure body instead.
   *
-  * A recursive lambda with no captures is just as closed, but the known
-  * values of SimplifyKnownConditions never include one, so nothing could
-  * resolve a capture to it.
+  * A recursive lambda with no captures is just as closed, but the known values
+  * of SimplifyKnownConditions never include one, so nothing could resolve a
+  * capture to it.
   */
 final case class ClosedValue[+A] private (expr: Expr[A]) extends SlotValue[A] {
 
-  /** Whether a closure may take this value out of a capture. A constructor
-    * is no code, so it always may. A lambda is code: it goes to each place
-    * where the closure body reads the slot, and the original stays behind
-    * if anything else refers to it. So the move is free when the capture is
-    * the only reference and the body reads the slot once. Otherwise it
-    * makes copies, and ClosedValue.mayCopy has to allow them.
+  /** Whether a closure may take this value out of a capture. A constructor is
+    * no code, so it always may. A lambda is code: it goes to each place where
+    * the closure body reads the slot, and the original stays behind if anything
+    * else refers to it. So the move is free when the capture is the only
+    * reference and the body reads the slot once. Otherwise it makes copies, and
+    * ClosedValue.mayCopy has to allow them.
     *
     * @param slotReads
-    *   how many times the closure body reads the slot, counting a capture
-    *   by a nested closure as one read. The count may stop above one.
+    *   how many times the closure body reads the slot, counting a capture by a
+    *   nested closure as one read. The count may stop above one.
     * @param shared
-    *   the scope that creates the closure refers to the lambda in some
-    *   other place too
+    *   the scope that creates the closure refers to the lambda in some other
+    *   place too
     */
   def movesCheaply(slotReads: Int, shared: Boolean): Boolean =
     expr match {
@@ -605,29 +614,29 @@ object ClosedValue {
       case _                                       => None
     }
 
-  /** Whether the code of a closed lambda may go to more than one place:
-    * every direct call of a local that holds it, and every closure that
-    * captures that local. The limit is the largest callee GlobalInlining
-    * copies into a caller.
+  /** Whether the code of a closed lambda may go to more than one place: every
+    * direct call of a local that holds it, and every closure that captures that
+    * local. The limit is the largest callee GlobalInlining copies into a
+    * caller.
     *
     * A larger lambda only ever moves, to the one place that refers to it.
     * Without this limit the size of a definition could double at each of a
-    * sequence of local functions that use the one before twice: once a
-    * local function can take the one before it out of its captures it is
-    * closed as well, and the next one can take it in turn.
+    * sequence of local functions that use the one before twice: once a local
+    * function can take the one before it out of its captures it is closed as
+    * well, and the next one can take it in turn.
     */
   def mayCopy[A](lam: Lambda[A]): Boolean =
     ExprAnalysis.exprWeight(lam) <= InlineBenefitModel.MaxCallWeightBudget
 }
 
-/** A lambda with captures that a closure holds in a slot only to call it.
-  * The closure can hold what the lambda captures instead, and run the code
-  * of the lambda where it called the slot. Then there is one closure where
-  * there were two, and one indirect call where there were two.
+/** A lambda with captures that a closure holds in a slot only to call it. The
+  * closure can hold what the lambda captures instead, and run the code of the
+  * lambda where it called the slot. Then there is one closure where there were
+  * two, and one indirect call where there were two.
   *
-  * `my_foldl(ary, init, fn)` is `foldl_idx(ary, init, (acc, x, _) -> fn(acc, x))`.
-  * Once a call of it with `(acc, x) -> add(acc, add(x, k))` is inlined, the
-  * scope has
+  * `my_foldl(ary, init, fn)` is
+  * `foldl_idx(ary, init, (acc, x, _) -> fn(acc, x))`. Once a call of it with
+  * `(acc, x) -> add(acc, add(x, k))` is inlined, the scope has
   *
   * {{{
   * (let [%0 (fn [acc x] {:captures [k]} (add acc (add x slot-0)))]
@@ -639,60 +648,59 @@ object ClosedValue {
   *
   * Why this is the same program:
   *
-  *   - The captures of a lambda are references, and creating the lambda
-  *     only stores what they denote. The closure is created in a scope
-  *     where each of them still denotes what it did when the lambda was
-  *     created (the caller of `from` has to know that), so the closure
-  *     stores the same values.
-  *   - Creating a lambda runs none of its code and has no effect, so it
-  *     does not matter that the lambda is no longer created where it was.
-  *   - The body of the closure used the slot only as the function of a
-  *     call with as many arguments as the lambda has parameters. Each such
-  *     call ran the body of the lambda with the stored captures, and after
-  *     the move it is that body, reading the same values from the slots of
-  *     the closure.
+  *   - The captures of a lambda are references, and creating the lambda only
+  *     stores what they denote. The closure is created in a scope where each of
+  *     them still denotes what it did when the lambda was created (the caller
+  *     of `from` has to know that), so the closure stores the same values.
+  *   - Creating a lambda runs none of its code and has no effect, so it does
+  *     not matter that the lambda is no longer created where it was.
+  *   - The body of the closure used the slot only as the function of a call
+  *     with as many arguments as the lambda has parameters. Each such call ran
+  *     the body of the lambda with the stored captures, and after the move it
+  *     is that body, reading the same values from the slots of the closure.
   *
   * What it costs:
   *
-  *   - No work is added. The body of the lambda runs when the closure
-  *     reaches the place of a call, as before. The lambda is never created
-  *     inside the closure, because no read of the slot is left that needs
-  *     the function as a value: a slot that is passed on, returned, stored
-  *     or captured again is refused here.
-  *   - No closure is created that was not created before, and the lambda
-  *     is not created at all once nothing else refers to it. The closure
-  *     has a slot for each capture of the lambda where it had one slot for
-  *     the lambda, so creating it stores that many values in place of one.
-  *     A closure created in a loop pays that on each iteration, where the
-  *     lambda stored them once outside the loop. In return each call of
-  *     the closure makes one indirect call fewer.
-  *   - The code of the lambda goes to each call in the closure body, and
-  *     the original stays if the scope refers to it in another place. So,
-  *     as for a ClosedValue, more than one copy needs ClosedValue.mayCopy.
-  *     A larger lambda only moves: it is the function of one call in one
-  *     closure and nothing else, before and after.
+  *   - No work is added. The body of the lambda runs when the closure reaches
+  *     the place of a call, as before. The lambda is never created inside the
+  *     closure, because no read of the slot is left that needs the function as
+  *     a value: a slot that is passed on, returned, stored or captured again is
+  *     refused here.
+  *   - No closure is created that was not created before, and the lambda is not
+  *     created at all once nothing else refers to it. The closure has a slot
+  *     for each capture of the lambda where it had one slot for the lambda, so
+  *     creating it stores that many values in place of one. A closure created
+  *     in a loop pays that on each iteration, where the lambda stored them once
+  *     outside the loop. In return each call of the closure makes one indirect
+  *     call fewer.
+  *   - The code of the lambda goes to each call in the closure body, and the
+  *     original stays if the scope refers to it in another place. So, as for a
+  *     ClosedValue, more than one copy needs ClosedValue.mayCopy. A larger
+  *     lambda only moves: it is the function of one call in one closure and
+  *     nothing else, before and after.
   *
-  * A recursive lambda is refused: inlining a call of one binds the lambda
-  * again at the call, which would create it on every call of the closure.
-  * A lambda with no captures is a ClosedValue, which needs none of this.
+  * A recursive lambda is refused: inlining a call of one binds the lambda again
+  * at the call, which would create it on every call of the closure. A lambda
+  * with no captures is a ClosedValue, which needs none of this.
   */
-final case class CalledLambda[+A] private (lambda: Lambda[A]) extends SlotValue[A]
+final case class CalledLambda[+A] private (lambda: Lambda[A])
+    extends SlotValue[A]
 
 object CalledLambda {
 
   /** The lambda as something a closure can take out of a slot, if it may.
     *
     * @param lam
-    *   the lambda that the slot holds. The caller knows that each capture
-    *   of it means, where the closure is created, what it meant where the
-    *   lambda was created.
+    *   the lambda that the slot holds. The caller knows that each capture of it
+    *   means, where the closure is created, what it meant where the lambda was
+    *   created.
     * @param calls
-    *   ExprTraversal.directCalls of the slot in the body of the closure:
-    *   None if the body does anything with the slot but call it, and
-    *   otherwise the number of arguments of each call
+    *   ExprTraversal.directCalls of the slot in the body of the closure: None
+    *   if the body does anything with the slot but call it, and otherwise the
+    *   number of arguments of each call
     * @param shared
-    *   the scope that creates the closure refers to the lambda in some
-    *   other place too
+    *   the scope that creates the closure refers to the lambda in some other
+    *   place too
     */
   def from[A](
       lam: Lambda[A],
@@ -706,18 +714,20 @@ object CalledLambda {
           arities.forall(_ == lam.arity) &&
           // One call and no other reference: the code moves. Anything
           // more is a copy of it.
-          ((!shared && arities.lengthCompare(1) <= 0) || ClosedValue.mayCopy(lam))
+          ((!shared && arities.lengthCompare(1) <= 0) || ClosedValue.mayCopy(
+            lam
+          ))
       Option.when(moves)(CalledLambda(lam))
     }
 }
 
-/** A reference in the enclosing scope. The closure stores the value it
-  * denotes at creation, even if a lambda parameter shadows its name.
+/** A reference in the enclosing scope. The closure stores the value it denotes
+  * at creation, even if a lambda parameter shadows its name.
   */
 sealed trait Capture extends Atom[Nothing]
 
-/** A literal or scoped global has the same meaning inside the lambda.
-  * It can replace a slot directly in the body.
+/** A literal or scoped global has the same meaning inside the lambda. It can
+  * replace a slot directly in the body.
   */
 sealed trait StaticAtom[+A] extends Atom[A]
 
@@ -735,10 +745,11 @@ case class Lambda[+A](
 }
 
 object Lambda {
-  /** The input captures correspond to the original slots in the body.
-    * Evaluate each non-atom once, in capture order, in the enclosing scope.
-    * ClosureSlots.fromSlotValues then substitutes static atoms and leaves
-    * only dynamic references in Lambda.captures.
+
+  /** The input captures correspond to the original slots in the body. Evaluate
+    * each non-atom once, in capture order, in the enclosing scope.
+    * ClosureSlots.fromSlotValues then substitutes static atoms and leaves only
+    * dynamic references in Lambda.captures.
     */
   def withCaptures[A](
       captures: List[Expr[A]],
@@ -755,7 +766,7 @@ object Lambda {
     val bindings = List.newBuilder[(LocalAnon, Expr[A])]
     val atoms = captures.map {
       case value: Atom[A] => value
-      case value =>
+      case value          =>
         while (used(next)) next += 1
         val local = LocalAnon(next)
         next += 1
@@ -779,7 +790,7 @@ private[matchless] object PredefGlobal {
   def unapply[A](expr: Expr[A]): Option[Bindable] =
     expr match {
       case Global(_, PackageName.PredefName, name) => Some(name)
-      case _                                      => None
+      case _                                       => None
     }
 }
 
@@ -901,8 +912,8 @@ object BoolExpr {
       case TrueConst                   => 5
       case LetBool(_, _, _)            => 6
       case LetMutBool(_, _)            => 7
-      case _: StringFind[A]             => 8
-      case _: StringNext[A]             => 9
+      case _: StringFind[A]            => 8
+      case _: StringNext[A]            => 9
     }
 
   private given Order[LocalAnon] = Order.by(_.ident)
@@ -974,7 +985,14 @@ object BoolExpr {
           }
 
         case (l: StringTest[A], r: StringTest[A]) =>
-          type Key = (Int, Int, List[Expr[A]], String, Option[LocalAnonMut], Option[LocalAnonMut])
+          type Key = (
+              Int,
+              Int,
+              List[Expr[A]],
+              String,
+              Option[LocalAnonMut],
+              Option[LocalAnonMut]
+          )
           def key(t: StringTest[A]): Key =
             t match {
               case StringFind(mode, _, _, _, lit, at, end) =>
@@ -1011,7 +1029,10 @@ object BoolExpr {
       }
   }
 
-  def referencesBindable[A](boolExpr: BoolExpr[A], target: Bindable): Boolean = {
+  def referencesBindable[A](
+      boolExpr: BoolExpr[A],
+      target: Bindable
+  ): Boolean = {
     def checkBool(boolExpr: BoolExpr[A]): Boolean =
       loopBool(boolExpr)
 
@@ -1020,7 +1041,7 @@ object BoolExpr {
       boolExpr match {
         case Compare(_, left, _, right) =>
           Expr.referencesBindable(left, target) ||
-            Expr.referencesBindable(right, target)
+          Expr.referencesBindable(right, target)
         case EqualsNat(expr, _) =>
           Expr.referencesBindable(expr, target)
         case And(left, right) =>
@@ -1028,7 +1049,8 @@ object BoolExpr {
           else loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesBindable(expr, target)
-        case s: StringTest[A] => s.inputs.exists(Expr.referencesBindable(_, target))
+        case s: StringTest[A] =>
+          s.inputs.exists(Expr.referencesBindable(_, target))
         case SetMut(_, value) =>
           Expr.referencesBindable(value, target)
         case LetBool(arg, value, in) =>
@@ -1056,7 +1078,7 @@ object BoolExpr {
       boolExpr match {
         case Compare(_, left, _, right) =>
           Expr.referencesLocalAnon(left, target) ||
-            Expr.referencesLocalAnon(right, target)
+          Expr.referencesLocalAnon(right, target)
         case EqualsNat(expr, _) =>
           Expr.referencesLocalAnon(expr, target)
         case And(left, right) =>
@@ -1064,7 +1086,8 @@ object BoolExpr {
           else loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
           Expr.referencesLocalAnon(expr, target)
-        case s: StringTest[A] => s.inputs.exists(Expr.referencesLocalAnon(_, target))
+        case s: StringTest[A] =>
+          s.inputs.exists(Expr.referencesLocalAnon(_, target))
         case SetMut(_, value) =>
           Expr.referencesLocalAnon(value, target)
         case LetBool(arg, value, in) =>
@@ -1143,7 +1166,11 @@ object CheckVariantSet {
       case Some(n) => withSize(expr, expect, n, famArities)
     }
 
-  def one[A](expr: CheapExpr[A], tag: Int, family: List[Int]): CheckVariantSet[A] =
+  def one[A](
+      expr: CheapExpr[A],
+      tag: Int,
+      family: List[Int]
+  ): CheckVariantSet[A] =
     CheckVariantSet(expr, NonEmptyList.one(tag), None, family)
 
   def withSize[A](
@@ -1155,7 +1182,7 @@ object CheckVariantSet {
     // Only raw input can override an arity. Index a large family just once.
     val same = tags.tail match {
       case Nil => family.lift(tags.head).contains(size)
-      case _ =>
+      case _   =>
         val arities = family.toVector
         tags.forall(tag => arities.lift(tag).contains(size))
     }
@@ -1263,7 +1290,7 @@ case class SwitchVariant[+A](
       sameExpr(from, until) match {
         case Some(single) =>
           single
-        case None         =>
+        case None =>
           val split = from + ((until - from) / 2)
           val left = build(from, split)
           val right = build(split, until)
@@ -1367,14 +1394,14 @@ case object SuccNat extends ConsExpr {
 // bind the result once when a CheapExpr is required.
 case class PrevNat[+A](of: Expr[A]) extends Expr[A]
 
-/** The initial cursor of any string. Cursors are opaque. The only ways
-  * to obtain a cursor are CursorZero and the position outputs of a
-  * successful StringFind or StringNext. An output is a code point boundary
-  * in that same subject. It can be copied and passed to string operations,
-  * but it cannot be inspected, compared or used in arithmetic.
+/** The initial cursor of any string. Cursors are opaque. The only ways to
+  * obtain a cursor are CursorZero and the position outputs of a successful
+  * StringFind or StringNext. An output is a code point boundary in that same
+  * subject. It can be copied and passed to string operations, but it cannot be
+  * inspected, compared or used in arithmetic.
   *
-  * Each backend chooses its own representation. Neither an integer zero
-  * nor any other numeric literal is a cursor.
+  * Each backend chooses its own representation. Neither an integer zero nor any
+  * other numeric literal is a cursor.
   */
 case object CursorZero extends StaticAtom[Nothing]
 
@@ -1384,12 +1411,13 @@ private[matchless] object StringCursor {
   def isOperand[A](value: CheapExpr[A]): Boolean = value match {
     case Literal(_) => false
     case CursorZero | _: Capture | LocalAnonMut(_) | Global(_, _, _) |
-        GetStructElement(_, _, _) | GetEnumElement(_, _, _, _, _) => true
+        GetStructElement(_, _, _) | GetEnumElement(_, _, _, _, _) =>
+      true
   }
 }
 
-/** Slice between two ordered cursors of str. A missing upper boundary
-  * denotes the subject's end. See [[CursorZero]] for the cursor invariant.
+/** Slice between two ordered cursors of str. A missing upper boundary denotes
+  * the subject's end. See [[CursorZero]] for the cursor invariant.
   */
 final case class StringSlice[+A](
     str: CheapExpr[A],
@@ -1412,9 +1440,9 @@ final case class StringSlice[+A](
     traverseInputs[Id, B](f)
 }
 
-/** Read all operands before writing any destination. Only write on success.
-  * Two requested results must use distinct cells. None skips the write.
-  * All cursor operands and results obey the [[CursorZero]] invariant.
+/** Read all operands before writing any destination. Only write on success. Two
+  * requested results must use distinct cells. None skips the write. All cursor
+  * operands and results obey the [[CursorZero]] invariant.
   */
 sealed abstract class StringTest[+A] extends BoolExpr[A] {
   def str: CheapExpr[A]

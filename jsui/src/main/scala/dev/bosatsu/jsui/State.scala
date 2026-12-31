@@ -6,8 +6,8 @@ import scala.concurrent.duration.FiniteDuration
 /** Everything the page shows and remembers.
   *
   * @param inspection
-  *   the last inspection the compiler was asked for, which is the one the
-  *   page asks for when it is not told which
+  *   the last inspection the compiler was asked for, which is the one the page
+  *   asks for when it is not told which
   * @param notice
   *   shown until dismissed
   * @param fileSystem
@@ -36,13 +36,13 @@ object State {
     case Abandoned(cmd: Cmd)
     case Finished(cmd: Cmd, result: Compiler.Result, duration: FiniteDuration)
 
-    /** The inspection the page is waiting for or showing: none while it
-      * waits for or shows anything else, and none for a run it has left.
+    /** The inspection the page is waiting for or showing: none while it waits
+      * for or shows anything else, and none for a run it has left.
       */
     def inspected: Option[Inspection] =
       this match {
-        case Running(Cmd.Inspect(what))        => Some(what)
-        case Finished(Cmd.Inspect(what), _, _) => Some(what)
+        case Running(Cmd.Inspect(what))                           => Some(what)
+        case Finished(Cmd.Inspect(what), _, _)                    => Some(what)
         case Idle | Running(_) | Abandoned(_) | Finished(_, _, _) => None
       }
   }
@@ -63,8 +63,8 @@ object State {
     /** Each change writes what it changed. */
     case On
 
-    /** Storage may not hold all of the workspace: it has not been saved yet,
-      * or a save failed. The next change writes every branch.
+    /** Storage may not hold all of the workspace: it has not been saved yet, or
+      * a save failed. The next change writes every branch.
       */
     case Owed
 

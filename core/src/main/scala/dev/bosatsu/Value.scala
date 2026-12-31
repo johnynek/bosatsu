@@ -18,8 +18,8 @@ import dev.bosatsu.BosatsuInt as BInt
   *   - any other value is the object that the host uses for it, for example a
   *     String, a BosatsuInt, a boxed Double or a file handle
   *
-  * Bosatsu's type checker has already checked how a program uses each value,
-  * so asFn, asSum and asProduct are only casts. Use them where the Bosatsu type
+  * Bosatsu's type checker has already checked how a program uses each value, so
+  * asFn, asSum and asProduct are only casts. Use them where the Bosatsu type
   * says that a value has that shape. A pattern such as `case s: SumValue` tests
   * the shape instead.
   *
@@ -156,6 +156,7 @@ object Value {
     extension (p: ProductValue) {
       def get(idx: Int): Value = p(idx)
       def size: Int = p.length
+
       /** All the fields, without a copy. */
       def fields: IArray[Value] = IArray.unsafeFromArray(p)
     }
@@ -228,10 +229,13 @@ object Value {
 
     extension (s: SumValue) {
       def variant: Int = s(0).asInstanceOf[Variant].index
+
       /** The field at idx, not counting the variant. */
       def get(idx: Int): Value = s(idx + 1)
+
       /** The number of fields. */
       def size: Int = s.length - 1
+
       /** A copy of the fields. */
       def value: ProductValue =
         if (s.length == 1) UnitValue
@@ -324,18 +328,23 @@ object Value {
       @tailrec
       def loop(todo: List[Either[String, AnyRef]]): Unit =
         todo match {
-          case Nil                 => ()
+          case Nil                => ()
           case Left(text) :: rest =>
             out.append(text): Unit
             loop(rest)
           case Right(v) :: rest =>
             v match {
               case Sum(s) =>
-                out.append("SumValue(").append(SumValue.variant(s)).append(", "): Unit
+                out
+                  .append("SumValue(")
+                  .append(SumValue.variant(s))
+                  .append(", "): Unit
                 loop(Right(SumValue.value(s)) :: Left(")") :: rest)
               case a: Array[AnyRef] =>
                 val fields = a.toList.flatMap(f => Left(",") :: Right(f) :: Nil)
-                loop(Left("ProductValue(") :: fields.drop(1) ::: Left(")") :: rest)
+                loop(
+                  Left("ProductValue(") :: fields.drop(1) ::: Left(")") :: rest
+                )
               case _: Fn => loop(Left("FnValue") :: rest)
               case host  => loop(Left(s"ExternalValue($host)") :: rest)
             }
@@ -543,13 +552,12 @@ object Value {
   object VDict {
     def keyOrderingFromOrdFn(fn: FnValue): Ordering[Value] =
       new Ordering[Value] {
-        def compare(v1: Value, v2: Value): Int = {
+        def compare(v1: Value, v2: Value): Int =
           // these Values are keys, but we need to convert them
           // back to tuples where the values are ignored for scala
           Comparison.toInt(
             fn.asFn(ProductValue(v1, UnitValue), ProductValue(v2, UnitValue))
           )
-        }
       }
 
     // enum Tree: Empty, Branch(size: Int, height: Int, key: a, left: Tree[a], right: Tree[a])
@@ -564,7 +572,7 @@ object Value {
               acc: SortedMap[Value, Value]
           ): SortedMap[Value, Value] =
             SumValue.value(t.asSum) match {
-              case ProductValue() => acc
+              case ProductValue()                                      => acc
               case ProductValue(_, _, ProductValue(k, v), left, right) =>
                 val acc1 = acc.updated(k, v)
                 val acc2 = treeToList(left, acc1)

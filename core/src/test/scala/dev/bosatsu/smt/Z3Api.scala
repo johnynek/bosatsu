@@ -44,13 +44,12 @@ object Z3Api {
   /** Declarations and assertions with one question at the end: are the
     * assertions satisfiable? So z3 answers each query with one status.
     *
-    * In QF_NIA the question goes to z3's SMT core. The tactic z3 picks for
-    * that logic traps in the embedded (wasm) z3 on every query with a
-    * product of terms or a division by one, and the SMT core doesn't. It
-    * knows what `div` and `mod` by a term mean (`n == d * q + r` and
-    * `0 <= r < |d|` for `d != 0`) and reasons about products by
-    * linearization, so it gives up more often than the tactic would, but
-    * `sat` and `unsat` mean what they say.
+    * In QF_NIA the question goes to z3's SMT core. The tactic z3 picks for that
+    * logic traps in the embedded (wasm) z3 on every query with a product of
+    * terms or a division by one, and the SMT core doesn't. It knows what `div`
+    * and `mod` by a term mean (`n == d * q + r` and `0 <= r < |d|` for
+    * `d != 0`) and reasons about products by linearization, so it gives up more
+    * often than the tactic would, but `sat` and `unsat` mean what they say.
     *
     * In QF_NIA the work of z3 is also limited to `NonlinearResourceLimit`.
     */
@@ -63,7 +62,8 @@ object Z3Api {
 
     def script: SmtScript = {
       val limit =
-        if (nonlinear) Vector(SmtCommand.SetOption("rlimit", NonlinearResourceLimit))
+        if (nonlinear)
+          Vector(SmtCommand.SetOption("rlimit", NonlinearResourceLimit))
         else Vector.empty
       val check =
         if (nonlinear) SmtCommand.CheckSatUsing("smt") else SmtCommand.CheckSat
@@ -78,24 +78,26 @@ object Z3Api {
   /** z3's `rlimit` for a query that isn't linear: a count of the steps z3
     * takes, so the same queries reach it on every machine.
     *
-    * z3 gives up on a query by throwing, and the embedded z3 traps on a
-    * throw. So a query it can't answer costs all the time it spends before
-    * it gives up, and `runAll` then asks it again alone. Without a limit
-    * that is 1 to 6 seconds each time on the JVM for
-    * `x == (x div y) * y + x mod y`, which is one goal in 75 of
-    * `IntDecideGens.divModCaseGen`, and was most of the time of the tests
-    * about division by a variable. With the limit it is a few tenths of a
-    * second.
+    * z3 gives up on a query by throwing, and the embedded z3 traps on a throw.
+    * So a query it can't answer costs all the time it spends before it gives
+    * up, and `runAll` then asks it again alone. Without a limit that is 1 to 6
+    * seconds each time on the JVM for `x == (x div y) * y + x mod y`, which is
+    * one goal in 75 of `IntDecideGens.divModCaseGen`, and was most of the time
+    * of the tests about division by a variable. With the limit it is a few
+    * tenths of a second.
     *
     * The queries z3 answers are far below the limit. Of 300 goals from
     * `divModCaseGen`, z3 answers 296, with a count of 600 at the median and
-    * 16,875 at most, and it answers the same 296 with a limit of 30,000.
-    * The nonlinear obligations recorded from the recursion check need 4,293
-    * at most.
+    * 16,875 at most, and it answers the same 296 with a limit of 30,000. The
+    * nonlinear obligations recorded from the recursion check need 4,293 at
+    * most.
     */
   val NonlinearResourceLimit: BigInt = BigInt(100000)
 
-  def run(script: SmtScript, runSmt2: RunSmt2): Either[RunError, StructuredResult] =
+  def run(
+      script: SmtScript,
+      runSmt2: RunSmt2
+  ): Either[RunError, StructuredResult] =
     run(script, parseModel = true, runSmt2)
 
   def run(
@@ -107,18 +109,21 @@ object Z3Api {
     runSmt2(smt2).flatMap(parse(_, smt2, parseModel && hasGetModel(script)))
   }
 
-  def runSmt2(smt2: String, runSmt2Fn: RunSmt2): Either[RunError, StructuredResult] =
+  def runSmt2(
+      smt2: String,
+      runSmt2Fn: RunSmt2
+  ): Either[RunError, StructuredResult] =
     runSmt2Fn(smt2).flatMap(parse(_, smt2, parseModel = false))
 
-  /** The answer to each query, in order: the one z3 gives when it is asked
-    * that query alone.
+  /** The answer to each query, in order: the one z3 gives when it is asked that
+    * query alone.
     *
     * Starting the embedded z3 costs far more than answering a small query
     * (under Scala.js every run decompresses and compiles its 17 MB of wasm
     * again), so one run is asked all of them. `(reset)` between two queries
-    * drops the logic, the declarations and the assertions of the first. When
-    * z3 traps on a query, or reports an error for it, that query is asked
-    * alone and the queries after it go to a new run.
+    * drops the logic, the declarations and the assertions of the first. When z3
+    * traps on a query, or reports an error for it, that query is asked alone
+    * and the queries after it go to a new run.
     */
   def runAll(
       queries: Vector[Query],
@@ -168,7 +173,7 @@ object Z3Api {
       output: SolverOutput,
       smt2: String,
       parseModel: Boolean
-  ): Either[RunError, StructuredResult] = {
+  ): Either[RunError, StructuredResult] =
     parseStatusAndRemainder(output.stdout).flatMap { case (status, rest) =>
       val modelEither: Either[RunError, Option[Vector[SExpr]]] =
         status match {
@@ -197,7 +202,6 @@ object Z3Api {
         StructuredResult(status, model, smt2, output.stdout, output.stderr)
       }
     }
-  }
 
   private def hasGetModel(script: SmtScript): Boolean =
     script.commands.contains(SmtCommand.GetModel)
@@ -210,7 +214,11 @@ object Z3Api {
       Left(RunError.InvalidOutput("empty solver output", stdout, ""))
     else {
       val statusTokens =
-        List("sat" -> Status.Sat, "unsat" -> Status.Unsat, "unknown" -> Status.Unknown)
+        List(
+          "sat" -> Status.Sat,
+          "unsat" -> Status.Unsat,
+          "unknown" -> Status.Unknown
+        )
 
       statusTokens.iterator
         .map { case (token, status) =>
@@ -228,7 +236,8 @@ object Z3Api {
   }
 
   private def readToken(in: String, token: String): Option[String] =
-    if (in.startsWith(token) && boundary(in, token.length)) Some(in.substring(token.length))
+    if (in.startsWith(token) && boundary(in, token.length))
+      Some(in.substring(token.length))
     else None
 
   private def boundary(in: String, idx: Int): Boolean =

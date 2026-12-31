@@ -145,14 +145,15 @@ object Update {
       case None           => (moved, Nil)
       case Some(nonEmpty) =>
         state.saving match {
-          case Saving.Off => (moved, Nil)
-          case Saving.On  => (moved, Effect.Save(nonEmpty) :: Nil)
+          case Saving.Off  => (moved, Nil)
+          case Saving.On   => (moved, Effect.Save(nonEmpty) :: Nil)
           case Saving.Owed =>
             // Storage may be missing more than this change. Every branch is
             // written, then what this change takes away is taken away. If
             // that fails too, the failure makes the save owed again.
-            val removals = writes.collect { case remove @ Write.RemoveBranch(_) =>
-              remove
+            val removals = writes.collect {
+              case remove @ Write.RemoveBranch(_) =>
+                remove
             }
             (
               moved.copy(saving = Saving.On),

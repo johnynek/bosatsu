@@ -75,14 +75,15 @@ object SinkBranchOnlyLets {
       boolExpr match {
         case And(left, right) =>
           And(loopBool(left), loopBool(right))
-        case v: StringTest[A] => v
+        case v: StringTest[A]      => v
         case SetMut(target, value) =>
           SetMut(target, loopExpr(value))
         case LetBool(arg, value, in) =>
           LetBool(arg, loopExpr(value), loopBool(in))
         case LetMutBool(name, in) =>
           LetMutBool(name, loopBool(in))
-        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) |
+            CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which hold no lets
           boolExpr
       }
@@ -115,11 +116,11 @@ object SinkBranchOnlyLets {
         case Always(cond, thenExpr) =>
           Always(loopBool(cond), loopExpr(thenExpr))
         case v: StringSlice[A] => v
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           PrevNat(loopExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
+            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex
       }

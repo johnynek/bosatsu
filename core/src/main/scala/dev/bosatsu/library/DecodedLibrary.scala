@@ -18,9 +18,9 @@ import dev.bosatsu.{
 import scala.collection.immutable.{SortedMap, SortedSet}
 import org.typelevel.paiges.Doc
 
-/** A major release needs the previous artifact's hash and history, but
-  * never uses its packages. They may require a different runtime. Only
-  * fully decoded libraries can be used as dependencies or compared by API.
+/** A major release needs the previous artifact's hash and history, but never
+  * uses its packages. They may require a different runtime. Only fully decoded
+  * libraries can be used as dependencies or compared by API.
   */
 sealed trait PreviousLibrary[A] {
   def version: Version
@@ -30,7 +30,7 @@ sealed trait PreviousLibrary[A] {
 }
 
 object PreviousLibrary {
-  private[library] final case class History[A](
+  final private[library] case class History[A](
       version: Version,
       hashValue: HashValue[A],
       protoLib: proto.Library
@@ -72,20 +72,23 @@ object PreviousLibrary {
       C: CanPromise[F]
   ): F[(Option[PreviousLibrary[A]], List[DecodedLibrary[A]])] =
     previous match {
-      case None => F.pure((None, Nil))
+      case None      => F.pure((None, Nil))
       case Some(lib) =>
         historyOnly(lib, next) match {
           case Some(history) => F.pure((Some(history), Nil))
-          case None =>
+          case None          =>
             resolvePublic(lib.arg.publicDependencies.toList).flatMap { public =>
-              val available = supplied ++ public.map(dep => (dep.name, dep.version) -> dep)
+              val available =
+                supplied ++ public.map(dep => (dep.name, dep.version) -> dep)
               val interfaces = DecodedLibrary.allDeps(lib.arg).flatMap { dep =>
                 available
                   .get((Name(dep.name), Library.versionOrZero(dep)))
                   .toList
                   .flatMap(_.interfaces)
               }
-              DecodedLibrary.decode(lib, interfaces).map(decoded => (Some(decoded), public))
+              DecodedLibrary
+                .decode(lib, interfaces)
+                .map(decoded => (Some(decoded), public))
             }
         }
     }
@@ -133,7 +136,10 @@ case class DecodedLibrary[A](
 }
 
 object DecodedLibrary {
-  private[bosatsu] def toDep[A: Algo](lib: Hashed[A, proto.Library], version: Version): proto.LibDependency = {
+  private[bosatsu] def toDep[A: Algo](
+      lib: Hashed[A, proto.Library],
+      version: Version
+  ): proto.LibDependency = {
     val desc0 = lib.arg.descriptor.getOrElse(proto.LibDescriptor())
     val depVersion = desc0.version.orElse(Some(version.toProto))
     val depHashes = (lib.hash.toIdent :: desc0.hashes.toList).distinct
@@ -390,7 +396,9 @@ object DecodedLibrary {
           case Some(dec) => StateT.pure[F, Cache, DecodedLibrary[A]](dec)
           case None      =>
             for {
-              dependency <- StateT.liftF[F, Cache, Hashed[A, proto.Library]](getDep(dep))
+              dependency <- StateT.liftF[F, Cache, Hashed[A, proto.Library]](
+                getDep(dep)
+              )
               result <- decodeOne(dependency)
             } yield result
         }

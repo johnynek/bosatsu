@@ -41,7 +41,8 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
         val text = append(run.stdout, run.stderr)
         if (code == ExitCode.Success) Result.Succeeded(text)
         else {
-          val reason = error.fold(s"Exited with code ${code.toInt}.")(_.render(width))
+          val reason =
+            error.fold(s"Exited with code ${code.toInt}.")(_.render(width))
           Result.Failed(append(text, reason))
         }
       case (_, Output.EvaluationResult(_, tpe, resDoc)) =>
@@ -79,8 +80,7 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
 
   /** Run `cmd` on `project` in a file system left by an earlier run, or in
     * [[Compiler.emptyFileSystem]]. The file system that comes back holds the
-    * compile cache, which is what makes the next run of the same packages
-    * fast.
+    * compile cache, which is what makes the next run of the same packages fast.
     */
   def run(
       cmd: Cmd,
@@ -88,9 +88,12 @@ final class Compiler(buildInfo: CompilerBuildInfo) {
       fileSystem: MemoryMain.State
   ): (MemoryMain.State, Result) =
     Either.catchNonFatal(withSources(fileSystem, project)) match {
-      case Left(err) => (fileSystem, Result.Failed(describe(err)))
+      case Left(err)   => (fileSystem, Result.Failed(describe(err)))
       case Right(None) =>
-        (fileSystem, Result.Failed("internal error. could not lay out the packages"))
+        (
+          fileSystem,
+          Result.Failed("internal error. could not lay out the packages")
+        )
       case Right(Some(start)) =>
         // The compiler reports most failures as values, but it can also
         // throw, and so can rendering, which is when evaluation happens.
@@ -152,8 +155,13 @@ object Compiler {
   /** The one of a generator's `files` the page shows, which is the one at
     * `path`.
     */
-  def generated(files: List[(Chain[String], Doc)], path: Chain[String]): Result =
-    files.collectFirst { case (written, doc) if written === path => doc } match {
+  def generated(
+      files: List[(Chain[String], Doc)],
+      path: Chain[String]
+  ): Result =
+    files.collectFirst {
+      case (written, doc) if written === path => doc
+    } match {
       case Some(doc) => Result.Succeeded(doc.render(width))
       case None      =>
         Result.Failed(
@@ -165,7 +173,9 @@ object Compiler {
 
   /** Where a package's source is written for the compiler. */
   def sourcePath(name: PackageName): Chain[String] =
-    sourceDir ++ Chain.fromSeq(name.parts.init) :+ (name.parts.last + ".bosatsu")
+    sourceDir ++ Chain.fromSeq(
+      name.parts.init
+    ) :+ (name.parts.last + ".bosatsu")
 
   private def pathArg(path: Chain[String]): String =
     path.mkString_("/")
@@ -181,8 +191,8 @@ object Compiler {
       case Project.Header.Named(_) | Project.Header.Malformed => text
     }
 
-  /** Replace the sources and their library dependencies together, keeping
-    * the compile cache and dropping what earlier runs printed.
+  /** Replace the sources and their library dependencies together, keeping the
+    * compile cache and dropping what earlier runs printed.
     */
   def withSources(
       fileSystem: MemoryMain.State,
@@ -191,26 +201,28 @@ object Compiler {
     val sources = project.files.toSortedMap.toList.map { case (name, text) =>
       (name, sourceText(name, text))
     }
-    sources.foldM(
-      fileSystem
-        .remove(sourceDir)
-        .copy(stdOut = Doc.empty, stdErr = Doc.empty)
-    ) { case (state, (name, text)) =>
-      state.withFile(
-        sourcePath(name),
-        MemoryMain.FileContent.Str(text)
-      )
-    }.flatMap { state =>
-      state.withFile(
-        Chain.one(coreAlpha),
-        MemoryMain.FileContent.Packages(CoreAlpha.dependencies(sources.map(_._2)))
-      )
-    }
+    sources
+      .foldM(
+        fileSystem
+          .remove(sourceDir)
+          .copy(stdOut = Doc.empty, stdErr = Doc.empty)
+      ) { case (state, (name, text)) =>
+        state.withFile(
+          sourcePath(name),
+          MemoryMain.FileContent.Str(text)
+        )
+      }
+      .flatMap { state =>
+        state.withFile(
+          Chain.one(coreAlpha),
+          MemoryMain.FileContent
+            .Packages(CoreAlpha.dependencies(sources.map(_._2)))
+        )
+      }
   }
 
-  /** The name the compiler knows the package in front by: the one its
-    * `package` line gives, or the one it is filed under when it has no such
-    * line.
+  /** The name the compiler knows the package in front by: the one its `package`
+    * line gives, or the one it is filed under when it has no such line.
     */
   private def frontName(project: Project): PackageName =
     Project.declaredName(project.activeText).getOrElse(project.active)
@@ -243,7 +255,14 @@ object Compiler {
       "--input" :: pathArg(sourcePath(name)) :: Nil
     }
     val common =
-      inputs ::: List("--include", coreAlpha, "--cache_dir", cacheDir, "--color", "ansi")
+      inputs ::: List(
+        "--include",
+        coreAlpha,
+        "--cache_dir",
+        cacheDir,
+        "--color",
+        "ansi"
+      )
     val front = frontName(project).asString
     val main = "--main" :: front :: common
     val outDir = "--outdir" :: pathArg(generatedDir) :: Nil

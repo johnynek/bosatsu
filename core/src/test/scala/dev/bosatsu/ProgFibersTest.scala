@@ -6,12 +6,12 @@ import dev.bosatsu.Value.{FnValue, ProductValue, SumValue, UnitValue, VInt}
 import EqCompare.given
 import java.math.BigInteger
 
-/** Paths of the scheduler that the library in Bosatsu/Prog/Concurrent
-  * cannot reach: its own acquisitions never fail after a start. These
-  * programs are built by hand from the private operations.
+/** Paths of the scheduler that the library in Bosatsu/Prog/Concurrent cannot
+  * reach: its own acquisitions never fail after a start. These programs are
+  * built by hand from the private operations.
   *
-  * The registry tests own stand-ins instead of host resources, so they fix
-  * the order and the failure rules of a teardown on every platform.
+  * The registry tests own stand-ins instead of host resources, so they fix the
+  * order and the failure rules of a teardown on every platform.
   */
 class ProgFibersTest extends munit.FunSuite {
   private def fn1(f: Value => Value): Value =
@@ -156,7 +156,9 @@ class ProgFibersTest extends munit.FunSuite {
       )
   }
 
-  test("a run stops its children in spawn order, then closes its handles newest first") {
+  test(
+    "a run stops its children in spawn order, then closes its handles newest first"
+  ) {
     val releases = new Releases(Set.empty)
     val prog = effect {
       val _ = releases.handle("h1")
@@ -173,7 +175,14 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(ProgFibers.run(prog), Right(VInt(1)))
     assertEquals(
       releases.seen,
-      List("kill c1", "kill c2", "collect c1", "collect c2", "close h2", "close h1")
+      List(
+        "kill c1",
+        "kill c2",
+        "collect c1",
+        "collect c2",
+        "close h2",
+        "close h1"
+      )
     )
   }
 
@@ -218,7 +227,9 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(releases.seen, List("close h"))
   }
 
-  test("a teardown failure fails a run that succeeded and skips no other release") {
+  test(
+    "a teardown failure fails a run that succeeded and skips no other release"
+  ) {
     val releases = new Releases(Set("kill c1", "collect c2", "close h2"))
     val prog = effect {
       val _ = releases.handle("h1")
@@ -247,7 +258,10 @@ class ProgFibersTest extends munit.FunSuite {
       )
     )
     // The first failure is reported and it carries the later ones.
-    assertEquals(failed.getMessage, "Prog teardown failed: killing an owned child")
+    assertEquals(
+      failed.getMessage,
+      "Prog teardown failed: killing an owned child"
+    )
     assertEquals(Option(failed.getCause).map(_.getMessage), Some("kill c1"))
     assertEquals(
       failed.getSuppressed.toList.map(t =>
@@ -260,7 +274,9 @@ class ProgFibersTest extends munit.FunSuite {
     )
   }
 
-  test("a run that leaves with an exception tears down and keeps that exception") {
+  test(
+    "a run that leaves with an exception tears down and keeps that exception"
+  ) {
     val releases = new Releases(Set("close h1"))
     val prog = steps(
       effect {
@@ -286,7 +302,9 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(ProgFibers.ownedHandles, 0)
   }
 
-  test("each run has its own registry, including a run started inside an effect") {
+  test(
+    "each run has its own registry, including a run started inside an effect"
+  ) {
     val releases = new Releases(Set.empty)
     val inner = effect {
       val _ = releases.handle("inner")
@@ -358,7 +376,9 @@ class ProgFibersTest extends munit.FunSuite {
     assertEquals(PredefImpl.prog_core_sleep(VInt(-1)), unit)
   }
 
-  test("a long sleep retries short host waits and a host fault escapes the run") {
+  test(
+    "a long sleep retries short host waits and a host fault escapes the run"
+  ) {
     var calls = 0
     val sleep = ProgFibers.sleep(
       BigInteger.ONE.shiftLeft(128),
@@ -382,7 +402,12 @@ class ProgFibersTest extends munit.FunSuite {
         val _ = releases.handle("h")
         unit
       },
-      fn1(_ => ProgFibers.sleep(BigInteger.valueOf(Long.MaxValue), _ => fail("blocked")))
+      fn1(_ =>
+        ProgFibers.sleep(
+          BigInteger.valueOf(Long.MaxValue),
+          _ => fail("blocked")
+        )
+      )
     )
     // enum WaitMode: Observe, CancelAndWait
     val cancelAndWait: Value = SumValue(1, UnitValue)

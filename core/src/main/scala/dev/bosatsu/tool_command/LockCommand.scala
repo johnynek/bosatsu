@@ -26,18 +26,25 @@ object LockCommand {
       "JSON list of the wanted libraries: name, version, uris and, optionally, hashes"
     )
     val lock = Opts.option[Path]("lock", "the lock file to write or check")
-    val coreLibrary = Opts.option[Path](
-      "core-library",
-      "the core library file the toolchain supplies; it is not downloaded or selected"
-    ).orNone
-    val casDir = Opts.option[Path](
-      "cas_dir",
-      "directory that keeps downloaded libraries by hash (default: a temporary directory)"
-    ).orNone
-    val mode = Opts.flag(
-      "check",
-      "write nothing, and fail unless the lock file is already what would be written"
-    ).orFalse.map(if (_) Mode.Check else Mode.Write)
+    val coreLibrary = Opts
+      .option[Path](
+        "core-library",
+        "the core library file the toolchain supplies; it is not downloaded or selected"
+      )
+      .orNone
+    val casDir = Opts
+      .option[Path](
+        "cas_dir",
+        "directory that keeps downloaded libraries by hash (default: a temporary directory)"
+      )
+      .orNone
+    val mode = Opts
+      .flag(
+        "check",
+        "write nothing, and fail unless the lock file is already what would be written"
+      )
+      .orFalse
+      .map(if (_) Mode.Check else Mode.Write)
 
     Opts.subcommand(
       "lock",
@@ -47,13 +54,18 @@ object LockCommand {
         (depsPath, lockPath, corePath, casPath, lockMode) =>
           def locked(store: Path): F[Bytes] =
             for {
-              wanted <- BuildManifest.read(platform, depsPath, LibraryLock.wantedListReader)
+              wanted <- BuildManifest.read(
+                platform,
+                depsPath,
+                LibraryLock.wantedListReader
+              )
               exists <- platform.fileExists(lockPath)
               previous <-
                 if (exists)
                   // What the lock holds is kept trusted, so one that cannot
                   // be read is not replaced as if there were none.
-                  BuildManifest.read(platform, lockPath, LibraryLock.lockReader)
+                  BuildManifest
+                    .read(platform, lockPath, LibraryLock.lockReader)
                     .map(Some(_))
                     .adaptError { case error =>
                       CliException.Basic(
@@ -68,24 +80,36 @@ object LockCommand {
                 LibraryLocker.Request(wanted, corePath, previous, store)
               )
               selected <- moduleIOMonad.fromEither(
-                result.leftMap[Throwable](error => CliException.Basic(error.message, ExitCode.Error))
+                result.leftMap[Throwable](error =>
+                  CliException.Basic(error.message, ExitCode.Error)
+                )
               )
             } yield Bytes.fromUTF8String(selected.render)
 
-          val made = casPath.fold(platform.withTempPrefix("lock")(locked))(locked)
+          val made =
+            casPath.fold(platform.withTempPrefix("lock")(locked))(locked)
           lockMode match {
             case Mode.Write =>
               // First, so that an input given as the lock is reported as
               // that, and not as a lock that cannot be read.
               OutputPathChecks
-                .checkOutputFiles(platform, depsPath :: corePath.toList, List(lockPath)) *>
-                made.map(bytes => Output.AtomicFileSet(List(lockPath -> bytes)): Output[Path])
+                .checkOutputFiles(
+                  platform,
+                  depsPath :: corePath.toList,
+                  List(lockPath)
+                ) *>
+                made.map(bytes =>
+                  Output.AtomicFileSet(List(lockPath -> bytes)): Output[Path]
+                )
             case Mode.Check =>
               made.flatMap { bytes =>
                 platform.readBytes(lockPath).attempt.flatMap {
                   case Right(current) if current.sameBytes(bytes) =>
                     moduleIOMonad.pure(
-                      Output.Basic(Doc.text(show"$lockPath is up to date"), None): Output[Path]
+                      Output.Basic(
+                        Doc.text(show"$lockPath is up to date"),
+                        None
+                      ): Output[Path]
                     )
                   case _ =>
                     moduleIOMonad.raiseError[Output[Path]](

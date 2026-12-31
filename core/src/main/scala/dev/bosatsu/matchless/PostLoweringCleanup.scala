@@ -40,7 +40,11 @@ object PostLoweringCleanup {
       sinkBranchOnlyLets(reused)
 
     val simplified =
-      simplifyKnownConditions(testComparisonsDirectly(branchSunk), phase, topLevel)
+      simplifyKnownConditions(
+        testComparisonsDirectly(branchSunk),
+        phase,
+        topLevel
+      )
     SplitEnumProjections(simplified)
   }
 

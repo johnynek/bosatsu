@@ -10,20 +10,19 @@ import java.math.BigInteger
   * Matchless lowers `eq_Int64` and `cmp_Int64` to the builtin signed 64-bit
   * compare. Lowering and the Matchless cleanup fold `int_to_Int64` and
   * `int_low_bits_to_Int64` applied to an `Int` literal into a constant (see
-  * `literalConversion`), so the interpreter and every code generator
-  * receive an `Int64` constant. Before publishing each inlining summary,
-  * Matchless also folds the signed bounds, arithmetic, shifts and the
-  * conversion back to `Int` on known operands.
+  * `literalConversion`), so the interpreter and every code generator receive an
+  * `Int64` constant. Before publishing each inlining summary, Matchless also
+  * folds the signed bounds, arithmetic, shifts and the conversion back to `Int`
+  * on known operands.
   *
-  * These rewrites only look at the package and binding name. They agree
-  * with the runtimes only when `Int64` is an external type, which each
-  * backend stores directly as a 64-bit integer (the C runtime packs it into
-  * the `BValue`), and each rewritten name is an external with the core
-  * type.
+  * These rewrites only look at the package and binding name. They agree with
+  * the runtimes only when `Int64` is an external type, which each backend
+  * stores directly as a 64-bit integer (the C runtime packs it into the
+  * `BValue`), and each rewritten name is an external with the core type.
   *
-  * The compiler establishes that precondition as follows. Library builds
-  * reject `Bosatsu/` packages outside the core library, both in their own
-  * sources and in their dependencies. Loose compilation (`tool` commands,
+  * The compiler establishes that precondition as follows. Library builds reject
+  * `Bosatsu/` packages outside the core library, both in their own sources and
+  * in their dependencies. Loose compilation (`tool` commands,
   * `compile-packages` and `emit-c`) has no library identity. There, every
   * package named `Bosatsu/Num/Int64` must pass `checkPackage` when it is
   * type-checked from source (`PackageCustoms.assemble`) or decoded from an
@@ -31,14 +30,14 @@ import java.math.BigInteger
   * pass `checkInterface` when it is decoded (`ProtoConverter`). Interfaces
   * derived from a checked package need no further check.
   *
-  * These checks cover the Bosatsu declarations, not native code. Calls that
-  * are not rewritten, such as `int_low_bits_to_Int64(x)` with a non-literal
-  * `x` or `cmp_Int64` passed as a value, still run the external's native
-  * implementation. The rewrites therefore also assume that implementation
-  * keeps the standard runtime's representation and results. Each backend's
-  * built-in Int64 externals do. A provider that binds these symbols itself,
-  * as `emit-c` allows, must as well. Verifying that belongs to core-source
-  * identity checks, not to this object.
+  * These checks cover the Bosatsu declarations, not native code. Calls that are
+  * not rewritten, such as `int_low_bits_to_Int64(x)` with a non-literal `x` or
+  * `cmp_Int64` passed as a value, still run the external's native
+  * implementation. The rewrites therefore also assume that implementation keeps
+  * the standard runtime's representation and results. Each backend's built-in
+  * Int64 externals do. A provider that binds these symbols itself, as `emit-c`
+  * allows, must as well. Verifying that belongs to core-source identity checks,
+  * not to this object.
   *
   * Adding a case to `Intrinsic` adds it to both checks.
   */
@@ -83,23 +82,50 @@ object Int64Intrinsics {
         )
     // Folded during global inlining.
     case MinValue
-        extends Intrinsic(ReservedPackage.Int64.value("min_value_Int64"), int64Type)
+        extends Intrinsic(
+          ReservedPackage.Int64.value("min_value_Int64"),
+          int64Type
+        )
     case MaxValue
-        extends Intrinsic(ReservedPackage.Int64.value("max_value_Int64"), int64Type)
+        extends Intrinsic(
+          ReservedPackage.Int64.value("max_value_Int64"),
+          int64Type
+        )
     case Add
-        extends Intrinsic(ReservedPackage.Int64.value("add_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("add_Int64"),
+          binary(int64Type)
+        )
     case Sub
-        extends Intrinsic(ReservedPackage.Int64.value("sub_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("sub_Int64"),
+          binary(int64Type)
+        )
     case Mul
-        extends Intrinsic(ReservedPackage.Int64.value("mul_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("mul_Int64"),
+          binary(int64Type)
+        )
     case Div
-        extends Intrinsic(ReservedPackage.Int64.value("div_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("div_Int64"),
+          binary(int64Type)
+        )
     case Mod
-        extends Intrinsic(ReservedPackage.Int64.value("mod_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("mod_Int64"),
+          binary(int64Type)
+        )
     case ShiftLeft
-        extends Intrinsic(ReservedPackage.Int64.value("shift_left_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("shift_left_Int64"),
+          binary(int64Type)
+        )
     case ShiftRight
-        extends Intrinsic(ReservedPackage.Int64.value("shift_right_Int64"), binary(int64Type))
+        extends Intrinsic(
+          ReservedPackage.Int64.value("shift_right_Int64"),
+          binary(int64Type)
+        )
     case ShiftRightUnsigned
         extends Intrinsic(
           ReservedPackage.Int64.value("shift_right_unsigned_Int64"),
@@ -143,11 +169,11 @@ object Int64Intrinsics {
       else LiteralConversion.NoValue
 
   /** What `pack::name` applied to an `Int` literal evaluates to, when
-    * `pack::name` is a conversion intrinsic. Lowering folds a call it can
-    * see and the Matchless cleanup folds one that inlining exposes. Both
-    * fold through this function, so they cannot disagree. Looking up the
-    * name first lets a caller skip finding the argument's value for the
-    * many calls that are not conversions.
+    * `pack::name` is a conversion intrinsic. Lowering folds a call it can see
+    * and the Matchless cleanup folds one that inlining exposes. Both fold
+    * through this function, so they cannot disagree. Looking up the name first
+    * lets a caller skip finding the argument's value for the many calls that
+    * are not conversions.
     */
   def literalConversion(
       pack: PackageName,
@@ -156,7 +182,7 @@ object Int64Intrinsics {
     get(pack, name).flatMap {
       case Intrinsic.IntLowBitsToInt64 => Some(lowBitsOfLiteral)
       case Intrinsic.IntToInt64        => Some(checkedLiteral)
-      case _                          => None
+      case _                           => None
     }
 
   enum Violation derives CanEqual {
@@ -189,7 +215,8 @@ object Int64Intrinsics {
         case Violation.Int64NotExternal =>
           "Int64 must be declared `external type Int64`"
         case Violation.NotExternalDef(i) =>
-          val declaration = if (i.expectedType.sameAs(int64Type)) "external" else "external def"
+          val declaration =
+            if (i.expectedType.sameAs(int64Type)) "external" else "external def"
           s"${i.name.sourceCodeRepr} must be declared `$declaration` with type ${showType(i.expectedType)}"
         case Violation.WrongType(i, found) =>
           s"${i.name.sourceCodeRepr} must have type ${showType(i.expectedType)}, found ${showType(found)}"

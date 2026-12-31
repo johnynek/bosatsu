@@ -32,10 +32,10 @@ class MemoryMain[G[_]](
       .flatMap(runIn(_)(cmd))
       .map(_._2)
 
-  /** Run a command in a file system that outlives it. The state that comes
-    * back holds what the command wrote, such as the libraries it downloaded
-    * and its compile cache, so a later command can start from it. The output
-    * is not reported: what reporting would write is not in that state.
+  /** Run a command in a file system that outlives it. The state that comes back
+    * holds what the command wrote, such as the libraries it downloaded and its
+    * compile cache, so a later command can start from it. The output is not
+    * reported: what reporting would write is not in that state.
     */
   def runIn(state: MemoryMain.State)(
       cmd: List[String]
@@ -54,9 +54,9 @@ class MemoryMain[G[_]](
 object MemoryMain {
   type StateF[G[_]] = [A] =>> StateT[G, State, A]
 
-  /** A URI with this prefix names a file of the memory state, by its path,
-    * that stands for a remote artifact: `fetchHash` downloads from it. Any
-    * other URI goes to the platform's [[Remote]].
+  /** A URI with this prefix names a file of the memory state, by its path, that
+    * stands for a remote artifact: `fetchHash` downloads from it. Any other URI
+    * goes to the platform's [[Remote]].
     */
   val memoryUriPrefix: String = "memory:"
 
@@ -64,11 +64,12 @@ object MemoryMain {
     * file of its own state. A page that runs commands in an effect that can
     * wait, which `Either` cannot, would put the browser's network here.
     */
-  type Remote[G[_]] = String => G[Either[PlatformIO.FetchFailure, ImmutableBytes]]
+  type Remote[G[_]] =
+    String => G[Either[PlatformIO.FetchFailure, ImmutableBytes]]
 
   /** There is no network: a URI fails or answers by the words in it, which is
-    * how a test asks for a failure. One with `hash-mismatch` serves no bytes
-    * at all, which match no expected hash.
+    * how a test asks for a failure. One with `hash-mismatch` serves no bytes at
+    * all, which match no expected hash.
     */
   def simulatedRemote[G[_]](implicit G: Applicative[G]): Remote[G] =
     uri =>
@@ -272,7 +273,7 @@ object MemoryMain {
       val fileKeyHash: Hash[FileKey] = Hash[FileKey]
       def buildInfo: CompilerBuildInfo = compilerBuildInfo
 
-      private sealed trait PromiseState[+A]
+      sealed private trait PromiseState[+A]
       private object PromiseState {
         final case class Empty[A]() extends PromiseState[A]
         final case class Pending[A](run: F[A]) extends PromiseState[A]
@@ -280,7 +281,7 @@ object MemoryMain {
             extends PromiseState[A]
       }
 
-      private final class PromiseBox[A] {
+      final private class PromiseBox[A] {
         private var state: PromiseState[A] = PromiseState.Empty()
         def setPending(run: F[A]): Unit =
           state = PromiseState.Pending(run)
@@ -454,7 +455,9 @@ object MemoryMain {
               case Some(Right(MemoryMain.FileContent.Bytes(bytes))) =>
                 // Lenient like the disk platforms' readUtf8, so this does not
                 // use the strict Bytes.decodeUtf8: malformed input becomes U+FFFD.
-                moduleIOMonad.pure(new String(bytes.unsafeReadOnlyView, StandardCharsets.UTF_8))
+                moduleIOMonad.pure(
+                  new String(bytes.unsafeReadOnlyView, StandardCharsets.UTF_8)
+                )
               case other =>
                 moduleIOMonad.raiseError(
                   new Exception(s"expect String content, found: $other")
@@ -473,11 +476,15 @@ object MemoryMain {
                 moduleIOMonad.pure(Bytes.fromUTF8String(res))
               case Some(Right(MemoryMain.FileContent.Packages(packs))) =>
                 moduleIOMonad.fromTry(
-                  ProtoConverter.packagesToProto(packs).map(Bytes.fromMessage(_))
+                  ProtoConverter
+                    .packagesToProto(packs)
+                    .map(Bytes.fromMessage(_))
                 )
               case Some(Right(MemoryMain.FileContent.Interfaces(ifs))) =>
                 moduleIOMonad.fromTry(
-                  ProtoConverter.interfacesToProto(ifs).map(Bytes.fromMessage(_))
+                  ProtoConverter
+                    .interfacesToProto(ifs)
+                    .map(Bytes.fromMessage(_))
                 )
               case Some(Right(MemoryMain.FileContent.Lib(lib))) =>
                 moduleIOMonad.pure(Bytes.fromMessage(lib.arg))
@@ -528,20 +535,26 @@ object MemoryMain {
           paths: List[Path]
       ): F[(List[Package.Compiled], Boolean)] =
         StateT.get[G, MemoryMain.State].flatMap { files =>
-          paths.traverse(path => files.get(path).collect {
-            case Right(FileContent.Packages(packages)) => packages
-          }) match {
+          paths.traverse(path =>
+            files.get(path).collect {
+              case Right(FileContent.Packages(packages)) => packages
+            }
+          ) match {
             case Some(groups) => moduleIOMonad.pure((groups.flatten, false))
-            case None => super.readStandalonePackages(paths)
+            case None         => super.readStandalonePackages(paths)
           }
         }
 
-      override def readInterfaces(paths: List[Path]): F[List[Package.Interface]] =
+      override def readInterfaces(
+          paths: List[Path]
+      ): F[List[Package.Interface]] =
         StateT.get[G, MemoryMain.State].flatMap { files =>
           // In-memory fixtures can supply already decoded interfaces without
           // their source artifacts. Keep that fast path for existing callers.
           paths.traverse { path =>
-            files.get(path).collect { case Right(FileContent.Interfaces(ifs)) => ifs }
+            files.get(path).collect { case Right(FileContent.Interfaces(ifs)) =>
+              ifs
+            }
           } match {
             case Some(ready) => moduleIOMonad.pure(ready.flatten)
             case None        => super.readInterfaces(paths)
@@ -576,14 +589,17 @@ object MemoryMain {
         */
       def fetchBytes(uri: String): F[Either[PlatformIO.FetchFailure, Bytes]] =
         if (uri.startsWith(MemoryMain.memoryUriPrefix)) {
-          pathF(uri.stripPrefix(MemoryMain.memoryUriPrefix)).flatMap(readBytes).attempt.map {
-            _.leftMap { err =>
-              PlatformIO.FetchFailure.Network(
-                uri,
-                Option(err.getMessage).getOrElse(err.getClass.getName)
-              )
+          pathF(uri.stripPrefix(MemoryMain.memoryUriPrefix))
+            .flatMap(readBytes)
+            .attempt
+            .map {
+              _.leftMap { err =>
+                PlatformIO.FetchFailure.Network(
+                  uri,
+                  Option(err.getMessage).getOrElse(err.getClass.getName)
+                )
+              }
             }
-          }
         } else StateT.liftF(remote(uri))
 
       def fetchHash[A](
@@ -654,7 +670,7 @@ object MemoryMain {
             current.flatMap(_.withFile(path, FileContent.Bytes(bytes)))
           } match {
             case Some(next) => innerMonad.pure(next)
-            case None =>
+            case None       =>
               innerMonad.raiseError(
                 new Exception("could not publish complete output file set")
               )
@@ -693,7 +709,11 @@ object MemoryMain {
         moduleIOMonad.pure(Bytes.empty)
 
       def writeStdoutBytes(bytes: Bytes): F[Unit] =
-        writeStdout(Doc.text(new String(bytes.unsafeReadOnlyView, StandardCharsets.ISO_8859_1)))
+        writeStdout(
+          Doc.text(
+            new String(bytes.unsafeReadOnlyView, StandardCharsets.ISO_8859_1)
+          )
+        )
 
       def println(str: String): F[Unit] =
         writeStdout(Doc.text(str))

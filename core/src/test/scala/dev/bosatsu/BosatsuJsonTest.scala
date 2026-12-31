@@ -16,8 +16,10 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
       .withMaxDiscardRatio(10)
 
   private val jsonPackage = PackageName.parts("Bosatsu", "Json")
-  private val charSource = Predef.loadFileInCompile("test_workspace/Char.bosatsu")
-  private val optionSource = Predef.loadFileInCompile("test_workspace/Option.bosatsu")
+  private val charSource =
+    Predef.loadFileInCompile("test_workspace/Char.bosatsu")
+  private val optionSource =
+    Predef.loadFileInCompile("test_workspace/Option.bosatsu")
   private val float64Source =
     Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
   // Float64 imports it
@@ -124,7 +126,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
   private def callIntFunction(fn: Value, arg: Value): Int =
     fn.applyAll(NonEmptyList.one(arg)) match {
       case Value.VInt(value) => value.intValueExact()
-      case other              => fail(s"expected an Int result, got $other")
+      case other             => fail(s"expected an Int result, got $other")
     }
 
   private def callStringFunction(fn: Value, arg: Value): String =
@@ -160,14 +162,14 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
       Value.VInt(budget)
     )
 
-  private sealed trait JsonModel derives CanEqual
+  sealed private trait JsonModel derives CanEqual
   private case object NullModel extends JsonModel
-  private final case class BoolModel(value: Boolean) extends JsonModel
-  private final case class StringModel(value: String) extends JsonModel
-  private final case class IntModel(value: Int) extends JsonModel
-  private final case class FloatModel(value: Double) extends JsonModel
-  private final case class ArrayModel(items: List[JsonModel]) extends JsonModel
-  private final case class ObjectModel(
+  final private case class BoolModel(value: Boolean) extends JsonModel
+  final private case class StringModel(value: String) extends JsonModel
+  final private case class IntModel(value: Int) extends JsonModel
+  final private case class FloatModel(value: Double) extends JsonModel
+  final private case class ArrayModel(items: List[JsonModel]) extends JsonModel
+  final private case class ObjectModel(
       entries: List[(String, JsonModel)]
   ) extends JsonModel
 
@@ -176,22 +178,22 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
       case NullModel | BoolModel(_) | StringModel(_) | IntModel(_) |
           FloatModel(_) =>
         1
-      case ArrayModel(items) => 1 + items.iterator.map(nodeCount).sum
+      case ArrayModel(items)    => 1 + items.iterator.map(nodeCount).sum
       case ObjectModel(entries) =>
         1 + entries.iterator.map { case (_, child) => nodeCount(child) }.sum
     }
 
   private def expectedJsonString(value: String): String = {
     val escaped = value.iterator.map {
-      case '"'  => "\\\""
-      case '\\' => "\\\\"
-      case '\b' => "\\b"
-      case '\f' => "\\f"
-      case '\n' => "\\n"
-      case '\r' => "\\r"
-      case '\t' => "\\t"
+      case '"'          => "\\\""
+      case '\\'         => "\\\\"
+      case '\b'         => "\\b"
+      case '\f'         => "\\f"
+      case '\n'         => "\\n"
+      case '\r'         => "\\r"
+      case '\t'         => "\\t"
       case c if c < ' ' => f"\\u${c.toInt}%04x"
-      case c => c.toString
+      case c            => c.toString
     }.mkString
     s"\"$escaped\""
   }
@@ -204,12 +206,13 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
 
   private def expectedJson(value: JsonModel): String =
     value match {
-      case NullModel         => "null"
-      case BoolModel(value)  => if (value) "true" else "false"
-      case StringModel(text) => expectedJsonString(text)
-      case IntModel(number)  => number.toString
+      case NullModel          => "null"
+      case BoolModel(value)   => if (value) "true" else "false"
+      case StringModel(text)  => expectedJsonString(text)
+      case IntModel(number)   => number.toString
       case FloatModel(number) => expectedFloat(number)
-      case ArrayModel(items) => items.iterator.map(expectedJson).mkString("[", ",", "]")
+      case ArrayModel(items)  =>
+        items.iterator.map(expectedJson).mkString("[", ",", "]")
       case ObjectModel(entries) =>
         entries.iterator
           .map { case (key, child) =>
@@ -224,7 +227,7 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
   private def toBosatsuValue(value: JsonModel): Value =
     value match {
       // These variant indices follow the Json enum constructor order.
-      case NullModel => Value.SumValue(0, Value.UnitValue)
+      case NullModel        => Value.SumValue(0, Value.UnitValue)
       case BoolModel(value) =>
         Value.SumValue(
           1,
@@ -259,7 +262,18 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
       // Include escapes and supplementary code points, but exclude spellings
       // such as "NaN" that parse as non-finite floats by design.
       val special = Gen.oneOf(
-        "0", " ", "€", "👋", "\\", "\"", "\b", "\f", "\n", "\r", "\t", "\u0000"
+        "0",
+        " ",
+        "€",
+        "👋",
+        "\\",
+        "\"",
+        "\b",
+        "\f",
+        "\n",
+        "\r",
+        "\t",
+        "\u0000"
       )
       val part = Gen.frequency(3 -> Gen.alphaChar.map(_.toString), 2 -> special)
       Gen.listOfN(size, part).map(_.mkString).suchThat { text =>
@@ -273,7 +287,9 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
       2 -> Gen.oneOf(true, false).map(BoolModel(_)),
       2 -> genText.map(StringModel(_)),
       2 -> Gen.choose(-10000, 10000).map(IntModel(_)),
-      1 -> Gen.choose(-10000, 10000).map(value => FloatModel(value.toDouble / 10.0))
+      1 -> Gen
+        .choose(-10000, 10000)
+        .map(value => FloatModel(value.toDouble / 10.0))
     )
 
     if (depth == 0) scalar
@@ -282,13 +298,15 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
         Gen.listOfN(size, genJsonAt(depth - 1)).map(ArrayModel(_))
       }
       val obj = Gen.choose(0, 3).flatMap { size =>
-        Gen.listOfN(
-          size,
-          for {
-            key <- genText
-            value <- genJsonAt(depth - 1)
-          } yield key -> value
-        ).map(ObjectModel(_))
+        Gen
+          .listOfN(
+            size,
+            for {
+              key <- genText
+              value <- genJsonAt(depth - 1)
+            } yield key -> value
+          )
+          .map(ObjectModel(_))
       }
       Gen.frequency(6 -> scalar, 2 -> array, 2 -> obj)
     }
@@ -307,7 +325,9 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(testValue.failureCount, 0)
   }
 
-  property("string_to_Json recovers the independent model with surrounding whitespace") {
+  property(
+    "string_to_Json recovers the independent model with surrounding whitespace"
+  ) {
     forAllNoShrink(genJson) { model =>
       val text = expectedJson(model)
       callPublicParse(s"\t \n$text\r ") === toBosatsuValue(model).some
@@ -323,7 +343,9 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicParse(text.dropRight(2)), None)
   }
 
-  test("string_to_Json handles long whitespace and escape runs without growing the stack") {
+  test(
+    "string_to_Json handles long whitespace and escape runs without growing the stack"
+  ) {
     val padding = " \r\t\n" * 512
     val value = "a\"\\\n👋" * 512
     val text = expectedJsonString(value)
@@ -334,11 +356,14 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicParse(text.dropRight(1)), None)
   }
 
-  test("the parse budget covers one transition per code point plus the final check") {
-    List("0", "[0]", "[0,1,2]", "[[0],[1],[[2]]]", """{"":[0],"k":1}""").foreach { text =>
-      assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
-      assertEquals(callPublicParse(text + ","), None)
-    }
+  test(
+    "the parse budget covers one transition per code point plus the final check"
+  ) {
+    List("0", "[0]", "[0,1,2]", "[[0],[1],[[2]]]", """{"":[0],"k":1}""")
+      .foreach { text =>
+        assertEquals(callPublicParse(text).map(callPublicRender), Some(text))
+        assertEquals(callPublicParse(text + ","), None)
+      }
   }
 
   test("string_to_Json retains its explicit stack for deeply nested arrays") {
@@ -373,12 +398,17 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
 
   property("deferred node counting matches an independent occurrence model") {
     forAllNoShrink(genJson) { value =>
-      callIntFunction(nodeCountFunction, toBosatsuValue(value)) == nodeCount(value)
+      callIntFunction(nodeCountFunction, toBosatsuValue(value)) == nodeCount(
+        value
+      )
     }
   }
 
   test("counting includes each occurrence of a shared array row") {
-    assertEquals(callIntFunction(sharedRowsCountFunction, Value.UnitValue), 335001)
+    assertEquals(
+      callIntFunction(sharedRowsCountFunction, Value.UnitValue),
+      335001
+    )
   }
 
   test("counting 4,096 singleton arrays does not grow the call stack") {
@@ -388,7 +418,9 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     )
   }
 
-  property("computed render budgets complete generated values with stable output") {
+  property(
+    "computed render budgets complete generated values with stable output"
+  ) {
     forAllNoShrink(genJson) { model =>
       val value = toBosatsuValue(model)
       val budget = callIntFunction(renderBudgetFunction, value)
@@ -403,7 +435,9 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     }
   }
 
-  test("the reported repeated-row array renders completely beyond the old budget") {
+  test(
+    "the reported repeated-row array renders completely beyond the old budget"
+  ) {
     val value = callZeroArgFunction(sharedRowsValueFunction)
     val rowText = List.fill(334)("null").mkString("[", ",", "]")
     val expected = List.fill(1000)(rowText).mkString("[", ",", "]")
@@ -427,13 +461,17 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
     assertEquals(callPublicRender(value), expected)
   }
 
-  test("rendering a wide array preserves every item without growing the call stack") {
+  test(
+    "rendering a wide array preserves every item without growing the call stack"
+  ) {
     // Distinct values also catch accidental reversal by the task builder.
     val model = ArrayModel(List.tabulate(4096)(IntModel(_)))
     assertEquals(callPublicRender(toBosatsuValue(model)), expectedJson(model))
   }
 
-  test("rendering a wide object preserves entry order without growing the call stack") {
+  test(
+    "rendering a wide object preserves entry order without growing the call stack"
+  ) {
     val model = ObjectModel(List.tabulate(4096) { index =>
       s"key${index % 7}" -> IntModel(index)
     })

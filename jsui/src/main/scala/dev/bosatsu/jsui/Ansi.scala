@@ -40,8 +40,8 @@ object Ansi {
         case _ => Segment(style, text) :: newestFirst
       }
 
-  /** The text with its color codes taken out, as runs of one style each. No
-    * two neighbors have the same style.
+  /** The text with its color codes taken out, as runs of one style each. No two
+    * neighbors have the same style.
     */
   def parse(str: String): List[Segment] = {
     val start: (List[Segment], Style, Int) = (Nil, Style.Plain, 0)

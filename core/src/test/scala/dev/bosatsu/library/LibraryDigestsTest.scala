@@ -57,13 +57,23 @@ class LibraryDigestsTest extends munit.FunSuite {
     assertEquals(
       check(blake3.toIdent, s"sha256:$wrong"),
       Left(
-        LibraryDigestError.PinMismatch("demo", PinKind.Sha256, wrong, sha256.hex)
+        LibraryDigestError.PinMismatch(
+          "demo",
+          PinKind.Sha256,
+          wrong,
+          sha256.hex
+        )
       )
     )
     assertEquals(
       check(s"blake3:$wrong", sha256.toIdent),
       Left(
-        LibraryDigestError.PinMismatch("demo", PinKind.Blake3, wrong, blake3.hex)
+        LibraryDigestError.PinMismatch(
+          "demo",
+          PinKind.Blake3,
+          wrong,
+          blake3.hex
+        )
       )
     )
     assertEquals(check(), Left(LibraryDigestError.NoPins("demo")))
@@ -73,13 +83,20 @@ class LibraryDigestsTest extends munit.FunSuite {
     )
     assertEquals(
       check(blake3.toIdent, "sha256:abc"),
-      Left(LibraryDigestError.MalformedPin("demo", PinKind.Sha256, "sha256:abc"))
+      Left(
+        LibraryDigestError.MalformedPin("demo", PinKind.Sha256, "sha256:abc")
+      )
     )
     // the same check on digests that are already at hand
     assertEquals(
       LibraryDigests.checkPins("demo", List(s"sha256:$wrong"), blake3, sha256),
       Left(
-        LibraryDigestError.PinMismatch("demo", PinKind.Sha256, wrong, sha256.hex)
+        LibraryDigestError.PinMismatch(
+          "demo",
+          PinKind.Sha256,
+          wrong,
+          sha256.hex
+        )
       )
     )
   }
@@ -94,7 +111,11 @@ class LibraryDigestsTest extends munit.FunSuite {
     assertEquals(
       LibraryDigests.checkPins("demo", List(sha256.toIdent), unproven),
       Left(
-        LibraryDigestError.UncheckedPin("demo", PinKind.Sha256, notArtifactBytes)
+        LibraryDigestError.UncheckedPin(
+          "demo",
+          PinKind.Sha256,
+          notArtifactBytes
+        )
       )
     )
   }
@@ -109,9 +130,11 @@ class LibraryDigestsTest extends munit.FunSuite {
         "no supported expected hashes were supplied for demo",
       LibraryDigestError.MalformedPin("demo", PinKind.Sha256, "sha256:abc") ->
         "malformed sha256 hash 'sha256:abc' for demo",
-      LibraryDigestError.PinMismatch("demo", PinKind.Blake3, wrong, blake3.hex) ->
+      LibraryDigestError
+        .PinMismatch("demo", PinKind.Blake3, wrong, blake3.hex) ->
         s"blake3 pin mismatch for demo: expected $wrong, actual ${blake3.hex}",
-      LibraryDigestError.UncheckedPin("demo", PinKind.Sha256, notArtifactBytes) ->
+      LibraryDigestError
+        .UncheckedPin("demo", PinKind.Sha256, notArtifactBytes) ->
         s"cannot check the sha256 pin for demo: encoding the library again gives ${blake3.toIdent}, not its blake3:$wrong"
     )
     messages.foreach { case (error, message) =>

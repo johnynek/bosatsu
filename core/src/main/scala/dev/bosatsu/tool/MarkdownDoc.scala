@@ -35,7 +35,7 @@ object MarkdownDoc {
     case Private
   }
 
-  private final case class LinkContext(
+  final private case class LinkContext(
       packageBaseUrls: Map[PackageName, String],
       localPackages: Set[PackageName],
       remoteDocLinksHtml: Boolean,
@@ -434,7 +434,10 @@ object MarkdownDoc {
     parts.init ::: ((parts.last + extension) :: Nil)
   }
 
-  private def relativePath(fromDir: List[String], toPath: List[String]): String = {
+  private def relativePath(
+      fromDir: List[String],
+      toPath: List[String]
+  ): String = {
     val commonPrefix = fromDir
       .zip(toPath)
       .takeWhile { case (from, to) => from == to }
@@ -460,7 +463,7 @@ object MarkdownDoc {
             linkContext.remoteDocLinksHtml
           ).mkString("/")
         show"$baseUrl/$docPath"
-      case None          =>
+      case None =>
         relativePath(fromPackage.parts.toList.init, packageDocParts(toPackage))
     }
 
@@ -472,7 +475,8 @@ object MarkdownDoc {
   ): String = {
     val anchor = typeAnchorId(typeName)
     if (typePackage == currentPackage) show"#$anchor"
-    else show"${packageDocHref(currentPackage, typePackage, linkContext)}#$anchor"
+    else
+      show"${packageDocHref(currentPackage, typePackage, linkContext)}#$anchor"
   }
 
   private def fenced(language: String, content: Doc): Doc =
@@ -500,7 +504,8 @@ object MarkdownDoc {
           case typeConst @ Type.Const.Defined(typePackage, typeName)
               if !fnTypeRegex.matches(typeName.asString) =>
             val label =
-              TypeRenderer.typeNamePrefix(typePackage, typeName, ctx) + typeName.asString
+              TypeRenderer
+                .typeNamePrefix(typePackage, typeName, ctx) + typeName.asString
             val href =
               Option.when(linkContext.hasTypeEntry(typeConst))(
                 typeHref(
@@ -760,7 +765,9 @@ object MarkdownDoc {
                   }
                 }
               Some(
-                Doc.text("#### Constructors") + Doc.hardLine + Doc.hardLine + Doc
+                Doc.text(
+                  "#### Constructors"
+                ) + Doc.hardLine + Doc.hardLine + Doc
                   .intercalate(Doc.hardLine, ctorItems)
               )
           }
@@ -1050,7 +1057,8 @@ object MarkdownDoc {
   }
 
   /** One page for each of `packages`. `interfaces` are the packages that they
-    * were compiled against, whose exports decide which types a page can link to.
+    * were compiled against, whose exports decide which types a page can link
+    * to.
     */
   def generate[F[_], Path](
       platformIO: PlatformIO[F, Path],

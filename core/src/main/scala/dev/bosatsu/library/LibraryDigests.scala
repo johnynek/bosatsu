@@ -11,8 +11,8 @@ import dev.bosatsu.hashing.{Algo, HashValue, Hashed}
   */
 private[bosatsu] enum LibraryDigestError derives CanEqual {
 
-  /** Encoding the library again does not give the hash it was read with, so
-    * the bytes of its artifact are not known.
+  /** Encoding the library again does not give the hash it was read with, so the
+    * bytes of its artifact are not known.
     */
   case NotArtifactBytes(
       readWith: Algo.WithAlgo[HashValue],
@@ -71,6 +71,7 @@ final private[bosatsu] case class LibraryDigests(
     blake3: HashValue[Algo.Blake3],
     sha256: HashValue[Algo.Sha256]
 ) {
+
   /** Both digests as pins: BLAKE3, then SHA-256. */
   def hashes: NonEmptyList[Algo.WithAlgo[HashValue]] =
     NonEmptyList.of[Algo.WithAlgo[HashValue]](
@@ -162,8 +163,8 @@ private[bosatsu] object LibraryDigests {
       }
 
   /** Every BLAKE3 or SHA-256 pin must match and there must be at least one.
-    * Pins of other kinds are skipped. `actual` gives the artifact's digest of
-    * a kind, or says why it is not known.
+    * Pins of other kinds are skipped. `actual` gives the artifact's digest of a
+    * kind, or says why it is not known.
     */
   private def checkPinsWith(
       path: String,

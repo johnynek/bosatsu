@@ -61,7 +61,9 @@ private[bosatsu] object MatchlessShowLaws extends munit.Assertions {
                   (name, tree)
                 ) =>
               exact(binder, MatchlessEdn.bindable(name))
-              exact(read(pack.exprCodec.decode(body)), tree)(using pack.originEq)
+              exact(read(pack.exprCodec.decode(body)), tree)(using
+                pack.originEq
+              )
               exact(body, pack.exprCodec.encode(tree))
             case (entry, _) => fail(s"invalid Matchless definition: $entry")
           }
