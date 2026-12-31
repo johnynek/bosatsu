@@ -509,16 +509,14 @@ main = mk
         |
         |from Bosatsu/Num/Int64 import Int64
         |
-        |export Array, dotf_Array, foldl_with_index_Array, get_or_else_Array, map_with_index_Array, length_Array, sumf_Array, tabulate_Array, zip_sumf_Array
+        |export Array, foldl_with_index_Array, get_map_Array, map_with_index_Array, length_Array, tabulate_Array, zip_sumf_Array
         |exposes Bosatsu/Num/Int64
         |
         |external type Array[a: +*]
-        |external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
         |external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
-        |external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+        |external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
         |external def map_with_index_Array[a, b](ary: Array[a], fn: (a, Int64) -> b) -> Array[b]
         |external def length_Array[a](ary: Array[a]) -> Int64
-        |external def sumf_Array(ary: Array[Float64]) -> Float64
         |external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
         |external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
         |""".stripMargin,
@@ -534,12 +532,10 @@ main = mk
         |
         |from Bosatsu/Array import (
         |  Array,
-        |  dotf_Array,
         |  foldl_with_index_Array,
-        |  get_or_else_Array,
+        |  get_map_Array,
         |  map_with_index_Array,
         |  length_Array,
-        |  sumf_Array,
         |  tabulate_Array,
         |  zip_sumf_Array,
         |)
@@ -549,7 +545,7 @@ main = mk
         |  tabulate_Array(n, _ -> 0)
         |
         |def miss(xs: Array[Int], idx: Int64):
-        |  get_or_else_Array(xs, idx, _ -> 0)
+        |  get_map_Array(xs, idx, _ -> 0, x -> x)
         |
         |def size_only(xs: Array[Int]):
         |  length_Array(xs)
@@ -561,7 +557,7 @@ main = mk
         |  map_with_index_Array(xs, (x, _) -> x)
         |
         |def float_ops(xs: Array[Float64], ys: Array[Float64]):
-        |  (sumf_Array(xs), dotf_Array(xs, ys), zip_sumf_Array(xs, ys, (_, _) -> 0.0))
+        |  (zip_sumf_Array(xs, xs, (x, _) -> x), zip_sumf_Array(xs, ys, mulf))
         |
         |main = (build, miss, size_only, indexed, mapped, float_ops)
         |""".stripMargin,
@@ -597,10 +593,16 @@ main = mk
       assert(miss.contains("return (lambda"), miss)
       assert(miss.contains("(___bidx0)"), miss)
       assert(
-        floatOps.contains("___v13 = ___v13 + (___v11 * ___v8[___v9 + ___v12])"),
+        floatOps.contains("___v4 = ___v4 + ___v0[___v1 + ___v3]"),
         floatOps
       )
-      assert(floatOps.contains("return (___v5, ___v14, ___v18)"), floatOps)
+      assert(
+        floatOps.contains(
+          "___v12 = ___v12 + (___v6[___v7 + ___v11] * ___v8[___v9 + ___v11])"
+        ),
+        floatOps
+      )
+      assert(floatOps.contains("return (___v5, ___v13)"), floatOps)
       assertEquals(deadPythonTemps(build), Set.empty, build)
       assertEquals(deadPythonTemps(indexed), Set.empty, indexed)
       assertEquals(deadPythonTemps(mapped), Set.empty, mapped)

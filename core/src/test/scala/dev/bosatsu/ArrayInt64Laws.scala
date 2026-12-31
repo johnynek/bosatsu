@@ -101,7 +101,7 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
   private def int64Index(value: Long): Value =
     VInt64(value)
 
-  test("insert, remove and append match a Vector model and leave the input alone") {
+  test("insert and remove match a Vector model and leave the input alone") {
     forAll(genUpdateCase) { case (values, start, end, idx, item) =>
       val sliced =
         PredefImpl.slice_Array(intArray(values), int64(start), int64(end))
@@ -111,7 +111,13 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
       val inserted =
         PredefImpl.insert_or_self_Array(sliced, int64Index(idx), itemValue)
       val removed = PredefImpl.remove_or_self_Array(sliced, int64Index(idx))
-      val appended = PredefImpl.append_Array(sliced, itemValue)
+      // append_Array is an insert at the length
+      val appended =
+        PredefImpl.insert_or_self_Array(
+          sliced,
+          int64Index(visible.length.toLong),
+          itemValue
+        )
 
       // The length itself is a valid place to insert, but not to remove.
       val insertExpected =
@@ -268,25 +274,22 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
           leftSlice.zip(rightSlice).foldLeft(0.0) { case (acc, (l, r)) =>
             acc + (l * r)
           }
-        val zipSumExpected = dotExpected
 
-        assertEquals(floatValue(PredefImpl.sumf_Array(left)), sumExpected)
-        assertEquals(floatValue(PredefImpl.sumsqf_Array(left)), sumsqExpected)
-        assertEquals(floatValue(PredefImpl.dotf_Array(left, right)), dotExpected)
-        assertEquals(
+        // sumf_Array, sumsqf_Array and dotf_Array are these three calls
+        def zipSum(right: Value)(fn: (Double, Double) => Double): Double =
           floatValue(
             PredefImpl.zip_sumf_Array(
               left,
               right,
               FnValue { args =>
-                val l = floatValue(args.head)
-                val r = floatValue(args.tail.head)
-                VFloat(l * r)
+                VFloat(fn(floatValue(args.head), floatValue(args.tail.head)))
               }
             )
-          ),
-          zipSumExpected
-        )
+          )
+
+        assertEquals(zipSum(left)((l, _) => l), sumExpected)
+        assertEquals(zipSum(left)(_ * _), sumsqExpected)
+        assertEquals(zipSum(right)(_ * _), dotExpected)
       }
   }
 }

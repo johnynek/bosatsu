@@ -35,7 +35,9 @@ class ArrayUpdatesTest(unittest.TestCase):
                         args["item"] = producer("item", 8)
                     with patch.object(ProgExt, "int64_to_Int", wraps=ProgExt.int64_to_Int) as unbox:
                         result = update(*args.values())
-                        self.assertEqual(unbox.call_count, int(indexed))
+                        # push inserts at the length, so it unboxes one
+                        # index as the other three do.
+                        self.assertEqual(unbox.call_count, 1)
                     self.assertEqual(calls, list(args))
                     if index == 1:
                         self.assertEqual(result, (expected, 0, len(expected)))

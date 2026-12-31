@@ -694,9 +694,6 @@ def or_Int64(left, right):
 def xor_Int64(left, right):
     return _box_int64(_expect_int64(left) ^ _expect_int64(right))
 
-def not_Int64(value):
-    return _box_int64(~_expect_int64(value))
-
 def shift_left_Int64(value, count):
     return _box_int64(_shift_left_int64(_expect_int64(value), _expect_int64(count)))
 
@@ -829,12 +826,6 @@ def int_Array_to_Bytes(ints):
         return empty_Bytes
     return _BosatsuBytes(data, 0, len(data))
 
-def bytes_to_Int_List(bytes_value):
-    b = _as_bosatsu_bytes(bytes_value)
-    if b is None:
-        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    return py_to_bosatsu_list(list(_bytes_view_slice(b)))
-
 def bytes_to_Int_Array(bytes_value):
     b = _as_bosatsu_bytes(bytes_value)
     if b is None:
@@ -885,15 +876,6 @@ def get_map_Bytes(bytes_value, idx, default, fn):
     i = _expect_int64(idx)
     if 0 <= i < b.length:
         return fn(_BYTE_INT64[b.data[b.offset + i]])
-    return default(idx)
-
-def get_or_else_Bytes(bytes_value, idx, default):
-    b = _as_bosatsu_bytes(bytes_value)
-    if b is None:
-        raise ValueError(f"invalid Bytes value: {bytes_value!r}")
-    i = _expect_int64(idx)
-    if 0 <= i < b.length:
-        return _BYTE_INT64[b.data[b.offset + i]]
     return default(idx)
 
 # The `width` bytes that start at idx as one number, or None when they are

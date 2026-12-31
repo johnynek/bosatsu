@@ -2927,7 +2927,7 @@ def test_mixed_emit_worker(
         # entry point. Both selectors use this same resolver boundary and
         # must preserve their previous outputs on rejection.
         valid_alias = str(prog_provider["symbols"][0]["c_symbol"])
-        predef_symbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
+        predef_symbol = "bsts_glob_Bosatsu_l_Predef_l_popcount__Int"
         for name, command, outputs, request_id, symbol, owner in (
             ("mixed-program-predef-symbol", program_command, program_outputs, 716,
              predef_symbol, "implicit Predef runtime"),

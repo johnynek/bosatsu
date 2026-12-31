@@ -525,7 +525,7 @@ external def xor_Int(a: Int, b: Int) -> Int
 
 # Returns `a` with every bit flipped. In two's complement that is `-a - 1`,
 # so `not_Int(0)` is `-1`.
-external def not_Int(a: Int) -> Int
+def not_Int(a: Int) -> Int: sub(-1, a)
 
 # Returns the number of bits of `a` that differ from its sign bit. That is
 # the number of one bits if `a >= 0` and the number of zero bits if `a < 0`.
@@ -683,12 +683,18 @@ external def rpartition_String(arg: String, sep: String) -> Option[(String, Stri
 # If this returns `Some((h, t))`, then `h` is exactly one code point, `t` is
 # the rest of the string and `arg` equals
 # `concat_all_String([char_to_String(h), t])`.
-external def uncons_String(arg: String) -> Option[(Char, String)]
+def uncons_String(arg: String) -> Option[(Char, String)]:
+  match arg:
+    case "$.{h}${t}": Some((h, t))
+    case _: None
 
 # Returns `arg` without its first character, or `""` if `arg` is empty. This
 # is the second item of `uncons_String(arg)`, without the cost of building
 # the `Option` and the tuple.
-external def tail_or_empty_String(arg: String) -> String
+def tail_or_empty_String(arg: String) -> String:
+  match arg:
+    case "$.{_}${t}": t
+    case _: ""
 
 # Returns `i` in base 10, with a leading `-` if it is negative and no
 # leading zeros. `string_to_Int` turns the result back into `Some(i)`.

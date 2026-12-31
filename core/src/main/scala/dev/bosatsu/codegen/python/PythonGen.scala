@@ -1452,15 +1452,6 @@ object PythonGen {
           }
       }
 
-      private val intBitsToFloatFn: List[ValueLike] => Env[ValueLike] = {
-        input =>
-          structModule.flatMap { struct =>
-            Env.onLast(input.head) { arg =>
-              unsignedBits64ToFloat(struct, arg)
-            }
-          }
-      }
-
       private val intBits32ToFloatFn: List[ValueLike] => Env[ValueLike] = {
         input =>
           structModule.flatMap { struct =>
@@ -1709,14 +1700,15 @@ object PythonGen {
 
       // An array update reads the array in its bounds check, the copy
       // and the miss branch. Evaluate every operand once, in source order,
-      // including the new item on a miss. Unbox an index only once too.
-      private def arrayUpdateArgs(input: List[ValueLike], indexed: Boolean)(
+      // including the new item on a miss. The index is the second operand:
+      // unbox it only once too.
+      private def arrayUpdateArgs(input: List[ValueLike])(
           fn: List[Code.Ident] => Env[ValueLike]
       ): Env[ValueLike] =
         for {
           args <- input.traverse(_ => Env.newAssignableVar)
           setup <- args.zip(input).zipWithIndex.traverse {
-            case ((name, arg), 1) if indexed =>
+            case ((name, arg), 1) =>
               Env.onLastM(arg)(unboxInt64).map(value => name := value)
             case ((name, arg), _) => Env.pure(name := arg)
           }
@@ -1946,16 +1938,6 @@ object PythonGen {
                 Env.onLast2(input.head, input.tail.head)(
                   _.eval(Code.Const.BitwiseXor, _)
                 )
-              },
-              2
-            )
-          ),
-          (
-            PredefName.value("not_Int"),
-            (
-              {
-                // leverage not(x) == -1 - x
-                input => Env.onLast(input.head)(Code.fromInt(-1).evalMinus(_))
               },
               2
             )
@@ -2263,38 +2245,6 @@ object PythonGen {
               2
             )
           ),
-          (
-            PredefNames.uncons_String,
-            (
-              { input =>
-                Env.onLast(input.head) { str =>
-                  val success = Code.MakeTuple(
-                    Code.fromInt(1) ::
-                      Code.MakeTuple(
-                        str.get(0) ::
-                          Code.SelectRange(str, Some(Code.Const.One), None) ::
-                          Nil
-                      ) ::
-                      Nil
-                  )
-                  val fail = Code.MakeTuple(Code.fromInt(0) :: Nil)
-                  Code.Ternary(success, str, fail)
-                }
-              },
-              1
-            )
-          ),
-          (
-            PredefNames.tail_or_empty_String,
-            (
-              { input =>
-                Env.onLast(input.head) { str =>
-                  Code.SelectRange(str, Some(Code.Const.One), None)
-                }
-              },
-              1
-            )
-          ),
           (PredefNames.cmp_String, (cmpStringFn, 2))
         )
 
@@ -2383,40 +2333,6 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("array_to_List"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, res) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary),
-                        idx := (offset + size).evalMinus(Code.Const.One),
-                        res := emptyList,
-                        Code.While(
-                          !(idx :< offset),
-                          Code.block(
-                            res := consList(selectItem(data, idx), res),
-                            idx := idx.evalMinus(Code.Const.One)
-                          )
-                        )
-                      )
-                      .withValue(res)
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
             ReservedPackage.Array.value("length_Array"),
             (
               { input =>
@@ -2458,9 +2374,11 @@ object PythonGen {
                           arrayData(ary),
                           arrayOffset(ary).evalPlus(idx1)
                         )
+                      // default takes the Int64, not the Python int
+                      // that indexes the tuple
                       Code.IfElse(
                         NonEmptyList.one((valid, fn(item))),
-                        default(idx1)
+                        default(idx)
                       )
                     }
                   case other =>
@@ -2472,37 +2390,6 @@ object PythonGen {
                 }
               },
               4
-            )
-          ),
-          (
-            ReservedPackage.Array.value("get_or_else_Array"),
-            (
-              { input =>
-                Env.onLastsM(input) {
-                  case ary :: idx :: default :: Nil =>
-                    unboxInt64(idx).map { idx1 =>
-                      val valid =
-                        (!(idx1 :< Code.Const.Zero))
-                          .evalAnd(idx1 :< arrayLen(ary))
-                      val item =
-                        selectItem(
-                          arrayData(ary),
-                          arrayOffset(ary).evalPlus(idx1)
-                        )
-                      Code.IfElse(
-                        NonEmptyList.one((valid, item)),
-                        default(idx)
-                      )
-                    }
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected arity 3 got: $other"
-                    )
-                  // $COVERAGE-ON$
-                }
-              },
-              3
             )
           ),
           (
@@ -3067,187 +2954,10 @@ object PythonGen {
             )
           ),
           (
-            ReservedPackage.Array.value("sumf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, acc) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary)
-                      )
-                      .withValue(
-                        Code.IfElse(
-                          NonEmptyList.one(
-                            (
-                              size :> Code.Const.Zero,
-                              Code
-                                .block(
-                                  idx := Code.Const.One,
-                                  acc := selectItem(data, offset),
-                                  Code.While(
-                                    idx :< size,
-                                    Code.block(
-                                      acc := acc.evalPlus(
-                                        selectItem(data, offset.evalPlus(idx))
-                                      ),
-                                      idx := idx + 1
-                                    )
-                                  )
-                                )
-                                .withValue(acc)
-                            )
-                          ),
-                          Code.PyFloat(0.0)
-                        )
-                      )
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
-            ReservedPackage.Array.value("sumsqf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap { case (data, offset, size, idx, acc, item) =>
-                  Env.onLast(input.head) { ary =>
-                    Code
-                      .block(
-                        data := arrayData(ary),
-                        offset := arrayOffset(ary),
-                        size := arrayLen(ary)
-                      )
-                      .withValue(
-                        Code.IfElse(
-                          NonEmptyList.one(
-                            (
-                              size :> Code.Const.Zero,
-                              Code
-                                .block(
-                                  item := selectItem(data, offset),
-                                  idx := Code.Const.One,
-                                  acc := item.evalTimes(item),
-                                  Code.While(
-                                    idx :< size,
-                                    Code.block(
-                                      item := selectItem(data, offset.evalPlus(idx)),
-                                      acc := acc.evalPlus(item.evalTimes(item)),
-                                      idx := idx + 1
-                                    )
-                                  )
-                                )
-                                .withValue(acc)
-                            )
-                          ),
-                          Code.PyFloat(0.0)
-                        )
-                      )
-                  }
-                }
-              },
-              1
-            )
-          ),
-          (
-            ReservedPackage.Array.value("dotf_Array"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).tupled.flatMap {
-                  case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, item, rightSize) =>
-                    Env.onLasts(input) {
-                      case left :: right :: Nil =>
-                        val leftSize = arrayLen(left)
-                        val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
-                        Code
-                          .block(
-                            leftData := arrayData(left),
-                            leftOffset := arrayOffset(left),
-                            rightData := arrayData(right),
-                            rightOffset := arrayOffset(right),
-                            rightSize := arrayLen(right),
-                            pairLen := minSize
-                          )
-                          .withValue(
-                            Code.IfElse(
-                              NonEmptyList.one(
-                                (
-                                  pairLen :> Code.Const.Zero,
-                                  Code
-                                    .block(
-                                      item := selectItem(leftData, leftOffset),
-                                      idx := Code.Const.One,
-                                      acc := item.evalTimes(
-                                        selectItem(rightData, rightOffset)
-                                      ),
-                                      Code.While(
-                                        idx :< pairLen,
-                                        Code.block(
-                                          item := selectItem(
-                                            leftData,
-                                            leftOffset.evalPlus(idx)
-                                          ),
-                                          acc := acc.evalPlus(
-                                            item.evalTimes(
-                                              selectItem(
-                                                rightData,
-                                                rightOffset.evalPlus(idx)
-                                              )
-                                            )
-                                          ),
-                                          idx := idx + 1
-                                        )
-                                      )
-                                    )
-                                    .withValue(acc)
-                                )
-                              ),
-                              Code.PyFloat(0.0)
-                            )
-                          )
-                      case other =>
-                        // $COVERAGE-OFF$
-                        throw new IllegalStateException(
-                          s"expected arity 2 got: $other"
-                        )
-                      // $COVERAGE-ON$
-                    }
-                }
-              },
-              2
-            )
-          ),
-          (
             ReservedPackage.Array.value("set_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: value :: Nil =>
                     updatedArrayCopy(ary, size => size) { copied =>
                       selectItem(copied, idx) := value
@@ -3272,7 +2982,7 @@ object PythonGen {
             ReservedPackage.Array.value("insert_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: value :: Nil =>
                     updatedArrayCopy(ary, _ + 1) { copied =>
                       listMethod(copied, "insert", idx, value)
@@ -3298,7 +3008,7 @@ object PythonGen {
             ReservedPackage.Array.value("remove_or_self_Array"),
             (
               { input =>
-                arrayUpdateArgs(input, indexed = true) {
+                arrayUpdateArgs(input) {
                   case ary :: idx :: Nil =>
                     updatedArrayCopy(ary, _.evalMinus(Code.Const.One)) { copied =>
                       listMethod(copied, "pop", idx)
@@ -3307,26 +3017,6 @@ object PythonGen {
                         (!(idx :< Code.Const.Zero))
                           .evalAnd(idx :< arrayLen(ary))
                       Code.IfElse(NonEmptyList.one((valid, updated)), ary)
-                    }
-                  case other =>
-                    // $COVERAGE-OFF$
-                    throw new IllegalStateException(
-                      s"expected arity 2 got: $other"
-                    )
-                  // $COVERAGE-ON$
-                }
-              },
-              2
-            )
-          ),
-          (
-            ReservedPackage.Array.value("append_Array"),
-            (
-              { input =>
-                arrayUpdateArgs(input, indexed = false) {
-                  case ary :: value :: Nil =>
-                    updatedArrayCopy(ary, _ + 1) { copied =>
-                      listMethod(copied, "append", value)
                     }
                   case other =>
                     // $COVERAGE-OFF$
@@ -3555,7 +3245,6 @@ object PythonGen {
       val floatResults
           : Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
-          (ReservedPackage.Float64.value("abs"), (unaryMath("fabs"), 1)),
           (ReservedPackage.Float64.value("acos"), (acosFn, 1)),
           (ReservedPackage.Float64.value("asin"), (asinFn, 1)),
           (ReservedPackage.Float64.value("atan"), (unaryMath("atan"), 1)),
@@ -3578,11 +3267,6 @@ object PythonGen {
             ReservedPackage.Float64.value("copysign"),
             (binaryMath("copysign"), 2)
           ),
-          (ReservedPackage.Float64.value("is_nan"), (unaryMath("isnan"), 1)),
-          (
-            ReservedPackage.Float64.value("is_infinite"),
-            (unaryMath("isinf"), 1)
-          ),
           (
             ReservedPackage.Float64.value("float64_to_String"),
             (floatToStringFn, 1)
@@ -3590,10 +3274,6 @@ object PythonGen {
           (
             ReservedPackage.Float64.value("string_to_Float64"),
             (stringToFloatFn, 1)
-          ),
-          (
-            ReservedPackage.Float64.value("int_bits_to_Float64"),
-            (intBitsToFloatFn, 1)
           ),
           (
             ReservedPackage.Float64.value("float64_bits_to_Int"),

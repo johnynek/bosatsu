@@ -117,7 +117,6 @@ class PythonGenTest extends munit.ScalaCheckSuite {
       "and_Int64",
       "or_Int64",
       "xor_Int64",
-      "not_Int64",
       "shift_left_Int64",
       "shift_right_Int64",
       "shift_right_unsigned_Int64",
@@ -320,9 +319,6 @@ class PythonGenTest extends munit.ScalaCheckSuite {
 |
 |def xor_Int64(left, right):
 |    return _norm(long(left) ^ long(right))
-|
-|def not_Int64(value):
-|    return _norm(~long(value))
 |
 |def shift_left_Int64(value, count):
 |    return _shift_left(value, count)

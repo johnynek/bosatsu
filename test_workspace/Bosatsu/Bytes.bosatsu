@@ -87,10 +87,6 @@ external def int_List_to_Bytes(ints: List[Int]) -> Bytes
 external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
 
 # Returns the value of each byte of `bytes`, in order. Every item is from 0
-# through 255, and `int_List_to_Bytes` turns the result back into `bytes`.
-external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
-
-# Returns the value of each byte of `bytes`, in order. Every item is from 0
 # through 255, and `int_Array_to_Bytes` turns the result back into `bytes`.
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
 
@@ -122,7 +118,8 @@ external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn:
 # Returns the byte of `bytes` at `idx`, from 0 through 255, or
 # `default(idx)` if `idx` is out of range. `default` is called only in that
 # case. Use `get_or_Bytes` when the fallback is a value you already have.
-external def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
+def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64:
+  get_map_Bytes(bytes, idx, default, byte -> byte)
 
 # Returns the byte of `bytes` at `idx`, from 0 through 255, or `default` if
 # `idx` is out of range. A `default` outside that range, such as `-1i64`,
@@ -207,6 +204,11 @@ external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
 # Returns the result that includes every byte, or `init` if `bytes` is
 # empty.
 external def foldr_Bytes[a](bytes: Bytes, fn: (Int64, a) -> a, init: a) -> a
+
+# Returns the value of each byte of `bytes`, in order. Every item is from 0
+# through 255, and `int_List_to_Bytes` turns the result back into `bytes`.
+def bytes_to_Int_List(bytes: Bytes) -> List[Int]:
+  foldr_Bytes(bytes, (byte, tail) -> [int64_to_Int(byte), *tail], [])
 
 # Returns the bytes of every item of `chunks`, in order, as one sequence. An
 # empty list gives `empty_Bytes`. Joining a whole list at once is faster

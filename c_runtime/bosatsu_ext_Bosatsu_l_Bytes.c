@@ -216,20 +216,6 @@ BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints)
   return bsts_bytes_wrap(data, arr->len);
 }
 
-BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  BValue result = bsts_list_empty();
-  for (size_t idx = b.len; idx > 0; idx--)
-  {
-    int value = (int)b.data[idx - 1];
-    result = bsts_list_cons(bsts_integer_from_int(value), result);
-  }
-
-  return result;
-}
-
 static void bsts_bytes_to_ints(BValue *restrict dst, const uint8_t *restrict src, size_t len)
 {
   for (size_t i = 0; i < len; ++i)

@@ -46,7 +46,6 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, B
 
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(BValue ints);
 BValue bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(BValue ints);
-BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(BValue bytes);
 BValue bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__Array(BValue bytes);
 BValue bsts_glob_Bosatsu_l_Bytes_l_cmp__Bytes(BValue left, BValue right);
 BValue bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(BValue bytes);
@@ -60,19 +59,6 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(BValue byte
   if (bsts_index_in_range(idx, b.len))
   {
     return call_fn1(map_fn, bsts_byte_to_int64(b.data[idx]));
-  }
-
-  return call_fn1(default_fn, index);
-}
-
-BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(BValue bytes, BValue index, BValue default_fn)
-{
-  BSTS_Bytes b = bsts_bytes_view(&bytes);
-
-  int64_t idx = bsts_int64_to_int64(index);
-  if (bsts_index_in_range(idx, b.len))
-  {
-    return bsts_byte_to_int64(b.data[idx]);
   }
 
   return call_fn1(default_fn, index);

@@ -9,6 +9,7 @@ from Bosatsu/Predef import (
   cmp_Float64 as cmp_Float64_predef,
   eq_Float64 as eq_Float64_predef,
 )
+from Bosatsu/Num/Int64 import int64_bits_to_Float64, int_low_bits_to_Int64
 
 export (
   addf,
@@ -58,10 +59,6 @@ export (
   tanh,
 )
 
-# Returns the absolute value of `x`: `x` with its sign removed. `abs(-0.0)`
-# is `0.0`, `abs(-∞)` is `∞` and `abs(.NaN)` is `.NaN`.
-external def abs(x: Float64) -> Float64
-
 # Returns the arc cosine of `x`: the angle in radians, from 0 through π,
 # whose cosine is `x`. Returns `.NaN` if `x` is less than -1 or greater than
 # 1.
@@ -90,6 +87,10 @@ external def ceil(x: Float64) -> Float64
 # Returns a number with the magnitude of `x` and the sign of `sign`. The
 # sign of a zero counts, so `copysign(3.0, -0.0)` is `-3.0`.
 external def copysign(x: Float64, sign: Float64) -> Float64
+
+# Returns the absolute value of `x`: `x` with its sign removed. `abs(-0.0)`
+# is `0.0`, `abs(-∞)` is `∞` and `abs(.NaN)` is `.NaN`.
+def abs(x: Float64) -> Float64: copysign(x, 0.0)
 
 # Returns the cosine of the angle `x`, which is in radians. The result is
 # from -1 through 1, or `.NaN` if `x` is NaN or an infinity.
@@ -154,7 +155,8 @@ external def hypot(x: Float64, y: Float64) -> Float64
 # `int`. Higher bits are ignored. It is the inverse of
 # `float64_bits_to_Int`, except that a platform may change the bits of a
 # NaN.
-external def int_bits_to_Float64(int: Int) -> Float64
+def int_bits_to_Float64(int: Int) -> Float64:
+  int64_bits_to_Float64(int_low_bits_to_Int64(int))
 
 # Returns the `Float64` nearest to `i`, with ties going to the one whose
 # last bit is 0. It is exact if the absolute value of `i` is at most 2^53.
@@ -162,11 +164,11 @@ external def int_bits_to_Float64(int: Int) -> Float64
 external def int_to_Float64(i: Int) -> Float64
 
 # Returns `True` if `x` is `∞` or `-∞`.
-external def is_infinite(x: Float64) -> Bool
+def is_infinite(x: Float64) -> Bool: eq_Float64_predef(abs(x), ∞)
 
-# Returns `True` if `x` is not-a-number. `eq_Float64(x, .NaN)` returns the
-# same.
-external def is_nan(x: Float64) -> Bool
+# Returns `True` if `x` is not-a-number. All NaN values are equal in
+# `eq_Float64`, so this is `eq_Float64(x, .NaN)`.
+def is_nan(x: Float64) -> Bool: eq_Float64_predef(x, .NaN)
 
 # Returns the natural logarithm of `x`. Returns `-∞` if `x` is zero and
 # `.NaN` if `x` is negative.

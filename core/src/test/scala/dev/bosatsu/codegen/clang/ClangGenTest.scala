@@ -2216,7 +2216,13 @@ main = (small, large, seven, add_seven)
       extractCFunction(rendered, "bsts_glob_Test_l_add__seven(BValue bsts_c_b_x0)")
     assert(addSeven.contains("bsts_int64_from_int64(7)"), addSeven)
     assert(!addSeven.contains("bsts_integer_from_int"), addSeven)
-    assert(!rendered.contains("int__low__bits__to__Int64("), rendered)
+    // Float64 defines int_bits_to_Float64 with this conversion, of its
+    // argument. No other call is left.
+    val withoutIntBits = rendered.replace(
+      extractCFunction(rendered, "_l_int__bits__to__Float64(BValue"),
+      ""
+    )
+    assert(!withoutIntBits.contains("int__low__bits__to__Int64("), rendered)
     assert(!rendered.contains("int__to__Int64("), rendered)
   }
 
@@ -2803,8 +2809,14 @@ main = a
           ),
           rendered
         )
+        // Float64 defines int_bits_to_Float64 with this conversion, of its
+        // argument. No other use is left.
+        val withoutIntBits = rendered.replace(
+          extractCFunction(rendered, "_l_int__bits__to__Float64(BValue"),
+          ""
+        )
         assert(
-          !rendered.contains(
+          !withoutIntBits.contains(
             "bsts_glob_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64"
           ),
           rendered

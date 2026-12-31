@@ -514,9 +514,19 @@ test = TestSuite("float", [
     runBosatsuTest(
       List(
         """
+package Bosatsu/Num/Int64
+
+export Int64, int64_bits_to_Float64, int_low_bits_to_Int64
+
+external type Int64
+external def int_low_bits_to_Int64(i: Int) -> Int64
+external def int64_bits_to_Float64(bits: Int64) -> Float64
+""",
+        """
 package Bosatsu/Num/Float64
 
 from Bosatsu/Predef import Float64
+from Bosatsu/Num/Int64 import int64_bits_to_Float64, int_low_bits_to_Int64
 
 export (
   float64_bits_to_Int,
@@ -529,8 +539,10 @@ export (
 
 external def float64_bits_to_Int(x: Float64) -> Int
 external def float64_to_String(x: Float64) -> String
-external def int_bits_to_Float64(int: Int) -> Float64
 external def string_to_Float64(s: String) -> Option[Float64]
+
+def int_bits_to_Float64(int: Int) -> Float64:
+  int64_bits_to_Float64(int_low_bits_to_Int64(int))
 
 inf: Float64 = ∞
 neg_inf: Float64 = -∞
@@ -589,8 +601,11 @@ test = TestSuite("float64_to_String", [
 
   test("Float64 values that eq_Float64 calls equal keep their bits") {
     val float64Pack = Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
+    // Float64 imports it
+    val int64Pack = Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
     runBosatsuTest(
       List(
+        int64Pack,
         float64Pack,
         """
 package Foo
@@ -4222,7 +4237,8 @@ export eq_Float64, float64_bits_to_Int, int_to_Float64, is_nan
 
 external def float64_bits_to_Int(x: Float64) -> Int
 external def int_to_Float64(i: Int) -> Float64
-external def is_nan(x: Float64) -> Bool
+
+def is_nan(x: Float64) -> Bool: eq_Float64_predef(x, .NaN)
 
 def eq_Float64(a, b): eq_Float64_predef(a, b)
 """,
@@ -4247,9 +4263,8 @@ external type Array[a: +*]
 external empty_Array: forall a. Array[a]
 external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
 external def list_to_Array[a](xs: List[a]) -> Array[a]
-external def array_to_List[a](ary: Array[a]) -> List[a]
 external def length_Array[a](ary: Array[a]) -> Int64
-external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b, fn: a -> b) -> b
 external def foldl_Array[a, b](ary: Array[a], init: b, fn: (b, a) -> b) -> b
 external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int64) -> b) -> b
 external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
@@ -4260,16 +4275,31 @@ external def flat_map_Array[a, b](ary: Array[a], fn: a -> Array[b]) -> Array[b]
 external def zip_map_Array[a, b, c](left: Array[a], right: Array[b], fn: (a, b) -> c) -> Array[c]
 external def zip_foldl_Array[a, b, c](left: Array[a], right: Array[b], init: c, fn: (c, a, b) -> c) -> c
 external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) -> Float64) -> Float64
-external def sumf_Array(ary: Array[Float64]) -> Float64
-external def sumsqf_Array(ary: Array[Float64]) -> Float64
-external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
 external def set_or_self_Array[a](ary: Array[a], idx: Int64, value: a) -> Array[a]
 external def insert_or_self_Array[a](ary: Array[a], idx: Int64, item: a) -> Array[a]
 external def remove_or_self_Array[a](ary: Array[a], idx: Int64) -> Array[a]
-external def append_Array[a](ary: Array[a], item: a) -> Array[a]
 external def sort_Array[a](ary: Array[a], fn: (a, a) -> Comparison) -> Array[a]
 external def concat_all_Array[a](arrays: List[Array[a]]) -> Array[a]
 external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
+
+# The library defines these six the same way.
+def array_to_List[a](ary: Array[a]) -> List[a]:
+  foldr_Array(ary, (item, tail) -> [item, *tail], [])
+
+def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a:
+  get_map_Array(ary, idx, default, item -> item)
+
+def sumf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, (item, _) -> item)
+
+def sumsqf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, mulf)
+
+def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64:
+  zip_sumf_Array(left, right, mulf)
+
+def append_Array[a](ary: Array[a], item: a) -> Array[a]:
+  insert_or_self_Array(ary, length_Array(ary), item)
 
 def i64(i: Int) -> Int64:
   int_low_bits_to_Int64(i)
@@ -4387,7 +4417,10 @@ export (
 external type Array[a: +*]
 
 external def list_to_Array[a](xs: List[a]) -> Array[a]
-external def array_to_List[a](ary: Array[a]) -> List[a]
+external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
+
+def array_to_List[a](ary: Array[a]) -> List[a]:
+  foldr_Array(ary, (item, tail) -> [item, *tail], [])
 """,
         """
 package Bosatsu/Bytes
@@ -4406,17 +4439,23 @@ external empty_Bytes: Bytes
 external def tabulate_Bytes(n: Int64, fn: Int64 -> Int64) -> Bytes
 external def int_List_to_Bytes(ints: List[Int]) -> Bytes
 external def int_Array_to_Bytes(ints: Array[Int]) -> Bytes
-external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
 external def bytes_to_Int_Array(bytes: Bytes) -> Array[Int]
 external def length_Bytes(bytes: Bytes) -> Int64
 external def get_map_Bytes[a](bytes: Bytes, idx: Int64, default: Int64 -> a, fn: Int64 -> a) -> a
-external def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64
 external def foldl_Bytes[a](bytes: Bytes, init: a, fn: (a, Int64) -> a) -> a
+external def foldr_Bytes[a](bytes: Bytes, fn: (Int64, a) -> a, init: a) -> a
 external def concat_all_Bytes(chunks: List[Bytes]) -> Bytes
 external def slice_Bytes(bytes: Bytes, start: Int64, end: Int64) -> Bytes
 external def starts_with_Bytes(bytes: Bytes, prefix: Bytes) -> Bool
 external def ends_with_Bytes(bytes: Bytes, suffix: Bytes) -> Bool
 external def index_of_Bytes(bytes: Bytes, needle: Bytes, start: Int64) -> Option[Int64]
+
+# The library defines these two the same way.
+def bytes_to_Int_List(bytes: Bytes) -> List[Int]:
+  foldr_Bytes(bytes, (byte, tail) -> [int64_to_Int(byte), *tail], [])
+
+def get_or_else_Bytes(bytes: Bytes, idx: Int64, default: Int64 -> Int64) -> Int64:
+  get_map_Bytes(bytes, idx, default, byte -> byte)
 
 def get_Bytes(bytes: Bytes, idx: Int64) -> Option[Int]:
   get_map_Bytes(bytes, idx, _ -> None, x -> Some(int64_to_Int(x)))
