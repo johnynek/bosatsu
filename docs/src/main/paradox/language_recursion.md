@@ -93,15 +93,30 @@ def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
       state
 ```
 
+## Getting closer to zero
+
+What the checker needs of an `Int` is that the next value is closer to
+zero than the current one. Counting down to zero is the usual case, and a
+loop can also step toward zero from below:
+
+```bosatsu
+def count_up(i: Int, acc: Int) -> Int:
+  loop i:
+    if cmp_Int(i, 0) matches LT: count_up(i.add(1), acc.add(1))
+    else: acc
+```
+
 A remainder or a quotient can be the next integer too, also when the
-divisor is not a constant. For a positive `b`, `mod_Int(a, b)` is at least
-0 and less than `b`, which is all Euclid's algorithm needs:
+divisor is not a constant. `mod_Int(a, b)` is closer to zero than `b` is,
+unless `b` is zero: it is at least 0 and less than `b` for a positive `b`,
+and at most 0 and more than `b` for a negative one. That is all Euclid's
+algorithm needs, and it is how `gcd_Int` is written in `Bosatsu/Predef`:
 
 ```bosatsu
 def gcd(a: Int, b: Int) -> Int:
   loop b:
-    if cmp_Int(b, 0) matches GT: gcd(b, mod_Int(a, b))
-    else: a
+    case 0: a
+    case _: gcd(b, mod_Int(a, b))
 ```
 
 Likewise `div(n, base)` is between 0 and `n` when neither is negative, and

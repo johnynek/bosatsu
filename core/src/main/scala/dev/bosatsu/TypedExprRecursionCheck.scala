@@ -1743,8 +1743,10 @@ object TypedExprRecursionCheck {
     private sealed trait ProofOutcome derives CanEqual
     private object ProofOutcome {
       case object Proved extends ProofOutcome
+      // model: values the decision procedure found at which the path
+      // facts hold and the goal does not
       case class Failed(
-          model: Option[String],
+          model: Option[IntDecide.Model],
           detail: Option[String]
       ) extends ProofOutcome
     }
@@ -3130,7 +3132,7 @@ object TypedExprRecursionCheck {
       // Every symbol comes from freshSymbol, which declares it. One that
       // didn't would be a bug in the lowering, so it is reported before
       // what the decision procedure found.
-      def failed(model: Option[String], detail: Option[String]): ProofOutcome = {
+      def failed(model: Option[IntDecide.Model], detail: Option[String]): ProofOutcome = {
         val undeclared =
           SmtScriptScope.undeclaredVars(goal +: state.pathFacts, state.declarations.keySet)
         if (undeclared.isEmpty) ProofOutcome.Failed(model, detail)
@@ -3148,7 +3150,7 @@ object TypedExprRecursionCheck {
       // the unknown operands consistent with the path.
       IntDecide.implies(goal, state.pathFacts, IntDecide.DefaultWorkLimit) match {
         case IntDecide.Result.Proved          => ProofOutcome.Proved
-        case IntDecide.Result.Refuted(model)  => failed(Some(renderModel(model)), None)
+        case IntDecide.Result.Refuted(model)  => failed(Some(model), None)
         case IntDecide.Result.Unknown(reason) => failed(None, Some(reason.message))
       }
     }
@@ -4481,7 +4483,7 @@ object TypedExprRecursionCheck {
       val (model, detail) =
         proof match {
           case ProofOutcome.Proved => (None, None)
-          case ProofOutcome.Failed(m, d) => (m, d)
+          case ProofOutcome.Failed(m, d) => (m.map(renderModel), d)
         }
       RecursionCheck.IntRecursionObligationFailed(
         fnname,
@@ -4537,6 +4539,24 @@ object TypedExprRecursionCheck {
       }
     }
 
+    // An Int target decreases when the argument is closer to zero than the
+    // target is: `|arg| < |curr|`. That order is well founded, since an
+    // absolute value is a natural number.
+    //
+    // Two goals show it. The first is `arg >= 0` and `arg < curr`, which
+    // gives `|arg| == arg < curr == |curr|`. It is what counting down to zero
+    // needs, each half is a single comparison that the decision procedure's
+    // fast paths prove, and a half of it is what is reported when a step
+    // fails (see `notCloserError`). The second, tried only when the first is
+    // not proved, is `|arg| < |curr|` itself, which is what a step toward
+    // zero from below needs, such as `mod_Int(a, b)` for a `b` of either
+    // sign.
+    //
+    // Calls of one def may be shown smaller in different ways: both are
+    // steps down in the same order. An Equal step, `arg == curr`, leaves the
+    // absolute value as it is, as the lexicographic order over several
+    // targets needs.
+    //
     // currInt is the target's value at the def's entry, not whatever its name is
     // bound to at the call, which a let or pattern may have rebound.
     private def classifyIntArg(
@@ -4554,8 +4574,29 @@ object TypedExprRecursionCheck {
           (LexStep(Other, Some(err), None), state1)
         case None      =>
           val argInt = argOpt.get
-          val nonNegGoal = SmtExpr.Gte(argInt, SmtExpr.IntConst(BigInt(0)))
+          val zero = SmtExpr.IntConst(BigInt(0))
+          val nonNegGoal = SmtExpr.Gte(argInt, zero)
           val lessGoal = SmtExpr.Lt(argInt, currInt)
+          // `|arg| < |curr|` without an `ite`: curr is positive and arg is
+          // strictly between -curr and curr, or curr is negative and arg is
+          // strictly between curr and -curr. (Nothing is closer to zero than
+          // zero, so curr == 0 is in neither.) Built only for a step the
+          // first goal does not show to be smaller.
+          def closerGoal: SmtExpr.BoolExpr = {
+            val negCurr = SmtExpr.Sub(Vector(zero, currInt))
+            SmtExpr.Or(
+              SmtExpr.And(
+                SmtExpr.Gt(currInt, zero),
+                SmtExpr.Lt(negCurr, argInt),
+                lessGoal
+              ),
+              SmtExpr.And(
+                SmtExpr.Lt(currInt, zero),
+                SmtExpr.Lt(currInt, argInt),
+                SmtExpr.Lt(argInt, negCurr)
+              )
+            )
+          }
 
           def obligationError(
               goal: SmtExpr.BoolExpr,
@@ -4563,18 +4604,54 @@ object TypedExprRecursionCheck {
           ): RecursionCheck.Error =
             intObligationError(fnname, target, goal, state1, failed, region)
 
-          // A step that does not decrease: Equal when the argument is the
-          // target's value at the def's entry, so a later target must decrease, else
-          // Other. Only a decreasing Int needs a lower bound, so an Equal
-          // step need not be >= 0. `goal` is the obligation that failed,
-          // reported if no later target decreases.
+          // What to report for a step that is not shown to be closer to
+          // zero: a half of `0 <= arg < curr` and why it is not proved.
+          //
+          // `goal` is the half that failed first, and `failed` how. Its
+          // values can be ones at which the step is fine: for
+          // `up(i.add(1))`, `i + 1 >= 0` fails at `i == -2`, where the step,
+          // to -1, is closer to zero. So when the decision procedure has
+          // values at which the step is not closer, those are reported, with
+          // a half that is false at them. There is one: the two halves
+          // together give `|arg| < |curr|`, and values are only given when
+          // every term of the goal has a value at them, which are the terms
+          // of the halves. With no values (the goal is outside linear
+          // arithmetic, or the work limit was reached), `goal` is reported
+          // as it failed.
+          def notCloserError(
+              goal: SmtExpr.BoolExpr,
+              failed: ProofOutcome.Failed,
+              notCloser: ProofOutcome.Failed
+          ): RecursionCheck.Error =
+            notCloser.model
+              .flatMap { model =>
+                List(nonNegGoal, lessGoal)
+                  .find(half => IntDecide.evalBool(half, model).contains(false))
+              } match {
+              case Some(half) => obligationError(half, notCloser)
+              case None       => obligationError(goal, failed)
+            }
+
+          // A step the first goal does not show to be smaller. `goal` is
+          // the half of it that failed. Smaller if the argument is closer to
+          // zero. Otherwise Equal when the argument is the target's value at
+          // the def's entry, so a later target must decrease, else Other. An
+          // Equal step is not closer to zero and need not be: the error is
+          // only reported if no later target decreases.
           def notSmaller(
               goal: SmtExpr.BoolExpr,
               failed: ProofOutcome.Failed
           ): (LexStep, SmtBranchState) =
-            if (prove(SmtExpr.EqInt(argInt, currInt), state1) == ProofOutcome.Proved)
-              (LexStep(Equal, None, Some(Eval.later(obligationError(goal, failed)))), state1)
-            else (LexStep(Other, Some(obligationError(goal, failed)), None), state1)
+            prove(closerGoal, state1) match {
+              case ProofOutcome.Proved             =>
+                (LexStep(Smaller, None, None), state1)
+              case notCloser: ProofOutcome.Failed =>
+                if (prove(SmtExpr.EqInt(argInt, currInt), state1) == ProofOutcome.Proved) {
+                  val err = Eval.later(notCloserError(goal, failed, notCloser))
+                  (LexStep(Equal, None, Some(err)), state1)
+                } else
+                  (LexStep(Other, Some(notCloserError(goal, failed, notCloser)), None), state1)
+            }
 
           if (argInt == currInt) {
             // The target's own value (currInt is a symbol bound at the def's entry, so

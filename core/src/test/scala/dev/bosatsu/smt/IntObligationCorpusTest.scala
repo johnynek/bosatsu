@@ -69,7 +69,7 @@ class IntObligationCorpusTest extends munit.FunSuite {
   }
 
   test("IntDecide and z3 agree on every obligation from TypedExprRecursionCheckTest") {
-    check("TypedExprRecursionCheckTest", recursionCheckTest, 185)
+    check("TypedExprRecursionCheckTest", recursionCheckTest, 476)
   }
 
   test("the reader gives back what SmtToSExpr renders") {
