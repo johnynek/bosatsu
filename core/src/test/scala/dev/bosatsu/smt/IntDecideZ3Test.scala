@@ -141,7 +141,8 @@ class IntDecideZ3Test extends Z3BatchSuite {
       val z3Proved: Option[Boolean] = z3.toOption.flatten
       decided match {
         case Result.Proved =>
-          if (z3Proved.contains(false)) Prop.falsified :| s"proved, but z3 found a counterexample\n$clue"
+          if (z3Proved.contains(false))
+            Prop.falsified :| s"proved, but z3 found a counterexample\n$clue"
           else if (z3Proved.isEmpty) {
             val bad = counterexample(envs, facts, goal)
             bad.isEmpty :| s"z3 can't answer, and the grid has a counterexample $bad\n$clue"
@@ -156,7 +157,8 @@ class IntDecideZ3Test extends Z3BatchSuite {
             real :| s"not a counterexample\n$clue"
           }
         case Result.Unknown(reason) =>
-          (reason != IntDecide.Reason.UnverifiedCounterexample) :| s"unverified counterexample\n$clue"
+          (reason != IntDecide.Reason.UnverifiedCounterexample) :|
+            s"unverified counterexample\n$clue"
       }
     }*)
   }
@@ -174,20 +176,30 @@ class IntDecideZ3Test extends Z3BatchSuite {
   }
 
   test("IntDecide proves most of what z3 proves about division by a variable") {
-    val cases = (0 until 300).flatMap(i => divModCaseGen(Gen.Parameters.default, Seed(i.toLong))).toVector
+    val cases = (0 until 300)
+      .flatMap(i => divModCaseGen(Gen.Parameters.default, Seed(i.toLong)))
+      .toVector
     val z3Answers = Z3Oracle.answers(cases.map { case (facts, goal) =>
       Z3Oracle.Question(goal, facts.toVector, intNames, boolNames)
     })
-    val decided = cases.map { case (facts, goal) => IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit) }
+    val decided = cases.map { case (facts, goal) =>
+      IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit)
+    }
     val z3Proved = cases.indices.filter(i => z3Answers(i) == Right(Some(true)))
     val z3Refuted = cases.indices.filter(i => z3Answers(i) == Right(Some(false)))
     val both = z3Proved.count(i => decided(i) == Result.Proved)
     val missed = z3Proved.filter(i => decided(i) != Result.Proved).map(cases)
     // of 300: z3 proves 63 and refutes 233, and IntDecide proves those 63
     // z3 answers nearly all of them, so the properties above compare answers
-    assert((z3Proved.size + z3Refuted.size) * 10 >= cases.size * 9, s"${z3Proved.size} + ${z3Refuted.size} of ${cases.size}")
+    assert(
+      (z3Proved.size + z3Refuted.size) * 10 >= cases.size * 9,
+      s"${z3Proved.size} + ${z3Refuted.size} of ${cases.size}"
+    )
     assert(z3Proved.size * 10 >= cases.size, s"z3 proves ${z3Proved.size} of ${cases.size}")
-    assert(both * 20 >= z3Proved.size * 19, s"IntDecide proves $both of the ${z3Proved.size} z3 proves: $missed")
+    assert(
+      both * 20 >= z3Proved.size * 19,
+      s"IntDecide proves $both of the ${z3Proved.size} z3 proves: $missed"
+    )
   }
 
   test("the random goals go both ways") {

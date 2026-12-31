@@ -267,6 +267,28 @@ class IntDecideLawsTest extends munit.ScalaCheckSuite {
     List(Gte(Div(n, c(0)), c(0)), Gte(Mod(n, c(0)), c(0)), Lte(Mod(n, c(0)), n)).foreach { goal =>
       assertEquals(implies(goal, List(Gt(n, c(0)))), Result.Unknown(Reason.OutsideFragment))
     }
+    // another numerator is another unknown
+    assertNotProved(EqInt(Div(n, c(0)), Div(step, c(0))))
+    assertNotProved(EqInt(Mod(n, c(0)), Mod(step, c(0))))
+  }
+
+  test("divisions of different numerators by one divisor are different unknowns") {
+    List(
+      EqInt(Div(n, k), Div(step, k)),
+      EqInt(Mod(n, k), Mod(step, k))
+    ).foreach { goal =>
+      val m = assertRefuted(goal, Gt(k, c(0)))
+      assertNotEquals(m.ints.get("n"), m.ints.get("step"))
+    }
+    assertNotProved(EqInt(bosatsuDiv(n, k), bosatsuDiv(step, k)))
+    assertNotProved(EqInt(bosatsuMod(n, k), bosatsuMod(step, k)))
+    // and so are their products with the divisor
+    assertNotProved(
+      EqInt(Mul(Vector(Div(n, k), k)), Mul(Vector(Div(step, k), k))),
+      Gt(k, c(0))
+    )
+    // the numerators that are the same term are the same unknown
+    assertProved(EqInt(Div(Add(Vector(n, step)), k), Div(Add(Vector(step, n)), k)))
   }
 
   // ---------------------------------------------------------------------------
@@ -343,14 +365,98 @@ class IntDecideLawsTest extends munit.ScalaCheckSuite {
     assertProvedNew(Lt(n, Mul(Vector(Add(Vector(q, c(1))), k))), Gt(k, c(0)))
     // a multiple of the divisor, and a constant factor
     assertProvedNew(
-      EqInt(Mul(Vector(c(2), n)), Add(Vector(Mul(Vector(q, c(3), neg(k))), Mul(Vector(c(5), q, k)), r, r)))
+      EqInt(
+        Mul(Vector(c(2), n)),
+        Add(Vector(Mul(Vector(q, c(3), neg(k))), Mul(Vector(c(5), q, k)), r, r))
+      )
     )
     // SMT-LIB's div and mod, where the divisor isn't zero
     val euclid = EqInt(n, Add(Vector(Mul(Vector(k, Div(n, k))), Mod(n, k))))
     assertProvedNew(euclid, Not(EqInt(k, c(0))))
     assertNotProved(euclid)
     // a quotient times another term is still an unknown
-    assertNotProved(Lte(Mul(Vector(q, step)), n), Gt(k, c(0)), Gt(step, c(0)), Lte(step, k), Gte(n, c(0)))
+    assertNotProved(
+      Lte(Mul(Vector(q, step)), n),
+      Gt(k, c(0)),
+      Gt(step, c(0)),
+      Lte(step, k),
+      Gte(n, c(0))
+    )
+  }
+
+  test("a product that isn't a quotient times a multiple of its divisor is an unknown") {
+    val q = Div(n, k)
+    val r = Mod(n, k)
+    // k + 1 has the divisor's variable in it and is not a multiple of k.
+    // (It is true: q * (k + 1) is q * k + q.)
+    assertNotProved(
+      EqInt(Mul(Vector(q, Add(Vector(k, c(1))))), Add(Vector(Sub(Vector(n, r)), q))),
+      Gt(k, c(0))
+    )
+    // so it is not q * k, wherever the quotient isn't zero: n = 1, k = 1
+    val m = assertRefuted(
+      EqInt(Mul(Vector(q, Add(Vector(k, c(1))))), Mul(Vector(q, k))),
+      Gt(k, c(0))
+    )
+    assertNotEquals(IntDecide.evalBool(EqInt(q, c(0)), m), Some(true))
+    // a divisor of two variables: k + 2 * step shares one coefficient with
+    // k + step and is not a multiple of it, where 2 * k + 2 * step is
+    val d = Add(Vector(k, step))
+    val qd = Div(n, d)
+    val twoStep = Mul(Vector(c(2), step))
+    assertNotProved(
+      EqInt(Mul(Vector(qd, Add(Vector(k, twoStep)))), Mul(Vector(qd, d))),
+      Gt(d, c(0))
+    )
+    assertProvedNew(
+      EqInt(
+        Mul(Vector(qd, Add(Vector(Mul(Vector(c(2), k)), twoStep)))),
+        Mul(Vector(c(2), Mul(Vector(qd, d))))
+      )
+    )
+    // three factors, also when two of them are a quotient and its divisor
+    val three = Mul(Vector(q, k, step))
+    assertNotProved(Gte(three, c(0)), Gte(n, c(0)), Gt(k, c(0)), Gte(step, c(0)))
+    // the same term is still the same unknown
+    assertProved(EqInt(three, Mul(Vector(q, k, step))))
+  }
+
+  // ite(x > 0, q, ite(x > 1, q + 1, ... q + depth)): q plus something that
+  // isn't negative, in `depth` nested `ite`s
+  private def quotientChain(q: IntExpr, x: IntExpr, depth: Int): IntExpr =
+    (0 until depth).foldRight[IntExpr](Add(Vector(q, c(depth)))) { (i, rest) =>
+      Ite[SmtSort.IntSort](Gt(x, c(i)), Add(Vector(q, c(i))), rest)
+    }
+
+  test("a product is read through nested ites, up to a bound on the terms looked at") {
+    val q = Div(n, k)
+    val x = iv("x")
+    // (q + i) * k is q * k + i * k, which is at least q * k for k > 0
+    def atLeast(depth: Int): BoolExpr =
+      Gte(Mul(Vector(quotientChain(q, x, depth), k)), Mul(Vector(q, k)))
+
+    assertProvedNew(atLeast(1), Gt(k, c(0)))
+    assertProvedNew(atLeast(3), Gt(k, c(0)))
+    // it needs the sign of k
+    assertNotProved(atLeast(3))
+    // two terms are looked at for each `ite`, so 40 of them are past the
+    // bound, and the product is an unknown
+    assertNotProved(atLeast(40), Gt(k, c(0)))
+    // reading a product is work, so it stops at the work limit too
+    assertEquals(
+      IntDecide.implies(atLeast(3), Gt(k, c(0)) :: Nil, 1L),
+      Result.Unknown(Reason.WorkLimit)
+    )
+  }
+
+  test("an ite whose condition is a constant is the branch it selects") {
+    def parity(e: IntExpr): IntExpr = Mod(e, c(2))
+    val first = Ite[SmtSort.IntSort](Lt(c(0), c(1)), n, k)
+    val second = Ite[SmtSort.IntSort](Lt(c(1), c(0)), n, k)
+    assertProved(EqInt(parity(first), parity(n)))
+    assertNotProved(EqInt(parity(first), parity(k)))
+    assertProved(EqInt(parity(second), parity(k)))
+    assertNotProved(EqInt(parity(second), parity(n)))
   }
 
   test("the facts kept about a division hold of the real quotient, remainder and product") {
@@ -402,7 +508,8 @@ class IntDecideLawsTest extends munit.ScalaCheckSuite {
       val m = Mod(num, den)
       val range = both(Gte(m, c(0)), Lt(m, abs(den)))
       val euclid = EqInt(num, Add(Vector(Mul(Vector(den, Div(num, den))), m)))
-      val bosatsu = EqInt(num, Add(Vector(Mul(Vector(bosatsuDiv(num, den), den)), bosatsuMod(num, den))))
+      val bosatsu =
+        EqInt(num, Add(Vector(Mul(Vector(bosatsuDiv(num, den), den)), bosatsuMod(num, den))))
       Prop.all(
         (decide(range, nonzero) == Result.Proved) :| s"range of $m",
         (decide(euclid, nonzero) == Result.Proved) :| s"$euclid",
@@ -428,9 +535,14 @@ class IntDecideLawsTest extends munit.ScalaCheckSuite {
     // so the property above checks proofs that need the facts kept about
     // a quotient and a remainder, and not only goals that fail
     val cases = (0 until 400).flatMap(i => divModCaseGen(Gen.Parameters.default, Seed(i.toLong)))
-    val results = cases.map { case (facts, goal) => (pathImplies(goal, facts), implies(goal, facts)) }
+    val results = cases.map { case (facts, goal) =>
+      (pathImplies(goal, facts), implies(goal, facts))
+    }
     val proved = results.count { case (fast, res) => !fast && (res == Result.Proved) }
-    val refuted = results.count { case (_, res) => res match { case Result.Refuted(_) => true; case _ => false } }
+    val refuted = results.count {
+      case (_, Result.Refuted(_)) => true
+      case _                      => false
+    }
     // of 400: 41 proved by the search, 243 refuted
     assert(proved * 20 >= cases.size, s"$proved of ${cases.size} proved by the search")
     assert(refuted * 4 >= cases.size, s"$refuted of ${cases.size} refuted")

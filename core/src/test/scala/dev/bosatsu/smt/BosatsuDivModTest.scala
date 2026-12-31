@@ -244,27 +244,91 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
   private def minus(a: IntExpr, b: IntExpr): IntExpr = Sub(Vector(a, b))
 
   private val laws: List[Law] = List(
-    Law("0 <= r < d for d > 0", List(Gt(d, n(0))), (_, r) => all(Gte(r, n(0)), Lt(r, d))),
-    Law("d < r <= 0 for d < 0", List(Lt(d, n(0))), (_, r) => all(Gt(r, d), Lte(r, n(0)))),
-    Law("x == q * d + r for d > 0", List(Gt(d, n(0))), (q, r) => EqInt(x, plus(times(q, d), r))),
-    Law("q == 0 and r == x for d == 0", List(EqInt(d, n(0))), (q, r) => all(EqInt(q, n(0)), EqInt(r, x))),
-    Law("0 <= q <= x for x >= 0 and d >= 0", List(Gte(x, n(0)), Gte(d, n(0))), (q, _) => all(Gte(q, n(0)), Lte(q, x))),
-    Law("0 <= r <= x for x >= 0 and d >= 0", List(Gte(x, n(0)), Gte(d, n(0))), (_, r) => all(Gte(r, n(0)), Lte(r, x))),
-    Law("q == 0 and r == x for 0 <= x < d", List(Gte(x, n(0)), Lt(x, d)), (q, r) => all(EqInt(q, n(0)), EqInt(r, x))),
-    Law("q >= 1 and r <= x - d for x >= d > 0", List(Gt(d, n(0)), Gte(x, d)), (q, r) => all(Gte(q, n(1)), Lte(r, minus(x, d)))),
-    Law("2 * r < x for x >= d > 0", List(Gt(d, n(0)), Gte(x, d)), (_, r) => Lt(times(n(2), r), x)),
-    Law("q < x for x > 0 and d >= 2", List(Gt(x, n(0)), Gte(d, n(2))), (q, _) => Lt(q, x)),
-    Law("x <= q <= -1 for x < 0 and d > 0", List(Lt(x, n(0)), Gt(d, n(0))), (q, _) => all(Lte(x, q), Lte(q, n(-1)))),
-    Law("q * d <= x < q * d + d for d > 0", List(Gt(d, n(0))), (q, _) => all(Lte(times(q, d), x), Lt(x, plus(times(q, d), d)))),
-    Law("0 <= q <= -x for x <= 0 and d < 0", List(Lte(x, n(0)), Lt(d, n(0))), (q, _) => all(Gte(q, n(0)), Lte(q, minus(n(0), x)))),
-    Law("q <= -1 for x > 0 and d < 0", List(Gt(x, n(0)), Lt(d, n(0))), (q, _) => Lte(q, n(-1))),
-    Law("q * d + d < x <= q * d for d < 0", List(Lt(d, n(0))), (q, _) => all(Lt(plus(times(q, d), d), x), Lte(x, times(q, d))))
+    Law(
+      "0 <= r < d for d > 0",
+      List(Gt(d, n(0))),
+      (_, r) => all(Gte(r, n(0)), Lt(r, d))
+    ),
+    Law(
+      "d < r <= 0 for d < 0",
+      List(Lt(d, n(0))),
+      (_, r) => all(Gt(r, d), Lte(r, n(0)))
+    ),
+    Law(
+      "x == q * d + r for d > 0",
+      List(Gt(d, n(0))),
+      (q, r) => EqInt(x, plus(times(q, d), r))
+    ),
+    Law(
+      "q == 0 and r == x for d == 0",
+      List(EqInt(d, n(0))),
+      (q, r) => all(EqInt(q, n(0)), EqInt(r, x))
+    ),
+    Law(
+      "0 <= q <= x for x >= 0 and d >= 0",
+      List(Gte(x, n(0)), Gte(d, n(0))),
+      (q, _) => all(Gte(q, n(0)), Lte(q, x))
+    ),
+    Law(
+      "0 <= r <= x for x >= 0 and d >= 0",
+      List(Gte(x, n(0)), Gte(d, n(0))),
+      (_, r) => all(Gte(r, n(0)), Lte(r, x))
+    ),
+    Law(
+      "q == 0 and r == x for 0 <= x < d",
+      List(Gte(x, n(0)), Lt(x, d)),
+      (q, r) => all(EqInt(q, n(0)), EqInt(r, x))
+    ),
+    Law(
+      "q >= 1 and r <= x - d for x >= d > 0",
+      List(Gt(d, n(0)), Gte(x, d)),
+      (q, r) => all(Gte(q, n(1)), Lte(r, minus(x, d)))
+    ),
+    Law(
+      "2 * r < x for x >= d > 0",
+      List(Gt(d, n(0)), Gte(x, d)),
+      (_, r) => Lt(times(n(2), r), x)
+    ),
+    Law(
+      "q < x for x > 0 and d >= 2",
+      List(Gt(x, n(0)), Gte(d, n(2))),
+      (q, _) => Lt(q, x)
+    ),
+    Law(
+      "x <= q <= -1 for x < 0 and d > 0",
+      List(Lt(x, n(0)), Gt(d, n(0))),
+      (q, _) => all(Lte(x, q), Lte(q, n(-1)))
+    ),
+    Law(
+      "q * d <= x < q * d + d for d > 0",
+      List(Gt(d, n(0))),
+      (q, _) => all(Lte(times(q, d), x), Lt(x, plus(times(q, d), d)))
+    ),
+    Law(
+      "0 <= q <= -x for x <= 0 and d < 0",
+      List(Lte(x, n(0)), Lt(d, n(0))),
+      (q, _) => all(Gte(q, n(0)), Lte(q, minus(n(0), x)))
+    ),
+    Law(
+      "q <= -1 for x > 0 and d < 0",
+      List(Gt(x, n(0)), Lt(d, n(0))),
+      (q, _) => Lte(q, n(-1))
+    ),
+    Law(
+      "q * d + d < x <= q * d for d < 0",
+      List(Lt(d, n(0))),
+      (q, _) => all(Lt(plus(times(q, d), d), x), Lte(x, times(q, d)))
+    )
   )
 
   // The same for a negative divisor, and for every divisor. z3 is not asked
   // these: the embedded z3 works on them for seconds and then traps.
   private val lawsOfEveryDivisor: List[Law] = List(
-    Law("x == q * d + r for d < 0", List(Lt(d, n(0))), (q, r) => EqInt(x, plus(times(q, d), r))),
+    Law(
+      "x == q * d + r for d < 0",
+      List(Lt(d, n(0))),
+      (q, r) => EqInt(x, plus(times(q, d), r))
+    ),
     Law("x == q * d + r", Nil, (q, r) => EqInt(x, plus(times(q, d), r))),
     Law("x == d * q + r", Nil, (q, r) => EqInt(x, plus(times(d, q), r))),
     Law("x - r == q * d", Nil, (q, r) => EqInt(minus(x, r), times(q, d)))
@@ -274,7 +338,11 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
 
   // each fails somewhere, so IntDecide must not prove it
   private val nonLaws: List[Law] = List(
-    Law("q < x for x > 0 and d >= 1", List(Gt(x, n(0)), Gte(d, n(1))), (q, _) => Lt(q, x)),
+    Law(
+      "q < x for x > 0 and d >= 1",
+      List(Gt(x, n(0)), Gte(d, n(1))),
+      (q, _) => Lt(q, x)
+    ),
     Law("q <= x for d >= 0", List(Gte(d, n(0))), (q, _) => Lte(q, x)),
     Law("r <= x for d > 0", List(Gt(d, n(0))), (_, r) => Lte(r, x)),
     Law("r >= 0", Nil, (_, r) => Gte(r, n(0))),
@@ -290,7 +358,7 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
       dv <- -12 to 12
     } yield (BigInt(xv), BigInt(dv))).toList
 
-  test("the laws of div and mod_Int by a variable hold of PredefImpl on every small numerator and divisor") {
+  test("the laws of div and mod_Int by a variable hold of PredefImpl on small values") {
     allLaws.foreach { law =>
       val bad = smallValues.find { case (xv, dv) => !law.holdsAt(xv, dv) }
       assertEquals(bad, None, law.name)
@@ -327,7 +395,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
   test("z3 agrees on the laws of div and mod_Int by a variable") {
     val all = laws.map((_, true)) ::: nonLaws.map((_, false))
     val answers = Z3Oracle.answers(
-      all.toVector.map { case (law, _) => Z3Oracle.Question(law.goal, law.premises.toVector, Vector("x", "d"), Vector.empty) }
+      all.toVector.map { case (law, _) =>
+        Z3Oracle.Question(law.goal, law.premises.toVector, Vector("x", "d"), Vector.empty)
+      }
     )
     // z3 proves each law, and finds values where each of the others fails
     all.zip(answers).foreach { case ((law, holds), answer) =>
@@ -350,7 +420,10 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
       val (xe, ye) = xy
       val cases =
         for {
-          (facts, goal) <- IntDecideGens.divModCaseOf(bosatsuDiv(xe, ye), bosatsuMod(xe, ye))(params, seed)
+          (facts, goal) <- IntDecideGens.divModCaseOf(
+            bosatsuDiv(xe, ye),
+            bosatsuMod(xe, ye)
+          )(params, seed)
           (facts1, stated) <- IntDecideGens.divModCaseOf(quot, rem)(params, seed)
         } yield (facts, goal, facts1, stated)
       cases match {
@@ -358,7 +431,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
         case Some((facts, goal, facts1, stated)) =>
           // the facts don't mention the quotient or the remainder
           assertEquals(facts1, facts)
-          if (IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit) != IntDecide.Result.Proved) Prop.passed
+          val proved =
+            IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit) == IntDecide.Result.Proved
+          if (!proved) Prop.passed
           else {
             val bad = smallValues.find { case (xv, yv) =>
               val env = Env(

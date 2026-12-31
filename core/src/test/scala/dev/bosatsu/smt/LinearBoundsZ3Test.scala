@@ -32,7 +32,8 @@ class LinearBoundsZ3Test extends Z3BatchSuite {
       case Right(Some(true))  => Prop.passed
       case Right(Some(false)) =>
         val smt2 = SmtLibRender.renderScript(Z3Oracle.query(question).script)
-        val raw = Z3Oracle.runner(smt2.replace("(check-sat)", "(check-sat)\n(get-model)"))
+        // the script ends with its check-sat command, of either form
+        val raw = Z3Oracle.runner(smt2 + "\n(get-model)")
         Prop.falsified :| s"proved, but z3 found a counterexample\nfacts: $facts\ngoal: $goal\n$smt2\nz3: $raw"
       case Right(None) | Left(_) =>
         // z3 can answer unknown, and the embedded z3 traps on some valid
