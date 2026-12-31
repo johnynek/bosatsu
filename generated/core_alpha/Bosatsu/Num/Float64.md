@@ -426,8 +426,8 @@ def is_infinite(x: Float64) -> Bool
 
 ### `is_nan`
 
-Returns `True` if `x` is not-a-number. `eq_Float64(x, .NaN)` returns the
-same.
+Returns `True` if `x` is not-a-number. All NaN values are equal in
+`eq_Float64`, so this is `eq_Float64(x, .NaN)`.
 
 references: [`Bool`](../Predef.html#type-bool), [`Float64`](../Predef.html#type-float64)
 

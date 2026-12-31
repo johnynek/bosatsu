@@ -205,6 +205,79 @@ Try
   <li>For a capturing callback, <code>BSTS_NEW_CLOSURE(arity, count, function)</code>  returns a heap-allocated <code>BSTS_Closure*</code>. Fill its <code>count</code> slots before  passing it with <code>BSTS_VALUE_FROM_PTR</code>. Keep the function pointer and slot  count fixed. When calling the same callback in a loop, you can prepare  <code>const BSTS_Call step = bsts_prepare_call(fn);</code> once and use  <code>call_prepared2(step, acc, item)</code> for each item. Store or return the  original function value when it needs to escape.</li>
   <li>The callback passed to <code>alloc_external</code> now receives the original payload  pointer. The garbage collector owns the wrapper.</li>
 </ul>
+<p>Sixteen functions are now written in Bosatsu, so the package headers no longer declare a C symbol for them. Bosatsu callers do not change. Native C that called one must call the function it is defined with, or the runtime function behind it, such as <code>bsts_integer_not</code>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Package </th>
+      <th>Function </th>
+      <th>Defined with </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Predef </td>
+      <td><code>not_Int</code> </td>
+      <td><code>sub</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>uncons_String</code>, <code>tail_or_empty_String</code> </td>
+      <td>A string pattern </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>array_to_List</code> </td>
+      <td><code>foldr_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>get_or_else_Array</code> </td>
+      <td><code>get_map_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>sumf_Array</code>, <code>sumsqf_Array</code>, <code>dotf_Array</code> </td>
+      <td><code>zip_sumf_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>append_Array</code> </td>
+      <td><code>insert_or_self_Array</code> </td>
+    </tr>
+    <tr>
+      <td>Bytes </td>
+      <td><code>bytes_to_Int_List</code> </td>
+      <td><code>foldr_Bytes</code> </td>
+    </tr>
+    <tr>
+      <td>Bytes </td>
+      <td><code>get_or_else_Bytes</code> </td>
+      <td><code>get_map_Bytes</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
+      <td><code>abs</code> </td>
+      <td><code>copysign</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
+      <td><code>is_nan</code>, <code>is_infinite</code> </td>
+      <td><code>eq_Float64</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
+      <td><code>int_bits_to_Float64</code> </td>
+      <td><code>int64_bits_to_Float64</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Int64 </td>
+      <td><code>not_Int64</code> </td>
+      <td><code>xor_Int64</code> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Compiled to C, <code>sumsqf_Array</code> and <code>dotf_Array</code> now round each product before adding it, as the other backends always did. On a machine with a fused multiply-add, such as arm64, the last bit of a result can differ from core_alpha 9.</p>
 <h2><a href="#update-imports" name="update-imports" class="anchor"><span class="anchor-link"></span></a>Update imports</h2>
 <table>
   <thead>

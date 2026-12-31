@@ -414,7 +414,7 @@ Try
 </code></pre>
 <a id="value-is-nan"></a>
 <h3><a href="#is-nan" name="is-nan" class="anchor"><span class="anchor-link"></span></a><code>is_nan</code></h3>
-<p>Returns <code>True</code> if <code>x</code> is not-a-number. <code>eq_Float64(x, .NaN)</code> returns the same.</p>
+<p>Returns <code>True</code> if <code>x</code> is not-a-number. All NaN values are equal in <code>eq_Float64</code>, so this is <code>eq_Float64(x, .NaN)</code>.</p>
 <p>references: <a href="../Predef.html#type-bool"><code>Bool</code></a>, <a href="../Predef.html#type-float64"><code>Float64</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def is_nan(x: Float64) -&gt; Bool
 </code></pre>
