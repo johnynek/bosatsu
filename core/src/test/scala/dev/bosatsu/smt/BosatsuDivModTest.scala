@@ -4,12 +4,17 @@ import dev.bosatsu.PredefImpl
 import org.scalacheck.{Gen, Prop}
 import org.scalacheck.Prop.forAll
 import org.scalacheck.rng.Seed
+import scala.concurrent.duration.DurationInt
 
 /** `SmtExpr.bosatsuDiv` and `bosatsuMod` must mean exactly Bosatsu's `div`
   * and `mod_Int` under SMT-LIB semantics, or the recursion check could prove
   * a false termination goal.
   */
 class BosatsuDivModTest extends munit.ScalaCheckSuite {
+
+  // some tests ask z3: see Z3BatchSuite for how slow that can be
+  override val munitTimeout = 5.minutes
+
   import SmtExpr.*
   import LinearBoundsGens.{Env, bigIntGen, byZeroChoices, evalBool, evalInt}
 

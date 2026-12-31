@@ -1,6 +1,7 @@
 package dev.bosatsu.smt
 
 import dev.bosatsu.Predef
+import scala.concurrent.duration.DurationInt
 
 import IntDecide.Result
 
@@ -13,6 +14,10 @@ import IntDecide.Result
   */
 class IntObligationCorpusTest extends munit.FunSuite {
   import IntObligationReader.Obligation
+
+  // z3 answers a few hundred obligations here: see Z3BatchSuite for how
+  // much slower that can be than on a laptop
+  override val munitTimeout = 5.minutes
 
   private val testWorkspace: String =
     Predef.loadFileInCompile("core/src/test/resources/int_obligations/test_workspace.smt2")

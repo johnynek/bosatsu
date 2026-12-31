@@ -49,25 +49,51 @@ object Z3Api {
     * product of terms or a division by one, and the SMT core doesn't. It
     * knows what `div` and `mod` by a term mean (`n == d * q + r` and
     * `0 <= r < |d|` for `d != 0`) and reasons about products by
-    * linearization, so it answers `unknown` more often than the tactic
-    * would, but `sat` and `unsat` mean what they say.
+    * linearization, so it gives up more often than the tactic would, but
+    * `sat` and `unsat` mean what they say.
+    *
+    * In QF_NIA the work of z3 is also limited to `NonlinearResourceLimit`.
     */
   final case class Query(
       logic: SmtCommand.SetLogic,
       consts: Vector[(String, SmtSort)],
       asserts: Vector[SmtExpr.BoolExpr]
   ) {
-    private def check: SmtCommand =
-      if (logic == SmtCommand.SetLogic.QF_NIA) SmtCommand.CheckSatUsing("smt")
-      else SmtCommand.CheckSat
+    private def nonlinear: Boolean = logic == SmtCommand.SetLogic.QF_NIA
 
-    def script: SmtScript =
+    def script: SmtScript = {
+      val limit =
+        if (nonlinear) Vector(SmtCommand.SetOption("rlimit", NonlinearResourceLimit))
+        else Vector.empty
+      val check =
+        if (nonlinear) SmtCommand.CheckSatUsing("smt") else SmtCommand.CheckSat
       SmtScript(
-        (logic +: consts.map(SmtCommand.DeclareConst(_, _))) ++
+        ((logic +: limit) ++ consts.map(SmtCommand.DeclareConst(_, _))) ++
           asserts.map(SmtCommand.Assert(_)) :+
           check
       )
+    }
   }
+
+  /** z3's `rlimit` for a query that isn't linear: a count of the steps z3
+    * takes, so the same queries reach it on every machine.
+    *
+    * z3 gives up on a query by throwing, and the embedded z3 traps on a
+    * throw. So a query it can't answer costs all the time it spends before
+    * it gives up, and `runAll` then asks it again alone. Without a limit
+    * that is 1 to 6 seconds each time on the JVM for
+    * `x == (x div y) * y + x mod y`, which is one goal in 75 of
+    * `IntDecideGens.divModCaseGen`, and was most of the time of the tests
+    * about division by a variable. With the limit it is a few tenths of a
+    * second.
+    *
+    * The queries z3 answers are far below the limit. Of 300 goals from
+    * `divModCaseGen`, z3 answers 296, with a count of 600 at the median and
+    * 16,875 at most, and it answers the same 296 with a limit of 30,000.
+    * The nonlinear obligations recorded from the recursion check need 4,293
+    * at most.
+    */
+  val NonlinearResourceLimit: BigInt = BigInt(100000)
 
   def run(script: SmtScript, runSmt2: RunSmt2): Either[RunError, StructuredResult] =
     run(script, parseModel = true, runSmt2)

@@ -8,6 +8,12 @@ object SmtCommand {
     // with products of terms and division by a term
     val QF_NIA: SetLogic = SetLogic("QF_NIA")
   }
+
+  /** `(set-option :name value)`, for an option whose value is a number, such
+    * as z3's `rlimit`.
+    */
+  final case class SetOption(name: String, value: BigInt) extends SmtCommand
+
   final case class DeclareConst[S <: SmtSort](name: String, sort: S)
       extends SmtCommand
   final case class DeclareFun[S <: SmtSort](

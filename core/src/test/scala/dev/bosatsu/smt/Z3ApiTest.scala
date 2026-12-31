@@ -164,6 +164,56 @@ class Z3ApiTest extends munit.FunSuite {
       )
     )
 
+  private val y = Var[SmtSort.IntSort]("y")
+
+  // x * y == 6 with both above 1, which is not linear, and holds at 2 and 3
+  private val productQuery: Z3Api.Query =
+    Z3Api.Query(
+      SetLogic.QF_NIA,
+      Vector("x" -> SmtSort.IntS, "y" -> SmtSort.IntS),
+      Vector(
+        EqInt(Mul(Vector(x, y)), IntConst(6)),
+        Gt(x, IntConst(1)),
+        Gt(y, IntConst(1))
+      )
+    )
+
+  test("a query that isn't linear goes to the SMT core with a resource limit") {
+    val commands = productQuery.script.commands
+    assertEquals(
+      commands.take(2),
+      Vector[SmtCommand](SetLogic.QF_NIA, SetOption("rlimit", Z3Api.NonlinearResourceLimit))
+    )
+    assertEquals(commands.last, CheckSatUsing("smt"))
+    assert(
+      SmtLibRender.renderScript(productQuery.script).contains("(set-option :rlimit 100000)")
+    )
+    assertEquals(
+      Z3Api.run(productQuery.script, parseModel = false, liveRunner).toOption.map(_.status),
+      Some(Z3Api.Status.Sat)
+    )
+    // a linear one has neither
+    assertEquals(
+      intQuery(Gt(x, IntConst(0))).script.commands,
+      Vector[SmtCommand](
+        SetLogic.QF_LIA,
+        DeclareConst("x", SmtSort.IntS),
+        Assert(Gt(x, IntConst(0))),
+        CheckSat
+      )
+    )
+  }
+
+  test("the embedded z3 stops at its resource limit") {
+    // the same query with one step allowed. z3 gives up, which traps.
+    val oneStep = productQuery.script.commands.map {
+      case SetOption("rlimit", _) => SetOption("rlimit", BigInt(1))
+      case other                  => other
+    }
+    assertNotEquals(oneStep, productQuery.script.commands)
+    assert(Z3Api.run(SmtScript(oneStep), parseModel = false, liveRunner).isLeft)
+  }
+
   test("runAll answers many queries in one run, each with its own declarations") {
     var runs = 0
     val counting: Z3Api.RunSmt2 = { smt2 =>
