@@ -370,6 +370,628 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(boxed), boxed)
   }
 
+  // From here to the callback wrapper the captured function has captures
+  // of its own, so it is a CalledLambda where the ones above are closed.
+
+  test("a closure that only calls a captured lambda takes the captures of that lambda") {
+    val input = ml"""
+      (fn [p k]
+        (let [f (fn [x] {:captures [k]} (Bosatsu.Predef/add x slot-0))]
+          (Test/flat_map p (fn [a] {:captures [f]} (Test/pure (slot-0 a))))))
+    """
+    val expected = ml"""
+      (fn [p k]
+        (Test/flat_map p
+          (fn [a] {:captures [k]} (Test/pure (Bosatsu.Predef/add a slot-0)))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("the captures of a moved lambda follow the ones that stay, and repeats share a slot") {
+    // The closure of my_foldl, with a capture of its own before the function.
+    val input = ml"""
+      (fn [ary k q]
+        (let [f (fn [acc x] {:captures [k q]} (Test/g acc x slot-0 slot-1))]
+          (Test/foldl_idx ary 0
+            (fn [acc x i] {:captures [q f]} (Test/h slot-0 (slot-1 acc x))))))
+    """
+    val expected = ml"""
+      (fn [ary k q]
+        (Test/foldl_idx ary 0
+          (fn [acc x i] {:captures [q k]} (Test/h slot-0 (Test/g acc x slot-1 slot-0)))))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  // `arg` and `last` passed to Test/g, and the result through calls - 1
+  // more calls: 4 * calls + 1 when both are atoms.
+  private def nestedWith(arg: Expr[Unit], last: Expr[Unit], calls: Int): Expr[Unit] =
+    (2 to calls).foldLeft[Expr[Unit]](ml"(Test/g $arg $last)") { (inner, _) =>
+      ml"(Test/g $inner 1)"
+    }
+
+  // A lambda that captures k, of weight 4 * calls + 3.
+  private def capturing(calls: Int): Expr[Unit] = {
+    val body = nestedWith(ml"x", ClosureSlot(0), calls)
+    ml"(fn [x] {:captures [k]} $body)"
+  }
+
+  test("a lambda with captures of any size moves when that copies nothing") {
+    val f = capturing(40)
+    assert(ExprAnalysis.exprWeight(f) > InlineBenefitModel.MaxCallWeightBudget)
+    val input = ml"""
+      (fn [p k]
+        (let [f $f] (Test/use p (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    // the code is in the closure now, and nowhere else
+    val moved = nestedWith(ml"a", ClosureSlot(0), 40)
+    assertEquals(
+      optimize(input),
+      ml"(fn [p k] (Test/use p (fn [a] {:captures [k]} (Test/pair a $moved))))"
+    )
+  }
+
+  test("a lambda with captures that would be copied stays in its slot above the limit") {
+    val large = capturing(20)
+    assertEquals(ExprAnalysis.exprWeight(large), InlineBenefitModel.MaxCallWeightBudget + 3)
+    // the body calls the slot twice, so one copy would be new
+    def twice(f: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [p k]
+        (let [f $f] (Test/use p (fn [a] {:captures [f]} (slot-0 (slot-0 a))))))
+    """
+    assertEquals(optimize(twice(large)), twice(large))
+    // two closures call it once each, so each would need its own
+    def shared(f: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [p k]
+        (let [f $f]
+          (Test/use
+            (fn [a] {:captures [f]} (Test/pair a (slot-0 a)))
+            (fn [b] {:captures [f]} (Test/pair (slot-0 b) b)))))
+    """
+    assertEquals(optimize(shared(large)), shared(large))
+    // a reference that is not a capture counts as well
+    def passed(f: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [p k]
+        (let [f $f] (Test/use f (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    assertEquals(optimize(passed(large)), passed(large))
+
+    // up to the limit each call gets a copy, and each closure the capture
+    val small = capturing(19)
+    assertEquals(ExprAnalysis.exprWeight(small), InlineBenefitModel.MaxCallWeightBudget - 1)
+    val onA = nestedWith(ml"a", ClosureSlot(0), 19)
+    val onB = nestedWith(ml"b", ClosureSlot(0), 19)
+    val onOnA = nestedWith(onA, ClosureSlot(0), 19)
+    assertEquals(
+      optimize(twice(small)),
+      ml"(fn [p k] (Test/use p (fn [a] {:captures [k]} $onOnA)))"
+    )
+    assertEquals(
+      optimize(shared(small)),
+      ml"""
+        (fn [p k]
+          (Test/use
+            (fn [a] {:captures [k]} (Test/pair a $onA))
+            (fn [b] {:captures [k]} (Test/pair $onB b))))
+      """
+    )
+    // the reference that is not a call keeps the function it names
+    assertEquals(
+      optimize(passed(small)),
+      ml"""
+        (fn [p k]
+          (let [f $small] (Test/use f (fn [a] {:captures [k]} (Test/pair a $onA)))))
+      """
+    )
+  }
+
+  test("a call of a local lambda with captures is reduced under the same limits") {
+    def calls(f: Expr[Unit]): Expr[Unit] =
+      ml"(fn [p k] (let [f $f] (Test/pair (f p) (f 1))))"
+
+    val large = capturing(20)
+    assertEquals(optimize(calls(large)), calls(large))
+    // with one reference the call is where the code goes, and the function
+    // is never created
+    val once = nestedWith(ml"p", ml"k", 20)
+    assertEquals(optimize(ml"(fn [p k] (let [f $large] (f p)))"), ml"(fn [p k] $once)")
+
+    // up to the limit each call gets its own copy
+    val onP = nestedWith(ml"p", ml"k", 19)
+    val onOne = nestedWith(ml"1", ml"k", 19)
+    assertEquals(optimize(calls(capturing(19))), ml"(fn [p k] (Test/pair $onP $onOne))")
+
+    // A call with the wrong number of arguments is not a call of the body.
+    val wrong = ml"(fn [p k] (let [f $large] (f p p)))"
+    assertEquals(optimize(wrong), wrong)
+  }
+
+  private def countLambdas(expr: Expr[Unit]): Int =
+    ExprTraversal.foldNodes(expr, 0) {
+      case (count, _: Lambda[?]) => count + 1
+      case (count, _)            => count
+    }
+
+  test("a lambda bound outside a loop and called inside it is not created at all") {
+    // Three rounds of acc = f(acc), from 0.
+    val program = ml"""
+      (fn [k]
+        (let [f (fn [x] {:captures [k]} [x slot-0])]
+          (let-mut [!0 !1]
+            (do (set! !0 3) (set! !1 0)
+                (while (nat/succ? !0)
+                  (do (set! !1 (f !1)) (set! !0 (nat/prev !0)) nil))
+                !1))))
+    """
+    val optimized = optimize(program)
+    // only the function of k is left: the loop runs the body of f in place
+    assertEquals(countLambdas(optimized), 1, optimized.toString)
+    val seven = NonEmptyList.one(Value.VInt(7))
+    val expected = evaluateClosed(ml"[[[0 7] 7] 7]")
+    assertEquals(evaluateClosed(program).applyAll(seven), expected)
+    assertEquals(evaluateClosed(optimized).applyAll(seven), expected)
+  }
+
+  test("a closure created on each round of a loop takes a lambda bound outside it") {
+    def program(f: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [k]
+        (let [f $f]
+          (let-mut [!0 !1]
+            (do (set! !0 3)
+                (set! !1 (enum 0 [0 2]))
+                (while (nat/succ? !0)
+                  (let [n !0 rest !1]
+                    (do (set! !1 (enum 1 [0 2] (fn [a] {:captures [n f]} [slot-0 (slot-1 a)]) rest))
+                        (set! !0 (nat/prev n))
+                        nil)))
+                !1))))
+    """
+    val small = ml"(fn [x] {:captures [k]} [x slot-0])"
+    val optimized = optimize(program(small))
+    // One closure a round, as before, which now holds n and k. The lambda
+    // is no longer created: the closure was the one reference to it, and a
+    // loop makes more closures, not more references.
+    optimized match {
+      case Lambda(Nil, None, _, body) =>
+        val made = ExprTraversal.foldNodes(body, List.empty[Lambda[Unit]]) {
+          case (acc, lam: Lambda[Unit]) => lam :: acc
+          case (acc, _)                 => acc
+        }
+        made match {
+          case Lambda(captures, None, _, _) :: Nil =>
+            assertEquals(
+              captures,
+              List[Capture](Local(Identifier.Name("n")), Local(Identifier.Name("k")))
+            )
+          case other => fail(s"expected one closure in the loop, found: $other")
+        }
+      case other => fail(s"expected a function of k, found: $other")
+    }
+
+    val seven = NonEmptyList.one(Value.VInt(7))
+    def run(expr: Expr[Unit]): List[Value] =
+      Value.VList.unapply(evaluateClosed(expr).applyAll(seven)).get.map { made =>
+        made.applyAll(NonEmptyList.one(Value.VInt(9)))
+      }
+    val expected = List(1, 2, 3).map { n =>
+      Value.Tuple(Value.VInt(n), Value.Tuple(Value.VInt(9), Value.VInt(7)))
+    }
+    assertEquals(run(program(small)), expected)
+    assertEquals(run(optimized), expected)
+
+    // The move copies no code, so the size of the lambda does not matter.
+    val large = capturing(20)
+    val moved = optimize(program(large))
+    assertEquals(countLambdas(moved), 2, moved.toString)
+    assertEquals(
+      ExprAnalysis.exprWeight(moved) < ExprAnalysis.exprWeight(program(large)),
+      true
+    )
+  }
+
+  test("a recursive lambda with captures stays in its slot and stays a call") {
+    val captured = ml"""
+      (fn [p k]
+        (let [f (fn loop [x] {:captures [k]} (loop (Test/g x slot-0)))]
+          (Test/use p (fn [a] {:captures [f]} (Test/pair a (slot-0 a))))))
+    """
+    assertEquals(optimize(captured), captured)
+
+    val called = ml"""
+      (fn [p k]
+        (let [f (fn loop [x] {:captures [k]} (loop (Test/g x slot-0)))]
+          (Test/pair (f p) (f k))))
+    """
+    assertEquals(optimize(called), called)
+  }
+
+  test("a lambda stays in its slot where a binder has shadowed one of its captures") {
+    val seven = NonEmptyList.one(Value.VInt(7))
+    val five = NonEmptyList.one(Value.VInt(5))
+    def run(expr: Expr[Unit]): Value =
+      evaluateClosed(expr).applyAll(seven).applyAll(five)
+
+    // Where the closure is created, the name that f captured means another
+    // value. The closure cannot store that name for f.
+    val named = ml"""
+      (fn [k]
+        (let [f (fn [x] {:captures [k]} [x slot-0])]
+          (let [k [k k]]
+            (fn [a] {:captures [f k]} [slot-1 (slot-0 a)]))))
+    """
+    assertEquals(optimize(named), named)
+    assertEquals(run(named), evaluateClosed(ml"[[7 7] [5 7]]"))
+
+    // the binder of the lambda itself
+    val self = ml"""
+      (fn [k]
+        (let [f [k k]]
+          (let [f (fn [x] {:captures [f]} [x slot-0])]
+            (fn [a] {:captures [f]} [a (slot-0 a)]))))
+    """
+    assertEquals(optimize(self), self)
+    assertEquals(run(self), evaluateClosed(ml"[5 [5 [7 7]]]"))
+
+    // An anonymous local is shadowed in the same way.
+    val anon = ml"""
+      (fn [k]
+        (let [%0 [k 1]
+              f (fn [x] {:captures [%0]} [x slot-0])]
+          (let [%0 [k 2]]
+            (fn [a] {:captures [f %0]} [slot-1 (slot-0 a)]))))
+    """
+    val expected = evaluateClosed(ml"[[7 2] [5 [7 1]]]")
+    assertEquals(run(anon), expected)
+    val simplified = SimplifyKnownConditions.simplifyKnownConditions(anon, CleanupPhase.Local)
+    assertEquals(countLambdas(simplified), 3, simplified.toString)
+    assertEquals(run(simplified), expected)
+    // The whole cleanup first gives each anonymous binder an id of its
+    // own. Then nothing shadows the capture, and the lambda moves.
+    val cleaned = optimize(anon)
+    assertEquals(countLambdas(cleaned), 2, cleaned.toString)
+    assertEquals(run(cleaned), expected)
+  }
+
+  test("a direct call is not reduced where a binder has shadowed a capture of the lambda") {
+    val program = ml"""
+      (fn [k]
+        (let [f (fn [x] {:captures [k]} [x slot-0])]
+          (let [k [k k]]
+            [k (f 5)])))
+    """
+    assertEquals(optimize(program), program)
+    val seven = NonEmptyList.one(Value.VInt(7))
+    assertEquals(evaluateClosed(program).applyAll(seven), evaluateClosed(ml"[[7 7] [5 7]]"))
+
+    // Reducing a call of the closure writes its captures where the body
+    // read the slots, so f is called under the second k.
+    val throughClosure = ml"""
+      (fn [k]
+        (let [f (fn [x] {:captures [k]} [x slot-0])]
+          (let [k [k k]]
+            ((fn [a] {:captures [f k]} [slot-1 (slot-0 a)]) 5))))
+    """
+    val optimized = optimize(throughClosure)
+    assertEquals(optimized, program)
+    assertEquals(
+      evaluateClosed(throughClosure).applyAll(seven),
+      evaluateClosed(ml"[[7 7] [5 7]]")
+    )
+  }
+
+  test("a moved lambda reads its captures from slots, whatever the closure calls its arguments") {
+    // The parameter k of the closure hides the k that f captured, but only
+    // by name. The closure stores that value when it is created.
+    val input = ml"""
+      (fn [k]
+        (let [f (fn [x] {:captures [k]} [x slot-0])]
+          (fn [k] {:captures [f]} [k (slot-0 k)])))
+    """
+    val expected = ml"(fn [k] (fn [k] {:captures [k]} [k [k slot-0]]))"
+    assertEquals(optimize(input), expected)
+    val seven = NonEmptyList.one(Value.VInt(7))
+    val five = NonEmptyList.one(Value.VInt(5))
+    List(input, expected).foreach { expr =>
+      assertEquals(
+        evaluateClosed(expr).applyAll(seven).applyAll(five),
+        evaluateClosed(ml"[5 [5 7]]")
+      )
+    }
+
+    // A capture that is a slot of the enclosing closure is never shadowed.
+    val inner = ml"""
+      (fn [k]
+        (fn [q] {:captures [k]}
+          (let [f (fn [x] {:captures [slot-0 q]} [x slot-0 slot-1])]
+            (Test/use q (fn [a] {:captures [f]} (Test/pair a (slot-0 a)))))))
+    """
+    val innerExpected = ml"""
+      (fn [k]
+        (fn [q] {:captures [k]}
+          (Test/use q (fn [a] {:captures [slot-0 q]} (Test/pair a [a slot-0 slot-1])))))
+    """
+    assertEquals(optimize(inner), innerExpected)
+  }
+
+  test("a lambda with captures stays in a slot that the body does more with than call it") {
+    def check(closure: Expr[Unit]): Unit = {
+      val input = ml"""
+        (fn [p k]
+          (let [f (fn [x] {:captures [k]} (Test/g x slot-0))]
+            (Test/use p $closure)))
+      """
+      assertEquals(optimize(input), input)
+    }
+    // passed on as a value
+    check(ml"(fn [a] {:captures [f]} (Test/pair (slot-0 a) slot-0))")
+    // returned
+    check(ml"(fn [a] {:captures [f]} (if (int/< a 1) slot-0 (slot-0 a)))")
+    // captured by a closure of the body
+    check(ml"(fn [a] {:captures [f]} (fn [b] {:captures [slot-0 a]} (slot-0 slot-1 b)))")
+    // called with the wrong number of arguments
+    check(ml"(fn [a] {:captures [f]} (Test/pair a (slot-0 a a)))")
+  }
+
+  test("a closure that only forwards to a captured lambda is that lambda") {
+    val input = ml"""
+      (fn [p k]
+        (let [f (fn [x] {:captures [k]} (Test/g x slot-0))]
+          (Test/use p (fn [a] {:captures [f]} (slot-0 a)))))
+    """
+    val expected = ml"""
+      (fn [p k]
+        (let [f (fn [x] {:captures [k]} (Test/g x slot-0))] (Test/use p f)))
+    """
+    assertEquals(optimize(input), expected)
+  }
+
+  test("a lambda that a reduced call brings to a closure moves in if nothing else holds it") {
+    val large = capturing(20)
+    val p = Local(Identifier.Name("p"))
+    val k = Local(Identifier.Name("k"))
+    // g cannot take f at first: its body captures the slot again.
+    def program(use: Expr[Unit]): Expr[Unit] = ml"""
+      (fn [p k]
+        (let [f $large
+              g (fn [a] {:captures [f]} (fn [b] {:captures [slot-0 a]} (slot-0 [slot-1 b])))]
+          $use))
+    """
+    // The one call of g is where g goes, and then one closure holds f.
+    // Reducing the call renames the parameter of that closure.
+    optimize(program(ml"(g p)")) match {
+      case Lambda(Nil, None, _, Lambda(captures, None, NonEmptyList(b, Nil), body)) =>
+        assertEquals(captures, List[Capture](p, k))
+        assertEquals(body, nestedWith(ml"[slot-0 ${Local(b)}]", ClosureSlot(1), 20))
+      case other => fail(s"expected one closure with the code of f, found: $other")
+    }
+    // Two calls of g are two copies of g, and g is gone. Each copy would
+    // need a copy of f, which is above the limit, so each calls f.
+    optimize(program(ml"(Test/pair (g p) (g 1))")) match {
+      case Lambda(
+            Nil,
+            None,
+            _,
+            Let(Right(f), value, App(_, NonEmptyList(first: Lambda[Unit], (second: Lambda[Unit]) :: Nil)))
+          ) =>
+        assertEquals(value, large)
+        assertEquals(first.captures, List[Capture](Local(f), p))
+        assertEquals(first.body, ml"(slot-0 [slot-1 ${Local(first.args.head)}])")
+        assertEquals(second.captures, List[Capture](Local(f)))
+        assertEquals(second.body, ml"(slot-0 [1 ${Local(second.args.head)}])")
+      case other => fail(s"expected f bound once and two closures that call it, found: $other")
+    }
+  }
+
+  test("reducing a call that uses a captured lambda twice does not copy it above the limit") {
+    val large = capturing(20)
+    val input = ml"""
+      (fn [p k]
+        (let [f $large
+              twice (fn [a] {:captures [f]} (slot-0 (slot-0 a)))]
+          (twice p)))
+    """
+    assertEquals(optimize(input), ml"(fn [p k] (let [f $large] (f (f p))))")
+  }
+
+  test("fromSlotValues gives a called lambda slots after the captures that stay") {
+    val a = Identifier.Name("a")
+    val lam = ml"(fn [x] {:captures [k %0]} [x slot-0 slot-1])" match {
+      case lam: Lambda[Unit] => lam
+      case other             => fail(s"expected a lambda, found $other")
+    }
+    val called = CalledLambda
+      .from(lam, Some(List(1)), shared = false)
+      .getOrElse(fail(s"expected a called lambda: $lam"))
+    // %0 of the body is another value than the %0 that the lambda captured
+    val body = ml"(let [%0 [a a]] [slot-0 (slot-1 %0) slot-2])"
+    val q = Local(Identifier.Name("q"))
+    val r = Local(Identifier.Name("r"))
+    val made = ClosureSlots.fromSlotValues(q :: called :: r :: Nil, None, NonEmptyList.one(a), body)
+    assertEquals(
+      made,
+      ml"""
+        (fn [a] {:captures [q r k %0]}
+          (let [%1 (fn [x] {:captures [slot-2 slot-3]} [x slot-0 slot-1])]
+            (let [%0 [a a]] [slot-0 (%1 %0) slot-1])))
+      """
+    )
+
+    // The value of the closure is the same with the lambda in a slot.
+    def run(expr: Expr[Unit]): Value =
+      evaluateClosed(expr).applyAll(NonEmptyList.of(Value.VInt(1), Value.VInt(2), Value.VInt(3)))
+    val stored = ml"""
+      (fn [q r k]
+        (let [%0 [k k]
+              f (fn [x] {:captures [k %0]} [x slot-0 slot-1])]
+          ((fn [a] {:captures [q f r]} $body) 7)))
+    """
+    val expected = evaluateClosed(ml"[1 [[7 7] 3 [3 3]] 2]")
+    assertEquals(run(stored), expected)
+    assertEquals(run(optimize(stored)), expected)
+  }
+
+  test("CalledLambda accepts a lambda with captures that is only called, under the copy limit") {
+    def lambda(expr: Expr[Unit]): Lambda[Unit] =
+      expr match {
+        case lam: Lambda[Unit] => lam
+        case other             => fail(s"expected a lambda, found $other")
+      }
+    val small = lambda(capturing(19))
+    val large = lambda(capturing(20))
+    def accepts(lam: Lambda[Unit], calls: Option[List[Int]], shared: Boolean): Boolean =
+      CalledLambda.from(lam, calls, shared).nonEmpty
+
+    // the only reference, called once: nothing is copied
+    assert(accepts(small, Some(List(1)), false))
+    assert(accepts(large, Some(List(1)), false))
+    // never called: the slot is dead
+    assert(accepts(large, Some(Nil), false))
+    // a second call, or a reference outside the closure, is a copy
+    assert(accepts(small, Some(List(1, 1)), false))
+    assert(accepts(small, Some(List(1)), true))
+    assert(!accepts(large, Some(List(1, 1)), false))
+    assert(!accepts(large, Some(List(1)), true))
+    // every call has to be a call of the body
+    assert(!accepts(small, Some(List(2)), false))
+    assert(!accepts(small, Some(List(1, 2)), false))
+    // the slot is used as a value
+    assert(!accepts(small, None, false))
+    // a recursive lambda would be created again on each call of the closure
+    assert(!accepts(lambda(ml"(fn loop [x] {:captures [k]} (loop slot-0))"), Some(List(1)), false))
+    // a closed lambda is a ClosedValue
+    assert(!accepts(lambda(ml"(fn [x] x)"), Some(List(1)), false))
+  }
+
+  test("directCalls is the arity of each call of a slot that is only called") {
+    def calls(body: Expr[Unit]): Option[List[Int]] =
+      ExprTraversal.directCalls(body, ClosureSlot(0)).map(_.sorted)
+
+    assertEquals(calls(ml"(Test/pair (slot-0 a) (slot-0 a b))"), Some(List(1, 2)))
+    assertEquals(calls(ml"(if (int/< a 1) (slot-0 a) (slot-1 b))"), Some(List(1)))
+    // another slot, or none
+    assertEquals(calls(ml"(Test/pair a slot-1)"), Some(Nil))
+    // an argument, a result, a field and a capture are uses of the value
+    assertEquals(calls(ml"(Test/pair (slot-0 a) slot-0)"), None)
+    assertEquals(calls(ml"(slot-0 slot-0)"), None)
+    assertEquals(calls(ml"(if (int/< a 1) slot-0 (slot-0 a))"), None)
+    assertEquals(calls(ml"[(slot-0 a) slot-0]"), None)
+    assertEquals(calls(ml"(fn [b] {:captures [slot-0]} (slot-0 b))"), None)
+    // the body of a nested closure has slots of its own
+    assertEquals(
+      calls(ml"(Test/pair (slot-0 a) (fn [b] {:captures [a]} (Test/pair slot-0 b)))"),
+      Some(List(1))
+    )
+  }
+
+  private val myFoldl = Identifier.Name("my_foldl") ->
+    ml"""
+      (fn [ary init f]
+        (Test/foldl_idx ary init (fn [acc x i] {:captures [f]} (slot-0 acc x))))
+    """
+
+  // The function that a definition passes last to Test/foldl_idx, applied
+  // to acc, x and i. The parameters of an inlined closure have new names,
+  // so two definitions are compared on the same arguments.
+  private def foldlCallback(expr: Expr[Unit]): (List[Expr[Unit]], Expr[Unit]) =
+    expr match {
+      case Lambda(Nil, None, _, App(Global(_, `pack`, Identifier.Name("foldl_idx")), args)) =>
+        args.last match {
+          case lam: Lambda[Unit] =>
+            val on = NonEmptyList.of[Expr[Unit]](ml"acc", ml"x", ml"i")
+            (args.toList.init, ApplyArgs.inlineApplyArgs(lam, on))
+          case other => fail(s"expected a function literal, found: $other")
+        }
+      case other => fail(s"expected a call of foldl_idx, found: $other")
+    }
+
+  test("a callback wrapper called with a capturing lambda is the wrapped call") {
+    val wrapped = ml"""
+      (fn [ary k]
+        (Test/my_foldl ary 0
+          (fn [acc x] {:captures [k]} (Test/g acc (Test/g x slot-0)))))
+    """
+    val direct = ml"""
+      (fn [ary k]
+        (Test/foldl_idx ary 0
+          (fn [acc x i] {:captures [k]} (Test/g acc (Test/g x slot-0)))))
+    """
+    val optimized = optimize(wrapped, myFoldl :: Nil)
+    // one closure, as in the direct call: the one that holds k
+    assertEquals(countLambdas(optimized), 2, optimized.toString)
+    assertEquals(foldlCallback(optimized), foldlCallback(direct))
+    assertEquals(foldlCallback(optimized)._2, ml"(Test/g acc (Test/g x k))")
+  }
+
+  test("a callback wrapper called with a closed lambda is the wrapped call") {
+    val wrapped = ml"(fn [ary] (Test/my_foldl ary 0 (fn [acc x] (Test/g acc x))))"
+    val direct = ml"(fn [ary] (Test/foldl_idx ary 0 (fn [acc x i] (Test/g acc x))))"
+    val optimized = optimize(wrapped, myFoldl :: Nil)
+    assertEquals(foldlCallback(optimized), foldlCallback(direct))
+  }
+
+  test("a callback wrapper called with a function it cannot see stays a call") {
+    // A parameter is a function value, not code. The closure of my_foldl
+    // would need its slot wherever it is created.
+    val variable = ml"(fn [ary f] (Test/my_foldl ary 0 f))"
+    assertEquals(optimize(variable, myFoldl :: Nil), variable)
+    // A recursive function has to exist as a value to call itself.
+    val recursive = ml"""
+      (fn [ary k]
+        (Test/my_foldl ary 0
+          (fn loop [acc x] {:captures [k]} (if (int/< acc 1) (loop x slot-0) acc))))
+    """
+    assertEquals(optimize(recursive, myFoldl :: Nil), recursive)
+  }
+
+  test("a wrapper above the inline limit is called, whatever the callback") {
+    val limit = InlineBenefitModel.MaxCallWeightBudget
+    val init = nestedWith(ml"init", ml"1", limit / 4)
+    val big = ml"""
+      (fn [ary init f]
+        (Test/foldl_idx ary $init (fn [acc x i] {:captures [f]} (slot-0 acc x))))
+    """
+    assert(ExprAnalysis.exprWeight(big) > limit)
+    val call = ml"""
+      (fn [ary k]
+        (Test/my_foldl ary 0 (fn [acc x] {:captures [k]} (Test/g acc (Test/g x slot-0)))))
+    """
+    assertEquals(optimize(call, (Identifier.Name("my_foldl") -> big) :: Nil), call)
+  }
+
+  test("a wrapper that also keeps the function as a value stays a call") {
+    // An instance made from one function: the first field is the function
+    // itself. Inlined, the caller would still create it, and the closure
+    // would only gain a copy of its code.
+    val both = Identifier.Name("both") ->
+      ml"(fn [f] [f (fn [a b] {:captures [f]} (Test/not (slot-0 a b)))])"
+    val call = ml"""
+      (fn [k]
+        (Test/both (fn [a b] {:captures [k]} (Test/g a (Test/g b slot-0)))))
+    """
+    assertEquals(optimize(call, both :: Nil), call)
+  }
+
+  test("a wrapper that calls the function itself and from a closure creates no lambda") {
+    val scan = Identifier.Name("scan") ->
+      ml"""
+        (fn [init f]
+          (Test/use (f init init) (fn [a b c] {:captures [f]} (slot-0 a b))))
+      """
+    val call = ml"""
+      (fn [k]
+        (Test/scan 0 (fn [a b] {:captures [k]} (Test/g a (Test/g b slot-0)))))
+    """
+    optimize(call, scan :: Nil) match {
+      case Lambda(Nil, None, _, App(_, NonEmptyList(first, (closure: Lambda[Unit]) :: Nil))) =>
+        // each use is a copy of the code, and the function is never a value
+        assertEquals(first, ml"(Test/g 0 (Test/g 0 k))")
+        assertEquals(closure.captures, List[Capture](Local(Identifier.Name("k"))))
+        val on = NonEmptyList.of[Expr[Unit]](ml"a", ml"b", ml"c")
+        assertEquals(ApplyArgs.inlineApplyArgs(closure, on), ml"(Test/g a (Test/g b k))")
+      case other => fail(s"expected a call of Test/use with one closure, found: $other")
+    }
+  }
+
   test("a folded middle capture is resolved before the lambda argument shadows it") {
     val input = ml"""
       (fn [a b]
