@@ -209,7 +209,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
         pairs.zipWithIndex.flatMap { case ((left, right), idx) =>
           val expectedDiv = PredefImpl.divBigInteger(left, right)
           val expectedMod = PredefImpl.modBigInteger(left, right)
-          val expectedGcd = PredefImpl.gcdBigInteger(left, right)
+          val expectedGcd = IntLaws.gcdModel(left, right)
           List(
             assertion(
               s"div(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches ${bosatsuInt(expectedDiv)}",
@@ -240,7 +240,7 @@ class BosatsuIntRuntimeLaws extends munit.ScalaCheckSuite {
         pairs.zipWithIndex.flatMap { case ((left, right), idx) =>
           val expectedDiv = PredefImpl.divBigInteger(left, right)
           val expectedMod = PredefImpl.modBigInteger(left, right)
-          val expectedGcd = PredefImpl.gcdBigInteger(left, right)
+          val expectedGcd = IntLaws.gcdModel(left, right)
           List(
             assertion(
               s"div(${bosatsuInt(left)}, ${bosatsuInt(right)}) matches ${bosatsuInt(expectedDiv)}",

@@ -210,10 +210,6 @@ object Predef {
         FfiCall.Fn2(PredefImpl.eq_Float64(_, _))
       )
       .add(
-        PredefName.external("gcd_Int"),
-        FfiCall.Fn2(PredefImpl.gcd_Int(_, _))
-      )
-      .add(
         PredefName.external("mod_Int"),
         FfiCall.Fn2(PredefImpl.mod_Int(_, _))
       )
@@ -1299,21 +1295,6 @@ object PredefImpl {
 
   def mod_Int(a: Value, b: Value): Value =
     VInt(modBigInteger(i(a), i(b)))
-
-  def gcdBigInteger(a: BigInteger, b: BigInteger): BigInteger = {
-    @annotation.tailrec
-    def gcd(a: BigInteger, b: BigInteger): BigInteger =
-      if (b == BigInteger.ZERO) a
-      else {
-        gcd(b, modBigInteger(a, b))
-      }
-
-    if (b.signum > 0) a.gcd(b)
-    else gcd(a, b)
-  }
-
-  def gcd_Int(a: Value, b: Value): Value =
-    VInt(gcdBigInteger(i(a), i(b)))
 
   private val MaxIntBI = BigInteger.valueOf(Int.MaxValue.toLong)
 

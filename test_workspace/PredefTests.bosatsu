@@ -127,6 +127,12 @@ test_int = TestSuite("Int tests", [
       Assertion(gcd_Int(4, 3) matches 1, "gcd(4, 3) == 1"),
       Assertion(gcd_Int(-4, -3) matches -1, "gcd(-4, -3) == -1"),
       Assertion(gcd_Int(4, 2) matches 2, "gcd(4, 2) == 2"),
+      Assertion(gcd_Int(4, 0) matches 4, "gcd(4, 0) == 4"),
+      Assertion(gcd_Int(-4, 0) matches -4, "gcd(-4, 0) == -4"),
+      Assertion(gcd_Int(0, -3) matches -3, "gcd(0, -3) == -3"),
+      Assertion(gcd_Int(0, 0) matches 0, "gcd(0, 0) == 0"),
+      Assertion(gcd_Int(4, -6) matches -2, "gcd(4, -6) == -2"),
+      Assertion(gcd_Int(-4, 6) matches 2, "gcd(-4, 6) == 2"),
 
       Assertion(int_to_String(0) matches "0", "0 str"),
       Assertion(int_to_String(123) matches "123", "123 str"),

@@ -12,6 +12,16 @@ object IntLaws {
     def +(that: BigInteger): BigInteger = self.add(that)
     def -(that: BigInteger): BigInteger = self.subtract(that)
   }
+
+  /** What Predef documents for `gcd_Int(a, b)`: `a` when `b` is 0, and
+    * otherwise the greatest common divisor with the sign of `b`.
+    */
+  def gcdModel(a: BigInteger, b: BigInteger): BigInteger =
+    if (b.signum == 0) a
+    else {
+      val g = a.gcd(b)
+      if (b.signum < 0) g.negate() else g
+    }
 }
 
 class IntLaws extends munit.ScalaCheckSuite {
@@ -188,7 +198,9 @@ class IntLaws extends munit.ScalaCheckSuite {
     }
   }
 
-  test("gcd matches a simple implementation") {
+  // `gcd_Int` of Predef is this loop, written in Bosatsu. `%` here is
+  // PredefImpl.modBigInteger, which is what the evaluator runs for mod_Int.
+  test("Euclid's algorithm with mod_Int gives the gcd with the sign of b") {
     forAll(genBI, genBI) { (a, b) =>
       @annotation.tailrec
       def gcd(a: BigInteger, b: BigInteger): BigInteger =
@@ -197,7 +209,7 @@ class IntLaws extends munit.ScalaCheckSuite {
           gcd(b, a % b)
         }
 
-      assertEquals(gcd(a, b), PredefImpl.gcdBigInteger(a, b))
+      assertEquals(gcd(a, b), IntLaws.gcdModel(a, b))
     }
   }
 }

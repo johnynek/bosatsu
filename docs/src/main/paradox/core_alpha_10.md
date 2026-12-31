@@ -45,7 +45,7 @@ implementations in `bosatsu_generated.h` are private.
 - The callback passed to `alloc_external` now receives the original payload
   pointer. The garbage collector owns the wrapper.
 
-Sixteen functions are now written in Bosatsu, so the package headers no
+Seventeen functions are now written in Bosatsu, so the package headers no
 longer declare a C symbol for them. Bosatsu callers do not change. Native C
 that called one must call the function it is defined with, or the runtime
 function behind it, such as `bsts_integer_not`.
@@ -53,6 +53,7 @@ function behind it, such as `bsts_integer_not`.
 | Package | Function | Defined with |
 |---|---|---|
 | Predef | `not_Int` | `sub` |
+| Predef | `gcd_Int` | A loop over `mod_Int` |
 | Predef | `uncons_String`, `tail_or_empty_String` | A string pattern |
 | Array | `array_to_List` | `foldr_Array` |
 | Array | `get_or_else_Array` | `get_map_Array` |
