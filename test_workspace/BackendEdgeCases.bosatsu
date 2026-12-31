@@ -19,6 +19,7 @@ from Bosatsu/Num/Float64 import (
   float64_to_float32_bits,
   float64_to_String,
   floor,
+  int_to_Float64,
   is_nan,
   log,
   log10,
@@ -317,6 +318,91 @@ test_known_step = TestSuite("A loop with one known function of two", [
   Assertion(eq_i(combine_squares(3, [], combine_by(two)), 9), "one square and no pass of the loop"),
 ])
 
+# A call evaluates each argument once, before the function runs. A backend
+# has to keep that where it puts a function's body in place of a call, and
+# where it writes a compiler-known function out in place. Evaluating one
+# twice changes no result, so these only check the values.
+def sum_list(xs: List[Int]) -> Int:
+  recur xs:
+    case []: 0
+    case [h, *t]: sum_list(t).add(h)
+
+# Reads `extra` on every pass of its loop.
+def add_each(xs: List[Int], extra: Int) -> Int:
+  xs.foldl_List(0, (acc, x) -> acc.add(x).add(extra))
+
+# The one use of `sum_list(ys)` is in the loop of add_each.
+def loop_call(xs: List[Int], ys: List[Int]) -> Int:
+  add_each(xs, sum_list(ys))
+
+# replicate_List reads its item on every pass of its loop.
+def loop_item(xs: List[Int], ys: List[Int]) -> List[Int]:
+  replicate_List(sum_list(xs), sum_list(ys))
+
+# Calls `fn` on some passes of its loop, and reads `bounds` on the others.
+def step_each(xs: List[Int], fn: Int -> Int, bounds: (Int, Int)) -> Int:
+  def go(xs: List[Int], acc: Int) -> Int:
+    loop xs:
+      case []: acc
+      case [h, *t]:
+        step = match cmp_Int(h, 0):
+          case GT: fn(h)
+          case _:
+            (lo, hi) = bounds
+            hi.sub(lo)
+        go(t, acc.add(step))
+  go(xs, 0)
+
+# A closure that holds a computed value, and a pair of computed values.
+def loop_closure(xs: List[Int], ys: List[Int]) -> Int:
+  k = sum_list(ys)
+  step_each(xs, x -> x.mul(k), (sum_list(ys), sum_list(xs)))
+
+def sign(c: Comparison) -> Int:
+  match c:
+    case LT: -1
+    case EQ: 0
+    case GT: 1
+
+# Each argument is a call. In Python a comparison, a division and a
+# remainder read their arguments twice.
+def once_ops(xs: List[Int], ys: List[Int]) -> List[Int]:
+  (q, r) = divmod(sum_list(xs), sum_list(ys))
+  [
+    sign(cmp_Int(sum_list(xs), sum_list(ys))),
+    sign(cmp_Int(sign(cmp_Int(sum_list(xs), sum_list(ys))), sum_list(ys))),
+    sum_list(xs).div(sum_list(ys)),
+    sum_list(xs).mod_Int(sum_list(ys)),
+    q,
+    r,
+    popcount_Int(sum_list(xs)),
+    sign(cmp_Float64(int_to_Float64(sum_list(xs)), int_to_Float64(sum_list(ys)))),
+  ]
+
+def once_strings(parts: List[String]) -> List[String]:
+  match (partition_String("a-b-c", concat_all_String(parts)), rpartition_String("a-b-c", concat_all_String(parts))):
+    case (Some((a, b)), Some((c, d))): [a, b, c, d]
+    case _: []
+
+test_once = TestSuite("Arguments evaluated once", [
+  Assertion(loop_call([1, minus_one, two], [two]) matches 8, "a call read on every pass of a loop"),
+  Assertion(loop_call([], [two]) matches 0, "a call read by a loop that makes no pass"),
+  Assertion(loop_item([two, 5], [two, 1]) matches [7, 7, 7], "a call that is the item of every pass"),
+  Assertion(loop_item([two, 5], []) matches [], "a call that is the item of no pass"),
+  Assertion(loop_closure([1, minus_one, two], [two]) matches 6, "a closure and a pair read in a loop"),
+  Assertion(once_ops([two, 9], [two, 1]) matches [1, -1, 3, 2, 3, 2, 3, 1], "calls compared and divided"),
+  Assertion(once_ops([two, 9], []) matches [1, 1, 0, 11, 0, 11, 3, 1], "calls divided by a call that is zero"),
+  Assertion(once_strings(["-"]) matches ["a", "b-c", "a-b", "c"], "a separator that is a call"),
+  Assertion(once_strings([]) matches [], "an empty separator that is a call"),
+  Assertion(
+    same_string(float64_to_String(int_to_Float64(sum_list([two, 9]))), float64_to_String(11.0)),
+    "a call converted and then shown"
+  ),
+  Assertion(int_to_Char(sum_list([two, 63])) matches Some(_), "a code point that is a call"),
+  Assertion(int_to_Char(sum_list([minus_one])) matches None, "a negative code point that is a call"),
+])
+
 tests = TestSuite("Backend edge cases", [
   test_float, test_int, test_names, test_boxed, test_counters, test_known_step,
+  test_once,
 ])

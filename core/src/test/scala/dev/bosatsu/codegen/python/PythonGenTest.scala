@@ -401,6 +401,196 @@ main = has_two
     }
   }
 
+  // Generated names of Bosatsu parameters, without their numbers.
+  private def plainParams(code: String): String =
+    "___b([A-Za-z_]+?)\\d+".r.replaceAllIn(code, m => m.group(1).nn)
+
+  test("an expansion that writes an argument twice evaluates it once in Python") {
+    val pm = typeCheckPackages(
+      List(
+        float64Pack,
+        int64Pack,
+        """package Test
+          |
+          |from Bosatsu/Num/Float64 import float64_to_String, int_to_Float64
+          |
+          |# Recursive, so it is not inlined: the call stays a call.
+          |def slow(cfgs: List[Int]) -> Int:
+          |  recur cfgs:
+          |    case []: 0
+          |    case [h, *t]: slow(t).add(h)
+          |
+          |def ord(c: Comparison) -> Int:
+          |  match c:
+          |    case LT: -1
+          |    case EQ: 0
+          |    case GT: 1
+          |
+          |def cmp_slow(a: List[Int], b: List[Int]) -> Comparison:
+          |  cmp_Int(slow(a), slow(b))
+          |
+          |# The inner comparison is an argument of the outer one.
+          |def nested(a: List[Int], b: List[Int], c: List[Int]) -> Comparison:
+          |  cmp_Int(ord(cmp_Int(slow(a), slow(b))), slow(c))
+          |
+          |def div_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).div(slow(b))
+          |
+          |def mod_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).mod_Int(slow(b))
+          |
+          |def divmod_slow(a: List[Int], b: List[Int]) -> (Int, Int):
+          |  divmod(slow(a), slow(b))
+          |
+          |def trace_slow(a: List[Int]) -> Int:
+          |  trace("x", slow(a))
+          |
+          |# Each conversion is an argument of the comparison.
+          |def cmpf_slow(a: List[Int], b: List[Int]) -> Comparison:
+          |  cmp_Float64(int_to_Float64(slow(a)), int_to_Float64(slow(b)))
+          |
+          |def show_slow(a: List[Int]) -> String:
+          |  float64_to_String(int_to_Float64(slow(a)))
+          |
+          |def add_slow(a: List[Int], b: List[Int]) -> Int:
+          |  slow(a).add(slow(b))
+          |
+          |def div_by(a: List[Int], n: Int) -> Int:
+          |  slow(a).div(n)
+          |
+          |def cmp_fields(p: (Int, Int)) -> Comparison:
+          |  (a, b) = p
+          |  cmp_Int(a, b)
+          |
+          |def first(p: (a, b)) -> a:
+          |  (a, _) = p
+          |  a
+          |
+          |# Once `first` is inlined the argument is a field read of a field read.
+          |def cmp_nested(p: ((Int, Int), Int), q: Int) -> Comparison:
+          |  cmp_Int(first(first(p)), q)
+          |
+          |def cmp_sum(a: Int, b: Int, c: Int) -> Comparison:
+          |  cmp_Int(a.mul(b).add(1), c)
+          |
+          |def trace_none(msg: String) -> Option[Int]:
+          |  trace(msg, None)
+          |
+          |# Each argument prints when it is evaluated.
+          |def div_traced(a: List[Int], b: List[Int]) -> Int:
+          |  div(trace("dividend", slow(a)), trace("divisor", slow(b)))
+          |
+          |def partition_traced(s: String, a: List[Int]) -> Option[(String, String)]:
+          |  partition_String(trace("string", s), trace("separator", int_to_String(slow(a))))
+          |
+          |def rpartition_traced(s: String, a: List[Int]) -> Option[(String, String)]:
+          |  rpartition_String(trace("string", s), trace("separator", int_to_String(slow(a))))
+          |
+          |main = (
+          |  cmp_slow, nested, div_slow, mod_slow, divmod_slow, trace_slow,
+          |  cmpf_slow, show_slow, add_slow, div_by, cmp_fields, cmp_nested,
+          |  cmp_sum, trace_none, div_traced, partition_traced, rpartition_traced,
+          |)
+          |""".stripMargin
+      )
+    )
+
+    Par.withEC {
+      val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+      val code = rendered(())(PackageName.parts("Test"))._2.render(120)
+      def body(name: String): String =
+        plainParams(normalizeGeneratedTemps(extractPythonDef(code, name)))
+      def callsOfSlow(name: String): Int =
+        "\\bslow\\(".r.findAllIn(body(name)).length
+
+      // one call for each argument
+      List(
+        "cmp_slow" -> 2,
+        "nested" -> 3,
+        "div_slow" -> 2,
+        "mod_slow" -> 2,
+        "divmod_slow" -> 2,
+        "trace_slow" -> 1,
+        "cmpf_slow" -> 2,
+        "show_slow" -> 1
+      ).foreach { case (name, calls) =>
+        assertEquals(callsOfSlow(name), calls, body(name))
+      }
+
+      assertEquals(
+        body("cmp_slow"),
+        """def cmp_slow(a, b):
+          |    ___v0 = slow(a)
+          |    ___v1 = slow(b)
+          |    return 0 if ___v0 < ___v1 else 1 if ___v0 == ___v1 else 2""".stripMargin
+      )
+      // Only the divisor is written twice, and it is tested first.
+      assertEquals(
+        body("div_slow"),
+        """def div_slow(a, b):
+          |    ___v0 = slow(b)
+          |    return slow(a) // ___v0 if ___v0 else 0""".stripMargin
+      )
+
+      // So is arithmetic with more than one operator. (Code's copy
+      // propagation, which runs later, copies one operator on names back to
+      // each use, as it does for every assignment.)
+      assertEquals(
+        body("cmp_sum"),
+        """def cmp_sum(a, b, c):
+          |    ___v0 = 1 + (a * b)
+          |    return 0 if ___v0 < c else 1 if ___v0 == c else 2""".stripMargin
+      )
+
+      // The statements of the first argument run first, also where only
+      // the second argument is assigned: a trace prints in argument order.
+      assertEquals(
+        body("div_traced"),
+        """def div_traced(a, b):
+          |    ___v0 = slow(a)
+          |    print(u"dividend", ___v0)
+          |    ___v1 = slow(b)
+          |    print(u"divisor", ___v1)
+          |    return ___v0 // ___v1 if ___v1 else 0""".stripMargin
+      )
+      List("partition_traced", "rpartition_traced").foreach { name =>
+        val code = body(name)
+        val string = code.indexOf("print(u\"string\"")
+        val separator = code.indexOf("print(u\"separator\"")
+        assert((0 <= string) && (string < separator), code)
+      }
+
+      // An argument written once, and one that is a name, a field read or
+      // a constructor without fields, is left where it was.
+      assertEquals(
+        body("add_slow"),
+        """def add_slow(a, b):
+          |    return slow(a) + slow(b)""".stripMargin
+      )
+      assertEquals(
+        body("div_by"),
+        """def div_by(a, n):
+          |    return slow(a) // n if n else 0""".stripMargin
+      )
+      assertEquals(
+        body("cmp_fields"),
+        """def cmp_fields(p):
+          |    return 0 if p[0] < p[1] else 1 if p[0] == p[1] else 2""".stripMargin
+      )
+      assertEquals(
+        body("cmp_nested"),
+        """def cmp_nested(p, q):
+          |    return 0 if p[0][0] < q else 1 if p[0][0] == q else 2""".stripMargin
+      )
+      assertEquals(
+        body("trace_none"),
+        """def trace_none(msg):
+          |    print(msg, (0,))
+          |    return (0,)""".stripMargin
+      )
+    }
+  }
+
   test("a captured lambda reads the outer x before its let shadows x") {
     // Typed normalization normally renames the inner x. Exercise Matchless
     // directly on the typed source, where both binders still have that name.

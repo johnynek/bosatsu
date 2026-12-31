@@ -87,16 +87,174 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     }
   }
 
-  test("inlineApplyArgs leaves a deferred product in place when its fields need work") {
+  test("inlineApplyArgs binds a product once outside a loop, whatever its fields need") {
     val lam = ml"(fn [arg] (let-mut [!0] (do (while true (if true arg 0)) !0)))"
 
-    // A global can require initialization on its first use.
+    // The call computed the fields before the loop: a call, and a global
+    // that its first use initializes.
     List(ml"[(compute 0) 0]", ml"[Test/key 0]").foreach { pair =>
       ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(pair)) match {
-        case LetMut(_, WhileExpr(_, If(_, `pair`, _), _)) => ()
-        case other => fail(s"expected the field computation inside the branch, found: $other")
+        case Let(Right(tmp), `pair`, LetMut(_, WhileExpr(_, If(_, use, _), _))) =>
+          assertEquals(use, Local(tmp))
+        case other => fail(s"expected one pair binding outside the loop, found: $other")
       }
     }
+  }
+
+  // A callee whose loop reads its parameter `arg` in a branch, and one
+  // whose loop reads it on every pass. `read` is what the loop does with it.
+  private def loopsReading(read: Expr[Unit]): List[Expr[Unit]] =
+    List(
+      ml"(fn [arg] (let-mut [!0] (do (while true (if true $read 0)) !0)))",
+      ml"(fn [arg] (let-mut [!0] (do (while true $read) !0)))"
+    )
+
+  // What the loop of an inlined callee from loopsReading does on a pass.
+  private def loopStep(inlined: Expr[Unit]): Expr[Unit] =
+    inlined match {
+      case LetMut(_, WhileExpr(_, If(_, step, _), _)) => step
+      case LetMut(_, WhileExpr(_, step, _))           => step
+      case other => fail(s"expected the callee's loop, found: $other")
+    }
+
+  test("inlineApplyArgs binds a call once when a loop repeats the use of its parameter") {
+    loopsReading(ml"(consume arg)").foreach { lam =>
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)) match {
+        case Let(Right(tmp), `expensive`, loop) =>
+          assertEquals(loopStep(loop), ml"(consume ${Local(tmp)})")
+        case other => fail(s"expected the call bound outside the loop, found: $other")
+      }
+    }
+  }
+
+  test("inlineApplyArgs leaves a call in the branch that ends a loop, and binds it for a pass") {
+    // The shape Lowering gives a loop: !0 keeps it running, and the branch
+    // that clears !0 runs once. That branch stores `atEnd`, and each pass
+    // stores `onPass`.
+    def lam(atEnd: Expr[Unit], onPass: Expr[Unit]): Expr[Unit] =
+      ml"""
+        (fn [arg tail]
+          (let-mut [!0 !1 !2]
+            (do
+              (set! !1 tail)
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (do (set! !0 false) (set! !2 $atEnd) nil)
+                  (do
+                    (set! !2 $onPass)
+                    (set! !1 (get-enum !1 1 1 [0 2]))
+                    nil)))
+              !2)))
+      """
+    val args = NonEmptyList.of(expensive, ml"xs")
+
+    // Read only where the loop ends, which runs at most once: the call
+    // stays there, as if the callee had been written with it.
+    val atEnd = ApplyArgs.inlineApplyArgs(lam(ml"(consume arg)", ml"0"), args)
+    assertEquals(atEnd, ApplyArgs.inlineApplyArgs(lam(ml"(consume $expensive)", ml"0"), args))
+    atEnd match {
+      case Let(_, `expensive`, _) => fail(s"expected no binding, found: $atEnd")
+      case _                      => ()
+    }
+
+    // Read on each pass: once in front of the loop.
+    ApplyArgs.inlineApplyArgs(lam(ml"0", ml"(consume arg)"), args) match {
+      case Let(Right(tmp), `expensive`, loop) =>
+        assertEquals(
+          loop,
+          ApplyArgs.inlineApplyArgs(lam(ml"0", ml"(consume ${Local(tmp)})"), args)
+        )
+      case other => fail(s"expected the call bound outside the loop, found: $other")
+    }
+  }
+
+  test("inlineApplyArgs leaves an argument that is free to repeat at its use in a loop") {
+    val free = List[Expr[Unit]](
+      ml"1",
+      ml"x",
+      ml"Test/key",
+      ml"(get-struct x 0 2)",
+      MakeStruct(2),
+      ZeroNat,
+      ml"(fn [y] (Test/add y 1))",
+      ml"(fn go [y] (go (Test/add y 1)))"
+    )
+    for {
+      lam <- loopsReading(ml"(consume arg)")
+      arg <- free
+    } assertEquals(
+      loopStep(ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg))),
+      ml"(consume $arg)"
+    )
+  }
+
+  test("inlineApplyArgs binds a call once when its parameter has two uses") {
+    // Both on one path, and one on each of two paths: the demand summary
+    // does not tell these apart.
+    List(
+      (
+        ml"(fn [arg] (if (variant? flag 0 [0 2]) (pair arg arg) 0))",
+        (bound: Expr[Unit]) =>
+          ml"(if (variant? flag 0 [0 2]) (pair $bound $bound) 0)"
+      ),
+      (
+        ml"(fn [arg] (if (variant? flag 0 [0 2]) (consume arg) (keep arg)))",
+        (bound: Expr[Unit]) =>
+          ml"(if (variant? flag 0 [0 2]) (consume $bound) (keep $bound))"
+      )
+    ).foreach { case (lam, body) =>
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)) match {
+        case Let(Right(tmp), `expensive`, in) => assertEquals(in, body(Local(tmp)))
+        case other => fail(s"expected the call bound in front of the body, found: $other")
+      }
+    }
+  }
+
+  test("inlineApplyArgs leaves an argument that is free to repeat at both of two uses") {
+    val lam = ml"(fn [arg] (if (variant? flag 0 [0 2]) (pair arg arg) 0))"
+    List[Expr[Unit]](
+      ml"x",
+      ml"Test/key",
+      MakeStruct(2),
+      ml"(fn [y] (Test/add y 1))"
+    ).foreach { arg =>
+      assertEquals(
+        ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg)),
+        ml"(if (variant? flag 0 [0 2]) (pair $arg $arg) 0)"
+      )
+    }
+  }
+
+  test("inlineApplyArgs leaves a lambda with captures in a loop only where the loop calls it") {
+    val closure = ml"(fn [y] {:captures [k]} (Test/add y slot-0))"
+    val recursive = ml"(fn go [y] {:captures [k]} (go (Test/add y slot-0)))"
+
+    // Every use is the function of a call, which is reduced where it
+    // stands: no closure is created.
+    loopsReading(ml"(arg 1)").foreach { lam =>
+      assertEquals(
+        loopStep(ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(closure))),
+        ml"($closure 1)"
+      )
+    }
+
+    def assertBound(arg: Expr[Unit], read: Expr[Unit])(
+        step: Expr[Unit] => Expr[Unit]
+    ): Unit =
+      loopsReading(read).foreach { lam =>
+        ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg)) match {
+          case Let(Right(tmp), `arg`, loop) =>
+            assertEquals(loopStep(loop), step(Local(tmp)))
+          case other => fail(s"expected the closure bound outside the loop, found: $other")
+        }
+      }
+
+    // Passed on as a value, the closure would be created on every pass.
+    assertBound(closure, ml"(consume arg)")(f => ml"(consume $f)")
+    // So would a recursive one that is called: reducing its call binds the
+    // closure in front of its body.
+    assertBound(recursive, ml"(arg 1)")(f => ml"($f 1)")
   }
 
   test("inlineApplyArgs substitutes a product used only after a loop") {

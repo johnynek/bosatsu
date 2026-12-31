@@ -527,14 +527,17 @@ object GlobalInlining {
         summary.paramDemand.iterator.zip(argList.iterator).exists {
           case (demand, arg) => demand.lambdaCalleeOnly && p(demand, arg)
         }
-      // Whether the copy of the callee would evaluate one of the arguments
-      // on each pass of a loop. inlineApplyArgs can write an argument at
-      // the use of its parameter instead of binding it once (needsMemo
-      // there), so an argument that has to be computed, like `make_fn(x)`,
-      // is computed as often as that use is evaluated. A reference costs
-      // nothing to read again, and neither does a lambda where every use
-      // is the function of a call, which reduces the call.
-      def loopRepeatsArgument: Boolean =
+      // Whether the loop of the callee uses an argument that has to be
+      // computed, like `make_fn(x)`. A reference is not computed, and
+      // neither is a lambda where every use is the function of a call,
+      // which reduces the call.
+      //
+      // inlineApplyArgs binds a computed argument once in front of the
+      // loop (needsMemo there), so a copy would compute it as often as the
+      // call does. The exception below leaves such a call all the same:
+      // taking it is more inlining, and what that gains has not been
+      // measured.
+      def loopUsesComputedArgument: Boolean =
         summary.paramDemand.iterator.zip(argList.iterator).exists {
           case (demand, arg) =>
             (demand.loopUses > 0) && (arg match {
@@ -565,14 +568,14 @@ object GlobalInlining {
       //     loop, or in the branch that ends it, the copy saves one
       //     indirect call for each call of the callee, and each pass
       //     still makes the indirect calls it made.
-      //   - No argument is evaluated on each pass that the call
-      //     evaluated once (loopRepeatsArgument).
+      //   - The loop uses no argument that has to be computed
+      //     (loopUsesComputedArgument).
       val whileUnknownDirectCallee =
         summary.containsWhileExpr &&
           calledParamExists((_, arg) => !isKnownDirectCalleeArgument(arg)) &&
           !(calledParamExists { (demand, arg) =>
             (demand.loopUses > 0) && isKnownDirectCalleeArgument(arg)
-          } && !loopRepeatsArgument)
+          } && !loopUsesComputedArgument)
       val deferredCheapPositionArgument =
         summary.paramDemand.iterator.zip(argList.iterator).exists {
           case (demand, arg) =>

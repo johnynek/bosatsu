@@ -258,6 +258,39 @@ object ApplyArgs {
     loop(fn, Map.empty)
   }
 
+  /** Whether evaluating this argument again runs no call and allocates
+    * nothing, so that inlineApplyArgs may write it where it runs more often
+    * than the call ran it:
+    *
+    *   - a CheapExpr: a local, a global, a literal, or a field read from
+    *     one of these;
+    *   - a bare constructor, which is a constant or a static function;
+    *   - a lambda without captures, which is a static function too;
+    *   - a lambda with captures that is not recursive, when every use of
+    *     its parameter is the function of a call (demand.lambdaCalleeOnly).
+    *     The pass that inlines then reduces each of those calls where it
+    *     stands, which leaves no closure to create.
+    *
+    * Everything else is not free: a call, a constructor applied to fields
+    * (an allocation), a let or a branch, a lambda with captures that the
+    * callee passes on, stores or returns (one closure each time), and a
+    * recursive lambda with captures (reducing a call of it binds the
+    * closure in front of its body, once for each call).
+    *
+    * @param demand
+    *   how the callee uses the parameter that `arg` is passed for
+    */
+  private def freeToRepeat[A](
+      arg: Expr[A],
+      demand: ParamDemand
+  ): Boolean =
+    arg match {
+      case _: CheapExpr[A] | _: ConsExpr => true
+      case Lambda(captures, recursiveName, _, _) =>
+        captures.isEmpty || (recursiveName.isEmpty && demand.lambdaCalleeOnly)
+      case _ => false
+    }
+
   /** Apply args for inlining without introducing eager outer lets for the
     * actual arguments.
     */
@@ -528,33 +561,13 @@ object ApplyArgs {
       // their slots directly, even inside another closure's capture list.
       val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
 
-      // A single syntactic use can run many times. In get_Dict, for example,
-      // substituting (key, v) into contains rebuilds the pair at every tree
-      // comparison. The callee's binders have already been freshened, so
-      // a reference to this parameter inside a loop is unambiguous.
-      def usedInLoop(name: Bindable): Boolean =
-        ExprTraversal.foldNodesWhile(body, false)(seen => !seen) {
-          case (_, loop @ WhileExpr(_, _, _)) => Expr.referencesBindable(loop, name)
-          case (seen, _)                      => seen
-        }
-
-      // The loop may run zero times or skip the branch that uses the
-      // argument. Only move construction when the fields are already values.
-      def available(field: Expr[A]): Boolean = field match {
-        case Global(_, _, _) => false
-        case _: Atom[A]      => true
-        case _               => false
-      }
-
-      def needsMemo(name: Bindable, arg: Expr[A], demand: ParamDemand): Boolean =
+      def needsMemo(arg: Expr[A], demand: ParamDemand): Boolean =
         // Arguments run left to right before the body. Preserve even unused
         // writes, and snapshot reads before another argument can mutate them.
         if (demand.unused) Expr.hasSideEffect(arg)
         else if (!Expr.isStable(arg)) true
         else arg match {
           case _: CheapExpr[A] => false
-          case App(MakeStruct(_), fields) if fields.forall(available) && usedInLoop(name) =>
-            true
           case _ =>
             // Any eager use means the original call would have evaluated the
             // argument before entering the helper, so binding it once at the
@@ -565,14 +578,35 @@ object ApplyArgs {
               // directly hold arbitrary constructor applications. Memoizing
               // any non-cheap selector input preserves eager call semantics
               // while giving substitution a cheap local to reference.
-              (demand.cheapPositionUses > 0)
+              (demand.cheapPositionUses > 0) ||
+              // The call ran the argument once, so the body must not run
+              // it twice. Written at its uses it can: two uses can lie on
+              // one path, as in `if c: x.add(x) else: 0`, and a loop runs
+              // one use many times (demand.loopUses), as replicate_List
+              // does with its item. So an argument that is not free to
+              // repeat is bound once in front of the body.
+              //
+              // A single use in the branch that ends a loop is not a loop
+              // use: it runs at most once, so the argument stays there and
+              // a call that never takes that branch skips it.
+              //
+              // What binding gives up: the bound argument also runs on a
+              // path that does not read it, in a branch not taken or a
+              // loop that makes no pass. The call ran it there as well.
+              // ParamDemand does not say how many uses one path has, so
+              // two uses in two exclusive branches are bound too, though
+              // each path ran one. When the callee's test is known the
+              // other branch is folded away, and an unread binding with
+              // it.
+              (!freeToRepeat(arg, demand) &&
+                ((demand.totalUses > 1) || (demand.loopUses > 0)))
         }
 
       val argMemos = lamArgs.toList
         .zip(args.toList)
         .zip(paramDemand)
         .collect {
-          case ((argName, argExpr), demand) if needsMemo(argName, argExpr, demand) =>
+          case ((argName, argExpr), demand) if needsMemo(argExpr, demand) =>
             (argName, argExpr)
         }
       val argMemoNames =
