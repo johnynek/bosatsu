@@ -1,16 +1,22 @@
 package dev.bosatsu.smt
 
 import dev.bosatsu.PredefImpl
-import org.scalacheck.Prop
+import org.scalacheck.{Gen, Prop}
 import org.scalacheck.Prop.forAll
+import org.scalacheck.rng.Seed
+import scala.concurrent.duration.DurationInt
 
 /** `SmtExpr.bosatsuDiv` and `bosatsuMod` must mean exactly Bosatsu's `div`
   * and `mod_Int` under SMT-LIB semantics, or the recursion check could prove
   * a false termination goal.
   */
 class BosatsuDivModTest extends munit.ScalaCheckSuite {
+
+  // some tests ask z3: see Z3BatchSuite for how slow that can be
+  override val munitTimeout = 5.minutes
+
   import SmtExpr.*
-  import LinearBoundsGens.{Env, bigIntGen, byZeroChoices, evalInt}
+  import LinearBoundsGens.{Env, bigIntGen, byZeroChoices, evalBool, evalInt}
 
   override def scalaCheckTestParameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(
@@ -204,5 +210,247 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     // and by 0, x div 0 == 0 and x mod_Int 0 == x
     assertEquals(bosatsuDiv(x, IntConst(0)), IntConst(BigInt(0)))
     assertEquals(bosatsuMod(x, IntConst(0)), x)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Division by a variable
+  //
+  // IntDecide keeps facts about `div` and `mod` by a term that isn't a
+  // constant (`IntDecide.Translator.termDivMod`). Those are about SMT-LIB's
+  // `div` and `mod`, which `bosatsuDiv` and `bosatsuMod` only reach under a
+  // guard on the sign of the divisor. What matters to the recursion check is
+  // what follows for Bosatsu's own `div` and `mod_Int`, so here each
+  // statement is made once and checked twice: IntDecide must prove it of
+  // `bosatsuDiv` and `bosatsuMod`, and it must hold of what PredefImpl
+  // computes, also for a divisor that is zero or negative.
+
+  /** `claim`, about Bosatsu's `q = x div d` and `r = x mod_Int d`, follows
+    * from `premises`, which are about `x` and `d`.
+    */
+  private final case class Law(
+      name: String,
+      premises: List[BoolExpr],
+      claim: (IntExpr, IntExpr) => BoolExpr
+  ) {
+    def goal: BoolExpr = claim(bosatsuDiv(x, d), bosatsuMod(x, d))
+
+    /** Whether it holds at these values, with what PredefImpl computes. */
+    def holdsAt(xv: BigInt, dv: BigInt): Boolean = {
+      val env = Env(Map("x" -> xv, "d" -> dv), Map.empty, byZeroChoices.head)
+      !premises.forall(evalBool(_, env)) ||
+      evalBool(claim(IntConst(predefDiv(xv, dv)), IntConst(predefMod(xv, dv))), env)
+    }
+  }
+
+  private def n(i: Int): IntExpr = IntConst(BigInt(i))
+  private def all(bs: BoolExpr*): BoolExpr = And(bs.toVector)
+  private def times(a: IntExpr, b: IntExpr): IntExpr = Mul(Vector(a, b))
+  private def plus(a: IntExpr, b: IntExpr): IntExpr = Add(Vector(a, b))
+  private def minus(a: IntExpr, b: IntExpr): IntExpr = Sub(Vector(a, b))
+
+  private val laws: List[Law] = List(
+    Law(
+      "0 <= r < d for d > 0",
+      List(Gt(d, n(0))),
+      (_, r) => all(Gte(r, n(0)), Lt(r, d))
+    ),
+    Law(
+      "d < r <= 0 for d < 0",
+      List(Lt(d, n(0))),
+      (_, r) => all(Gt(r, d), Lte(r, n(0)))
+    ),
+    Law(
+      "x == q * d + r for d > 0",
+      List(Gt(d, n(0))),
+      (q, r) => EqInt(x, plus(times(q, d), r))
+    ),
+    Law(
+      "q == 0 and r == x for d == 0",
+      List(EqInt(d, n(0))),
+      (q, r) => all(EqInt(q, n(0)), EqInt(r, x))
+    ),
+    Law(
+      "0 <= q <= x for x >= 0 and d >= 0",
+      List(Gte(x, n(0)), Gte(d, n(0))),
+      (q, _) => all(Gte(q, n(0)), Lte(q, x))
+    ),
+    Law(
+      "0 <= r <= x for x >= 0 and d >= 0",
+      List(Gte(x, n(0)), Gte(d, n(0))),
+      (_, r) => all(Gte(r, n(0)), Lte(r, x))
+    ),
+    Law(
+      "q == 0 and r == x for 0 <= x < d",
+      List(Gte(x, n(0)), Lt(x, d)),
+      (q, r) => all(EqInt(q, n(0)), EqInt(r, x))
+    ),
+    Law(
+      "q >= 1 and r <= x - d for x >= d > 0",
+      List(Gt(d, n(0)), Gte(x, d)),
+      (q, r) => all(Gte(q, n(1)), Lte(r, minus(x, d)))
+    ),
+    Law(
+      "2 * r < x for x >= d > 0",
+      List(Gt(d, n(0)), Gte(x, d)),
+      (_, r) => Lt(times(n(2), r), x)
+    ),
+    Law(
+      "q < x for x > 0 and d >= 2",
+      List(Gt(x, n(0)), Gte(d, n(2))),
+      (q, _) => Lt(q, x)
+    ),
+    Law(
+      "x <= q <= -1 for x < 0 and d > 0",
+      List(Lt(x, n(0)), Gt(d, n(0))),
+      (q, _) => all(Lte(x, q), Lte(q, n(-1)))
+    ),
+    Law(
+      "q * d <= x < q * d + d for d > 0",
+      List(Gt(d, n(0))),
+      (q, _) => all(Lte(times(q, d), x), Lt(x, plus(times(q, d), d)))
+    ),
+    Law(
+      "0 <= q <= -x for x <= 0 and d < 0",
+      List(Lte(x, n(0)), Lt(d, n(0))),
+      (q, _) => all(Gte(q, n(0)), Lte(q, minus(n(0), x)))
+    ),
+    Law(
+      "q <= -1 for x > 0 and d < 0",
+      List(Gt(x, n(0)), Lt(d, n(0))),
+      (q, _) => Lte(q, n(-1))
+    ),
+    Law(
+      "q * d + d < x <= q * d for d < 0",
+      List(Lt(d, n(0))),
+      (q, _) => all(Lt(plus(times(q, d), d), x), Lte(x, times(q, d)))
+    )
+  )
+
+  // The same for a negative divisor, and for every divisor. z3 is not asked
+  // these: the embedded z3 works on them for seconds and then traps.
+  private val lawsOfEveryDivisor: List[Law] = List(
+    Law(
+      "x == q * d + r for d < 0",
+      List(Lt(d, n(0))),
+      (q, r) => EqInt(x, plus(times(q, d), r))
+    ),
+    Law("x == q * d + r", Nil, (q, r) => EqInt(x, plus(times(q, d), r))),
+    Law("x == d * q + r", Nil, (q, r) => EqInt(x, plus(times(d, q), r))),
+    Law("x - r == q * d", Nil, (q, r) => EqInt(minus(x, r), times(q, d)))
+  )
+
+  private val allLaws: List[Law] = laws ::: lawsOfEveryDivisor
+
+  // each fails somewhere, so IntDecide must not prove it
+  private val nonLaws: List[Law] = List(
+    Law(
+      "q < x for x > 0 and d >= 1",
+      List(Gt(x, n(0)), Gte(d, n(1))),
+      (q, _) => Lt(q, x)
+    ),
+    Law("q <= x for d >= 0", List(Gte(d, n(0))), (q, _) => Lte(q, x)),
+    Law("r <= x for d > 0", List(Gt(d, n(0))), (_, r) => Lte(r, x)),
+    Law("r >= 0", Nil, (_, r) => Gte(r, n(0))),
+    Law("r < d for d >= 0", List(Gte(d, n(0))), (_, r) => Lt(r, d)),
+    Law("0 <= r for d != 0", List(Not(EqInt(d, n(0)))), (_, r) => Gte(r, n(0))),
+    Law("r < d - 1 for d > 0", List(Gt(d, n(0))), (_, r) => Lt(r, minus(d, n(1)))),
+    Law("q * d < x for d > 0", List(Gt(d, n(0))), (q, _) => Lt(times(q, d), x))
+  )
+
+  private val smallValues: List[(BigInt, BigInt)] =
+    (for {
+      xv <- -40 to 40
+      dv <- -12 to 12
+    } yield (BigInt(xv), BigInt(dv))).toList
+
+  test("the laws of div and mod_Int by a variable hold of PredefImpl on small values") {
+    allLaws.foreach { law =>
+      val bad = smallValues.find { case (xv, dv) => !law.holdsAt(xv, dv) }
+      assertEquals(bad, None, law.name)
+    }
+    nonLaws.foreach { law =>
+      assert(smallValues.exists { case (xv, dv) => !law.holdsAt(xv, dv) }, law.name)
+    }
+  }
+
+  property("the laws of div and mod_Int by a variable hold of PredefImpl") {
+    forAll(bigIntGen, bigIntGen) { (xv, dv) =>
+      val bad = allLaws.filterNot(_.holdsAt(xv, dv)).map(_.name)
+      Prop(bad.isEmpty) :| s"$xv, $dv: $bad"
+    }
+  }
+
+  test("IntDecide proves the laws of div and mod_Int by a variable, and nothing false") {
+    allLaws.foreach { law =>
+      assertEquals(
+        IntDecide.implies(law.goal, law.premises, IntDecide.DefaultWorkLimit),
+        IntDecide.Result.Proved,
+        law.name
+      )
+    }
+    nonLaws.foreach { law =>
+      assertNotEquals(
+        IntDecide.implies(law.goal, law.premises, IntDecide.DefaultWorkLimit),
+        IntDecide.Result.Proved,
+        law.name
+      )
+    }
+  }
+
+  test("z3 agrees on the laws of div and mod_Int by a variable") {
+    val all = laws.map((_, true)) ::: nonLaws.map((_, false))
+    val answers = Z3Oracle.answers(
+      all.toVector.map { case (law, _) =>
+        Z3Oracle.Question(law.goal, law.premises.toVector, Vector("x", "d"), Vector.empty)
+      }
+    )
+    // z3 proves each law, and finds values where each of the others fails
+    all.zip(answers).foreach { case ((law, holds), answer) =>
+      assertEquals(answer, Right(Some(holds)), law.name)
+    }
+  }
+
+  // x and d as variables, and the quotient and remainder as two more, which
+  // stand for whatever PredefImpl computes
+  private val quot = Var[SmtSort.IntSort]("quot")
+  private val rem = Var[SmtSort.IntSort]("rem")
+  private val xy: (IntExpr, IntExpr) = (Var[SmtSort.IntSort]("x"), Var[SmtSort.IntSort]("y"))
+
+  property("what IntDecide proves of div and mod_Int by a variable holds of PredefImpl") {
+    // the same case twice: about bosatsuDiv and bosatsuMod for IntDecide,
+    // and about `quot` and `rem` to evaluate with PredefImpl's values
+    val seedGen = Gen.long.map(Seed(_))
+    forAll(seedGen) { seed =>
+      val params = Gen.Parameters.default
+      val (xe, ye) = xy
+      val cases =
+        for {
+          (facts, goal) <- IntDecideGens.divModCaseOf(
+            bosatsuDiv(xe, ye),
+            bosatsuMod(xe, ye)
+          )(params, seed)
+          (facts1, stated) <- IntDecideGens.divModCaseOf(quot, rem)(params, seed)
+        } yield (facts, goal, facts1, stated)
+      cases match {
+        case None                                => Prop.undecided
+        case Some((facts, goal, facts1, stated)) =>
+          // the facts don't mention the quotient or the remainder
+          assertEquals(facts1, facts)
+          val proved =
+            IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit) == IntDecide.Result.Proved
+          if (!proved) Prop.passed
+          else {
+            val bad = smallValues.find { case (xv, yv) =>
+              val env = Env(
+                Map("x" -> xv, "y" -> yv, "quot" -> predefDiv(xv, yv), "rem" -> predefMod(xv, yv)),
+                Map.empty,
+                byZeroChoices.head
+              )
+              facts.forall(evalBool(_, env)) && !evalBool(stated, env)
+            }
+            Prop(bad.isEmpty) :| s"proved, but false at $bad\nfacts: $facts\ngoal: $goal"
+          }
+      }
+    }
   }
 }

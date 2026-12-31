@@ -129,11 +129,110 @@ object IntDecideGens {
         },
         nl -> Gen.zip(rec, rec).map { case (a, b) => Mul(Vector(a, b)) },
         nl -> Gen.zip(rec, rec).map { case (a, b) => bosatsuDiv(a, b) },
+        nl -> Gen.zip(rec, rec).map { case (a, b) => bosatsuMod(a, b) },
         nl -> Gen.zip(rec, rec).map { case (a, b) => Div(a, b) },
-        nl -> Gen.zip(rec, rec).map { case (a, b) => Mod(a, b) }
+        nl -> Gen.zip(rec, rec).map { case (a, b) => Mod(a, b) },
+        // a quotient times its divisor, which IntDecide reads as one unknown
+        nl -> Gen.zip(rec, rec).map { case (a, b) => Mul(Vector(bosatsuDiv(a, b), b)) },
+        nl -> Gen.zip(rec, rec).map { case (a, b) => Mul(Vector(b, Div(a, b))) }
       )
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Division by a variable
+
+  /** A goal about one division of `x` by `y`, given its quotient `q` and
+    * remainder `r` as terms: a comparison of `q`, `r`, `q * y` and small
+    * linear terms, under facts that bound `x` and `y`. These are the goals
+    * that the facts IntDecide keeps about a division by a term are for, so
+    * many follow and many don't.
+    *
+    * The facts and the shape of the goal depend only on the seed, not on
+    * `q` and `r`: the same seed with other terms for them gives the same
+    * case about those.
+    */
+  def divModCaseOf(q: IntExpr, r: IntExpr): Gen[(List[BoolExpr], BoolExpr)] = {
+    val x = iv("x")
+    val y = iv("y")
+    val small = Gen.chooseNum(-3, 3).map(c)
+    val qy = Mul(Vector(q, y))
+    val term: Gen[IntExpr] = {
+      val leaf = Gen.frequency(
+        3 -> Gen.const(q),
+        3 -> Gen.const(r),
+        2 -> Gen.const(x),
+        2 -> Gen.const(y),
+        2 -> small,
+        1 -> Gen.const(qy),
+        1 -> Gen.const(Mul(Vector(y, q)))
+      )
+      Gen.frequency(
+        5 -> leaf,
+        1 -> Gen.zip(leaf, leaf).map { case (a, b) => Add(Vector(a, b)) },
+        1 -> Gen.zip(leaf, leaf).map { case (a, b) => Sub(Vector(a, b)) },
+        1 -> Gen.zip(Gen.oneOf(-2, 2), leaf).map { case (k, a) => Mul(Vector(c(k), a)) }
+      )
+    }
+    val bound: Gen[BoolExpr] =
+      Gen.zip(Gen.oneOf(x, y), small, Gen.oneOf[(IntExpr, IntExpr) => BoolExpr](
+        Lt(_, _), Lte(_, _), Gt(_, _), Gte(_, _), (a, b) => Not(EqInt(a, b))
+      )).map { case (v, k, mk) => mk(v, k) }
+    // the signs and sizes the laws of division depend on
+    val sign: Gen[BoolExpr] =
+      Gen.oneOf(
+        Gt(y, c(0)), Gte(y, c(0)), Gte(y, c(2)), Lt(y, c(0)), Not(EqInt(y, c(0))),
+        Gte(x, c(0)), Gt(x, c(0)), Lt(x, c(0)), Lt(x, y), Gte(x, y)
+      )
+    val fact: Gen[BoolExpr] =
+      Gen.frequency(4 -> sign, 2 -> bound, 1 -> cmpGen(Gen.oneOf(x, y)))
+    // the shapes of those laws: each follows from some facts and not from
+    // others
+    val law: Gen[BoolExpr] =
+      Gen.oneOf(
+        Gte(r, c(0)), Lt(r, y), Lte(r, c(0)), Gt(r, y), Lte(r, x), EqInt(r, x),
+        Lte(r, Sub(Vector(x, y))),
+        Gte(q, c(0)), Lte(q, x), Lt(q, x), Lte(q, c(0)), Gte(q, x), EqInt(q, c(0)), Gte(q, c(1)),
+        Lte(qy, x), Lt(x, Add(Vector(qy, y))), EqInt(x, Add(Vector(qy, r))),
+        EqInt(Sub(Vector(x, r)), Mul(Vector(y, q)))
+      )
+    for {
+      facts <- Gen.choose(0, 3).flatMap(Gen.listOfN(_, fact))
+      goal <- Gen.frequency(
+        4 -> law,
+        3 -> cmpGen(term),
+        1 -> Gen.zip(law, cmpGen(term)).map { case (a, b) => And(Vector(a, b)) }
+      )
+    } yield (facts, goal)
+  }
+
+  /** `divModCaseOf` for the division of `x` by `y` in Bosatsu's rounding and
+    * in SMT-LIB's, and of `-x` by `y`.
+    */
+  val divModCaseGen: Gen[(List[BoolExpr], BoolExpr)] = {
+    val x = iv("x")
+    val y = iv("y")
+    val negX = Sub(Vector(c(0), x))
+    Gen.oneOf(
+      (bosatsuDiv(x, y), bosatsuMod(x, y)),
+      (Div(x, y), Mod(x, y)),
+      (bosatsuDiv(negX, y), bosatsuMod(negX, y))
+    ).flatMap { case (q, r) => divModCaseOf(q, r) }
+  }
+
+  /** `x` and `y` from -12 to 12 under each interpretation of division by
+    * zero: wider than `gridAllByZero`, for goals in two variables.
+    */
+  val divModGrid: List[Env] =
+    (for {
+      x <- -12 to 12
+      y <- -12 to 12
+      bz <- byZeroChoices
+    } yield Env(
+      Map("x" -> BigInt(x), "y" -> BigInt(y), "z" -> BigInt(0)),
+      Map("p" -> false, "q" -> false),
+      bz
+    )).toList
 
   /** Booleans over comparisons of `ints` and the Bool variables, with every
     * connective.

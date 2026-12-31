@@ -76,8 +76,6 @@ static inline BValue bsts_glob_Bosatsu_l_Predef_l_eq__Int(BValue a, BValue b) {
   return bsts_bool(bsts_integer_equals(a, b));
 }
 
-BValue bsts_glob_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b);
-
 BValue bsts_glob_Bosatsu_l_Predef_l_int__to__Char(BValue a);
 
 static inline BValue bsts_glob_Bosatsu_l_Predef_l_int__to__String(BValue a) {

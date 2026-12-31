@@ -82,19 +82,6 @@ BValue bsts_glob_Bosatsu_l_Predef_l_concat__all__String(BValue a) {
   return res;
 }
 
-BValue bsts_glob_Bosatsu_l_Predef_l_gcd__Int(BValue a, BValue b) {
-  BValue zero = bsts_integer_from_int(0);
-  while(!bsts_integer_equals(b, zero)) {
-    BValue tb = b;
-
-    // only the remainder is needed, and for small Ints this allocates nothing
-    b = bsts_integer_mod(a, b);
-    a = tb;
-  }
-
-  return a;
-}
-
 BValue bsts_glob_Bosatsu_l_Predef_l_int__to__Char(BValue a) {
   BValue zero = bsts_integer_from_int(0);
   BValue max_cp = bsts_integer_from_int(0x10FFFF);

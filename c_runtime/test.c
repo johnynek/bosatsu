@@ -3442,13 +3442,6 @@ void test_integer(void) {
     assert_int_string(mod, div_cases[i].mod, div_cases[i].name);
   }
 
-  assert_int_string(
-      bsts_glob_Bosatsu_l_Predef_l_gcd__Int(
-          i128_pos,
-          bsts_integer_shift_left(bsts_integer_from_int(1), bsts_integer_from_int(65))),
-      "16",
-      "gcd i128_pos 2^65");
-
   struct StrToIntCase { const char* name; const char* text; const char* expected; };
   struct StrToIntCase str_cases[] = {
     { "stoi i32_pos", "305419896", "305419896" },

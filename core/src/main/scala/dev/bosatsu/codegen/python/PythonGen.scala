@@ -1993,38 +1993,6 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("gcd_Int"),
-            (
-              { input =>
-                (
-                  Env.newAssignableVar,
-                  Env.newAssignableVar,
-                  Env.newAssignableVar
-                ).mapN { (tmpa, tmpb, tmpc) =>
-                  Env.onLast2(input.head, input.tail.head) { (a, b) =>
-                    Code
-                      .block(
-                        tmpa := a,
-                        tmpb := b,
-                        Code.While(
-                          tmpb,
-                          Code.block(
-                            tmpc := tmpb,
-                            // we know b != 0 because we are in the while loop
-                            /// b = a % b
-                            tmpb := Code.Op(tmpa, Code.Const.Mod, tmpb),
-                            tmpa := tmpc
-                          )
-                        )
-                      )
-                      .withValue(tmpa)
-                  }
-                }.flatten
-              },
-              2
-            )
-          ),
-          (
             PredefNames.concat_all_String,
             (
               { input =>

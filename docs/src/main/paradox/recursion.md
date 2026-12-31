@@ -620,8 +620,9 @@ proof idea as sorting: derive a bound, decrease it, recurse.
 
 ## Int Loops
 Bosatsu supports direct recursion on `Int` when the checker can prove the next
-recursive argument is non-negative and strictly smaller on the recursive path.
-A helper like `int_loop` can be implemented in Bosatsu using these checks.
+recursive argument is closer to zero on the recursive path. Being non-negative
+and strictly smaller is the usual way, and a step toward zero from below also
+counts. A helper like `int_loop` can be implemented in Bosatsu using these checks.
 In a tuple target such as `recur (n, xs)`, only the target that decreases needs
 this: an `Int` passed unchanged ahead of it, as in `f(n, tail)`, may be any
 value.

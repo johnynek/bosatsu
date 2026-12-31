@@ -196,12 +196,24 @@ static void bench_div_then_mod(const char* name, size_t iters, BValue left, BVal
   print_result(name, end - start, (uint64_t)iters);
 }
 
+// Euclid's algorithm, in the steps of gcd_Int of Bosatsu/Predef. gcd_Int is
+// defined in Bosatsu, so the runtime has no function for it, and this times
+// the runtime's remainder, as bench_gcd did when it called the external.
+static BValue euclid_gcd(BValue a, BValue b) {
+  while (bsts_integer_cmp_zero(b) != 0) {
+    BValue tb = b;
+    b = bsts_integer_mod(a, b);
+    a = tb;
+  }
+  return a;
+}
+
 static void bench_gcd(const char* name, size_t iters, BValue left, BValue right) {
   GC_gcollect();
   uint64_t start = now_ns();
   BValue acc = left;
   for (size_t i = 0; i < iters; i++) {
-    acc = bsts_glob_Bosatsu_l_Predef_l_gcd__Int(left, right);
+    acc = euclid_gcd(left, right);
   }
   sink = acc;
   uint64_t end = now_ns();

@@ -2980,7 +2980,7 @@ def bad(i: Int) -> Int:
     }
   }
 
-  test("Int recursion rejects calls that do not prove non-negative next values") {
+  test("Int recursion rejects a call whose next value can be negative and no closer to zero") {
     disallowedWithMessage("""#
 def bad(i: Int) -> Int:
   recur i:
@@ -3105,6 +3105,283 @@ def good(i: Int) -> Int:
       good(i.add(i.mod_Int(-3)).sub(1))
     case _:
       i
+""")
+  }
+
+  // mod_Int(a, b) is in [0, b - 1] for b > 0, for a b that is not a constant
+  test("Int recursion on a remainder by a variable: Euclid's algorithm") {
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT:
+      gcd(b, mod_Int(a, b))
+    case _:
+      a
+""")
+    // the same, recursing on the first argument
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(a, 0) matches GT:
+      gcd(mod_Int(b, a), a)
+    case _:
+      b
+""")
+    // a remainder is smaller than a numerator that is at least the divisor
+    allowed("""#
+def reduce(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, b) matches GT | EQ:
+        reduce(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  test("Int recursion on a remainder by a variable needs the sign of the divisor") {
+    // mod_Int(a, 0) is a, which can be anything
+    disallowedWithMessage("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT | EQ:
+      bad(b, mod_Int(a, b))
+    case _:
+      a
+""") { msg =>
+      assert(clue(msg).contains("recur target: b"))
+    }
+    // and a remainder is not smaller than a numerator below the divisor:
+    // bad(1, 2) calls bad(1, 2)
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, 0) matches GT:
+        bad(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  // An Int target decreases when the argument is closer to zero than the
+  // target, `|next| < |current|`, which `0 <= next < current` is one way to
+  // show.
+  test("Int recursion toward zero from below") {
+    // for b > 0 the remainder is in [0, b - 1] and for b < 0 it is in
+    // [b + 1, 0]: closer to zero than b either way
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    case 0:
+      a
+    case _:
+      gcd(b, mod_Int(a, b))
+""")
+    allowed("""#
+def count_up(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      count_up(i.add(1), acc.add(1))
+    case _:
+      acc
+""")
+    // one call is shown smaller by `0 <= next < i` and the other by
+    // `|next| < |i|`: both are steps down in the absolute value
+    allowed("""#
+def to_zero(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches GT:
+      to_zero(i.sub(1), acc.add(1))
+    case _ if cmp_Int(i, 0) matches LT:
+      to_zero(i.add(1), acc.add(1))
+    case _:
+      acc
+""")
+    // a step that crosses zero: for i < -1, -(i + 1) is in [1, -i - 1]
+    allowed("""#
+def flip(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, -1) matches LT:
+      flip(0.sub(i.add(1)), acc.add(1))
+    case _:
+      acc
+""")
+    // not tail calls, and two targets: the second gets closer to zero
+    // while the first is the same, or the first gets closer
+    allowed("""#
+def steps(a: Int, b: Int) -> Int:
+  recur (a, b):
+    case _ if cmp_Int(b, 0) matches LT:
+      steps(a, b.add(1)).add(1)
+    case _ if cmp_Int(a, 0) matches LT:
+      steps(a.add(1), -5).add(1)
+    case _:
+      0
+""")
+  }
+
+  test("Int recursion toward zero: a step has to be strictly closer") {
+    // the same distance from zero: bad(1) calls bad(-1), which calls bad(1)
+    disallowedWithMessage("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case 0:
+      0
+    case _:
+      bad(0.sub(i))
+""") { msg =>
+      // what is reported is the half of `0 <= next < i` that failed
+      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= (- 0 i_0) 0)"))
+      assert(msg.contains("recur target: i"))
+    }
+    // div rounds down, so div(-1, 2) is -1: bad(-1) calls itself forever
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case 0:
+      0
+    case _:
+      bad(i.div(2))
+""")
+    // but toward zero from above it does get closer
+    allowed("""#
+def halve(i: Int, acc: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches GT:
+      halve(i.div(2), acc.add(1))
+    case _:
+      acc
+""")
+    // away from zero
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(i.sub(1))
+    case _:
+      i
+""")
+    // mod_Int(b, a) is b when a is 0
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case 0:
+      a
+    case _:
+      bad(a, mod_Int(b, a))
+""")
+  }
+
+  // From below zero, `i < next` alone is not enough: the next value also
+  // has to be below `-i`. Each def here steps up from a negative `i`.
+  test("Int recursion toward zero: a step from below may not pass the other side") {
+    // the same distance on the other side, and then it stops, so this one
+    // does end. It is rejected because the step is not strictly closer.
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i))
+    case _:
+      i
+""")
+    // -1 goes to 1, which is no closer
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(i.add(2))
+    case _:
+      i
+""")
+    // farther on the other side
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i).mul(2))
+    case _:
+      i
+""")
+    // with a step back that is allowed, it never ends: bad(-1) calls
+    // bad(2), which calls bad(-1)
+    disallowed("""#
+def bad(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      bad(0.sub(i).mul(2))
+    case _ if cmp_Int(i, 0) matches GT:
+      bad(1.sub(i))
+    case _:
+      0
+""")
+    // one short of the other side is closer
+    allowed("""#
+def flip(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, 0) matches LT:
+      flip(0.sub(i).sub(1))
+    case _ if cmp_Int(i, 0) matches GT:
+      flip(1.sub(i))
+    case _:
+      0
+""")
+  }
+
+  // div(n, base) is in [0, n] for n >= 0 and base >= 0, and below n for
+  // n > 0 and base >= 2
+  test("Int recursion on a quotient by a variable") {
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // the same step written with the remainder: n is base * q + r
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.sub(n.mod_Int(base)).sub(n.div(base).mul(base)).add(n.div(base)), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(1) is n: bad(1, 1, 0) calls itself forever
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 0) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(-2) rounds down, so 1.div(-2) is -1, which is no closer to zero
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, -1) matches LT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
 """)
   }
 
@@ -4229,6 +4506,31 @@ def bad(i: Int) -> Int:
       assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= "))
       assert(clue(msg).contains("model:\n(define-fun i_"))
       assert(clue(msg).contains(" () Int 1)"))
+    }
+  }
+
+  test("a failed Int obligation shows values at which the step is no closer to zero") {
+    // i + 1 >= 0 is the half that fails first, at i == -2. But up(-2) calls
+    // up(-1), which is a step toward zero. What breaks the rule is an i
+    // above zero.
+    disallowedWithMessage("""#
+def up(i: Int) -> Int:
+  loop i:
+    case 0: 0
+    case _: up(i.add(1))
+""") { msg =>
+      assert(clue(msg).contains("cannot prove Int recursion obligation for up: (< (+ i_0 1) i_0)"))
+      assert(clue(msg).contains("model:\n(define-fun i_0 () Int 1)"))
+    }
+    // the other half, from below: -3 goes to 4
+    disallowedWithMessage("""#
+def over(i: Int) -> Int:
+  loop i:
+    case _ if cmp_Int(i, -2) matches LT: over(1.sub(i))
+    case _: i
+""") { msg =>
+      assert(clue(msg).contains("cannot prove Int recursion obligation for over: (< (- 1 i_0) i_0)"))
+      assert(clue(msg).contains("model:\n(define-fun i_0 () Int "))
     }
   }
 

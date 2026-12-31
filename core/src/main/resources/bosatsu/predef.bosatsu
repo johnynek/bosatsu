@@ -479,12 +479,6 @@ external def divmod(a: Int, b: Int) -> (Int, Int)
 # Returns `True` if `a` and `b` are the same integer.
 external def eq_Int(a: Int, b: Int) -> Bool
 
-# Returns the greatest common divisor of `a` and `b`, which is the largest
-# integer that divides both. `gcd_Int(a, 0)` is `a`. If neither argument is
-# negative, neither is the result. Otherwise the result has the sign of `b`,
-# or the sign of `a` if `b` is 0, so `gcd_Int(-4, -3)` is `-1`.
-external def gcd_Int(a: Int, b: Int) -> Int
-
 # Compares `a` with `b` as integers. Returns `LT` if `a < b`, `EQ` if they
 # are equal and `GT` if `a > b`.
 external def cmp_Int(a: Int, b: Int) -> Comparison
@@ -494,6 +488,18 @@ external def cmp_Int(a: Int, b: Int) -> Comparison
 # `mod` is: `mod_Int(-7, 2)` is `1` and `mod_Int(7, -2)` is `-1`. It is
 # total: `mod_Int(a, 0) == a`.
 external def mod_Int(a: Int, mod: Int) -> Int
+
+# Returns the greatest common divisor of `a` and `b`, which is the largest
+# integer that divides both. `gcd_Int(a, 0)` is `a`. If neither argument is
+# negative, neither is the result. Otherwise the result has the sign of `b`,
+# or the sign of `a` if `b` is 0, so `gcd_Int(-4, -3)` is `-1`.
+#
+# This is Euclid's algorithm. It ends because `mod_Int(a, b)` is closer to 0
+# than `b` is, whatever the sign of `b`.
+def gcd_Int(a: Int, b: Int) -> Int:
+  loop b:
+    case 0: a
+    case _: gcd_Int(b, mod_Int(a, b))
 
 # Returns `arg` shifted left by `shift` bits, which is `arg` times 2 to the
 # power `shift`. A negative `shift` is a right shift by `-shift`. Shifting 0
