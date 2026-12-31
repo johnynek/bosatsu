@@ -131,7 +131,7 @@ At a high level:
    but `B(x) -> A([B(x)])` is not: the list is new, and so is its element.
    A constructor nested inside a field is checked the same way, at that field's
    type: with `D(y: T[T[Int]])`, the `E(t)` in `D(E(t))` is a `T[T[Int]]` whose
-   field holds a `T[Int]`. If that type mentions an existential that a sibling
+   field holds a `T[Int]`. If that type mentions a type variable that a sibling
    field can hand back as a `T` (see below), the constructor is checked at its
    own type instead, which is conservative for the rest of the field's type. One
    bound by `let` or matched on is checked at its own type. That is conservative
@@ -139,16 +139,15 @@ At a high level:
    in `u = E(t); g(u)` with `def g(t: T[a])`. Other fields can take any value,
    since the `def` can never read a target value out of them. These include a
    function that only takes a `T` (`T -> Int`, or a type whose fields only take
-   one), and a type whose constructors the package can't name. So does a field
-   whose type is a type variable of the `def`, in the recursive call's own
-   argument: every call runs the same code, which can't look inside it. A field
-   holding an existential type can too (`b`, `List[b]`, `() -> b`), unless a
-   field of the same constructor takes that existential as input and outputs a
-   `T`, directly or through another such existential. In `D[b](x: b, f: (b, T ->
-   Int) -> Int)`, `f` can hand `x` to a callback as a `T`; in `Step[b](x: b, k:
-   b -> Int)` nothing can. This is conservative: in `Step[b](x: b, out: b ->
-   T)`, `x` needs a smaller value too, though `out(x)` is never read as smaller.
-   Only `th()`, and what the callback rule below says a function hands out, are.
+   one), and a type whose constructors the package can't name. A field of
+   abstract type (`b`, `List[b]`, `() -> b`) can also take any value unless
+   a field of the same constructor takes `b` as input and can output a `T`,
+   directly or through another such variable. This applies both to constructor
+   existentials and to variables of the `def` that polymorphic recursion can
+   instantiate with the target type. In `D[b](x: b, f: (b, T -> Int) -> Int)`,
+   `f` can hand `x` to a callback as a `T`. In `Step[b](x: b, out: b -> T)`,
+   `out(x)` can return it directly. In `Step[b](x: b, k: b -> Int)` neither
+   path exists.
 
 1. Forcing a thunk gives a smaller value: `th()` (canonical `th(())`) when
    `th: () -> T` is already known equal to or smaller than the current
@@ -157,6 +156,9 @@ At a high level:
    destructuring, so a recursive call can use fields extracted from the forced
    result. It also applies when `T` changes through polymorphic recursion (for
    example `FreeF[a] -> FreeF[b]`).
+
+1. Calling a [function field](#function-fields) that returns the recursive
+   type can also select a smaller child.
 
 1. A function that is polymorphic in a type `a` can only hand out the `a`
    values it was handed. So when a value that is the recur target or a part
@@ -221,6 +223,46 @@ below: `get_Lazy: forall a. Lazy[a] -> a` can only return the value inside the
 part of it. Any function with such a type does the same. A function written
 for one type, `Lazy[Tree] -> Tree`, does not: its type does not say where the
 tree it returns came from.
+
+### Function Fields
+
+A field of type `Int -> Tree` can compute a different child for each
+integer. The checker accepts any input to that field, including one
+computed during traversal.
+
+```bosatsu
+enum Tree:
+  Leaf(value: Int)
+  Branch(child: Int -> Tree)
+
+def read(t: Tree, i: Int) -> Int:
+  loop t:
+    case Leaf(n): n
+    case Branch(child): read(child(i), i.add(1))
+```
+
+The field must be a direct field of the matched target, declared as a
+unary function returning the same type constructor, possibly at different
+type arguments. Any input works when its declared type is closed and
+doesn't mention the recursive type.
+
+If the input type is a type variable, supply a field of that variable
+from the same target. Here each `More` can choose its own input type.
+
+```bosatsu
+enum Foo:
+  Done(result: Int)
+  More[x](foo: x, fn: x -> Foo)
+
+def run(t: Foo) -> Int:
+  loop t:
+    case Done(n): n
+    case More(x, fn): run(fn(x))
+```
+
+You can give the fields or the result local names. A field such as
+`forall a. a -> a` gets no such rule. Calling it on the parent could
+return that very parent.
 
 ### Recursion Through Callbacks
 Recursive data often holds its children in a container, and the natural code
@@ -287,6 +329,14 @@ The function must be parametric in the element. For a function written for
 one type, such as `(List[Tree], Tree -> Int) -> Int`, the type says nothing
 about which trees the callback is given. Those are covered, inside one
 package, by [helpers in the same package](#helpers-in-the-same-package).
+
+When the function itself comes from the recur target, the checker also
+looks at what the caller can pass in. For example, a field of `T[a]` with
+type `(a, T[b] -> Int) -> Int` could simply pass its first argument to the
+callback if a polymorphic recursive call chose `a = T[b]`. The checker
+therefore gives the callback no automatic decrease if the caller can
+supply that `a` through a separate parameter of the recursive definition
+or through a function it returns.
 
 ### Local Defs In A Recur Branch
 A `def` written inside a recur branch runs with the values that were in scope

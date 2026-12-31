@@ -223,12 +223,21 @@ object TypedExprRecursionCheck {
       case Smaller
     }
 
+    // Direct fields of this target's constructor. The type variable is the
+    // one in the declaration, before instantiation (see fieldRoles).
+    enum FieldRole derives CanEqual {
+      case Fixed
+      case Paired(input: Type.Var)
+      case Input(tpe: Type.Var)
+    }
+
     // What is known about the names in scope relative to one recur target.
     // The target's own parameter name starts in equalNames, and leaves it
     // like any other name when a let, pattern or lambda rebinds it.
     case class TargetProof(
         smallerNames: Set[Bindable],
         equalNames: Set[Bindable],
+        fields: Map[Bindable, FieldRole],
         singletonCtorIfEqual: Option[SingletonCtor],
         currentCtorIfEqual: Option[KnownCtor],
         // The defs written inside the target's def that are being checked
@@ -263,12 +272,13 @@ object TypedExprRecursionCheck {
       def without(names: Iterable[Bindable]): TargetProof =
         copy(
           smallerNames = smallerNames -- names,
-          equalNames = equalNames -- names
+          equalNames = equalNames -- names,
+          fields = if (fields.isEmpty) fields else fields -- names
         )
     }
     object TargetProof {
       val empty: TargetProof =
-        TargetProof(Set.empty, Set.empty, None, None, Set.empty)
+        TargetProof(Set.empty, Set.empty, Map.empty, None, None, Set.empty)
     }
 
     type TopLevelLowerableAliases = Map[(PackageName, Bindable), TopLevelAlias]
@@ -482,6 +492,25 @@ object TypedExprRecursionCheck {
       // cache: a type always has the same flows.
       val parametric: ParametricFlow = new ParametricFlow(typeEnv)
 
+      private val roles = mutable.Map.empty[KnownCtor, List[Option[FieldRole]]]
+
+      def bindFields(proof: TargetProof, pattern: TypedPattern): TargetProof =
+        unwrapNamedAnnotation(pattern) match {
+          case Pattern.PositionalStruct((pack, cons), parts) if parts.nonEmpty =>
+            val ctor = KnownCtor(pack, cons)
+            val fields = roles.getOrElseUpdate(ctor, fieldRoles(typeEnv, ctor))
+            if (fields.isEmpty) proof
+            else {
+              val bindings = parts.iterator.zip(fields.iterator).flatMap {
+                case (part, Some(role)) =>
+                  wholeValueAliases(part).iterator.map(_ -> role)
+                case _ => Iterator.empty
+              }
+              proof.copy(fields = proof.fields ++ bindings)
+            }
+          case _ => proof
+        }
+
       // The calls of local defs seen while the facts of their parameters
       // are found. It is empty except during such a search (see
       // checkLocalDefWithParamFacts, the one place that starts and ends
@@ -608,7 +637,7 @@ object TypedExprRecursionCheck {
           fnname: Bindable,
           typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
           sourceArgs: NonEmptyList[NonEmptyList[Pattern.Parsed]],
-          fnType: Type,
+          signature: DefSignature,
           types: TypeContext,
           paramFacts: Set[ParamFact]
       ): InDef = {
@@ -657,7 +686,7 @@ object TypedExprRecursionCheck {
           fnname,
           typedArgs,
           sourceArgs,
-          fnType,
+          signature,
           types,
           Set.empty,
           entry.map(_._2),
@@ -815,12 +844,16 @@ object TypedExprRecursionCheck {
       }
     }
 
+    // Use the body's result at the same binders as typedArgs. Reading it
+    // back from the normalized polymorphic signature can rename them.
+    case class DefSignature(fnType: Type, result: Type)
+
     case class InDef(
         outer: State,
         fnname: Bindable,
         typedArgs: NonEmptyList[NonEmptyList[(Bindable, Type)]],
         sourceArgs: NonEmptyList[NonEmptyList[Pattern.Parsed]],
-        fnType: Type,
+        signature: DefSignature,
         types: TypeContext,
         // the names bound by the binders around the current expression, so
         // a recur on one of them is not a recur on a parameter (see
@@ -864,7 +897,7 @@ object TypedExprRecursionCheck {
           }
 
         val body = freshGroups.toList.foldLeft(
-          TypedExpr.Local(fnname, fnType, syntheticTag): TypedExpr[Declaration]
+          TypedExpr.Local(fnname, signature.fnType, syntheticTag): TypedExpr[Declaration]
         ) { (called, group) =>
           val argExprs = group.map { case (nm, tpe) =>
             TypedExpr.Local(nm, tpe, Declaration.Var(nm)(using region))
@@ -893,6 +926,27 @@ object TypedExprRecursionCheck {
         recur: Declaration.Match
     ) extends InDefState
         with TargetScope {
+      // Variables of the target the caller can also supply independently,
+      // through a different parameter group, another parameter of the same
+      // group or an input in the result. See reachableCallbackRuleApplies.
+      lazy val callerInputs: Set[Type.Var] = {
+        val vars = Type.freeTyVars(target.toList.map(_.tpe)).toSet
+        if (vars.isEmpty) Set.empty
+        else {
+          val containment = inRec.types.containment(Nil)
+          def inputs(t: Type, v: Variance): List[Type.Var] =
+            containment.occurrences(t, v, TargetContainment.isInput).vars
+
+          val supplied = for {
+            (group, g) <- inRec.typedArgs.iterator.zipWithIndex
+            ((_, tpe), i) <- group.iterator.zipWithIndex
+            if !target.exists(t => t.group == g && t.index == i)
+            v <- inputs(tpe, Variance.contra)
+          } yield v
+          (supplied ++ inputs(inRec.signature.result, Variance.co)).filter(vars).toSet
+        }
+      }
+
       // `recur (a,)` matches a 1-tuple holding a, and `recur a` matches a
       // itself, so the branch patterns of a one-name target are read by how
       // the target was written
@@ -1200,6 +1254,7 @@ object TypedExprRecursionCheck {
       }
 
     private def proofsByTargetFromTyped(
+        types: TypeContext,
         target: RecurTarget,
         targetIsTuple: Boolean,
         branchPat: TypedPattern
@@ -1217,7 +1272,7 @@ object TypedExprRecursionCheck {
       ) match {
         case Some(parts) =>
           atEntry.zipWith(NonEmptyList.fromListUnsafe(parts)) { (proof, part) =>
-            proof
+            types.bindFields(proof, part)
               .withFacts(wholeValueAliases(part), ProvenRel.Equal)
               .withFacts(part.substructures, ProvenRel.Smaller)
               .copy(
@@ -3476,7 +3531,7 @@ object TypedExprRecursionCheck {
     // private), and one `typeEnv` has without constructors (an opaque or
     // external type, or a dependency's type the package didn't import).
     // Target values come out of an opaque type only through function calls,
-    // which are never classified smaller, so like a type variable of the def
+    // which require their own proof of descent. Like an opaque variable
     // it counts as not containing the target. Type arguments are walked as
     // usual, so `Lazy[T]` still contains `T`.
     //
@@ -3636,14 +3691,6 @@ object TypedExprRecursionCheck {
           }
 
         cache.getOrElseUpdate(c, loop(c :: Nil, Set.empty))
-      }
-
-      // Whether a constant that may contain target values occurs in `t`,
-      // which is at polarity `v`, at a position whose polarity `at` accepts.
-      // An alias that won't expand counts as an occurrence.
-      def occursAt(t: Type, v: Variance, at: Variance => Boolean): Boolean = {
-        val occs = occurrences(t, v, at)
-        occs.unknown || occs.consts.exists(mayContain)
       }
     }
 
@@ -4010,8 +4057,8 @@ object TypedExprRecursionCheck {
       )
     }
 
-    // Which fields may hold target values, in order, and the dangerous
-    // existentials.
+    // Which fields may hold target values, in order, and the variables
+    // whose actual instantiations matter.
     private final case class RankFields(
         mayHold: List[Boolean],
         dangerous: Set[Type.Var]
@@ -4037,30 +4084,24 @@ object TypedExprRecursionCheck {
     // the field's declared type names were declared before the target's type
     // or in a dependency of its package, so they can't contain it.
     //
-    // In the recursive call's own argument, a field whose type is a type
-    // variable of the def is opaque to the def: every recursive call runs the
-    // same code, which never reads such a field as a target value, even when
-    // polymorphic recursion puts one there. A smaller function built at a
-    // concrete type could read it, but its type would then need the target's
-    // type at an input position, which the covariance argument in
-    // TargetContainment rules out.
+    // A type variable is opaque to the def, but a function packed with the
+    // value may know its actual type. This applies to the def's variables
+    // as well as constructor existentials. In T[a] with constructors
+    // More[b](x: a, fn: a -> T[b]) and Seed(id: forall z. z -> z), starting
+    // at t = Seed(id), a polymorphic call on More(t, id) changes a to T[a].
+    // Then fn(x) is t again. The rank check must require a smaller x even
+    // though the next call reads it at the abstract type a.
     //
-    // An existential of D is opaque too, unless a function packed with the
-    // value can turn it into a target value the def reads. With
-    // `D[b](x: b, f: (b, T -> Int) -> Int)` and x := the target,
+    // With `D[b](x: b, f: (b, T -> Int) -> Int)` and x := the target,
     // `f(x, y -> bad(y))` hands the target to a callback whose binder is
     // smaller. The callback may be hidden in a named type
-    // (`fs: Box[b, T]`, with `Box[a, r](h: (a, r -> Int) -> Int)`), and the
-    // trusted forces read results of thunks, `Lazy` and `Eval`. So an
-    // existential is dangerous when a field that takes it as input outputs
-    // a target-containing type, or a dangerous existential, anywhere. That
+    // (`fs: Box[b, T]`, with `Box[a, r](h: (a, r -> Int) -> Int)`). So a
+    // variable is dangerous when a field that takes it as input outputs
+    // a target-containing type, or a dangerous variable, anywhere. That
     // is a least fixed point. A field needs a smaller value under the same
     // condition. `k: b -> Int` outputs neither, so `Step[b](x: b,
-    // k: b -> Int)` keeps x opaque. This is conservative for a consumer
-    // like `Step[s](st: s, out: s -> r)` whose result is a plain value
-    // holding the target: the def never reads that as smaller. But it can
-    // read some results (a thunk's, or a curried function's that the
-    // callback rule applies), and this walk doesn't tell them apart.
+    // k: b -> Int)` keeps x opaque. This conservatively includes results
+    // the checker doesn't read, such as a non-thunk returning a wrapper.
     //
     // Existentials are matched by name in the instantiated field types,
     // where `occurrences` skips variables a `forall` or `exists` in the
@@ -4069,12 +4110,11 @@ object TypedExprRecursionCheck {
     // enclosing constructor's existentials.
     private def rankFieldsMayHoldTarget(
         containment: TargetContainment,
-        existentials: Set[Type.Var],
         fieldTypes: List[Type]
     ): RankFields = {
       import TargetContainment.{isInput, isOutput}
 
-      // what one field can do with target values and existentials
+      // what one field can do with target values and type variables
       final case class FieldFacts(
           outputsTarget: Boolean,
           outputVars: List[Type.Var],
@@ -4087,15 +4127,15 @@ object TypedExprRecursionCheck {
           val in = containment.occurrences(fieldType, Variance.co, isInput)
           FieldFacts(
             out.unknown || out.consts.exists(containment.mayContain),
-            out.vars.filter(existentials),
-            in.vars.iterator.filter(existentials).toSet
+            out.vars,
+            in.vars.toSet
           )
         }
 
       def handsOut(field: FieldFacts, dangerous: Set[Type.Var]): Boolean =
         field.outputsTarget || field.outputVars.exists(dangerous)
 
-      // grows by at least one existential per step, so it stops
+      // grows by at least one variable per step, so it stops
       @annotation.tailrec
       def dangerousFrom(dangerous: Set[Type.Var]): Set[Type.Var] = {
         val next =
@@ -4148,7 +4188,7 @@ object TypedExprRecursionCheck {
           // targetArgs may name an enclosing constructor's existentials, so
           // this constructor's own are renamed apart: otherwise the two
           // would merge and the verdict would depend on their names
-          (existentials, fieldTypes) = ConstructorFn.openAt(
+          (_, fieldTypes) = ConstructorFn.openAt(
             nextMeta.ctor,
             paramSub,
             targetArgs
@@ -4156,24 +4196,21 @@ object TypedExprRecursionCheck {
           if fieldTypes.lengthCompare(argCtorApp.args.length) == 0
           rankFields = rankFieldsMayHoldTarget(
             types.containment(currentMeta.owner.toTypeConst :: Nil),
-            existentials.iterator.map(_._1: Type.Var).toSet,
             fieldTypes
           )
           // A field that may hold target values needs a smaller value. The
           // value is read at the field's type: that is how whatever reads
-          // this constructor reads its fields. But a dangerous existential
-          // in the field's type stands for whatever type the value was
-          // packed at, which a function packed with it can read, so then
-          // the value is read at its own type. That is conservative for the
-          // rest of such a field's type: a type variable of the def beside
-          // the existential (`x: T[w, b]`) loses its opacity too.
+          // this constructor reads its fields. A function packed with it
+          // can read a dangerous variable at the type it was packed at,
+          // so then the payload is read at its own type. This loses the
+          // opacity of other variables in the same field too.
         } yield {
           val fields = rankFields.mayHold.zip(fieldTypes).zip(argCtorApp.args)
           Foldable[List].foldRight(fields, Eval.now[ArgLexOrder](Smaller)) {
             case (((false, _), _), rest) => rest
             case (((true, fieldType), fieldArg), rest) =>
               val payloadType =
-                if (Type.freeBoundTyVars(fieldType :: Nil).exists(rankFields.dangerous))
+                if (Type.freeTyVars(fieldType :: Nil).exists(rankFields.dangerous))
                   fieldArg.getType
                 else fieldType
               classifyExprAt(inrec, target, proof, fieldArg, payloadType).flatMap {
@@ -4226,14 +4263,76 @@ object TypedExprRecursionCheck {
           false
       }
 
-    private def classifyThunkForceArg(
+    // The induction hypothesis of a field X -> T is available at every X
+    // for a closed domain independent of T. Other type names in a field
+    // were declared before T, so only T itself can mention it here. Read
+    // the declaration, never the call type: a field forall a. a -> a could
+    // be called at T and hand the parent straight back.
+    //
+    // For a bare variable, use only an input packed alongside the function.
+    // This includes a constructor existential (which can hide T itself)
+    // and a type parameter (which polymorphic recursion can change). Only
+    // matches on the target itself add roles, so every Input is from that
+    // same constructor, even across two matches. See FunctionFieldProjection
+    // in lean_proofs and the rank rule above.
+    private def fieldRoles(
+        typeEnv: TypeEnv[Kind.Arg],
+        ctor: KnownCtor
+    ): List[Option[FieldRole]] =
+      typeEnv.getConstructor(ctor.pack, ctor.cons).fold(List.empty[Option[FieldRole]]) {
+        case (owner, fn) =>
+          val roles = fn.args.map { param =>
+            expandAliasHead(typeEnv, param.tpe).flatMap {
+              case Type.TyVar(v) => Some(FieldRole.Input(v))
+              case Type.Fun(args, res)
+                  if args.tail.isEmpty &&
+                    expandAliasHead(typeEnv, res).flatMap(owner.extractTypeArgs).nonEmpty =>
+                expandAliasHead(typeEnv, args.head).flatMap {
+                  case Type.TyVar(v) => Some(FieldRole.Paired(v))
+                  case dom =>
+                    Option.when(
+                      Type.freeTyVars(dom :: Nil).isEmpty &&
+                      !Type.allConsts(dom :: Nil).contains(owner.toTypeTyConst)
+                    )(FieldRole.Fixed)
+                }
+              case _ => None
+            }
+          }
+          val hasFunction = roles.exists {
+            case Some(FieldRole.Fixed | FieldRole.Paired(_)) => true
+            case _ => false
+          }
+          if (hasFunction) roles
+          else Nil
+      }
+
+    private def projectsField(
+        proof: TargetProof,
+        fn: TypedExpr[Declaration],
+        input: TypedExpr[Declaration]
+    ): Boolean =
+      if (proof.fields.isEmpty) false
+      else localNameOf(fn).flatMap(proof.fields.get) match {
+        case Some(FieldRole.Fixed) => true
+        case Some(FieldRole.Paired(v)) =>
+          localNameOf(input).flatMap(proof.fields.get) match {
+            case Some(FieldRole.Input(w)) => v === w
+            case _ => false
+          }
+        case _ => false
+      }
+
+    private def classifyFunctionField(
         inrec: TargetScope,
         target: RecurTargetItem,
         proof: TargetProof,
         arg: TypedExpr[Declaration]
     ): Eval[ArgLexOrder] =
-      // Trusted destructor: forcing a thunk yields a strict child of the thunk.
       oneArgApp(arg) match {
+        case Some((fn, input)) if projectsField(proof, fn, input) =>
+          Eval.now(Smaller)
+        // Canonical thunk forcing also works on nested fields, wrappers
+        // and parts learned through the callback rules.
         case Some((fnExpr, unitArg))
             if isCanonicalUnitLiteral(unitArg) && hasUnitArgFunction(fnExpr) =>
           classifyExprAt(inrec, target, proof, fnExpr, fnExpr.getType).map {
@@ -4379,7 +4478,7 @@ object TypedExprRecursionCheck {
     //   - a payload in a constructor's field: that field's type, as the
     //     enclosing value is read. So `D(E(t))` with `D(y: T[T[Int]])` reads
     //     `E(t)` as a `T[T[Int]]`, whose field holds a `T[Int]`. If the
-    //     field's type has a dangerous existential, the payload's own type
+    //     field's type has a dangerous variable, the payload's own type
     //     instead: with `K[b](x: T[b], f: (b, T[w] -> Int) -> Int)`, `f` reads
     //     `x`'s contents at the type `b` was packed at;
     //   - a let-bound value or a match scrutinee: its own type, which is how
@@ -4409,7 +4508,7 @@ object TypedExprRecursionCheck {
       // A projection can lead back to expression classification. Trampoline
       // projections and leave the direct name lookup on the immediate path.
       Eval.defer {
-        classifyThunkForceArg(inrec, target, proof, arg).flatMap {
+        classifyFunctionField(inrec, target, proof, arg).flatMap {
           case Other =>
             classifyParametricResult(inrec, target, proof, arg).flatMap {
               case Other =>
@@ -4436,7 +4535,13 @@ object TypedExprRecursionCheck {
       val inner = proof.without(name :: Nil)
       classifyExpr(inrec, target, proof, expr) match {
         case Equal   => inner.withFact(name, ProvenRel.Equal)
-        case Smaller => inner.withFact(name, ProvenRel.Smaller)
+        case Smaller =>
+          val smaller = inner.withFact(name, ProvenRel.Smaller)
+          if (proof.fields.isEmpty) smaller
+          else localNameOf(expr).flatMap(proof.fields.get) match {
+            case Some(role) => smaller.copy(fields = smaller.fields.updated(name, role))
+            case None       => smaller
+          }
         case Other   => inner
       }
     }
@@ -4455,7 +4560,13 @@ object TypedExprRecursionCheck {
       classifyExpr(inrec, target, proof, scrutinee) match {
         case Equal =>
           val knownCtor = knownCtorFromTypedPart(pattern)
-          inner
+          // A package flow describes parts of an arbitrary caller's target,
+          // which may have a different type from the helper's parameter.
+          val bound = inrec match {
+            case _: FlowSource => inner
+            case _: InDefRecurred => inrec.inRec.types.bindFields(inner, pattern)
+          }
+          bound
             .withFacts(wholeValueAliases(pattern), ProvenRel.Equal)
             .withFacts(pattern.substructures, ProvenRel.Smaller)
             .copy(
@@ -5352,18 +5463,16 @@ object TypedExprRecursionCheck {
      * an input position is instantiated by f (as in the existential encoding
      * `forall res. (forall b. (Box[b], b -> a) -> res) -> res`), and one in
      * an output position is instantiated by a callback, at a later call that
-     * gets its own check. Values whose type is a type variable can never be
-     * used where a target type is required, so variables are harmless. An
-     * existential is the exception f could see through, when f is packed
-     * with the value and knows what it is. A value of existential type from
-     * a pattern is part of a value at most as large as the target, unless
-     * the constructor-rank rule put a larger one there, which it does only
-     * when no function packed with it takes the existential and outputs a
-     * target-containing value (see rankFieldsMayHoldTarget). So such an f
-     * can't turn it into a target value here.
+     * gets its own check. A free variable in the target may stand for the
+     * parent type after a polymorphic call. The rank check protects inputs
+     * packed with f (see rankFieldsMayHoldTarget), but a caller can supply
+     * one separately. For T[a] with More[b](f: (a, T[b] -> Int) -> Int),
+     * instantiate a := T[a] and f := (x, k) -> k(x). Supplying the parent
+     * through another parameter or a returned function lets f hand it
+     * straight back. Treat such variables as possible targets at inputs.
      */
     private def reachableCallbackRuleApplies(
-        inrec: TargetScope,
+        inrec: InDefRecurred,
         argTypes: List[Type],
         resultType: Type
     ): Boolean = {
@@ -5381,8 +5490,11 @@ object TypedExprRecursionCheck {
       val containment = inrec.inRec.types.containment(targetConsts)
 
       // the caller hands a value in at this position of the call's type
-      def unsafe(t: Type, v: Variance): Boolean =
-        containment.occursAt(t, v, TargetContainment.isInput)
+      def unsafe(t: Type, v: Variance): Boolean = {
+        val occs = containment.occurrences(t, v, TargetContainment.isInput)
+        occs.unknown || occs.consts.exists(containment.mayContain) ||
+        occs.vars.exists(v => inrec.callerInputs(v))
+      }
 
       // the input positions of `(A1, ..., An) -> R`
       targetConsts.nonEmpty &&
@@ -6048,6 +6160,7 @@ object TypedExprRecursionCheck {
                                 inBranch,
                                 branch.pattern,
                                 proofsByTargetFromTyped(
+                                  inrec.inRec.types,
                                   inrec.target,
                                   inrec.targetIsTuple,
                                   branch.pattern
@@ -6408,7 +6521,7 @@ object TypedExprRecursionCheck {
         fnname,
         typedArgs,
         sourceArgs,
-        expr.getType,
+        DefSignature(expr.getType, body.getType),
         inheritedTypes,
         paramFacts
       )
