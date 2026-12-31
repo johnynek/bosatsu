@@ -3,7 +3,8 @@ package dev.bosatsu.matchless
 import cats.{Eq, Hash}
 import cats.collections.HashMap
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, PackageName}
+import dev.bosatsu.{Identifier, Lit, PackageName, Value}
+import dev.bosatsu.EqCompare.given
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 
@@ -36,11 +37,86 @@ class AlphaTest extends munit.ScalaCheckSuite {
     property(s"alpha Hash laws for $kind") {
       forAll(gen, gen, gen)((a, b, c) => laws(Alpha.exprHash[Int], a, b, c))
     }
+
+    property(s"renaming preserves equality and hash for $kind") {
+      forAll(gen, AlphaRename.gen) { (e, r) =>
+        checkRename(Alpha.exprHash[Int], e, r.expr(e))
+        checkWithBindings(e, r)
+      }
+    }
   }
 
   generated.boolRoots(4).foreach { case (kind, gen) =>
     property(s"alpha Hash laws for predicate $kind") {
       forAll(gen, gen, gen)((a, b, c) => laws(Alpha.boolHash[Int], a, b, c))
+    }
+
+    property(s"renaming preserves equality and hash for predicate $kind") {
+      forAll(gen, AlphaRename.gen) { (b, r) =>
+        checkRename(Alpha.boolHash[Int], b, r.bool(b))
+        checkWithBindings(Always(b, Expr.UnitExpr), r)
+      }
+    }
+  }
+
+  private def checkRename[T](h: Hash[T], original: T, renamed: T): Unit = {
+    assert(h.eqv(original, renamed))
+    assertEquals(h.hash(original), h.hash(renamed))
+    assertEquals(HashMap.empty[T, Int](using h).updated(original, 1).get(renamed), Some(1))
+  }
+
+  // A raw tree often has no binders. Also test it with its references in
+  // scope, including writes, string outputs and nested closure captures.
+  private def checkWithBindings(e: Expr[Int], r: AlphaRename): Unit = {
+    val bound = ExprTraversal.foldNodes(e, e) {
+      case (in, Local(n)) => Let(Right(n), Expr.UnitExpr, in)
+      case (in, a: LocalAnon) => Let(Left(a), Expr.UnitExpr, in)
+      case (in, m: LocalAnonMut) => LetMut(m, in)
+      case (in, _) => in
+    }
+    checkRename(Alpha.exprHash[Int], bound, r.expr(bound))
+  }
+
+  property("renaming preserves evaluation and distinct bindings stay distinguishable") {
+    // Repeated names give shadowing. Each binder holds its position, so
+    // reading a different binding always changes the observable result.
+    type Variable = Local | LocalAnon | LocalAnonMut
+    val variable: Gen[Variable] = Gen.oneOf(
+      Local(Identifier.Name("x")),
+      Local(Identifier.Name("y")),
+      LocalAnon(0),
+      LocalAnon(1),
+      LocalAnonMut(0),
+      LocalAnonMut(1)
+    )
+    val programs = for {
+      bindings <- Gen.nonEmptyListOf(variable)
+      x <- Gen.oneOf(bindings)
+      y <- Gen.oneOf(bindings)
+    } yield (bindings, x, y)
+
+    forAll(programs, AlphaRename.gen) { case ((bindings, x, y), r) =>
+      def read(target: Variable): Expr[Unit] =
+        bindings.zipWithIndex.foldRight[Expr[Unit]](target) { case ((v, i), in) =>
+          val value = Literal(Lit.Integer(i.toLong))
+          v match {
+            case Local(n) => Let(Right(n), value, in)
+            case a: LocalAnon => Let(Left(a), value, in)
+            case m: LocalAnonMut => LetMut(m, Always(SetMut(m, value), in))
+          }
+        }
+
+      val original = read(x)
+      val renamed = r.expr(original)
+      val other = r.expr(read(y))
+      assert(!Eq[Expr[Unit]].eqv(original, renamed))
+      checkRename(expressions, original, renamed)
+      val values = ToValue.traverse(List(original, renamed, other)) { (_, _, _) =>
+        fail("unexpected global")
+      }.map(_.value)
+      val expected = Value.VInt(bindings.lastIndexOf(x))
+      assertEquals(values, List(expected, expected, Value.VInt(bindings.lastIndexOf(y))))
+      assertEquals(expressions.eqv(original, other), Eq[Value].eqv(values.head, values.last))
     }
   }
 
