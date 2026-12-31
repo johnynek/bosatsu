@@ -5788,6 +5788,223 @@ ${tmpLines}
     }
   }
 
+  test("optimized Matchless copies a loop for the known one of its two step functions") {
+    val helperPack = PackageName.parts("Matchless", "Global", "CombineHelper")
+    val callerPack = PackageName.parts("Matchless", "Global", "CombineCaller")
+    val helperName = Identifier.Name("combine_map_all_from_combine")
+    val addName = Identifier.Name("add")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        """package Matchless/Global/CombineHelper
+          |
+          |export Semigroup(), semigroup_from_combine, combine_map_all_from_combine
+          |
+          |struct Semigroup[a](
+          |  combine_fn: (a, a) -> a,
+          |  combine_map_all_fn: forall b. (b, List[b], b -> a) -> a,
+          |)
+          |
+          |def combine_map_all_from_combine(combine_fn: (a, a) -> a, head: b, tail: List[b], fn: b -> a) -> a:
+          |  tail.foldl_List(fn(head), (acc, item) -> combine_fn(acc, fn(item)))
+          |
+          |def semigroup_from_combine(combine_fn: (a, a) -> a) -> Semigroup[a]:
+          |  Semigroup(combine_fn, (head, tail, fn) -> combine_map_all_from_combine(combine_fn, head, tail, fn))
+          |""".stripMargin,
+        """package Matchless/Global/CombineCaller
+          |
+          |from Matchless/Global/CombineHelper import Semigroup, semigroup_from_combine, combine_map_all_from_combine
+          |
+          |export int_add, sum_map, both_unknown
+          |
+          |exposes Matchless/Global/CombineHelper
+          |
+          |int_add = semigroup_from_combine(add)
+          |
+          |def sum_map(tail: List[b], head: b, fn: b -> Int) -> Int:
+          |  combine_map_all_from_combine(add, head, tail, fn)
+          |
+          |def both_unknown(tail: List[b], head: b, combine_fn: (a, a) -> a, fn: b -> a) -> a:
+          |  combine_map_all_from_combine(combine_fn, head, tail, fn)
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val byName = compiled(callerPack).toMap
+
+      // The instance holds a lambda that passes `add` and its own `fn` to
+      // the helper. The helper's loop is copied into that lambda, where
+      // `add` is the function of a call. If the helper were still called,
+      // `add` would only be one of its arguments and the count would be 0.
+      List("int_add", "sum_map").foreach { name =>
+        val expr = byName(Identifier.Name(name))
+        assertEquals(containsGlobal(expr, helperPack, helperName), false, name)
+        assertEquals(Matchless.Expr.containsWhileExpr(expr), true, name)
+        assertEquals(countGlobalCalls(expr, PackageName.PredefName, addName), 1, name)
+      }
+
+      // With neither function known the copy would call both through a
+      // pointer, as the helper does, so the helper is still called.
+      val unknownExpr = byName(Identifier.Name("both_unknown"))
+      assertEquals(countGlobalCalls(unknownExpr, helperPack, helperName), 1)
+      assertEquals(Matchless.Expr.containsWhileExpr(unknownExpr), false)
+    }
+  }
+
+  // Optimizes the helpers and the callers as the definitions of one
+  // package, `Test`, and returns the callers. A caller takes its parameters
+  // in another order than the helper it calls, so that none is an alias.
+  private def inlineInTestPackage(
+      helpers: List[(String, Expr[Unit])],
+      callers: List[(String, Expr[Unit])]
+  ): Map[String, Expr[Unit]] = {
+    val pack = TestUtils.testPackage
+    val defs = (helpers ::: callers).map { case (name, expr) =>
+      (Identifier.Name(name): Bindable, expr)
+    }
+    val raw = SortedMap(() -> Map(pack -> defs))
+    val order = Toposort.sort(List(((), pack)))(_ => Nil)
+    val optimized = Par.withEC {
+      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
+    }
+    val byName = optimized(())(pack).toMap
+    callers.map { case (name, _) => (name, byName(Identifier.Name(name))) }.toMap
+  }
+
+  test("global inlining copies a loop for a known function only if the loop calls it") {
+    val pack = TestUtils.testPackage
+    val foldFrom = Identifier.Name("fold_from")
+    val foldThen = Identifier.Name("fold_then")
+    val knownPack = PackageName.parts("Known")
+    val knownInit = Identifier.Name("init")
+    val knownStep = Identifier.Name("step")
+    // `init` is called once, before the loop, and `step` on each pass
+    val fromHelper = ml"""
+      (fn [init step head tail]
+        (let-mut [!0 !1 !2]
+          (do
+            (set! !1 tail)
+            (set! !2 (init head))
+            (set! !0 true)
+            (while !0
+              (if (variant? !1 0 [0 2])
+                (do (set! !0 false) nil)
+                (do
+                  (set! !2 (step !2 (get-enum !1 1 0 [0 2])))
+                  (set! !1 (get-enum !1 1 1 [0 2]))
+                  nil)))
+            !2)))
+    """
+    // `finish` is called once too, but inside the loop: in the branch
+    // that ends it, which is where Lowering puts the base case of a
+    // `loop` function.
+    val thenHelper = ml"""
+      (fn [finish step head tail]
+        (let-mut [!0 !1 !2 !3]
+          (do
+            (set! !1 tail)
+            (set! !2 head)
+            (set! !0 true)
+            (while !0
+              (if (variant? !1 0 [0 2])
+                (do (set! !0 false) (set! !3 (finish !2)) nil)
+                (do
+                  (set! !2 (step !2 (get-enum !1 1 0 [0 2])))
+                  (set! !1 (get-enum !1 1 1 [0 2]))
+                  nil)))
+            !3)))
+    """
+    val result = inlineInTestPackage(
+      List("fold_from" -> fromHelper, "fold_then" -> thenHelper),
+      List(
+        "step_known" -> ml"(fn [head tail init] (Test/fold_from init Known/step head tail))",
+        "init_known" -> ml"(fn [head tail step] (Test/fold_from Known/init step head tail))",
+        "both_known" -> ml"(fn [head tail] (Test/fold_from Known/init Known/step head tail))",
+        "none_known" -> ml"(fn [head tail step init] (Test/fold_from init step head tail))",
+        "step_known_then" -> ml"(fn [head tail finish] (Test/fold_then finish Known/step head tail))",
+        "finish_known" -> ml"(fn [head tail step] (Test/fold_then Known/init step head tail))"
+      )
+    )
+
+    // The copy calls `step` directly on each pass, whatever the function
+    // that is called once is.
+    List("step_known" -> foldFrom, "both_known" -> foldFrom, "step_known_then" -> foldThen).foreach {
+      case (name, helper) =>
+        assertEquals(containsGlobal(result(name), pack, helper), false, name)
+        assertEquals(Matchless.Expr.containsWhileExpr(result(name)), true, name)
+        assertEquals(countGlobalCalls(result(name), knownPack, knownStep), 1, name)
+    }
+    assertEquals(countGlobalCalls(result("both_known"), knownPack, knownInit), 1)
+
+    // A copy for the function that is called once would save one indirect
+    // call for each call of the helper, and its loop would still call
+    // `step` through a pointer. With no known function there is nothing
+    // to save at all.
+    List("init_known" -> foldFrom, "finish_known" -> foldThen, "none_known" -> foldFrom).foreach {
+      case (name, helper) =>
+        assertEquals(countGlobalCalls(result(name), pack, helper), 1, name)
+        assertEquals(Matchless.Expr.containsWhileExpr(result(name)), false, name)
+    }
+  }
+
+  test("global inlining does not copy a loop that would compute an argument on each pass") {
+    val pack = TestUtils.testPackage
+    val foldWith = Identifier.Name("fold_with")
+    val knownPack = PackageName.parts("Known")
+    val knownCombine = Identifier.Name("combine")
+    val otherPack = PackageName.parts("Other")
+    val otherMake = Identifier.Name("make")
+    // The loop calls `combine` and `f` and reads `extra` on each pass.
+    // `head` is read once, before the loop.
+    val helper = ml"""
+      (fn [combine f extra head tail]
+        (let-mut [!0 !1 !2]
+          (do
+            (set! !1 tail)
+            (set! !2 (f extra head))
+            (set! !0 true)
+            (while !0
+              (if (variant? !1 0 [0 2])
+                (do (set! !0 false) nil)
+                (do
+                  (set! !2 (combine !2 (f extra (get-enum !1 1 0 [0 2]))))
+                  (set! !1 (get-enum !1 1 1 [0 2]))
+                  nil)))
+            !2)))
+    """
+    val result = inlineInTestPackage(
+      List("fold_with" -> helper),
+      List(
+        "all_given" ->
+          ml"(fn [tail head extra f] (Test/fold_with Known/combine f extra head tail))",
+        "head_computed" ->
+          ml"(fn [tail cfg extra f] (Test/fold_with Known/combine f extra (Other/make cfg) tail))",
+        "function_computed" ->
+          ml"(fn [tail head extra cfg] (Test/fold_with Known/combine (Other/make cfg) extra head tail))",
+        "value_computed" ->
+          ml"(fn [tail head cfg f] (Test/fold_with Known/combine f (Other/make cfg) head tail))"
+      )
+    )
+
+    // What the loop uses is a reference in each of these, and an argument
+    // that the callee reads before its loop is computed once in the copy
+    // as well.
+    List("all_given", "head_computed").foreach { name =>
+      assertEquals(containsGlobal(result(name), pack, foldWith), false, name)
+      assertEquals(Matchless.Expr.containsWhileExpr(result(name)), true, name)
+      assertEquals(countGlobalCalls(result(name), knownPack, knownCombine), 1, name)
+    }
+    assertEquals(countGlobalCalls(result("head_computed"), otherPack, otherMake), 1)
+
+    // The call computes `Other/make cfg` once. Written where the loop
+    // uses the parameter, it would be computed for each item, so the
+    // known `combine` is not enough for a copy.
+    List("function_computed", "value_computed").foreach { name =>
+      assertEquals(countGlobalCalls(result(name), pack, foldWith), 1, name)
+      assertEquals(Matchless.Expr.containsWhileExpr(result(name)), false, name)
+      assertEquals(countGlobalCalls(result(name), otherPack, otherMake), 1, name)
+    }
+  }
+
   test("optimized Matchless expands tiny capture-free helper references generically") {
     val helperPack = PackageName.parts("Helper", "Ref")
     val callerPack = PackageName.parts("Caller", "Ref")

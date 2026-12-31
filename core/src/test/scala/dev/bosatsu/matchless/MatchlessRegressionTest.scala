@@ -898,6 +898,130 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(called(ml"(fn [f a] (Helper/run (f a)))"), Nil)
   }
 
+  test("lambdaDemand counts the uses of a parameter that a loop repeats") {
+    // (direct calls, uses that a loop repeats) for each parameter
+    def uses(fn: Expr[Unit]): Vector[(Int, Int)] =
+      fn match {
+        case lam: Matchless.Lambda[Unit] =>
+          ParamDemand.lambdaDemand(lam).params.map { demand =>
+            (demand.directCalleeUses, demand.loopUses)
+          }
+        case other => fail(s"expected a lambda, found: $other")
+      }
+
+    // The shape of a fold that maps each item: `f` is called for the head
+    // before the loop and for each item in it, `combine` only in the loop.
+    assertEquals(
+      uses(ml"""
+        (fn [combine head tail f]
+          (let-mut [!0 !1 !2]
+            (do
+              (set! !1 tail)
+              (set! !2 (f head))
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (do (set! !0 false) nil)
+                  (do
+                    (set! !2 (combine !2 (f (get-enum !1 1 0 [0 2]))))
+                    (set! !1 (get-enum !1 1 1 [0 2]))
+                    nil)))
+              !2)))
+      """),
+      Vector((1, 1), (0, 0), (0, 0), (2, 1))
+    )
+    // The branch that ends the loop is evaluated once: `finish` is called
+    // there, and `step` in the branch that goes on, which also reads
+    // `extra` on each pass.
+    assertEquals(
+      uses(ml"""
+        (fn [finish step extra head tail]
+          (let-mut [!0 !1 !2 !3]
+            (do
+              (set! !1 tail)
+              (set! !2 head)
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (do (set! !0 false) (set! !3 (finish !2)) nil)
+                  (do
+                    (set! !2 (step !2 extra (get-enum !1 1 0 [0 2])))
+                    (set! !1 (get-enum !1 1 1 [0 2]))
+                    nil)))
+              !3)))
+      """),
+      Vector((1, 0), (1, 1), (0, 1), (0, 0), (0, 0))
+    )
+    // The same when the result is bound before the loop is told to end.
+    assertEquals(
+      uses(ml"""
+        (fn [finish step tail]
+          (let-mut [!0 !1 !2]
+            (do
+              (set! !1 tail)
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (let [last (finish !1)] (do (set! !0 false) (set! !2 last) nil))
+                  (do (set! !1 (step !1)) nil)))
+              !2)))
+      """),
+      Vector((1, 0), (1, 1), (0, 0))
+    )
+    // A closure that each pass creates captures `f` on each pass, and
+    // does not call it there.
+    assertEquals(
+      uses(ml"""
+        (fn [f tail]
+          (let-mut [!0 !1 !2]
+            (do
+              (set! !1 tail)
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (do (set! !0 false) nil)
+                  (do
+                    (set! !2 (Helper/run (fn [i] {:captures [f]} (slot-0 i))))
+                    (set! !1 (get-enum !1 1 1 [0 2]))
+                    nil)))
+              !2)))
+      """),
+      Vector((0, 1), (0, 0))
+    )
+    // A loop whose only branch ends it has one pass and repeats nothing.
+    val onePass = ml"(do (set! !2 true) (while !2 (do (set! !3 (f x)) (set! !2 false) nil)) !3)"
+    assertEquals(
+      uses(ml"(fn [f x] (let-mut [!2 !3] $onePass))"),
+      Vector((1, 0), (0, 0))
+    )
+    // In the branch of another loop that goes on, that loop is evaluated
+    // on each pass, and so is what it calls.
+    assertEquals(
+      uses(ml"""
+        (fn [f x tail]
+          (let-mut [!0 !1 !2 !3 !4]
+            (do
+              (set! !1 tail)
+              (set! !0 true)
+              (while !0
+                (if (variant? !1 0 [0 2])
+                  (do (set! !0 false) nil)
+                  (do
+                    (set! !4 $onePass)
+                    (set! !1 (get-enum !1 1 1 [0 2]))
+                    nil)))
+              !4)))
+      """),
+      Vector((1, 1), (0, 1), (0, 0))
+    )
+    // A condition is evaluated before each pass. Nothing says which
+    // branch ends a loop with a condition like this one.
+    assertEquals(
+      uses(ml"(fn [f x] (let-mut [!0] (do (while (set! !0 (f x)) nil) !0)))"),
+      Vector((1, 1), (0, 1))
+    )
+  }
+
   test("inlining keeps a recursive name distinct from a capture and argument of the same name") {
     val fn = ml"""
       (fn self [n] {:captures [self]}
