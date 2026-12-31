@@ -42,7 +42,10 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
       s"$left $op $right"
     }
 
-  private def variantsOf(ops: List[String], mixed: List[String]): List[List[String]] =
+  private def variantsOf(
+      ops: List[String],
+      mixed: List[String]
+  ): List[List[String]] =
     ops.map(spellings).transpose :+ mixed :+ inward(ops)
 
   // Evaluate the original, each family, and a mix of families in one program.
@@ -68,11 +71,20 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
   }
 
   private val integers = Map(
-    "+" -> "add", "-" -> "sub", "*" -> "mul", "//" -> "div",
-    "%" -> "mod_Int", "&" -> "and_Int", "|" -> "or_Int", "^" -> "xor_Int"
+    "+" -> "add",
+    "-" -> "sub",
+    "*" -> "mul",
+    "//" -> "div",
+    "%" -> "mod_Int",
+    "&" -> "and_Int",
+    "|" -> "or_Int",
+    "^" -> "xor_Int"
   )
   private val floats = Map(
-    "+" -> "addf", "-" -> "subf", "*" -> "mulf", "/" -> "divf"
+    "+" -> "addf",
+    "-" -> "subf",
+    "*" -> "mulf",
+    "/" -> "divf"
   )
 
   private def mixedSpellings(ops: List[String]): Gen[List[String]] =
@@ -125,16 +137,24 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
         case other => fail(s"unexpected Python expression $other in $source")
       }
 
-    ParserFacade.parse(source, CompileMode.eval, "operators.py", new CompilerFlags()) match {
+    ParserFacade.parse(
+      source,
+      CompileMode.eval,
+      "operators.py",
+      new CompilerFlags()
+    ) match {
       case expr: Expression => tree(expr.getInternalBody())
       case other            => fail(s"expected an expression, got $other")
     }
   }
 
-  property("operator families respect grouping restrictions and otherwise agree with Python") {
+  property(
+    "operator families respect grouping restrictions and otherwise agree with Python"
+  ) {
     val comparisons =
       List("<", "<=", ">", ">=", "!=", "==", "===", "=!=", "/=", "=/=")
-    val binary = integers.keys.toList ::: List("/", "**", "<<", ">>", "&&", "||")
+    val binary =
+      integers.keys.toList ::: List("/", "**", "<<", ">>", "&&", "||")
     // An independent check on the flat token stream. Arithmetic occupies
     // every level above shifts, so a shift/arithmetic boundary is adjacent.
     val arithmetic = Set("+", "-", "*", "/", "//", "%", "**")
@@ -174,10 +194,13 @@ class OperatorPythonTest extends munit.ScalaCheckSuite {
           )
           result match {
             case Ior.Both(errors, _) =>
-              assert(errors.toChain.iterator.exists {
-                case _: SourceConverter.AmbiguousOperators => true
-                case _                                    => false
-              }, source)
+              assert(
+                errors.toChain.iterator.exists {
+                  case _: SourceConverter.AmbiguousOperators => true
+                  case _                                     => false
+                },
+                source
+              )
             case _ => fail(s"expected a recoverable grouping error in $source")
           }
         }

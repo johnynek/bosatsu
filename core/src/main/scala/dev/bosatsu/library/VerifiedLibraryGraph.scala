@@ -25,33 +25,33 @@ private[bosatsu] enum LibraryDependencyVisibility derives CanEqual {
   case Public, Private, UnusedTransitivePublic
 
   def rank: Int = this match {
-    case Public                  => 0
-    case Private                 => 1
-    case UnusedTransitivePublic  => 2
+    case Public                 => 0
+    case Private                => 1
+    case UnusedTransitivePublic => 2
   }
 
   /** How an edge of this visibility is written in a diagnostic. */
   def label: String = this match {
-    case Public                  => "Public"
-    case Private                 => "Private"
-    case UnusedTransitivePublic  => "UnusedTransitivePublic"
+    case Public                 => "Public"
+    case Private                => "Private"
+    case UnusedTransitivePublic => "UnusedTransitivePublic"
   }
 }
 
-/** The releases a caller declares, and which of them answers a dependency
-  * edge that some library recorded.
+/** The releases a caller declares, and which of them answers a dependency edge
+  * that some library recorded.
   *
-  * A declared release answers the edges that record it. A declared release
-  * can also say that it stands in for older releases of its major version,
-  * and it then answers the edges that record those. This class checks only
-  * that a stand-in is newer and of the same major version: whether it really
-  * is compatible with what it replaces is for whoever wrote the declaration.
+  * A declared release answers the edges that record it. A declared release can
+  * also say that it stands in for older releases of its major version, and it
+  * then answers the edges that record those. This class checks only that a
+  * stand-in is newer and of the same major version: whether it really is
+  * compatible with what it replaces is for whoever wrote the declaration.
   *
   * An edge has one answer, whatever else is declared: declaring a recorded
   * release together with a stand-in for it, or two stand-ins for it, is an
   * error at the edge.
   */
-private[bosatsu] final class DeclaredReleases private (
+final private[bosatsu] class DeclaredReleases private (
     private val declared: SortedSet[LibraryIdentity],
     // The declared releases that stand in for each recorded one.
     private val standIns: SortedMap[LibraryIdentity, SortedSet[LibraryIdentity]]
@@ -65,19 +65,26 @@ private[bosatsu] final class DeclaredReleases private (
   /** The release that answers an edge recording `recorded`. An edge nothing
     * answers resolves to `recorded` itself, which the caller finds missing.
     */
-  def resolve(recorded: LibraryIdentity): Either[StandInError, LibraryIdentity] =
-    (declared(recorded), standIns.get(recorded).fold(List.empty[LibraryIdentity])(_.toList)) match {
-      case (_, Nil)             => Right(recorded)
-      case (false, one :: Nil)  => Right(one)
-      case (true, one :: more)  =>
-        Left(StandInError.RecordedBesideStandIns(recorded, NonEmptyList(one, more)))
+  def resolve(
+      recorded: LibraryIdentity
+  ): Either[StandInError, LibraryIdentity] =
+    (
+      declared(recorded),
+      standIns.get(recorded).fold(List.empty[LibraryIdentity])(_.toList)
+    ) match {
+      case (_, Nil)            => Right(recorded)
+      case (false, one :: Nil) => Right(one)
+      case (true, one :: more) =>
+        Left(
+          StandInError.RecordedBesideStandIns(recorded, NonEmptyList(one, more))
+        )
       case (false, one :: more) =>
         Left(StandInError.SeveralStandIns(recorded, NonEmptyList(one, more)))
     }
 
-  /** What to add to a report that nothing answers an edge recording
-    * `recorded`: the declared releases that could stand in for it but do not
-    * say so. Empty when there are none, or when `recorded` is declared.
+  /** What to add to a report that nothing answers an edge recording `recorded`:
+    * the declared releases that could stand in for it but do not say so. Empty
+    * when there are none, or when `recorded` is declared.
     */
   def missingHint(recorded: LibraryIdentity): String = {
     val newer =
@@ -88,7 +95,8 @@ private[bosatsu] final class DeclaredReleases private (
           Version.versionCompatiblePartialOrder.gt(version, recorded._2)
         }.toList
     if (newer.isEmpty) ""
-    else s"; ${listed(newer)} declared, but not as standing in for ${recorded._2.render}"
+    else
+      s"; ${listed(newer)} declared, but not as standing in for ${recorded._2.render}"
   }
 }
 
@@ -126,7 +134,8 @@ private[bosatsu] object DeclaredReleases {
           checkStandIn(standIn._1, standIn._2, recorded).as(
             standIns.updated(
               key,
-              standIns.getOrElse(key, SortedSet.empty[LibraryIdentity]) + standIn
+              standIns
+                .getOrElse(key, SortedSet.empty[LibraryIdentity]) + standIn
             )
           )
         }
@@ -171,7 +180,7 @@ private[bosatsu] enum StandInError derives CanEqual {
 /** A library artifact whose exact bytes have been checked against external
   * pins.
   */
-private[bosatsu] final class VerifiedLibrarySnapshot[Path] private (
+final private[bosatsu] class VerifiedLibrarySnapshot[Path] private (
     val path: Path,
     val name: Name,
     val version: Version,
@@ -180,8 +189,11 @@ private[bosatsu] final class VerifiedLibrarySnapshot[Path] private (
     val protoLib: proto.Library,
     private val bytes: Bytes
 ) {
+
   /** Compare aliases by their bytes, not only by their digest identifiers. */
-  private[bosatsu] def hasSameBytes(other: VerifiedLibrarySnapshot[?]): Boolean =
+  private[bosatsu] def hasSameBytes(
+      other: VerifiedLibrarySnapshot[?]
+  ): Boolean =
     bytes.sameBytes(other.bytes)
 
   private[bosatsu] def authenticatePins(
@@ -237,9 +249,12 @@ private[bosatsu] object VerifiedLibrarySnapshot {
   ): F[VerifiedLibrarySnapshot[Path]] = {
     import platform.{moduleIOMonad, showPath}
 
-    platform.readBytes(path)
+    platform
+      .readBytes(path)
       .adaptError { case error =>
-        CliException.Basic(show"cannot read pinned library $path: ${error.getMessage}")
+        CliException.Basic(
+          show"cannot read pinned library $path: ${error.getMessage}"
+        )
       }
       .flatMap { snapshotBytes =>
         val LibraryDigests(blake3, sha256) =
@@ -247,20 +262,26 @@ private[bosatsu] object VerifiedLibrarySnapshot {
         val pathString = showPath.show(path)
         val result = for {
           _ <- checkPins(pathString, expectedHashes, blake3, sha256)
-          library <- Try(proto.Library.parseFrom(snapshotBytes.unsafeReadOnlyView)).toEither.leftMap {
-            error => s"cannot parse pinned library $pathString: ${error.getMessage}"
+          library <- Try(
+            proto.Library.parseFrom(snapshotBytes.unsafeReadOnlyView)
+          ).toEither.leftMap { error =>
+            s"cannot parse pinned library $pathString: ${error.getMessage}"
           }
           _ <- Either.cond(
             library.name == expectedName.name,
             (),
             s"pinned library $pathString has name '${library.name}', expected '${expectedName.name}'"
           )
-          versionProto <- library.descriptor.flatMap(_.version).toRight(
-            s"pinned library $pathString has no version, expected ${expectedVersion.render}"
-          )
-          actualVersion <- Version.fromProtoChecked(versionProto).toRight(
-            s"pinned library $pathString has invalid version, expected ${expectedVersion.render}"
-          )
+          versionProto <- library.descriptor
+            .flatMap(_.version)
+            .toRight(
+              s"pinned library $pathString has no version, expected ${expectedVersion.render}"
+            )
+          actualVersion <- Version
+            .fromProtoChecked(versionProto)
+            .toRight(
+              s"pinned library $pathString has invalid version, expected ${expectedVersion.render}"
+            )
           _ <- Either.cond(
             Version.versionOrder.eqv(actualVersion, expectedVersion),
             (),
@@ -288,12 +309,12 @@ private[bosatsu] object VerifiedLibrarySnapshot {
   * callers retain hashes and mirror URIs; `selectedFile` names the canonical
   * declared alias whose verified bytes represent this identity.
   *
-  * `targetIdentity` is the release that answers the edge and
-  * `recordedIdentity` the one the referring library recorded. They differ
-  * when a declared release stands in for the recorded one; the descriptor,
-  * its hashes and its URIs then still describe the recorded release.
+  * `targetIdentity` is the release that answers the edge and `recordedIdentity`
+  * the one the referring library recorded. They differ when a declared release
+  * stands in for the recorded one; the descriptor, its hashes and its URIs then
+  * still describe the recorded release.
   */
-private[bosatsu] final case class VerifiedLibraryEdge[Path](
+final private[bosatsu] case class VerifiedLibraryEdge[Path](
     referringIdentity: LibraryIdentity,
     visibility: LibraryDependencyVisibility,
     targetIdentity: LibraryIdentity,
@@ -313,7 +334,7 @@ private[bosatsu] final case class VerifiedLibraryEdge[Path](
     !libraryIdentityOrdering.equiv(targetIdentity, recordedIdentity)
 }
 
-private[bosatsu] final class VerifiedLibraryGraph[Path] private (
+final private[bosatsu] class VerifiedLibraryGraph[Path] private (
     val rootIdentity: LibraryIdentity,
     val rootIdentities: List[LibraryIdentity],
     private val nodeMap: SortedMap[
@@ -330,7 +351,9 @@ private[bosatsu] final class VerifiedLibraryGraph[Path] private (
   def snapshots: Iterator[(LibraryIdentity, VerifiedLibrarySnapshot[Path])] =
     nodeMap.iterator.map { case (identity, node) => identity -> node.primary }
 
-  def snapshot(identity: LibraryIdentity): Option[VerifiedLibrarySnapshot[Path]] =
+  def snapshot(
+      identity: LibraryIdentity
+  ): Option[VerifiedLibrarySnapshot[Path]] =
     nodeMap.get(identity).map(_.primary)
 
   private[bosatsu] def witnessPath(
@@ -346,7 +369,9 @@ private[bosatsu] final class VerifiedLibraryGraph[Path] private (
   private[bosatsu] def aliases(
       identity: LibraryIdentity
   ): List[VerifiedLibrarySnapshot[Path]] =
-    nodeMap.get(identity).fold(List.empty[VerifiedLibrarySnapshot[Path]])(_.aliases)
+    nodeMap
+      .get(identity)
+      .fold(List.empty[VerifiedLibrarySnapshot[Path]])(_.aliases)
 }
 
 private[bosatsu] object VerifiedLibraryGraph {
@@ -356,13 +381,13 @@ private[bosatsu] object VerifiedLibraryGraph {
 
   private given Ordering[Identity] = libraryIdentityOrdering
 
-  private final case class Node[Path](
+  final private case class Node[Path](
       primary: VerifiedLibrarySnapshot[Path],
       aliases: List[VerifiedLibrarySnapshot[Path]],
       reverseWitness: List[Identity]
   )
 
-  private final case class PendingEdge(
+  final private case class PendingEdge(
       visibility: LibraryDependencyVisibility,
       descriptor: proto.LibDependency,
       target: Identity,
@@ -370,7 +395,7 @@ private[bosatsu] object VerifiedLibraryGraph {
       uris: List[String]
   )
 
-  private final case class BuildState[Path](
+  final private case class BuildState[Path](
       queue: Queue[Identity],
       nodes: SortedMap[Identity, Node[Path]],
       edges: List[VerifiedLibraryEdge[Path]]
@@ -394,9 +419,9 @@ private[bosatsu] object VerifiedLibraryGraph {
     @annotation.tailrec
     def loop(leftRest: List[String], rightRest: List[String]): Int =
       (leftRest, rightRest) match {
-        case (Nil, Nil) => 0
-        case (Nil, _)   => -1
-        case (_, Nil)   => 1
+        case (Nil, Nil)                                     => 0
+        case (Nil, _)                                       => -1
+        case (_, Nil)                                       => 1
         case (leftHead :: leftTail, rightHead :: rightTail) =>
           val comparison = leftHead.compareTo(rightHead)
           if (comparison == 0) loop(leftTail, rightTail) else comparison
@@ -410,56 +435,67 @@ private[bosatsu] object VerifiedLibraryGraph {
       reverseWitness: List[Identity]
   ): Either[String, List[PendingEdge]] = {
     val all =
-      library.publicDependencies.toList.map(LibraryDependencyVisibility.Public -> _) :::
-        library.privateDependencies.toList.map(LibraryDependencyVisibility.Private -> _) :::
+      library.publicDependencies.toList.map(
+        LibraryDependencyVisibility.Public -> _
+      ) :::
+        library.privateDependencies.toList.map(
+          LibraryDependencyVisibility.Private -> _
+        ) :::
         library.unusedTransitivePublicDependencies.toList.map(
           LibraryDependencyVisibility.UnusedTransitivePublic -> _
         )
 
-    all.traverse { case (visibility, dependency) =>
-      def context = s"dependency of ${libraryIdentityText(from)} via ${witnessText(reverseWitness)}"
-      for {
-        descriptor <- dependency.desc.toRight(
-          s"missing descriptor for dependency '${dependency.name}' in $context"
+    all
+      .traverse { case (visibility, dependency) =>
+        def context =
+          s"dependency of ${libraryIdentityText(from)} via ${witnessText(reverseWitness)}"
+        for {
+          descriptor <- dependency.desc.toRight(
+            s"missing descriptor for dependency '${dependency.name}' in $context"
+          )
+          versionProto <- descriptor.version.toRight(
+            s"missing version for dependency '${dependency.name}' in $context"
+          )
+          version <- Version
+            .fromProtoChecked(versionProto)
+            .toRight(
+              s"invalid version for dependency '${dependency.name}' in $context"
+            )
+          _ <- Either.cond(
+            descriptor.hashes.nonEmpty,
+            (),
+            s"missing expected hashes for dependency '${dependency.name}' in $context"
+          )
+        } yield PendingEdge(
+          visibility,
+          dependency,
+          (Name(dependency.name), version),
+          descriptor.hashes.toList,
+          descriptor.uris.toList
         )
-        versionProto <- descriptor.version.toRight(
-          s"missing version for dependency '${dependency.name}' in $context"
-        )
-        version <- Version.fromProtoChecked(versionProto).toRight(
-          s"invalid version for dependency '${dependency.name}' in $context"
-        )
-        _ <- Either.cond(
-          descriptor.hashes.nonEmpty,
-          (),
-          s"missing expected hashes for dependency '${dependency.name}' in $context"
-        )
-      } yield PendingEdge(
-        visibility,
-        dependency,
-        (Name(dependency.name), version),
-        descriptor.hashes.toList,
-        descriptor.uris.toList
-      )
-    }.map { pending =>
-      val targetOrdering = summon[Ordering[Identity]]
-      pending.sortWith { (left, right) =>
-        val visibilityCompare = left.visibility.rank.compare(right.visibility.rank)
-        if (visibilityCompare != 0) visibilityCompare < 0
-        else {
-          val targetCompare = targetOrdering.compare(left.target, right.target)
-          if (targetCompare != 0) targetCompare < 0
+      }
+      .map { pending =>
+        val targetOrdering = summon[Ordering[Identity]]
+        pending.sortWith { (left, right) =>
+          val visibilityCompare =
+            left.visibility.rank.compare(right.visibility.rank)
+          if (visibilityCompare != 0) visibilityCompare < 0
           else {
-            val hashesCompare = compareStrings(left.hashes, right.hashes)
-            if (hashesCompare != 0) hashesCompare < 0
-            else compareStrings(left.uris, right.uris) < 0
+            val targetCompare =
+              targetOrdering.compare(left.target, right.target)
+            if (targetCompare != 0) targetCompare < 0
+            else {
+              val hashesCompare = compareStrings(left.hashes, right.hashes)
+              if (hashesCompare != 0) hashesCompare < 0
+              else compareStrings(left.uris, right.uris) < 0
+            }
           }
         }
       }
-    }
   }
 
-  /** The root's own descriptor edges, each with its visibility and target,
-    * read from the authenticated root alone. No dependency file is read.
+  /** The root's own descriptor edges, each with its visibility and target, read
+    * from the authenticated root alone. No dependency file is read.
     */
   private[bosatsu] def directDependencies[P](
       root: VerifiedLibrarySnapshot[P]
@@ -492,11 +528,14 @@ private[bosatsu] object VerifiedLibraryGraph {
       )
     }
 
-    val remaining = mutable.Map.from(dependencies.iterator.map { case (key, deps) =>
-      key -> deps.size
-    })
+    val remaining =
+      mutable.Map.from(dependencies.iterator.map { case (key, deps) =>
+        key -> deps.size
+      })
     val ready = mutable.TreeSet.empty[Identity]
-    remaining.iterator.collect { case (identity, 0) => identity }.foreach(ready.add)
+    remaining.iterator
+      .collect { case (identity, 0) => identity }
+      .foreach(ready.add)
     val result = List.newBuilder[Identity]
     var count = 0
     while (ready.nonEmpty) {
@@ -512,10 +551,15 @@ private[bosatsu] object VerifiedLibraryGraph {
     }
     if (count == identities.size) Right(result.result())
     else {
-      val cyclic = remaining.iterator.collect { case (identity, left) if left > 0 => identity }
-        .toList.sorted
-      val first = cyclic.headOption.fold(libraryIdentityText(root))(libraryIdentityText)
-      val witness = witnessPath(cyclic.headOption.getOrElse(root)).iterator.map(libraryIdentityText).mkString(" -> ")
+      val cyclic = remaining.iterator
+        .collect { case (identity, left) if left > 0 => identity }
+        .toList
+        .sorted
+      val first =
+        cyclic.headOption.fold(libraryIdentityText(root))(libraryIdentityText)
+      val witness = witnessPath(cyclic.headOption.getOrElse(root)).iterator
+        .map(libraryIdentityText)
+        .mkString(" -> ")
       Left(
         s"dependency cycle prevents ordering ${cyclic.map(libraryIdentityText).mkString(", ")} " +
           s"(reachable via $witness; first unresolved identity $first)"
@@ -539,8 +583,8 @@ private[bosatsu] object VerifiedLibraryGraph {
     * cache is consulted. Every declared alias for a reachable identity is
     * checked against its declared pins. Every incoming edge that its recorded
     * release answers is also checked against all of that release's snapshots.
-    * An edge answered by a declared stand-in is not: its pins are those of
-    * the recorded release, which is other bytes (see [[DeclaredReleases]]).
+    * An edge answered by a declared stand-in is not: its pins are those of the
+    * recorded release, which is other bytes (see [[DeclaredReleases]]).
     */
   def verify[F[_], Path](
       platform: PlatformIO[F, Path],
@@ -557,8 +601,14 @@ private[bosatsu] object VerifiedLibraryGraph {
       roots: NonEmptyList[VerifiedLibrarySnapshot[Path]],
       context: Context[Path]
   ): F[VerifiedLibraryGraph[Path]] = {
-    val snapshots = roots.toList.groupBy(snapshot => (snapshot.name, snapshot.version))
-    verifyGraph(platform, roots.map(s => (s.name, s.version)), snapshots, context)
+    val snapshots =
+      roots.toList.groupBy(snapshot => (snapshot.name, snapshot.version))
+    verifyGraph(
+      platform,
+      roots.map(s => (s.name, s.version)),
+      snapshots,
+      context
+    )
   }
 
   def verifyDeclaredRoots[F[_], Path](
@@ -573,267 +623,331 @@ private[bosatsu] object VerifiedLibraryGraph {
       roots: NonEmptyList[Identity],
       rootSnapshots: Map[Identity, List[VerifiedLibrarySnapshot[Path]]],
       context: Context[Path]
-  ): F[VerifiedLibraryGraph[Path]] = platform.moduleIOMonad.flatMap(platform.moduleIOMonad.unit) { _ =>
-    import platform.{moduleIOMonad, pathOrdering, showPath}
-    val F = moduleIOMonad
-    val rootIdentities = roots.toList.distinct.sorted
-    val rootIdentity = rootIdentities.head
+  ): F[VerifiedLibraryGraph[Path]] =
+    platform.moduleIOMonad.flatMap(platform.moduleIOMonad.unit) { _ =>
+      import platform.{moduleIOMonad, pathOrdering, showPath}
+      val F = moduleIOMonad
+      val rootIdentities = roots.toList.distinct.sorted
+      val rootIdentity = rootIdentities.head
 
-    def pathText(path: Path): String = showPath.show(path)
+      def pathText(path: Path): String = showPath.show(path)
 
-    val declarations = context.libraries.foldLeft(
-      SortedMap.empty[Identity, List[Declared[Path]]]
-    ) { (all, declaration) =>
-      val identity = (declaration.name, declaration.version)
-      all.updated(identity, declaration :: all.getOrElse(identity, Nil))
-    }
+      val declarations = context.libraries.foldLeft(
+        SortedMap.empty[Identity, List[Declared[Path]]]
+      ) { (all, declaration) =>
+        val identity = (declaration.name, declaration.version)
+        all.updated(identity, declaration :: all.getOrElse(identity, Nil))
+      }
 
-    // Keep the authenticated byte snapshot for each selected path for the
-    // whole graph operation. A caller cannot make one file get read again by
-    // declaring it under another identity later in the traversal.
-    var snapshotsByPath = SortedMap.empty[Path, VerifiedLibrarySnapshot[Path]](using pathOrdering)
+      // Keep the authenticated byte snapshot for each selected path for the
+      // whole graph operation. A caller cannot make one file get read again by
+      // declaring it under another identity later in the traversal.
+      var snapshotsByPath =
+        SortedMap.empty[Path, VerifiedLibrarySnapshot[Path]](using pathOrdering)
 
-    def verifyPath(
-        path: Path,
-        identity: Identity,
-        hashes: List[String],
-        reverseWitness: List[Identity]
-    ): F[VerifiedLibrarySnapshot[Path]] =
-      snapshotsByPath.get(path) match {
-        case Some(snapshot) =>
-          F.fromEither(
-            snapshot
-              .authenticateAs(pathText(path), identity._1, identity._2, hashes)
-              .leftMap { error =>
-                CliException.Basic(s"$error via ${witnessText(reverseWitness)}")
-              }
-          ).as(snapshot)
-        case None =>
-          VerifiedLibrarySnapshot
-            .verify(platform, path, identity._1, identity._2, hashes)
-            .adaptError { case error =>
-              CliException.Basic(
-                s"${error.getMessage} (declared dependency via ${witnessText(reverseWitness)})"
-              )
-            }
-            .map { snapshot =>
-              snapshotsByPath = snapshotsByPath.updated(path, snapshot)
+      def verifyPath(
+          path: Path,
+          identity: Identity,
+          hashes: List[String],
+          reverseWitness: List[Identity]
+      ): F[VerifiedLibrarySnapshot[Path]] =
+        snapshotsByPath.get(path) match {
+          case Some(snapshot) =>
+            F.fromEither(
               snapshot
-            }
-      }
-
-    def registerRootSnapshot(
-        identity: Identity,
-        snapshot: VerifiedLibrarySnapshot[Path]
-    ): F[Unit] = F.catchNonFatal {
-      snapshotsByPath.get(snapshot.path) match {
-        case None => snapshotsByPath = snapshotsByPath.updated(snapshot.path, snapshot)
-        case Some(existing)
-            if summon[Ordering[Identity]].equiv(
-              (existing.name, existing.version), identity
-            ) && existing.hasSameBytes(snapshot) => ()
-        case Some(existing) => throw CliException.Basic(
-          s"conflicting roots use ${pathText(snapshot.path)} for " +
-            s"${libraryIdentityText(identity)} and " +
-            s"${libraryIdentityText((existing.name, existing.version))}"
-        )
-      }
-    }
-
-    def loadAliases(
-        identity: Identity,
-        reverseWitness: List[Identity],
-        knownRoots: List[VerifiedLibrarySnapshot[Path]]
-    ): F[Node[Path]] =
-      knownRoots.traverse_(registerRootSnapshot(identity, _)).flatMap { _ =>
-        // A root is declared by the caller, so no release stands in for it.
-        loadDeclaredAliases(identity, reverseWitness, knownRoots, "")
-      }
-
-    def loadDeclaredAliases(
-        identity: Identity,
-        reverseWitness: List[Identity],
-        knownRoots: List[VerifiedLibrarySnapshot[Path]],
-        missingHint: String
-    ): F[Node[Path]] = {
-      val files = declarations.getOrElse(identity, Nil)
-      val byPath = files.groupByNel(_.path)(using cats.Order.fromOrdering(using pathOrdering))
-      byPath.toList.traverse { case (path, aliases) =>
-        verifyPath(path, identity, aliases.head.hashes, reverseWitness).flatMap { snapshot =>
-          aliases.tail.traverse_ { alias =>
-            F.fromEither(snapshot.authenticatePins(pathText(path), alias.hashes)
-              .leftMap(error => CliException.Basic(s"$error via ${witnessText(reverseWitness)}")))
-          }.as(snapshot)
-        }
-      }.flatMap { loaded =>
-        val snapshots = SortedMap.from((knownRoots ::: loaded).map(s => s.path -> s)).values.toList
-        snapshots.headOption match {
+                .authenticateAs(
+                  pathText(path),
+                  identity._1,
+                  identity._2,
+                  hashes
+                )
+                .leftMap { error =>
+                  CliException
+                    .Basic(s"$error via ${witnessText(reverseWitness)}")
+                }
+            ).as(snapshot)
           case None =>
-            F.raiseError[Node[Path]](
-              CliException.Basic(
-                s"missing declared file for ${libraryIdentityText(identity)} " +
-                  s"via ${witnessText(reverseWitness)}$missingHint"
-              )
+            VerifiedLibrarySnapshot
+              .verify(platform, path, identity._1, identity._2, hashes)
+              .adaptError { case error =>
+                CliException.Basic(
+                  s"${error.getMessage} (declared dependency via ${witnessText(reverseWitness)})"
+                )
+              }
+              .map { snapshot =>
+                snapshotsByPath = snapshotsByPath.updated(path, snapshot)
+                snapshot
+              }
+        }
+
+      def registerRootSnapshot(
+          identity: Identity,
+          snapshot: VerifiedLibrarySnapshot[Path]
+      ): F[Unit] = F.catchNonFatal {
+        snapshotsByPath.get(snapshot.path) match {
+          case None =>
+            snapshotsByPath = snapshotsByPath.updated(snapshot.path, snapshot)
+          case Some(existing)
+              if summon[Ordering[Identity]].equiv(
+                (existing.name, existing.version),
+                identity
+              ) && existing.hasSameBytes(snapshot) =>
+            ()
+          case Some(existing) =>
+            throw CliException.Basic(
+              s"conflicting roots use ${pathText(snapshot.path)} for " +
+                s"${libraryIdentityText(identity)} and " +
+                s"${libraryIdentityText((existing.name, existing.version))}"
             )
-          case Some(primary) =>
-            val conflicting = snapshots.tail.find(snapshot => !snapshot.hasSameBytes(primary))
-            conflicting match {
-              case Some(other) =>
+        }
+      }
+
+      def loadAliases(
+          identity: Identity,
+          reverseWitness: List[Identity],
+          knownRoots: List[VerifiedLibrarySnapshot[Path]]
+      ): F[Node[Path]] =
+        knownRoots.traverse_(registerRootSnapshot(identity, _)).flatMap { _ =>
+          // A root is declared by the caller, so no release stands in for it.
+          loadDeclaredAliases(identity, reverseWitness, knownRoots, "")
+        }
+
+      def loadDeclaredAliases(
+          identity: Identity,
+          reverseWitness: List[Identity],
+          knownRoots: List[VerifiedLibrarySnapshot[Path]],
+          missingHint: String
+      ): F[Node[Path]] = {
+        val files = declarations.getOrElse(identity, Nil)
+        val byPath = files.groupByNel(_.path)(using
+          cats.Order.fromOrdering(using pathOrdering)
+        )
+        byPath.toList
+          .traverse { case (path, aliases) =>
+            verifyPath(path, identity, aliases.head.hashes, reverseWitness)
+              .flatMap { snapshot =>
+                aliases.tail
+                  .traverse_ { alias =>
+                    F.fromEither(
+                      snapshot
+                        .authenticatePins(pathText(path), alias.hashes)
+                        .leftMap(error =>
+                          CliException
+                            .Basic(s"$error via ${witnessText(reverseWitness)}")
+                        )
+                    )
+                  }
+                  .as(snapshot)
+              }
+          }
+          .flatMap { loaded =>
+            val snapshots = SortedMap
+              .from((knownRoots ::: loaded).map(s => s.path -> s))
+              .values
+              .toList
+            snapshots.headOption match {
+              case None =>
                 F.raiseError[Node[Path]](
                   CliException.Basic(
-                    s"conflicting files claim ${libraryIdentityText(identity)}: " +
-                      s"${pathText(primary.path)} and ${pathText(other.path)} " +
-                      s"via ${witnessText(reverseWitness)}"
+                    s"missing declared file for ${libraryIdentityText(identity)} " +
+                      s"via ${witnessText(reverseWitness)}$missingHint"
                   )
                 )
-              case None =>
-                F.pure(Node(primary, snapshots, reverseWitness))
-            }
-        }
-      }
-    }
-
-    def edgeFor(
-        from: Identity,
-        fromNode: Node[Path],
-        pending: PendingEdge,
-        selected: Identity,
-        targetNode: Node[Path]
-    ): F[VerifiedLibraryEdge[Path]] = {
-      val edgeWitness = selected :: fromNode.reverseWitness
-      // The edge's pins are those of the release it records. A stand-in is
-      // other bytes, authenticated against its own declaration when loaded.
-      val pinned =
-        if (summon[Ordering[Identity]].equiv(selected, pending.target)) targetNode.aliases
-        else Nil
-      pinned.traverse_ { snapshot =>
-        F.fromEither(
-          snapshot.authenticatePins(pathText(snapshot.path), pending.hashes).leftMap { error =>
-            CliException.Basic(
-              s"$error for ${edgeText(from, pending.visibility, pending.target, edgeWitness)}"
-            )
-          }
-        )
-      }.as(
-        VerifiedLibraryEdge(
-          from,
-          pending.visibility,
-          selected,
-          pending.target,
-          pending.descriptor,
-          pending.hashes,
-          pending.uris,
-          targetNode.primary.path,
-          edgeWitness
-        )
-      )
-    }
-
-    F.fromEither(
-      context.releases.leftMap(error => CliException.Basic(error.message))
-    ).map(_.withDeclared(rootIdentities)).flatMap { releases =>
-      rootIdentities.traverse { identity =>
-        loadAliases(identity, List(identity), rootSnapshots.getOrElse(identity, Nil))
-          .map(identity -> _)
-      }.flatMap { loadedRoots =>
-        val initialNodes = SortedMap.from(loadedRoots)
-        F.tailRecM(
-          BuildState(
-            Queue.from(rootIdentities),
-            initialNodes,
-            Nil
-          )
-        ) { state =>
-          state.queue.dequeueOption match {
-            case None =>
-              val graphEdges = state.edges.sortWith { (left, right) =>
-                val fromCompare = summon[Ordering[Identity]].compare(
-                  left.referringIdentity,
-                  right.referringIdentity
-                )
-                if (fromCompare != 0) fromCompare < 0
-                else if (left.visibility.rank != right.visibility.rank)
-                  left.visibility.rank < right.visibility.rank
-                else {
-                  val targetCompare = summon[Ordering[Identity]].compare(
-                    left.targetIdentity,
-                    right.targetIdentity
-                  )
-                  if (targetCompare != 0) targetCompare < 0
-                  else {
-                    val hashCompare = compareStrings(left.expectedHashes, right.expectedHashes)
-                    if (hashCompare != 0) hashCompare < 0
-                    else compareStrings(left.mirrorUris, right.mirrorUris) < 0
-                  }
-                }
-              }
-              topology(rootIdentity, state.nodes, graphEdges) match {
-                case Left(error) => F.raiseError[Either[BuildState[Path], VerifiedLibraryGraph[Path]]](
-                    CliException.Basic(error)
-                  )
-                case Right(order) =>
-                  F.pure(
-                    Right(
-                      new VerifiedLibraryGraph(
-                        rootIdentity,
-                        rootIdentities,
-                        state.nodes,
-                        graphEdges,
-                        order
+              case Some(primary) =>
+                val conflicting = snapshots.tail
+                  .find(snapshot => !snapshot.hasSameBytes(primary))
+                conflicting match {
+                  case Some(other) =>
+                    F.raiseError[Node[Path]](
+                      CliException.Basic(
+                        s"conflicting files claim ${libraryIdentityText(identity)}: " +
+                          s"${pathText(primary.path)} and ${pathText(other.path)} " +
+                          s"via ${witnessText(reverseWitness)}"
                       )
                     )
+                  case None =>
+                    F.pure(Node(primary, snapshots, reverseWitness))
+                }
+            }
+          }
+      }
+
+      def edgeFor(
+          from: Identity,
+          fromNode: Node[Path],
+          pending: PendingEdge,
+          selected: Identity,
+          targetNode: Node[Path]
+      ): F[VerifiedLibraryEdge[Path]] = {
+        val edgeWitness = selected :: fromNode.reverseWitness
+        // The edge's pins are those of the release it records. A stand-in is
+        // other bytes, authenticated against its own declaration when loaded.
+        val pinned =
+          if (summon[Ordering[Identity]].equiv(selected, pending.target))
+            targetNode.aliases
+          else Nil
+        pinned
+          .traverse_ { snapshot =>
+            F.fromEither(
+              snapshot
+                .authenticatePins(pathText(snapshot.path), pending.hashes)
+                .leftMap { error =>
+                  CliException.Basic(
+                    s"$error for ${edgeText(from, pending.visibility, pending.target, edgeWitness)}"
                   )
-              }
-            case Some((current, rest)) =>
-              val node = state.nodes(current)
-              F.fromEither(
-                pendingEdges(node.primary.protoLib, current, node.reverseWitness)
-                  .leftMap(CliException.Basic(_))
-              ).flatMap { pending =>
-                pending.foldLeftM(
-                  (state.nodes, state.edges, rest)
-                ) { case ((nodes, edges, queue), descriptor) =>
-                  val recorded = descriptor.target
-                  F.fromEither(
-                    releases.resolve(recorded).leftMap { error =>
-                      CliException.Basic(
-                        s"${error.message} for " + edgeText(
-                          current,
-                          descriptor.visibility,
-                          recorded,
-                          recorded :: node.reverseWitness
-                        )
+                }
+            )
+          }
+          .as(
+            VerifiedLibraryEdge(
+              from,
+              pending.visibility,
+              selected,
+              pending.target,
+              pending.descriptor,
+              pending.hashes,
+              pending.uris,
+              targetNode.primary.path,
+              edgeWitness
+            )
+          )
+      }
+
+      F.fromEither(
+        context.releases.leftMap(error => CliException.Basic(error.message))
+      ).map(_.withDeclared(rootIdentities))
+        .flatMap { releases =>
+          rootIdentities
+            .traverse { identity =>
+              loadAliases(
+                identity,
+                List(identity),
+                rootSnapshots.getOrElse(identity, Nil)
+              )
+                .map(identity -> _)
+            }
+            .flatMap { loadedRoots =>
+              val initialNodes = SortedMap.from(loadedRoots)
+              F.tailRecM(
+                BuildState(
+                  Queue.from(rootIdentities),
+                  initialNodes,
+                  Nil
+                )
+              ) { state =>
+                state.queue.dequeueOption match {
+                  case None =>
+                    val graphEdges = state.edges.sortWith { (left, right) =>
+                      val fromCompare = summon[Ordering[Identity]].compare(
+                        left.referringIdentity,
+                        right.referringIdentity
                       )
-                    }
-                  ).flatMap { selected =>
-                    val targetF = nodes.get(selected) match {
-                      case Some(existing) => F.pure(existing -> false)
-                      case None =>
-                        // All roots are already in the node map.
-                        loadDeclaredAliases(
-                          selected,
-                          selected :: node.reverseWitness,
-                          Nil,
-                          releases.missingHint(recorded)
-                        ).map(_ -> true)
-                    }
-                    targetF.flatMap { case (targetNode, isNew) =>
-                      edgeFor(current, node, descriptor, selected, targetNode).map { edge =>
-                        val nextNodes =
-                          if (isNew) nodes.updated(selected, targetNode) else nodes
-                        val nextQueue =
-                          if (isNew) queue.enqueue(selected) else queue
-                        (nextNodes, edge :: edges, nextQueue)
+                      if (fromCompare != 0) fromCompare < 0
+                      else if (left.visibility.rank != right.visibility.rank)
+                        left.visibility.rank < right.visibility.rank
+                      else {
+                        val targetCompare = summon[Ordering[Identity]].compare(
+                          left.targetIdentity,
+                          right.targetIdentity
+                        )
+                        if (targetCompare != 0) targetCompare < 0
+                        else {
+                          val hashCompare = compareStrings(
+                            left.expectedHashes,
+                            right.expectedHashes
+                          )
+                          if (hashCompare != 0) hashCompare < 0
+                          else
+                            compareStrings(
+                              left.mirrorUris,
+                              right.mirrorUris
+                            ) < 0
+                        }
                       }
                     }
-                  }
-                }.map { case (nodes, edges, queue) =>
-                  Left(BuildState(queue, nodes, edges))
+                    topology(rootIdentity, state.nodes, graphEdges) match {
+                      case Left(error) =>
+                        F.raiseError[Either[BuildState[
+                          Path
+                        ], VerifiedLibraryGraph[Path]]](
+                          CliException.Basic(error)
+                        )
+                      case Right(order) =>
+                        F.pure(
+                          Right(
+                            new VerifiedLibraryGraph(
+                              rootIdentity,
+                              rootIdentities,
+                              state.nodes,
+                              graphEdges,
+                              order
+                            )
+                          )
+                        )
+                    }
+                  case Some((current, rest)) =>
+                    val node = state.nodes(current)
+                    F.fromEither(
+                      pendingEdges(
+                        node.primary.protoLib,
+                        current,
+                        node.reverseWitness
+                      )
+                        .leftMap(CliException.Basic(_))
+                    ).flatMap { pending =>
+                      pending
+                        .foldLeftM(
+                          (state.nodes, state.edges, rest)
+                        ) { case ((nodes, edges, queue), descriptor) =>
+                          val recorded = descriptor.target
+                          F.fromEither(
+                            releases.resolve(recorded).leftMap { error =>
+                              CliException.Basic(
+                                s"${error.message} for " + edgeText(
+                                  current,
+                                  descriptor.visibility,
+                                  recorded,
+                                  recorded :: node.reverseWitness
+                                )
+                              )
+                            }
+                          ).flatMap { selected =>
+                            val targetF = nodes.get(selected) match {
+                              case Some(existing) => F.pure(existing -> false)
+                              case None           =>
+                                // All roots are already in the node map.
+                                loadDeclaredAliases(
+                                  selected,
+                                  selected :: node.reverseWitness,
+                                  Nil,
+                                  releases.missingHint(recorded)
+                                ).map(_ -> true)
+                            }
+                            targetF.flatMap { case (targetNode, isNew) =>
+                              edgeFor(
+                                current,
+                                node,
+                                descriptor,
+                                selected,
+                                targetNode
+                              ).map { edge =>
+                                val nextNodes =
+                                  if (isNew) nodes.updated(selected, targetNode)
+                                  else nodes
+                                val nextQueue =
+                                  if (isNew) queue.enqueue(selected) else queue
+                                (nextNodes, edge :: edges, nextQueue)
+                              }
+                            }
+                          }
+                        }
+                        .map { case (nodes, edges, queue) =>
+                          Left(BuildState(queue, nodes, edges))
+                        }
+                    }
                 }
               }
-          }
+            }
         }
-      }
     }
-  }
 }

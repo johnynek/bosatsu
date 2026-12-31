@@ -7,7 +7,7 @@ import cats.data.NonEmptyList
 import cats.implicits._
 
 object RefreshAnonBinders {
-  private[matchless] final case class AnonRenameEnv(
+  final private[matchless] case class AnonRenameEnv(
       // Original anonymous binder id -> fresh binder id in the rewritten tree.
       anons: Map[Long, Long],
       // Original mutable-anon binder id -> fresh binder id in the rewritten tree.
@@ -49,7 +49,10 @@ object RefreshAnonBinders {
   // starting from `firstId`, which no id that is free in `expr` may reach.
   // Two expressions that differ only in the ids of their own binders come
   // out equal when both start from one id.
-  private[matchless] def refreshAnonBindersFrom[A](expr: Expr[A], firstId: Long): Expr[A] = {
+  private[matchless] def refreshAnonBindersFrom[A](
+      expr: Expr[A],
+      firstId: Long
+  ): Expr[A] = {
     case class RenameState(
         nextId: Long
     ) {
@@ -74,8 +77,9 @@ object RefreshAnonBinders {
           loopCheap(cheap, env, st)
         case Lambda(captures, recName, args, body) =>
           val captures1 = captures.map {
-            case local @ LocalAnon(id) => env.anons.get(id).fold(local)(LocalAnon(_))
-            case other                 => other
+            case local @ LocalAnon(id) =>
+              env.anons.get(id).fold(local)(LocalAnon(_))
+            case other => other
           }
           val (body1, st1) = loopExpr(body, env, st)
           (canonicalLambda(Lambda(captures1, recName, args, body1)), st1)
@@ -101,9 +105,10 @@ object RefreshAnonBinders {
         case App(fn, args) =>
           val (fn1, st1) = loopExpr(fn, env, st)
           val (args1Rev, st2) =
-            args.toList.foldLeft((List.empty[Expr[A]], st1)) { case ((acc, stN), arg) =>
-              val (arg1, stN1) = loopExpr(arg, env, stN)
-              (arg1 :: acc, stN1)
+            args.toList.foldLeft((List.empty[Expr[A]], st1)) {
+              case ((acc, stN), arg) =>
+                val (arg1, stN1) = loopExpr(arg, env, stN)
+                (arg1 :: acc, stN1)
             }
           (App(fn1, NonEmptyList.fromListUnsafe(args1Rev.reverse)), st2)
         case Let(arg, value, in) =>
@@ -114,7 +119,8 @@ object RefreshAnonBinders {
               (Let(arg, value1, in1), st2)
             case Left(anon) =>
               val (anon1, st2) = st1.freshAnon
-              val env1 = env.copy(anons = env.anons.updated(anon.ident, anon1.ident))
+              val env1 =
+                env.copy(anons = env.anons.updated(anon.ident, anon1.ident))
               val (in1, st3) = loopExpr(in, env1, st2)
               (Let(Left(anon1), value1, in1), st3)
           }
@@ -158,7 +164,7 @@ object RefreshAnonBinders {
           val (then1, st2) = loopExpr(thenExpr, env, st1)
           (Always(cond1, then1), st2)
         case v: StringSlice[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           val (of1, st1) = loopExpr(of, env, st)
           (PrevNat(of1), st1)
         case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
@@ -206,7 +212,14 @@ object RefreshAnonBinders {
         case CheckVariantSet(arg, expect, size, famArities) =>
           val (arg1, st1) = loopCheap(arg, env, st)
           (CheckVariantSet(arg1, expect, size, famArities), st1)
-        case v: StringTest[A] => (v.mapInputs(loopCheap(_, env, st)._1, m => env.muts.get(m.ident).fold(m)(LocalAnonMut(_))), st)
+        case v: StringTest[A] =>
+          (
+            v.mapInputs(
+              loopCheap(_, env, st)._1,
+              m => env.muts.get(m.ident).fold(m)(LocalAnonMut(_))
+            ),
+            st
+          )
         case SetMut(target, value) =>
           val target1 =
             env.muts.get(target.ident).fold(target)(LocalAnonMut(_))
@@ -220,7 +233,8 @@ object RefreshAnonBinders {
               (LetBool(arg, value1, in1), st2)
             case Left(anon) =>
               val (anon1, st2) = st1.freshAnon
-              val env1 = env.copy(anons = env.anons.updated(anon.ident, anon1.ident))
+              val env1 =
+                env.copy(anons = env.anons.updated(anon.ident, anon1.ident))
               val (in1, st3) = loopBool(in, env1, st2)
               (LetBool(Left(anon1), value1, in1), st3)
           }

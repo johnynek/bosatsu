@@ -73,14 +73,16 @@ object StringMatcher {
             more <- exact(rest, pos, end, terminal)
           } yield LetMutBool(pos, step(Some(pos)) && more)
         case None if !terminal => monad.pure(step(end))
-        case None => items.head match {
-          case Point(ch) => monad.pure(StringNext(RequireEnd, arg, start, ch, None))
-          case Text(_) =>
-            for {
-              pos <- newMut
-              done <- atEnd(pos)
-            } yield LetMutBool(pos, step(Some(pos)) && done)
-        }
+        case None              =>
+          items.head match {
+            case Point(ch) =>
+              monad.pure(StringNext(RequireEnd, arg, start, ch, None))
+            case Text(_) =>
+              for {
+                pos <- newMut
+                done <- atEnd(pos)
+              } yield LetMutBool(pos, step(Some(pos)) && done)
+          }
       }
     }
 
@@ -94,7 +96,9 @@ object StringMatcher {
         needEnd: Boolean,
         terminal: Boolean,
         retry: Boolean
-    )(continue: (CheapExpr[A], CheapExpr[A]) => F[BoolExpr[A]]): F[BoolExpr[A]] =
+    )(
+        continue: (CheapExpr[A], CheapExpr[A]) => F[BoolExpr[A]]
+    ): F[BoolExpr[A]] =
       for {
         from <- newMut
         run <- newMut
@@ -108,7 +112,7 @@ object StringMatcher {
         first = items.head match {
           case Text(s) =>
             StringFind(Anywhere, arg, from, limit, s, Some(pos), literalEnd) &&
-              StringNext(Advance, arg, pos, None, Some(from))
+            StringNext(Advance, arg, pos, None, Some(from))
           case Point(ch) =>
             SetMut(pos, from) && StringNext(Advance, arg, pos, ch, Some(from))
         }
@@ -153,12 +157,17 @@ object StringMatcher {
           val all = trailing.fold(writes) { cell =>
             SetMut(cell, StringSlice(arg, start, limit)) :: writes
           }
-          monad.pure(all.foldLeft(guard.getOrElse(TrueConst))((rest, set) => set && rest))
+          monad.pure(
+            all.foldLeft(guard.getOrElse(TrueConst))((rest, set) => set && rest)
+          )
         case head :: tail =>
           val terminal = anchored && tail.isEmpty
           val needEnd = tail.nonEmpty || trailing.isDefined
           val retry = guard.isDefined && !terminal
-          def continue(at: CheapExpr[A], after: CheapExpr[A]): F[BoolExpr[A]] = {
+          def continue(
+              at: CheapExpr[A],
+              after: CheapExpr[A]
+          ): F[BoolExpr[A]] = {
             val pending = head.glob.fold(writes) { cell =>
               SetMut(cell, StringSlice(arg, start, Some(at))) :: writes
             }
@@ -203,8 +212,15 @@ object StringMatcher {
             LetMutBool(stop.toList, anchored && body)
           }
         case _ =>
-          scan(plan.segments.toList, start, plan.trailingGlob.flatten, None,
-            suffix.isDefined, guard, Nil)
+          scan(
+            plan.segments.toList,
+            start,
+            plan.trailingGlob.flatten,
+            None,
+            suffix.isDefined,
+            guard,
+            Nil
+          )
       }
     }
 
@@ -213,7 +229,7 @@ object StringMatcher {
     def withPrefix(needEnd: Boolean)(
         body: CheapExpr[A] => F[BoolExpr[A]]
     ): F[BoolExpr[A]] = prefix match {
-      case None => body(CursorZero)
+      case None        => body(CursorZero)
       case Some(items) =>
         for {
           pos <- dest(needEnd)
@@ -231,7 +247,9 @@ object StringMatcher {
           }
           test.map(_ && guard.getOrElse(TrueConst))
         case Left(glob) :: Nil =>
-          withPrefix(glob.isDefined)(scan(Nil, _, glob, None, false, guard, Nil))
+          withPrefix(glob.isDefined)(
+            scan(Nil, _, glob, None, false, guard, Nil)
+          )
         case Left(glob) :: Right(first) :: tail =>
           val plan = SequencePlan.build(glob, first, tail)(identity)
           val (adjusted, check) = specialize(plan, guard)
@@ -254,13 +272,28 @@ object StringMatcher {
     }
     (plan.segments, plan.trailingGlob, test) match {
       case (
-            NonEmptyList(SequencePlan.Segment(glob, NonEmptyList(Text(delim), Nil)), Nil),
+            NonEmptyList(
+              SequencePlan.Segment(glob, NonEmptyList(Text(delim), Nil)),
+              Nil
+            ),
             Some(Some(cell)),
-            LetBool(Right(name), target: LocalAnonMut,
-              Compare(BuiltinCompareDomain.StringDomain, Local(read), CompareRel.Eq, lit @ Literal(Lit.Str(s))))
+            LetBool(
+              Right(name),
+              target: LocalAnonMut,
+              Compare(
+                BuiltinCompareDomain.StringDomain,
+                Local(read),
+                CompareRel.Eq,
+                lit @ Literal(Lit.Str(s))
+              )
+            )
           ) if name == read && cell == target =>
-        val run: Run = SequencePlan.Segment(glob, NonEmptyList.one(Text(delim + s)))
-        (SequencePlan(NonEmptyList.one(run), None), Some(SetMut(cell, lit) && rest))
+        val run: Run =
+          SequencePlan.Segment(glob, NonEmptyList.one(Text(delim + s)))
+        (
+          SequencePlan(NonEmptyList.one(run), None),
+          Some(SetMut(cell, lit) && rest)
+        )
       case _ => (plan, guard)
     }
   }

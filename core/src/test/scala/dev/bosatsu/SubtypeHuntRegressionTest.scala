@@ -2,24 +2,25 @@ package dev.bosatsu
 
 import SubtypeJudgmentHunt.{Outcome, check}
 
-/** Programs that SubtypeJudgmentHunt found, minimized. Each is checked the
-  * way the hunt checks them: inference, then TypeValidator replays the
-  * proofs inference recorded. The types Box, Sink, Ref and Ph come from
-  * SubtypeJudgmentHunt.preamble. One that needs a time limit, which only
-  * the JVM can enforce, is in SubtypeJudgmentHuntTest.
+/** Programs that SubtypeJudgmentHunt found, minimized. Each is checked the way
+  * the hunt checks them: inference, then TypeValidator replays the proofs
+  * inference recorded. The types Box, Sink, Ref and Ph come from
+  * SubtypeJudgmentHunt.preamble. One that needs a time limit, which only the
+  * JVM can enforce, is in SubtypeJudgmentHuntTest.
   */
 class SubtypeHuntRegressionTest extends munit.FunSuite {
 
   private def accepted(src: String)(using munit.Location): Unit =
     check(src) match {
       case Outcome.Accepted => ()
-      case other            => fail(s"expected the program to type check, got ${other.kind}:\n$other")
+      case other            =>
+        fail(s"expected the program to type check, got ${other.kind}:\n$other")
     }
 
   private def rejected(src: String)(using munit.Location): String =
     check(src) match {
       case Outcome.Rejected(message) => message
-      case other                     => fail(s"expected a type error, got ${other.kind}:\n$other")
+      case other => fail(s"expected a type error, got ${other.kind}:\n$other")
     }
 
   // After v -> Box(v) reduces to Box, the proof has to compare the
@@ -42,7 +43,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
     )
   }
 
-  test("an unused existential in an alternating parameter annotation is vacuous") {
+  test(
+    "an unused existential in an alternating parameter annotation is vacuous"
+  ) {
     accepted(
       "def use[f: * -> *](_: exists a. forall b. exists c. forall d. exists e. f[(a, b, c, d)]) -> Int: 0\n"
     )
@@ -78,7 +81,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // Issue #2588. k is instantiated before the hidden a exists, so k can't
   // be a, yet both b and k are forced to equal a. The witness chosen for k
   // must not name a type opened after it.
-  test("an instantiation does not name a type hidden by the package it produces") {
+  test(
+    "an instantiation does not name a type hidden by the package it produces"
+  ) {
     rejected(
       """def use(v: forall k. exists a. (a -> k, k -> a)) -> exists b. (b -> b, b -> b):
         |  v
@@ -107,7 +112,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // The same judgments with List[b] for b. Solving b to the hidden a first
   // left a solved existential meta in k's solution List[?b], and the check
   // above looked only at the solution as zonk leaves it, so it missed a.
-  test("an instantiation does not name a hidden type behind a solved existential meta") {
+  test(
+    "an instantiation does not name a hidden type behind a solved existential meta"
+  ) {
     rejected(
       """def use(v: forall k. exists a. (a -> k, k -> a)) -> exists b. (b -> List[b], List[b] -> b):
         |  v
@@ -276,7 +283,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // A witness nothing constrains: v at a bottom type fixes no b. The term
   // is still packed in order, rather than given the weaker type with every
   // universal at the root.
-  test("an argument packs an exists-forall parameter with an unconstrained witness") {
+  test(
+    "an argument packs an exists-forall parameter with an unconstrained witness"
+  ) {
     accepted(
       """def use(take: (exists t6. forall t5. List[(t5 -> t6, String)]) -> Int, v: forall t0, t1. t0) -> Int:
         |  take(v)
@@ -377,7 +386,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // argument, which puts that argument in front of t9's own. A path to a
   // forall, recorded while the head was t9, counted arguments from the
   // first one, so it selected the wrong argument afterwards.
-  test("a path to a forall still selects its argument after the head is solved") {
+  test(
+    "a path to a forall still selects its argument after the head is solved"
+  ) {
     accepted(
       """def use(k: (exists t9: -* -> +* -> *. t9[exists t4: +* -> *. List[Feed[Ph, Int]], (exists t6. Int) -> forall t8. Int]) -> Int) -> ((forall t0: * -> *. exists t1: * -> *. (Ph[(Bool, String)], List[t0[Int]]) -> Int -> Int) -> Int):
         |  k
@@ -391,7 +402,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // higher kind, so the argument got the weaker forall a. exists ... type
   // and the call had no proof. A binder the body does not use needs no
   // witness.
-  test("an argument packs at an exists-forall parameter with an unused higher-kinded binder") {
+  test(
+    "an argument packs at an exists-forall parameter with an unused higher-kinded binder"
+  ) {
     accepted(
       """def use(take: (exists t0: * -> *, t1. G[t1]) -> Int, v: forall t7, t6. (t6 -> t7, t7 -> t6)) -> Int:
         |  take(v)
@@ -436,7 +449,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // inference built them, and their proofs did not replay. Instantiating
   // an unused forall in front of the package is one way to get there, and
   // calling a function that returns one is another.
-  test("a package of exists-forall-exists opens with a let outside the forall") {
+  test(
+    "a package of exists-forall-exists opens with a let outside the forall"
+  ) {
     val r = "exists t5. forall t1. exists t2. (t1, t5) -> t2"
     accepted(
       s"""def use(f: Int -> $r) -> $r:
@@ -565,7 +580,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // instantiated before the forall under the target's exists t5 was
   // skolemized, so t1 couldn't be that skolem. Returning v directly
   // skolemizes the target first, which is why only lets failed.
-  test("a forall under the target's leading exists is skolemized before a let-bound name is instantiated") {
+  test(
+    "a forall under the target's leading exists is skolemized before a let-bound name is instantiated"
+  ) {
     val r = "exists t5. forall t1. exists t2. (t1, t5, t2)"
     val fn = "exists t5. forall t1. exists t2. (t1, t5) -> t2"
     accepted(
@@ -692,7 +709,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // still run first, and that let has to stay under `forall a`, which kept
   // the opening under it too. Opening a package a name already holds runs
   // nothing, so the operand is left where it is.
-  test("a name of a package type opens outside the forall under the pack of its hidden type") {
+  test(
+    "a name of a package type opens outside the forall under the pack of its hidden type"
+  ) {
     accepted(
       """def use(h: exists a. a) -> exists c. forall a. (List[a], c):
         |  ([], h)
@@ -820,7 +839,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // validate. The match now opens the alias once, as it opens an existential
   // that is written out. A pattern that only names the whole value does not
   // open it, and the name keeps the type as written.
-  test("the branches of a match on an alias of an existential share its hidden type") {
+  test(
+    "the branches of a match on an alias of an existential share its hidden type"
+  ) {
     accepted(
       """def use(h: Hide, b: Bool) -> Int:
         |  p = match h:
@@ -885,7 +906,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // variable was packed outside the forall, where that witness is not in
   // scope, so the tree did not validate. The package now has the
   // quantifiers in the order of the type: `d` is packed inside the forall.
-  test("a branch inside a pack packs a variable under a forall inside that forall") {
+  test(
+    "a branch inside a pack packs a variable under a forall inside that forall"
+  ) {
     // found by the hunt, reduced
     accepted(
       """def use(b: Bool, v: forall t0. exists t1. (Int, t1, t0 -> Int), k: exists t2. forall t0. exists t1. (t2, t1, t0 -> Int)) -> exists t2. forall t0. exists t1. Box[(t2, t1, t0 -> Int)]:
@@ -1146,7 +1169,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
 
   // A branch that puts no constraint on the variable has the type for any
   // witness, so it packs a variable of its own.
-  test("a branch inside a pack that leaves the witness open packs a new variable") {
+  test(
+    "a branch inside a pack that leaves the witness open packs a new variable"
+  ) {
     accepted(
       """def use(b: Option[Bool]) -> exists c. Box[List[c]]:
         |  Box(
@@ -1179,7 +1204,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
 
   // Packing the branches changes the tree and not what type checks: the
   // new hidden type is still that of one run of the match.
-  test("a match inside a pack is still rejected where its hidden type would escape") {
+  test(
+    "a match inside a pack is still rejected where its hidden type would escape"
+  ) {
     // each call runs the match again
     rejected(
       """def use(b: Bool) -> exists c. Bool -> Box[c]:
@@ -1402,7 +1429,9 @@ class SubtypeHuntRegressionTest extends munit.FunSuite {
   // the type of the match, which it reads off the first branch, so the
   // second branch here had no proof to be an `Int -> Int`, and there is
   // none.
-  test("a lambda checked against a parameter type below its annotation has the type it was checked against") {
+  test(
+    "a lambda checked against a parameter type below its annotation has the type it was checked against"
+  ) {
     accepted(
       """main: Bool -> ((forall x. x) -> Int) = b -> (
         |  if b: (x: Int) -> x

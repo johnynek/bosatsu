@@ -54,12 +54,19 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
   test("order distinguishes domains and explicit sizes for mixed tags") {
     val order = Order[BoolExpr[Unit]]
     assert(!order.eqv(mlBool"(str/< x y)", mlBool"(char/< x y)"))
-    assert(!order.eqv(
-      mlBool"(variant-set? x [0 1] [0 2])",
-      mlBool"(variant-set? x [0 1] 0 [0 2])"
-    ))
+    assert(
+      !order.eqv(
+        mlBool"(variant-set? x [0 1] [0 2])",
+        mlBool"(variant-set? x [0 1] 0 [0 2])"
+      )
+    )
     assert(order.eqv(mlBool"(= x 0)", mlBool"(int/= x 0)"))
-    assert(order.eqv(mlBool"(variant-set? x [0] [0 2])", mlBool"(variant? x 0 [0 2])"))
+    assert(
+      order.eqv(
+        mlBool"(variant-set? x [0] [0 2])",
+        mlBool"(variant? x 0 [0 2])"
+      )
+    )
   }
 
   test("cursor zero is distinct from every numeric zero") {
@@ -77,11 +84,15 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
       mlBool"""(str/find? :suffix s str/zero nil "a" !0 !1)""",
       mlBool"""(str/find? :anywhere s str/zero nil "a" !0 !1)"""
     )
-    finds.combinations(2).foreach(pair => assert(!order.eqv(pair.head, pair.last)))
-    assert(!order.eqv(
-      mlBool"(str/next? :advance s str/zero !0 !1)",
-      mlBool"(str/next? :require-end s str/zero !0 !1)"
-    ))
+    finds
+      .combinations(2)
+      .foreach(pair => assert(!order.eqv(pair.head, pair.last)))
+    assert(
+      !order.eqv(
+        mlBool"(str/next? :advance s str/zero !0 !1)",
+        mlBool"(str/next? :require-end s str/zero !0 !1)"
+      )
+    )
   }
 
   test("GetEnumElement distinguishes tagless and tagged field reads") {
@@ -105,7 +116,9 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     assert(!order.eqv(tagless, tagged))
   }
 
-  test("branch equality uses binding identity while round trips preserve spelling") {
+  test(
+    "branch equality uses binding identity while round trips preserve spelling"
+  ) {
     val plain = ml"Test/x"
     val quoted = ml"""(global "Test" (backtick "x"))"""
     assert(MatchlessTreeDiff.eqv(plain, quoted))

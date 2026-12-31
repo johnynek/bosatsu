@@ -6,9 +6,9 @@ import org.scalacheck.Prop.forAll
 import org.scalacheck.rng.Seed
 import scala.concurrent.duration.DurationInt
 
-/** `SmtExpr.bosatsuDiv` and `bosatsuMod` must mean exactly Bosatsu's `div`
-  * and `mod_Int` under SMT-LIB semantics, or the recursion check could prove
-  * a false termination goal.
+/** `SmtExpr.bosatsuDiv` and `bosatsuMod` must mean exactly Bosatsu's `div` and
+  * `mod_Int` under SMT-LIB semantics, or the recursion check could prove a
+  * false termination goal.
   */
 class BosatsuDivModTest extends munit.ScalaCheckSuite {
 
@@ -67,9 +67,16 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     } yield s"$xv $name $dv: expected $expected, SMT-LIB term $term gives $got"
   }
 
-  test("PredefImpl div and mod_Int are Python's floor division, with x / 0 == 0 and x % 0 == x") {
+  test(
+    "PredefImpl div and mod_Int are Python's floor division, with x / 0 == 0 and x % 0 == x"
+  ) {
     forAll(bigIntGen, bigIntGen) { (xv, dv) =>
-      Prop(predefDiv(xv, dv) == specDiv(xv, dv) && predefMod(xv, dv) == specMod(xv, dv)) :|
+      Prop(
+        predefDiv(xv, dv) == specDiv(xv, dv) && predefMod(xv, dv) == specMod(
+          xv,
+          dv
+        )
+      ) :|
         s"$xv, $dv: ${predefDiv(xv, dv)}, ${predefMod(xv, dv)}"
     }
   }
@@ -103,7 +110,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("bosatsuDiv and bosatsuMod agree with Bosatsu on every small numerator and divisor") {
+  test(
+    "bosatsuDiv and bosatsuMod agree with Bosatsu on every small numerator and divisor"
+  ) {
     for {
       xv <- -30 to 30
       dv <- -9 to 9
@@ -134,7 +143,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
       case _            => false
     }
 
-  property("a constant divisor gives no ite, and SMT-LIB div and mod only by a positive constant") {
+  property(
+    "a constant divisor gives no ite, and SMT-LIB div and mod only by a positive constant"
+  ) {
     forAll(bigIntGen) { dv =>
       val terms = List(bosatsuDiv(x, IntConst(dv)), bosatsuMod(x, IntConst(dv)))
       Prop(terms.forall { t =>
@@ -146,10 +157,16 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("a variable divisor only reaches SMT-LIB div and mod as d or -d, under a guard") {
+  test(
+    "a variable divisor only reaches SMT-LIB div and mod as d or -d, under a guard"
+  ) {
     List(bosatsuDiv(x, d), bosatsuMod(x, d)).foreach { t =>
       t match {
-        case Ite(EqInt(`d`, IntConst(zero)), _, Ite(Gt(`d`, IntConst(zero1)), pos, neg)) =>
+        case Ite(
+              EqInt(`d`, IntConst(zero)),
+              _,
+              Ite(Gt(`d`, IntConst(zero1)), pos, neg)
+            ) =>
           assertEquals(zero, BigInt(0))
           assertEquals(zero1, BigInt(0))
           assertEquals(divisors(pos), List(d))
@@ -162,7 +179,10 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
 
   // An independent check of the SMT-LIB side, with the real solver instead of
   // the test evaluator.
-  private def z3Unsat(ints: Vector[String], assertions: Vector[BoolExpr]): Unit = {
+  private def z3Unsat(
+      ints: Vector[String],
+      assertions: Vector[BoolExpr]
+  ): Unit = {
     val queries = assertions.map { assertion =>
       Z3Api.Query(
         SmtCommand.SetLogic.QF_LIA,
@@ -194,7 +214,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     z3Unsat(Vector.empty, Vector(Or(mismatches)))
   }
 
-  test("z3 proves bosatsuDiv and bosatsuMod by a constant are floor division, for every x") {
+  test(
+    "z3 proves bosatsuDiv and bosatsuMod by a constant are floor division, for every x"
+  ) {
     // q and r are floor division of x by k exactly when x == k * q + r and r
     // is between 0 and k, on k's side of 0
     val wrong = (-9 to 9).toVector.filter(_ != 0).map { k =>
@@ -203,7 +225,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
       val rInRange =
         if (k > 0) And(Vector(Gte(r, IntConst(0)), Lt(r, IntConst(k))))
         else And(Vector(Lte(r, IntConst(0)), Gt(r, IntConst(k))))
-      val defn = And(Vector(EqInt(x, Add(Vector(Mul(Vector(IntConst(k), q)), r))), rInRange))
+      val defn = And(
+        Vector(EqInt(x, Add(Vector(Mul(Vector(IntConst(k), q)), r))), rInRange)
+      )
       Not(defn)
     }
     z3Unsat(Vector("x"), wrong)
@@ -224,10 +248,10 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
   // `bosatsuDiv` and `bosatsuMod`, and it must hold of what PredefImpl
   // computes, also for a divisor that is zero or negative.
 
-  /** `claim`, about Bosatsu's `q = x div d` and `r = x mod_Int d`, follows
-    * from `premises`, which are about `x` and `d`.
+  /** `claim`, about Bosatsu's `q = x div d` and `r = x mod_Int d`, follows from
+    * `premises`, which are about `x` and `d`.
     */
-  private final case class Law(
+  final private case class Law(
       name: String,
       premises: List[BoolExpr],
       claim: (IntExpr, IntExpr) => BoolExpr
@@ -238,7 +262,10 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     def holdsAt(xv: BigInt, dv: BigInt): Boolean = {
       val env = Env(Map("x" -> xv, "d" -> dv), Map.empty, byZeroChoices.head)
       !premises.forall(evalBool(_, env)) ||
-      evalBool(claim(IntConst(predefDiv(xv, dv)), IntConst(predefMod(xv, dv))), env)
+      evalBool(
+        claim(IntConst(predefDiv(xv, dv)), IntConst(predefMod(xv, dv))),
+        env
+      )
     }
   }
 
@@ -353,7 +380,11 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     Law("r >= 0", Nil, (_, r) => Gte(r, n(0))),
     Law("r < d for d >= 0", List(Gte(d, n(0))), (_, r) => Lt(r, d)),
     Law("0 <= r for d != 0", List(Not(EqInt(d, n(0)))), (_, r) => Gte(r, n(0))),
-    Law("r < d - 1 for d > 0", List(Gt(d, n(0))), (_, r) => Lt(r, minus(d, n(1)))),
+    Law(
+      "r < d - 1 for d > 0",
+      List(Gt(d, n(0))),
+      (_, r) => Lt(r, minus(d, n(1)))
+    ),
     Law("q * d < x for d > 0", List(Gt(d, n(0))), (q, _) => Lt(times(q, d), x))
   )
 
@@ -363,13 +394,18 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
       dv <- -12 to 12
     } yield (BigInt(xv), BigInt(dv))).toList
 
-  test("the laws of div and mod_Int by a variable hold of PredefImpl on small values") {
+  test(
+    "the laws of div and mod_Int by a variable hold of PredefImpl on small values"
+  ) {
     allLaws.foreach { law =>
       val bad = smallValues.find { case (xv, dv) => !law.holdsAt(xv, dv) }
       assertEquals(bad, None, law.name)
     }
     nonLaws.foreach { law =>
-      assert(smallValues.exists { case (xv, dv) => !law.holdsAt(xv, dv) }, law.name)
+      assert(
+        smallValues.exists { case (xv, dv) => !law.holdsAt(xv, dv) },
+        law.name
+      )
     }
   }
 
@@ -380,7 +416,9 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("IntDecide proves the laws of div and mod_Int by a variable, and nothing false") {
+  test(
+    "IntDecide proves the laws of div and mod_Int by a variable, and nothing false"
+  ) {
     allLaws.foreach { law =>
       assertEquals(
         IntDecide.implies(law.goal, law.premises, IntDecide.DefaultWorkLimit),
@@ -401,7 +439,12 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
     val all = laws.map((_, true)) ::: nonLaws.map((_, false))
     val answers = Z3Oracle.answers(
       all.toVector.map { case (law, _) =>
-        Z3Oracle.Question(law.goal, law.premises.toVector, Vector("x", "d"), Vector.empty)
+        Z3Oracle.Question(
+          law.goal,
+          law.premises.toVector,
+          Vector("x", "d"),
+          Vector.empty
+        )
       }
     )
     // z3 proves each law, and finds values where each of the others fails
@@ -414,9 +457,12 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
   // stand for whatever PredefImpl computes
   private val quot = Var[SmtSort.IntSort]("quot")
   private val rem = Var[SmtSort.IntSort]("rem")
-  private val xy: (IntExpr, IntExpr) = (Var[SmtSort.IntSort]("x"), Var[SmtSort.IntSort]("y"))
+  private val xy: (IntExpr, IntExpr) =
+    (Var[SmtSort.IntSort]("x"), Var[SmtSort.IntSort]("y"))
 
-  property("what IntDecide proves of div and mod_Int by a variable holds of PredefImpl") {
+  property(
+    "what IntDecide proves of div and mod_Int by a variable holds of PredefImpl"
+  ) {
     // the same case twice: about bosatsuDiv and bosatsuMod for IntDecide,
     // and about `quot` and `rem` to evaluate with PredefImpl's values
     val seedGen = Gen.long.map(Seed(_))
@@ -429,7 +475,10 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
             bosatsuDiv(xe, ye),
             bosatsuMod(xe, ye)
           )(params, seed)
-          (facts1, stated) <- IntDecideGens.divModCaseOf(quot, rem)(params, seed)
+          (facts1, stated) <- IntDecideGens.divModCaseOf(quot, rem)(
+            params,
+            seed
+          )
         } yield (facts, goal, facts1, stated)
       cases match {
         case None                                => Prop.undecided
@@ -437,18 +486,29 @@ class BosatsuDivModTest extends munit.ScalaCheckSuite {
           // the facts don't mention the quotient or the remainder
           assertEquals(facts1, facts)
           val proved =
-            IntDecide.implies(goal, facts, IntDecide.DefaultWorkLimit) == IntDecide.Result.Proved
+            IntDecide.implies(
+              goal,
+              facts,
+              IntDecide.DefaultWorkLimit
+            ) == IntDecide.Result.Proved
           if (!proved) Prop.passed
           else {
             val bad = smallValues.find { case (xv, yv) =>
               val env = Env(
-                Map("x" -> xv, "y" -> yv, "quot" -> predefDiv(xv, yv), "rem" -> predefMod(xv, yv)),
+                Map(
+                  "x" -> xv,
+                  "y" -> yv,
+                  "quot" -> predefDiv(xv, yv),
+                  "rem" -> predefMod(xv, yv)
+                ),
                 Map.empty,
                 byZeroChoices.head
               )
               facts.forall(evalBool(_, env)) && !evalBool(stated, env)
             }
-            Prop(bad.isEmpty) :| s"proved, but false at $bad\nfacts: $facts\ngoal: $goal"
+            Prop(
+              bad.isEmpty
+            ) :| s"proved, but false at $bad\nfacts: $facts\ngoal: $goal"
           }
       }
     }

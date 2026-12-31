@@ -3,7 +3,14 @@ package dev.bosatsu.matchless
 import cats.Eval
 import dev.bosatsu.EqCompare.given
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, Par, Value}
+import dev.bosatsu.{
+  Identifier,
+  InlineBenefitModel,
+  Lit,
+  PackageName,
+  Par,
+  Value
+}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 import java.math.BigInteger
@@ -16,7 +23,10 @@ class FoldConstantsTest extends FunSuite {
   private val result = Identifier.Name("result")
 
   private def evaluateClosed(expr: Expr[Unit]): Value =
-    ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+    ToValue
+      .traverse(List(expr))((_, _, _) => fail("unexpected global"))
+      .head
+      .value
 
   private def optimize(e: Expr[Unit]): Expr[Unit] =
     optimize(e, Nil)
@@ -27,12 +37,23 @@ class FoldConstantsTest extends FunSuite {
   ): Expr[Unit] = {
     val raw = SortedMap(() -> Map(pack -> ((result -> e) :: defs)))
     val order = Toposort.sort(List(((), pack)))(_ => Nil)
-    Par.noParallelism {
-      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
-    }.apply(())(pack).toMap.apply(result)
+    Par
+      .noParallelism {
+        GlobalInlining.optimize(
+          raw,
+          order,
+          (_, _) => (),
+          LocalPassOptions.Default
+        )
+      }
+      .apply(())(pack)
+      .toMap
+      .apply(result)
   }
 
-  test("pruning an inlined selector can bring the caller back under the inline limit") {
+  test(
+    "pruning an inlined selector can bring the caller back under the inline limit"
+  ) {
     val limit = InlineBenefitModel.MaxCallWeightBudget
     val large = (0 until limit / 2).foldLeft[Expr[Unit]](ml"x") { (arg, _) =>
       ml"(Test/unknown $arg)"
@@ -44,15 +65,22 @@ class FoldConstantsTest extends FunSuite {
           (case (tag tag_value [0 0 0]) 0 $large 1 x 2 0)))
     """
     val before = PostLoweringCleanup.postLoweringCleanup(
-      middle, LocalPassOptions.Default, CleanupPhase.Local
+      middle,
+      LocalPassOptions.Default,
+      CleanupPhase.Local
     )
     assert(ExprAnalysis.exprWeight(before) > limit)
-    val defs = List(Identifier.Name("middle") -> middle, Identifier.Name("select") -> select)
+    val defs = List(
+      Identifier.Name("middle") -> middle,
+      Identifier.Name("select") -> select
+    )
     // Only the post-inline summary of middle is small enough to publish.
     assertEquals(optimize(ml"(Test/middle 42)", defs), ml"42")
   }
 
-  test("publish a folded value before rewriting its callers in either package") {
+  test(
+    "publish a folded value before rewriting its callers in either package"
+  ) {
     val other = PackageName.parts("Other")
     val code = Identifier.Name("code")
     val offset = Identifier.Name("offset")
@@ -64,16 +92,25 @@ class FoldConstantsTest extends FunSuite {
             (int/< x 42))
           0 1)
     """
-    val raw = SortedMap(() -> Map(
-      pack -> List(offset -> offsetExpr, code -> codeExpr),
-      other -> List(result -> caller)
-    ))
-    val order = Toposort.sort(List(((), other), ((), pack))) {
-      case (_, p) => if (p == other) List(((), pack)) else Nil
+    val raw = SortedMap(
+      () -> Map(
+        pack -> List(offset -> offsetExpr, code -> codeExpr),
+        other -> List(result -> caller)
+      )
+    )
+    val order = Toposort.sort(List(((), other), ((), pack))) { case (_, p) =>
+      if (p == other) List(((), pack)) else Nil
     }
-    val compiled = Par.noParallelism {
-      GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.Default)
-    }.apply(())
+    val compiled = Par
+      .noParallelism {
+        GlobalInlining.optimize(
+          raw,
+          order,
+          (_, _) => (),
+          LocalPassOptions.Default
+        )
+      }
+      .apply(())
     assertEquals(compiled(pack).toMap.apply(code), ml"128512")
     assertEquals(compiled(pack).toMap.apply(offset), ml"12")
     assertEquals(compiled(other).toMap.apply(result), ml"1")
@@ -96,7 +133,9 @@ class FoldConstantsTest extends FunSuite {
     }
   }
 
-  test("a captured closed lambda moves into the body, where its call is reduced") {
+  test(
+    "a captured closed lambda moves into the body, where its call is reduced"
+  ) {
     val input = ml"""
       (fn [p]
         (let [f (fn [x] (Bosatsu.Predef/add x 1))]
@@ -141,12 +180,20 @@ class FoldConstantsTest extends FunSuite {
     """
     // the code is in the closure now, and nowhere else
     val moved = nestedOn("a", 40)
-    assertEquals(optimize(input), ml"(fn [p] (Test/use p (fn [a] (Test/pair a $moved))))")
+    assertEquals(
+      optimize(input),
+      ml"(fn [p] (Test/use p (fn [a] (Test/pair a $moved))))"
+    )
   }
 
-  test("a closed lambda that would be copied stays in its slot above the limit") {
+  test(
+    "a closed lambda that would be copied stays in its slot above the limit"
+  ) {
     val large = nested(20)
-    assertEquals(ExprAnalysis.exprWeight(large), InlineBenefitModel.MaxCallWeightBudget + 2)
+    assertEquals(
+      ExprAnalysis.exprWeight(large),
+      InlineBenefitModel.MaxCallWeightBudget + 2
+    )
     // the body reads the slot twice, so one copy would be new
     val twice = ml"""
       (fn [p]
@@ -171,7 +218,10 @@ class FoldConstantsTest extends FunSuite {
 
     // up to the limit it is copied into both closures, and the original goes
     val small = nested(19)
-    assertEquals(ExprAnalysis.exprWeight(small), InlineBenefitModel.MaxCallWeightBudget - 2)
+    assertEquals(
+      ExprAnalysis.exprWeight(small),
+      InlineBenefitModel.MaxCallWeightBudget - 2
+    )
     val onA = nestedOn("a", 19)
     val onB = nestedOn("b", 19)
     val expected = ml"""
@@ -183,7 +233,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(shared(small)), expected)
   }
 
-  test("a closed lambda with two references is called above the limit, not copied") {
+  test(
+    "a closed lambda with two references is called above the limit, not copied"
+  ) {
     def calls(f: Expr[Unit]): Expr[Unit] =
       ml"(fn [p] (let [f $f] (Test/pair (f p) (f 1))))"
 
@@ -191,12 +243,19 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(calls(large)), calls(large))
     // with one reference the call is where the code goes
     val once = nestedOn("p", 20)
-    assertEquals(optimize(ml"(fn [p] (let [f $large] (f p)))"), ml"(fn [p] $once)")
+    assertEquals(
+      optimize(ml"(fn [p] (let [f $large] (f p)))"),
+      ml"(fn [p] $once)"
+    )
 
     // up to the limit each call gets its own copy
     val onP = nestedOn("p", 19)
-    val onOne = (1 to 19).foldLeft[Expr[Unit]](ml"1")((inner, _) => ml"(Test/g $inner 1)")
-    assertEquals(optimize(calls(nested(19))), ml"(fn [p] (Test/pair $onP $onOne))")
+    val onOne =
+      (1 to 19).foldLeft[Expr[Unit]](ml"1")((inner, _) => ml"(Test/g $inner 1)")
+    assertEquals(
+      optimize(calls(nested(19))),
+      ml"(fn [p] (Test/pair $onP $onOne))"
+    )
   }
 
   test("a reference that inlining a call duplicates makes its lambda shared") {
@@ -211,9 +270,13 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [p] (let [f $large] (f (f p))))")
   }
 
-  test("movesCheaply is free for the only reference read once, and a copy otherwise") {
+  test(
+    "movesCheaply is free for the only reference read once, and a copy otherwise"
+  ) {
     def closed(expr: Expr[Unit]): ClosedValue[Unit] =
-      ClosedValue.fromExpr(expr).getOrElse(fail(s"expected a closed value: $expr"))
+      ClosedValue
+        .fromExpr(expr)
+        .getOrElse(fail(s"expected a closed value: $expr"))
 
     val small = closed(nested(19))
     val large = closed(nested(20))
@@ -239,11 +302,19 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(ExprTraversal.countReads(body, ClosureSlot(2), 10), 0)
     assertEquals(ExprTraversal.countReads(body, ClosureSlot(0), 1), 2)
     val x = Identifier.Name("x")
-    assertEquals(ExprTraversal.countReads(ml"(Test/pair x (let [y x] %0))", Local(x), 10), 2)
-    assertEquals(ExprTraversal.countReads(ml"(Test/pair %0 x)", LocalAnon(0), 10), 1)
+    assertEquals(
+      ExprTraversal.countReads(ml"(Test/pair x (let [y x] %0))", Local(x), 10),
+      2
+    )
+    assertEquals(
+      ExprTraversal.countReads(ml"(Test/pair %0 x)", LocalAnon(0), 10),
+      1
+    )
   }
 
-  test("a captured closed lambda that is only passed on is bound once in the body") {
+  test(
+    "a captured closed lambda that is only passed on is bound once in the body"
+  ) {
     val f = ml"(fn [x] (Bosatsu.Predef/add x 1))"
     val input = ml"""
       (fn [p]
@@ -253,17 +324,27 @@ class FoldConstantsTest extends FunSuite {
     optimize(input) match {
       case Lambda(Nil, None, _, App(_, NonEmptyList(_, made :: Nil))) =>
         made match {
-          case Lambda(Nil, None, NonEmptyList(a, Nil), Let(Left(bound), value, App(_, args))) =>
+          case Lambda(
+                Nil,
+                None,
+                NonEmptyList(a, Nil),
+                Let(Left(bound), value, App(_, args))
+              ) =>
             // one function value, read twice
             assertEquals(value, f)
             assertEquals(args.toList, List(bound, bound, Local(a)))
-          case other => fail(s"expected the lambda bound once in a closed function, found $other")
+          case other =>
+            fail(
+              s"expected the lambda bound once in a closed function, found $other"
+            )
         }
       case other => fail(s"expected a call of Test/use, found $other")
     }
   }
 
-  test("a closure that only forwards to a captured closed lambda is that lambda") {
+  test(
+    "a closure that only forwards to a captured closed lambda is that lambda"
+  ) {
     val input = ml"""
       (fn [p]
         (let [f (fn [x] (Bosatsu.Predef/add x 1))]
@@ -284,10 +365,15 @@ class FoldConstantsTest extends FunSuite {
             (fn [a] {:captures [mode]}
               (if (variant? slot-0 1 [0 0]) (Test/yes a 1) (Test/no a 2))))))
     """
-    assertEquals(optimize(input), ml"(fn [p] (Test/use p (fn [a] (Test/yes a 1))))")
+    assertEquals(
+      optimize(input),
+      ml"(fn [p] (Test/use p (fn [a] (Test/yes a 1))))"
+    )
   }
 
-  test("a captured constructor becomes a construction where the body calls it") {
+  test(
+    "a captured constructor becomes a construction where the body calls it"
+  ) {
     val input = ml"""
       (fn [p]
         (let [some (make-enum 1 [0 1])]
@@ -304,7 +390,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), input)
   }
 
-  test("a closed lambda reaches a nested closure through the slot that forwarded it") {
+  test(
+    "a closed lambda reaches a nested closure through the slot that forwarded it"
+  ) {
     val input = ml"""
       (fn [p]
         (let [f (fn [x y] (Bosatsu.Predef/add x y))]
@@ -320,7 +408,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), expected)
   }
 
-  test("a closed value and a dynamic capture share a closure, which keeps one slot") {
+  test(
+    "a closed value and a dynamic capture share a closure, which keeps one slot"
+  ) {
     val input = ml"""
       (fn [p q]
         (let [f (fn [x] (Bosatsu.Predef/add x 1))]
@@ -336,11 +426,17 @@ class FoldConstantsTest extends FunSuite {
 
   test("a moved closed value is bound above every anonymous id of the body") {
     val f = ml"(fn [x] [x 1])"
-    val closed = ClosedValue.fromExpr(f).getOrElse(fail(s"expected a closed value: $f"))
+    val closed =
+      ClosedValue.fromExpr(f).getOrElse(fail(s"expected a closed value: $f"))
     val a = Identifier.Name("a")
     // %0 and !1 are taken, and the lambda's own %0 is in another scope
     val body = ml"(let [%0 [a a]] (let-mut [!1] (do (set! !1 %0) (slot-0 !1))))"
-    val made = ClosureSlots.fromSlotValues(closed :: Nil, None, NonEmptyList.one(a), body)
+    val made = ClosureSlots.fromSlotValues(
+      closed :: Nil,
+      None,
+      NonEmptyList.one(a),
+      body
+    )
     assertEquals(
       made,
       ml"(fn [a] (let [%2 $f] (let [%0 [a a]] (let-mut [!1] (do (set! !1 %0) (%2 !1))))))"
@@ -373,7 +469,9 @@ class FoldConstantsTest extends FunSuite {
   // From here to the callback wrapper the captured function has captures
   // of its own, so it is a CalledLambda where the ones above are closed.
 
-  test("a closure that only calls a captured lambda takes the captures of that lambda") {
+  test(
+    "a closure that only calls a captured lambda takes the captures of that lambda"
+  ) {
     val input = ml"""
       (fn [p k]
         (let [f (fn [x] {:captures [k]} (Bosatsu.Predef/add x slot-0))]
@@ -387,7 +485,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), expected)
   }
 
-  test("the captures of a moved lambda follow the ones that stay, and repeats share a slot") {
+  test(
+    "the captures of a moved lambda follow the ones that stay, and repeats share a slot"
+  ) {
     // The closure of my_foldl, with a capture of its own before the function.
     val input = ml"""
       (fn [ary k q]
@@ -405,7 +505,11 @@ class FoldConstantsTest extends FunSuite {
 
   // `arg` and `last` passed to Test/g, and the result through calls - 1
   // more calls: 4 * calls + 1 when both are atoms.
-  private def nestedWith(arg: Expr[Unit], last: Expr[Unit], calls: Int): Expr[Unit] =
+  private def nestedWith(
+      arg: Expr[Unit],
+      last: Expr[Unit],
+      calls: Int
+  ): Expr[Unit] =
     (2 to calls).foldLeft[Expr[Unit]](ml"(Test/g $arg $last)") { (inner, _) =>
       ml"(Test/g $inner 1)"
     }
@@ -431,9 +535,14 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
-  test("a lambda with captures that would be copied stays in its slot above the limit") {
+  test(
+    "a lambda with captures that would be copied stays in its slot above the limit"
+  ) {
     val large = capturing(20)
-    assertEquals(ExprAnalysis.exprWeight(large), InlineBenefitModel.MaxCallWeightBudget + 3)
+    assertEquals(
+      ExprAnalysis.exprWeight(large),
+      InlineBenefitModel.MaxCallWeightBudget + 3
+    )
     // the body calls the slot twice, so one copy would be new
     def twice(f: Expr[Unit]): Expr[Unit] = ml"""
       (fn [p k]
@@ -458,7 +567,10 @@ class FoldConstantsTest extends FunSuite {
 
     // up to the limit each call gets a copy, and each closure the capture
     val small = capturing(19)
-    assertEquals(ExprAnalysis.exprWeight(small), InlineBenefitModel.MaxCallWeightBudget - 1)
+    assertEquals(
+      ExprAnalysis.exprWeight(small),
+      InlineBenefitModel.MaxCallWeightBudget - 1
+    )
     val onA = nestedWith(ml"a", ClosureSlot(0), 19)
     val onB = nestedWith(ml"b", ClosureSlot(0), 19)
     val onOnA = nestedWith(onA, ClosureSlot(0), 19)
@@ -485,7 +597,9 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
-  test("a call of a local lambda with captures is reduced under the same limits") {
+  test(
+    "a call of a local lambda with captures is reduced under the same limits"
+  ) {
     def calls(f: Expr[Unit]): Expr[Unit] =
       ml"(fn [p k] (let [f $f] (Test/pair (f p) (f 1))))"
 
@@ -494,12 +608,18 @@ class FoldConstantsTest extends FunSuite {
     // with one reference the call is where the code goes, and the function
     // is never created
     val once = nestedWith(ml"p", ml"k", 20)
-    assertEquals(optimize(ml"(fn [p k] (let [f $large] (f p)))"), ml"(fn [p k] $once)")
+    assertEquals(
+      optimize(ml"(fn [p k] (let [f $large] (f p)))"),
+      ml"(fn [p k] $once)"
+    )
 
     // up to the limit each call gets its own copy
     val onP = nestedWith(ml"p", ml"k", 19)
     val onOne = nestedWith(ml"1", ml"k", 19)
-    assertEquals(optimize(calls(capturing(19))), ml"(fn [p k] (Test/pair $onP $onOne))")
+    assertEquals(
+      optimize(calls(capturing(19))),
+      ml"(fn [p k] (Test/pair $onP $onOne))"
+    )
 
     // A call with the wrong number of arguments is not a call of the body.
     val wrong = ml"(fn [p k] (let [f $large] (f p p)))"
@@ -512,7 +632,9 @@ class FoldConstantsTest extends FunSuite {
       case (count, _)            => count
     }
 
-  test("a lambda bound outside a loop and called inside it is not created at all") {
+  test(
+    "a lambda bound outside a loop and called inside it is not created at all"
+  ) {
     // Three rounds of acc = f(acc), from 0.
     val program = ml"""
       (fn [k]
@@ -532,7 +654,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(evaluateClosed(optimized).applyAll(seven), expected)
   }
 
-  test("a closure created on each round of a loop takes a lambda bound outside it") {
+  test(
+    "a closure created on each round of a loop takes a lambda bound outside it"
+  ) {
     def program(f: Expr[Unit]): Expr[Unit] = ml"""
       (fn [k]
         (let [f $f]
@@ -561,7 +685,10 @@ class FoldConstantsTest extends FunSuite {
           case Lambda(captures, None, _, _) :: Nil =>
             assertEquals(
               captures,
-              List[Capture](Local(Identifier.Name("n")), Local(Identifier.Name("k")))
+              List[Capture](
+                Local(Identifier.Name("n")),
+                Local(Identifier.Name("k"))
+              )
             )
           case other => fail(s"expected one closure in the loop, found: $other")
         }
@@ -605,7 +732,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(called), called)
   }
 
-  test("a lambda stays in its slot where a binder has shadowed one of its captures") {
+  test(
+    "a lambda stays in its slot where a binder has shadowed one of its captures"
+  ) {
     val seven = NonEmptyList.one(Value.VInt(7))
     val five = NonEmptyList.one(Value.VInt(5))
     def run(expr: Expr[Unit]): Value =
@@ -642,7 +771,8 @@ class FoldConstantsTest extends FunSuite {
     """
     val expected = evaluateClosed(ml"[[7 2] [5 [7 1]]]")
     assertEquals(run(anon), expected)
-    val simplified = SimplifyKnownConditions.simplifyKnownConditions(anon, CleanupPhase.Local)
+    val simplified =
+      SimplifyKnownConditions.simplifyKnownConditions(anon, CleanupPhase.Local)
     assertEquals(countLambdas(simplified), 3, simplified.toString)
     assertEquals(run(simplified), expected)
     // The whole cleanup first gives each anonymous binder an id of its
@@ -652,7 +782,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(run(cleaned), expected)
   }
 
-  test("a direct call is not reduced where a binder has shadowed a capture of the lambda") {
+  test(
+    "a direct call is not reduced where a binder has shadowed a capture of the lambda"
+  ) {
     val program = ml"""
       (fn [k]
         (let [f (fn [x] {:captures [k]} [x slot-0])]
@@ -661,7 +793,10 @@ class FoldConstantsTest extends FunSuite {
     """
     assertEquals(optimize(program), program)
     val seven = NonEmptyList.one(Value.VInt(7))
-    assertEquals(evaluateClosed(program).applyAll(seven), evaluateClosed(ml"[[7 7] [5 7]]"))
+    assertEquals(
+      evaluateClosed(program).applyAll(seven),
+      evaluateClosed(ml"[[7 7] [5 7]]")
+    )
 
     // Reducing a call of the closure writes its captures where the body
     // read the slots, so f is called under the second k.
@@ -679,7 +814,9 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
-  test("a moved lambda reads its captures from slots, whatever the closure calls its arguments") {
+  test(
+    "a moved lambda reads its captures from slots, whatever the closure calls its arguments"
+  ) {
     // The parameter k of the closure hides the k that f captured, but only
     // by name. The closure stores that value when it is created.
     val input = ml"""
@@ -713,7 +850,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(inner), innerExpected)
   }
 
-  test("a lambda with captures stays in a slot that the body does more with than call it") {
+  test(
+    "a lambda with captures stays in a slot that the body does more with than call it"
+  ) {
     def check(closure: Expr[Unit]): Unit = {
       val input = ml"""
         (fn [p k]
@@ -727,7 +866,9 @@ class FoldConstantsTest extends FunSuite {
     // returned
     check(ml"(fn [a] {:captures [f]} (if (int/< a 1) slot-0 (slot-0 a)))")
     // captured by a closure of the body
-    check(ml"(fn [a] {:captures [f]} (fn [b] {:captures [slot-0 a]} (slot-0 slot-1 b)))")
+    check(
+      ml"(fn [a] {:captures [f]} (fn [b] {:captures [slot-0 a]} (slot-0 slot-1 b)))"
+    )
     // called with the wrong number of arguments
     check(ml"(fn [a] {:captures [f]} (Test/pair a (slot-0 a a)))")
   }
@@ -745,7 +886,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), expected)
   }
 
-  test("a lambda that a reduced call brings to a closure moves in if nothing else holds it") {
+  test(
+    "a lambda that a reduced call brings to a closure moves in if nothing else holds it"
+  ) {
     val large = capturing(20)
     val p = Local(Identifier.Name("p"))
     val k = Local(Identifier.Name("k"))
@@ -759,10 +902,19 @@ class FoldConstantsTest extends FunSuite {
     // The one call of g is where g goes, and then one closure holds f.
     // Reducing the call renames the parameter of that closure.
     optimize(program(ml"(g p)")) match {
-      case Lambda(Nil, None, _, Lambda(captures, None, NonEmptyList(b, Nil), body)) =>
+      case Lambda(
+            Nil,
+            None,
+            _,
+            Lambda(captures, None, NonEmptyList(b, Nil), body)
+          ) =>
         assertEquals(captures, List[Capture](p, k))
-        assertEquals(body, nestedWith(ml"[slot-0 ${Local(b)}]", ClosureSlot(1), 20))
-      case other => fail(s"expected one closure with the code of f, found: $other")
+        assertEquals(
+          body,
+          nestedWith(ml"[slot-0 ${Local(b)}]", ClosureSlot(1), 20)
+        )
+      case other =>
+        fail(s"expected one closure with the code of f, found: $other")
     }
     // Two calls of g are two copies of g, and g is gone. Each copy would
     // need a copy of f, which is above the limit, so each calls f.
@@ -771,18 +923,33 @@ class FoldConstantsTest extends FunSuite {
             Nil,
             None,
             _,
-            Let(Right(f), value, App(_, NonEmptyList(first: Lambda[Unit], (second: Lambda[Unit]) :: Nil)))
+            Let(
+              Right(f),
+              value,
+              App(
+                _,
+                NonEmptyList(first: Lambda[Unit], (second: Lambda[Unit]) :: Nil)
+              )
+            )
           ) =>
         assertEquals(value, large)
         assertEquals(first.captures, List[Capture](Local(f), p))
-        assertEquals(first.body, ml"(slot-0 [slot-1 ${Local(first.args.head)}])")
+        assertEquals(
+          first.body,
+          ml"(slot-0 [slot-1 ${Local(first.args.head)}])"
+        )
         assertEquals(second.captures, List[Capture](Local(f)))
         assertEquals(second.body, ml"(slot-0 [1 ${Local(second.args.head)}])")
-      case other => fail(s"expected f bound once and two closures that call it, found: $other")
+      case other =>
+        fail(
+          s"expected f bound once and two closures that call it, found: $other"
+        )
     }
   }
 
-  test("reducing a call that uses a captured lambda twice does not copy it above the limit") {
+  test(
+    "reducing a call that uses a captured lambda twice does not copy it above the limit"
+  ) {
     val large = capturing(20)
     val input = ml"""
       (fn [p k]
@@ -793,7 +960,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [p k] (let [f $large] (f (f p))))")
   }
 
-  test("fromSlotValues gives a called lambda slots after the captures that stay") {
+  test(
+    "fromSlotValues gives a called lambda slots after the captures that stay"
+  ) {
     val a = Identifier.Name("a")
     val lam = ml"(fn [x] {:captures [k %0]} [x slot-0 slot-1])" match {
       case lam: Lambda[Unit] => lam
@@ -806,7 +975,12 @@ class FoldConstantsTest extends FunSuite {
     val body = ml"(let [%0 [a a]] [slot-0 (slot-1 %0) slot-2])"
     val q = Local(Identifier.Name("q"))
     val r = Local(Identifier.Name("r"))
-    val made = ClosureSlots.fromSlotValues(q :: called :: r :: Nil, None, NonEmptyList.one(a), body)
+    val made = ClosureSlots.fromSlotValues(
+      q :: called :: r :: Nil,
+      None,
+      NonEmptyList.one(a),
+      body
+    )
     assertEquals(
       made,
       ml"""
@@ -818,7 +992,9 @@ class FoldConstantsTest extends FunSuite {
 
     // The value of the closure is the same with the lambda in a slot.
     def run(expr: Expr[Unit]): Value =
-      evaluateClosed(expr).applyAll(NonEmptyList.of(Value.VInt(1), Value.VInt(2), Value.VInt(3)))
+      evaluateClosed(expr).applyAll(
+        NonEmptyList.of(Value.VInt(1), Value.VInt(2), Value.VInt(3))
+      )
     val stored = ml"""
       (fn [q r k]
         (let [%0 [k k]
@@ -830,7 +1006,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(run(optimize(stored)), expected)
   }
 
-  test("CalledLambda accepts a lambda with captures that is only called, under the copy limit") {
+  test(
+    "CalledLambda accepts a lambda with captures that is only called, under the copy limit"
+  ) {
     def lambda(expr: Expr[Unit]): Lambda[Unit] =
       expr match {
         case lam: Lambda[Unit] => lam
@@ -838,7 +1016,11 @@ class FoldConstantsTest extends FunSuite {
       }
     val small = lambda(capturing(19))
     val large = lambda(capturing(20))
-    def accepts(lam: Lambda[Unit], calls: Option[List[Int]], shared: Boolean): Boolean =
+    def accepts(
+        lam: Lambda[Unit],
+        calls: Option[List[Int]],
+        shared: Boolean
+    ): Boolean =
       CalledLambda.from(lam, calls, shared).nonEmpty
 
     // the only reference, called once: nothing is copied
@@ -857,7 +1039,13 @@ class FoldConstantsTest extends FunSuite {
     // the slot is used as a value
     assert(!accepts(small, None, false))
     // a recursive lambda would be created again on each call of the closure
-    assert(!accepts(lambda(ml"(fn loop [x] {:captures [k]} (loop slot-0))"), Some(List(1)), false))
+    assert(
+      !accepts(
+        lambda(ml"(fn loop [x] {:captures [k]} (loop slot-0))"),
+        Some(List(1)),
+        false
+      )
+    )
     // a closed lambda is a ClosedValue
     assert(!accepts(lambda(ml"(fn [x] x)"), Some(List(1)), false))
   }
@@ -866,8 +1054,14 @@ class FoldConstantsTest extends FunSuite {
     def calls(body: Expr[Unit]): Option[List[Int]] =
       ExprTraversal.directCalls(body, ClosureSlot(0)).map(_.sorted)
 
-    assertEquals(calls(ml"(Test/pair (slot-0 a) (slot-0 a b))"), Some(List(1, 2)))
-    assertEquals(calls(ml"(if (int/< a 1) (slot-0 a) (slot-1 b))"), Some(List(1)))
+    assertEquals(
+      calls(ml"(Test/pair (slot-0 a) (slot-0 a b))"),
+      Some(List(1, 2))
+    )
+    assertEquals(
+      calls(ml"(if (int/< a 1) (slot-0 a) (slot-1 b))"),
+      Some(List(1))
+    )
     // another slot, or none
     assertEquals(calls(ml"(Test/pair a slot-1)"), Some(Nil))
     // an argument, a result, a field and a capture are uses of the value
@@ -878,7 +1072,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(calls(ml"(fn [b] {:captures [slot-0]} (slot-0 b))"), None)
     // the body of a nested closure has slots of its own
     assertEquals(
-      calls(ml"(Test/pair (slot-0 a) (fn [b] {:captures [a]} (Test/pair slot-0 b)))"),
+      calls(
+        ml"(Test/pair (slot-0 a) (fn [b] {:captures [a]} (Test/pair slot-0 b)))"
+      ),
       Some(List(1))
     )
   }
@@ -894,7 +1090,12 @@ class FoldConstantsTest extends FunSuite {
   // so two definitions are compared on the same arguments.
   private def foldlCallback(expr: Expr[Unit]): (List[Expr[Unit]], Expr[Unit]) =
     expr match {
-      case Lambda(Nil, None, _, App(Global(_, `pack`, Identifier.Name("foldl_idx")), args)) =>
+      case Lambda(
+            Nil,
+            None,
+            _,
+            App(Global(_, `pack`, Identifier.Name("foldl_idx")), args)
+          ) =>
         args.last match {
           case lam: Lambda[Unit] =>
             val on = NonEmptyList.of[Expr[Unit]](ml"acc", ml"x", ml"i")
@@ -904,7 +1105,9 @@ class FoldConstantsTest extends FunSuite {
       case other => fail(s"expected a call of foldl_idx, found: $other")
     }
 
-  test("a callback wrapper called with a capturing lambda is the wrapped call") {
+  test(
+    "a callback wrapper called with a capturing lambda is the wrapped call"
+  ) {
     val wrapped = ml"""
       (fn [ary k]
         (Test/my_foldl ary 0
@@ -923,8 +1126,10 @@ class FoldConstantsTest extends FunSuite {
   }
 
   test("a callback wrapper called with a closed lambda is the wrapped call") {
-    val wrapped = ml"(fn [ary] (Test/my_foldl ary 0 (fn [acc x] (Test/g acc x))))"
-    val direct = ml"(fn [ary] (Test/foldl_idx ary 0 (fn [acc x i] (Test/g acc x))))"
+    val wrapped =
+      ml"(fn [ary] (Test/my_foldl ary 0 (fn [acc x] (Test/g acc x))))"
+    val direct =
+      ml"(fn [ary] (Test/foldl_idx ary 0 (fn [acc x i] (Test/g acc x))))"
     val optimized = optimize(wrapped, myFoldl :: Nil)
     assertEquals(foldlCallback(optimized), foldlCallback(direct))
   }
@@ -955,7 +1160,10 @@ class FoldConstantsTest extends FunSuite {
       (fn [ary k]
         (Test/my_foldl ary 0 (fn [acc x] {:captures [k]} (Test/g acc (Test/g x slot-0)))))
     """
-    assertEquals(optimize(call, (Identifier.Name("my_foldl") -> big) :: Nil), call)
+    assertEquals(
+      optimize(call, (Identifier.Name("my_foldl") -> big) :: Nil),
+      call
+    )
   }
 
   test("a wrapper that also keeps the function as a value stays a call") {
@@ -971,7 +1179,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(call, both :: Nil), call)
   }
 
-  test("a wrapper that calls the function itself and from a closure creates no lambda") {
+  test(
+    "a wrapper that calls the function itself and from a closure creates no lambda"
+  ) {
     val scan = Identifier.Name("scan") ->
       ml"""
         (fn [init f]
@@ -982,27 +1192,44 @@ class FoldConstantsTest extends FunSuite {
         (Test/scan 0 (fn [a b] {:captures [k]} (Test/g a (Test/g b slot-0)))))
     """
     optimize(call, scan :: Nil) match {
-      case Lambda(Nil, None, _, App(_, NonEmptyList(first, (closure: Lambda[Unit]) :: Nil))) =>
+      case Lambda(
+            Nil,
+            None,
+            _,
+            App(_, NonEmptyList(first, (closure: Lambda[Unit]) :: Nil))
+          ) =>
         // each use is a copy of the code, and the function is never a value
         assertEquals(first, ml"(Test/g 0 (Test/g 0 k))")
-        assertEquals(closure.captures, List[Capture](Local(Identifier.Name("k"))))
+        assertEquals(
+          closure.captures,
+          List[Capture](Local(Identifier.Name("k")))
+        )
         val on = NonEmptyList.of[Expr[Unit]](ml"a", ml"b", ml"c")
-        assertEquals(ApplyArgs.inlineApplyArgs(closure, on), ml"(Test/g a (Test/g b k))")
-      case other => fail(s"expected a call of Test/use with one closure, found: $other")
+        assertEquals(
+          ApplyArgs.inlineApplyArgs(closure, on),
+          ml"(Test/g a (Test/g b k))"
+        )
+      case other =>
+        fail(s"expected a call of Test/use with one closure, found: $other")
     }
   }
 
-  test("a folded middle capture is resolved before the lambda argument shadows it") {
+  test(
+    "a folded middle capture is resolved before the lambda argument shadows it"
+  ) {
     val input = ml"""
       (fn [a b]
         (let [foo (Bosatsu.Predef/add 40 2)]
           (fn [foo] {:captures [a foo b]} [slot-0 slot-1 slot-2 foo slot-1])))
     """
-    val expected = ml"(fn [a b] (fn [foo] {:captures [a b]} [slot-0 42 slot-1 foo 42]))"
+    val expected =
+      ml"(fn [a b] (fn [foo] {:captures [a b]} [slot-0 42 slot-1 foo 42]))"
     assertEquals(optimize(input), expected)
   }
 
-  test("a forwarded literal and the inner slot with the same index have distinct scopes") {
+  test(
+    "a forwarded literal and the inner slot with the same index have distinct scopes"
+  ) {
     val input = ml"""
       (fn [a]
         (let [foo 42]
@@ -1017,7 +1244,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), expected)
   }
 
-  test("an anonymous Int64 capture can decide a condition in a returned function") {
+  test(
+    "an anonymous Int64 capture can decide a condition in a returned function"
+  ) {
     val input = ml"""
       (let [%0 (i64 42)]
         (fn [x] {:captures [%0]} (if (i64/= slot-0 (i64 42)) 7 x)))
@@ -1025,11 +1254,17 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [x] 7)")
   }
 
-  test("static substitution exposes a branch before dynamic slots are compacted") {
+  test(
+    "static substitution exposes a branch before dynamic slots are compacted"
+  ) {
     // The example in ClosureSlots. Building the lambda substitutes 42 and
     // renumbers b, but both branches still refer to dynamic captures.
-    val fn = ml"(fn [x] {:captures [a 42 b]} (if (int/= slot-1 42) slot-2 slot-0))"
-    assertEquals(fn, ml"(fn [x] {:captures [a b]} (if (int/= 42 42) slot-1 slot-0))")
+    val fn =
+      ml"(fn [x] {:captures [a 42 b]} (if (int/= slot-1 42) slot-2 slot-0))"
+    assertEquals(
+      fn,
+      ml"(fn [x] {:captures [a b]} (if (int/= 42 42) slot-1 slot-0))"
+    )
 
     // Once the branch folds, only b needs a slot.
     assertEquals(
@@ -1038,7 +1273,9 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
-  test("folding a condition drops the last dynamic capture of a returned function") {
+  test(
+    "folding a condition drops the last dynamic capture of a returned function"
+  ) {
     val input = ml"""
       (fn [a]
         (let [foo (Bosatsu.Predef/add 40 2)]
@@ -1047,7 +1284,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [a] (fn [x] 7))")
   }
 
-  test("a slot used only by a nested capture survives removal of repeated and unused slots") {
+  test(
+    "a slot used only by a nested capture survives removal of repeated and unused slots"
+  ) {
     val input = ml"""
       (fn [a b c]
         (fn [x] {:captures [a b a c]}
@@ -1066,7 +1305,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(ml"(let [foo 42] $fn)"), fn)
   }
 
-  test("forwarded slots keep their values when each lambda reuses an outer name") {
+  test(
+    "forwarded slots keep their values when each lambda reuses an outer name"
+  ) {
     val make = ml"""
       (fn [x y]
         (let [%0 y tag 42]
@@ -1109,12 +1350,17 @@ class FoldConstantsTest extends FunSuite {
       val args = NonEmptyList.of(Value.VInt(a), Value.VInt(b))
       val expected = if (a == 9 && b == 10) ml"[11 12 1]" else ml"[11 12 0]"
       List(fn, optimized).foreach { expr =>
-        assertEquals(evaluateClosed(expr).applyAll(args), evaluateClosed(expected))
+        assertEquals(
+          evaluateClosed(expr).applyAll(args),
+          evaluateClosed(expected)
+        )
       }
     }
   }
 
-  test("a saved global, the shadowing local and a recursive callback stay distinct") {
+  test(
+    "a saved global, the shadowing local and a recursive callback stay distinct"
+  ) {
     val fn = ml"""
       (fn loop [flag f]
         (if flag
@@ -1127,17 +1373,25 @@ class FoldConstantsTest extends FunSuite {
     """
     List(fn, optimize(fn)).foreach { expr =>
       // Resolving the rewritten Test/result must return this same function.
-      lazy val self: Eval[Value] = ToValue.traverse(List(expr)) { (_, p, n) =>
-        assertEquals(p, pack)
-        assertEquals(n, result: Identifier)
-        Eval.defer(self)
-      }.head
-      val callback = self.value.applyAll(NonEmptyList.of(Value.True, Value.FnValue.identity))
-      assertEquals(callback.applyAll(NonEmptyList.one(Value.VInt(1))), Value.VInt(17))
+      lazy val self: Eval[Value] = ToValue
+        .traverse(List(expr)) { (_, p, n) =>
+          assertEquals(p, pack)
+          assertEquals(n, result: Identifier)
+          Eval.defer(self)
+        }
+        .head
+      val callback =
+        self.value.applyAll(NonEmptyList.of(Value.True, Value.FnValue.identity))
+      assertEquals(
+        callback.applyAll(NonEmptyList.one(Value.VInt(1))),
+        Value.VInt(17)
+      )
     }
   }
 
-  test("a discarded capture writes between snapshots before a shadowing argument runs") {
+  test(
+    "a discarded capture writes between snapshots before a shadowing argument runs"
+  ) {
     val fn = ml"""
       (fn [v]
         (let-mut [!0]
@@ -1156,11 +1410,14 @@ class FoldConstantsTest extends FunSuite {
   }
 
   test("a scoped global alias is read inside a returned lambda") {
-    val input = ml"(let [foo Other/value] (fn [x] {:captures [foo]} [x slot-0]))"
+    val input =
+      ml"(let [foo Other/value] (fn [x] {:captures [foo]} [x slot-0]))"
     assertEquals(optimize(input), ml"(fn [x] [x Other/value])")
   }
 
-  test("only nested references to the top-level recursive binder become globals") {
+  test(
+    "only nested references to the top-level recursive binder become globals"
+  ) {
     val input = ml"""
       (fn loop [a]
         (if a (loop false)
@@ -1218,7 +1475,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(evaluateClosed(optimize(program)), Value.VInt(1))
   }
 
-  test("a discarded closure's capture runs before the selected function's argument") {
+  test(
+    "a discarded closure's capture runs before the selected function's argument"
+  ) {
     val program = ml"""
       (let-mut [!0]
         (let [res ((let [f (fn [u] {:captures [(do (set! !0 1) 1)]} slot-0)]
@@ -1343,7 +1602,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(input), ml"(fn [x] (if x 1 0))")
   }
 
-  test("a boolean let evaluates a closure capture even when its binding is unused") {
+  test(
+    "a boolean let evaluates a closure capture even when its binding is unused"
+  ) {
     checkPreservesOne(ml"""
       (let-mut [!0]
         (do (set! !0 0)
@@ -1353,7 +1614,9 @@ class FoldConstantsTest extends FunSuite {
     """)
   }
 
-  test("folding a leaf and projecting a subtree preserves sharing and the value") {
+  test(
+    "folding a leaf and projecting a subtree preserves sharing and the value"
+  ) {
     def tree(leaf: Expr[Unit], projection: Expr[Unit]): Expr[Unit] = ml"""
       (let [a (enum 0 [1 2] $leaf)
             %0 (enum 1 [1 2] a a)
@@ -1366,15 +1629,19 @@ class FoldConstantsTest extends FunSuite {
     """
     val expected = evaluateClosed(tree(ml"65", ml"c"))
     val code = ml"""(Bosatsu.Predef/char_to_Int (char "A"))"""
-    List(ml"(get-struct pair 0 2)", ml"(get-enum node 1 1 [1 2])").foreach { field =>
-      val input = tree(code, field)
-      val folded = SimplifyKnownConditions.simplifyKnownConditions(
-        input,
-        CleanupPhase.AfterGlobalInlining
-      )
-      assertEquals(evaluateClosed(folded), expected)
-      assert(ExprAnalysis.exprWeight(folded) <= ExprAnalysis.exprWeight(input), field)
-      assertEquals(evaluateClosed(optimize(input)), expected)
+    List(ml"(get-struct pair 0 2)", ml"(get-enum node 1 1 [1 2])").foreach {
+      field =>
+        val input = tree(code, field)
+        val folded = SimplifyKnownConditions.simplifyKnownConditions(
+          input,
+          CleanupPhase.AfterGlobalInlining
+        )
+        assertEquals(evaluateClosed(folded), expected)
+        assert(
+          ExprAnalysis.exprWeight(folded) <= ExprAnalysis.exprWeight(input),
+          field
+        )
+        assertEquals(evaluateClosed(optimize(input)), expected)
     }
 
     // The analysis still sees through the projection to decide the tag.
@@ -1382,7 +1649,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(tree(code, check)), ml"1")
   }
 
-  test("an inlined Int64 operator wraps and selects the signed comparison branch") {
+  test(
+    "an inlined Int64 operator wraps and selects the signed comparison branch"
+  ) {
     val add = Identifier.Name("plus")
     val wrapper = ml"(fn [a b] (Bosatsu.Num.Int64/add_Int64 a b))"
     val caller = ml"""
@@ -1392,7 +1661,10 @@ class FoldConstantsTest extends FunSuite {
           (Bosatsu.Num.Int64/int64_to_Int sum)
           0))
     """
-    assertEquals(optimize(caller, List(add -> wrapper)), ml"-9223372036854775808")
+    assertEquals(
+      optimize(caller, List(add -> wrapper)),
+      ml"-9223372036854775808"
+    )
   }
 
   test("fold through both Int64 conversions and decide an Option tag") {
@@ -1425,7 +1697,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(caller), ml"42")
   }
 
-  test("Int arithmetic stays exact, with floor division and total zero divisors") {
+  test(
+    "Int arithmetic stays exact, with floor division and total zero divisors"
+  ) {
     assertEquals(
       optimize(ml"(Bosatsu.Predef/mul 9223372036854775808N 2)"),
       ml"18446744073709551616N"
@@ -1434,7 +1708,9 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(optimize(ml"(Bosatsu.Predef/mod_Int 5 -3)"), ml"-1")
     assertEquals(optimize(ml"(Bosatsu.Predef/divmod -5 0)"), ml"[0 -5]")
     assertEquals(
-      optimize(ml"(Bosatsu.Num.Int64/div_Int64 Bosatsu.Num.Int64/min_value_Int64 (i64 -1))"),
+      optimize(
+        ml"(Bosatsu.Num.Int64/div_Int64 Bosatsu.Num.Int64/min_value_Int64 (i64 -1))"
+      ),
       ml"(i64 -9223372036854775808)"
     )
     assertEquals(
@@ -1451,7 +1727,9 @@ class FoldConstantsTest extends FunSuite {
     )
   }
 
-  test("shifts check the count before narrowing and bound the size of Int results") {
+  test(
+    "shifts check the count before narrowing and bound the size of Int results"
+  ) {
     assertEquals(optimize(ml"(Bosatsu.Predef/shift_right_Int 3 -2)"), ml"12")
     assertEquals(optimize(ml"(Bosatsu.Predef/shift_left_Int -7 -1)"), ml"-4")
     assertEquals(
@@ -1479,11 +1757,15 @@ class FoldConstantsTest extends FunSuite {
       ml"(i64 -1)"
     )
     assertEquals(
-      optimize(ml"(Bosatsu.Num.Int64/shift_right_unsigned_Int64 (i64 -1) (i64 1))"),
+      optimize(
+        ml"(Bosatsu.Num.Int64/shift_right_unsigned_Int64 (i64 -1) (i64 1))"
+      ),
       ml"(i64 9223372036854775807)"
     )
     assertEquals(
-      optimize(ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 -4) (i64 -9223372036854775808))"),
+      optimize(
+        ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 -4) (i64 -9223372036854775808))"
+      ),
       ml"(i64 -1)"
     )
   }

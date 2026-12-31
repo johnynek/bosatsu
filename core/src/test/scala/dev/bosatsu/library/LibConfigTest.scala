@@ -54,29 +54,36 @@ class LibConfigTest extends munit.FunSuite {
     val dep = Library.dep("old_dependency", Version(1, 0, 0))
     val old = lib("root", Version(1, 2, 3), Nil, List(dep))
     val next = Version(2, 0, 0)
-    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next) {
-      _ => fail("a major release does not compare the previous API")
-    }
+    val previous =
+      PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next) { _ =>
+        fail("a major release does not compare the previous API")
+      }
     val desc = proto.LibDescriptor(
       version = Some(old.version.toProto),
       hashes = List(old.hashValue.toIdent)
     )
-    val conf = LibConfig.init(old.name, "repo", next).copy(previous = Some(desc))
+    val conf =
+      LibConfig.init(old.name, "repo", next).copy(previous = Some(desc))
     assertEquals(previous.toList.flatMap(_.publicDepsForDiff), Nil)
-    val built = conf.assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
+    val built = conf
+      .assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
       .fold(errs => fail(errs.show), identity)
     assertEquals(built.depth, old.protoLib.depth + 1)
     assertEquals(built.history.flatMap(_.previousMajor), Some(desc))
-    val wrongHash = conf.copy(previous = Some(desc.copy(hashes = List("wrong"))))
+    val wrongHash =
+      conf.copy(previous = Some(desc.copy(hashes = List("wrong"))))
     assert(wrongHash.validatePreviousHist(previous).isInvalid)
   }
 
-  test("a history link carries the locations the config declares for that release") {
+  test(
+    "a history link carries the locations the config declares for that release"
+  ) {
     val old = lib("root", Version(1, 2, 3), Nil, Nil)
     val v200 = Version(2, 0, 0)
-    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) {
-      _ => fail("a major release does not compare the previous API")
-    }
+    val previous =
+      PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) { _ =>
+        fail("a major release does not compare the previous API")
+      }
     val oldLink = proto.LibDescriptor(
       version = Some(old.version.toProto),
       hashes = List(old.hashValue.toIdent),
@@ -87,7 +94,8 @@ class LibConfigTest extends munit.FunSuite {
     )
     val conf200 =
       LibConfig.init(old.name, "repo", v200).copy(previous = Some(oldLink))
-    val built200 = conf200.assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
+    val built200 = conf200
+      .assemble[Region]("rev", previous, Nil, Nil, Nil, Nil)
       .fold(errs => fail(errs.show), identity)
     assertEquals(
       built200.history,
@@ -108,10 +116,12 @@ class LibConfigTest extends munit.FunSuite {
       hashes = List(dec200.hashValue.toIdent),
       uris = List("https://example.com/root-v2.0.0.bosatsu_lib")
     )
-    val conf201 = LibConfig.init(old.name, "repo", Version(2, 0, 1))
+    val conf201 = LibConfig
+      .init(old.name, "repo", Version(2, 0, 1))
       .copy(previous = Some(link200))
     val built201 =
-      conf201.assemble[Region]("rev", Some(dec200), Nil, Nil, Nil, Nil)
+      conf201
+        .assemble[Region]("rev", Some(dec200), Nil, Nil, Nil, Nil)
         .fold(errs => fail(errs.show), identity)
     assertEquals(
       built201.history,
@@ -148,7 +158,9 @@ class LibConfigTest extends munit.FunSuite {
     )
   }
 
-  test("a new history link records both hashes, and the config may pin the previous release by either") {
+  test(
+    "a new history link records both hashes, and the config may pin the previous release by either"
+  ) {
     val unhashed = lib("root", Version(1, 2, 3), Nil, Nil)
     val bytes = Bytes.fromMessage(unhashed.protoLib)
     // as read from a file: the hash is the hash of the library's bytes
@@ -156,9 +168,10 @@ class LibConfigTest extends munit.FunSuite {
     val blake3 = old.hashValue.toIdent
     val sha256 = Algo.hash[Algo.Sha256](bytes).toIdent
     val v200 = Version(2, 0, 0)
-    val previous = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) {
-      _ => fail("a major release does not compare the previous API")
-    }
+    val previous =
+      PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, v200) { _ =>
+        fail("a major release does not compare the previous API")
+      }
 
     def assembleWith(pins: List[String]) =
       LibConfig
@@ -196,26 +209,37 @@ class LibConfigTest extends munit.FunSuite {
     }
   }
 
-  test("patch and minor releases still require the previous API and dependencies") {
+  test(
+    "patch and minor releases still require the previous API and dependencies"
+  ) {
     val dep = Library.dep("dependency", Version(1, 0, 0))
     val old = lib("root", Version(1, 2, 3), Nil, List(dep))
     List(Version(1, 2, 4), Version(1, 3, 0)).foreach { next =>
       def load(result: Option[DecodedLibrary[Algo.Blake3]]) =
-        PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next)(_ => result)
+        PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, next)(_ =>
+          result
+        )
 
       assert(load(None).isEmpty)
-      assertEquals(load(Some(old)).toList.flatMap(_.publicDepsForDiff), List(dep))
+      assertEquals(
+        load(Some(old)).toList.flatMap(_.publicDepsForDiff),
+        List(dep)
+      )
     }
   }
 
-  test("validation rejects skipped versions and history loaded for a different release") {
+  test(
+    "validation rejects skipped versions and history loaded for a different release"
+  ) {
     val old = lib("root", Version(1, 2, 3), Nil, Nil)
-    val history = PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, Version(2, 0, 0)) {
-      _ => fail("a major release only needs history")
-    }
+    val history =
+      PreviousLibrary.load[Option, Algo.Blake3](old.toHashed, Version(2, 0, 0)) {
+        _ => fail("a major release only needs history")
+      }
 
     def errors(next: Version, previous: Option[PreviousLibrary[Algo.Blake3]]) =
-      LibConfig.init(old.name, "repo", next)
+      LibConfig
+        .init(old.name, "repo", next)
         .validatePacks(previous, Nil, Nil, Nil, Nil)
         .fold(_.toList, _ => fail(s"expected validation to reject $next"))
 
@@ -226,7 +250,12 @@ class LibConfigTest extends munit.FunSuite {
     )
     assertEquals(
       errors(Version(1, 2, 4), history),
-      List(LibConfig.Error.InvalidPreviousLib("API comparison needs decoded packages", old.protoLib))
+      List(
+        LibConfig.Error.InvalidPreviousLib(
+          "API comparison needs decoded packages",
+          old.protoLib
+        )
+      )
     )
   }
 
@@ -246,9 +275,14 @@ class LibConfigTest extends munit.FunSuite {
 
   private def typeCheckAll(srcs: List[String]): PackageMap.Compiled =
     Par.noParallelism {
-      val parsed = cats.data.NonEmptyList.fromList(srcs.zipWithIndex.map { case (src, idx) =>
-        ((idx.toString, LocationMap(src)), dev.bosatsu.Parser.unsafeParse(Package.parser, src))
-      }).getOrElse(fail("expected at least one source"))
+      val parsed = cats.data.NonEmptyList
+        .fromList(srcs.zipWithIndex.map { case (src, idx) =>
+          (
+            (idx.toString, LocationMap(src)),
+            dev.bosatsu.Parser.unsafeParse(Package.parser, src)
+          )
+        })
+        .getOrElse(fail("expected at least one source"))
 
       PackageMap
         .typeCheckParsed(parsed, Nil, "<predef>", CompileOptions.Default)
@@ -402,7 +436,9 @@ class LibConfigTest extends munit.FunSuite {
     assertEquals(decoded.docBaseUrl, conf.docBaseUrl)
   }
 
-  test("lib config default_main json round-trips via PackageName companion codecs") {
+  test(
+    "lib config default_main json round-trips via PackageName companion codecs"
+  ) {
     val conf = LibConfig
       .init(Name("root"), "repo", Version(0, 0, 1))
       .copy(default_main = Some(PackageName.parts("My", "Main")))
@@ -411,7 +447,9 @@ class LibConfigTest extends munit.FunSuite {
     assertEquals(decoded.defaultMain, conf.defaultMain)
   }
 
-  test("lib config dep lists omit empty fields and decode missing fields as nil") {
+  test(
+    "lib config dep lists omit empty fields and decode missing fields as nil"
+  ) {
     val conf = LibConfig.init(Name("root"), "repo", Version(0, 0, 1))
     val encoded = Json.Writer.write(conf).render
 
@@ -423,7 +461,9 @@ class LibConfigTest extends munit.FunSuite {
     assertEquals(decoded.privateDeps, Nil)
   }
 
-  test("lib config dep list serde omits nil fields but preserves non-empty deps") {
+  test(
+    "lib config dep list serde omits nil fields but preserves non-empty deps"
+  ) {
     val privateDep = Library.dep("dep-lib", Version(1, 2, 3))
     val conf = LibConfig
       .init(Name("root"), "repo", Version(0, 0, 1))
@@ -470,7 +510,7 @@ class LibConfigTest extends munit.FunSuite {
       unusedTrans = Nil
     ) match {
       case Right(value) => value
-      case Left(err)    => fail(show"failed to assemble library: ${err.toString}")
+      case Left(err) => fail(show"failed to assemble library: ${err.toString}")
     }
 
     assertEquals(assembled.docBaseUrl, conf.docBaseUrl)
@@ -534,7 +574,9 @@ class LibConfigTest extends munit.FunSuite {
     assertEquals(err.invalid, basePack.name)
   }
 
-  test("api diffs follow constructors of types exported with them, not of opaque types") {
+  test(
+    "api diffs follow constructors of types exported with them, not of opaque types"
+  ) {
     // Built the way validatePacks builds the env: Dep's types reach the diff of
     // Main only through exportedTypeEnv, and Dep's own exports are diffed
     // directly.
@@ -595,15 +637,21 @@ class LibConfigTest extends munit.FunSuite {
     // Open's constructor is public, so adding a field changes use_open.
     // Hidden's is private, so use_hidden's API is unchanged.
     assertEquals(
-      diffs.getOrElse(mainName, Nil).collect { case ApiDiff.ChangedValue(name, _) => name },
+      diffs.getOrElse(mainName, Nil).collect {
+        case ApiDiff.ChangedValue(name, _) => name
+      },
       List[Identifier.Bindable](Identifier.Name("use_open"))
     )
     // Dep's own diff likewise reports Open's new field and nothing for Hidden.
     assertEquals(
-      diffs.getOrElse(depName, Nil).map {
-        case ApiDiff.ConstructorParamAdded(_, cons, _, _, field, _) => (cons, field)
-        case other => fail(s"unexpected diff in Dep: $other")
-      }.distinct,
+      diffs
+        .getOrElse(depName, Nil)
+        .map {
+          case ApiDiff.ConstructorParamAdded(_, cons, _, _, field, _) =>
+            (cons, field)
+          case other => fail(s"unexpected diff in Dep: $other")
+        }
+        .distinct,
       List((Identifier.Constructor("Open"), Identifier.Name("extra")))
     )
   }

@@ -11,7 +11,9 @@ class ProjectTest extends munit.ScalaCheckSuite {
   private def named(project: Project, name: PackageName): Boolean =
     project.files.contains(name)
 
-  property("fromFiles keeps every file and fronts the named one if it is there") {
+  property(
+    "fromFiles keeps every file and fronts the named one if it is there"
+  ) {
     forAll(Gens.files, Gen.option(Gens.packageName)) { (files, front) =>
       val project = Project.fromFiles(files, front)
       assertEquals(project.files.toSortedMap, files.toSortedMap)
@@ -109,15 +111,24 @@ class ProjectTest extends munit.ScalaCheckSuite {
 
   test("the declared name is the one on a package line that parses") {
     val fooBar = PackageName.parts("Foo", "Bar")
-    assertEquals(Project.declaredName("package Foo/Bar\n\nx = 1\n"), Some(fooBar))
+    assertEquals(
+      Project.declaredName("package Foo/Bar\n\nx = 1\n"),
+      Some(fooBar)
+    )
     // What follows the line does not have to parse.
-    assertEquals(Project.declaredName("package Foo/Bar\n\n)) ((\n"), Some(fooBar))
+    assertEquals(
+      Project.declaredName("package Foo/Bar\n\n)) ((\n"),
+      Some(fooBar)
+    )
     assertEquals(
       Project.declaredName("package Foo/Bar\n\nfrom nowhere import\n"),
       Some(fooBar)
     )
     // Comments and blank lines can come first, and the line can be the last.
-    assertEquals(Project.declaredName("# a note\n\npackage Foo/Bar"), Some(fooBar))
+    assertEquals(
+      Project.declaredName("# a note\n\npackage Foo/Bar"),
+      Some(fooBar)
+    )
     assertEquals(Project.declaredName("x = 1\n"), None)
     assertEquals(Project.declaredName("package foo\n"), None)
     assertEquals(Project.declaredName(""), None)
@@ -131,7 +142,9 @@ class ProjectTest extends munit.ScalaCheckSuite {
       "package Foo/Bar",
       "package Foo/Bar # the name\n\nx = 1\n",
       "\n# a note\n\npackage Foo/Bar\n"
-    ).foreach(text => assertEquals(Project.header(text), Header.Named(fooBar), text))
+    ).foreach(text =>
+      assertEquals(Project.header(text), Header.Named(fooBar), text)
+    )
 
     List(
       "",
@@ -149,7 +162,9 @@ class ProjectTest extends munit.ScalaCheckSuite {
       "package \n",
       "package Foo/Bar and more\n",
       "# a note\npackage 7\n"
-    ).foreach(text => assertEquals(Project.header(text), Header.Malformed, text))
+    ).foreach(text =>
+      assertEquals(Project.header(text), Header.Malformed, text)
+    )
   }
 
   property("a package's line names it, whatever follows") {

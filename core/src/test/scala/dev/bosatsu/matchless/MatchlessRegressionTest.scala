@@ -27,19 +27,17 @@ class MatchlessRegressionTest extends munit.FunSuite {
   override val munitTimeout = 2.minutes
 
   private def nestedLetMut(depth: Int): Matchless.Expr[Unit] =
-    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") {
-      case (acc, idx) =>
-        Matchless.LetMut(Matchless.LocalAnonMut(idx.toLong), acc)
+    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") { case (acc, idx) =>
+      Matchless.LetMut(Matchless.LocalAnonMut(idx.toLong), acc)
     }
 
   private def nestedLet(depth: Int): Matchless.Expr[Unit] =
-    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") {
-      case (acc, idx) =>
-        Matchless.Let(
-          Identifier.synthetic(s"issue1652_$idx"),
-          ml"nil",
-          acc
-        )
+    (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") { case (acc, idx) =>
+      Matchless.Let(
+        Identifier.synthetic(s"issue1652_$idx"),
+        ml"nil",
+        acc
+      )
     }
 
   private def nestedLetMutBool(depth: Int): Matchless.BoolExpr[Unit] =
@@ -105,7 +103,9 @@ class MatchlessRegressionTest extends munit.FunSuite {
 
     failure match {
       case Some(_: StackOverflowError) =>
-        fail("Lowering.fromLet should not overflow on deeply nested TypedExpr lets")
+        fail(
+          "Lowering.fromLet should not overflow on deeply nested TypedExpr lets"
+        )
       case Some(other) =>
         fail(s"unexpected failure compiling deep TypedExpr let-chain: $other")
       case None =>
@@ -159,7 +159,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
       case Matchless.Always(cond, thenExpr) =>
         countBoolWhileExprs(cond) + countWhileExprs(thenExpr)
       case v: Matchless.StringSlice[Unit] => v.inputs.map(countWhileExprs).sum
-      case Matchless.PrevNat(of) =>
+      case Matchless.PrevNat(of)          =>
         countWhileExprs(of)
       case _ =>
         0
@@ -176,7 +176,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
       case Matchless.CheckVariantSet(expr, _, _, _) =>
         countWhileExprs(expr)
       case v: Matchless.StringTest[Unit] => v.inputs.map(countWhileExprs).sum
-      case Matchless.SetMut(_, expr) =>
+      case Matchless.SetMut(_, expr)     =>
         countWhileExprs(expr)
       case Matchless.LetBool(_, value, in) =>
         countWhileExprs(value) + countBoolWhileExprs(in)
@@ -200,7 +200,8 @@ class MatchlessRegressionTest extends munit.FunSuite {
           loopBool(left, activeRecNames) + loopBool(right, activeRecNames)
         case Matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr, activeRecNames)
-        case v: Matchless.StringTest[Unit] => v.inputs.map(loopExpr(_, activeRecNames)).sum
+        case v: Matchless.StringTest[Unit] =>
+          v.inputs.map(loopExpr(_, activeRecNames)).sum
         case Matchless.SetMut(_, expr) =>
           loopExpr(expr, activeRecNames)
         case Matchless.LetBool(_, value, in) =>
@@ -221,8 +222,9 @@ class MatchlessRegressionTest extends munit.FunSuite {
           val recNamesInLambda = activeRecNames -- argNames
           val recNamesInBody =
             recursiveName match {
-              case Some(fnName) if !argNames(fnName) => recNamesInLambda + fnName
-              case _                                  => recNamesInLambda
+              case Some(fnName) if !argNames(fnName) =>
+                recNamesInLambda + fnName
+              case _ => recNamesInLambda
             }
           captures.map(loopExpr(_, recNamesInLambda)).sum +
             loopExpr(body, recNamesInBody)
@@ -253,7 +255,8 @@ class MatchlessRegressionTest extends munit.FunSuite {
           }.sum + default.fold(0)(loopExpr(_, activeRecNames))
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond, activeRecNames) + loopExpr(thenExpr, activeRecNames)
-        case v: Matchless.StringSlice[Unit] => v.inputs.map(loopExpr(_, activeRecNames)).sum
+        case v: Matchless.StringSlice[Unit] =>
+          v.inputs.map(loopExpr(_, activeRecNames)).sum
         case Matchless.PrevNat(of) =>
           loopExpr(of, activeRecNames)
         case Matchless.GetEnumElement(arg, _, _, _, _) =>
@@ -263,9 +266,8 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Local(_) | Matchless.Global(_, _, _) |
             Matchless.ClosureSlot(_) | Matchless.LocalAnon(_) |
             Matchless.LocalAnonMut(_) | Matchless.Literal(_) |
-            Matchless.CursorZero |
-            Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
-            Matchless.ZeroNat | Matchless.SuccNat =>
+            Matchless.CursorZero | Matchless.MakeEnum(_, _, _) |
+            Matchless.MakeStruct(_) | Matchless.ZeroNat | Matchless.SuccNat =>
           0
       }
 
@@ -275,7 +277,9 @@ class MatchlessRegressionTest extends munit.FunSuite {
   private def collectBoolExprs(
       expr: Matchless.Expr[Unit]
   ): List[Matchless.BoolExpr[Unit]] = {
-    def loopCheap(cheap: Matchless.CheapExpr[Unit]): List[Matchless.BoolExpr[Unit]] =
+    def loopCheap(
+        cheap: Matchless.CheapExpr[Unit]
+    ): List[Matchless.BoolExpr[Unit]] =
       cheap match {
         case Matchless.GetEnumElement(arg, _, _, _, _) =>
           loopCheap(arg)
@@ -288,7 +292,9 @@ class MatchlessRegressionTest extends munit.FunSuite {
           Nil
       }
 
-    def loopBool(boolExpr: Matchless.BoolExpr[Unit]): List[Matchless.BoolExpr[Unit]] = {
+    def loopBool(
+        boolExpr: Matchless.BoolExpr[Unit]
+    ): List[Matchless.BoolExpr[Unit]] = {
       val nested =
         boolExpr match {
           case Matchless.Compare(_, left, _, right) =>
@@ -300,7 +306,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
           case Matchless.CheckVariantSet(expr, _, _, _) =>
             loopCheap(expr)
           case v: Matchless.StringTest[Unit] => v.inputs.flatMap(loopExpr)
-          case Matchless.SetMut(_, expr) =>
+          case Matchless.SetMut(_, expr)     =>
             loopExpr(expr)
           case Matchless.LetBool(_, value, in) =>
             loopExpr(value) ++ loopBool(in)
@@ -334,10 +340,11 @@ class MatchlessRegressionTest extends munit.FunSuite {
         case Matchless.Always(cond, thenExpr) =>
           loopBool(cond) ++ loopExpr(thenExpr)
         case v: Matchless.StringSlice[Unit] => v.inputs.flatMap(loopExpr)
-        case Matchless.PrevNat(of) =>
+        case Matchless.PrevNat(of)          =>
           loopExpr(of)
         case Matchless.MakeEnum(_, _, _) | Matchless.MakeStruct(_) |
-            Matchless.ZeroNat | Matchless.SuccNat | (_: Matchless.CheapExpr[Unit]) =>
+            Matchless.ZeroNat | Matchless.SuccNat |
+            (_: Matchless.CheapExpr[Unit]) =>
           Nil
       }
 
@@ -364,7 +371,9 @@ def box_more[a](n: Nat, b: Box[a]) -> Nat:
     }
   }
 
-  test("issue 2813: grouped polymorphic tail calls become a while after erasure") {
+  test(
+    "issue 2813: grouped polymorphic tail calls become a while after erasure"
+  ) {
     TestUtils.checkMatchless("""
 struct Box[a](value: a)
 
@@ -427,7 +436,8 @@ def wide(bias: Int, items: List[Int]) -> Int:
 
 main = wide
 """) { binds =>
-      val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("wide"))
+      val expr =
+        binds(TestUtils.testPackage).toMap.apply(Identifier.Name("wide"))
       assertEquals(countWhileExprs(expr), 1, expr.toString)
       assertEquals(countSelfRecursiveCalls(expr), 0, expr.toString)
     }
@@ -482,7 +492,9 @@ main = (count, keep)
     assertEquals(fold(ml"(str/slice !2 str/zero nil)"), None)
   }
 
-  test("string fold count analysis is stack safe and rejects hidden reads and writes") {
+  test(
+    "string fold count analysis is stack safe and rejects hidden reads and writes"
+  ) {
     val n = Matchless.LocalAnonMut(1L)
     val inc = ml"(Bosatsu.Predef/add $n 1)"
     def canCount(test: Matchless.BoolExpr[Unit]): Boolean = {
@@ -561,9 +573,14 @@ def branch_blowup(args: L) -> Nat:
   }
 
   private def evaluateClosed(expr: Expr[Unit]): Value =
-    ToValue.traverse(List(expr))((_, _, _) => fail("unexpected global")).head.value
+    ToValue
+      .traverse(List(expr))((_, _, _) => fail("unexpected global"))
+      .head
+      .value
 
-  test("cursor substitutions preserve closure slots, parameter references and fresh outputs") {
+  test(
+    "cursor substitutions preserve closure slots, parameter references and fresh outputs"
+  ) {
     val fn = ml"""
       (fn [start] {:captures [s]}
         (let-mut [!0]
@@ -579,7 +596,10 @@ def branch_blowup(args: L) -> Nat:
         (let [s "a👋"]
           (let-mut [!0] (do (set! !0 str/zero) [$expr (str/slice s !0 nil)])))
       """
-      assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("a👋")))
+      assertEquals(
+        evaluateClosed(program),
+        Value.Tuple(Value.Str("👋"), Value.Str("a👋"))
+      )
     }
     val name = Identifier.Name("stop")
     val slice = ml"(str/slice s %7 stop)"
@@ -588,10 +608,15 @@ def branch_blowup(args: L) -> Nat:
     assert(Expr.referencesLocalAnon(slice, 7L))
     assert(BoolExpr.referencesBindable(find, name))
     assert(BoolExpr.referencesLocalAnon(find, 7L))
-    assertEquals(ExprAnalysis.allNames(ml"(if $find $slice nil)"), Set[Identifier.Bindable](Identifier.Name("s"), name))
+    assertEquals(
+      ExprAnalysis.allNames(ml"(if $find $slice nil)"),
+      Set[Identifier.Bindable](Identifier.Name("s"), name)
+    )
   }
 
-  test("private cursor programs compile and execute long conjunctions without recursion") {
+  test(
+    "private cursor programs compile and execute long conjunctions without recursion"
+  ) {
     val step = mlBool"""(str/find? :prefix "abc" str/zero nil "a" nil !1)"""
     val last = mlBool"""(str/find? :suffix "abc" !1 nil "bc" nil nil)"""
     val checks = (0 until 20000).foldLeft[BoolExpr[Unit]](last) { (rest, _) =>
@@ -601,7 +626,9 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(evaluateClosed(program), Value.VInt(1))
   }
 
-  test("private character and ordinary mutable cells use the general evaluator") {
+  test(
+    "private character and ordinary mutable cells use the general evaluator"
+  ) {
     val ch = ml"""
       (if (let-mut [!0]
             (and (str/next? :advance "👋" str/zero !0 nil)
@@ -632,7 +659,9 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(evaluateClosed(expr), Value.Str("b"))
   }
 
-  test("ill-typed cursor inputs in raw Matchless have descriptive interpreter errors") {
+  test(
+    "ill-typed cursor inputs in raw Matchless have descriptive interpreter errors"
+  ) {
     def check(expr: Expr[Unit], message: String): Unit = {
       val error = intercept[RuntimeException](evaluateClosed(expr))
       assert(error.getMessage.contains(message), error.getMessage)
@@ -661,11 +690,16 @@ def branch_blowup(args: L) -> Nat:
           (do (set! !0 7) (set! !1 8)
               (if (and $miss (set! !0 9)) nil [!0 !1])))
       """
-      assertEquals(evaluateClosed(program), Value.Tuple(Value.VInt(7), Value.VInt(8)))
+      assertEquals(
+        evaluateClosed(program),
+        Value.Tuple(Value.VInt(7), Value.VInt(8))
+      )
     }
   }
 
-  test("cursor reads precede writes and captures preserve code point boundaries") {
+  test(
+    "cursor reads precede writes and captures preserve code point boundaries"
+  ) {
     val program = ml"""
       (let [s "a👋b"]
         (let-mut [!0 !1 !2 !3]
@@ -676,7 +710,10 @@ def branch_blowup(args: L) -> Nat:
             [!2 (str/slice s !0 !3) (str/slice s !1 nil)]
             nil)))
     """
-    assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("b"), Value.Str("b")))
+    assertEquals(
+      evaluateClosed(program),
+      Value.Tuple(Value.Str("👋"), Value.Str("b"), Value.Str("b"))
+    )
     val empty = ml"""
       (let [s "👋"]
         (let-mut [!0 !1]
@@ -684,10 +721,15 @@ def branch_blowup(args: L) -> Nat:
                    (str/find? :anywhere s !0 !0 "" !0 !1))
               [(str/slice s str/zero !0) (str/slice s !1 nil)] nil)))
     """
-    assertEquals(evaluateClosed(empty), Value.Tuple(Value.Str("👋"), Value.Str("")))
+    assertEquals(
+      evaluateClosed(empty),
+      Value.Tuple(Value.Str("👋"), Value.Str(""))
+    )
   }
 
-  test("anchored searches honor both bounds and exact steps can start inside a string") {
+  test(
+    "anchored searches honor both bounds and exact steps can start inside a string"
+  ) {
     val program = ml"""
       (let [s "a👋b"]
         (let-mut [!0 !1 !2 !3]
@@ -699,11 +741,15 @@ def branch_blowup(args: L) -> Nat:
             [(str/slice s !2 !0) (str/slice s str/zero !3) !1]
             nil)))
     """
-    assertEquals(evaluateClosed(program),
-      Value.Tuple(Value.Str("👋b"), Value.Str("a"), Value.Str("b")))
+    assertEquals(
+      evaluateClosed(program),
+      Value.Tuple(Value.Str("👋b"), Value.Str("a"), Value.Str("b"))
+    )
   }
 
-  test("private cursor slots can advance in place and preserve a capture on failure") {
+  test(
+    "private cursor slots can advance in place and preserve a capture on failure"
+  ) {
     val fn = ml"""
       (fn [s]
         (let-mut [!0]
@@ -719,8 +765,13 @@ def branch_blowup(args: L) -> Nat:
     """
     val run = evaluateClosed(fn).asFn
     def check(s: String, hit: Boolean, capture: String): Unit =
-      assertEquals(run(NonEmptyList.one(Value.Str(s))),
-        Value.Tuple(evaluateClosed(if (hit) ml"true" else ml"false"), Value.Str(capture)))
+      assertEquals(
+        run(NonEmptyList.one(Value.Str(s))),
+        Value.Tuple(
+          evaluateClosed(if (hit) ml"true" else ml"false"),
+          Value.Str(capture)
+        )
+      )
     check("a👋x=yb", true, "x=y")
     check("a", false, "#")
     check("a👋xb", false, "x")
@@ -734,15 +785,29 @@ def branch_blowup(args: L) -> Nat:
     assert(!Expr.readsMutable(ml"(when $writes nil)"))
     assert(!Expr.hasSideEffect(reads))
     assert(Expr.readsMutable(ml"(when $reads nil)"))
-    assert(Syntax.tryMlBool("""(str/find? :anywhere s str/zero nil "x" !0 !0)""").isFailure)
+    assert(
+      Syntax
+        .tryMlBool("""(str/find? :anywhere s str/zero nil "x" !0 !0)""")
+        .isFailure
+    )
     assert(Syntax.tryMlBool("(str/next? :advance s str/zero !1 !1)").isFailure)
-    assert(Syntax.tryMlBool("(str/find? :prefix s str/zero nil x nil nil)").isFailure)
-    assert(Syntax.tryMlBool("""(str/find? :unknown s str/zero nil "x" nil nil)""").isFailure)
-    assert(Syntax.tryMlBool("(str/next? :unknown s str/zero nil nil)").isFailure)
+    assert(
+      Syntax.tryMlBool("(str/find? :prefix s str/zero nil x nil nil)").isFailure
+    )
+    assert(
+      Syntax
+        .tryMlBool("""(str/find? :unknown s str/zero nil "x" nil nil)""")
+        .isFailure
+    )
+    assert(
+      Syntax.tryMlBool("(str/next? :unknown s str/zero nil nil)").isFailure
+    )
     assert(Syntax.tryMlBool("(cursor/= !0 !1)").isFailure)
   }
 
-  test("stability is stack safe and distinguishes cell binders, targets and reads") {
+  test(
+    "stability is stack safe and distinguishes cell binders, targets and reads"
+  ) {
     val cell = LocalAnonMut(0L)
     val pure = nestedLetMut(20000)
     assert(Expr.isStable(pure))
@@ -833,12 +898,15 @@ def branch_blowup(args: L) -> Nat:
     }
   }
 
-  test("lambdaDemand lists the parameters that a closure of the body only calls") {
+  test(
+    "lambdaDemand lists the parameters that a closure of the body only calls"
+  ) {
     def called(fn: Expr[Unit]): List[(Int, List[Int])] =
       fn match {
         case lam: Matchless.Lambda[Unit] =>
-          ParamDemand.lambdaDemand(lam).calledCaptures.map { case (param, calls) =>
-            (param, calls.sorted)
+          ParamDemand.lambdaDemand(lam).calledCaptures.map {
+            case (param, calls) =>
+              (param, calls.sorted)
           }
         case other => fail(s"expected a lambda, found: $other")
       }
@@ -874,7 +942,9 @@ def branch_blowup(args: L) -> Nat:
     // a function that the closure passes on, returns or captures again has
     // to exist as a value
     assertEquals(
-      called(ml"(fn [f] (Helper/run (fn [i] {:captures [f]} (Helper/pair (slot-0 i) slot-0))))"),
+      called(
+        ml"(fn [f] (Helper/run (fn [i] {:captures [f]} (Helper/pair (slot-0 i) slot-0))))"
+      ),
       Nil
     )
     assertEquals(
@@ -898,7 +968,9 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(called(ml"(fn [f a] (Helper/run (f a)))"), Nil)
   }
 
-  test("inlining keeps a recursive name distinct from a capture and argument of the same name") {
+  test(
+    "inlining keeps a recursive name distinct from a capture and argument of the same name"
+  ) {
     val fn = ml"""
       (fn self [n] {:captures [self]}
         (if (= n 0) slot-0 (self 0)))
@@ -930,7 +1002,8 @@ def branch_blowup(args: L) -> Nat:
   }
 
   test("a computed nat predecessor operand runs exactly once when inlined") {
-    val prev = ml"(nat/prev (do (set! !0 (if (= !0 0) 1 2)) (nat/succ nat/zero)))"
+    val prev =
+      ml"(nat/prev (do (set! !0 (if (= !0 0) 1 2)) (nat/succ nat/zero)))"
     val fn = ml"(fn [n] (if (nat/zero? n) n nat/zero))"
     val inlined = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(prev))
     val program = ml"(let-mut [!0] (do (set! !0 0) (let [x $inlined] !0)))"
@@ -940,7 +1013,9 @@ def branch_blowup(args: L) -> Nat:
     assertEquals(evaluateClosed(program), Value.VInt(1))
   }
 
-  test("comparison lowering reads the left operand before a right operand write") {
+  test(
+    "comparison lowering reads the left operand before a right operand write"
+  ) {
     given Order[Unit] = Order.fromOrdering
     var id = 0L
     val fresh = Eval.always {
@@ -948,13 +1023,16 @@ def branch_blowup(args: L) -> Nat:
       id
     }
     val compiler = new PatternCompiler[Eval, Unit]((), (_, _) => None, fresh)
-    val result = compiler.lowerBooleanCompare(
-      BuiltinCompareDomain.IntDomain,
-      ml"!0",
-      CompareRel.Lt,
-      ml"(do (set! !0 2) 2)"
-    ).value
-    val program = ml"(let-mut [!0] (do (set! !0 1) (let [b $result] (if b !0 0))))"
+    val result = compiler
+      .lowerBooleanCompare(
+        BuiltinCompareDomain.IntDomain,
+        ml"!0",
+        CompareRel.Lt,
+        ml"(do (set! !0 2) 2)"
+      )
+      .value
+    val program =
+      ml"(let-mut [!0] (do (set! !0 1) (let [b $result] (if b !0 0))))"
     assertEquals(evaluateClosed(program), Value.VInt(2))
   }
 
@@ -1031,7 +1109,9 @@ def branch_blowup(args: L) -> Nat:
 
     val evaluated =
       ToValue
-        .traverse(Vector(trueIf, falseIf))((_, _, _) => Eval.now(Value.UnitValue))
+        .traverse(Vector(trueIf, falseIf))((_, _, _) =>
+          Eval.now(Value.UnitValue)
+        )
         .map(_.value)
 
     assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(4)))
@@ -1118,7 +1198,9 @@ def branch_blowup(args: L) -> Nat:
 
     val evaluated =
       ToValue
-        .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
+        .traverse[Vector, Unit](evalExprs)((_, _, _) =>
+          Eval.now(Value.UnitValue)
+        )
         .map(_.value)
     assertEquals(evaluated, Vector(Value.VInt(1), Value.VInt(0)))
   }
@@ -1133,7 +1215,9 @@ def branch_blowup(args: L) -> Nat:
 
     val evaluated =
       ToValue
-        .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
+        .traverse[Vector, Unit](evalExprs)((_, _, _) =>
+          Eval.now(Value.UnitValue)
+        )
         .map(_.value)
     assertEquals(
       evaluated,
@@ -1158,8 +1242,9 @@ main = observe
 
       assert(
         bools.exists {
-          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
-          case _                                                             => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) =>
+            true
+          case _ => false
         },
         expr.toString
       )
@@ -1190,7 +1275,13 @@ main = observe
       val expr = byName(Identifier.Name("observe"))
       val compare =
         collectBoolExprs(expr).collectFirst {
-          case c @ Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Ne, _) => c
+          case c @ Compare(
+                BuiltinCompareDomain.IntDomain,
+                _,
+                CompareRel.Ne,
+                _
+              ) =>
+            c
         }
 
       def isMemoizedOperand(
@@ -1202,7 +1293,9 @@ main = observe
         }
 
       compare match {
-        case Some(Matchless.Compare(BuiltinCompareDomain.IntDomain, left, _, right)) =>
+        case Some(
+              Matchless.Compare(BuiltinCompareDomain.IntDomain, left, _, right)
+            ) =>
           assert(isMemoizedOperand(left), expr.toString)
           assert(isMemoizedOperand(right), expr.toString)
         case _ =>
@@ -1257,15 +1350,22 @@ main = (go, pick, same_twice, all_same)
       val goBools = collectBoolExprs(go)
       assert(
         goBools.exists {
-          case Compare(BuiltinCompareDomain.Float64Domain, _, CompareRel.Gt, _) => true
-          case _                                                                => false
+          case Compare(
+                BuiltinCompareDomain.Float64Domain,
+                _,
+                CompareRel.Gt,
+                _
+              ) =>
+            true
+          case _ => false
         },
         go.toString
       )
       assert(
         goBools.exists {
-          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
-          case _                                                             => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) =>
+            true
+          case _ => false
         },
         go.toString
       )
@@ -1274,8 +1374,14 @@ main = (go, pick, same_twice, all_same)
       val pick = byName(Identifier.Name("pick"))
       assert(
         collectBoolExprs(pick).exists {
-          case Compare(BuiltinCompareDomain.Float64Domain, _, CompareRel.Gt, _) => true
-          case _                                                                => false
+          case Compare(
+                BuiltinCompareDomain.Float64Domain,
+                _,
+                CompareRel.Gt,
+                _
+              ) =>
+            true
+          case _ => false
         },
         pick.toString
       )
@@ -1284,8 +1390,9 @@ main = (go, pick, same_twice, all_same)
       val sameTwice = byName(Identifier.Name("same_twice"))
       assert(
         collectBoolExprs(sameTwice).exists {
-          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
-          case _                                                             => false
+          case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) =>
+            true
+          case _ => false
         },
         sameTwice.toString
       )
@@ -1312,8 +1419,9 @@ main = three
       assert(readsComparisonVariant(three), three.toString)
       assert(
         !collectBoolExprs(three).exists {
-          case Matchless.Compare(BuiltinCompareDomain.IntDomain, _, _, _) => true
-          case _                             => false
+          case Matchless.Compare(BuiltinCompareDomain.IntDomain, _, _, _) =>
+            true
+          case _ => false
         },
         three.toString
       )
@@ -1324,7 +1432,9 @@ main = three
   private val addOne = ml"(Bosatsu.Predef/add a 1)"
   // The values a program of the Int locals a and b has for every way the two
   // can compare. The pass must not change any of them.
-  private def valuesOverIntPairs(program: Matchless.Expr[Unit]): Vector[Value] = {
+  private def valuesOverIntPairs(
+      program: Matchless.Expr[Unit]
+  ): Vector[Value] = {
     val fn = ml"(fn [a b] $program)"
     val inputs = Vector(ml"-1", ml"0", ml"1")
     val calls = for {
@@ -1336,13 +1446,14 @@ main = three
       .traverse[Vector, Unit](calls) {
         case (_, PackageName.PredefName, Identifier.Name("cmp_Int")) =>
           Eval.now(Value.FnValue {
-            case NonEmptyList(left, right :: Nil) => PredefImpl.cmp_Int(left, right)
-            case other                            => fail(s"cmp_Int takes two arguments: $other")
+            case NonEmptyList(left, right :: Nil) =>
+              PredefImpl.cmp_Int(left, right)
+            case other => fail(s"cmp_Int takes two arguments: $other")
           })
         case (_, PackageName.PredefName, Identifier.Name("add")) =>
           Eval.now(Value.FnValue {
             case NonEmptyList(left, right :: Nil) => PredefImpl.add(left, right)
-            case other                            => fail(s"add takes two arguments: $other")
+            case other => fail(s"add takes two arguments: $other")
           })
         case (_, pack, name) =>
           fail(s"unexpected global $pack::$name")
@@ -1357,7 +1468,8 @@ main = three
   ): Unit = {
     given Order[Unit] = Order.fromOrdering
     assertEquals(TestComparisonsDirectly.testComparisonsDirectly(before), after)
-    if (closed) assertEquals(valuesOverIntPairs(after), valuesOverIntPairs(before))
+    if (closed)
+      assertEquals(valuesOverIntPairs(after), valuesOverIntPairs(before))
   }
 
   test("a comparison that is only tested becomes relations of its operands") {
@@ -1449,7 +1561,8 @@ main = three
       val program = ml"(if $test 1 0)"
       assertEquals(evaluateClosed(program), Value.VInt(1))
       assertEquals(
-        SimplifyKnownConditions.simplifyKnownConditions(program, CleanupPhase.Local),
+        SimplifyKnownConditions
+          .simplifyKnownConditions(program, CleanupPhase.Local),
         ml"1"
       )
     }
@@ -1479,11 +1592,20 @@ main = three
     // UTF-16 code unit order reverses this pair.
     val inputs = List(
       (BuiltinCompareDomain.StringDomain, ml""""x\ue000"""", ml""""x𐀀""""),
-      (BuiltinCompareDomain.CharDomain, ml"""(char "\ue000")""", ml"""(char "𐀀")""")
+      (
+        BuiltinCompareDomain.CharDomain,
+        ml"""(char "\ue000")""",
+        ml"""(char "𐀀")"""
+      )
     )
     inputs.foreach { case (domain, low, high) =>
       CompareRel.values.foreach { rel =>
-        val cond = Compare(domain, Local(Identifier.Name("a")), rel, Local(Identifier.Name("b")))
+        val cond = Compare(
+          domain,
+          Local(Identifier.Name("a")),
+          rel,
+          Local(Identifier.Name("b"))
+        )
         val fn = ml"(fn [a b] (if $cond 1 0))"
         def check(left: Expr[Unit], right: Expr[Unit], cmp: Int): Unit =
           assertEquals(
@@ -1526,10 +1648,14 @@ main = three
       ml"(cond (int/< a b) 1 (int/= a b) 2 :else 3)"
     )
 
-    kept.foreach(program => assertTestsDirectly(program, program, closed = false))
+    kept.foreach(program =>
+      assertTestsDirectly(program, program, closed = false)
+    )
   }
 
-  test("nested tests of one comparison that reach two results are one relation") {
+  test(
+    "nested tests of one comparison that reach two results are one relation"
+  ) {
     // LT -> 1, EQ -> 1, GT -> 2
     assertTestsDirectly(
       ml"(cond (int/< a b) 1 (int/= a b) 1 :else 2)",
@@ -1649,21 +1775,22 @@ main = three
 
     // total_i is total_(i - 1) plus one when a is above i - 100
     val (before, after) =
-      (count to 1 by -1).foldLeft((total(count): Matchless.Expr[Unit], total(count): Matchless.Expr[Unit])) {
-        case ((before, after), i) =>
-          val result = Identifier.Name(s"total$i")
-          val comparison = Matchless.LocalAnon(i.toLong)
-          val limit = Matchless.Literal(Lit.fromInt(i - 100))
-          val byTag = mlBool"(variant? $comparison 2 [0 0 0])"
-          val directly = mlBool"(int/> a $limit)"
-          (
-            Matchless.Let(
-              Left(comparison),
-              ml"(Bosatsu.Predef/cmp_Int a $limit)",
-              Matchless.Let(Right(result), step(i, byTag), before)
-            ),
-            Matchless.Let(Right(result), step(i, directly), after)
-          )
+      (count to 1 by -1).foldLeft(
+        (total(count): Matchless.Expr[Unit], total(count): Matchless.Expr[Unit])
+      ) { case ((before, after), i) =>
+        val result = Identifier.Name(s"total$i")
+        val comparison = Matchless.LocalAnon(i.toLong)
+        val limit = Matchless.Literal(Lit.fromInt(i - 100))
+        val byTag = mlBool"(variant? $comparison 2 [0 0 0])"
+        val directly = mlBool"(int/> a $limit)"
+        (
+          Matchless.Let(
+            Left(comparison),
+            ml"(Bosatsu.Predef/cmp_Int a $limit)",
+            Matchless.Let(Right(result), step(i, byTag), before)
+          ),
+          Matchless.Let(Right(result), step(i, directly), after)
+        )
       }
 
     assertTestsDirectly(before, after, closed = true)
@@ -1674,7 +1801,11 @@ main = three
     val intTwo = ml"2"
     val intThree = ml"3"
     // `length` bindings, five nodes each, around `last`
-    def chain(firstId: Long, length: Int, last: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
+    def chain(
+        firstId: Long,
+        length: Int,
+        last: Matchless.Expr[Unit]
+    ): Matchless.Expr[Unit] =
       (0 until length).foldRight(last) { (i, in) =>
         Matchless.Let(Left(Matchless.LocalAnon(firstId + i)), addOne, in)
       }
@@ -1708,7 +1839,9 @@ main = three
       // small results of different sizes
       threeWay(intTwo, addOne, intThree)
     )
-    kept.foreach(program => assertTestsDirectly(program, program, closed = true))
+    kept.foreach(program =>
+      assertTestsDirectly(program, program, closed = true)
+    )
   }
 
   test("foldNodesWhile visits no node once its condition fails") {
@@ -1724,7 +1857,9 @@ main = three
     assertEquals(count(0), 0)
   }
 
-  test("a comparison imported through an alias is tested directly once inlining names it") {
+  test(
+    "a comparison imported through an alias is tested directly once inlining names it"
+  ) {
     given Order[Unit] = Order.fromOrdering
     val helperPack = PackageName.parts("Compare", "Alias", "Helper")
     val callerPack = PackageName.parts("Compare", "Alias", "Caller")
@@ -1766,9 +1901,12 @@ main = three
   }
 
   Platform.onJvm(
-    test("deep TypedExpr non-rec let chains lower to Matchless without stack overflow") {
+    test(
+      "deep TypedExpr non-rec let chains lower to Matchless without stack overflow"
+    ) {
       val depth = sys.props.get("repro.typedLetDepth").fold(10000)(_.toInt)
-      val stackBytes = sys.props.get("repro.stackBytes").fold(96L * 1024L)(_.toLong)
+      val stackBytes =
+        sys.props.get("repro.stackBytes").fold(96L * 1024L)(_.toLong)
       assertMatchlessFromLetNoStackOverflow(nestedTypedLet(depth), stackBytes)
     }
   )
@@ -1783,7 +1921,8 @@ main = three
     val selector = LocalAnon(0L)
     val family = List.fill(4)(0)
     def arm(id: Int): Expr[Scope] = {
-      val ref = Global(new Scope(id), PackageName.PredefName, Identifier.Name("f"))
+      val ref =
+        Global(new Scope(id), PackageName.PredefName, Identifier.Name("f"))
       val local = LocalAnon(1L)
       Let(Left(local), ref, local)
     }
@@ -1846,7 +1985,9 @@ main = three
 
     val evaluated =
       ToValue
-        .traverse[Vector, Unit](evalExprs)((_, _, _) => Eval.now(Value.UnitValue))
+        .traverse[Vector, Unit](evalExprs)((_, _, _) =>
+          Eval.now(Value.UnitValue)
+        )
         .map(_.value)
     assertEquals(
       evaluated,

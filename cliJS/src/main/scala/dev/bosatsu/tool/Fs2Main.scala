@@ -4,6 +4,7 @@ import cats.effect.{ExitCode => ceExitCode, IO, IOApp}
 import scala.concurrent.duration.Duration
 
 object Fs2Main extends IOApp {
+
   /** Disable the runtime's CPU starvation check while the CLI runs. */
   override def runtimeConfig =
     super.runtimeConfig.copy(cpuStarvationCheckInitialDelay = Duration.Inf)

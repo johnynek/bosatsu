@@ -17,10 +17,14 @@ class LibraryLockerTest extends munit.FunSuite {
   private val module = MemoryMain[ErrorOr]
   private val platform = module.platformIO
 
-  private def path(raw: String): Path = Chain.fromSeq(raw.split("/", -1).toIndexedSeq)
+  private def path(raw: String): Path =
+    Chain.fromSeq(raw.split("/", -1).toIndexedSeq)
 
   /** A release as a remote would serve it, at a `memory:` URI. */
-  private final case class Lib(built: LibraryInspectionFixtures.Built, library: proto.Library) {
+  final private case class Lib(
+      built: LibraryInspectionFixtures.Built,
+      library: proto.Library
+  ) {
     val bytes: Bytes = Bytes.fromMessage(library)
     val digests: LibraryDigests = LibraryDigests.ofBytes(bytes)
     def name: Name = built.name
@@ -31,11 +35,17 @@ class LibraryLockerTest extends munit.FunSuite {
     def uri: String = MemoryMain.memoryUriPrefix + file
     def descriptor: proto.LibDescriptor =
       proto.LibDescriptor(Some(version.toProto), digests.idents, List(uri))
-    def edge: proto.LibDependency = proto.LibDependency(name.name, Some(descriptor))
+    def edge: proto.LibDependency =
+      proto.LibDependency(name.name, Some(descriptor))
     def casFile: Path =
-      CasPath.of(platform, casDir, Algo.WithAlgo(Algo.blake3Algo, digests.blake3))
+      CasPath.of(
+        platform,
+        casDir,
+        Algo.WithAlgo(Algo.blake3Algo, digests.blake3)
+      )
 
-    /** Asked for by its hashes, or with none so that the first read is trusted. */
+    /** Asked for by its hashes, or with none so that the first read is trusted.
+      */
     def wanted(pinned: Boolean): WantedLibrary =
       WantedLibrary(
         name,
@@ -44,13 +54,14 @@ class LibraryLockerTest extends munit.FunSuite {
         if (pinned) digests.hashes.toList else Nil
       )
 
-    def mapLibrary(fn: proto.Library => proto.Library): Lib = Lib(built, fn(library))
+    def mapLibrary(fn: proto.Library => proto.Library): Lib =
+      Lib(built, fn(library))
   }
 
   private val casDir: Path = path("store/cas")
 
-  /** `previous` is the release this one was published after: its history
-    * gains the link that publishing writes.
+  /** `previous` is the release this one was published after: its history gains
+    * the link that publishing writes.
     */
   private def lib(
       name: String,
@@ -73,7 +84,9 @@ class LibraryLockerTest extends munit.FunSuite {
         publicDependencies = exports.map(_.edge),
         privateDependencies = deps.map(_.edge),
         history = previous.map { older =>
-          older.library.history.getOrElse(proto.LibHistory()).nextHistory(older.descriptor, version)
+          older.library.history
+            .getOrElse(proto.LibHistory())
+            .nextHistory(older.descriptor, version)
         }
       )
     )
@@ -137,8 +150,10 @@ class LibraryLockerTest extends munit.FunSuite {
       core: Option[Lib],
       previous: Option[LibraryLock]
   ): Either[LockError, (MemoryMain.State, LibraryLock)] =
-    LibraryLocker.lock(platform, request(wanted, core, previous)).run(from) match {
-      case Left(error)            => fail(s"the platform failed: ${error.getMessage}")
+    LibraryLocker
+      .lock(platform, request(wanted, core, previous))
+      .run(from) match {
+      case Left(error) => fail(s"the platform failed: ${error.getMessage}")
       case Right((after, result)) => result.map(after -> _)
     }
 
@@ -150,26 +165,40 @@ class LibraryLockerTest extends munit.FunSuite {
   ): Either[String, (MemoryMain.State, LibraryLock)] =
     lockResult(from, wanted, core, previous).leftMap(_.message)
 
-  private def locked(from: MemoryMain.State, wanted: WantedLibrary*): LibraryLock =
+  private def locked(
+      from: MemoryMain.State,
+      wanted: WantedLibrary*
+  ): LibraryLock =
     lockIn(from, wanted.toList, None, None).fold(fail(_), _._2)
 
-  private def refusal(from: MemoryMain.State, wanted: WantedLibrary*): LockError =
-    lockResult(from, wanted.toList, None, None).fold(identity, got => fail(got._2.render))
+  private def refusal(
+      from: MemoryMain.State,
+      wanted: WantedLibrary*
+  ): LockError =
+    lockResult(from, wanted.toList, None, None)
+      .fold(identity, got => fail(got._2.render))
 
   private def refused(from: MemoryMain.State, wanted: WantedLibrary*): String =
     refusal(from, wanted*).message
 
   private val history = StandInEvidence.History
 
-  test("the newest release of a major version answers every edge, shown compatible by its history") {
+  test(
+    "the newest release of a major version answers every edge, shown compatible by its history"
+  ) {
     val needs10 = user(dep10)
     val needs11 = other(dep11)
     val served = remote(dep10, dep101, dep11, needs10, needs11)
-    val wanted = List(needs10.wanted(pinned = true), needs11.wanted(pinned = false))
+    val wanted =
+      List(needs10.wanted(pinned = true), needs11.wanted(pinned = false))
 
-    val (after, lock) = lockIn(served, wanted, None, None).fold(fail(_), identity)
+    val (after, lock) =
+      lockIn(served, wanted, None, None).fold(fail(_), identity)
 
-    assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "other_1", "user_1"))
+    assertEquals(
+      lock.libraries.keys.toList.map(_.text),
+      List("dep_1", "other_1", "user_1")
+    )
     assertEquals(
       lock.libraries(dep11.key),
       LockedLibrary(
@@ -184,11 +213,27 @@ class LibraryLockerTest extends munit.FunSuite {
     )
     assertEquals(
       lock.libraries(needs10.key),
-      LockedLibrary(needs10.name, needs10.version, needs10.digests, List(needs10.uri), List(dep11.key), Nil, Nil)
+      LockedLibrary(
+        needs10.name,
+        needs10.version,
+        needs10.digests,
+        List(needs10.uri),
+        List(dep11.key),
+        Nil,
+        Nil
+      )
     )
     assertEquals(
       lock.libraries(needs11.key),
-      LockedLibrary(needs11.name, needs11.version, needs11.digests, List(needs11.uri), Nil, List(dep11.key), Nil)
+      LockedLibrary(
+        needs11.name,
+        needs11.version,
+        needs11.digests,
+        List(needs11.uri),
+        Nil,
+        List(dep11.key),
+        Nil
+      )
     )
     assertEquals(lock.core, None)
     // The request is copied as it was made: no hash is added to it.
@@ -197,20 +242,41 @@ class LibraryLockerTest extends munit.FunSuite {
     // Every release read is kept by both hashes, including the one the walk
     // read on the way from 1.1.0 back to 1.0.0.
     List(dep10, dep101, dep11, needs10, needs11).foreach { read =>
-      assertEquals(after.get(read.casFile), Some(Right(MemoryMain.FileContent.Bytes(read.bytes))))
-      val bySha256 = CasPath.of(platform, casDir, Algo.WithAlgo(Algo.sha256Algo, read.digests.sha256))
-      assertEquals(after.get(bySha256), Some(Right(MemoryMain.FileContent.Bytes(read.bytes))))
+      assertEquals(
+        after.get(read.casFile),
+        Some(Right(MemoryMain.FileContent.Bytes(read.bytes)))
+      )
+      val bySha256 = CasPath.of(
+        platform,
+        casDir,
+        Algo.WithAlgo(Algo.sha256Algo, read.digests.sha256)
+      )
+      assertEquals(
+        after.get(bySha256),
+        Some(Right(MemoryMain.FileContent.Bytes(read.bytes)))
+      )
     }
 
     // Locking again gives the same bytes: with the old lock, from the store
     // alone, and from the remote alone.
     val again = lockIn(after, wanted, None, Some(lock)).fold(fail(_), _._2)
     assertEquals(again.render, lock.render)
-    val offline = MemoryMain.State.empty.withDir(path("store")).flatMap { empty =>
-      after.get(path("store")).collect { case Left(store) => empty.copy(children = empty.children.updated("store", Left(store))) }
-    }.getOrElse(fail("no store"))
-    assertEquals(lockIn(offline, wanted, None, Some(lock)).map(_._2.render), Right(lock.render))
-    assertEquals(lockIn(served, wanted, None, Some(lock)).map(_._2.render), Right(lock.render))
+    val offline = MemoryMain.State.empty
+      .withDir(path("store"))
+      .flatMap { empty =>
+        after.get(path("store")).collect { case Left(store) =>
+          empty.copy(children = empty.children.updated("store", Left(store)))
+        }
+      }
+      .getOrElse(fail("no store"))
+    assertEquals(
+      lockIn(offline, wanted, None, Some(lock)).map(_._2.render),
+      Right(lock.render)
+    )
+    assertEquals(
+      lockIn(served, wanted, None, Some(lock)).map(_._2.render),
+      Right(lock.render)
+    )
 
     // Without the old lock nothing pins `other`, so it has to be read again.
     assertEquals(
@@ -221,18 +287,37 @@ class LibraryLockerTest extends munit.FunSuite {
 
   test("a release that changed under a lock is not trusted again") {
     val before = other(dep11)
-    val replaced = before.mapLibrary(_.copy(repoUri = "https://example.com/replaced"))
+    val replaced =
+      before.mapLibrary(_.copy(repoUri = "https://example.com/replaced"))
     assertNotEquals(before.digests, replaced.digests)
     val wanted = before.wanted(pinned = false)
     val lock = locked(remote(dep11, before), wanted)
 
-    val message = lockIn(remote(dep11, replaced), List(wanted), None, Some(lock))
-      .fold(identity, got => fail(got._2.render))
-    assert(message.startsWith("cannot read other 1.0.0, which is wanted:\n  memory:remote/other-1.0.0"), message)
-    assert(message.contains(": not the release the existing lock holds (blake3 pin mismatch"), message)
-    assert(message.contains(s"expected ${before.digests.blake3.hex}, actual ${replaced.digests.blake3.hex}"), message)
+    val message =
+      lockIn(remote(dep11, replaced), List(wanted), None, Some(lock))
+        .fold(identity, got => fail(got._2.render))
     assert(
-      message.endsWith("; if it was replaced on purpose, delete the lock and lock again"),
+      message.startsWith(
+        "cannot read other 1.0.0, which is wanted:\n  memory:remote/other-1.0.0"
+      ),
+      message
+    )
+    assert(
+      message.contains(
+        ": not the release the existing lock holds (blake3 pin mismatch"
+      ),
+      message
+    )
+    assert(
+      message.contains(
+        s"expected ${before.digests.blake3.hex}, actual ${replaced.digests.blake3.hex}"
+      ),
+      message
+    )
+    assert(
+      message.endsWith(
+        "; if it was replaced on purpose, delete the lock and lock again"
+      ),
       message
     )
     // Doing as it says: without the old lock the replacement is what there is.
@@ -245,17 +330,24 @@ class LibraryLockerTest extends munit.FunSuite {
   test("a release is read from the first URI that gives the pinned bytes") {
     val needs10 = user(dep10)
     val elsewhere = "memory:mirror/user.bosatsu_lib"
-    val wanted = needs10.wanted(pinned = true).copy(
-      // Nothing is asked of the last one once `elsewhere` has given the release.
-      uris = NonEmptyList.of(
-        "https://example.com/404/user",
-        "memory:remote/absent",
-        dep10.uri,
-        elsewhere,
-        "memory:remote/after"
+    val wanted = needs10
+      .wanted(pinned = true)
+      .copy(
+        // Nothing is asked of the last one once `elsewhere` has given the release.
+        uris = NonEmptyList.of(
+          "https://example.com/404/user",
+          "memory:remote/absent",
+          dep10.uri,
+          elsewhere,
+          "memory:remote/after"
+        )
       )
-    )
-    val served = remote(dep10).withFile(path("mirror/user.bosatsu_lib"), MemoryMain.FileContent.Bytes(needs10.bytes)).get
+    val served = remote(dep10)
+      .withFile(
+        path("mirror/user.bosatsu_lib"),
+        MemoryMain.FileContent.Bytes(needs10.bytes)
+      )
+      .get
     assertEquals(
       locked(served, wanted).libraries(needs10.key).uris,
       // As asked for, then the rest.
@@ -268,28 +360,47 @@ class LibraryLockerTest extends munit.FunSuite {
       List(
         "cannot read user 1.0.0, which is wanted:",
         "  https://example.com/404/user: 404 Not Found",
-        "  memory:remote/absent: " + nowhere.linesIterator.toList(2).stripPrefix("  memory:remote/absent: "),
+        "  memory:remote/absent: " + nowhere.linesIterator
+          .toList(2)
+          .stripPrefix("  memory:remote/absent: "),
         "  memory:remote/dep-1.0.0.bosatsu_lib: holds dep 1.0.0"
       )
     )
 
     // A wrong pin is a failed read, whatever the URI serves.
-    val wrongPin = needs10.wanted(pinned = true).copy(
-      hashes = List(Algo.WithAlgo(Algo.sha256Algo, dep10.digests.sha256))
-    )
+    val wrongPin = needs10
+      .wanted(pinned = true)
+      .copy(
+        hashes = List(Algo.WithAlgo(Algo.sha256Algo, dep10.digests.sha256))
+      )
     val mismatch = refused(remote(dep10, needs10), wrongPin)
-    assert(mismatch.contains(s"memory:${needs10.file}: sha256 pin mismatch for memory:${needs10.file}"), mismatch)
+    assert(
+      mismatch.contains(
+        s"memory:${needs10.file}: sha256 pin mismatch for memory:${needs10.file}"
+      ),
+      mismatch
+    )
 
     // Bytes that are no library are not one.
-    val garbage = state(needs10.file -> Bytes.fromUTF8String("<html>not found</html>"))
-    assert(refused(garbage, needs10.wanted(pinned = false)).contains("not a Bosatsu library"), refused(garbage, needs10.wanted(pinned = false)))
+    val garbage =
+      state(needs10.file -> Bytes.fromUTF8String("<html>not found</html>"))
+    assert(
+      refused(garbage, needs10.wanted(pinned = false))
+        .contains("not a Bosatsu library"),
+      refused(garbage, needs10.wanted(pinned = false))
+    )
 
     // An edge that says nothing of what it needs cannot be followed.
     val edgeless = needs10.mapLibrary { library =>
-      library.copy(publicDependencies = library.publicDependencies.map(_.copy(desc = None)))
+      library.copy(publicDependencies =
+        library.publicDependencies.map(_.copy(desc = None))
+      )
     }
     assertEquals(
-      refused(remote(edgeless), edgeless.wanted(pinned = true)).linesIterator.toList.last,
+      refused(
+        remote(edgeless),
+        edgeless.wanted(pinned = true)
+      ).linesIterator.toList.last,
       s"  ${edgeless.uri}: missing descriptor for dependency 'dep' of user 1.0.0"
     )
   }
@@ -314,7 +425,10 @@ class LibraryLockerTest extends munit.FunSuite {
       from("file:abs").left.map(_.linesIterator.toList.last),
       Left("  file:abs: names no file")
     )
-    assert(from("file://%zz").left.exists(_.contains("file://%zz: not a URI")), from("file://%zz"))
+    assert(
+      from("file://%zz").left.exists(_.contains("file://%zz: not a URI")),
+      from("file://%zz")
+    )
   }
 
   test("a replacement with no history back to what it replaces is refused") {
@@ -324,7 +438,14 @@ class LibraryLockerTest extends munit.FunSuite {
       user(dep10).wanted(pinned = true),
       other(unlinked).wanted(pinned = true)
     )
-    assertEquals(noPath, LockError.NoHistoryPath(unlinked.identity, dep10.version, unlinked.identity))
+    assertEquals(
+      noPath,
+      LockError.NoHistoryPath(
+        unlinked.identity,
+        dep10.version,
+        unlinked.identity
+      )
+    )
     assertEquals(
       noPath.message,
       "dep 1.1.0 cannot stand in for 1.0.0: its history was followed to 1.1.0, which does not " +
@@ -347,7 +468,9 @@ class LibraryLockerTest extends munit.FunSuite {
     )
   }
 
-  test("a history that names other bytes than the release that was built against is refused") {
+  test(
+    "a history that names other bytes than the release that was built against is refused"
+  ) {
     // Another dep 1.0.0, never the one `user` recorded.
     val impostor = dep(Version(1, 0, 0), "export first\nfirst = 99", None)
     val forged = dep(Version(1, 1, 0), depSource11, Some(impostor))
@@ -358,7 +481,10 @@ class LibraryLockerTest extends munit.FunSuite {
     )
     disagrees match {
       case LockError.HistoryDisagrees(standIn, recorded, at, _) =>
-        assertEquals((standIn, recorded, at), (forged.identity, dep10.version, forged.identity))
+        assertEquals(
+          (standIn, recorded, at),
+          (forged.identity, dep10.version, forged.identity)
+        )
       case notThat => fail(notThat.message)
     }
     val message = disagrees.message
@@ -374,7 +500,9 @@ class LibraryLockerTest extends munit.FunSuite {
     // A link with no hash proves nothing.
     val unpinned = dep11.mapLibrary { library =>
       library.copy(history = library.history.map { links =>
-        links.copy(previousMinor = links.previousMinor.map(_.copy(hashes = Nil)))
+        links.copy(previousMinor =
+          links.previousMinor.map(_.copy(hashes = Nil))
+        )
       })
     }
     val noHash = refusal(
@@ -384,7 +512,11 @@ class LibraryLockerTest extends munit.FunSuite {
     )
     assertEquals(
       noHash,
-      LockError.UnpinnedHistoryLink(unpinned.identity, unpinned.identity, dep101.version)
+      LockError.UnpinnedHistoryLink(
+        unpinned.identity,
+        unpinned.identity,
+        dep101.version
+      )
     )
     assertEquals(
       noHash.message,
@@ -392,22 +524,34 @@ class LibraryLockerTest extends munit.FunSuite {
     )
   }
 
-  test("a history is walked release by release, each read by the hash its link gives") {
+  test(
+    "a history is walked release by release, each read by the hash its link gives"
+  ) {
     val needs10 = user(dep10)
     val needs12 = other(dep12)
-    val wanted = List(needs10.wanted(pinned = true), needs12.wanted(pinned = true))
+    val wanted =
+      List(needs10.wanted(pinned = true), needs12.wanted(pinned = true))
     val served = remote(dep10, dep101, dep11, dep12, needs10, needs12)
 
-    val (after, lock) = lockIn(served, wanted, None, None).fold(fail(_), identity)
+    val (after, lock) =
+      lockIn(served, wanted, None, None).fold(fail(_), identity)
     assertEquals(lock.libraries(dep12.key).version, dep12.version)
-    assertEquals(lock.libraries(dep12.key).standsInFor, List(LockStandIn(dep10.version, history)))
+    assertEquals(
+      lock.libraries(dep12.key).standsInFor,
+      List(LockStandIn(dep10.version, history))
+    )
     // 1.1.0 and 1.0.1 are not in the lock: they were only read on the way.
-    assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "other_1", "user_1"))
+    assertEquals(
+      lock.libraries.keys.toList.map(_.text),
+      List("dep_1", "other_1", "user_1")
+    )
     assert(after.get(dep11.casFile).nonEmpty)
     assert(after.get(dep101.casFile).nonEmpty)
 
     // Something else served in place of a release on the way is not followed.
-    val swapped = served.withFile(path(dep101.file), MemoryMain.FileContent.Bytes(dep10.bytes)).get
+    val swapped = served
+      .withFile(path(dep101.file), MemoryMain.FileContent.Bytes(dep10.bytes))
+      .get
     val notRead = refusal(swapped, wanted*)
     assertEquals(
       notRead,
@@ -422,10 +566,21 @@ class LibraryLockerTest extends munit.FunSuite {
       s"""cannot read dep 1.0.1, which the history of dep 1.1.0 names:
          |  ${dep101.uri}: holds dep 1.0.0""".stripMargin
     )
-    val edited = dep101.mapLibrary(_.copy(repoUri = "https://example.com/edited"))
-    val tampered = served.withFile(path(dep101.file), MemoryMain.FileContent.Bytes(edited.bytes)).get
-    val pinMessage = lockIn(tampered, wanted, None, None).fold(identity, got => fail(got._2.render))
-    assert(pinMessage.startsWith("cannot read dep 1.0.1, which the history of dep 1.1.0 names:"), pinMessage)
+    val edited =
+      dep101.mapLibrary(_.copy(repoUri = "https://example.com/edited"))
+    val tampered = served
+      .withFile(path(dep101.file), MemoryMain.FileContent.Bytes(edited.bytes))
+      .get
+    val pinMessage = lockIn(tampered, wanted, None, None).fold(
+      identity,
+      got => fail(got._2.render)
+    )
+    assert(
+      pinMessage.startsWith(
+        "cannot read dep 1.0.1, which the history of dep 1.1.0 names:"
+      ),
+      pinMessage
+    )
     assert(pinMessage.contains("pin mismatch"), pinMessage)
 
     // A link that names no place leaves only the store.
@@ -445,7 +600,9 @@ class LibraryLockerTest extends munit.FunSuite {
     )
   }
 
-  test("one release of a version is read: an edge that pins other bytes is an error") {
+  test(
+    "one release of a version is read: an edge that pins other bytes is an error"
+  ) {
     val impostor = dep(Version(1, 0, 0), "export first\nfirst = 99", None)
     val needsImpostor = lib(
       "other",
@@ -466,7 +623,10 @@ class LibraryLockerTest extends munit.FunSuite {
       needsImpostor.wanted(pinned = true)
     )
     // `other` is read first, and what its edge pins is not at the URI.
-    assert(message.startsWith("cannot read dep 1.0.0, which other 1.0.0 needs:"), message)
+    assert(
+      message.startsWith("cannot read dep 1.0.0, which other 1.0.0 needs:"),
+      message
+    )
     assert(message.contains("pin mismatch"), message)
 
     // When the release was already read, the second pin is checked against it.
@@ -476,14 +636,19 @@ class LibraryLockerTest extends munit.FunSuite {
       needsImpostor.wanted(pinned = true)
     )
     assert(
-      message2.startsWith("dep 1.0.0, which other 1.0.0 needs, has other contents: blake3 pin mismatch"),
+      message2.startsWith(
+        "dep 1.0.0, which other 1.0.0 needs, has other contents: blake3 pin mismatch"
+      ),
       message2
     )
   }
 
-  test("a history link to a release that was read must name the bytes that were read") {
+  test(
+    "a history link to a release that was read must name the bytes that were read"
+  ) {
     // Another 1.0.1 than the one the history of 1.1.0 leads through.
-    val impostor = dep(Version(1, 0, 1), "export first\nfirst = 99", Some(dep10))
+    val impostor =
+      dep(Version(1, 0, 1), "export first\nfirst = 99", Some(dep10))
     val elsewhere = "mirror/dep-1.0.1.bosatsu_lib"
     val needsImpostor = lib(
       "third",
@@ -494,13 +659,18 @@ class LibraryLockerTest extends munit.FunSuite {
       None
     ).mapLibrary { library =>
       library.copy(privateDependencies = library.privateDependencies.map { edge =>
-        edge.copy(desc = edge.desc.map(_.copy(uris = List(MemoryMain.memoryUriPrefix + elsewhere))))
+        edge.copy(desc =
+          edge.desc.map(
+            _.copy(uris = List(MemoryMain.memoryUriPrefix + elsewhere))
+          )
+        )
       })
     }
     val needs10 = user(dep10)
     val needs11 = other(dep11)
     val served = remote(dep10, dep11, needs10, needs11, needsImpostor)
-      .withFile(path(elsewhere), MemoryMain.FileContent.Bytes(impostor.bytes)).get
+      .withFile(path(elsewhere), MemoryMain.FileContent.Bytes(impostor.bytes))
+      .get
     // The walk from 1.1.0 back to 1.0.0 passes 1.0.1, which `third` had read.
     val message = refused(
       served,
@@ -520,11 +690,19 @@ class LibraryLockerTest extends munit.FunSuite {
     val needs10 = user(dep10)
     // Something else sits where dep 1.0.0 would be kept.
     val polluted = remote(dep10, needs10)
-      .withFile(dep10.casFile, MemoryMain.FileContent.Bytes(Bytes.fromUTF8String("junk"))).get
+      .withFile(
+        dep10.casFile,
+        MemoryMain.FileContent.Bytes(Bytes.fromUTF8String("junk"))
+      )
+      .get
     val (after, lock) =
-      lockIn(polluted, List(needs10.wanted(pinned = true)), None, None).fold(fail(_), identity)
+      lockIn(polluted, List(needs10.wanted(pinned = true)), None, None)
+        .fold(fail(_), identity)
     assertEquals(lock.libraries(dep10.key).digests, dep10.digests)
-    assertEquals(after.get(dep10.casFile), Some(Right(MemoryMain.FileContent.Bytes(dep10.bytes))))
+    assertEquals(
+      after.get(dep10.casFile),
+      Some(Right(MemoryMain.FileContent.Bytes(dep10.bytes)))
+    )
 
     // A release found only in the store has no URI a build could use.
     val unlocated = needs10.mapLibrary { library =>
@@ -532,7 +710,9 @@ class LibraryLockerTest extends munit.FunSuite {
         edge.copy(desc = edge.desc.map(_.copy(uris = Nil)))
       })
     }
-    val storeOnly = remote(unlocated).withFile(dep10.casFile, MemoryMain.FileContent.Bytes(dep10.bytes)).get
+    val storeOnly = remote(unlocated)
+      .withFile(dep10.casFile, MemoryMain.FileContent.Bytes(dep10.bytes))
+      .get
     val noUris = refusal(storeOnly, unlocated.wanted(pinned = true))
     assertEquals(noUris, LockError.NoUris(dep10.identity))
     assertEquals(
@@ -550,22 +730,50 @@ class LibraryLockerTest extends munit.FunSuite {
     assertEquals(
       tooOld,
       LockError.Selection(
-        LockResolveError.WantedTooOld(dep10.identity, dep11.version, other(dep11).identity)
+        LockResolveError.WantedTooOld(
+          dep10.identity,
+          dep11.version,
+          other(dep11).identity
+        )
       )
     )
     assertEquals(
       tooOld.message,
       "dep 1.0.0 is wanted, but other 1.0.0 needs dep 1.1.0: change the wanted version to 1.1.0"
     )
-    assertEquals(locked(MemoryMain.State.empty), LibraryLock(SortedMap.empty, None, SortedMap.empty))
+    assertEquals(
+      locked(MemoryMain.State.empty),
+      LibraryLock(SortedMap.empty, None, SortedMap.empty)
+    )
   }
 
   test("the selected releases must be ones a build accepts together") {
     // `clash` 1.1.0 moved to the package name `side` already has. Its history
     // says it follows 1.0.0, and `user` depends on both.
-    val clash10 = lib("clash", Version(1, 0, 0), "package Pkg/A\nexport a\na = 1\n", Nil, Nil, None)
-    val clash11 = lib("clash", Version(1, 1, 0), "package Pkg/B\nexport b\nb = 2\n", Nil, Nil, Some(clash10))
-    val side = lib("side", Version(1, 0, 0), "package Pkg/B\nexport b\nb = 3\n", Nil, Nil, None)
+    val clash10 = lib(
+      "clash",
+      Version(1, 0, 0),
+      "package Pkg/A\nexport a\na = 1\n",
+      Nil,
+      Nil,
+      None
+    )
+    val clash11 = lib(
+      "clash",
+      Version(1, 1, 0),
+      "package Pkg/B\nexport b\nb = 2\n",
+      Nil,
+      Nil,
+      Some(clash10)
+    )
+    val side = lib(
+      "side",
+      Version(1, 0, 0),
+      "package Pkg/B\nexport b\nb = 3\n",
+      Nil,
+      Nil,
+      None
+    )
     val both = lib(
       "both",
       Version(1, 0, 0),
@@ -574,7 +782,14 @@ class LibraryLockerTest extends munit.FunSuite {
       List(clash10, side),
       None
     )
-    val newer = lib("newer", Version(1, 0, 0), "package Pkg/Newer\nfrom Pkg/B import b\nexport n\nn = b\n", Nil, List(clash11), None)
+    val newer = lib(
+      "newer",
+      Version(1, 0, 0),
+      "package Pkg/Newer\nfrom Pkg/B import b\nexport n\nn = b\n",
+      Nil,
+      List(clash11),
+      None
+    )
     val clash = refusal(
       remote(clash10, clash11, side, both, newer),
       both.wanted(pinned = true),
@@ -582,7 +797,9 @@ class LibraryLockerTest extends munit.FunSuite {
     )
     assertEquals(
       clash,
-      LockError.Refused("ambiguous dependency providers in both 1.0.0: Pkg/B: clash 1.1.0, side 1.0.0")
+      LockError.Refused(
+        "ambiguous dependency providers in both 1.0.0: Pkg/B: clash 1.1.0, side 1.0.0"
+      )
     )
     assertEquals(
       clash.message,
@@ -592,7 +809,14 @@ class LibraryLockerTest extends munit.FunSuite {
   }
 
   private def core(version: Version, previous: Option[Lib]): Lib =
-    lib("core_alpha", version, "package Stand/Core\nexport base\nbase = 1\n", Nil, Nil, previous)
+    lib(
+      "core_alpha",
+      version,
+      "package Stand/Core\nexport base\nbase = 1\n",
+      Nil,
+      Nil,
+      previous
+    )
 
   private val core100 = core(Version(10, 0, 0), None)
   private val core101 = core(Version(10, 1, 0), Some(core100))
@@ -607,16 +831,24 @@ class LibraryLockerTest extends munit.FunSuite {
       None
     )
 
-  test("the toolchain's core answers every edge to the core and is not downloaded or selected") {
+  test(
+    "the toolchain's core answers every edge to the core and is not downloaded or selected"
+  ) {
     val app = onCore(core100)
     val wanted = List(app.wanted(pinned = true))
     val served = remote(core100, core101, app)
 
-    val (after, lock) = lockIn(served, wanted, Some(core101), None).fold(fail(_), identity)
+    val (after, lock) =
+      lockIn(served, wanted, Some(core101), None).fold(fail(_), identity)
     assertEquals(
       lock.core,
       Some(
-        LockedCore(core101.name, core101.version, core101.digests, List(LockStandIn(core100.version, history)))
+        LockedCore(
+          core101.name,
+          core101.version,
+          core101.digests,
+          List(LockStandIn(core100.version, history))
+        )
       )
     )
     assertEquals(lock.libraries.keys.toList.map(_.text), List("app_1"))
@@ -628,34 +860,51 @@ class LibraryLockerTest extends munit.FunSuite {
     // Built against the toolchain's own core, nothing is replaced.
     val current = onCore(core101)
     assertEquals(
-      lockIn(remote(core101, current), List(current.wanted(pinned = true)), Some(core101), None)
+      lockIn(
+        remote(core101, current),
+        List(current.wanted(pinned = true)),
+        Some(core101),
+        None
+      )
         .map(_._2.core.map(_.standsInFor)),
       Right(Some(Nil))
     )
 
     // With no toolchain core, the core is a library like the others.
     assertEquals(
-      lockIn(served, wanted, None, None).map(_._2.libraries.keys.toList.map(_.text)),
+      lockIn(served, wanted, None, None).map(
+        _._2.libraries.keys.toList.map(_.text)
+      ),
       Right(List("app_1", "core_alpha_10"))
     )
 
     assertEquals(
-      lockIn(remote(core100, core101, current), List(current.wanted(pinned = true)), Some(core100), None)
+      lockIn(
+        remote(core100, core101, current),
+        List(current.wanted(pinned = true)),
+        Some(core100),
+        None
+      )
         .map(_._2.render),
-      Left("app 1.0.0 needs core_alpha 10.1.0, but the toolchain supplies 10.0.0: use a newer toolchain")
+      Left(
+        "app 1.0.0 needs core_alpha 10.1.0, but the toolchain supplies 10.0.0: use a newer toolchain"
+      )
     )
 
     // An older core is read like any release, to show that the toolchain's
     // may stand in for it.
     assertEquals(
-      lockIn(remote(core101, app), wanted, Some(core101), None).left.map(_.linesIterator.next()),
+      lockIn(remote(core101, app), wanted, Some(core101), None).left
+        .map(_.linesIterator.next()),
       Left("cannot read core_alpha 10.0.0, which app 1.0.0 needs:")
     )
 
     // A wanted core is to be removed, whatever it is pinned to.
-    val wantedCore = core101.wanted(pinned = true).copy(hashes = core100.digests.hashes.toList)
+    val wantedCore =
+      core101.wanted(pinned = true).copy(hashes = core100.digests.hashes.toList)
     assertEquals(
-      lockIn(remote(core101), List(wantedCore), Some(core101), None).map(_._2.render),
+      lockIn(remote(core101), List(wantedCore), Some(core101), None)
+        .map(_._2.render),
       Left(
         "core_alpha 10.1.0 is wanted, but the toolchain supplies core_alpha 10.1.0: " +
           "remove it from the wanted libraries"
@@ -663,32 +912,56 @@ class LibraryLockerTest extends munit.FunSuite {
     )
 
     // Another build of the toolchain's version is not the toolchain's core.
-    val rebuilt = core101.mapLibrary(_.copy(repoUri = "https://example.com/rebuilt"))
-    val message = lockIn(remote(rebuilt, current), List(current.wanted(pinned = true)), Some(rebuilt), None)
+    val rebuilt =
+      core101.mapLibrary(_.copy(repoUri = "https://example.com/rebuilt"))
+    val message = lockIn(
+      remote(rebuilt, current),
+      List(current.wanted(pinned = true)),
+      Some(rebuilt),
+      None
+    )
       .fold(identity, got => fail(got._2.render))
-    assert(message.startsWith("core_alpha 10.1.0, which app 1.0.0 needs, has other contents"), message)
+    assert(
+      message.startsWith(
+        "core_alpha 10.1.0, which app 1.0.0 needs, has other contents"
+      ),
+      message
+    )
   }
 
   test("a core file that is not a usable library is an error") {
     val wanted = List(dep10.wanted(pinned = true))
     assertEquals(
-      lockIn(remote(dep10), wanted, Some(core101), None).left.map(_.takeWhile(_ != ':')),
+      lockIn(remote(dep10), wanted, Some(core101), None).left
+        .map(_.takeWhile(_ != ':')),
       Left("cannot use the core library remote/core_alpha-10.1.0.bosatsu_lib")
     )
-    val garbage = remote(dep10).withFile(path(core101.file), MemoryMain.FileContent.Bytes(Bytes.fromUTF8String("junk"))).get
+    val garbage = remote(dep10)
+      .withFile(
+        path(core101.file),
+        MemoryMain.FileContent.Bytes(Bytes.fromUTF8String("junk"))
+      )
+      .get
     assert(
-      lockIn(garbage, wanted, Some(core101), None).left.exists(_.contains("not a Bosatsu library")),
+      lockIn(garbage, wanted, Some(core101), None).left
+        .exists(_.contains("not a Bosatsu library")),
       lockIn(garbage, wanted, Some(core101), None)
     )
     val unnamed = core101.mapLibrary(_.copy(name = ""))
     assertEquals(
-      lockIn(remote(dep10, unnamed), wanted, Some(core101), None).map(_._2.render),
-      Left(s"cannot use the core library ${core101.file}: a library with no name")
+      lockIn(remote(dep10, unnamed), wanted, Some(core101), None)
+        .map(_._2.render),
+      Left(
+        s"cannot use the core library ${core101.file}: a library with no name"
+      )
     )
     val unversioned = core101.mapLibrary(_.copy(descriptor = None))
     assertEquals(
-      lockIn(remote(dep10, unversioned), wanted, Some(core101), None).map(_._2.render),
-      Left(s"cannot use the core library ${core101.file}: core_alpha with no valid version")
+      lockIn(remote(dep10, unversioned), wanted, Some(core101), None)
+        .map(_._2.render),
+      Left(
+        s"cannot use the core library ${core101.file}: core_alpha with no valid version"
+      )
     )
   }
 
@@ -704,56 +977,85 @@ class LibraryLockerTest extends munit.FunSuite {
     module.run("tool" :: "lock" :: args.toList) match {
       case Left(help) => fail(s"help for $args: $help")
       case Right(io)  =>
-        io.run(from).flatMap { case (next, output) =>
-          module.reportOutput(output).run(next).map { case (done, _) => (done, output) }
-        }.leftMap(_.getMessage)
+        io.run(from)
+          .flatMap { case (next, output) =>
+            module.reportOutput(output).run(next).map { case (done, _) =>
+              (done, output)
+            }
+          }
+          .leftMap(_.getMessage)
     }
 
-  test("tool lock writes the lock, and --check accepts only what it would write") {
+  test(
+    "tool lock writes the lock, and --check accepts only what it would write"
+  ) {
     val needs10 = user(dep10)
     val needs11 = other(dep11)
-    val wanted = List(needs10.wanted(pinned = true), needs11.wanted(pinned = false))
-    val expected = locked(remote(dep10, dep101, dep11, needs10, needs11), wanted*)
+    val wanted =
+      List(needs10.wanted(pinned = true), needs11.wanted(pinned = false))
+    val expected =
+      locked(remote(dep10, dep101, dep11, needs10, needs11), wanted*)
     val served = remote(dep10, dep101, dep11, needs10, needs11)
       .withFile(
         path("deps.json"),
         MemoryMain.FileContent.Str(LibraryLock.wantedListJson(wanted).render)
-      ).get
+      )
+      .get
     val args = List("--deps", "deps.json", "--lock", "out/deps.lock.json")
 
     // Nothing to check against yet.
     assertEquals(
       runTool(served, (args :+ "--check")*).map(_ => ()),
-      Left("out/deps.lock.json is not the lock of the wanted libraries: lock again")
+      Left(
+        "out/deps.lock.json is not the lock of the wanted libraries: lock again"
+      )
     )
 
     val (written, _) = runTool(served, args*).fold(fail(_), identity)
     assertEquals(
       written.get(path("out/deps.lock.json")),
-      Some(Right(MemoryMain.FileContent.Bytes(Bytes.fromUTF8String(expected.render))))
+      Some(
+        Right(
+          MemoryMain.FileContent.Bytes(Bytes.fromUTF8String(expected.render))
+        )
+      )
     )
     // With no --cas_dir nothing is left behind but the lock.
     assertEquals(written.get(path("store")), None)
 
     assert(runTool(written, (args :+ "--check")*).isRight)
     // Writing again, with the lock there and a store, changes nothing.
-    val (rewritten, _) = runTool(written, (args ::: List("--cas_dir", "store/cas"))*).fold(fail(_), identity)
-    assertEquals(rewritten.get(path("out/deps.lock.json")), written.get(path("out/deps.lock.json")))
+    val (rewritten, _) = runTool(
+      written,
+      (args ::: List("--cas_dir", "store/cas"))*
+    ).fold(fail(_), identity)
+    assertEquals(
+      rewritten.get(path("out/deps.lock.json")),
+      written.get(path("out/deps.lock.json"))
+    )
     assert(rewritten.get(needs10.casFile).nonEmpty)
 
     // A lock of another request is out of date.
-    val fewer = written.withFile(
-      path("deps.json"),
-      MemoryMain.FileContent.Str(LibraryLock.wantedListJson(wanted.take(1)).render)
-    ).get
+    val fewer = written
+      .withFile(
+        path("deps.json"),
+        MemoryMain.FileContent
+          .Str(LibraryLock.wantedListJson(wanted.take(1)).render)
+      )
+      .get
     assertEquals(
       runTool(fewer, (args :+ "--check")*).map(_ => ()),
-      Left("out/deps.lock.json is not the lock of the wanted libraries: lock again")
+      Left(
+        "out/deps.lock.json is not the lock of the wanted libraries: lock again"
+      )
     )
 
     // A lock that cannot be read is not silently replaced.
-    val broken = written.withFile(path("out/deps.lock.json"), MemoryMain.FileContent.Str("{}")).get
-    val unread = runTool(broken, args*).fold(identity, _ => fail("replaced a lock that was not read"))
+    val broken = written
+      .withFile(path("out/deps.lock.json"), MemoryMain.FileContent.Str("{}"))
+      .get
+    val unread = runTool(broken, args*)
+      .fold(identity, _ => fail("replaced a lock that was not read"))
     assert(
       unread.startsWith(
         "out/deps.lock.json is not a lock this command wrote; delete it to lock afresh: " +
@@ -761,40 +1063,65 @@ class LibraryLockerTest extends munit.FunSuite {
       ),
       unread
     )
-    assertEquals(runTool(broken, (args :+ "--check")*).map(_ => ()), Left(unread))
+    assertEquals(
+      runTool(broken, (args :+ "--check")*).map(_ => ()),
+      Left(unread)
+    )
 
     // An input is not written over, and is not taken for a lock either.
     assertEquals(
-      runTool(served, "--deps", "deps.json", "--lock", "deps.json").map(_ => ()),
+      runTool(served, "--deps", "deps.json", "--lock", "deps.json").map(_ =>
+        ()
+      ),
       Left("output deps.json refers to runtime input deps.json")
     )
 
     // What the locker refuses is the command's error, and nothing is written.
-    val tooOld = remote(dep10, dep101, dep11, needs11).withFile(
-      path("deps.json"),
-      MemoryMain.FileContent.Str(
-        LibraryLock.wantedListJson(List(dep10.wanted(pinned = true), needs11.wanted(pinned = true))).render
+    val tooOld = remote(dep10, dep101, dep11, needs11)
+      .withFile(
+        path("deps.json"),
+        MemoryMain.FileContent.Str(
+          LibraryLock
+            .wantedListJson(
+              List(dep10.wanted(pinned = true), needs11.wanted(pinned = true))
+            )
+            .render
+        )
       )
-    ).get
+      .get
     assertEquals(
       runTool(tooOld, args*).map(_._1.get(path("out/deps.lock.json"))),
-      Left("dep 1.0.0 is wanted, but other 1.0.0 needs dep 1.1.0: change the wanted version to 1.1.0")
+      Left(
+        "dep 1.0.0 is wanted, but other 1.0.0 needs dep 1.1.0: change the wanted version to 1.1.0"
+      )
     )
 
     // The core file comes from the toolchain.
     val app = onCore(core100)
-    val withCore = remote(core100, core101, app).withFile(
-      path("deps.json"),
-      MemoryMain.FileContent.Str(LibraryLock.wantedListJson(List(app.wanted(pinned = true))).render)
-    ).get
-    val (coreLocked, _) = runTool(withCore, (args ::: List("--core-library", core101.file))*).fold(fail(_), identity)
+    val withCore = remote(core100, core101, app)
+      .withFile(
+        path("deps.json"),
+        MemoryMain.FileContent.Str(
+          LibraryLock.wantedListJson(List(app.wanted(pinned = true))).render
+        )
+      )
+      .get
+    val (coreLocked, _) = runTool(
+      withCore,
+      (args ::: List("--core-library", core101.file))*
+    ).fold(fail(_), identity)
     assertEquals(
       coreLocked.get(path("out/deps.lock.json")),
       Some(
         Right(
           MemoryMain.FileContent.Bytes(
             Bytes.fromUTF8String(
-              lockIn(remote(core100, core101, app), List(app.wanted(pinned = true)), Some(core101), None)
+              lockIn(
+                remote(core100, core101, app),
+                List(app.wanted(pinned = true)),
+                Some(core101),
+                None
+              )
                 .fold(fail(_), _._2.render)
             )
           )

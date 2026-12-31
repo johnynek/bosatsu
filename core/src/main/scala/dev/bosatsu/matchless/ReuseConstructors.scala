@@ -294,7 +294,7 @@ object ReuseConstructors {
           val (l1, st1) = recurBool(left, st)
           val (r1, st2) = recurBool(right, st1)
           (And(l1, r1), st2)
-        case v: StringTest[A] => (v, st)
+        case v: StringTest[A]     => (v, st)
         case SetMut(target, expr) =>
           val (expr1, st1) = recurExpr(expr, st)
           (SetMut(target, expr1), st1)
@@ -305,7 +305,8 @@ object ReuseConstructors {
         case LetMutBool(name, in) =>
           val (in1, st1) = recurBool(in, st)
           (LetMutBool(name, in1), st1)
-        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) |
+            CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which contain no constructor
           // application to share
           (b, st)
@@ -349,7 +350,7 @@ object ReuseConstructors {
                 case Some(defaultExpr) =>
                   val (defaultExpr1, st1) = recurExpr(defaultExpr, stCases)
                   (Some(defaultExpr1), st1)
-                case None              =>
+                case None =>
                   (None, stCases)
               }
             (
@@ -366,13 +367,13 @@ object ReuseConstructors {
             val (then1, stThen) = recurExpr(thenExpr, stCond)
             (Always(cond1, then1), stThen)
           case v: StringSlice[A] => (v, st)
-          case PrevNat(of) =>
+          case PrevNat(of)       =>
             val (of1, st1) = recurExpr(of, st)
             (PrevNat(of1), st1)
           case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
-              SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
-              GetStructElement(_, _, _) =>
+              Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) |
+              MakeStruct(_) | SuccNat | ZeroNat |
+              GetEnumElement(_, _, _, _, _) | GetStructElement(_, _, _) =>
             (ex, st)
         }
 

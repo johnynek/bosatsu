@@ -42,8 +42,8 @@ object Lit {
   /** Bosatsu's runtime equality on literals: whether a value equal to `a`
     * matches the literal pattern `b`. It agrees with eqLit except on Float64,
     * where -0.0 equals 0.0 and every NaN equals every NaN, as in eq_Float64.
-    * Use it to decide pattern matches and pattern overlap, never to decide
-    * that two expressions are interchangeable.
+    * Use it to decide pattern matches and pattern overlap, never to decide that
+    * two expressions are interchangeable.
     */
   def semanticEquals(a: Lit, b: Lit): Boolean =
     (a, b) match {
@@ -175,9 +175,11 @@ object Lit {
   // literals can also spell a whole word, e.g. 0xffff_ffff_ffff_ffffi64.
   val integerParser: P[Lit] =
     (Parser.integerWithBase ~ P.string("i64").?).flatMap {
-      case ((n, _), None) => P.pure(Integer(n))
+      case ((n, _), None)       => P.pure(Integer(n))
       case ((n, base), Some(_)) =>
-        if (n.bitLength <= 63 || (base != 10 && n.signum >= 0 && n.bitLength <= 64))
+        if (
+          n.bitLength <= 63 || (base != 10 && n.signum >= 0 && n.bitLength <= 64)
+        )
           P.pure(Int64(n.longValue))
         else P.failWith("Int64 literal out of range")
     }

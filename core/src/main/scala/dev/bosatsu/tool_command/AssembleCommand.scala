@@ -264,26 +264,27 @@ object AssembleCommand {
               .map(dep => ((dep.name, dep.version), dep))
               .toMap
             loaded <-
-              PreviousLibrary.loadForAssembly(previous, version, depMap) { prevDeps =>
-                prevDeps.traverse { dep =>
-                  depVersionOrError(platformIO, dep, "previous public deps")
-                    .flatMap { v =>
-                      depMap.get((Name(dep.name), v)) match {
-                        case Some(lib) => moduleIOMonad.pure(lib)
-                        case None      =>
-                          moduleIOMonad.raiseError[DecodedLibrary[
-                            Algo.Blake3
-                          ]](
-                            CliException(
-                              "missing previous public dependency",
-                              Doc.text(
-                                show"missing previous public dependency ${dep.name} $v; pass it with --pub_dep or --priv_dep."
+              PreviousLibrary.loadForAssembly(previous, version, depMap) {
+                prevDeps =>
+                  prevDeps.traverse { dep =>
+                    depVersionOrError(platformIO, dep, "previous public deps")
+                      .flatMap { v =>
+                        depMap.get((Name(dep.name), v)) match {
+                          case Some(lib) => moduleIOMonad.pure(lib)
+                          case None      =>
+                            moduleIOMonad.raiseError[DecodedLibrary[
+                              Algo.Blake3
+                            ]](
+                              CliException(
+                                "missing previous public dependency",
+                                Doc.text(
+                                  show"missing previous public dependency ${dep.name} $v; pass it with --pub_dep or --priv_dep."
+                                )
                               )
                             )
-                          )
+                        }
                       }
-                    }
-                }
+                  }
               }
             (prevLib, prevPublicDepLibs) = loaded
             prevDesc = prevLib.map { prev =>

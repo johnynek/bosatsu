@@ -56,9 +56,10 @@ class StorageTest extends munit.ScalaCheckSuite {
   }
 
   property("loading writes nothing, whatever the store holds") {
-    forAll(Gen.mapOf(strayEntry), Gen.option(Gens.workspace)) { (stray, saved) =>
-      val entries = stray ++ saved.map(entriesOf).getOrElse(noEntries)
-      assertEquals(Storage.load(pureStore).runS(entries).value, entries)
+    forAll(Gen.mapOf(strayEntry), Gen.option(Gens.workspace)) {
+      (stray, saved) =>
+        val entries = stray ++ saved.map(entriesOf).getOrElse(noEntries)
+        assertEquals(Storage.load(pureStore).runS(entries).value, entries)
     }
   }
 
@@ -127,7 +128,10 @@ class StorageTest extends munit.ScalaCheckSuite {
     val (both, failed) = commit(List(false, true))
     assertEquals(failed, Left(Gens.diskFull))
     assertEquals(both.entries.keySet, Set(mainKey, ideaKey, Storage.currentKey))
-    assertEquals(both.entries.get(Storage.currentKey), before.get(Storage.currentKey))
+    assertEquals(
+      both.entries.get(Storage.currentKey),
+      before.get(Storage.currentKey)
+    )
     // The last fails: the old name is left over.
     assertEquals(
       commit(List(false, false, true))._1.entries.keySet,
@@ -203,7 +207,8 @@ class StorageTest extends munit.ScalaCheckSuite {
   }
 
   test("saved branches are opened, not an old snippet beside them") {
-    val entries = entriesOf(twoBranches).updated(Storage.snippetKey, oldEntries.head)
+    val entries =
+      entriesOf(twoBranches).updated(Storage.snippetKey, oldEntries.head)
     assertEquals(load(entries), Loaded(twoBranches, saved = true))
   }
 
@@ -234,7 +239,8 @@ class StorageTest extends munit.ScalaCheckSuite {
 
   test("which branch is current is a hint: without a good one the first is") {
     val saved = entriesOf(twoBranches)
-    val first = Loaded(Workspace.fromBranches(twoBranches.branches, None), saved = true)
+    val first =
+      Loaded(Workspace.fromBranches(twoBranches.branches, None), saved = true)
     assertEquals(first.workspace.current, idea)
     List(
       "{",
@@ -243,11 +249,17 @@ class StorageTest extends munit.ScalaCheckSuite {
       """{"branch":"not a name"}""",
       """{"branch":"gone"}"""
     ).foreach { current =>
-      assertEquals(load(saved.updated(Storage.currentKey, current)), first, current)
+      assertEquals(
+        load(saved.updated(Storage.currentKey, current)),
+        first,
+        current
+      )
     }
     assertEquals(load(saved - Storage.currentKey), first)
     assertEquals(
-      load(saved.updated(Storage.currentKey, """{"branch":"main"}""")).workspace.current,
+      load(
+        saved.updated(Storage.currentKey, """{"branch":"main"}""")
+      ).workspace.current,
       BranchName.main
     )
   }
@@ -264,7 +276,8 @@ class StorageTest extends munit.ScalaCheckSuite {
 
   test("which package is in front is a hint: a bad one still opens") {
     val files = """"files":{"One":"package One\n","Two":"package Two\n"}"""
-    val expected = one.add(PackageName.parts("Two"), "package Two\n").map(_.files)
+    val expected =
+      one.add(PackageName.parts("Two"), "package Two\n").map(_.files)
     List(
       s"""{"active":"not a name",$files}""",
       s"""{"active":"Three",$files}""",

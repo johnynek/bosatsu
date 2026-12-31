@@ -95,7 +95,7 @@ main = parse_value(" null")
         case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loopExpr(thenExpr)
         case v: matchless.StringSlice[A] => v.inputs.exists(loopExpr)
-        case matchless.PrevNat(of) =>
+        case matchless.PrevNat(of)       =>
           loopExpr(of)
         case matchless.GetEnumElement(arg, _, _, _, _) =>
           loopExpr(arg)
@@ -104,9 +104,8 @@ main = parse_value(" null")
         case matchless.Local(_) | matchless.Global(_, _, _) |
             matchless.ClosureSlot(_) | matchless.LocalAnon(_) |
             matchless.LocalAnonMut(_) | matchless.Literal(_) |
-            matchless.CursorZero |
-            matchless.MakeEnum(_, _, _) | matchless.MakeStruct(_) |
-            matchless.ZeroNat | matchless.SuccNat =>
+            matchless.CursorZero | matchless.MakeEnum(_, _, _) |
+            matchless.MakeStruct(_) | matchless.ZeroNat | matchless.SuccNat =>
           false
       }
 
@@ -121,7 +120,7 @@ main = parse_value(" null")
         case matchless.CheckVariantSet(expr, _, _, _) =>
           loopExpr(expr)
         case v: matchless.StringTest[A] => v.inputs.exists(loopExpr)
-        case matchless.SetMut(_, expr) =>
+        case matchless.SetMut(_, expr)  =>
           loopExpr(expr)
         case matchless.TrueConst =>
           false

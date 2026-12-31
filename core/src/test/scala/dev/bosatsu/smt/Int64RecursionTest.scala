@@ -13,13 +13,19 @@ class Int64RecursionTest extends munit.ScalaCheckSuite {
   private def checkShifts(x: Long, n: Long): Unit = {
     val value = IntConst(x)
     def check(shift: Shift, expected: Long): Unit =
-      assertEquals(IntDecide.evalInt(shift(value, n), empty), Some(BigInt(expected)), (x, n, shift))
+      assertEquals(
+        IntDecide.evalInt(shift(value, n), empty),
+        Some(BigInt(expected)),
+        (x, n, shift)
+      )
     check(Shift.Left, PredefImpl.shiftLeftInt64(x, n))
     check(Shift.Right, PredefImpl.shiftRightInt64(x, n))
     check(Shift.RightUnsigned, PredefImpl.shiftRightUnsignedInt64(x, n))
   }
 
-  test("constant shifts agree with the runtime at both limits and every transition") {
+  test(
+    "constant shifts agree with the runtime at both limits and every transition"
+  ) {
     val values = List(Long.MinValue, -1L, 0L, 1L, Long.MaxValue)
     values.foreach(x => (values ++ (-65L to 65L)).foreach(checkShifts(x, _)))
   }
@@ -30,7 +36,10 @@ class Int64RecursionTest extends munit.ScalaCheckSuite {
       val a = IntConst(x)
       val b = IntConst(y)
       def check(expr: IntExpr, expected: Long): Unit =
-        assertEquals(IntDecide.evalInt(Int64Recursion.wrap(expr), empty), Some(BigInt(expected)))
+        assertEquals(
+          IntDecide.evalInt(Int64Recursion.wrap(expr), empty),
+          Some(BigInt(expected))
+        )
       check(Add(Vector(a, b)), x + y)
       check(Sub(Vector(a, b)), x - y)
       check(Mul(Vector(a, b)), x * y)

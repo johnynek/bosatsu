@@ -105,12 +105,21 @@ enum MyNat: Z, S(prev: MyNat)
     val te = typeEnvOf(PackageName.parts("Test"), "external type Handle\n")
     val conv = ValueToDoc(te.toDefinedType(_))
     val int64 = conv.toDoc(Int64Intrinsics.int64Type)
-    assertEquals(int64(PredefImpl.min_value_Int64).map(_.render(80)), Right("-9223372036854775808i64"))
-    assertEquals(int64(PredefImpl.max_value_Int64).map(_.render(80)), Right("9223372036854775807i64"))
+    assertEquals(
+      int64(PredefImpl.min_value_Int64).map(_.render(80)),
+      Right("-9223372036854775808i64")
+    )
+    assertEquals(
+      int64(PredefImpl.max_value_Int64).map(_.render(80)),
+      Right("9223372036854775807i64")
+    )
     assert(int64(Value.UnitValue).isLeft)
 
     val handle = Type.const(PackageName.parts("Test"), TypeName("Handle"))
-    assertEquals(conv.toDoc(handle)(Value.Str("host")).map(_.render(80)), Right("Handle(...)"))
+    assertEquals(
+      conv.toDoc(handle)(Value.Str("host")).map(_.render(80)),
+      Right("Handle(...)")
+    )
   }
 
   test("render Char external values") {
@@ -130,7 +139,9 @@ enum MyNat: Z, S(prev: MyNat)
     toDoc(Value.Str("ab")) match {
       case Left(_)    => ()
       case Right(doc) =>
-        fail(s"expected ill-typed char rendering failure, got ${doc.render(80)}")
+        fail(
+          s"expected ill-typed char rendering failure, got ${doc.render(80)}"
+        )
     }
   }
 
@@ -177,7 +188,11 @@ enum MyNat: Z, S(prev: MyNat)
     val bytesType =
       Type.const(PackageName.parts("Bosatsu", "Bytes"), TypeName("Bytes"))
     val bytes = Value.ExternalValue(
-      PredefImpl.BytesValue(Bytes.copyFromArray(Array[Byte](0.toByte, 10.toByte, 255.toByte)), 0, 3)
+      PredefImpl.BytesValue(
+        Bytes.copyFromArray(Array[Byte](0.toByte, 10.toByte, 255.toByte)),
+        0,
+        3
+      )
     )
 
     conv.toDoc(bytesType)(bytes) match {
@@ -212,7 +227,8 @@ enum MyNat: Z, S(prev: MyNat)
       ),
       Type.UnitType
     )
-    val progValue = Value.SumValue(0, Value.ProductValue.single(Value.UnitValue))
+    val progValue =
+      Value.SumValue(0, Value.ProductValue.single(Value.UnitValue))
 
     conv.toDoc(progType)(progValue) match {
       case Right(doc) => assertEquals(doc.render(80), "Prog(...)")

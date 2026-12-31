@@ -9,7 +9,7 @@ import com.google.protobuf.DescriptorProtos.{
 }
 import com.google.protobuf.DescriptorProtos.FieldDescriptorProto.{Label, Type}
 import com.google.protobuf.compiler.plugin.CodeGeneratorRequest
-import com.google.protobuf.descriptor.{FileDescriptorProto as ScalaFileDescriptor}
+import com.google.protobuf.descriptor.FileDescriptorProto as ScalaFileDescriptor
 import dev.bosatsu.TestUtils
 import scala.concurrent.duration.DurationInt
 
@@ -17,7 +17,8 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
   override val munitTimeout = 2.minutes
 
   private def field(name: String, number: Int, kind: Type) =
-    FieldDescriptorProto.newBuilder()
+    FieldDescriptorProto
+      .newBuilder()
       .setName(name)
       .setNumber(number)
       .setLabel(Label.LABEL_OPTIONAL)
@@ -29,12 +30,14 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
       .setOptions(FieldOptions.newBuilder().setPacked(packed))
 
   // Use the same schema for the Java oracle and the actual protoc plugin.
-  private val file = FileDescriptorProto.newBuilder()
+  private val file = FileDescriptorProto
+    .newBuilder()
     .setName("config_v1.proto")
     .setPackage("config.v1")
     .setSyntax("proto3")
     .addMessageType(
-      DescriptorProto.newBuilder()
+      DescriptorProto
+        .newBuilder()
         .setName("SimpleConfig")
         .addField(field("name", 1, Type.TYPE_STRING))
         .addField(field("bits", 2, Type.TYPE_UINT32))
@@ -54,15 +57,21 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
     .build()
 
   private val descriptor =
-    Descriptors.FileDescriptor.buildFrom(file, Array.empty).getMessageTypes.get(0)
+    Descriptors.FileDescriptor
+      .buildFrom(file, Array.empty)
+      .getMessageTypes
+      .get(0)
 
   private def named(name: String): Descriptors.FieldDescriptor =
-    Option(descriptor.findFieldByName(name)).getOrElse(fail(s"missing field $name"))
+    Option(descriptor.findFieldByName(name))
+      .getOrElse(fail(s"missing field $name"))
 
   private def byteList(message: DynamicMessage): String =
     message.toByteArray.iterator.map(_ & 0xff).mkString("[", ", ", "]")
 
-  test("generated codecs round trip protobuf-java bytes and normalize mixed packing") {
+  test(
+    "generated codecs round trip protobuf-java bytes and normalize mixed packing"
+  ) {
     val request = CodeGeneratorRequest.defaultInstance
       .withProtoFile(Vector(ScalaFileDescriptor.parseFrom(file.toByteArray)))
       .withFileToGenerate(Vector(file.getName))
@@ -70,7 +79,8 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
     assertEquals(response.error, None)
     val generated = response.file.head.getContent
 
-    val message = DynamicMessage.newBuilder(descriptor)
+    val message = DynamicMessage
+      .newBuilder(descriptor)
       .setField(named("name"), "api")
       // Later numeric fields must not shadow the accumulated "bits" field.
       .setField(named("bits"), Int.box(-1))
@@ -95,10 +105,11 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
     // Split weights across two packed chunks and a single value, then
     // pack two words despite packed=false. Compare with Java's re-encoding.
     val mixed = List(
-      26, 2, 1, 0, 24, 14, 26, 2, 3, 4,
-      74, 16, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0
+      26, 2, 1, 0, 24, 14, 26, 2, 3, 4, 74, 16, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
+      0, 0, 0, 0, 0
     )
-    val canonical = DynamicMessage.parseFrom(descriptor, mixed.map(_.toByte).toArray)
+    val canonical =
+      DynamicMessage.parseFrom(descriptor, mixed.map(_.toByte).toArray)
     val checks =
       s"""package Proto/Check
          |from Bosatsu/Bytes import int_List_to_Bytes, bytes_to_Int_List
@@ -113,7 +124,9 @@ class ProtoWireEncodingParityTest extends munit.FunSuite {
          |java_bytes = ${byteList(message)}
          |tests = TestSuite("protobuf-java", [
          |  Assertion(check(java_bytes, java_bytes), "generated round trip"),
-         |  Assertion(check(${mixed.mkString("[", ", ", "]")}, ${byteList(canonical)}), "mixed packing"),
+         |  Assertion(check(${mixed.mkString("[", ", ", "]")}, ${byteList(
+          canonical
+        )}), "mixed packing"),
          |  Assertion(check([], []), "implicit defaults"),
          |  Assertion(decode_SimpleConfig(int_List_to_Bytes([26, 1, 128])) matches None, "bad packed varint"),
          |])

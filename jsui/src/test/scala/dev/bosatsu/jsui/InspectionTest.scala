@@ -5,7 +5,9 @@ import Inspection.{Choice, Level}
 
 class InspectionTest extends munit.ScalaCheckSuite {
 
-  property("at a level, an inspection is the same stage, at that level if it has levels") {
+  property(
+    "at a level, an inspection is the same stage, at that level if it has levels"
+  ) {
     forAll(Gens.inspection, Gens.level) { (inspection, level) =>
       val moved = inspection.at(level)
       assert(moved.sameStage(inspection))
@@ -16,7 +18,9 @@ class InspectionTest extends munit.ScalaCheckSuite {
     }
   }
 
-  property("the stages to choose from are every stage, and the one shown is this one") {
+  property(
+    "the stages to choose from are every stage, and the one shown is this one"
+  ) {
     forAll(Gens.inspection) { inspection =>
       val choices = inspection.stageChoices
       // A stage with levels is offered at the level being shown, so that

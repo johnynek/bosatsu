@@ -88,7 +88,9 @@ class LibHistoryTest extends munit.ScalaCheckSuite {
 
   test("links an older writer repeated in others are not carried forward") {
     val repeated = List("1.1.0", "1.1.0", "1.1.0", "2.0.2", "2.0.2")
-      .foldLeft(noLinks.patch("2.1.1").minor("2.0.2").major("1.1.0"))(_.other(_))
+      .foldLeft(noLinks.patch("2.1.1").minor("2.0.2").major("1.1.0"))(
+        _.other(_)
+      )
     val prev = link(Version.unsafe("2.1.2"))
 
     assertEquals(
@@ -152,7 +154,10 @@ class LibHistoryTest extends munit.ScalaCheckSuite {
             s"${v.render} links forward to ${to.render}"
           )
           assertEquals(desc, link(to))
-          assert(byVersion.contains(to), s"${v.render} links unknown ${to.render}")
+          assert(
+            byVersion.contains(to),
+            s"${v.render} links unknown ${to.render}"
+          )
         }
         // a release is linked at most once
         val targets = linked.flatMap(_.version).map(Version.fromProto(_))

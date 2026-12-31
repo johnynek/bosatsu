@@ -20,7 +20,7 @@ class StoreTest extends munit.FunSuite {
     * @param elsewhere
     *   as if another page changed a key
     */
-  private final case class World(
+  final private case class World(
       browser: Browser,
       entries: IO[Map[String, String]],
       written: IO[List[(String, Option[String])]],
@@ -237,7 +237,8 @@ class StoreTest extends munit.FunSuite {
   // The texts saved for the main branch, oldest first.
   private def savedTexts(world: World): IO[List[String]] =
     world.written.map { written =>
-      written.collect { case (key, Some(entry)) if key == mainKey => entry }
+      written
+        .collect { case (key, Some(entry)) if key == mainKey => entry }
         .flatMap(decode[Project](_)(using Storage.projectDecoder).toOption)
         .map(_.activeText)
     }

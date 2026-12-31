@@ -31,7 +31,7 @@ trait CompilationNamespace[K] {
   // Inlining and cleanup can remove the last use of a binding that survived
   // the typed pass. Filter only the emission graph, leaving IR inspection
   // at the requested pass settings. None means emit all definitions.
-  protected final def compileForEmission(
+  final protected def compileForEmission(
       roots: Option[Set[(PackageName, Identifier)]]
   ): SortedMap[K, FromTypedExpr.Compiled[K]] = {
     val optimized = compiledWithMatchlessOptions(
@@ -39,7 +39,7 @@ trait CompilationNamespace[K] {
       enableGlobalInlining = true
     )
     roots match {
-      case None => optimized
+      case None          => optimized
       case Some(entries) =>
         val scoped = entries.iterator.collect {
           case (pack, name: Identifier.Bindable) =>

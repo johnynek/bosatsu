@@ -12,7 +12,10 @@ class PathImpliesZ3Test extends Z3BatchSuite {
   private val varNames: Vector[String] =
     Vector("x", "y", "z", "a", "b", "u", "v")
 
-  private def question(goal: BoolExpr, facts: List[BoolExpr]): Z3Oracle.Question =
+  private def question(
+      goal: BoolExpr,
+      facts: List[BoolExpr]
+  ): Z3Oracle.Question =
     Z3Oracle.Question(goal, facts.toVector, varNames, Vector.empty)
 
   private val smallIntAtomGen: Gen[IntExpr] =
@@ -118,8 +121,9 @@ class PathImpliesZ3Test extends Z3BatchSuite {
       val answers = Z3Oracle.answers(questions.toVector)
       Prop.all(questions.zip(answers).map { case (q, answer) =>
         val agrees = answer match {
-          case Right(implied) => !pathImplies(q.goal, q.facts) || implied.contains(true)
-          case Left(_)        => false
+          case Right(implied) =>
+            !pathImplies(q.goal, q.facts) || implied.contains(true)
+          case Left(_) => false
         }
         agrees :| s"z3: $answer\n${SmtLibRender.renderScript(Z3Oracle.query(q).script)}"
       }*)

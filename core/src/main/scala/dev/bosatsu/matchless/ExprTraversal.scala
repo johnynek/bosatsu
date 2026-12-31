@@ -5,18 +5,19 @@ import cats.syntax.all.*
 import dev.bosatsu.Identifier.Bindable
 
 object ExprTraversal {
-  /** Stack-safe pre-order fold over expressions and boolean expressions.
-    * This structural walk visits mutable binders and assignment targets as
-    * well as reads, including shadowed names. Immutable binders are available
-    * on the enclosing nodes. The traversal order need not match evaluation.
+
+  /** Stack-safe pre-order fold over expressions and boolean expressions. This
+    * structural walk visits mutable binders and assignment targets as well as
+    * reads, including shadowed names. Immutable binders are available on the
+    * enclosing nodes. The traversal order need not match evaluation.
     */
   def foldNodes[A, B](expr: ExprOrBool[A], initial: B)(
       step: (B, ExprOrBool[A]) => B
   ): B =
     foldNodesWhile(expr, initial)(_ => true)(step)
 
-  /** As `foldNodes`, but it visits no further node once `more` does not hold
-    * of the value so far.
+  /** As `foldNodes`, but it visits no further node once `more` does not hold of
+    * the value so far.
     */
   def foldNodesWhile[A, B](expr: ExprOrBool[A], initial: B)(
       more: B => Boolean
@@ -32,8 +33,8 @@ object ExprTraversal {
     case Structure, Values, Evaluation
   }
 
-  /** Search for a value read, skipping mutable binders and destinations.
-    * Always visit captures. Enter nested lambda bodies only when requested.
+  /** Search for a value read, skipping mutable binders and destinations. Always
+    * visit captures. Enter nested lambda bodies only when requested.
     */
   def existsValue[A](expr: ExprOrBool[A], enterBodies: Boolean)(
       test: ExprOrBool[A] => Boolean
@@ -42,20 +43,20 @@ object ExprTraversal {
     walk(expr, false, mode)(found => !found)((_, node) => test(node))
   }
 
-  /** Indices of the enclosing lambda's first count slots read by body.
-    * A nested lambda reads outer slots in its captures, then uses its own
-    * slot numbering in its body.
+  /** Indices of the enclosing lambda's first count slots read by body. A nested
+    * lambda reads outer slots in its captures, then uses its own slot numbering
+    * in its body.
     */
   def usedSlots[A](body: Expr[A], count: Int): Set[Int] =
     walk(body, Set.empty[Int], Walk.Evaluation)(_.size < count) {
       case (used, ClosureSlot(i)) if i >= 0 && i < count => used + i
-      case (used, _) => used
+      case (used, _)                                     => used
     }
 
-  /** How many times evaluating expr reads `of`, where creating a closure
-    * that captures it is one read. Counting stops once the result is above
-    * limit. A binder inside expr that shadows a local is not tracked, so
-    * the count of a local can be too high and is never too low.
+  /** How many times evaluating expr reads `of`, where creating a closure that
+    * captures it is one read. Counting stops once the result is above limit. A
+    * binder inside expr that shadows a local is not tracked, so the count of a
+    * local can be too high and is never too low.
     */
   def countReads[A](expr: ExprOrBool[A], of: Capture, limit: Int): Int =
     walk(expr, 0, Walk.Evaluation)(_ <= limit) { (count, node) =>
@@ -67,25 +68,29 @@ object ExprTraversal {
       }
     }
 
-  /** The calls that a closure body makes of the function in one of its
-    * slots, if calling it is all that the body does with the slot.
+  /** The calls that a closure body makes of the function in one of its slots,
+    * if calling it is all that the body does with the slot.
     *
     * @return
-    *   None if body reads the slot in any place that is not the function
-    *   of a call: as an argument, as a result, as the value of a let, or
-    *   in the captures of a nested closure. Otherwise the number of
-    *   arguments of each call, one entry for each call. A nested closure
-    *   body has its own slots and is not entered, and nothing in body can
-    *   shadow a slot, so every read is seen.
+    *   None if body reads the slot in any place that is not the function of a
+    *   call: as an argument, as a result, as the value of a let, or in the
+    *   captures of a nested closure. Otherwise the number of arguments of each
+    *   call, one entry for each call. A nested closure body has its own slots
+    *   and is not entered, and nothing in body can shadow a slot, so every read
+    *   is seen.
     */
-  def directCalls[A](body: ExprOrBool[A], slot: ClosureSlot): Option[List[Int]] = {
+  def directCalls[A](
+      body: ExprOrBool[A],
+      slot: ClosureSlot
+  ): Option[List[Int]] = {
     // The walk visits a call and then its function before anything else.
     // So the reads and the calls are equal in number after each such pair,
     // and a read that is not the function of a call leaves one read more
     // from then on. The walk can stop there.
     val (reads, arities) =
-      walk(body, (0, List.empty[Int]), Walk.Evaluation) { case (reads, arities) =>
-        reads <= arities.length
+      walk(body, (0, List.empty[Int]), Walk.Evaluation) {
+        case (reads, arities) =>
+          reads <= arities.length
       } {
         case ((reads, arities), App(ClosureSlot(slot.idx), args)) =>
           (reads, args.length :: arities)
@@ -116,16 +121,23 @@ object ExprTraversal {
             case Let(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMut(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) name :: in :: tail else in :: tail,
+                acc
+              )
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
-              loop(on :: default.toList ::: cases.toList.map(_._2) ::: tail, acc)
+              loop(
+                on :: default.toList ::: cases.toList.map(_._2) ::: tail,
+                acc
+              )
             case Always(cond, thenExpr) =>
               loop(cond :: thenExpr :: tail, acc)
             case s: StringSlice[A] => loop(s.inputs ::: tail, acc)
-            case s: StringTest[A] =>
-              val rest = if (mode == Walk.Structure) s.outputs ::: tail else tail
+            case s: StringTest[A]  =>
+              val rest =
+                if (mode == Walk.Structure) s.outputs ::: tail else tail
               loop(s.inputs ::: rest, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
@@ -142,15 +154,22 @@ object ExprTraversal {
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(target, value) =>
-              loop(if (mode == Walk.Structure) target :: value :: tail else value :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) target :: value :: tail
+                else value :: tail,
+                acc
+              )
             case LetBool(_, value, in) =>
               loop(value :: in :: tail, acc)
             case LetMutBool(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              loop(
+                if (mode == Walk.Structure) name :: in :: tail else in :: tail,
+                acc
+              )
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
-                LocalAnonMut(_) | Literal(_) | _: CursorZero.type | MakeEnum(_, _, _) |
-                MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
-                _: TrueConst.type =>
+                LocalAnonMut(_) | Literal(_) | _: CursorZero.type |
+                MakeEnum(_, _, _) | MakeStruct(_) | _: SuccNat.type |
+                _: ZeroNat.type | _: TrueConst.type =>
               loop(tail, acc)
           }
         case _ => previous
@@ -162,10 +181,10 @@ object ExprTraversal {
   /** All immutable anonymous IDs bound or referenced in `expr`. */
   def allLocalAnonIds[A](expr: Expr[A]): Set[Long] =
     foldNodes(expr, Set.empty[Long]) {
-      case (acc, LocalAnon(id))               => acc + id
-      case (acc, Let(Left(name), _, _))       => acc + name.ident
-      case (acc, LetBool(Left(name), _, _))   => acc + name.ident
-      case (acc, _)                           => acc
+      case (acc, LocalAnon(id))             => acc + id
+      case (acc, Let(Left(name), _, _))     => acc + name.ident
+      case (acc, LetBool(Left(name), _, _)) => acc + name.ident
+      case (acc, _)                         => acc
     }
 
   /** All mutable anonymous IDs bound or referenced in `expr`. */
@@ -178,7 +197,7 @@ object ExprTraversal {
   /** Stack-safe structural rewrite. Keep applications and bindings intact by
     * default: reducing them during substitution could introduce shadowing.
     */
-  private[matchless] abstract class Rewrite[A] {
+  abstract private[matchless] class Rewrite[A] {
     protected def lambda(fn: Lambda[A]): Eval[Lambda[A]] =
       expr(fn.body).map(body => fn.copy(body = body))
 
@@ -206,25 +225,26 @@ object ExprTraversal {
     final def expr(e: Expr[A]): Eval[Expr[A]] = Eval.defer {
       e match {
         case value: CheapExpr[A] => cheap(value)
-        case fn: Lambda[A] => lambda(fn)
-        case App(fn, args) =>
+        case fn: Lambda[A]       => lambda(fn)
+        case App(fn, args)       =>
           (expr(fn), args.traverse(expr)).mapN(App(_, _))
         case Let(arg, value, in) =>
           (expr(value), expr(in)).mapN(let(arg, _, _))
-        case LetMut(name, in) => expr(in).map(LetMut(name, _))
+        case LetMut(name, in)  => expr(in).map(LetMut(name, _))
         case If(cond, yes, no) =>
           (bool(cond), expr(yes), expr(no)).mapN(If(_, _, _))
         case SwitchVariant(on, fam, cases, default) =>
           val arms = cases.traverse { case (tag, branch) =>
             expr(branch).map(tag -> _)
           }
-          (cheap(on), arms, default.traverse(expr)).mapN(SwitchVariant(_, fam, _, _))
+          (cheap(on), arms, default.traverse(expr))
+            .mapN(SwitchVariant(_, fam, _, _))
         case Always(cond, next) => (bool(cond), expr(next)).mapN(Always(_, _))
         case WhileExpr(cond, effect, result) =>
           (bool(cond), expr(effect)).mapN(WhileExpr(_, _, result))
         case v: StringSlice[A] => v.traverseInputs(cheap)
-        case PrevNat(of) => expr(of).map(PrevNat(_))
-        case _: ConsExpr => Eval.now(e)
+        case PrevNat(of)       => expr(of).map(PrevNat(_))
+        case _: ConsExpr       => Eval.now(e)
       }
     }
 
@@ -236,8 +256,8 @@ object ExprTraversal {
         case And(left, right)    => (bool(left), bool(right)).mapN(And(_, _))
         case CheckVariantSet(arg, expect, size, fam) =>
           cheap(arg).map(CheckVariantSet(_, expect, size, fam))
-        case v: StringTest[A] => v.traverseInputs(cheap)
-        case SetMut(target, value) => expr(value).map(SetMut(target, _))
+        case v: StringTest[A]        => v.traverseInputs(cheap)
+        case SetMut(target, value)   => expr(value).map(SetMut(target, _))
         case LetBool(arg, value, in) =>
           (expr(value), bool(in)).mapN(letBool(arg, _, _))
         case LetMutBool(name, in) => bool(in).map(LetMutBool(name, _))

@@ -9,7 +9,9 @@ import Syntax.ml
 class TreeShakeTest extends FunSuite {
   private val pack = PackageName.parts("Test")
 
-  test("keep globals used only by a closure or a condition in declaration order") {
+  test(
+    "keep globals used only by a closure or a condition in declaration order"
+  ) {
     val entry = Name("entry")
     val body = ml"""
       (fn [x] {:captures [Test/captured]}
@@ -23,7 +25,10 @@ class TreeShakeTest extends FunSuite {
     )
     val compiled = SortedMap(() -> Map(pack -> lets))
     val result = TreeShake(compiled, List(((), pack, entry)), (_, _) => ())
-    assertEquals(result(())(pack).map(_._1), List(Name("guard"), Name("captured"), entry))
+    assertEquals(
+      result(())(pack).map(_._1),
+      List(Name("guard"), Name("captured"), entry)
+    )
   }
 
   test("reachability uses the compiled map's scope ordering") {
@@ -35,10 +40,11 @@ class TreeShakeTest extends FunSuite {
       value -> ZeroNat,
       entry -> Global((1, "reference"), pack, value)
     )
-    val compiled = SortedMap(scope -> Map(pack -> lets))(
-      using Ordering.by[Scope, Int](_._1)
+    val compiled = SortedMap(scope -> Map(pack -> lets))(using
+      Ordering.by[Scope, Int](_._1)
     )
-    val result = TreeShake(compiled, List((scope, pack, entry)), (from, _) => from)
+    val result =
+      TreeShake(compiled, List((scope, pack, entry)), (from, _) => from)
     assertEquals(result(scope)(pack).map(_._1), List(value, entry))
   }
 

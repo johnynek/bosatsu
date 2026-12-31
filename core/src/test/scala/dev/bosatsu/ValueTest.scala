@@ -20,8 +20,11 @@ class ValueTest extends munit.ScalaCheckSuite {
   // Rebuilds every struct and enum in v, so that no array is shared.
   private def copy(v: Value): Value =
     v match {
-      case s: SumValue     =>
-        SumValue(s.variant, ProductValue.fromList(s.value.fields.toList.map(copy)))
+      case s: SumValue =>
+        SumValue(
+          s.variant,
+          ProductValue.fromList(s.value.fields.toList.map(copy))
+        )
       case p: ProductValue => ProductValue.fromList(p.fields.toList.map(copy))
       case other           => other
     }
@@ -65,7 +68,11 @@ class ValueTest extends munit.ScalaCheckSuite {
   test("code that depends on the representation does not compile") {
     assertNoDiff(compileErrors("Hash[Value].eqv(True, False)"), "")
     assert(compileErrors("True == False").contains("cannot be compared"))
-    assert(compileErrors("(True: Value) == (False: Value)").contains("cannot be compared"))
+    assert(
+      compileErrors("(True: Value) == (False: Value)").contains(
+        "cannot be compared"
+      )
+    )
     assert(compileErrors("ExternalValue(new Array[Byte](1))").nonEmpty)
     assert(compileErrors("val a: Array[AnyRef] = UnitValue").contains("Found"))
     assert(compileErrors("val s: SumValue = UnitValue").contains("Found"))
@@ -101,10 +108,10 @@ class ValueTest extends munit.ScalaCheckSuite {
         Some(SumValue(i, p)),
         Some(Variant(i).tabulate(p.size)(p.get(_))),
         fields match {
-          case Nil         => Some(Variant(i)())
-          case a :: Nil    => Some(Variant(i)(a))
+          case Nil                        => Some(Variant(i)())
+          case a :: Nil                   => Some(Variant(i)(a))
           case a :: b :: _ if p.size == 2 => Some(Variant(i)(a, b))
-          case _           => None
+          case _                          => None
         }
       ).flatten
 
@@ -164,7 +171,7 @@ class ValueTest extends munit.ScalaCheckSuite {
     val propSome = forAll(genValue) { v =>
       VOption.some(v) match {
         case VOption(Some(v1)) => assertEquals(v1, v)
-        case other             => fail(s"expected Some(${v.show}) got ${other.show}")
+        case other => fail(s"expected Some(${v.show}) got ${other.show}")
       }
     }
 
@@ -186,7 +193,8 @@ class ValueTest extends munit.ScalaCheckSuite {
     val propList = forAll(Gen.listOf(genValue)) { vs =>
       VList(vs) match {
         case VList(vs1) => assertEquals(vs1, vs)
-        case other      => fail(s"expected VList(${vs.map(_.show)}) got ${other.show}")
+        case other      =>
+          fail(s"expected VList(${vs.map(_.show)}) got ${other.show}")
       }
     }
 
@@ -261,8 +269,13 @@ class ValueTest extends munit.ScalaCheckSuite {
         prefix.length,
         view.length
       )
-      val exact = PredefImpl.BytesValue(Bytes.copyFromArray(view.toArray), 0, view.length)
-      val different = PredefImpl.BytesValue(Bytes.copyFromArray(other.toArray), 0, other.length)
+      val exact =
+        PredefImpl.BytesValue(Bytes.copyFromArray(view.toArray), 0, view.length)
+      val different = PredefImpl.BytesValue(
+        Bytes.copyFromArray(other.toArray),
+        0,
+        other.length
+      )
       assert(shifted.equals(exact))
       assertEquals(shifted.hashCode, exact.hashCode)
       assertEquals(exact.hashCode, exact.data.contentHashCode)

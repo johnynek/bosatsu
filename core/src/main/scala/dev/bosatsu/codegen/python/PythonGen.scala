@@ -502,7 +502,7 @@ object PythonGen {
       name: Bindable,
       me: Expr[K],
       ops: Impl.Ops[K]
-  ): Env[Statement] = {
+  ): Env[Statement] =
     // if we have a top level let rec with the same name, handle it more cleanly
     me match {
       // NOTE: FromTypedExpr lifts free variables into Lambda.captures,
@@ -521,7 +521,6 @@ object PythonGen {
           nm <- Env.topLevelName(name)
         } yield nm := ve
     }
-  }
 
   private def unitTestClass(
       importedName: Code.Ident,
@@ -712,7 +711,11 @@ object PythonGen {
       .transform { (k, pm) =>
         val testsK =
           if (ns.isRoot(k)) ns.testEntries
-          else Map.empty[PackageName, Either[Package.TestDiscoveryError, Package.TestEntry[Any]]]
+          else
+            Map.empty[PackageName, Either[
+              Package.TestDiscoveryError,
+              Package.TestEntry[Any]
+            ]]
         val evaluatorsK =
           if (ns.isRoot(k)) evaluators else Map.empty[PackageName, Nothing]
 
@@ -722,14 +725,17 @@ object PythonGen {
               val module = ns.identOf(k, p)
               val identityFn: Env[Expression] = predef match {
                 case Some(owner) if module === owner => Env.pure(identityName)
-                case Some(owner) =>
+                case Some(owner)                     =>
                   Env.importPackage(owner).map(_.dot(identityName))
                 case None =>
-                  Env.ensureHelper("identity")(name => Env.pure(identityDef(name) :: Nil))
+                  Env.ensureHelper("identity")(name =>
+                    Env.pure(identityDef(name) :: Nil)
+                  )
               }
               val ops = new Impl.Ops(p, externalRemap, ns, identityFn)
               val stmts0 =
-                (if (predef.exists(_ === module)) Env.lift(identityDef(identityName))
+                (if (predef.exists(_ === module))
+                   Env.lift(identityDef(identityName))
                  else Monad[Env].unit) *>
                   lets.traverse { case (b, x) => stmtOf(b, x, ops) }
 
@@ -740,9 +746,13 @@ object PythonGen {
 
               val testStmt: Env[Option[Statement]] =
                 testsK.get(p) match {
-                  case Some(Right(Package.TestEntry.PlainTest(bindable, _, _))) =>
+                  case Some(
+                        Right(Package.TestEntry.PlainTest(bindable, _, _))
+                      ) =>
                     addUnitTest(bindable).map(Some(_))
-                  case Some(Right(Package.TestEntry.ProgTest(bindable, _, _)))  =>
+                  case Some(
+                        Right(Package.TestEntry.ProgTest(bindable, _, _))
+                      ) =>
                     addProgUnitTest(bindable).map(Some(_))
                   case _ =>
                     Env.pure(None)
@@ -870,13 +880,15 @@ object PythonGen {
         }
       }
 
-      private[Impl] val cmpStringFn: List[ValueLike] => Env[ValueLike] = { input =>
-        Env.ensureHelper(pyStringCmpHelperKey)(buildPyStringCmpHelper)
-          .flatMap { helperName =>
-            Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
-              Code.Apply(helperName, arg0 :: arg1 :: Nil)
+      private[Impl] val cmpStringFn: List[ValueLike] => Env[ValueLike] = {
+        input =>
+          Env
+            .ensureHelper(pyStringCmpHelperKey)(buildPyStringCmpHelper)
+            .flatMap { helperName =>
+              Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
+                Code.Apply(helperName, arg0 :: arg1 :: Nil)
+              }
             }
-          }
       }
 
       private def mathModule: Env[Code.Ident] =
@@ -1005,10 +1017,14 @@ object PythonGen {
       private def isInf(math: Code.Ident, x: Code.Ident): Code.Expression =
         mathCall(math, "isinf", x)
 
-      private def outsideUnit(math: Code.Ident, x: Code.Ident): Code.Expression =
+      private def outsideUnit(
+          math: Code.Ident,
+          x: Code.Ident
+      ): Code.Expression =
         mathCall(math, "fabs", x) :> Code.PyFloat(1.0)
 
-      private val sqrtFn: Intrinsic = nanWhen("sqrt")((_, x) => x :< zeroFloatExpr)
+      private val sqrtFn: Intrinsic =
+        nanWhen("sqrt")((_, x) => x :< zeroFloatExpr)
       private val logFn: Intrinsic = logGuarded("log")
       private val log10Fn: Intrinsic = logGuarded("log10")
       private val sinFn: Intrinsic = nanWhen("sin")(isInf)
@@ -1102,7 +1118,8 @@ object PythonGen {
         val (forward, backward) =
           if (left) (Code.Const.BitwiseShiftLeft, Code.Const.BitwiseShiftRight)
           else (Code.Const.BitwiseShiftRight, Code.Const.BitwiseShiftLeft)
-        val key = if (left) "int_shift_left_helper" else "int_shift_right_helper"
+        val key =
+          if (left) "int_shift_left_helper" else "int_shift_right_helper"
 
         { input =>
           Env.onLastsM(input) {
@@ -1372,9 +1389,11 @@ object PythonGen {
         mathModule.flatMap { math =>
           Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
             val bothNaN =
-              math.dot(Code.Ident("isnan"))(arg0).evalAnd(
-                math.dot(Code.Ident("isnan"))(arg1)
-              )
+              math
+                .dot(Code.Ident("isnan"))(arg0)
+                .evalAnd(
+                  math.dot(Code.Ident("isnan"))(arg1)
+                )
             Code.Ternary(Code.Const.True, arg0 =:= arg1, bothNaN).simplify
           }
         }
@@ -1716,9 +1735,9 @@ object PythonGen {
         } yield Code.blockFromList(setup).withValue(result)
 
       /** A new array made by copying the items of `ary` into a Python list,
-        * changing that list in place with `update`, and freezing it.
-        * `newSize` gives the length of the result from the length of `ary`.
-        * `ary` is read more than once, so it must be a cheap expression.
+        * changing that list in place with `update`, and freezing it. `newSize`
+        * gives the length of the result from the length of `ary`. `ary` is read
+        * more than once, so it must be a cheap expression.
         */
       private def updatedArrayCopy(
           ary: Expression,
@@ -2242,7 +2261,8 @@ object PythonGen {
                           val valid = size :> Code.Const.Zero
                           val tabulated = Code
                             .block(
-                              data := Code.MakeList(Code.Const.Zero :: Nil)
+                              data := Code
+                                .MakeList(Code.Const.Zero :: Nil)
                                 .evalTimes(size),
                               idx := Code.Const.Zero,
                               Code.While(
@@ -2513,7 +2533,8 @@ object PythonGen {
                           data := arrayData(ary),
                           offset := arrayOffset(ary),
                           size := arrayLen(ary),
-                          out := Code.MakeList(Code.Const.Zero :: Nil)
+                          out := Code
+                            .MakeList(Code.Const.Zero :: Nil)
                             .evalTimes(size),
                           idx := Code.Const.Zero,
                           Code.While(
@@ -2558,7 +2579,8 @@ object PythonGen {
                             data := arrayData(ary),
                             offset := arrayOffset(ary),
                             size := arrayLen(ary),
-                            out := Code.MakeList(Code.Const.Zero :: Nil)
+                            out := Code
+                              .MakeList(Code.Const.Zero :: Nil)
                               .evalTimes(size),
                             idx := Code.Const.Zero,
                             Code.While(
@@ -2693,7 +2715,8 @@ object PythonGen {
                                 idx := idx + 1
                               )
                             ),
-                            out := Code.MakeList(Code.Const.Zero :: Nil)
+                            out := Code
+                              .MakeList(Code.Const.Zero :: Nil)
                               .evalTimes(total),
                             write := Code.Const.Zero,
                             partIdx := Code.Const.Zero,
@@ -2750,11 +2773,24 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap {
-                  case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, out, rightSize) =>
+                  case (
+                        leftData,
+                        leftOffset,
+                        rightData,
+                        rightOffset,
+                        pairLen,
+                        idx,
+                        out,
+                        rightSize
+                      ) =>
                     Env.onLasts(input) {
                       case left :: right :: fn :: Nil =>
                         val leftSize = arrayLen(left)
-                        val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
+                        val minSize = Code.Ternary(
+                          leftSize,
+                          leftSize :< rightSize,
+                          rightSize
+                        )
                         Code
                           .block(
                             leftData := arrayData(left),
@@ -2763,15 +2799,22 @@ object PythonGen {
                             rightOffset := arrayOffset(right),
                             rightSize := arrayLen(right),
                             pairLen := minSize,
-                            out := Code.MakeList(Code.Const.Zero :: Nil)
+                            out := Code
+                              .MakeList(Code.Const.Zero :: Nil)
                               .evalTimes(pairLen),
                             idx := Code.Const.Zero,
                             Code.While(
                               idx :< pairLen,
                               Code.block(
                                 selectItem(out, idx) := fn(
-                                  selectItem(leftData, leftOffset.evalPlus(idx)),
-                                  selectItem(rightData, rightOffset.evalPlus(idx))
+                                  selectItem(
+                                    leftData,
+                                    leftOffset.evalPlus(idx)
+                                  ),
+                                  selectItem(
+                                    rightData,
+                                    rightOffset.evalPlus(idx)
+                                  )
                                 ),
                                 idx := idx + 1
                               )
@@ -2804,11 +2847,24 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap {
-                  case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, rightSize) =>
+                  case (
+                        leftData,
+                        leftOffset,
+                        rightData,
+                        rightOffset,
+                        pairLen,
+                        idx,
+                        acc,
+                        rightSize
+                      ) =>
                     Env.onLasts(input) {
                       case left :: right :: init :: fn :: Nil =>
                         val leftSize = arrayLen(left)
-                        val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
+                        val minSize = Code.Ternary(
+                          leftSize,
+                          leftSize :< rightSize,
+                          rightSize
+                        )
                         Code
                           .block(
                             leftData := arrayData(left),
@@ -2824,8 +2880,14 @@ object PythonGen {
                               Code.block(
                                 acc := fn(
                                   acc,
-                                  selectItem(leftData, leftOffset.evalPlus(idx)),
-                                  selectItem(rightData, rightOffset.evalPlus(idx))
+                                  selectItem(
+                                    leftData,
+                                    leftOffset.evalPlus(idx)
+                                  ),
+                                  selectItem(
+                                    rightData,
+                                    rightOffset.evalPlus(idx)
+                                  )
                                 ),
                                 idx := idx + 1
                               )
@@ -2858,11 +2920,24 @@ object PythonGen {
                   Env.newAssignableVar,
                   Env.newAssignableVar
                 ).tupled.flatMap {
-                  case (leftData, leftOffset, rightData, rightOffset, pairLen, idx, acc, rightSize) =>
+                  case (
+                        leftData,
+                        leftOffset,
+                        rightData,
+                        rightOffset,
+                        pairLen,
+                        idx,
+                        acc,
+                        rightSize
+                      ) =>
                     Env.onLasts(input) {
                       case left :: right :: fn :: Nil =>
                         val leftSize = arrayLen(left)
-                        val minSize = Code.Ternary(leftSize, leftSize :< rightSize, rightSize)
+                        val minSize = Code.Ternary(
+                          leftSize,
+                          leftSize :< rightSize,
+                          rightSize
+                        )
                         Code
                           .block(
                             leftData := arrayData(left),
@@ -3107,7 +3182,8 @@ object PythonGen {
                               total := total.evalPlus(arrayLen(part))
                             )
                           ),
-                          data := Code.MakeList(Code.Const.Zero :: Nil)
+                          data := Code
+                            .MakeList(Code.Const.Zero :: Nil)
                             .evalTimes(total),
                           write := Code.Const.Zero,
                           partIdx := Code.Const.Zero,
@@ -3318,7 +3394,7 @@ object PythonGen {
             res <- body match {
               case expr: Expression =>
                 Env.pure(Code.Lambda(vars, expr))
-              case _                =>
+              case _ =>
                 val args = NonEmptyList.fromListUnsafe(vars)
                 for {
                   defName <- Env.newHoistedDefName
@@ -3354,7 +3430,7 @@ object PythonGen {
           .onLastM(value)(fn => Env.pure[Code.ValueLike](fn(arg)))
           .map {
             case expr: Code.Expression => expr
-            case other =>
+            case other                 =>
               // $COVERAGE-OFF$
               throw new IllegalStateException(
                 s"expected external application to stay expression-shaped, found: $other"
@@ -3390,9 +3466,7 @@ object PythonGen {
       private def shallowTuple(items: List[Expression]): Env[ValueLike] =
         items
           .traverse { item =>
-            if (
-              Code.nestingDepth(item, Code.MaxNesting) + 1 >= Code.MaxNesting
-            )
+            if (Code.nestingDepth(item, Code.MaxNesting) + 1 >= Code.MaxNesting)
               Env.newAssignableVar.map(t => (Some(t := item), t))
             else Env.pure((None, item))
           }
@@ -3470,29 +3544,35 @@ object PythonGen {
             val s = xs.head
             val i = xs(1)
             val zero = Code.fromInt(0)
-            def width(lit: String) = Code.fromInt(lit.codePointCount(0, lit.length))
+            def width(lit: String) =
+              Code.fromInt(lit.codePointCount(0, lit.length))
             def length = Code.Ident("len")(s)
             def hit(pos: Code.Expression) = !(pos :< zero)
             def save(
                 cond: Code.Expression,
                 writes: (Option[LocalAnonMut], Code.Expression)*
             ): Env[ValueLike] =
-              writes.toList.collect { case (Some(m), x) => (m, x) }
-                .traverse { case (m, x) => Env.nameForAnon(m.ident).map((_, x)) }
+              writes.toList
+                .collect { case (Some(m), x) => (m, x) }
+                .traverse { case (m, x) =>
+                  Env.nameForAnon(m.ident).map((_, x))
+                }
                 .map {
-                  case Nil => cond
+                  case Nil   => cond
                   case pairs =>
                     val effects = pairs match {
                       // Both right hand sides must see the old inputs.
                       case (a, x) :: (b, y) :: Nil if y.countOf(a) > 0 =>
                         Code.MakeTuple(List(a, b)) := Code.MakeTuple(List(x, y))
-                      case _ => pairs.foldLeft[Code.Statement](Code.Pass) {
-                        case (acc, (v, x)) => acc :+ (v := x)
-                      }
+                      case _ =>
+                        pairs.foldLeft[Code.Statement](Code.Pass) {
+                          case (acc, (v, x)) => acc :+ (v := x)
+                        }
                     }
                     val success = effects.withValue(Code.Const.True)
                     if (knownTrue) success
-                    else Code.ValueLike.ifThenElse(cond, success, Code.Const.False)
+                    else
+                      Code.ValueLike.ifThenElse(cond, success, Code.Const.False)
                 }
             test match {
               case StringFind(mode, _, _, limit, lit, at, end) =>
@@ -3508,17 +3588,24 @@ object PythonGen {
                     save(anchor("startswith"), at -> i, end -> (i + width(lit)))
                   case StringFindMode.Suffix =>
                     val stop = limit.fold(length)(_ => xs(2))
-                    save(anchor("endswith"), at -> (stop - width(lit)), end -> stop)
+                    save(
+                      anchor("endswith"),
+                      at -> (stop - width(lit)),
+                      end -> stop
+                    )
                   case StringFindMode.Anywhere
                       if limit.isEmpty && i == zero && at.isEmpty && end.isEmpty =>
                     Env.pure(Code.Op(text, Code.Const.In, s))
                   case StringFindMode.Anywhere =>
                     val find = s.dot(Code.Ident("find"))
-                    val pos = if (limit.isEmpty) find(text, i) else find(text, i, xs(2))
+                    val pos =
+                      if (limit.isEmpty) find(text, i) else find(text, i, xs(2))
                     if (at.isEmpty && end.isEmpty) Env.pure(hit(pos))
-                    else Env.newAssignableVar.flatMap { p =>
-                      save(hit(p), at -> p, end -> (p + width(lit))).map((p := pos).withValue(_))
-                    }
+                    else
+                      Env.newAssignableVar.flatMap { p =>
+                        save(hit(p), at -> p, end -> (p + width(lit)))
+                          .map((p := pos).withValue(_))
+                      }
                 }
               case StringNext(mode, _, _, ch, end) =>
                 val next = i + Code.fromInt(1)
@@ -3604,7 +3691,7 @@ object PythonGen {
             .flatMap(Env.onLast(_)(compareCmpExpr(_, rel)))
             .map {
               case expr: Code.Expression => expr
-              case other =>
+              case other                 =>
                 // $COVERAGE-OFF$
                 throw new IllegalStateException(
                   s"expected string comparison to stay expression-shaped, found: $other"
@@ -3613,21 +3700,31 @@ object PythonGen {
             }
 
         ix match {
-          case t: StringTest[K] => cursorTest(t, slotName, inlineSlots, knownTrue)
+          case t: StringTest[K] =>
+            cursorTest(t, slotName, inlineSlots, knownTrue)
           case Compare(domain, left, rel, right) =>
-            (loop(left, slotName, inlineSlots), loop(right, slotName, inlineSlots))
+            (
+              loop(left, slotName, inlineSlots),
+              loop(right, slotName, inlineSlots)
+            )
               .flatMapN { (leftValue, rightValue) =>
                 Env.onLastsM(leftValue :: rightValue :: Nil) {
                   case lhs :: rhs :: Nil =>
                     domain match {
                       case BuiltinCompareDomain.Int64Domain =>
-                        (unboxInt64(lhs), unboxInt64(rhs)).mapN(compareRelExpr(_, rel, _))
+                        (unboxInt64(lhs), unboxInt64(rhs)).mapN(
+                          compareRelExpr(_, rel, _)
+                        )
                       case BuiltinCompareDomain.Float64Domain =>
                         compareFloatExpr(lhs, rel, rhs)
-                      case BuiltinCompareDomain.StringDomain | BuiltinCompareDomain.CharDomain =>
+                      case BuiltinCompareDomain.StringDomain |
+                          BuiltinCompareDomain.CharDomain =>
                         (rel, right) match {
-                          case (matchless.CompareRel.Eq | matchless.CompareRel.Ne, _) |
-                              (_, Literal(Lit.Str(""))) =>
+                          case (
+                                matchless.CompareRel.Eq |
+                                matchless.CompareRel.Ne,
+                                _
+                              ) | (_, Literal(Lit.Str(""))) =>
                             Env.pure(compareRelExpr(lhs, rel, rhs))
                           case _ => compareStringExpr(lhs, rel, rhs)
                         }
@@ -3635,7 +3732,9 @@ object PythonGen {
                         Env.pure(compareRelExpr(lhs, rel, rhs))
                     }
                   case _ =>
-                    throw new IllegalStateException("expected two comparison operands")
+                    throw new IllegalStateException(
+                      "expected two comparison operands"
+                    )
                 }
               }
           case EqualsNat(nat, zeroOrSucc) =>
@@ -3793,7 +3892,11 @@ object PythonGen {
             )
           case lam =>
             capturedLambdaValue(lam, slotName, inlineSlots)
-              .flatMap(Env.onLast(_)(value => (name := value).withValue(Code.Const.Unit)))
+              .flatMap(
+                Env.onLast(_)(value =>
+                  (name := value).withValue(Code.Const.Unit)
+                )
+              )
               .map(Code.always)
         }
 
@@ -3836,10 +3939,10 @@ object PythonGen {
               (fnValue, argValues) =>
                 Env.onLasts(fnValue :: argValues.toList) {
                   case callee :: arguments => Code.Apply(callee, arguments)
-                  case Nil =>
+                  case Nil                 =>
                     // $COVERAGE-OFF$
                     sys.error("expected a function and its arguments")
-                    // $COVERAGE-ON$
+                  // $COVERAGE-ON$
                 }
             }
         }
@@ -3958,7 +4061,11 @@ object PythonGen {
           case v: StringSlice[K] =>
             v.inputs.traverse(loop(_, slotName, inlineSlots)).flatMap { vs =>
               Env.onLasts(vs) { xs =>
-                Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), v.end.map(_ => xs(2)))
+                Code.SelectRange(
+                  xs.head,
+                  Option.when(xs(1) != Code.fromInt(0))(xs(1)),
+                  v.end.map(_ => xs(2))
+                )
               }
             }
           case app @ App(fn, args) =>
@@ -3967,9 +4074,17 @@ object PythonGen {
 
             flattenApp2(app) match {
               case Some((steps, last)) =>
-                val steps1 = steps.map { case (callee, arg) => (callee, lower(arg)) }
-                steps1.toList.foldRight(lower(last)) { case ((callee, arg), tail) =>
-                  applyExpr(callee, NonEmptyList.of(arg, tail), slotName, inlineSlots)
+                val steps1 = steps.map { case (callee, arg) =>
+                  (callee, lower(arg))
+                }
+                steps1.toList.foldRight(lower(last)) {
+                  case ((callee, arg), tail) =>
+                    applyExpr(
+                      callee,
+                      NonEmptyList.of(arg, tail),
+                      slotName,
+                      inlineSlots
+                    )
                 }
               case None =>
                 applyExpr(fn, args.map(lower), slotName, inlineSlots)
@@ -4015,7 +4130,7 @@ object PythonGen {
           case Literal(lit: Lit.Int64) => boxInt64(Code.litToExpr(lit))
           case Literal(lit)            => Env.pure(Code.litToExpr(lit))
           case CursorZero              => Env.pure(Code.fromInt(0))
-          case ifExpr @ If(_, _, _) =>
+          case ifExpr @ If(_, _, _)    =>
             val (ifs, last) = ifExpr.flatten
 
             val ifsV = ifs.traverse { case (c, t) =>
@@ -4049,7 +4164,9 @@ object PythonGen {
             }
           case Always(cond, expr) =>
             (
-              boolExpr(cond, slotName, inlineSlots, knownTrue = true).map(Code.always),
+              boolExpr(cond, slotName, inlineSlots, knownTrue = true).map(
+                Code.always
+              ),
               loop(expr, slotName, inlineSlots)
             )
               .mapN(_.withValue(_))

@@ -53,7 +53,6 @@ case class LibConfig(
   def defaultMain: Option[PackageName] = default_main
   def docBaseUrl: Option[String] = doc_base_url
 
-
   /** validate then unvalidatedAssemble
     */
   def assemble[A: HasRegion](
@@ -90,7 +89,8 @@ case class LibConfig(
 
     def edge(dep: proto.LibDependency): proto.LibDependency =
       dep.copy(desc = dep.desc.map { desc =>
-        val taken = artifacts.get(dep.name).toList.flatMap(LibraryDigests.idents(_))
+        val taken =
+          artifacts.get(dep.name).toList.flatMap(LibraryDigests.idents(_))
         desc.copy(hashes = (taken ::: desc.hashes.toList).distinct)
       })
 
@@ -297,7 +297,8 @@ case class LibConfig(
       LibConfig.unusedTransitiveDepDescriptors(publicDepLibs.map(_.arg))
 
     // 10. only the core library may define Bosatsu/ packages
-    val prop10 = deps.traverse_(dep => LibConfig.validateReservedPackages(dep.arg))
+    val prop10 =
+      deps.traverse_(dep => LibConfig.validateReservedPackages(dep.arg))
 
     prop7_8 *> prop10 *> prop9.map(ValidationResult(_))
   }
@@ -327,7 +328,7 @@ case class LibConfig(
     *   5. all public deps appear somewhere on an API
     *   6. all private deps are used somewhere
     *   11. no package is in the reserved `Bosatsu/` namespace unless this is
-    *      the core library (validateDepArtifacts checks 7-10)
+    *       the core library (validateDepArtifacts checks 7-10)
     */
   def validatePacks(
       previous: Option[PreviousLibrary[Algo.Blake3]],
@@ -486,48 +487,54 @@ case class LibConfig(
           case Some(prevVersion) =>
             val dk = prevVersion.diffKindTo(nextVersion)
             if (dk.isMajor) Validated.unit
-            else dec match {
-              case PreviousLibrary.History(_, _, _) =>
-                inv(Error.InvalidPreviousLib("API comparison needs decoded packages", prevLib))
-              case decoded: DecodedLibrary[Algo.Blake3] =>
-                val diff = LibConfig.validNextVersion(
-                  decoded,
-                  dk,
-                  exportedPacks,
-                  publicDepLibs,
-                  prevPublicDepLibs
-                )
-
-                if (diff.isValid) diff
-                else {
-                  // suggest a version that will work
-                  val valid =
-                    if (
-                      dk.isPatch &&
-                      LibConfig
-                        .validNextVersion(
-                          decoded,
-                          Version.DiffKind.Minor,
-                          exportedPacks,
-                          publicDepLibs,
-                          prevPublicDepLibs
-                        )
-                        .isValid
-                    ) {
-                      // if it's patch and minor would have worked
-                      Version.DiffKind.Minor
-                    } else {
-                      Version.DiffKind.Major
-                    }
-
-                  diff *> inv(
-                    Error.MinimumValidVersion(
-                      prevVersion,
-                      prevVersion.next(valid)
+            else
+              dec match {
+                case PreviousLibrary.History(_, _, _) =>
+                  inv(
+                    Error.InvalidPreviousLib(
+                      "API comparison needs decoded packages",
+                      prevLib
                     )
                   )
-                }
-            }
+                case decoded: DecodedLibrary[Algo.Blake3] =>
+                  val diff = LibConfig.validNextVersion(
+                    decoded,
+                    dk,
+                    exportedPacks,
+                    publicDepLibs,
+                    prevPublicDepLibs
+                  )
+
+                  if (diff.isValid) diff
+                  else {
+                    // suggest a version that will work
+                    val valid =
+                      if (
+                        dk.isPatch &&
+                        LibConfig
+                          .validNextVersion(
+                            decoded,
+                            Version.DiffKind.Minor,
+                            exportedPacks,
+                            publicDepLibs,
+                            prevPublicDepLibs
+                          )
+                          .isValid
+                      ) {
+                        // if it's patch and minor would have worked
+                        Version.DiffKind.Minor
+                      } else {
+                        Version.DiffKind.Major
+                      }
+
+                    diff *> inv(
+                      Error.MinimumValidVersion(
+                        prevVersion,
+                        prevVersion.next(valid)
+                      )
+                    )
+                  }
+              }
           case None =>
             inv(Error.InvalidPreviousLib("missing version", prevLib))
         }
@@ -609,7 +616,9 @@ case class LibConfig(
       prop5 *> prop6
     }
 
-    val prop11 = validateLocalPackageNames(packsNoPredef.map(p => (p.name, None)))
+    val prop11 = validateLocalPackageNames(
+      packsNoPredef.map(p => (p.name, None))
+    )
 
     prop11 *> prop1 *> prop2 *> prop4.andThen(_ => prop3) *> prop5_6
   }
@@ -637,10 +646,10 @@ case class LibConfig(
       validatePreviousHist(previous) *>
       validateDeps(deps)
 
-  /** The history link from the next release back to `prev`. The hashes are
-    * the BLAKE3 and SHA-256 of its bytes, so a reader can check with either.
-    * The locations are the ones the config declares for that same release, so
-    * a reader holding only the next release can fetch this one.
+  /** The history link from the next release back to `prev`. The hashes are the
+    * BLAKE3 and SHA-256 of its bytes, so a reader can check with either. The
+    * locations are the ones the config declares for that same release, so a
+    * reader holding only the next release can fetch this one.
     */
   private def previousLink(
       prev: PreviousLibrary[Algo.Blake3]
@@ -731,8 +740,8 @@ object LibConfig {
 
   /** A library that is not the core library must not contain `Bosatsu/`
     * packages. Every library embeds the compiled `Bosatsu/Predef` of the
-    * compiler that built it, which is allowed. Check the encoded names so
-    * this runs before decoding.
+    * compiler that built it, which is allowed. Check the encoded names so this
+    * runs before decoding.
     */
   def validateReservedPackages(lib: proto.Library): ValidatedNec[Error, Unit] =
     if (mayDefineReservedPackages(Name(lib.name))) Validated.unit
@@ -1067,7 +1076,8 @@ object LibConfig {
       next_version = ver,
       previous = None,
       exported_packages = Nil,
-      all_packages = LibConfig.PackageFilter.Regex(Pattern.compile(".*")) :: Nil,
+      all_packages =
+        LibConfig.PackageFilter.Regex(Pattern.compile(".*")) :: Nil,
       public_deps = Nil,
       private_deps = Nil,
       default_main = None,

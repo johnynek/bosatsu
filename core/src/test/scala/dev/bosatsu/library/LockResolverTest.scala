@@ -10,7 +10,8 @@ class LockResolverTest extends munit.ScalaCheckSuite {
   private def id(name: String, version: String): LibraryIdentity =
     (Name(name), Version.unsafe(version))
 
-  private def key(name: String, major: Long): LockKey = LockKey(Name(name), major)
+  private def key(name: String, major: Long): LockKey =
+    LockKey(Name(name), major)
 
   /** What these tests hold for a release is its identity, so they can tell
     * whose is handed back.
@@ -24,11 +25,17 @@ class LockResolverTest extends munit.ScalaCheckSuite {
   ): (LibraryIdentity, LockRelease[Held]) =
     identity -> LockRelease(identity, exports, deps, identity)
 
-  private def leaf(identity: LibraryIdentity): (LibraryIdentity, LockRelease[Held]) =
+  private def leaf(
+      identity: LibraryIdentity
+  ): (LibraryIdentity, LockRelease[Held]) =
     release(identity, Nil, Nil)
 
-  private def wanted(identities: LibraryIdentity*): SortedMap[LockKey, Version] =
-    identities.iterator.map(identity => LockKey.of(identity) -> identity._2).to(SortedMap)
+  private def wanted(
+      identities: LibraryIdentity*
+  ): SortedMap[LockKey, Version] =
+    identities.iterator
+      .map(identity => LockKey.of(identity) -> identity._2)
+      .to(SortedMap)
 
   private def resolve(
       want: SortedMap[LockKey, Version],
@@ -41,7 +48,9 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       lockKey.text -> selected.identity._2.render
     }.toMap
 
-  private def standIns(resolution: LockResolution[Held]): Map[String, List[String]] =
+  private def standIns(
+      resolution: LockResolution[Held]
+  ): Map[String, List[String]] =
     resolution.libraries.iterator.collect {
       case (lockKey, selected) if selected.standsInFor.nonEmpty =>
         lockKey.text -> selected.standsInFor.keys.toList.map(_.render)
@@ -56,7 +65,9 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("every edge of a major version is answered by the newest version any release records") {
+  test(
+    "every edge of a major version is answered by the newest version any release records"
+  ) {
     val resolution = resolve(
       wanted(id("user", "1.0.0"), id("other", "1.0.0")),
       release(id("user", "1.0.0"), List(id("dep", "1.0.0")), Nil),
@@ -77,10 +88,22 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       resolution.libraries(key("dep", 1)).standsInFor.toList,
       List(Version.unsafe("1.0.0") -> id("dep", "1.0.0"))
     )
-    assertEquals(resolution.libraries(key("user", 1)).exports, SortedSet(key("dep", 1)))
-    assertEquals(resolution.libraries(key("user", 1)).deps, SortedSet.empty[LockKey])
-    assertEquals(resolution.libraries(key("other", 1)).exports, SortedSet.empty[LockKey])
-    assertEquals(resolution.libraries(key("other", 1)).deps, SortedSet(key("dep", 1)))
+    assertEquals(
+      resolution.libraries(key("user", 1)).exports,
+      SortedSet(key("dep", 1))
+    )
+    assertEquals(
+      resolution.libraries(key("user", 1)).deps,
+      SortedSet.empty[LockKey]
+    )
+    assertEquals(
+      resolution.libraries(key("other", 1)).exports,
+      SortedSet.empty[LockKey]
+    )
+    assertEquals(
+      resolution.libraries(key("other", 1)).deps,
+      SortedSet(key("dep", 1))
+    )
     assertEquals(resolution.core, None)
   }
 
@@ -95,12 +118,19 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
     assertEquals(
       versions(resolution),
-      Map("user_1" -> "1.0.0", "other_1" -> "1.0.0", "dep_1" -> "1.4.0", "dep_2" -> "2.0.1")
+      Map(
+        "user_1" -> "1.0.0",
+        "other_1" -> "1.0.0",
+        "dep_1" -> "1.4.0",
+        "dep_2" -> "2.0.1"
+      )
     )
     assertEquals(standIns(resolution), Map.empty[String, List[String]])
   }
 
-  test("a wanted release older than one a dependency needs is an error naming the version to use") {
+  test(
+    "a wanted release older than one a dependency needs is an error naming the version to use"
+  ) {
     val result = resolve(
       wanted(id("dep", "1.0.0"), id("user", "1.0.0")),
       release(id("user", "1.0.0"), List(id("dep", "1.1.0")), Nil),
@@ -110,7 +140,11 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     assertEquals(
       result,
       Left(
-        LockResolveError.WantedTooOld(id("dep", "1.0.0"), Version.unsafe("1.1.0"), id("user", "1.0.0"))
+        LockResolveError.WantedTooOld(
+          id("dep", "1.0.0"),
+          Version.unsafe("1.1.0"),
+          id("user", "1.0.0")
+        )
       )
     )
     assertEquals(
@@ -128,20 +162,33 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       leaf(id("dep", "1.1.0")),
       leaf(id("dep", "1.2.0"))
     ).fold(error => fail(error.message), identity)
-    assertEquals(versions(resolution), Map("user_1" -> "1.0.0", "dep_1" -> "1.2.0"))
+    assertEquals(
+      versions(resolution),
+      Map("user_1" -> "1.0.0", "dep_1" -> "1.2.0")
+    )
     assertEquals(standIns(resolution), Map("dep_1" -> List("1.1.0")))
   }
 
-  test("a replaced release still decides versions, and what only it reaches is dropped") {
+  test(
+    "a replaced release still decides versions, and what only it reaches is dropped"
+  ) {
     // mid 1.0.0 needs low 1.3.0 and only 1.0.0 needs gone. mid 1.1.0 replaces
     // it: low stays at 1.3.0, whatever order the graph is read in, and gone
     // is not kept. Nothing kept records low 1.3.0, so it stands in for the
     // 1.0.0 that top records.
     val resolution = resolve(
       wanted(id("top", "1.0.0"), id("side", "1.0.0")),
-      release(id("top", "1.0.0"), Nil, List(id("mid", "1.0.0"), id("low", "1.0.0"))),
+      release(
+        id("top", "1.0.0"),
+        Nil,
+        List(id("mid", "1.0.0"), id("low", "1.0.0"))
+      ),
       release(id("side", "1.0.0"), Nil, List(id("mid", "1.1.0"))),
-      release(id("mid", "1.0.0"), Nil, List(id("low", "1.3.0"), id("gone", "1.0.0"))),
+      release(
+        id("mid", "1.0.0"),
+        Nil,
+        List(id("low", "1.3.0"), id("gone", "1.0.0"))
+      ),
       leaf(id("mid", "1.1.0")),
       leaf(id("low", "1.0.0")),
       leaf(id("low", "1.3.0")),
@@ -150,7 +197,12 @@ class LockResolverTest extends munit.ScalaCheckSuite {
 
     assertEquals(
       versions(resolution),
-      Map("top_1" -> "1.0.0", "side_1" -> "1.0.0", "mid_1" -> "1.1.0", "low_1" -> "1.3.0")
+      Map(
+        "top_1" -> "1.0.0",
+        "side_1" -> "1.0.0",
+        "mid_1" -> "1.1.0",
+        "low_1" -> "1.3.0"
+      )
     )
     assertEquals(
       standIns(resolution),
@@ -161,7 +213,11 @@ class LockResolverTest extends munit.ScalaCheckSuite {
   test("an edge that is both public and private is public") {
     val resolution = resolve(
       wanted(id("user", "1.0.0")),
-      release(id("user", "1.0.0"), List(id("dep", "1.1.0")), List(id("dep", "1.0.0"))),
+      release(
+        id("user", "1.0.0"),
+        List(id("dep", "1.1.0")),
+        List(id("dep", "1.0.0"))
+      ),
       leaf(id("dep", "1.0.0")),
       leaf(id("dep", "1.1.0"))
     ).fold(error => fail(error.message), identity)
@@ -172,7 +228,9 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     assertEquals(user.key, key("user", 1))
   }
 
-  test("releases that depend on each other once versions are selected are refused") {
+  test(
+    "releases that depend on each other once versions are selected are refused"
+  ) {
     // a 1.2.0 needs b, and b was built against the older a 1.1.0.
     val result = resolve(
       wanted(id("a", "1.2.0")),
@@ -180,7 +238,10 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       release(id("b", "1.0.0"), Nil, List(id("a", "1.1.0"))),
       leaf(id("a", "1.1.0"))
     )
-    assertEquals(result, Left(LockResolveError.Cycle(NonEmptyList.of(key("a", 1), key("b", 1)))))
+    assertEquals(
+      result,
+      Left(LockResolveError.Cycle(NonEmptyList.of(key("a", 1), key("b", 1))))
+    )
     assertEquals(
       result.left.map(_.message),
       Left(
@@ -189,14 +250,22 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("a library sees one major version of each library, counting what its dependencies export") {
+  test(
+    "a library sees one major version of each library, counting what its dependencies export"
+  ) {
     // user has its own private dep 2.0.0, and via exports dep 1.0.0.
     def graph(viaExports: Boolean) = resolve(
       wanted(id("user", "1.0.0")),
-      release(id("user", "1.0.0"), Nil, List(id("via", "1.0.0"), id("dep", "2.0.0"))),
-      if (viaExports) release(id("via", "1.0.0"), List(id("inner", "1.0.0")), Nil)
+      release(
+        id("user", "1.0.0"),
+        Nil,
+        List(id("via", "1.0.0"), id("dep", "2.0.0"))
+      ),
+      if (viaExports)
+        release(id("via", "1.0.0"), List(id("inner", "1.0.0")), Nil)
       else release(id("via", "1.0.0"), Nil, List(id("inner", "1.0.0"))),
-      if (viaExports) release(id("inner", "1.0.0"), List(id("dep", "1.0.0")), Nil)
+      if (viaExports)
+        release(id("inner", "1.0.0"), List(id("dep", "1.0.0")), Nil)
       else release(id("inner", "1.0.0"), Nil, List(id("dep", "1.0.0"))),
       leaf(id("dep", "1.0.0")),
       leaf(id("dep", "2.0.0"))
@@ -237,7 +306,12 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
     assertEquals(
       edge,
-      Left(LockResolveError.UnreadRelease(id("dep", "1.0.0"), Some(id("user", "1.0.0"))))
+      Left(
+        LockResolveError.UnreadRelease(
+          id("dep", "1.0.0"),
+          Some(id("user", "1.0.0"))
+        )
+      )
     )
     assertEquals(
       edge.left.map(_.message),
@@ -257,7 +331,9 @@ class LockResolverTest extends munit.ScalaCheckSuite {
   ): Either[LockResolveError, LockResolution[Held]] =
     LockResolver.resolve(want, Some(core), releases.to(SortedMap))
 
-  test("the core is the toolchain's, whatever version the libraries were built against") {
+  test(
+    "the core is the toolchain's, whatever version the libraries were built against"
+  ) {
     val resolution = withCore(
       wanted(id("user", "1.0.0"), id("other", "1.0.0")),
       leaf(core),
@@ -266,17 +342,38 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       leaf(id("core_alpha", "10.0.0"))
     ).fold(error => fail(error.message), identity)
 
-    assertEquals(versions(resolution), Map("user_1" -> "1.0.0", "other_1" -> "1.0.0"))
     assertEquals(
-      resolution.core.map(selected => (selected.identity, selected.held, selected.standsInFor.toList)),
-      Some((core, core, List(Version.unsafe("10.0.0") -> id("core_alpha", "10.0.0"))))
+      versions(resolution),
+      Map("user_1" -> "1.0.0", "other_1" -> "1.0.0")
     )
-    assertEquals(resolution.libraries(key("user", 1)).deps, SortedSet(key("core_alpha", 10)))
+    assertEquals(
+      resolution.core.map(selected =>
+        (selected.identity, selected.held, selected.standsInFor.toList)
+      ),
+      Some(
+        (
+          core,
+          core,
+          List(Version.unsafe("10.0.0") -> id("core_alpha", "10.0.0"))
+        )
+      )
+    )
+    assertEquals(
+      resolution.libraries(key("user", 1)).deps,
+      SortedSet(key("core_alpha", 10))
+    )
 
     // The core is kept even when nothing needs it.
-    val unused = withCore(wanted(id("alone", "1.0.0")), leaf(core), leaf(id("alone", "1.0.0")))
+    val unused = withCore(
+      wanted(id("alone", "1.0.0")),
+      leaf(core),
+      leaf(id("alone", "1.0.0"))
+    )
     assertEquals(unused.map(_.core.map(_.identity)), Right(Some(core)))
-    assertEquals(unused.map(_.libraries.keys.toList), Right(List(key("alone", 1))))
+    assertEquals(
+      unused.map(_.libraries.keys.toList),
+      Right(List(key("alone", 1)))
+    )
   }
 
   test("a library that needs a newer core than the toolchain's is an error") {
@@ -288,7 +385,13 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
     assertEquals(
       result,
-      Left(LockResolveError.CoreTooOld(core, Version.unsafe("10.2.0"), id("user", "1.0.0")))
+      Left(
+        LockResolveError.CoreTooOld(
+          core,
+          Version.unsafe("10.2.0"),
+          id("user", "1.0.0")
+        )
+      )
     )
     assertEquals(
       result.left.map(_.message),
@@ -308,7 +411,13 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
     assertEquals(
       result,
-      Left(LockResolveError.CoreOtherMajor(core, Version.unsafe("9.0.2"), id("user", "1.0.0")))
+      Left(
+        LockResolveError.CoreOtherMajor(
+          core,
+          Version.unsafe("9.0.2"),
+          id("user", "1.0.0")
+        )
+      )
     )
     assertEquals(
       result.left.map(_.message),
@@ -320,13 +429,18 @@ class LockResolverTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("the core cannot be wanted, must have been read and depends on nothing") {
+  test(
+    "the core cannot be wanted, must have been read and depends on nothing"
+  ) {
     val asked = withCore(
       wanted(id("core_alpha", "10.0.0")),
       leaf(core),
       leaf(id("core_alpha", "10.0.0"))
     )
-    assertEquals(asked, Left(LockResolveError.WantedCore(id("core_alpha", "10.0.0"), core)))
+    assertEquals(
+      asked,
+      Left(LockResolveError.WantedCore(id("core_alpha", "10.0.0"), core))
+    )
     assertEquals(
       asked.left.map(_.message),
       Left(
@@ -345,7 +459,10 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       release(core, Nil, List(id("z", "1.0.0"), id("a", "1.0.0"))),
       leaf(id("user", "1.0.0"))
     )
-    assertEquals(notBottom, Left(LockResolveError.CoreHasDependencies(core, id("a", "1.0.0"))))
+    assertEquals(
+      notBottom,
+      Left(LockResolveError.CoreHasDependencies(core, id("a", "1.0.0")))
+    )
     assertEquals(
       notBottom.left.map(_.message),
       Left(
@@ -368,30 +485,33 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       index <- names.indices.toList
       version <- versionsOf
     } yield (index, version)
-    all.foldLeft(Gen.const(SortedMap.empty[LibraryIdentity, LockRelease[Held]])) {
-      case (genSoFar, (index, version)) =>
-        val later = for {
-          name <- names.drop(index + 1).toList
-          target <- versionsOf
-        } yield (Name(name), target)
-        for {
-          soFar <- genSoFar
-          count <- Gen.choose(0, 2)
-          picked <-
-            if (later.isEmpty) Gen.const(List.empty[LibraryIdentity])
-            else Gen.listOfN(count, Gen.oneOf(later))
-          split <- Gen.choose(0, picked.size)
-        } yield {
-          val identity = (Name(names(index)), version)
-          // One edge for each name, as a published library has.
-          val oneEach = picked.groupBy(_._1.name).values.map(_.head).toList.sorted
-          val (exports, deps) = oneEach.splitAt(split.min(oneEach.size))
-          soFar.updated(identity, LockRelease(identity, exports, deps, identity))
-        }
+    all.foldLeft(
+      Gen.const(SortedMap.empty[LibraryIdentity, LockRelease[Held]])
+    ) { case (genSoFar, (index, version)) =>
+      val later = for {
+        name <- names.drop(index + 1).toList
+        target <- versionsOf
+      } yield (Name(name), target)
+      for {
+        soFar <- genSoFar
+        count <- Gen.choose(0, 2)
+        picked <-
+          if (later.isEmpty) Gen.const(List.empty[LibraryIdentity])
+          else Gen.listOfN(count, Gen.oneOf(later))
+        split <- Gen.choose(0, picked.size)
+      } yield {
+        val identity = (Name(names(index)), version)
+        // One edge for each name, as a published library has.
+        val oneEach = picked.groupBy(_._1.name).values.map(_.head).toList.sorted
+        val (exports, deps) = oneEach.splitAt(split.min(oneEach.size))
+        soFar.updated(identity, LockRelease(identity, exports, deps, identity))
+      }
     }
   }
 
-  private val genRequest: Gen[(SortedMap[LockKey, Version], SortedMap[LibraryIdentity, LockRelease[Held]])] =
+  private val genRequest: Gen[
+    (SortedMap[LockKey, Version], SortedMap[LibraryIdentity, LockRelease[Held]])
+  ] =
     for {
       graph <- genGraph
       count <- Gen.choose(1, 4)
@@ -400,22 +520,36 @@ class LockResolverTest extends munit.ScalaCheckSuite {
       // The newest asked for of each key, as the request reader keeps one.
       roots.foldLeft(SortedMap.empty[LockKey, Version]) { (want, identity) =>
         val lockKey = LockKey.of(identity)
-        want.updated(lockKey, want.get(lockKey).fold(identity._2)(Ordering[Version].max(_, identity._2)))
+        want.updated(
+          lockKey,
+          want
+            .get(lockKey)
+            .fold(identity._2)(Ordering[Version].max(_, identity._2))
+        )
       },
       graph
     )
 
-  property("a resolution answers every kept edge with one release that is new enough") {
+  property(
+    "a resolution answers every kept edge with one release that is new enough"
+  ) {
     Prop.forAll(genRequest) { case (want, graph) =>
       LockResolver.resolve(want, None, graph) match {
         case Left(LockResolveError.WantedTooOld(asked, needed, neededBy)) =>
           // The witness really records the newer version.
           assert(Ordering[Version].gt(needed, asked._2))
-          assert(graph(neededBy).edges.exists(Ordering[LibraryIdentity].equiv(_, (asked._1, needed))))
+          assert(
+            graph(neededBy).edges.exists(
+              Ordering[LibraryIdentity].equiv(_, (asked._1, needed))
+            )
+          )
         case Left(LockResolveError.TwoMajorsVisible(library, visible)) =>
           assert(visible.map(_.name.name).distinct.size == 1)
-          assert(visible.map(_.major).distinct.size == visible.size, library.text)
-        case Left(other) => fail(other.message)
+          assert(
+            visible.map(_.major).distinct.size == visible.size,
+            library.text
+          )
+        case Left(other)       => fail(other.message)
         case Right(resolution) =>
           val selected = resolution.libraries
           // What was asked for is what is selected.
@@ -430,21 +564,35 @@ class LockResolverTest extends munit.ScalaCheckSuite {
               val answer = selected(LockKey.of(recorded)).identity._2
               assert(Ordering[Version].gteq(answer, recorded._2))
               if (Ordering[Version].gt(answer, recorded._2))
-                assertEquals(selected(LockKey.of(recorded)).standsInFor.get(recorded._2), Some(recorded))
+                assertEquals(
+                  selected(LockKey.of(recorded)).standsInFor.get(recorded._2),
+                  Some(recorded)
+                )
             }
             // A stand-in is newer than, and of the major of, what it replaces.
             release.standsInFor.keys.foreach { older =>
-              assert(DeclaredReleases.checkStandIn(lockKey.name, release.identity._2, older).isRight)
+              assert(
+                DeclaredReleases
+                  .checkStandIn(lockKey.name, release.identity._2, older)
+                  .isRight
+              )
             }
           }
           // Nothing is kept that the wanted libraries do not reach.
-          def reach(todo: List[LockKey], seen: SortedSet[LockKey]): SortedSet[LockKey] =
+          def reach(
+              todo: List[LockKey],
+              seen: SortedSet[LockKey]
+          ): SortedSet[LockKey] =
             todo match {
-              case Nil                         => seen
-              case head :: tail if seen(head)  => reach(tail, seen)
-              case head :: tail                => reach(selected(head).edges.toList ::: tail, seen + head)
+              case Nil                        => seen
+              case head :: tail if seen(head) => reach(tail, seen)
+              case head :: tail               =>
+                reach(selected(head).edges.toList ::: tail, seen + head)
             }
-          assertEquals(selected.keySet, reach(want.keys.toList, SortedSet.empty))
+          assertEquals(
+            selected.keySet,
+            reach(want.keys.toList, SortedSet.empty)
+          )
       }
     }
   }
@@ -456,7 +604,10 @@ class LockResolverTest extends munit.ScalaCheckSuite {
         LockResolver.resolve(
           want,
           None,
-          graph.updated(stranger, LockRelease(stranger, Nil, graph.keys.toList, stranger))
+          graph.updated(
+            stranger,
+            LockRelease(stranger, Nil, graph.keys.toList, stranger)
+          )
         ),
         LockResolver.resolve(want, None, graph)
       )

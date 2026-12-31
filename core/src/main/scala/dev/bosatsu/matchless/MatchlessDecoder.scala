@@ -11,7 +11,9 @@ import dev.bosatsu.rankn.DataRepr
 private[matchless] object MatchlessDecoder {
   type Splice[A] = Expr[A] | BoolExpr[A]
   type BuildLambda[A] =
-    (List[Expr[A]], Option[Bindable], NonEmptyList[Bindable], Expr[A]) => Expr[A]
+    (List[Expr[A]], Option[Bindable], NonEmptyList[Bindable], Expr[A]) => Expr[
+      A
+    ]
 
   // Short-circuit validation inside the Eval trampoline. Only our own
   // validation failures become Left.
@@ -22,7 +24,13 @@ private[matchless] object MatchlessDecoder {
   def run[A, T](origins: Vector[A], indexed: Boolean, edn: Edn)(
       read: (MatchlessDecoder[A], Edn) => Eval[T]
   ): Either[String, T] =
-    run(origins, indexed, edn, Map.empty[String, Splice[A]], Lambda.withCaptures[A])(read)
+    run(
+      origins,
+      indexed,
+      edn,
+      Map.empty[String, Splice[A]],
+      Lambda.withCaptures[A]
+    )(read)
 
   // Only the Scala interpolators supply splices. Ordinary EDN has no hole syntax.
   def run[A, T](
@@ -34,7 +42,10 @@ private[matchless] object MatchlessDecoder {
   )(read: (MatchlessDecoder[A], Edn) => Eval[T]): Either[String, T] =
     try
       Right(
-        read(new MatchlessDecoder(origins, indexed, splices, buildLambda, Nil), edn).value
+        read(
+          new MatchlessDecoder(origins, indexed, splices, buildLambda, Nil),
+          edn
+        ).value
       )
     catch { case Invalid(message) => Left(message) }
 
@@ -147,7 +158,7 @@ final private[matchless] class MatchlessDecoder[A] private (
     else Lit.Chr.fromCodePoint(cp)
 
   private def literal(e: Edn): Lit = e match {
-    case EList(ESymbol("i64") :: n :: Nil)                  => Lit.Int64(long(n))
+    case EList(ESymbol("i64") :: n :: Nil)                 => Lit.Int64(long(n))
     case EString(s)                                        => Lit.Str(s)
     case ESymbol(s) if integer.matches(s.stripSuffix("N")) =>
       Lit.Integer(new java.math.BigInteger(s.stripSuffix("N")))
@@ -315,15 +326,19 @@ final private[matchless] class MatchlessDecoder[A] private (
 
   private def limit(e: Edn): Eval[Option[CheapExpr[A]]] = e match {
     case _: ENil.type => Eval.now(None)
-    case _ => at("str.limit").cursor(e).map(Some(_))
+    case _            => at("str.limit").cursor(e).map(Some(_))
   }
 
   private def output(e: Edn): Option[LocalAnonMut] = e match {
     case _: ENil.type => None
-    case _ => Some(cell(e))
+    case _            => Some(cell(e))
   }
 
-  private def outputs(e: Edn, x: Edn, y: Edn): (Option[LocalAnonMut], Option[LocalAnonMut]) = {
+  private def outputs(
+      e: Edn,
+      x: Edn,
+      y: Edn
+  ): (Option[LocalAnonMut], Option[LocalAnonMut]) = {
     val a = output(x)
     val b = output(y)
     if (a.isDefined && a == b) fail("distinct string output cells", e)
@@ -358,7 +373,11 @@ final private[matchless] class MatchlessDecoder[A] private (
       case EList(ESymbol("at") :: idx :: g :: Nil) if indexed =>
         Eval.now(global(g, int(idx)))
       case EList(ESymbol("str/slice") :: s :: i :: end :: Nil) =>
-        (at("str/slice.str").cheap(s), at("str/slice.start").cursor(i), limit(end))
+        (
+          at("str/slice.str").cheap(s),
+          at("str/slice.start").cursor(i),
+          limit(end)
+        )
           .mapN(StringSlice(_, _, _))
       case EList(ESymbol("nat/prev") :: x :: Nil) =>
         at("nat/prev").expr(x).map(PrevNat(_))
@@ -447,8 +466,8 @@ final private[matchless] class MatchlessDecoder[A] private (
           case _: Expr[A]     => fail("a BoolExpr splice", e)
         }
       case ESymbol("str/zero") => fail("a predicate", e)
-      case EBool(true) => Eval.now(TrueConst)
-      case ESymbol(s)  => Eval.now(isTrueExpr(reference(e, s)))
+      case EBool(true)         => Eval.now(TrueConst)
+      case ESymbol(s)          => Eval.now(isTrueExpr(reference(e, s)))
       case EList(ESymbol("let") :: bs :: body :: Nil) =>
         lets(bs, at("let.body").bool(body))(LetBool(_, _, _))
       case EList(ESymbol("let-mut") :: ms :: body :: Nil) =>
@@ -470,7 +489,11 @@ final private[matchless] class MatchlessDecoder[A] private (
         at("nat/zero?").cheap(c).map(EqualsNat(_, DataRepr.ZeroNat))
       case EList(ESymbol("nat/succ?") :: c :: Nil) =>
         at("nat/succ?").cheap(c).map(EqualsNat(_, DataRepr.SuccNat))
-      case EList(ESymbol("str/find?") :: anchor :: s :: i :: stop :: EString(lit) :: a :: b :: Nil) =>
+      case EList(
+            ESymbol("str/find?") :: anchor :: s :: i :: stop :: EString(
+              lit
+            ) :: a :: b :: Nil
+          ) =>
         val mode = anchor match {
           case EKeyword("prefix")   => StringFindMode.Prefix
           case EKeyword("suffix")   => StringFindMode.Suffix
@@ -478,13 +501,17 @@ final private[matchless] class MatchlessDecoder[A] private (
           case _ => fail(":prefix, :suffix or :anywhere", anchor)
         }
         val (start, end) = outputs(e, a, b)
-        (at("str/find?.str").cheap(s), at("str/find?.start").cursor(i), limit(stop))
+        (
+          at("str/find?.str").cheap(s),
+          at("str/find?.start").cursor(i),
+          limit(stop)
+        )
           .mapN(StringFind(mode, _, _, _, lit, start, end))
       case EList(ESymbol("str/next?") :: step :: s :: i :: a :: b :: Nil) =>
         val mode = step match {
           case EKeyword("advance")     => StringNextMode.Advance
           case EKeyword("require-end") => StringNextMode.RequireEnd
-          case _ => fail(":advance or :require-end", step)
+          case _                       => fail(":advance or :require-end", step)
         }
         val (ch, end) = outputs(e, a, b)
         (at("str/next?.str").cheap(s), at("str/next?.start").cursor(i))

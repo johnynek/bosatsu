@@ -51,6 +51,7 @@ sealed abstract class Rel derives CanEqual { lhs =>
 }
 
 object Rel {
+
   /** The relation of two products, given the relation `f` of each pair of
     * parts: the parts' relations combined with `|+|`, from the first pair on,
     * stopping at the first Disjoint. Products of different lengths are

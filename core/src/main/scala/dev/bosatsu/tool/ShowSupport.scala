@@ -33,9 +33,10 @@ object ShowSupport {
     ): Either[CliException.Basic, Output[P]] =
       mode match {
         case Mode.Summary => ShowSummary.output(packs, interfaces, json, path)
-        case Mode.Ir(ir) =>
+        case Mode.Ir(ir)  =>
           val value = ir match {
-            case Output.ShowIr.TypedExpr => typedShowValue(packs, interfaces, this)
+            case Output.ShowIr.TypedExpr =>
+              typedShowValue(packs, interfaces, this)
             case Output.ShowIr.Matchless => matchless
           }
           Right(
@@ -76,10 +77,15 @@ object ShowSupport {
     )(Output.ShowIr.fromCliName)
 
   val modeOpt: Opts[Mode] =
-    Opts.flag("summary", "list exported values and the selected test and main")
+    Opts
+      .flag("summary", "list exported values and the selected test and main")
       .as(Mode.Summary)
       .orElse(
-        Opts.option[Output.ShowIr]("ir", "which IR to render: typedexpr or matchless")
+        Opts
+          .option[Output.ShowIr](
+            "ir",
+            "which IR to render: typedexpr or matchless"
+          )
           .map(Mode.Ir(_))
       )
       .withDefault(Mode.Ir(Output.ShowIr.TypedExpr))
@@ -115,7 +121,9 @@ object ShowSupport {
       )
     val matchlessValidation =
       Validated.condNec(
-        (mode == Mode.Ir(Output.ShowIr.Matchless)) || disabledMatchlessPasses.isEmpty,
+        (mode == Mode.Ir(
+          Output.ShowIr.Matchless
+        )) || disabledMatchlessPasses.isEmpty,
         (),
         "--disable-matchless-pass requires --ir matchless"
       )

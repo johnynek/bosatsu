@@ -8,8 +8,8 @@ import scala.util.matching.Regex
   *
   * This is a line scan, not a Bosatsu parser. It relies on the layout of the
   * repository's own sources: top-level declarations start in column 0, an
-  * export list is `export (...)`, which may span lines, or `export a, b` on
-  * one line, and an enum's variants follow its `:` on the same line or on the
+  * export list is `export (...)`, which may span lines, or `export a, b` on one
+  * line, and an enum's variants follow its `:` on the same line or on the
   * indented lines below it.
   *
   * @param packageName
@@ -46,10 +46,10 @@ object BosatsuSourceNames {
   private val externalValue: Regex =
     raw"external\s+([a-z_][A-Za-z0-9_]*)\s*:.*".r
 
-  /** Scans `text`, the contents of the source at `path`, or says why it
-    * can't. A source without a `package` line or an export list fails, so a
-    * change of layout that the scan no longer reads is an error rather than
-    * empty lists that would reject every name.
+  /** Scans `text`, the contents of the source at `path`, or says why it can't.
+    * A source without a `package` line or an export list fails, so a change of
+    * layout that the scan no longer reads is an error rather than empty lists
+    * that would reject every name.
     */
   def scan(path: String, text: String): Either[String, BosatsuSourceNames] = {
     val lines = text.linesIterator.map(stripComment).toVector
@@ -84,7 +84,7 @@ object BosatsuSourceNames {
     )
   }
 
-  private final case class Exported(
+  final private case class Exported(
       values: List[String],
       types: List[String],
       withConstructors: List[String]
@@ -142,7 +142,10 @@ object BosatsuSourceNames {
 
   // The non-empty trimmed pieces of `text` between separators outside any
   // brackets.
-  private def splitTopLevel(text: String, isSep: Char => Boolean): List[String] = {
+  private def splitTopLevel(
+      text: String,
+      isSep: Char => Boolean
+  ): List[String] = {
     val pieces = List.newBuilder[String]
     val current = new StringBuilder
     var depth = 0
@@ -175,7 +178,9 @@ object BosatsuSourceNames {
         val text = (rest +: lines.drop(idx + 1)).mkString("\n")
         val open = text.indexOf('(')
         closing(text, open)
-          .map(close => splitTopLevel(text.substring(open + 1, close), _ == ','))
+          .map(close =>
+            splitTopLevel(text.substring(open + 1, close), _ == ',')
+          )
           .toRight(
             s"$path: the export list on line ${idx + 1} has no closing `)`"
           )
@@ -191,7 +196,7 @@ object BosatsuSourceNames {
         (acc, entry) =>
           acc.flatMap { exp =>
             entry match {
-              case operatorEntry() => Right(exp)
+              case operatorEntry()           => Right(exp)
               case typeWithConstructors(tpe) =>
                 Right(
                   exp.copy(
@@ -207,7 +212,11 @@ object BosatsuSourceNames {
           }
       }
       .map { exp =>
-        Exported(exp.values.reverse, exp.types.reverse, exp.withConstructors.reverse)
+        Exported(
+          exp.values.reverse,
+          exp.types.reverse,
+          exp.withConstructors.reverse
+        )
       }
 
   // Each top-level enum or struct with its constructors, in source order.

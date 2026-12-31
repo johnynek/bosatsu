@@ -7,8 +7,8 @@ import dev.bosatsu.{Package, PackageName}
 import scala.collection.immutable.SortedMap
 
 /** The source of one branch: the package in front, and every other package.
-  * Holding the front package apart is what makes "there is always a package
-  * to show" true by construction. `others` never holds `active`.
+  * Holding the front package apart is what makes "there is always a package to
+  * show" true by construction. `others` never holds `active`.
   */
 final case class Project private (
     active: PackageName,
@@ -58,8 +58,8 @@ final case class Project private (
     else if (others.contains(to)) Left(Project.Problem.AlreadyExists(to))
     else Right(copy(active = to))
 
-  /** The name the front package's own `package` line gives it, when that is
-    * not the name it is filed under.
+  /** The name the front package's own `package` line gives it, when that is not
+    * the name it is filed under.
     */
   def mismatch: Option[PackageName] =
     Project.declaredName(activeText).filterNot(_ === active)
@@ -98,8 +98,8 @@ object Project {
     Project(name, text, all - name)
   }
 
-  /** The `package` line a text opens with. The playground does not ask for
-    * one: a snippet can be pasted in as it is.
+  /** The `package` line a text opens with. The playground does not ask for one:
+    * a snippet can be pasted in as it is.
     */
   enum Header derives CanEqual {
     case Named(name: PackageName)
@@ -142,14 +142,14 @@ object Project {
   val snippetName: PackageName = PackageName.parts("WebDemo")
 
   /** A project from one text, which is how the playground kept its source
-    * before it had packages: under the name its `package` line gives, or
-    * under [[snippetName]].
+    * before it had packages: under the name its `package` line gives, or under
+    * [[snippetName]].
     */
   def fromSnippet(text: String): Project =
     single(declaredName(text).getOrElse(snippetName), text)
 
-  /** What a first visit opens: one package with nothing in it, to type or
-    * paste into.
+  /** What a first visit opens: one package with nothing in it, to type or paste
+    * into.
     */
   val blank: Project = fromSnippet("")
 }

@@ -24,34 +24,60 @@ object GenerateProtobufCommand {
         )
         set <- moduleIOMonad.fromTry(parsed)
       } yield set).adaptError { case err =>
-        CliException.Basic(show"cannot read descriptor set $path: ${err.getMessage}")
+        CliException.Basic(
+          show"cannot read descriptor set $path: ${err.getMessage}"
+        )
       }
 
-    val direct = Opts.option[P]("descriptor-set", "direct proto_library descriptor set")
-    val dependencies = Opts.options[P](
-      "dependency-descriptor-set",
-      "descriptor sets of transitive dependencies (repeatable)"
-    ).orEmpty
-    val outputs = Opts.options[P]("out", "one output per direct file, in proto import path order")
-    Opts.subcommand("generate-protobuf", "generate Bosatsu sources from proto3 descriptors") {
+    val direct =
+      Opts.option[P]("descriptor-set", "direct proto_library descriptor set")
+    val dependencies = Opts
+      .options[P](
+        "dependency-descriptor-set",
+        "descriptor sets of transitive dependencies (repeatable)"
+      )
+      .orEmpty
+    val outputs = Opts.options[P](
+      "out",
+      "one output per direct file, in proto import path order"
+    )
+    Opts.subcommand(
+      "generate-protobuf",
+      "generate Bosatsu sources from proto3 descriptors"
+    ) {
       (direct, dependencies, outputs).mapN { (input, deps, paths) =>
         val dests = paths.toList
         val inputs = SortedSet.from(deps)(using pathOrdering).excl(input).toList
         for {
-          _ <- OutputPathChecks.checkOutputFiles(platform, input :: inputs, dests)
+          _ <- OutputPathChecks.checkOutputFiles(
+            platform,
+            input :: inputs,
+            dests
+          )
           root <- read(input)
           others <- inputs.traverse(read)
           result <- platform.canPromiseF.compute(
-            Try(CodeGenerator.generateFiles(root.file.toVector, others.iterator.flatMap(_.file).toVector))
+            Try(
+              CodeGenerator.generateFiles(
+                root.file.toVector,
+                others.iterator.flatMap(_.file).toVector
+              )
+            )
           )
           generated <- moduleIOMonad.fromTry(result).adaptError { case err =>
-            CliException.Basic(show"cannot generate protobuf sources for $input: ${err.getMessage}")
+            CliException.Basic(
+              show"cannot generate protobuf sources for $input: ${err.getMessage}"
+            )
           }
           files <- moduleIOMonad.fromEither(
-            generated.leftMap(errors => CliException.Basic(errors.mkString_("\n")))
+            generated.leftMap(errors =>
+              CliException.Basic(errors.mkString_("\n"))
+            )
           )
           _ <- moduleIOMonad.raiseWhen(files.size != dests.size)(
-            CliException.Basic(show"$input contains ${files.size} direct files, output count was ${dests.size}")
+            CliException.Basic(
+              show"$input contains ${files.size} direct files, output count was ${dests.size}"
+            )
           )
         } yield {
           val contents = dests.zip(files).map { case (path, file) =>

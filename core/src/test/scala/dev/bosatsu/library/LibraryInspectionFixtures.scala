@@ -3,24 +3,35 @@ package dev.bosatsu.library
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.NonEmptyList
 import dev.bosatsu.IorMethods.IorExtension
-import dev.bosatsu.{Bytes, CompileOptions, LocationMap, Package, PackageMap, Par, Parser, ProtoConverter}
+import dev.bosatsu.{
+  Bytes,
+  CompileOptions,
+  LocationMap,
+  Package,
+  PackageMap,
+  Par,
+  Parser,
+  ProtoConverter
+}
 import dev.bosatsu.hashing.Algo
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
 import LibConfig.LibHistoryMethods
 
-/** Typed, serialized inspection graphs shared by core and candidate-jar tests. */
+/** Typed, serialized inspection graphs shared by core and candidate-jar tests.
+  */
 private[bosatsu] object LibraryInspectionFixtures {
   final case class File(path: String, bytes: Array[Byte])
 
-  private[library] final case class Built(
+  final private[library] case class Built(
       name: Name,
       version: Version,
       pack: Package.Compiled,
       protoLib: proto.Library,
       bytes: Array[Byte]
   ) {
-    def path: String = s"test_workspace/inspect_library/${Library.defaultFileName(name, version)}"
+    def path: String =
+      s"test_workspace/inspect_library/${Library.defaultFileName(name, version)}"
     def blake3: String = Algo.hashBytes[Algo.Blake3](bytes).hex
     def sha256: String = Algo.hashBytes[Algo.Sha256](bytes).hex
   }
@@ -36,15 +47,20 @@ private[bosatsu] object LibraryInspectionFixtures {
     val interfaces = Package.interfaceOf(PackageMap.predefCompiled) ::
       dependencies.map(dep => Package.interfaceOf(dep.pack))
     val typed = Par.noParallelism {
-      PackageMap.typeCheckParsed(
-        NonEmptyList.one((("inspection fixture", LocationMap(source)), parsed)),
-        interfaces,
-        "<predef>",
-        CompileOptions.Default
-      ).strictToValidated.fold(
-        errors => throw new AssertionError(errors.toList.mkString("\n")),
-        identity
-      )
+      PackageMap
+        .typeCheckParsed(
+          NonEmptyList.one(
+            (("inspection fixture", LocationMap(source)), parsed)
+          ),
+          interfaces,
+          "<predef>",
+          CompileOptions.Default
+        )
+        .strictToValidated
+        .fold(
+          errors => throw new AssertionError(errors.toList.mkString("\n")),
+          identity
+        )
     }
     typed.toMap(parsed.name)
   }
@@ -52,15 +68,18 @@ private[bosatsu] object LibraryInspectionFixtures {
   private def dependency(library: Built): proto.LibDependency =
     proto.LibDependency(
       name = library.name.name,
-      desc = Some(proto.LibDescriptor(
-        version = Some(library.version.toProto),
-        hashes = List(s"blake3:${library.blake3}"),
-        uris = List(s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}")
-      ))
+      desc = Some(
+        proto.LibDescriptor(
+          version = Some(library.version.toProto),
+          hashes = List(s"blake3:${library.blake3}"),
+          uris = List(
+            s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}"
+          )
+        )
+      )
     )
 
-  /** A release with the edges a compiled library records, and nothing else
-    * set.
+  /** A release with the edges a compiled library records, and nothing else set.
     */
   private[library] def release(
       name: String,
@@ -84,18 +103,22 @@ private[bosatsu] object LibraryInspectionFixtures {
     val pack = compiled(source, public ::: privateDeps)
     val iface = ProtoConverter.interfaceToProto(Package.interfaceOf(pack)).get
     val embedded =
-      if (embeddedPredef) List(ProtoConverter.packageToProto(PackageMap.predefCompiled).get)
+      if (embeddedPredef)
+        List(ProtoConverter.packageToProto(PackageMap.predefCompiled).get)
       else Nil
     val raw = proto.Library(
       name = name,
       descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
       exportedIfaces = List(
-        if (legacyInterfaces) iface.copy(signatureDependencies = None) else iface
+        if (legacyInterfaces) iface.copy(signatureDependencies = None)
+        else iface
       ),
-      internalPackages = embedded ::: List(ProtoConverter.packageToProto(pack).get),
+      internalPackages =
+        embedded ::: List(ProtoConverter.packageToProto(pack).get),
       publicDependencies = public.map(dependency),
       privateDependencies = privateDeps.map(dependency),
-      unusedTransitivePublicDependencies = unusedTransitivePublic.map(dependency)
+      unusedTransitivePublicDependencies =
+        unusedTransitivePublic.map(dependency)
     )
     Built(Name(name), version, pack, raw, raw.toByteArray)
   }
@@ -493,11 +516,16 @@ private[bosatsu] object LibraryInspectionFixtures {
   private def published(library: Built): proto.LibDescriptor =
     proto.LibDescriptor(
       version = Some(library.version.toProto),
-      hashes = LibraryDigests.ofBytes(Bytes.copyFromArray(library.bytes)).idents,
-      uris = List(s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}")
+      hashes =
+        LibraryDigests.ofBytes(Bytes.copyFromArray(library.bytes)).idents,
+      uris = List(
+        s"https://example.invalid/${Library.defaultFileName(library.name, library.version)}"
+      )
     )
 
-  private def rebuilt(library: Built)(fn: proto.Library => proto.Library): Built = {
+  private def rebuilt(
+      library: Built
+  )(fn: proto.Library => proto.Library): Built = {
     val changed = fn(library.protoLib)
     library.copy(protoLib = changed, bytes = changed.toByteArray)
   }
@@ -525,7 +553,13 @@ private[bosatsu] object LibraryInspectionFixtures {
       Nil,
       Nil
     )
-  )(_.copy(history = Some(proto.LibHistory().nextHistory(published(lockDepV10), Version(1, 1, 0)))))
+  )(
+    _.copy(history =
+      Some(
+        proto.LibHistory().nextHistory(published(lockDepV10), Version(1, 1, 0))
+      )
+    )
+  )
 
   private lazy val lockUser = rebuilt(
     release(
@@ -539,9 +573,14 @@ private[bosatsu] object LibraryInspectionFixtures {
       Nil,
       List(lockDepV10)
     )
-  )(_.copy(privateDependencies = List(proto.LibDependency("lock_dep", Some(published(lockDepV10))))))
+  )(
+    _.copy(privateDependencies =
+      List(proto.LibDependency("lock_dep", Some(published(lockDepV10))))
+    )
+  )
 
-  private lazy val lockLibraries: List[Built] = List(lockDepV10, lockDepV11, lockUser)
+  private lazy val lockLibraries: List[Built] =
+    List(lockDepV10, lockDepV11, lockUser)
 
   private lazy val libraries: List[Built] =
     parserLibraries ::: scopedLibraries ::: coreConflictLibraries ::: nativeLibraries :::
@@ -551,12 +590,17 @@ private[bosatsu] object LibraryInspectionFixtures {
     s"""{"name":"${library.name.name}","version":"${library.version.render}","path":"${library.path}","hashes":["blake3:${library.blake3}","sha256:${library.sha256}"]}"""
 
   private def contextJson(declarations: List[Built]): String =
-    s"""{"schema_version":1,"libraries":[${declarations.map(pinJson).mkString(",")}]}
+    s"""{"schema_version":1,"libraries":[${declarations
+        .map(pinJson)
+        .mkString(",")}]}
       |""".stripMargin
 
   lazy val generatedFiles: List[File] = {
-    val parserChildren = parserLibraries.filterNot(_.name.name == parser.name.name)
-    (libraries ::: lockLibraries).map(library => File(library.path, library.bytes)) ::: List(
+    val parserChildren =
+      parserLibraries.filterNot(_.name.name == parser.name.name)
+    (libraries ::: lockLibraries).map(library =>
+      File(library.path, library.bytes)
+    ) ::: List(
       File(
         "test_workspace/inspect_library/parser-root.json",
         contextJson(List(parser)).getBytes(StandardCharsets.UTF_8)
@@ -588,7 +632,9 @@ private[bosatsu] object LibraryInspectionFixtures {
     )
   }
 
-  private def parsed(library: Built): (String, proto.Library, Array[Byte], List[String]) =
+  private def parsed(
+      library: Built
+  ): (String, proto.Library, Array[Byte], List[String]) =
     (
       library.path,
       library.protoLib,
@@ -596,7 +642,8 @@ private[bosatsu] object LibraryInspectionFixtures {
       List(s"blake3:${library.blake3}", s"sha256:${library.sha256}")
     )
 
-  lazy val parsedLibraries: List[(String, proto.Library, Array[Byte], List[String])] =
+  lazy val parsedLibraries
+      : List[(String, proto.Library, Array[Byte], List[String])] =
     libraries.map(parsed)
 
   private lazy val standInReleases: List[Built] =
@@ -613,9 +660,9 @@ private[bosatsu] object LibraryInspectionFixtures {
   /** One of the stand-in releases: `stand_dep` 1.0.0 and 1.1.0, `stand_user`
     * (records a public edge to `stand_dep` 1.0.0), `stand_top` (privately
     * depends on `stand_user`) and `stand_other` (records `stand_dep` 1.1.0).
-    * `stand_dep` 1.2.0 and 1.3.0 do not keep the API of 1.0.0: the first has
-    * no `first`, the second gives it another type. Their paths name no
-    * checked-in file.
+    * `stand_dep` 1.2.0 and 1.3.0 do not keep the API of 1.0.0: the first has no
+    * `first`, the second gives it another type. Their paths name no checked-in
+    * file.
     */
   def standIn(
       name: String,
@@ -623,11 +670,16 @@ private[bosatsu] object LibraryInspectionFixtures {
   ): (String, proto.Library, Array[Byte], List[String]) =
     standInReleases
       .find { built =>
-        built.name.name == name && Ordering[Version].equiv(built.version, version)
+        built.name.name == name && Ordering[Version].equiv(
+          built.version,
+          version
+        )
       }
       .map(parsed)
       .getOrElse(
-        throw new NoSuchElementException(s"no stand-in fixture $name ${version.render}")
+        throw new NoSuchElementException(
+          s"no stand-in fixture $name ${version.render}"
+        )
       )
 
   def write(): Unit =
@@ -637,8 +689,10 @@ private[bosatsu] object LibraryInspectionFixtures {
       Files.write(path, file.bytes)
     }
 
-  def main(args: Array[String]): Unit = {
+  def main(args: Array[String]): Unit =
     if (args.toList == List("--write")) write()
-    else throw new IllegalArgumentException("use --write to regenerate test_workspace/inspect_library")
-  }
+    else
+      throw new IllegalArgumentException(
+        "use --write to regenerate test_workspace/inspect_library"
+      )
 }

@@ -1,12 +1,13 @@
 package dev.bosatsu.matchless
 
 /** Assign private cursor cells to dense slots in a straight-line predicate.
-  * Backends choose how to represent a slot, for example a local variable or
-  * an index into invocation-local scratch storage.
+  * Backends choose how to represent a slot, for example a local variable or an
+  * index into invocation-local scratch storage.
   */
 object CursorBlock {
-  /** Only the cells in this map are private at the given step. Other reads
-    * and writes use the enclosing scope.
+
+  /** Only the cells in this map are private at the given step. Other reads and
+    * writes use the enclosing scope.
     */
   type Slots = Map[LocalAnonMut, Int]
 
@@ -40,14 +41,17 @@ object CursorBlock {
           else loop((body, slots.updated(cell, size)) :: rest, size + 1)
         case (And(left, right), slots) :: rest =>
           loop((left, slots) :: (right, slots) :: rest, size)
-        case (StringNext(_, _, _, Some(ch), _), slots) :: _ if slots.contains(ch) =>
+        case (StringNext(_, _, _, Some(ch), _), slots) :: _
+            if slots.contains(ch) =>
           None
         case (t: StringTest[A], slots) :: rest
             if !Expr.readsMutable(t.str) && t.positions.forall(simple) =>
           steps += Step.Test(t, slots)
           loop(rest, size)
         case (SetMut(m, slice: StringSlice[A]), slots) :: rest
-            if !slots.contains(m) && !Expr.readsMutable(slice.str) && slice.positions.forall(simple) =>
+            if !slots.contains(m) && !Expr.readsMutable(
+              slice.str
+            ) && slice.positions.forall(simple) =>
           steps += Step.Slice(m, slice, slots)
           loop(rest, size)
         case _ => None

@@ -56,7 +56,10 @@ class OperatorTest extends ParserTestBase {
 
   test("additional comparisons bind between bitwise OR and logical AND") {
     List("===", "=!=", "/=", "=/=").foreach { op =>
-      parseSame(s"a && b | c $op d | e && f", s"(a && ((b | c) $op (d | e))) && f")
+      parseSame(
+        s"a && b | c $op d | e && f",
+        s"(a && ((b | c) $op (d | e))) && f"
+      )
     }
   }
 
@@ -75,7 +78,9 @@ class OperatorTest extends ParserTestBase {
     parseSame("a + f <$> b ** c", "a + (f <$> (b ** c))")
   }
 
-  test("explicit grouping resolves shifts and powers, and boolean and bitwise mixes still work") {
+  test(
+    "explicit grouping resolves shifts and powers, and boolean and bitwise mixes still work"
+  ) {
     val source = """operator << = shift_left_Int
                    |operator >> = shift_right_Int
                    |operator - = sub
@@ -121,7 +126,9 @@ class OperatorTest extends ParserTestBase {
     )
   }
 
-  test("source order and local bindings determine which function an operator calls") {
+  test(
+    "source order and local bindings determine which function an operator calls"
+  ) {
     val source = """operator ++ = add
                    |def first(x): x ++ 2
                    |def local(x):
@@ -267,7 +274,9 @@ test = TestSuite("precedence",
     )
   }
 
-  test("String and Float64 equality predicates can be imported as operator ==") {
+  test(
+    "String and Float64 equality predicates can be imported as operator =="
+  ) {
     runBosatsuTest(
       List("""
 package Test

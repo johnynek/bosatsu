@@ -26,7 +26,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
   private def expectRight(result: Either[Value, Value]): Value =
     result match {
-      case Right(v) => v
+      case Right(v)  => v
       case Left(err) =>
         fail(s"expected success, got error: ${err.show}")
     }
@@ -58,7 +58,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
   private def asPath(pathValue: Value): String =
     pathValue match {
       case ExternalValue(b: PredefImpl.BytesValue) =>
-        b.data.decodeUtf8Slice(b.offset, b.len).fold(_ => fail("invalid test path"), identity)
+        b.data
+          .decodeUtf8Slice(b.offset, b.len)
+          .fold(_ => fail("invalid test path"), identity)
       case other => fail(s"expected Path value, found: ${other.show}")
     }
 
@@ -94,7 +96,7 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       .applyDynamic("isDirectory")()
       .asInstanceOf[Boolean]
 
-  private def deleteTree(path: String): Unit = {
+  private def deleteTree(path: String): Unit =
     if (exists(path)) {
       val _ = fs.rmSync(
         path,
@@ -102,14 +104,12 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       )
       ()
     }
-  }
 
-  private def deleteFile(path: String): Unit = {
+  private def deleteFile(path: String): Unit =
     if (exists(path)) {
       val _ = fs.rmSync(path)
       ()
     }
-  }
 
   test("native paths are passed to Node as buffers, including invalid UTF-8") {
     if (js.Dynamic.global.process.platform.toString == "linux") {
@@ -131,10 +131,15 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         val found =
           expectRight(runProg(PredefIoCorePlatform.prog_core_list_dir(base)))
         assertEquals(found, VList(List(unicode, raw)))
-        val realPrefix = Bytes.fromUTF8String(fs.realpathSync(dir).toString + "/x")
+        val realPrefix =
+          Bytes.fromUTF8String(fs.realpathSync(dir).toString + "/x")
         assertEquals(
-          expectRight(runProg(PredefIoCorePlatform.prog_core_canonicalize(raw))),
-          PredefImpl.pathValue(Bytes.unsafeFromArray(realPrefix.copyToArray :+ (-1).toByte))
+          expectRight(
+            runProg(PredefIoCorePlatform.prog_core_canonicalize(raw))
+          ),
+          PredefImpl.pathValue(
+            Bytes.unsafeFromArray(realPrefix.copyToArray :+ (-1).toByte)
+          )
         )
         val _ = expectRight(
           runProg(PredefIoCorePlatform.prog_core_remove(raw, False))
@@ -148,14 +153,19 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
-  test("set_mtime uses the open descriptor and preserves a pre-epoch access time") {
+  test(
+    "set_mtime uses the open descriptor and preserves a pre-epoch access time"
+  ) {
     val dir = mkTempDir("bosatsu-times-")
     try {
       val path = pathJoin(dir, "original")
       val moved = pathJoin(dir, "moved")
       val h = expectRight(
         runProg(
-          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
+          PredefIoCorePlatform.prog_core_open_file(
+            bytesValue(path),
+            createNewOpenMode
+          )
         )
       )
       try {
@@ -163,12 +173,14 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         val _ = fs.renameSync(path, moved)
         val set = PredefIoCorePlatform.prog_core_set_mtime(h, VInt(-1250000000))
         val _ = expectRight(runProg(set))
-        val info = expectRight(runProg(PredefIoCorePlatform.prog_core_stat_handle(h)))
+        val info =
+          expectRight(runProg(PredefIoCorePlatform.prog_core_stat_handle(h)))
         assertEquals(info.asProduct.get(2), VInt(-1250000000): Value)
         val attrs = fs.statSync(moved, js.Dynamic.literal(bigint = true))
         assertEquals(attrs.atimeNs.toString, "-10000000000")
         val huge = VInt(BigInt(1) << 120)
-        val err = expectLeft(runProg(PredefIoCorePlatform.prog_core_set_mtime(h, huge)))
+        val err =
+          expectLeft(runProg(PredefIoCorePlatform.prog_core_set_mtime(h, huge)))
         assertEquals(ioErrorTagAndContext(err)._1, ioErrInvalidArgument)
       } finally {
         val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(h)))
@@ -194,7 +206,10 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
       val alreadyExistsErr = expectLeft(
         runProg(
-          PredefIoCorePlatform.prog_core_open_file(bytesValue(path), createNewOpenMode)
+          PredefIoCorePlatform.prog_core_open_file(
+            bytesValue(path),
+            createNewOpenMode
+          )
         )
       )
       val (alreadyExistsTag, alreadyExistsContext) =
@@ -243,7 +258,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       )
 
       val invalidPathTypeErr = expectLeft(
-        runProg(PredefIoCorePlatform.prog_core_open_file(VInt(1), Str("not-a-mode")))
+        runProg(
+          PredefIoCorePlatform.prog_core_open_file(VInt(1), Str("not-a-mode"))
+        )
       )
       val (invalidPathTypeTag, invalidPathTypeContext) = ioErrorTagAndContext(
         invalidPathTypeErr
@@ -253,7 +270,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     } finally deleteTree(tempDir)
   }
 
-  test("prog_core_create_temp_file supports default and explicit dirs with rich argument validation") {
+  test(
+    "prog_core_create_temp_file supports default and explicit dirs with rich argument validation"
+  ) {
     val tempDir = mkTempDir("bosatsu-temp-file-")
     var explicitTemp: Option[String] = None
     var defaultTemp: Option[String] = None
@@ -273,7 +292,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       explicitTemp = Some(explicitPath)
       assert(exists(explicitPath), explicitPath)
       assertEquals(pathResolve(pathDirName(explicitPath)), pathResolve(tempDir))
-      val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(explicitHandle)))
+      val _ = expectRight(
+        runProg(PredefIoCorePlatform.prog_core_close(explicitHandle))
+      )
 
       val defaultResult = expectRight(
         runProg(
@@ -288,7 +309,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val defaultPath = asPath(defaultPathValue)
       defaultTemp = Some(defaultPath)
       assert(exists(defaultPath), defaultPath)
-      val _ = expectRight(runProg(PredefIoCorePlatform.prog_core_close(defaultHandle)))
+      val _ = expectRight(
+        runProg(PredefIoCorePlatform.prog_core_close(defaultHandle))
+      )
 
       val badDirOptionErr = expectLeft(
         runProg(
@@ -400,7 +423,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
-  test("prog_core_create_temp_dir supports default and explicit dirs with rich argument validation") {
+  test(
+    "prog_core_create_temp_dir supports default and explicit dirs with rich argument validation"
+  ) {
     val tempDir = mkTempDir("bosatsu-temp-dir-")
     var explicitTempDir: Option[String] = None
     var defaultTempDir: Option[String] = None
@@ -417,7 +442,10 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       val explicitCreatedDir = asPath(explicitResult)
       explicitTempDir = Some(explicitCreatedDir)
       assert(isDirectory(explicitCreatedDir), explicitCreatedDir)
-      assertEquals(pathResolve(pathDirName(explicitCreatedDir)), pathResolve(tempDir))
+      assertEquals(
+        pathResolve(pathDirName(explicitCreatedDir)),
+        pathResolve(tempDir)
+      )
 
       val defaultResult = expectRight(
         runProg(
@@ -503,7 +531,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
-  test("open_file rejects a final symlink and open_file_follow reads through it") {
+  test(
+    "open_file rejects a final symlink and open_file_follow reads through it"
+  ) {
     if (js.Dynamic.global.process.platform.toString != "win32") {
       val dir = mkTempDir("bosatsu-follow-")
       try {
@@ -529,7 +559,10 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         }
         val createNewErr = expectLeft(
           runProg(
-            PredefIoCorePlatform.prog_core_open_file_follow(link, createNewOpenMode)
+            PredefIoCorePlatform.prog_core_open_file_follow(
+              link,
+              createNewOpenMode
+            )
           )
         )
         assertEquals(ioErrorTagAndContext(createNewErr)._1, ioErrAlreadyExists)
@@ -555,7 +588,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
-  test("read_link refuses incomplete targets and hosts whose lookup follows links") {
+  test(
+    "read_link refuses incomplete targets and hosts whose lookup follows links"
+  ) {
     val original = fs.readlinkSync
     var calls = 0
     val read: js.Function2[Uint8Array, js.Object, Uint8Array] = (_, _) => {
@@ -586,14 +621,18 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     } finally {
       fs.updateDynamic("readlinkSync")(original)
       val _ =
-        js.Dynamic.global.Object.defineProperty(process, "platform", originalPlatform)
+        js.Dynamic.global.Object
+          .defineProperty(process, "platform", originalPlatform)
     }
   }
 
   test("random_bytes reports Unsupported without Node crypto") {
     val draw = PredefImpl.prog_random_bytes(VInt(1))
     PredefIoCorePlatform.withNodeRuntimeForTest(false) {
-      assertEquals(ioErrorTagAndContext(expectLeft(runProg(draw)))._1, ioErrUnsupported)
+      assertEquals(
+        ioErrorTagAndContext(expectLeft(runProg(draw)))._1,
+        ioErrUnsupported
+      )
       val zero = expectRight(runProg(PredefImpl.prog_random_bytes(VInt.Zero)))
       assertEquals(
         PredefImpl.int64_to_Int(PredefImpl.length_Bytes(zero)),
@@ -647,7 +686,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     try {
       val _ = process.chdir(moved)
       assertEquals(
-        asPath(expectRight(runProg(PredefIoCorePlatform.prog_core_working_dir))),
+        asPath(
+          expectRight(runProg(PredefIoCorePlatform.prog_core_working_dir))
+        ),
         physical
       )
       val _ = fs.rmdirSync(physical)
@@ -686,19 +727,26 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
   test("home_dir is an absolute $HOME, or the account's directory") {
     if (process.platform.asInstanceOf[String] != "win32") {
-      assertEquals(withHome(Some("/bosatsu/home"))(homeDir()), Some("/bosatsu/home"))
+      assertEquals(
+        withHome(Some("/bosatsu/home"))(homeDir()),
+        Some("/bosatsu/home")
+      )
       assertEquals(withHome(Some("bosatsu/home"))(homeDir()), None)
 
       // An empty $HOME counts as unset.
       val account =
-        try Some(os.userInfo().homedir.asInstanceOf[String]).filter(_.startsWith("/"))
+        try
+          Some(os.userInfo().homedir.asInstanceOf[String])
+            .filter(_.startsWith("/"))
         catch { case _: JavaScriptException => None }
       assertEquals(withHome(Some(""))(homeDir()), account)
       assertEquals(withHome(None)(homeDir()), account)
     }
   }
 
-  test("hostname, process_id, available_parallelism and native_platform ask Node") {
+  test(
+    "hostname, process_id, available_parallelism and native_platform ask Node"
+  ) {
     assertEquals(
       expectRight(runProg(PredefIoCorePlatform.prog_core_hostname)),
       Str(os.hostname().asInstanceOf[String])
@@ -707,7 +755,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       expectRight(runProg(PredefIoCorePlatform.prog_core_process_id)),
       VInt(process.pid.asInstanceOf[Int])
     )
-    expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)) match {
+    expectRight(
+      runProg(PredefIoCorePlatform.prog_core_available_parallelism)
+    ) match {
       case VInt(cpus) => assert(cpus.signum > 0, cpus.toString)
       case other      => fail(s"expected an Int, found: ${other.show}")
     }
@@ -720,12 +770,16 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     )
   }
 
-  test("available_parallelism counts CPUs on a Node without availableParallelism") {
+  test(
+    "available_parallelism counts CPUs on a Node without availableParallelism"
+  ) {
     val original = os.availableParallelism
     try {
       os.updateDynamic("availableParallelism")(js.undefined)
       assertEquals(
-        expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)),
+        expectRight(
+          runProg(PredefIoCorePlatform.prog_core_available_parallelism)
+        ),
         VInt(os.cpus().length.asInstanceOf[Int].max(1))
       )
     } finally {
@@ -740,7 +794,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
         VInt(0)
       )
       assertEquals(
-        expectRight(runProg(PredefIoCorePlatform.prog_core_available_parallelism)),
+        expectRight(
+          runProg(PredefIoCorePlatform.prog_core_available_parallelism)
+        ),
         VInt(1)
       )
       assertEquals(
@@ -770,7 +826,8 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       columns: Option[Int],
       rows: Option[Int]
   )(run: => A): A = {
-    val saved = List("columns", "rows").map(key => key -> stream.selectDynamic(key))
+    val saved =
+      List("columns", "rows").map(key => key -> stream.selectDynamic(key))
     def put(key: String, value: js.Any): Unit =
       if (js.isUndefined(value)) { val _ = js.special.delete(stream, key) }
       else stream.updateDynamic(key)(value)
@@ -801,15 +858,20 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
   test("is_terminal asks Node about the descriptor of each standard handle") {
     standardHandles.foreach { case (h, fd) =>
-      val expected: Value = if (tty.isatty(fd).asInstanceOf[Boolean]) True else False
+      val expected: Value =
+        if (tty.isatty(fd).asInstanceOf[Boolean]) True else False
       assertEquals(expectRight(isTerminal(h)), expected)
       // Only the handle's own descriptor is asked.
       withIsatty(_ == fd)(assertEquals(expectRight(isTerminal(h)), True: Value))
-      withIsatty(_ != fd)(assertEquals(expectRight(isTerminal(h)), False: Value))
+      withIsatty(_ != fd)(
+        assertEquals(expectRight(isTerminal(h)), False: Value)
+      )
     }
   }
 
-  test("terminal_size is the columns and rows Node keeps for stdout and stderr") {
+  test(
+    "terminal_size is the columns and rows Node keeps for stdout and stderr"
+  ) {
     List(
       PredefIoCorePlatform.core_stdout -> process.stdout,
       PredefIoCorePlatform.core_stderr -> process.stderr
@@ -843,17 +905,25 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
   test("terminal_size cannot read the size of a terminal on stdin or a file") {
     withIsatty(_ => true) {
-      assertEquals(errorTag(terminalSize(PredefIoCorePlatform.core_stdin)), ioErrUnsupported)
+      assertEquals(
+        errorTag(terminalSize(PredefIoCorePlatform.core_stdin)),
+        ioErrUnsupported
+      )
     }
     withIsatty(_ => false) {
-      assertEquals(expectRight(terminalSize(PredefIoCorePlatform.core_stdin)), VOption.none)
+      assertEquals(
+        expectRight(terminalSize(PredefIoCorePlatform.core_stdin)),
+        VOption.none
+      )
     }
 
     val dir = mkTempDir("bosatsu_terminal_")
     try {
       val path = bytesValue(pathJoin(dir, "file.txt"))
       val h = expectRight(
-        runProg(PredefIoCorePlatform.prog_core_open_file(path, createNewOpenMode))
+        runProg(
+          PredefIoCorePlatform.prog_core_open_file(path, createNewOpenMode)
+        )
       )
       // A regular file is not a terminal.
       assertEquals(expectRight(isTerminal(h)), False: Value)
@@ -880,11 +950,15 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       withWindow(process.stdout, Some(132), Some(43)) {
         standardHandles.foreach { case (h, _) =>
           assertEquals(
-            PredefImpl.runProg(PredefIoCorePlatform.prog_core_is_terminal(h), "").result,
+            PredefImpl
+              .runProg(PredefIoCorePlatform.prog_core_is_terminal(h), "")
+              .result,
             Right(False)
           )
           assertEquals(
-            PredefImpl.runProg(PredefIoCorePlatform.prog_core_terminal_size(h), "").result,
+            PredefImpl
+              .runProg(PredefIoCorePlatform.prog_core_terminal_size(h), "")
+              .result,
             Right(VOption.none)
           )
         }
@@ -893,7 +967,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
       assertEquals(
         PredefImpl
           .runProgMainWithSystemStdin(
-            PredefIoCorePlatform.prog_core_is_terminal(PredefIoCorePlatform.core_stdout),
+            PredefIoCorePlatform.prog_core_is_terminal(
+              PredefIoCorePlatform.core_stdout
+            ),
             Nil
           )
           .result,
@@ -904,8 +980,14 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
 
   test("is_terminal and terminal_size are Unsupported outside Node") {
     PredefIoCorePlatform.withNodeRuntimeForTest(false) {
-      assertEquals(errorTag(isTerminal(PredefIoCorePlatform.core_stdout)), ioErrUnsupported)
-      assertEquals(errorTag(terminalSize(PredefIoCorePlatform.core_stdout)), ioErrUnsupported)
+      assertEquals(
+        errorTag(isTerminal(PredefIoCorePlatform.core_stdout)),
+        ioErrUnsupported
+      )
+      assertEquals(
+        errorTag(terminalSize(PredefIoCorePlatform.core_stdout)),
+        ioErrUnsupported
+      )
     }
   }
 
@@ -936,7 +1018,9 @@ class PredefIoCoreNodeTest extends munit.FunSuite {
     }
   }
 
-  test("browser runtime returns IOError.Unsupported instead of missing externals") {
+  test(
+    "browser runtime returns IOError.Unsupported instead of missing externals"
+  ) {
     val result =
       PredefIoCorePlatform.withNodeRuntimeForTest(false) {
         runProg(

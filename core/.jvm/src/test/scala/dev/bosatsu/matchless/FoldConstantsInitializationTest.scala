@@ -14,7 +14,9 @@ class FoldConstantsInitializationTest extends FunSuite {
     val intrinsics = classOf[Int64Intrinsics.type]
     val parent = new ClassLoader(folder.getClassLoader) {
       override protected def loadClass(name: String, resolve: Boolean) =
-        if (name.startsWith(folder.getName) || name.startsWith(intrinsics.getName))
+        if (
+          name.startsWith(folder.getName) || name.startsWith(intrinsics.getName)
+        )
           throw new ClassNotFoundException(name)
         else super.loadClass(name, resolve)
     }

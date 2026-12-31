@@ -41,7 +41,8 @@ object RuntimeCommandSupport {
       includePaths <- includes.read
       standalone <- platformIO.readStandalonePackages(includePaths)
       (decoded, compilerPredef) = standalone
-      includePackages = if (compilerPredef) PackageMap.predefCompiled :: decoded else decoded
+      includePackages =
+        if (compilerPredef) PackageMap.predefCompiled :: decoded else decoded
       depLibraries <- CommandSupport.readDepLibraries(
         platformIO,
         publicDependencies,

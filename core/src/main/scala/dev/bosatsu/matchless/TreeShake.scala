@@ -20,7 +20,7 @@ private[bosatsu] object TreeShake {
     // Only inspect reachable bodies. Externals are leaves without a body.
     val keep = Dag.transitiveSet(roots) { case (scope, pack, name) =>
       byName.get(scope).flatMap(_.get(pack)).flatMap(_.get(name)) match {
-        case None => Nil
+        case None       => Nil
         case Some(expr) =>
           ExprTraversal.foldNodes(expr, SortedSet.empty[Ref]) {
             // Inlining can move a reference across library versions. Its

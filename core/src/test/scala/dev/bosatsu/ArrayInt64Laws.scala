@@ -14,7 +14,7 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
   private def int64Value(value: Value): Long =
     value match {
       case ExternalValue(v: java.lang.Long) => v.longValue
-      case other                            => fail(s"expected Int64 value, found: ${other.show}")
+      case other => fail(s"expected Int64 value, found: ${other.show}")
     }
 
   private def intValue(value: Value): Int =
@@ -47,7 +47,8 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
     if (values.isEmpty) PredefImpl.emptyArray
     else
       ExternalValue(
-        PredefImpl.ArrayValue(values.iterator.map(VFloat(_)).toArray, 0, values.length)
+        PredefImpl
+          .ArrayValue(values.iterator.map(VFloat(_)).toArray, 0, values.length)
       )
 
   private def readIntArray(value: Value): Vector[Int] =
@@ -168,10 +169,15 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
       fail(s"$operation returned ${value.show} for a length no array can have")
     } catch {
       case err: OutOfMemoryError =>
-        assert(err.getMessage.startsWith(s"$operation: length "), err.getMessage)
+        assert(
+          err.getMessage.startsWith(s"$operation: length "),
+          err.getMessage
+        )
     }
 
-  test("an Array result too long to represent fails instead of coming back empty") {
+  test(
+    "an Array result too long to represent fails instead of coming back empty"
+  ) {
     // 2^16 views of the same 2^16 items: 2^32 items in all, with no large
     // allocation to describe them.
     val side = 1 << 16
@@ -258,13 +264,24 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
 
   test("Float64 Array reductions follow visible left-to-right order") {
     forAll(genFloatSliceCase, genFloatSliceCase) {
-      case ((leftValues, leftStart, leftEnd), (rightValues, rightStart, rightEnd)) =>
+      case (
+            (leftValues, leftStart, leftEnd),
+            (rightValues, rightStart, rightEnd)
+          ) =>
         val leftSlice = leftValues.slice(leftStart, leftEnd)
         val rightSlice = rightValues.slice(rightStart, rightEnd)
         val left =
-          PredefImpl.slice_Array(floatArray(leftValues), int64(leftStart), int64(leftEnd))
+          PredefImpl.slice_Array(
+            floatArray(leftValues),
+            int64(leftStart),
+            int64(leftEnd)
+          )
         val right =
-          PredefImpl.slice_Array(floatArray(rightValues), int64(rightStart), int64(rightEnd))
+          PredefImpl.slice_Array(
+            floatArray(rightValues),
+            int64(rightStart),
+            int64(rightEnd)
+          )
 
         val sumExpected = leftSlice.foldLeft(0.0)(_ + _)
         val sumsqExpected = leftSlice.foldLeft(0.0) { (acc, item) =>
@@ -290,6 +307,6 @@ class ArrayInt64Laws extends munit.ScalaCheckSuite {
         assertEquals(zipSum(left)((l, _) => l), sumExpected)
         assertEquals(zipSum(left)(_ * _), sumsqExpected)
         assertEquals(zipSum(right)(_ * _), dotExpected)
-      }
+    }
   }
 }

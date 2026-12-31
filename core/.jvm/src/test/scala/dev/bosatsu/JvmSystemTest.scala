@@ -131,7 +131,7 @@ class JvmSystemTest extends munit.FunSuite {
     success(JvmSystem.homeDir) match {
       case VOption(Some(home)) => assert(asPath(home).isAbsolute)
       case VOption(None)       => ()
-      case other               => fail(s"expected an Option, found: ${other.show}")
+      case other => fail(s"expected an Option, found: ${other.show}")
     }
   }
 

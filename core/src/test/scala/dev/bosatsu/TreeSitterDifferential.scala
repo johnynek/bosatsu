@@ -12,13 +12,13 @@ import scala.jdk.CollectionConverters._
 
 object TreeSitterDifferential {
 
-  private sealed trait BuiltInParse derives CanEqual
+  sealed private trait BuiltInParse derives CanEqual
   private object BuiltInParse {
     case object Success extends BuiltInParse
     final case class Failure(offset: Int) extends BuiltInParse
   }
 
-  private final case class ParseResult(
+  final private case class ParseResult(
       output: String,
       firstErrorOffset: Option[Int]
   ) {
@@ -62,7 +62,12 @@ object TreeSitterDifferential {
     val end = source.indexOf('\n', idx)
     val line = source.substring(idx, if (end < 0) len else end)
     val bytes = line.getBytes(StandardCharsets.UTF_8)
-    idx + new String(bytes, 0, col.min(bytes.length), StandardCharsets.UTF_8).length
+    idx + new String(
+      bytes,
+      0,
+      col.min(bytes.length),
+      StandardCharsets.UTF_8
+    ).length
   }
 
   private def firstTreeSitterErrorOffset(
@@ -126,7 +131,9 @@ object TreeSitterDifferential {
       val firstErrorOffset = firstTreeSitterErrorOffset(source, output)
       // A crashed CLI must never count as a successful negative test.
       if (exitCode != 0 && (exitCode != 1 || firstErrorOffset.isEmpty))
-        sys.error(s"tree-sitter parse exited with $exitCode: ${output.take(240)}")
+        sys.error(
+          s"tree-sitter parse exited with $exitCode: ${output.take(240)}"
+        )
       ParseResult(output, firstErrorOffset)
     } finally {
       Files.deleteIfExists(tmpFile): Unit
@@ -146,8 +153,12 @@ object TreeSitterDifferential {
     roots.flatMap { dir =>
       val walk = Files.walk(repoRoot.resolve(dir))
       try {
-        walk.iterator().asScala
-          .filter(path => Files.isRegularFile(path) && path.toString.endsWith(".bosatsu"))
+        walk
+          .iterator()
+          .asScala
+          .filter(path =>
+            Files.isRegularFile(path) && path.toString.endsWith(".bosatsu")
+          )
           .toList
           .sortBy(_.toString)
           .map { path =>
@@ -166,10 +177,16 @@ object TreeSitterDifferential {
       for {
         width <- Gen.choose(60, 200)
         statementCount <- Gen.choose(12, 40)
-        statements <- Gen.listOfN(statementCount, Generators.genStatement(depth = 0))
+        statements <- Gen.listOfN(
+          statementCount,
+          Generators.genStatement(depth = 0)
+        )
       } yield {
         val parsedPack =
-          Package.fromStatements(PackageName.parts("Diff", "Generated"), statements)
+          Package.fromStatements(
+            PackageName.parts("Diff", "Generated"),
+            statements
+          )
         val source = Document[Package.Parsed].document(parsedPack).render(width)
         (width, statementCount, source)
       }
@@ -301,7 +318,10 @@ object TreeSitterDifferential {
     (offsetDiff <= 800) || (rowDiff <= 20)
   }
 
-  private def failFrom(label: String, failures: List[(String, String)]): Unit = {
+  private def failFrom(
+      label: String,
+      failures: List[(String, String)]
+  ): Unit = {
     val rendered =
       failures
         .take(5)
@@ -356,7 +376,8 @@ object TreeSitterDifferential {
 
     val fixtureFailures =
       fixtureEvaluations.collect {
-        case (name, _, _, parsed) if parsed.hasErrorOrMissing || parsed.hasUnknown =>
+        case (name, _, _, parsed)
+            if parsed.hasErrorOrMissing || parsed.hasUnknown =>
           name -> parsed.output
       }
 
@@ -368,21 +389,25 @@ object TreeSitterDifferential {
     }
 
     val generatedEvaluations =
-      generatedCandidates.flatMap {
-        case (name, source) =>
-          builtInParse(source) match {
-            case BuiltInParse.Success =>
-              Some((name, source, treeSitterParse(source, treeSitterBin, repoRoot)))
-            case BuiltInParse.Failure(_) =>
-              None
-          }
+      generatedCandidates.flatMap { case (name, source) =>
+        builtInParse(source) match {
+          case BuiltInParse.Success =>
+            Some(
+              (name, source, treeSitterParse(source, treeSitterBin, repoRoot))
+            )
+          case BuiltInParse.Failure(_) =>
+            None
+        }
       }
 
     val unknownTokens = generatedEvaluations.collect {
       case (name, _, parsed) if parsed.hasUnknown => name -> parsed.output
     }
     if (unknownTokens.nonEmpty)
-      failFrom("Tree-sitter produced unknown for a built-in-valid program.", unknownTokens)
+      failFrom(
+        "Tree-sitter produced unknown for a built-in-valid program.",
+        unknownTokens
+      )
 
     val generatedBuiltInValidAndTreeSitterValid =
       generatedEvaluations.collect {
@@ -403,7 +428,8 @@ object TreeSitterDifferential {
       )
     }
 
-    val generatedSourcesList = generatedBuiltInValidAndTreeSitterValid.take(1000)
+    val generatedSourcesList =
+      generatedBuiltInValidAndTreeSitterValid.take(1000)
 
     val randomMalformed =
       malformedFromRandomCuts(
@@ -413,16 +439,14 @@ object TreeSitterDifferential {
     val fixedMalformed = malformedInputs(repoRoot)
     val malformed = fixedMalformed ++ randomMalformed
 
-    val malformedRejectedByBuiltIn = malformed.collect {
-      case (name, source) =>
-        builtInParse(source) match {
-          case BuiltInParse.Success =>
-            None
-          case BuiltInParse.Failure(offset) =>
-            Some((name, source, offset))
-        }
-    }
-    .flatten
+    val malformedRejectedByBuiltIn = malformed.collect { case (name, source) =>
+      builtInParse(source) match {
+        case BuiltInParse.Success =>
+          None
+        case BuiltInParse.Failure(offset) =>
+          Some((name, source, offset))
+      }
+    }.flatten
 
     if (malformedRejectedByBuiltIn.isEmpty) {
       sys.error(
@@ -438,7 +462,8 @@ object TreeSitterDifferential {
 
     val sharedFailures =
       malformedEvaluations.collect {
-        case (name, source, builtInOffset, parsed) if parsed.hasErrorOrMissing =>
+        case (name, source, builtInOffset, parsed)
+            if parsed.hasErrorOrMissing =>
           (name, source, builtInOffset, parsed)
       }
 
@@ -457,23 +482,22 @@ object TreeSitterDifferential {
     }
 
     val negativeLocationFailures =
-      sharedFailures.collect {
-        case (name, source, builtInOffset, parsed) =>
-          parsed.firstErrorOffset match {
-            case Some(treeSitterOffset) =>
-              if (failuresNear(source, builtInOffset, treeSitterOffset)) None
-              else {
-                Some(
-                  name ->
-                    s"built-in failed at $builtInOffset, tree-sitter first ERROR/MISSING at $treeSitterOffset"
-                )
-              }
-            case None =>
+      sharedFailures.collect { case (name, source, builtInOffset, parsed) =>
+        parsed.firstErrorOffset match {
+          case Some(treeSitterOffset) =>
+            if (failuresNear(source, builtInOffset, treeSitterOffset)) None
+            else {
               Some(
                 name ->
-                  s"tree-sitter reported syntax failure but no ERROR/MISSING location was found in output: ${parsed.output.take(240).replace('\n', ' ')}"
+                  s"built-in failed at $builtInOffset, tree-sitter first ERROR/MISSING at $treeSitterOffset"
               )
-          }
+            }
+          case None =>
+            Some(
+              name ->
+                s"tree-sitter reported syntax failure but no ERROR/MISSING location was found in output: ${parsed.output.take(240).replace('\n', ' ')}"
+            )
+        }
       }.flatten
 
     val maxAllowedNearMismatches =

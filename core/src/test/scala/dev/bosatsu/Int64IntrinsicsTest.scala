@@ -91,11 +91,11 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           loopBool(cond) || loop(thenExpr) || loop(elseExpr)
         case matchless.SwitchVariant(on, _, cases, default) =>
           loop(on) || cases.exists { case (_, branch) => loop(branch) } ||
-            default.exists(loop)
+          default.exists(loop)
         case matchless.Always(cond, thenExpr) =>
           loopBool(cond) || loop(thenExpr)
         case v: matchless.StringSlice[A] => v.inputs.exists(loop)
-        case matchless.PrevNat(of) =>
+        case matchless.PrevNat(of)       =>
           loop(of)
         case matchless.GetEnumElement(arg, _, _, _, _) =>
           loop(arg)
@@ -143,8 +143,14 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           exists(expr)(
             _ => false,
             {
-              case matchless.Compare(matchless.BuiltinCompareDomain.Int64Domain, _, _, _) => true
-              case _                               => false
+              case matchless.Compare(
+                    matchless.BuiltinCompareDomain.Int64Domain,
+                    _,
+                    _,
+                    _
+                  ) =>
+                true
+              case _ => false
             }
           ),
           s"$fn: $expr"
@@ -163,7 +169,9 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     }
   }
 
-  test("eq_Int64 and cmp_Int64 lower to the builtin compare through a package map") {
+  test(
+    "eq_Int64 and cmp_Int64 lower to the builtin compare through a package map"
+  ) {
     val pm = typeCheck(coreInt64Src :: clientSrc :: Nil, Nil)
     val compiled = Par.withEC {
       CompilationSource
@@ -173,7 +181,9 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     assertBuiltinCompares(compiled(())(clientName))
   }
 
-  test("eq_Int64 and cmp_Int64 lower to the builtin compare through a decoded library") {
+  test(
+    "eq_Int64 and cmp_Int64 lower to the builtin compare through a decoded library"
+  ) {
     type Library = DecodedLibraryWithDeps[Algo.Blake3]
     val predef = Package.interfaceOf(PackageMap.predefCompiled)
 
@@ -191,8 +201,9 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       val raw = proto.Library(
         name = name,
         descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
-        exportedIfaces =
-          List(ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get),
+        exportedIfaces = List(
+          ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get
+        ),
         internalPackages = List(ProtoConverter.packageToProto(compiled).get),
         privateDependencies = deps.map(_.lib.toDep)
       )
@@ -214,7 +225,8 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       )
     }
 
-    val core = library("core_alpha", coreInt64Src, Int64Intrinsics.packageName, Nil)
+    val core =
+      library("core_alpha", coreInt64Src, Int64Intrinsics.packageName, Nil)
     val app = library("app", clientSrc, clientName, core :: Nil)
     val compiled = Par.withEC {
       CompilationSource
@@ -224,12 +236,15 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     assertBuiltinCompares(compiled(app.nameVersion)(clientName))
   }
 
-  test("verified graph decoding rejects a malformed serialized Int64 implementation") {
+  test(
+    "verified graph decoding rejects a malformed serialized Int64 implementation"
+  ) {
     type ErrorOr[A] = Either[Throwable, A]
     val platform = MemoryMain[ErrorOr].platformIO
     import platform.{canPromiseF, moduleIOMonad}
 
-    val compiled = typeCheck(coreInt64Src :: Nil, Nil).toMap(Int64Intrinsics.packageName)
+    val compiled =
+      typeCheck(coreInt64Src :: Nil, Nil).toMap(Int64Intrinsics.packageName)
     val encoded = ProtoConverter.packageToProto(compiled).get
     val eqName = encoded.strings.indexOf("eq_Int64") + 1
     val otherName = encoded.strings.indexOf("int64_to_Int") + 1
@@ -246,7 +261,9 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     val raw = proto.Library(
       name = "core_alpha",
       descriptor = Some(proto.LibDescriptor(version = Some(version.toProto))),
-      exportedIfaces = List(ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get),
+      exportedIfaces = List(
+        ProtoConverter.interfaceToProto(Package.interfaceOf(compiled)).get
+      ),
       internalPackages = List(malformedPackage)
     )
     val bytes = raw.toByteArray
@@ -264,10 +281,16 @@ class Int64IntrinsicsTest extends munit.FunSuite {
         val context = LibraryInspection.DependencyContext[Chain[String]](Nil)
         VerifiedLibraryGraph.verify(platform, snapshot, context)
       }
-      .flatMap(DecodedLibraryWithDeps.decodeVerifiedGraph[MemoryMain.StateF[ErrorOr]])
+      .flatMap(
+        DecodedLibraryWithDeps.decodeVerifiedGraph[MemoryMain.StateF[ErrorOr]]
+      )
       .runA(state)
-      .swap.toOption.flatMap(err => Option(err.getMessage))
-      .getOrElse(fail("expected malformed Int64 implementation to fail decoding"))
+      .swap
+      .toOption
+      .flatMap(err => Option(err.getMessage))
+      .getOrElse(
+        fail("expected malformed Int64 implementation to fail decoding")
+      )
     assert(error.contains("eq_Int64"), error)
     assert(error.contains("Int64"), error)
   }
@@ -295,7 +318,10 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     val pm = typeCheck(coreInt64Src :: Nil, Nil)
     val pack = pm.toMap(Int64Intrinsics.packageName)
     assertEquals(Int64Intrinsics.checkPackage(pack), None)
-    assertEquals(Int64Intrinsics.checkInterface(Package.interfaceOf(pack)), None)
+    assertEquals(
+      Int64Intrinsics.checkInterface(Package.interfaceOf(pack)),
+      None
+    )
   }
 
   test("other packages are never checked") {
@@ -305,7 +331,10 @@ class Int64IntrinsicsTest extends munit.FunSuite {
     )
     val pack = pm.toMap(PackageName.parts("Fake", "Int64"))
     assertEquals(Int64Intrinsics.checkPackage(pack), None)
-    assertEquals(Int64Intrinsics.checkInterface(Package.interfaceOf(pack)), None)
+    assertEquals(
+      Int64Intrinsics.checkInterface(Package.interfaceOf(pack)),
+      None
+    )
   }
 
   test("a source Bosatsu/Num/Int64 must match the core declarations") {
@@ -329,7 +358,10 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       header + "export Int64, eq_Int64\nexternal type Int64\n" +
         "def eq_Int64(a: Int64, b: Int64) -> Bool: True\n"
     ).getOrElse(fail("expected a mismatch"))
-    assertEquals(letEq.violations.toList, Violation.NotExternalDef(Intrinsic.EqInt64) :: Nil)
+    assertEquals(
+      letEq.violations.toList,
+      Violation.NotExternalDef(Intrinsic.EqInt64) :: Nil
+    )
     assert(
       letEq.message.contains(
         "eq_Int64 must be declared `external def` with type (Int64, Int64) -> Bool"
@@ -358,9 +390,14 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       header + "export Int64, min_value_Int64\nexternal type Int64\n" +
         "external other: Int64\nmin_value_Int64 = other\n"
     ).getOrElse(fail("expected a mismatch"))
-    assertEquals(letMin.violations.toList, Violation.NotExternalDef(Intrinsic.MinValue) :: Nil)
+    assertEquals(
+      letMin.violations.toList,
+      Violation.NotExternalDef(Intrinsic.MinValue) :: Nil
+    )
     assert(
-      letMin.message.contains("min_value_Int64 must be declared `external` with type Int64"),
+      letMin.message.contains(
+        "min_value_Int64 must be declared `external` with type Int64"
+      ),
       letMin.message
     )
     // Names that are not intrinsics are unconstrained.
@@ -378,13 +415,17 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       "package Bosatsu/Num/Int64\nexport Int64, cmp_Int64\nexternal type Int64\n" +
         "external def cmp_Int64(a: Int64, b: Int64) -> Bool\n"
     )
-    val mismatch = errs.collect { case e: PackageError.Int64IntrinsicMismatch => e }
+    val mismatch = errs.collect { case e: PackageError.Int64IntrinsicMismatch =>
+      e
+    }
     assertEquals(mismatch.length, 1, errs)
     assert(!PackageError.isPostponable(mismatch.head))
     val msg = mismatch.head.message(Map.empty, LocationMap.Colorize.None)
     assert(msg.contains("package Bosatsu/Num/Int64"), msg)
     assert(
-      msg.contains("cmp_Int64 must have type (Int64, Int64) -> Comparison, found (Int64, Int64) -> Bool"),
+      msg.contains(
+        "cmp_Int64 must have type (Int64, Int64) -> Comparison, found (Int64, Int64) -> Bool"
+      ),
       msg
     )
   }
@@ -411,33 +452,51 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       Nil
     ).toMap(PackageName.parse(fakeName).get)
     def rename(strings: Seq[String]): Seq[String] =
-      strings.map(s => if (s == fakeName) Int64Intrinsics.packageName.asString else s)
+      strings.map(s =>
+        if (s == fakeName) Int64Intrinsics.packageName.asString else s
+      )
     val iface = ProtoConverter.interfaceToProto(Package.interfaceOf(pack)).get
     val impl = ProtoConverter.packageToProto(pack).get
-    (iface.withStrings(rename(iface.strings)), impl.withStrings(rename(impl.strings)))
+    (
+      iface.withStrings(rename(iface.strings)),
+      impl.withStrings(rename(impl.strings))
+    )
   }
 
   private def assertDecodeRejects[A](result: Try[A], expected: String): Unit =
     result match {
-      case Success(_) => fail(s"expected decode failure containing $expected")
+      case Success(_)   => fail(s"expected decode failure containing $expected")
       case Failure(err) =>
         val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("Bosatsu/Num/Int64 must match the core library"), msg)
+        assert(
+          msg.contains("Bosatsu/Num/Int64 must match the core library"),
+          msg
+        )
         assert(msg.contains(expected), msg)
     }
 
-  test("decoding a Bosatsu/Num/Int64 package or interface that differs from core fails") {
+  test(
+    "decoding a Bosatsu/Num/Int64 package or interface that differs from core fails"
+  ) {
     val (iface, impl) = renamedToInt64(
       "package Bosatsu/Num/Int64\nexport Int64, eq_Int64\nexternal type Int64\n" +
         "external def eq_Int64(a: Int64, b: Int64) -> Int\n"
     )
-    val expected = "eq_Int64 must have type (Int64, Int64) -> Bool, found (Int64, Int64) -> Int"
-    assertDecodeRejects(ProtoConverter.packagesFromProto(Nil, impl :: Nil), expected)
+    val expected =
+      "eq_Int64 must have type (Int64, Int64) -> Bool, found (Int64, Int64) -> Int"
+    assertDecodeRejects(
+      ProtoConverter.packagesFromProto(Nil, impl :: Nil),
+      expected
+    )
     assertDecodeRejects(ProtoConverter.interfaceFromProto(iface), expected)
   }
 
   test("Int64 shifts require Int64 counts in source, packages and interfaces") {
-    List(Intrinsic.ShiftLeft, Intrinsic.ShiftRight, Intrinsic.ShiftRightUnsigned)
+    List(
+      Intrinsic.ShiftLeft,
+      Intrinsic.ShiftRight,
+      Intrinsic.ShiftRightUnsigned
+    )
       .foreach { shift =>
         val name = shift.name.sourceCodeRepr
         val src =
@@ -473,16 +532,21 @@ class Int64IntrinsicsTest extends munit.FunSuite {
   }
 
   test("decoding the core Int64 package and interface succeeds") {
-    val pack = typeCheck(coreInt64Src :: Nil, Nil).toMap(Int64Intrinsics.packageName)
+    val pack =
+      typeCheck(coreInt64Src :: Nil, Nil).toMap(Int64Intrinsics.packageName)
     val iface = ProtoConverter.interfaceToProto(Package.interfaceOf(pack)).get
     val impl = ProtoConverter.packageToProto(pack).get
     assert(ProtoConverter.packagesFromProto(Nil, impl :: Nil).isSuccess)
     assert(ProtoConverter.interfaceFromProto(iface).isSuccess)
   }
 
-  test("reuse the signed or unsigned order that works for every recursive call") {
+  test(
+    "reuse the signed or unsigned order that works for every recursive call"
+  ) {
     TestUtils.runBosatsuTest(
-      List(coreInt64Src, """package Client
+      List(
+        coreInt64Src,
+        """package Client
         |from Bosatsu/Num/Int64 import (
         |  Int64, add_Int64, sub_Int64 as dec, cmp_Int64, eq_Int64, int64_to_Int,
         |  shift_right_unsigned_Int64, shift_right_Int64, shift_left_Int64,
@@ -584,7 +648,8 @@ class Int64IntrinsicsTest extends munit.FunSuite {
         |  Assertion(via_int(3i64) matches 0i64, "conversion"),
         |  Assertion(steps(8i64) matches 0i64, "constant shifts"),
         |])
-        |""".stripMargin),
+        |""".stripMargin
+      ),
       "Client",
       13
     )
@@ -599,50 +664,80 @@ class Int64IntrinsicsTest extends munit.FunSuite {
           |exposes Bosatsu/Num/Int64
           |$code
           |""".stripMargin
-      val errors = typeCheckResult(coreInt64Src :: src :: Nil, Nil).left.toList.flatMap(_.toList)
+      val errors = typeCheckResult(coreInt64Src :: src :: Nil, Nil).left.toList
+        .flatMap(_.toList)
       val messages = errors.collect {
-        case PackageError.RecursionError(_, e: RecursionCheck.Int64RecursionFailed) => e.message
+        case PackageError.RecursionError(
+              _,
+              e: RecursionCheck.Int64RecursionFailed
+            ) =>
+          e.message
       }
       assert(messages.exists(_.contains("one consistent order")), (src, errors))
     }
 
-    reject("Int64", """def go(n: Int64) -> Int64:
+    reject(
+      "Int64",
+      """def go(n: Int64) -> Int64:
       |  loop n:
       |    case 0i64: go(-1i64)
       |    case -1i64: go(0i64)
-      |    else: n""".stripMargin)
-    reject("Int64, add_Int64", """def go(n: Int64) -> Int64:
+      |    else: n""".stripMargin
+    )
+    reject(
+      "Int64, add_Int64",
+      """def go(n: Int64) -> Int64:
       |  loop n:
-      |    case _: go(add_Int64(n, 1i64))""".stripMargin)
-    reject("Int64, sub_Int64", """def go(n: Int64) -> Int64:
+      |    case _: go(add_Int64(n, 1i64))""".stripMargin
+    )
+    reject(
+      "Int64, sub_Int64",
+      """def go(n: Int64) -> Int64:
       |  loop n:
       |    case 0i64: n
-      |    else: go(sub_Int64(n, 2i64))""".stripMargin)
-    reject("Int64", """def go(n: Int64) -> Int64:
+      |    else: go(sub_Int64(n, 2i64))""".stripMargin
+    )
+    reject(
+      "Int64",
+      """def go(n: Int64) -> Int64:
       |  recur n:
       |    case 0i64: go(-1i64)
       |    case -1i64:
       |      def nested(x): go(0i64) if x else n
       |      nested(True)
-      |    else: n""".stripMargin)
-    reject("Int64", """def go(n: Int64) -> Int64:
+      |    else: n""".stripMargin
+    )
+    reject(
+      "Int64",
+      """def go(n: Int64) -> Int64:
       |  loop n:
-      |    case _: go(n)""".stripMargin)
-    reject("Int64, shift_right_Int64", """def go(n: Int64, by: Int64) -> Int64:
+      |    case _: go(n)""".stripMargin
+    )
+    reject(
+      "Int64, shift_right_Int64",
+      """def go(n: Int64, by: Int64) -> Int64:
       |  loop n:
-      |    case _: go(shift_right_Int64(n, by), by)""".stripMargin)
-    reject("Int64, div_Int64", """def go(n: Int64) -> Int64:
+      |    case _: go(shift_right_Int64(n, by), by)""".stripMargin
+    )
+    reject(
+      "Int64, div_Int64",
+      """def go(n: Int64) -> Int64:
       |  loop n:
       |    case -9223372036854775808i64: go(div_Int64(n, -1i64))
-      |    else: n""".stripMargin)
+      |    else: n""".stripMargin
+    )
   }
 
-  test("Int64 patterns require the right type and detect repeated bit patterns") {
+  test(
+    "Int64 patterns require the right type and detect repeated bit patterns"
+  ) {
     def errors(body: String) =
       typeCheckErrors(s"package Client\nexport main\nmain = $body\n")
-    val mismatch = errors("42i64 matches 42").collectFirst {
-      case err: PackageError.TypeErrorIn => err
-    }.getOrElse(fail("expected a pattern type mismatch"))
+    val mismatch = errors("42i64 matches 42")
+      .collectFirst { case err: PackageError.TypeErrorIn =>
+        err
+      }
+      .getOrElse(fail("expected a pattern type mismatch"))
     val source = "package Client\nexport main\nmain = 42i64 matches 42\n"
     val message = mismatch.message(
       Map(clientName -> (LocationMap(source), "Client")),

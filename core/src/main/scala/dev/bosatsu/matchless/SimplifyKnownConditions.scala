@@ -74,9 +74,11 @@ object SimplifyKnownConditions {
       def share(refs: List[Capture]): KnownEnv =
         refs.foldLeft(this) { (env, ref) =>
           val shared = env.get(ref) match {
-            case Some(Known.Value(lam: Lambda[A], false)) => Some(Known.Value(lam, true))
-            case Some(Known.OpenLambda(lam, false))       => Some(Known.OpenLambda(lam, true))
-            case _                                        => None
+            case Some(Known.Value(lam: Lambda[A], false)) =>
+              Some(Known.Value(lam, true))
+            case Some(Known.OpenLambda(lam, false)) =>
+              Some(Known.OpenLambda(lam, true))
+            case _ => None
           }
           (ref, shared) match {
             case (Local(name), Some(known)) =>
@@ -96,7 +98,10 @@ object SimplifyKnownConditions {
       // a new value, and a lambda that captured the old one would read the
       // new one if its code moved into this scope. The environment is a
       // value, so the entry is only gone inside the scope of this binder.
-      def bind(arg: Either[LocalAnon, Bindable], known: Option[Known[A]]): KnownEnv = {
+      def bind(
+          arg: Either[LocalAnon, Bindable],
+          known: Option[Known[A]]
+      ): KnownEnv = {
         val ref: Capture = arg.fold(anon => anon, Local(_))
         def captures(known: Known[A]): Boolean =
           known match {
@@ -129,7 +134,10 @@ object SimplifyKnownConditions {
               pinned = pinned1
             )
           case Left(LocalAnon(id)) =>
-            kept.copy(anons = kept.anons.updatedWith(id)(_ => known1), pinned = pinned1)
+            kept.copy(
+              anons = kept.anons.updatedWith(id)(_ => known1),
+              pinned = pinned1
+            )
         }
       }
     }
@@ -147,7 +155,8 @@ object SimplifyKnownConditions {
           env.anons.get(id).collect { case Known.Value(v, _) => v }
         // Static operands were substituted when we visited the lambda.
         // Remaining slots belong to a specific closure instance.
-        case lam: Lambda[A] if lam.recursiveName.isEmpty && lam.captures.isEmpty =>
+        case lam: Lambda[A]
+            if lam.recursiveName.isEmpty && lam.captures.isEmpty =>
           Some(lam)
         case global @ Global(_, _, _) =>
           Some(global)
@@ -191,7 +200,7 @@ object SimplifyKnownConditions {
           Some(Known.Value(global, false))
         case (Local(name), _)   => env.bindables.get(name)
         case (LocalAnon(id), _) => env.anons.get(id)
-        case _ =>
+        case _                  =>
           // A value that is not a reference has no binder yet. The Let that
           // binds it counts the references.
           knownValue(value, env).map(Known.Value(_, false)).orElse {
@@ -252,10 +261,18 @@ object SimplifyKnownConditions {
     ): Option[Known[A]] =
       knownBinding(value, env).map {
         case Known.Value(lam: Lambda[A], false)
-            if ExprTraversal.countReads(in, arg.fold[Capture](a => a, Local(_)), 1) > 1 =>
+            if ExprTraversal.countReads(
+              in,
+              arg.fold[Capture](a => a, Local(_)),
+              1
+            ) > 1 =>
           Known.Value(lam, true)
         case Known.OpenLambda(lam, false)
-            if ExprTraversal.countReads(in, arg.fold[Capture](a => a, Local(_)), 1) > 1 =>
+            if ExprTraversal.countReads(
+              in,
+              arg.fold[Capture](a => a, Local(_)),
+              1
+            ) > 1 =>
           Known.OpenLambda(lam, true)
         case known => known
       }
@@ -279,9 +296,10 @@ object SimplifyKnownConditions {
         )(cons.variant)
 
       knownBinding(ex, env).flatMap {
-        case Known.TagOnly(cons)                   => tag(cons)
+        case Known.TagOnly(cons)                      => tag(cons)
         case Known.Value(cons @ MakeEnum(_, 0, _), _) => tag(cons)
-        case Known.Value(App(cons: MakeEnum, args), _) if args.length == cons.arity =>
+        case Known.Value(App(cons: MakeEnum, args), _)
+            if args.length == cons.arity =>
           tag(cons)
         case _ => None
       }
@@ -323,7 +341,7 @@ object SimplifyKnownConditions {
           boolValue(in, env.bind(arg, knownBinding(value, env)))
         case TrueConst =>
           Some(true)
-        case _: StringTest[A] => None
+        case _: StringTest[A]                => None
         case SetMut(_, _) | LetMutBool(_, _) =>
           None
       }
@@ -366,7 +384,12 @@ object SimplifyKnownConditions {
     def recurBool(ex: BoolExpr[A], env: KnownEnv): BoolExpr[A] =
       ex match {
         case Compare(domain, left, rel, right) =>
-          Compare(domain, recurExprCheap(left, env), rel, recurExprCheap(right, env))
+          Compare(
+            domain,
+            recurExprCheap(left, env),
+            rel,
+            recurExprCheap(right, env)
+          )
         case EqualsNat(expr, nat) =>
           EqualsNat(recurExprCheap(expr, env), nat)
         case And(left, right) =>
@@ -382,7 +405,7 @@ object SimplifyKnownConditions {
             size,
             famArities
           )
-        case v: StringTest[A] => v.mapInputs(recurExprCheap(_, env))
+        case v: StringTest[A]      => v.mapInputs(recurExprCheap(_, env))
         case SetMut(target, value) =>
           SetMut(target, recurExpr(value, env))
         case LetBool(arg, value, in) =>
@@ -397,7 +420,8 @@ object SimplifyKnownConditions {
             // A literal guard can fix the trailing capture. When the
             // private capture is only assigned, keep just the search.
             case And(test: StringTest[A], SetMut(`name`, Literal(_)))
-                if !test.outputs.contains(name) && !test.inputs.exists(Expr.readsMutable) =>
+                if !test.outputs
+                  .contains(name) && !test.inputs.exists(Expr.readsMutable) =>
               test
             case span => LetMutBool(name, span)
           }
@@ -414,18 +438,23 @@ object SimplifyKnownConditions {
         in: Expr[A]
     ): Expr[A] =
       (value, in) match {
-        case (Local(_) | LocalAnon(_), App(fn @ (Global(_, _, _) | ClosureSlot(_)), args))
-            if args.forall {
+        case (
+              Local(_) | LocalAnon(_),
+              App(fn @ (Global(_, _, _) | ClosureSlot(_)), args)
+            ) if args.forall {
               case Local(_) | LocalAnon(_) => true
               case _                       => false
             } =>
-          App(fn, args.map { actual =>
-            (arg, actual) match {
-              case (Right(x), Local(y)) if x == y    => value
-              case (Left(x), y: LocalAnon) if x == y => value
-              case _                                  => actual
+          App(
+            fn,
+            args.map { actual =>
+              (arg, actual) match {
+                case (Right(x), Local(y)) if x == y    => value
+                case (Left(x), y: LocalAnon) if x == y => value
+                case _                                 => actual
+              }
             }
-          })
+          )
         case _ =>
           arg match {
             case Left(x)  => Let(x, value, in)
@@ -481,11 +510,16 @@ object SimplifyKnownConditions {
 
       def resolve(c: Capture, slot: Int): Option[SlotValue[A]] =
         knownBinding(c, env).flatMap {
-          case Known.Value(v: StaticAtom[A], _) => Some(v)
+          case Known.Value(v: StaticAtom[A], _)          => Some(v)
           case Known.Value(v, shared) if !forwardsToSlot =>
-            ClosedValue.fromExpr(v).filter(
-              _.movesCheaply(ExprTraversal.countReads(fn.body, ClosureSlot(slot), 1), shared)
-            )
+            ClosedValue
+              .fromExpr(v)
+              .filter(
+                _.movesCheaply(
+                  ExprTraversal.countReads(fn.body, ClosureSlot(slot), 1),
+                  shared
+                )
+              )
           case Known.OpenLambda(lam, shared) if !forwardsToSlot =>
             CalledLambda.from(
               lam,
@@ -495,7 +529,9 @@ object SimplifyKnownConditions {
           case _ => None
         }
 
-      val resolved = fn.captures.zipWithIndex.map { case (c, i) => resolve(c, i) }
+      val resolved = fn.captures.zipWithIndex.map { case (c, i) =>
+        resolve(c, i)
+      }
       if (resolved.forall(_.isEmpty)) fn
       else
         ClosureSlots.fromSlotValues(
@@ -535,7 +571,12 @@ object SimplifyKnownConditions {
             case Nil =>
               FoldConstants.unary(pack, name, resolve(args.head), phase)
             case right :: Nil if phase == CleanupPhase.AfterGlobalInlining =>
-              FoldConstants.binary(pack, name, resolve(args.head), resolve(right))
+              FoldConstants.binary(
+                pack,
+                name,
+                resolve(args.head),
+                resolve(right)
+              )
             case _ => None
           }
         case _ => None
@@ -550,7 +591,9 @@ object SimplifyKnownConditions {
           // with a fresh environment so outer bindings cannot leak in.
           val body = recurExpr(rewritten.body, emptyEnv)
           // Folding a branch can remove the last use of a dynamic slot.
-          simplifyLambda(ClosureSlots.compactDynamicSlots(rewritten.copy(body = body)))
+          simplifyLambda(
+            ClosureSlots.compactDynamicSlots(rewritten.copy(body = body))
+          )
         case WhileExpr(cond, effectExpr, result) =>
           WhileExpr(recurBool(cond, env), recurExpr(effectExpr, env), result)
         case App(fn, args) =>
@@ -583,7 +626,9 @@ object SimplifyKnownConditions {
                 knownOpenLambda(fn1, env) match {
                   case Some(lam)
                       if (lam.arity == args1.length) &&
-                        (!isSharedLambda(fn1, env) || ClosedValue.mayCopy(lam)) =>
+                        (!isSharedLambda(fn1, env) || ClosedValue.mayCopy(
+                          lam
+                        )) =>
                     lam
                   case _ => fn1
                 }
@@ -623,7 +668,10 @@ object SimplifyKnownConditions {
               val lamStays = isSharedLambda(fn1, env)
               val duplicatedCaptures =
                 lam.captures.filter(nowShared(_, if (lamStays) 1 else 0))
-              recurExpr(inlined, env.share(duplicatedArgs ::: duplicatedCaptures))
+              recurExpr(
+                inlined,
+                env.share(duplicatedArgs ::: duplicatedCaptures)
+              )
             case _ =>
               foldCall(resolvedFn, args1, env)
                 .getOrElse(App(resolvedFn, args1))
@@ -662,7 +710,8 @@ object SimplifyKnownConditions {
           knownEnumTag(on1, env, famArities) match {
             case Some(variant) =>
               val branch =
-                cases.collectFirst { case (`variant`, value) => value }
+                cases
+                  .collectFirst { case (`variant`, value) => value }
                   .orElse(default)
               branch match {
                 case Some(expr1) => recurExpr(expr1, env)
@@ -693,7 +742,7 @@ object SimplifyKnownConditions {
           else
             Always(cond1, recurExpr(thenExpr, env))
         case v: StringSlice[A] => v.mapInputs(recurExprCheap(_, env))
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           PrevNat(recurExpr(of, env))
         case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten = GetEnumElement(
@@ -705,11 +754,12 @@ object SimplifyKnownConditions {
           )
           knownAtom(rewritten, env).getOrElse(rewritten)
         case GetStructElement(arg, index, size) =>
-          val rewritten = GetStructElement(recurExprCheap(arg, env), index, size)
+          val rewritten =
+            GetStructElement(recurExprCheap(arg, env), index, size)
           knownAtom(rewritten, env).getOrElse(rewritten)
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat =>
+            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat =>
           ex
       }
 
@@ -721,7 +771,9 @@ object SimplifyKnownConditions {
       (expr, topLevel) match {
         case (fn @ Lambda(Nil, Some(name), args, body), Some(global))
             if !args.exists(_ == name) =>
-          fn.copy(body = recurExpr(body, emptyEnv.copy(self = Some((name, global)))))
+          fn.copy(body =
+            recurExpr(body, emptyEnv.copy(self = Some((name, global))))
+          )
         case _ => recurExpr(expr, emptyEnv)
       }
     }(expr)

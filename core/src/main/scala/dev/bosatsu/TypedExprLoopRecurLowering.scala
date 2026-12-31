@@ -26,10 +26,10 @@ object TypedExprLoopRecurLowering {
 
   private def isSelfFn[A](name: Bindable, te: TypedExpr[A]): Boolean =
     te match {
-      case Generic(_, in)    => isSelfFn(name, in)
+      case Generic(_, in)       => isSelfFn(name, in)
       case Annotation(in, _, _) => isSelfFn(name, in)
-      case Local(vn, _, _)   => vn == name
-      case _                 => false
+      case Local(vn, _, _)      => vn == name
+      case _                    => false
     }
 
   // Only descend into tail positions of this binding. In particular, a
@@ -53,18 +53,23 @@ object TypedExprLoopRecurLowering {
         rewriteTailCalls(name, in).map(Let(arg, ex, _, rec, tag))
       case m @ Match(arg, branches, tag) =>
         val branches1 = ListUtil.mapConserveNel(branches) { branch =>
-          if (branch.pattern.names.contains(name) || branch.guardBindings.contains(name))
+          if (
+            branch.pattern.names.contains(name) || branch.guardBindings
+              .contains(name)
+          )
             branch
           else
             rewriteTailCalls(name, branch.expr) match {
-              case None => branch
+              case None       => branch
               case Some(body) =>
                 branch.copyNode(branch.pattern, branch.guardNode, body)(using
                   branch.patternRegion
                 )
             }
         }
-        Option.unless(branches1 eq branches)(Match(m.matchKind, arg, branches1, tag))
+        Option.unless(branches1 eq branches)(
+          Match(m.matchKind, arg, branches1, tag)
+        )
       case _ => None
     }
 
@@ -73,9 +78,9 @@ object TypedExprLoopRecurLowering {
   @annotation.tailrec
   private def stripTypeWrappers[A](te: TypedExpr[A]): TypedExpr[A] =
     te match {
-      case Generic(_, in)    => stripTypeWrappers(in)
+      case Generic(_, in)       => stripTypeWrappers(in)
       case Annotation(in, _, _) => stripTypeWrappers(in)
-      case other             => other
+      case other                => other
     }
 
   private def isPredefBoolCtor[A](
@@ -130,7 +135,9 @@ object TypedExprLoopRecurLowering {
     tag match {
       case Declaration.Match(kind, _, cases) if kind.isRecursive =>
         val provenance =
-          cases.get.toList.map(_.guard.exists(Declaration.ConditionalMatch.unapply(_).nonEmpty))
+          cases.get.toList.map(
+            _.guard.exists(Declaration.ConditionalMatch.unapply(_).nonEmpty)
+          )
         if (provenance.lengthCompare(branchCount) == 0)
           Some(provenance.toVector)
         else None
@@ -143,19 +150,20 @@ object TypedExprLoopRecurLowering {
       allowRecovery: Boolean
   ): TypedExpr.Branch[A] =
     if (!allowRecovery) branch
-    else branch.guardNode match {
-      case Some(TypedExpr.BoolGuard(guardExpr)) =>
-        decodeSourceLoopMatchGuard(guardExpr) match {
-          case Some(matchGuard) =>
-            branch.copyNode(branch.pattern, Some(matchGuard), branch.expr)(using
-              branch.patternRegion
-            )
-          case None             =>
-            branch
-        }
-      case _ =>
-        branch
-    }
+    else
+      branch.guardNode match {
+        case Some(TypedExpr.BoolGuard(guardExpr)) =>
+          decodeSourceLoopMatchGuard(guardExpr) match {
+            case Some(matchGuard) =>
+              branch.copyNode(branch.pattern, Some(matchGuard), branch.expr)(
+                using branch.patternRegion
+              )
+            case None =>
+              branch
+          }
+        case _ =>
+          branch
+      }
 
   private case class GroupedLambda[A](
       groupsRev: NonEmptyList[Group],
@@ -219,7 +227,9 @@ object TypedExprLoopRecurLowering {
           scan(
             in,
             last,
-            (in1 => Let(arg, ex, in1, RecursionKind.NonRecursive, tag)) :: wrappers
+            (
+                in1 => Let(arg, ex, in1, RecursionKind.NonRecursive, tag)
+            ) :: wrappers
           )
         case AnnotatedLambda(args, body, tag) =>
           val grouped = GroupedLambda[A](
@@ -235,7 +245,7 @@ object TypedExprLoopRecurLowering {
     scan(expr, None, Nil).filter(_.groupsRev.tail.nonEmpty)
   }
 
-  private final class CallShape[A](
+  final private class CallShape[A](
       fnName: Bindable,
       groupedArities: Vector[Int],
       erased: Boolean
@@ -259,8 +269,9 @@ object TypedExprLoopRecurLowering {
     ): Option[NonEmptyList[NonEmptyList[TypedExpr[A]]]] =
       NonEmptyList.fromList(groups).filter { gs =>
         gs.length == groupedArities.length &&
-          gs.iterator.zip(groupedArities.iterator)
-            .forall { case (args, expectedArity) => args.length == expectedArity }
+        gs.iterator
+          .zip(groupedArities.iterator)
+          .forall { case (args, expectedArity) => args.length == expectedArity }
       }
 
     private def localNameOf(te: TypedExpr[A]): Option[Bindable] =
@@ -271,7 +282,10 @@ object TypedExprLoopRecurLowering {
 
     // Generic and Annotation have no runtime effect. A typed rewrite
     // must still preserve the types at both ends of a forwarding lambda.
-    private def sameTypeOrErased(left: TypedExpr[A], right: TypedExpr[A]): Boolean =
+    private def sameTypeOrErased(
+        left: TypedExpr[A],
+        right: TypedExpr[A]
+    ): Boolean =
       erased || left.getType.sameAs(right.getType)
 
     private def etaExpandedGroups(
@@ -298,8 +312,10 @@ object TypedExprLoopRecurLowering {
                 // A forwarded local may have been instantiated at its use.
                 val forwards =
                   lastGroup.length == lambdaArgs.length &&
-                    lastGroup.iterator.zip(lambdaArgNames.iterator)
-                      .zip(applied.iterator).forall { case ((arg, n), actual) =>
+                    lastGroup.iterator
+                      .zip(lambdaArgNames.iterator)
+                      .zip(applied.iterator)
+                      .forall { case ((arg, n), actual) =>
                         localNameOf(arg).contains(n) &&
                         sameTypeOrErased(arg, actual)
                       }
@@ -308,7 +324,9 @@ object TypedExprLoopRecurLowering {
                 if (
                   forwards &&
                   !lambdaArgNames.contains(fnName) &&
-                  prefix.forall(_.forall(arg => lambdaArgNames.forall(arg.notFree)))
+                  prefix.forall(
+                    _.forall(arg => lambdaArgNames.forall(arg.notFree))
+                  )
                 ) Some(prefix ++ (applied :: rest))
                 else None
               }
@@ -319,7 +337,9 @@ object TypedExprLoopRecurLowering {
           None
       }
 
-    def groupsOf(app: TypedExpr[A]): Option[List[NonEmptyList[TypedExpr[A]]]] = {
+    def groupsOf(
+        app: TypedExpr[A]
+    ): Option[List[NonEmptyList[TypedExpr[A]]]] = {
       val (head, groups) = unapplyApp(app, Nil)
       if (isSelfFn(fnName, head)) Some(groups)
       else etaExpandedGroups(head, groups)
@@ -333,7 +353,9 @@ object TypedExprLoopRecurLowering {
 
   // Keep the original typed arguments, including their instantiations. The
   // only consumer of a flattened argument list is the erased call emitter.
-  private[bosatsu] final class ErasedLoop[A] private[TypedExprLoopRecurLowering] (
+  final private[bosatsu] class ErasedLoop[
+      A
+  ] private[TypedExprLoopRecurLowering] (
       val name: Bindable,
       val args: NonEmptyList[Bindable],
       val groupCount: Int,
@@ -358,7 +380,8 @@ object TypedExprLoopRecurLowering {
       branch.pattern.names.contains(name) ||
         branch.foldGuardExprScoped(true)(
           (ok, g) => ok && g.notFree(name),
-          (ok, g) => ok && (branch.guardBindings.contains(name) || g.notFree(name))
+          (ok, g) =>
+            ok && (branch.guardBindings.contains(name) || g.notFree(name))
         )
 
     @annotation.tailrec
@@ -370,7 +393,7 @@ object TypedExprLoopRecurLowering {
       todo match {
         case head :: rest if !(hasJump && needsSelf) =>
           head match {
-            case Generic(_, in) => scan(in :: rest, hasJump, needsSelf)
+            case Generic(_, in)       => scan(in :: rest, hasJump, needsSelf)
             case Annotation(in, _, _) => scan(in :: rest, hasJump, needsSelf)
             case Let(arg, rhs, in, _, _) if arg != name =>
               scan(in :: rest, hasJump, needsSelf || !rhs.notFree(name))
@@ -379,14 +402,17 @@ object TypedExprLoopRecurLowering {
                 if (branch.allBindings.contains(name)) acc
                 else branch.expr :: acc
               }
-              val keepSelf = needsSelf || !arg.notFree(name) || !branches.forall(safeGuard)
+              val keepSelf =
+                needsSelf || !arg.notFree(name) || !branches.forall(safeGuard)
               scan(next, hasJump, keepSelf)
             case app @ App(_, _, _, _) =>
               shape.saturatedCall(app) match {
                 case Some(groups) =>
-                  val keepSelf = needsSelf || !groups.forall(_.forall(_.notFree(name)))
+                  val keepSelf =
+                    needsSelf || !groups.forall(_.forall(_.notFree(name)))
                   scan(rest, hasJump = true, needsSelf = keepSelf)
-                case None => scan(rest, hasJump, needsSelf || !app.notFree(name))
+                case None =>
+                  scan(rest, hasJump, needsSelf || !app.notFree(name))
               }
             case _ => scan(rest, hasJump, needsSelf || !head.notFree(name))
           }
@@ -394,11 +420,18 @@ object TypedExprLoopRecurLowering {
           // Once we have both kinds of use, further calls cannot change
           // the plan. Matchless checks each jump against the same shape.
           Option.when(hasJump)(
-            new ErasedLoop(name, grouped.args.map(_._1), grouped.arities.length, needsSelf, shape)
+            new ErasedLoop(
+              name,
+              grouped.args.map(_._1),
+              grouped.arities.length,
+              needsSelf,
+              shape
+            )
           )
       }
 
-    if (grouped.distinctNames(name)) scan(body :: Nil, hasJump = false, needsSelf = false)
+    if (grouped.distinctNames(name))
+      scan(body :: Nil, hasJump = false, needsSelf = false)
     else None
   }
 
@@ -424,7 +457,7 @@ object TypedExprLoopRecurLowering {
   //   - otherwise name is renamed to a helper bound at the flat type
   //   - or, past the arity limit of a function, the body is the one grouped
   //     has, as it was before flattening
-  private final class FlattenedCalls[A] private (
+  final private class FlattenedCalls[A] private (
       grouped: GroupedLambda[A],
       name: Bindable,
       flatBody: TypedExpr[A]
@@ -458,7 +491,8 @@ object TypedExprLoopRecurLowering {
           // Only the recursive name needs to change: each free use of name
           // in flatBody is the head of a flat call, which has the type of
           // the helper.
-          val avoid = allVarsSet(flatBody :: Nil) ++ args.iterator.map(_._1) + name
+          val avoid =
+            allVarsSet(flatBody :: Nil) ++ args.iterator.map(_._1) + name
           val helperName = Bindable.freshSyntheticIterator(avoid).next()
           val rhs = substituteAll(Map(name -> helperName), flatBody)
           val helper = AnnotatedLambda(args, rhs, tag)
@@ -561,18 +595,23 @@ object TypedExprLoopRecurLowering {
             val self = if (canRecur) shape.groupsOf(app) else None
             self match {
               case Some(groups) =>
-                shape.saturated(groups).flatMap(rewriteToFlatCall(_, tpe, tag, canRecur))
+                shape
+                  .saturated(groups)
+                  .flatMap(rewriteToFlatCall(_, tpe, tag, canRecur))
               case None =>
                 // Leave possible self-calls and eta expansions intact so recur
                 // can check their full application groups at the spine boundary.
-                val spine = flattenApp2[A](app, callee => {
-                  val (head, _) = shape.unapplyApp(callee, Nil)
-                  stripTypeWrappers(head) match {
-                    case Local(n, _, _)           => !canRecur || n != fnName
-                    case AnnotatedLambda(_, _, _) => false
-                    case _                        => true
+                val spine = flattenApp2[A](
+                  app,
+                  callee => {
+                    val (head, _) = shape.unapplyApp(callee, Nil)
+                    stripTypeWrappers(head) match {
+                      case Local(n, _, _)           => !canRecur || n != fnName
+                      case AnnotatedLambda(_, _, _) => false
+                      case _                        => true
+                    }
                   }
-                })
+                )
                 spine match {
                   case Some((steps, last)) =>
                     val rewritten = steps.traverse { step =>
@@ -590,10 +629,10 @@ object TypedExprLoopRecurLowering {
                       val expr1 =
                         if (!changed) app
                         else {
-                          val rebuilt = steps.zip(steps1).map {
-                            case (step, (fn1, arg1)) =>
+                          val rebuilt =
+                            steps.zip(steps1).map { case (step, (fn1, arg1)) =>
                               step.copy(fn = fn1.expr, arg = arg1.expr)
-                          }
+                            }
                           rebuildApp2(rebuilt, last1.expr)
                         }
                       RewriteResult(expr1, changed, sawSelf)
@@ -646,13 +685,16 @@ object TypedExprLoopRecurLowering {
                       else branch.guardNode
                     (guardNode1, changed, guard1.sawSelfRef)
                   }
-                case Some(guard @ TypedExpr.MatchGuard(argExpr, pattern, guardOpt)) =>
+                case Some(
+                      guard @ TypedExpr.MatchGuard(argExpr, pattern, guardOpt)
+                    ) =>
                   map2(
                     recur(argExpr, canRecurOuter),
                     guardOpt.traverse(recur(_, canRecurInner))
                   ) { (arg1, innerGuard1) =>
                     val changed = arg1.changed || innerGuard1.exists(_.changed)
-                    val sawSelf = arg1.sawSelfRef || innerGuard1.exists(_.sawSelfRef)
+                    val sawSelf =
+                      arg1.sawSelfRef || innerGuard1.exists(_.sawSelfRef)
                     val guardNode1 =
                       if (!changed) branch.guardNode
                       else
@@ -685,8 +727,8 @@ object TypedExprLoopRecurLowering {
                   val sawSelf = guardSawSelf || expr1.sawSelfRef
                   val branch1 =
                     if (changed) {
-                      branch.copyNode(branch.pattern, guardNode1, expr1.expr)(using
-                        branch.patternRegion
+                      branch.copyNode(branch.pattern, guardNode1, expr1.expr)(
+                        using branch.patternRegion
                       )
                     } else branch
                   (branch1, changed, sawSelf)
@@ -762,7 +804,7 @@ object TypedExprLoopRecurLowering {
           def validFn(fn: TypedExpr[A]): Boolean =
             (!canRecur || !isSelfFn(fnName, fn) ||
               (!expectedVarsShadowed && fn.getType.sameAs(expectedFnType))) &&
-            valid(fn)
+              valid(fn)
 
           TypedExpr.flattenApp2(app) match {
             case Some((steps, last)) =>
@@ -774,14 +816,24 @@ object TypedExprLoopRecurLowering {
         case Let(arg, ex, in, rec, _) =>
           if (arg == fnName) {
             if (rec.isRecursive)
-              loop(ex, canRecur = false, expectedVarsInScope, expectedVarsShadowed) && loop(
-              in,
-              canRecur = false,
-              expectedVarsInScope,
-              expectedVarsShadowed
-            )
+              loop(
+                ex,
+                canRecur = false,
+                expectedVarsInScope,
+                expectedVarsShadowed
+              ) && loop(
+                in,
+                canRecur = false,
+                expectedVarsInScope,
+                expectedVarsShadowed
+              )
             else
-              loop(ex, canRecur, expectedVarsInScope, expectedVarsShadowed) && loop(
+              loop(
+                ex,
+                canRecur,
+                expectedVarsInScope,
+                expectedVarsShadowed
+              ) && loop(
                 in,
                 canRecur = false,
                 expectedVarsInScope,
@@ -803,49 +855,51 @@ object TypedExprLoopRecurLowering {
             expectedVarsShadowed
           )
         case Recur(args, _, _) =>
-          args.forall(loop(_, canRecur, expectedVarsInScope, expectedVarsShadowed))
+          args.forall(
+            loop(_, canRecur, expectedVarsInScope, expectedVarsShadowed)
+          )
         case Match(arg, branches, _) =>
           loop(arg, canRecur, expectedVarsInScope, expectedVarsShadowed) &&
-            branches.forall { branch =>
-              val canRecurOuter =
-                canRecur && !branch.pattern.names.contains(fnName)
-              val canRecurInner =
-                canRecurOuter && !branch.guardBindings.contains(fnName)
-              val guardValid =
-                branch.guardNode match {
-                  case Some(TypedExpr.BoolGuard(guardExpr)) =>
+          branches.forall { branch =>
+            val canRecurOuter =
+              canRecur && !branch.pattern.names.contains(fnName)
+            val canRecurInner =
+              canRecurOuter && !branch.guardBindings.contains(fnName)
+            val guardValid =
+              branch.guardNode match {
+                case Some(TypedExpr.BoolGuard(guardExpr)) =>
+                  loop(
+                    guardExpr,
+                    canRecurOuter,
+                    expectedVarsInScope,
+                    expectedVarsShadowed
+                  )
+                case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
+                  loop(
+                    argExpr,
+                    canRecurOuter,
+                    expectedVarsInScope,
+                    expectedVarsShadowed
+                  ) &&
+                  guardOpt.forall(
                     loop(
-                      guardExpr,
-                      canRecurOuter,
+                      _,
+                      canRecurInner,
                       expectedVarsInScope,
                       expectedVarsShadowed
                     )
-                  case Some(TypedExpr.MatchGuard(argExpr, _, guardOpt)) =>
-                    loop(
-                      argExpr,
-                      canRecurOuter,
-                      expectedVarsInScope,
-                      expectedVarsShadowed
-                    ) &&
-                      guardOpt.forall(
-                        loop(
-                          _,
-                          canRecurInner,
-                          expectedVarsInScope,
-                          expectedVarsShadowed
-                        )
-                      )
-                  case None =>
-                    true
-                }
-              guardValid &&
-              loop(
-                branch.expr,
-                canRecurInner,
-                expectedVarsInScope,
-                expectedVarsShadowed
-              )
-            }
+                  )
+                case None =>
+                  true
+              }
+            guardValid &&
+            loop(
+              branch.expr,
+              canRecurInner,
+              expectedVarsInScope,
+              expectedVarsShadowed
+            )
+          }
         case Local(_, _, _) | Global(_, _, _, _) | Literal(_, _, _) =>
           true
       }
@@ -905,8 +959,10 @@ object TypedExprLoopRecurLowering {
     val lowered = lowerExpr(expr)
     toMonomorphicRec(name, lowered) match {
       case Some(mono) => flattenGroupedSelfCalls(mono).exists(_.lowersToLoop)
-      case None =>
-        collectGroupedLambdas(name, lowered).flatMap(erasedPlan(name, _)).exists(!_.needsSelf)
+      case None       =>
+        collectGroupedLambdas(name, lowered)
+          .flatMap(erasedPlan(name, _))
+          .exists(!_.needsSelf)
     }
   }
 
@@ -918,12 +974,14 @@ object TypedExprLoopRecurLowering {
     val lowered = lowerExpr(expr)
     if (!rec.isRecursive) lowered
     else
-      toMonomorphicRec(name, lowered).flatMap { mono =>
-        flattenGroupedSelfCalls(mono) match {
-          case Some(calls) => Some(calls.lower)
-          case None        => lowerRecursiveBinding(mono)
+      toMonomorphicRec(name, lowered)
+        .flatMap { mono =>
+          flattenGroupedSelfCalls(mono) match {
+            case Some(calls) => Some(calls.lower)
+            case None        => lowerRecursiveBinding(mono)
+          }
         }
-      }.getOrElse(lowered)
+        .getOrElse(lowered)
   }
 
   private def lowerRecursiveBinding[A](
@@ -997,9 +1055,10 @@ object TypedExprLoopRecurLowering {
           val guard1 = branch.mapGuardNodeExpr(lowerExpr(_))
           val expr1 = lowerExpr(branch.expr)
           if (guard1.eq(branch.guardNode) && (expr1 eq branch.expr)) branch
-          else branch.copyNode(branch.pattern, guard1, expr1)(using
-            branch.patternRegion
-          )
+          else
+            branch.copyNode(branch.pattern, guard1, expr1)(using
+              branch.patternRegion
+            )
         }
         if ((arg1 eq arg) && (branches1 eq branches)) m
         else Match(m.matchKind, arg1, branches1, tag)

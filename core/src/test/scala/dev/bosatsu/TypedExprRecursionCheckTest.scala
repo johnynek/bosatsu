@@ -49,7 +49,7 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
         Right(())
       case Validated.Invalid(errs) =>
         Left(errs)
-      }
+    }
   }
 
   private def recursionDiagnosticsOf(
@@ -98,7 +98,9 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
   // The messages of the recursion errors and of the recursion lints of
   // `source`, which must have no other error. They leave out the regions,
   // which a comment moves.
-  private def recursionMessagesOf(source: String): (List[String], List[String]) = {
+  private def recursionMessagesOf(
+      source: String
+  ): (List[String], List[String]) = {
     val stmts = TestUtils.statementsOf(source)
     val parsed = Package.fromStatements(pack, stmts)
     given Show[String] = Show.fromToString
@@ -113,8 +115,9 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
         .left
         .fold(List.empty[PackageError])(_.toList)
     val notRecursion = errs.filter {
-      case _: PackageError.RecursionError | _: PackageError.RecursionLint => false
-      case _                                                              => true
+      case _: PackageError.RecursionError | _: PackageError.RecursionLint =>
+        false
+      case _ => true
     }
     NonEmptyList.fromList(notRecursion).foreach { other =>
       fail(
@@ -123,7 +126,9 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
     }
     (
       errs.collect { case err: PackageError.RecursionError => err.err.message },
-      errs.collect { case lint: PackageError.RecursionLint => lint.lint.message }
+      errs.collect { case lint: PackageError.RecursionLint =>
+        lint.lint.message
+      }
     )
   }
 
@@ -188,8 +193,9 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
       case Right(_) =>
         fail("expected recursion-check failure")
       case Left(errs) =>
-        val recursionErrs = errs.toList.collect { case r: PackageError.RecursionError =>
-          r
+        val recursionErrs = errs.toList.collect {
+          case r: PackageError.RecursionError =>
+            r
         }
         if (recursionErrs.nonEmpty) ()
         else
@@ -211,16 +217,19 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
       case Right(_) =>
         fail("expected recursion-check failure")
       case Left(errs) =>
-        val recursionErrs = errs.toList.collect { case r: PackageError.RecursionError =>
-          r
+        val recursionErrs = errs.toList.collect {
+          case r: PackageError.RecursionError =>
+            r
         }
         recursionErrs match {
           case Nil =>
             fail(
               s"expected recursion error, got:\n${formatErrors(source, errs, packageName)}"
             )
-          case _   =>
-            assertMessage(recursionErrs.map(_.err.message).mkString("\n-----\n"))
+          case _ =>
+            assertMessage(
+              recursionErrs.map(_.err.message).mkString("\n-----\n")
+            )
         }
     }
 
@@ -255,7 +264,7 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
       sources: NonEmptyList[String]
   ): Either[String, Unit] =
     packageErrorsOf(sources) match {
-      case (Nil, _)            => Right(())
+      case (Nil, _)         => Right(())
       case (errs, rendered) =>
         val onlyRecursion = errs.forall {
           case _: PackageError.RecursionError => true
@@ -267,7 +276,7 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
 
   private def allowedPackages(first: String, rest: String*): Unit =
     recursionErrorsOfPackages(NonEmptyList(first, rest.toList)) match {
-      case Right(_)    => ()
+      case Right(_)   => ()
       case Left(errs) => fail(s"expected success, got errors:\n$errs")
     }
 
@@ -301,16 +310,18 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
           case Some(pkg) =>
             val (prog, _) = pkg.program
             (prog.types, prog.lets, stmts)
-          case None      =>
+          case None =>
             fail("internal test error: inferred package missing")
         }
       case cats.data.Ior.Both(errs, inferred) =>
-        fail(s"unexpected warnings/errors while inferring test source:\n${formatErrors(source, errs)}")
+        fail(
+          s"unexpected warnings/errors while inferring test source:\n${formatErrors(source, errs)}"
+        )
         inferred.toMap.get(pack) match {
           case Some(pkg) =>
             val (prog, _) = pkg.program
             (prog.types, prog.lets, stmts)
-          case None      =>
+          case None =>
             fail("internal test error: inferred package missing")
         }
     }
@@ -359,7 +370,10 @@ def len(xs: List[Int])(acc: Int) -> Int:
     case []: acc
     case [_, *tail]: $branch
 """) { message =>
-        assert(message.contains("loop requires all recursive calls to len"), message)
+        assert(
+          message.contains("loop requires all recursive calls to len"),
+          message
+        )
       }
 
     reject("len(tail)(acc).add(1)")
@@ -375,7 +389,9 @@ def go(xs: List[Int], a: Int)(b: Int) -> Int:
   loop xs:
     case []: a
     case [_, *tail]: (x -> go(tail, x)(x))(a.add(b))
-""")(msg => assert(msg.contains("loop requires all recursive calls to go"), msg))
+""")(msg =>
+      assert(msg.contains("loop requires all recursive calls to go"), msg)
+    )
   }
 
   test("issue 2764: grouped calls must decrease") {
@@ -387,7 +403,9 @@ def bad(acc: Int)(xs: List[Int]) -> Int:
 """)(msg => assert(msg.contains("not lexicographically smaller"), msg))
   }
 
-  test("issue 2813: changing types is allowed only for fully applied tail calls in a loop") {
+  test(
+    "issue 2813: changing types is allowed only for fully applied tail calls in a loop"
+  ) {
     def source(step: String): String = s"""#
 def poly[a](value: a)(xs: List[Int]) -> Int:
   loop xs:
@@ -401,7 +419,8 @@ def poly[a](value: a)(xs: List[Int]) -> Int:
 
     val call = "poly((value, value))(tail)"
     allowed(source(call))
-    val (errors, lints) = recursionDiagnosticsOf(source(call).replace("loop xs", "recur xs"))
+    val (errors, lints) =
+      recursionDiagnosticsOf(source(call).replace("loop xs", "recur xs"))
     assertEquals(errors, Nil)
     assertEquals(lints.length, 1)
     reject(s"$call.add(1)")
@@ -414,7 +433,9 @@ def poly[a](value: a)(xs: List[Int]) -> Int:
     }
   }
 
-  test("issue 2820: typed lowering respects a widening between parameter groups") {
+  test(
+    "issue 2820: typed lowering respects a widening between parameter groups"
+  ) {
     // Dropping the annotation in TypedExpr would put the polymorphic id
     // directly in a slot of type Int -> Int, with no instantiation proof.
     TestUtils.checkLast("""#
@@ -629,7 +650,9 @@ ${c("    ")}    loop lst:
 """)
   }
 
-  test("a commented loop or recur is rejected where it is without the comment") {
+  test(
+    "a commented loop or recur is rejected where it is without the comment"
+  ) {
     // a second recur, in a branch of the first
     disallowedWithComments("unexpected recur")(c => s"""#
 def len(lst):
@@ -730,7 +753,9 @@ ${c("  ")}  def is_empty(items):
 """) { (errors, lints) =>
       assertEquals(errors, Nil)
       assertEquals(lints.length, 1, clue(lints))
-      assert(clue(lints.head).contains("recur but no recursive call to is_empty"))
+      assert(
+        clue(lints.head).contains("recur but no recursive call to is_empty")
+      )
     }
   }
 
@@ -749,7 +774,9 @@ def drop(opt: Option[a]) -> Option[a]:
 """)
   }
 
-  test("loop allows constructor-rank decrease from non-empty to empty custom ADT") {
+  test(
+    "loop allows constructor-rank decrease from non-empty to empty custom ADT"
+  ) {
     allowed("""#
 enum Seq[a]:
   Empty
@@ -764,7 +791,9 @@ def reset(xs: Seq[a]) -> Seq[a]:
 """)
   }
 
-  test("loop allows constructor-rank decrease followed by structural recursion") {
+  test(
+    "loop allows constructor-rank decrease followed by structural recursion"
+  ) {
     allowed("""#
 enum BinNat:
   Zero
@@ -800,7 +829,9 @@ def bad(v: T) -> T:
 """)
   }
 
-  test("recur rejects constructor-rank step when direct recursive payload is not a smaller local") {
+  test(
+    "recur rejects constructor-rank step when direct recursive payload is not a smaller local"
+  ) {
     disallowed("""#
 enum T:
   A(t: T)
@@ -818,7 +849,9 @@ def bad(v: T) -> T:
 """)
   }
 
-  test("constructor-rank payloads at the target's type with other arguments must be smaller") {
+  test(
+    "constructor-rank payloads at the target's type with other arguments must be smaller"
+  ) {
     // E's field has a fixed type, so the T[List[Int]] value E(t) holds the
     // T[Int] target: bad(C(1)) -> bad(D(E(C(1)))) -> bad(C(1)) -> ...
     disallowed("""#
@@ -885,7 +918,9 @@ main = bad(C(L(1)))
 """)
   }
 
-  test("constructor-rank payloads of types that contain the target must be smaller") {
+  test(
+    "constructor-rank payloads of types that contain the target must be smaller"
+  ) {
     // Wrap is declared after T and contains it
     disallowed("""#
 enum T[x]:
@@ -995,7 +1030,9 @@ def wrap(t: T) -> Int:
 """)
   }
 
-  test("constructor-rank existentials another field takes as input must be smaller") {
+  test(
+    "constructor-rank existentials another field takes as input must be smaller"
+  ) {
     // f knows what b is, so it can hand x, the target, to a callback:
     // bad(C(g)) -> bad(D(C(g), g)) -> g(C(g), cb) -> bad(C(g)) -> ...
     disallowed("""#
@@ -1128,7 +1165,9 @@ main = bad(C((z, cb) -> cb(z), z -> z))
 """)
   }
 
-  test("constructor-rank existentials only consumed by fields that hand out nothing take any value") {
+  test(
+    "constructor-rank existentials only consumed by fields that hand out nothing take any value"
+  ) {
     // k takes the existential but returns an Int, so x stays opaque
     allowed("""#
 enum State:
@@ -1158,7 +1197,9 @@ def run(s: State) -> Int:
 """)
   }
 
-  test("constructor-rank existentials are not confused with binders of the same name") {
+  test(
+    "constructor-rank existentials are not confused with binders of the same name"
+  ) {
     // g's `forall b` binds its own b, so g takes nothing of type Lo's b.
     // Renaming the binder must not change whether this is accepted.
     allowed("""#
@@ -1175,7 +1216,9 @@ def bad(t: T[Wrap]) -> Int:
 """)
   }
 
-  test("constructor-rank sees the target in nested, let-bound and matched constructors") {
+  test(
+    "constructor-rank sees the target in nested, let-bound and matched constructors"
+  ) {
     // E(t) is a T[T[Int]] here, so its field holds t, a T[Int]:
     // bad(C(0)) -> bad(D(E(C(0)))) -> bad(C(0)) -> ...
     disallowed("""#
@@ -1454,7 +1497,9 @@ def g(t: T[a]) -> Int:
 """)
   }
 
-  test("constructor-rank payload functions that can return the target must be smaller") {
+  test(
+    "constructor-rank payload functions that can return the target must be smaller"
+  ) {
     // the thunk hands back t: bad(C(1)) -> bad(E(_ -> C(1))) -> bad(C(1))
     disallowed("""#
 enum T[x]:
@@ -1470,7 +1515,9 @@ main = bad(C(1))
 """)
   }
 
-  test("constructor-rank payload functions that only take the target take any value") {
+  test(
+    "constructor-rank payload functions that only take the target take any value"
+  ) {
     // a T[Int] -> Int can't hand out a T, so its value needn't be smaller
     allowed("""#
 enum T[x]:
@@ -1561,7 +1608,9 @@ def step(t: T[Foo]) -> Int:
     )
   }
 
-  test("constructor-rank payloads through a dependency's alias must be smaller") {
+  test(
+    "constructor-rank payloads through a dependency's alias must be smaller"
+  ) {
     // TI = T[Int] comes into bad's inferred type through `same` without
     // being imported, and inference expands it: t has type T[T[Int]], and
     // the payload E(t) is a T[Int] that holds the target:
@@ -1625,7 +1674,9 @@ main = bad(C)
     )
   }
 
-  test("recur does not use constructor-rank rule when current constructor is ambiguous") {
+  test(
+    "recur does not use constructor-rank rule when current constructor is ambiguous"
+  ) {
     disallowed("""#
 enum Option[a]:
   None
@@ -1638,7 +1689,9 @@ def bad(opt: Option[a]) -> Option[a]:
 """)
   }
 
-  test("loop allows union branches when recursive args are smaller for every branch") {
+  test(
+    "loop allows union branches when recursive args are smaller for every branch"
+  ) {
     allowed("""#
 enum T:
   Z
@@ -1690,7 +1743,9 @@ def bad(n, m):
 """)
   }
 
-  test("tuple loop allows singleton empty list literal in unchanged earlier component") {
+  test(
+    "tuple loop allows singleton empty list literal in unchanged earlier component"
+  ) {
     allowed("""#
 enum Nat:
   Z
@@ -1764,7 +1819,9 @@ def step(rem: Nat, current: LL[a], pending: List[LL[a]]) -> Int:
 """)
   }
 
-  test("tuple loop allows custom singleton constructor literal in unchanged earlier component") {
+  test(
+    "tuple loop allows custom singleton constructor literal in unchanged earlier component"
+  ) {
     allowed("""#
 enum Nat:
   Z
@@ -1792,7 +1849,9 @@ def step(rem: Nat, current: LL[a], pending: MyList[LL[a]]) -> Int:
 """)
   }
 
-  test("tuple loop allows custom singleton alias substitution (EList as e then e)") {
+  test(
+    "tuple loop allows custom singleton alias substitution (EList as e then e)"
+  ) {
     allowed("""#
 enum Nat:
   Z
@@ -1820,7 +1879,9 @@ def step(rem: Nat, current: LL[a], pending: MyList[LL[a]]) -> Int:
 """)
   }
 
-  test("loop supports Int targets with provable decrease and non-negative next values") {
+  test(
+    "loop supports Int targets with provable decrease and non-negative next values"
+  ) {
     allowed("""#
 def int_loop[a](i: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
   loop i:
@@ -1927,7 +1988,9 @@ def run(n: Int, s: String) -> Int:
 """)
   }
 
-  test("Int recursion keeps inline tests in fallthrough guards with renamed binders") {
+  test(
+    "Int recursion keeps inline tests in fallthrough guards with renamed binders"
+  ) {
     // Both list patterns match. The guard on k must have failed, so
     // n > step. The other operand reads a List from the outer scope.
     allowed("""#
@@ -2009,7 +2072,9 @@ def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
 """)
   }
 
-  test("Int recursion keeps a bound implied by a local helper with three inputs") {
+  test(
+    "Int recursion keeps a bound implied by a local helper with three inputs"
+  ) {
     allowed("""#
 def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
   def check(bound: Bool, x: Bool, y: Bool) -> Bool:
@@ -2022,7 +2087,9 @@ def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
 """)
   }
 
-  test("Int recursion keeps a bound when a local helper captures an unknown test") {
+  test(
+    "Int recursion keeps a bound when a local helper captures an unknown test"
+  ) {
     allowed("""#
 def run(n: Int, xs: List[Int], ys: List[Int]) -> Int:
   def check(bound: Bool, x: Bool) -> Bool:
@@ -2049,7 +2116,9 @@ def bad(n: Int, xs: List[Int], ys: List[Int]) -> Int:
 """)
   }
 
-  test("Int recursion cannot infer a bound from the arguments of an unknown function") {
+  test(
+    "Int recursion cannot infer a bound from the arguments of an unknown function"
+  ) {
     // A caller can supply a function that always returns True.
     intObligationFails("bad")("""#
 def bad(n: Int, p: (Bool, Bool) -> Bool) -> Int:
@@ -2059,7 +2128,9 @@ def bad(n: Int, p: (Bool, Bool) -> Bool) -> Int:
 """)
   }
 
-  test("Int recursion recognizes an unknown predicate both inline and through a helper") {
+  test(
+    "Int recursion recognizes an unknown predicate both inline and through a helper"
+  ) {
     allowed("""#
 def run(n: Int, p: Int -> Bool) -> Int:
   def check(x: Int) -> Bool:
@@ -2164,7 +2235,9 @@ def run(n: Int, xs: List[Int]) -> Int:
 """)
   }
 
-  test("Int recursion cannot infer which operand made an and false or an or true") {
+  test(
+    "Int recursion cannot infer which operand made an and false or an or true"
+  ) {
     // At n = 0 and xs = [1] the and is false. At n = 0 and xs = [] the
     // or is true. Neither branch proves n > 0.
     disallowed("""#
@@ -2225,7 +2298,9 @@ def run(n: Int, p: Int -> Bool) -> Int:
 """)
   }
 
-  test("Int recursion keeps inline tests of sibling pattern bindings independent") {
+  test(
+    "Int recursion keeps inline tests of sibling pattern bindings independent"
+  ) {
     // With p = x -> eq_Int(x, 1), the first k is 0 and the second is 1.
     // Sharing p(k) would make the recursive call look unreachable.
     intObligationFails("bad")("""#
@@ -2239,7 +2314,9 @@ def bad(n: Int, p: Int -> Bool) -> Int:
 """)
   }
 
-  test("Int recursion can use a guard on the very expression passed to the call") {
+  test(
+    "Int recursion can use a guard on the very expression passed to the call"
+  ) {
     allowed("""#
 def run(n: Int, f: Int -> Int) -> Int:
   loop n:
@@ -2331,7 +2408,9 @@ def ok(i: Int) -> Int:
 """)
   }
 
-  test("Int recursion lowers total string-pattern guard matches via final fallback") {
+  test(
+    "Int recursion lowers total string-pattern guard matches via final fallback"
+  ) {
     allowed("""#
 def walk(idx: Int, txt: String) -> Int:
   loop idx:
@@ -2359,7 +2438,9 @@ def demo(n: Int) -> Int:
 """)
   }
 
-  test("loop Int recursion accepts infix decrement via top-level operator alias") {
+  test(
+    "loop Int recursion accepts infix decrement via top-level operator alias"
+  ) {
     allowed("""#
 def operator +(a, b): a.add(b)
 def operator -(a, b): a.sub(b)
@@ -2377,7 +2458,9 @@ def demo(n: Int) -> Int:
 """)
   }
 
-  test("loop Int recursion accepts infix decrement via operator assignment alias") {
+  test(
+    "loop Int recursion accepts infix decrement via operator assignment alias"
+  ) {
     allowed("""#
 operator - = sub
 
@@ -2472,7 +2555,9 @@ def bad(s: Stream) -> Stream:
 """)
   }
 
-  test("thunk-force rule allows polymorphic recursion when recur target type is unchanged") {
+  test(
+    "thunk-force rule allows polymorphic recursion when recur target type is unchanged"
+  ) {
     allowed("""#
 enum Fuel:
   Done
@@ -2488,7 +2573,9 @@ def run[a](fuel: Fuel, value: a) -> a:
 """)
   }
 
-  test("recur allows thunk force when thunk returns a polymorphic recur target") {
+  test(
+    "recur allows thunk force when thunk returns a polymorphic recur target"
+  ) {
     allowed("""#
 enum FreeF[a]:
   Done(value: a)
@@ -2631,7 +2718,9 @@ def step(t: Tree) -> Tree:
     )
   }
 
-  test("recur allows nested match after trusted lazy force on wrapped payload") {
+  test(
+    "recur allows nested match after trusted lazy force on wrapped payload"
+  ) {
     val lazyPack = PackageName.parts("Bosatsu", "Lazy")
     allowed(
       """#
@@ -2661,7 +2750,9 @@ def map_Trees(trees: LazyList[Tree]) -> LazyList[Tree]:
     )
   }
 
-  test("recur allows trusted lazy force when lazy returns a polymorphic recur target") {
+  test(
+    "recur allows trusted lazy force when lazy returns a polymorphic recur target"
+  ) {
     val lazyPack = PackageName.parts("Bosatsu", "Lazy")
     allowed(
       """#
@@ -2683,7 +2774,9 @@ def eval[a](ff: FreeF[a]) -> a:
     )
   }
 
-  test("lazy-force rule allows polymorphic recursion when recur target type is unchanged") {
+  test(
+    "lazy-force rule allows polymorphic recursion when recur target type is unchanged"
+  ) {
     val lazyPack = PackageName.parts("Bosatsu", "Lazy")
     allowed(
       """#
@@ -2801,7 +2894,9 @@ def step(t: Tree) -> Eval[Tree]:
     )
   }
 
-  test("Eval.flat_map's argument is read outside its lambda, even when the binder shadows it") {
+  test(
+    "Eval.flat_map's argument is read outside its lambda, even when the binder shadows it"
+  ) {
     val evalPack = PackageName.parts("Bosatsu", "Eval")
     val header = """#
 external type Eval[a: +*]
@@ -2974,13 +3069,17 @@ def bad(i: Int) -> Int:
     case _:
       i
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for bad"))
+      assert(
+        clue(msg).contains("cannot prove Int recursion obligation for bad")
+      )
       assert(clue(msg).contains("recur target: i"))
       assert(clue(msg).contains("path condition:"))
     }
   }
 
-  test("Int recursion rejects a call whose next value can be negative and no closer to zero") {
+  test(
+    "Int recursion rejects a call whose next value can be negative and no closer to zero"
+  ) {
     disallowedWithMessage("""#
 def bad(i: Int) -> Int:
   recur i:
@@ -2989,7 +3088,11 @@ def bad(i: Int) -> Int:
     case _:
       i
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= "))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for bad: (>= "
+        )
+      )
       assert(clue(msg).contains("(- "))
       assert(!clue(msg).contains("(* (- 1)"))
       assert(clue(msg).contains("recur target: i"))
@@ -3048,11 +3151,17 @@ def bad(i: Int) -> Int:
 """) { msg =>
       assert(clue(msg).contains("unable to lower recursive argument"))
       assert(clue(msg).contains("recur target: i"))
-      assert(clue(msg).contains("hint: rewrite recursive argument using canonical Int operations"))
+      assert(
+        clue(msg).contains(
+          "hint: rewrite recursive argument using canonical Int operations"
+        )
+      )
     }
   }
 
-  test("Int recursion rejects non-local Int expressions that are equal to current value") {
+  test(
+    "Int recursion rejects non-local Int expressions that are equal to current value"
+  ) {
     disallowed("""#
 def bad(i: Int) -> Int:
   recur i:
@@ -3141,7 +3250,9 @@ def reduce(a: Int, b: Int) -> Int:
 """)
   }
 
-  test("Int recursion on a remainder by a variable needs the sign of the divisor") {
+  test(
+    "Int recursion on a remainder by a variable needs the sign of the divisor"
+  ) {
     // mod_Int(a, 0) is a, which can be anything
     disallowedWithMessage("""#
 def bad(a: Int, b: Int) -> Int:
@@ -3236,7 +3347,11 @@ def bad(i: Int) -> Int:
       bad(0.sub(i))
 """) { msg =>
       // what is reported is the half of `0 <= next < i` that failed
-      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= (- 0 i_0) 0)"))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for bad: (>= (- 0 i_0) 0)"
+        )
+      )
       assert(msg.contains("recur target: i"))
     }
     // div rounds down, so div(-1, 2) is -1: bad(-1) calls itself forever
@@ -3279,7 +3394,9 @@ def bad(a: Int, b: Int) -> Int:
 
   // From below zero, `i < next` alone is not enough: the next value also
   // has to be below `-i`. Each def here steps up from a negative `i`.
-  test("Int recursion toward zero: a step from below may not pass the other side") {
+  test(
+    "Int recursion toward zero: a step from below may not pass the other side"
+  ) {
     // the same distance on the other side, and then it stops, so this one
     // does end. It is rejected because the step is not strictly closer.
     disallowed("""#
@@ -3478,7 +3595,9 @@ def bad(i: Int, j: Int) -> Int:
 
   // bad(5, 100) calls bad(99, 100) forever: the i in the branch is j. The
   // tuple pattern's i got no binding, so it read the argument i.
-  test("Int recursion does not read a name bound inside a struct pattern as the outer name") {
+  test(
+    "Int recursion does not read a name bound inside a struct pattern as the outer name"
+  ) {
     disallowed("""#
 def bad(i: Int, j: Int) -> Int:
   loop i:
@@ -3524,7 +3643,9 @@ def split_sum(i: Int) -> Int:
 """)
   }
 
-  test("nested matches in loop branches contribute pattern and guard path facts") {
+  test(
+    "nested matches in loop branches contribute pattern and guard path facts"
+  ) {
     allowed("""#
 def via_match(i: Int) -> Int:
   loop i:
@@ -3541,7 +3662,9 @@ def via_match(i: Int) -> Int:
 """)
   }
 
-  test("loop branches inherit negated guarded fallthrough facts for Int recursion") {
+  test(
+    "loop branches inherit negated guarded fallthrough facts for Int recursion"
+  ) {
     allowed("""#
 def countdown(fuel, stack):
   loop (fuel, stack):
@@ -3551,7 +3674,9 @@ def countdown(fuel, stack):
 """)
   }
 
-  test("vector-style loop uses negated guarded fallthrough facts for Int recursion") {
+  test(
+    "vector-style loop uses negated guarded fallthrough facts for Int recursion"
+  ) {
     allowed("""#
 enum Vector[a: *]:
   Leaf(size: Int, items: List[a])
@@ -3584,7 +3709,9 @@ def foldl_Vector[a: *, b: *](vec: Vector[a], init: b, fn: (b, a) -> b) -> b:
 """)
   }
 
-  test("loop uses negated guard fallthrough when total branch pattern is not directly lowerable") {
+  test(
+    "loop uses negated guard fallthrough when total branch pattern is not directly lowerable"
+  ) {
     allowed("""#
 enum Node:
   Leaf
@@ -3604,7 +3731,9 @@ def walk(fuel: Int, frame: Frame) -> Int:
 """)
   }
 
-  test("loop uses negated guard fallthrough when prior non-lowerable pattern subsumes current") {
+  test(
+    "loop uses negated guard fallthrough when prior non-lowerable pattern subsumes current"
+  ) {
     allowed("""#
 def walk(idx: Int, stack: List[Int]) -> Int:
   loop (idx, stack):
@@ -3618,7 +3747,9 @@ def walk(idx: Int, stack: List[Int]) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts when current branch renames pattern bindings") {
+  test(
+    "loop aligns subsumed guard facts when current branch renames pattern bindings"
+  ) {
     allowed("""#
 enum Node:
   Branch(size: Int)
@@ -3635,7 +3766,9 @@ def walk(idx: Int, stack: List[Node]) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts when current branch shadows recur names") {
+  test(
+    "loop aligns subsumed guard facts when current branch shadows recur names"
+  ) {
     allowed("""#
 enum Node:
   Branch(size: Int)
@@ -3689,7 +3822,10 @@ def f(opt: Int, y: Int) -> Int:
           Some(
             TypedExpr.MatchGuard(
               yLocal,
-              Pattern.Var(fName): Pattern[(PackageName, Identifier.Constructor), Type],
+              Pattern.Var(fName): Pattern[
+                (PackageName, Identifier.Constructor),
+                Type
+              ],
               Some(
                 TypedExpr.App(
                   eqInt,
@@ -3702,7 +3838,11 @@ def f(opt: Int, y: Int) -> Int:
           ),
           shadowedLocal
         )(using Region.empty),
-        TypedExpr.Branch(Pattern.WildCard, None, TypedExpr.Literal(Lit.fromInt(0), intType, fTag))(using
+        TypedExpr.Branch(
+          Pattern.WildCard,
+          None,
+          TypedExpr.Literal(Lit.fromInt(0), intType, fTag)
+        )(using
           Region.empty
         )
       ),
@@ -3747,7 +3887,9 @@ def f(opt: Int, y: Int) -> Int:
     }
   }
 
-  test("loop combines renamed subsumed guards with shared loop-variable guards") {
+  test(
+    "loop combines renamed subsumed guards with shared loop-variable guards"
+  ) {
     allowed("""#
 enum Node:
   Branch(size: Int)
@@ -3818,7 +3960,9 @@ def bad(idx: Int, node: Duo) -> Int:
 """)
   }
 
-  test("a union arm that can match but does not align gives no subsumed guard fact") {
+  test(
+    "a union arm that can match but does not align gives no subsumed guard fact"
+  ) {
     // bad(0, 5) -> bad(0, 5) -> ...: the arm (0, a) binds a to i, but only
     // the arm (a, _) aligned, so the guard being false was read as j >= 1
     disallowed("""#
@@ -3848,7 +3992,9 @@ def walk(idx: Int, node: Either) -> Int:
 """)
   }
 
-  test("loop aligns list prefix wildcard-to-named splice bindings in subsumed branches") {
+  test(
+    "loop aligns list prefix wildcard-to-named splice bindings in subsumed branches"
+  ) {
     allowed("""#
 def walk(idx: Int, stack: List[Int]) -> Int:
   loop idx:
@@ -3865,7 +4011,9 @@ def walk(idx: Int, stack: List[Int]) -> Int:
 """)
   }
 
-  test("loop aligns list prefix named-to-wildcard splice bindings in subsumed branches") {
+  test(
+    "loop aligns list prefix named-to-wildcard splice bindings in subsumed branches"
+  ) {
     allowed("""#
 def walk(idx: Int, stack: List[Int]) -> Int:
   loop idx:
@@ -3884,7 +4032,9 @@ def walk(idx: Int, stack: List[Int]) -> Int:
 """)
   }
 
-  test("loop aligns list prefix named-to-named splice bindings in subsumed branches") {
+  test(
+    "loop aligns list prefix named-to-named splice bindings in subsumed branches"
+  ) {
     allowed("""#
 def walk(idx: Int, stack: List[Int]) -> Int:
   loop idx:
@@ -3903,7 +4053,9 @@ def walk(idx: Int, stack: List[Int]) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts for string patterns with wildcard captures") {
+  test(
+    "loop aligns subsumed guard facts for string patterns with wildcard captures"
+  ) {
     allowed("""#
 def walk(idx: Int, txt: String) -> Int:
   loop idx:
@@ -3922,7 +4074,9 @@ def walk(idx: Int, txt: String) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts for string patterns with named-to-wildcard captures") {
+  test(
+    "loop aligns subsumed guard facts for string patterns with named-to-wildcard captures"
+  ) {
     allowed("""#
 def walk(idx: Int, txt: String) -> Int:
   loop idx:
@@ -3943,7 +4097,9 @@ def walk(idx: Int, txt: String) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts for string patterns with literal prefixes and renamed captures") {
+  test(
+    "loop aligns subsumed guard facts for string patterns with literal prefixes and renamed captures"
+  ) {
     allowed("""#
 def walk(idx: Int, txt: String) -> Int:
   loop idx:
@@ -3986,7 +4142,9 @@ def walk(idx: Int, stack: List[Int]) -> Int:
 """)
   }
 
-  test("loop aligns subsumed guard facts through whole-pattern alias alternatives") {
+  test(
+    "loop aligns subsumed guard facts through whole-pattern alias alternatives"
+  ) {
     allowed("""#
 enum Node:
   Branch(size: Int)
@@ -4006,7 +4164,9 @@ def walk(idx: Int, stack: List[Int], node: Node) -> Int:
 """)
   }
 
-  test("loop ignores subsumed guard facts when required Int binders cannot align") {
+  test(
+    "loop ignores subsumed guard facts when required Int binders cannot align"
+  ) {
     disallowed("""#
 def walk(idx: Int, pair: (Int, Int)) -> Int:
   loop idx:
@@ -4023,7 +4183,9 @@ def walk(idx: Int, pair: (Int, Int)) -> Int:
 """)
   }
 
-  test("loop does not conflate subsumed guard names bound at different pattern positions") {
+  test(
+    "loop does not conflate subsumed guard names bound at different pattern positions"
+  ) {
     disallowed("""#
 enum Node:
   Pair(left: Int, right: Int)
@@ -4044,7 +4206,9 @@ def walk(idx: Int, stack: List[Node]) -> Int:
   // value is still its value at loop entry, and an earlier guard that reads
   // an outer name is about that outer name.
 
-  test("an Int obligation compares with the target at entry, not a let that rebinds it") {
+  test(
+    "an Int obligation compares with the target at entry, not a let that rebinds it"
+  ) {
     // bad(1) -> bad(10) -> bad(19) -> ...: the obligation took the target
     // to be the rebound i, i + 10, so sub(i, 1) looked smaller
     disallowed("""#
@@ -4057,7 +4221,9 @@ def bad(i: Int) -> Int:
 """)
   }
 
-  test("an Int obligation compares with the target at entry, not a pattern that rebinds it") {
+  test(
+    "an Int obligation compares with the target at entry, not a pattern that rebinds it"
+  ) {
     // bad(1) -> bad(10) -> bad(19) -> ...: the nested pattern rebinds i to
     // i + 10
     disallowed("""#
@@ -4100,7 +4266,9 @@ def bad(i: Int, j: Int) -> Int:
 """)
   }
 
-  test("tuple loop aliases that swap the target names still prove decreasing calls") {
+  test(
+    "tuple loop aliases that swap the target names still prove decreasing calls"
+  ) {
     allowed("""#
 def count(i: Int, j: Int) -> Int:
   loop (i, j):
@@ -4109,7 +4277,9 @@ def count(i: Int, j: Int) -> Int:
 """)
   }
 
-  test("a loop pattern that rebinds the target name to the target keeps Int proofs") {
+  test(
+    "a loop pattern that rebinds the target name to the target keeps Int proofs"
+  ) {
     allowed("""#
 def count(i: Int) -> Int:
   loop i:
@@ -4149,7 +4319,9 @@ def bad(n: Nat, m: Nat) -> Nat:
 """)
   }
 
-  test("a structural target matched into a pattern that rebinds its name stays smaller") {
+  test(
+    "a structural target matched into a pattern that rebinds its name stays smaller"
+  ) {
     allowed("""#
 enum Nat: Zero, Succ(prev: Nat)
 
@@ -4163,7 +4335,9 @@ def count(n: Nat) -> Int:
 """)
   }
 
-  test("subsumed guard facts skip a guard about an outer name the pattern rebinds") {
+  test(
+    "subsumed guard facts skip a guard about an outer name the pattern rebinds"
+  ) {
     // bad(0, 5) -> bad(-1, 5) -> ...: the first guard is about the argument
     // m, but was read as the second pattern's m, i, giving i >= 1
     disallowed("""#
@@ -4177,7 +4351,9 @@ def bad(i: Int, m: Int) -> Int:
 """)
   }
 
-  test("an earlier guard about a name the pattern rebinds to the same value gives a fact") {
+  test(
+    "an earlier guard about a name the pattern rebinds to the same value gives a fact"
+  ) {
     allowed("""#
 def count(m: Int, i: Int) -> Int:
   loop (m, i):
@@ -4223,7 +4399,9 @@ def g(t: T) -> Int:
 """)
   }
 
-  test("a nested def that shadows a parameter before the recur is not the recur target") {
+  test(
+    "a nested def that shadows a parameter before the recur is not the recur target"
+  ) {
     // `loop th` matches the nested def, so g() is Go(orig) and k is the
     // original th: bad(f) -> bad(f) -> ...
     disallowed("""#
@@ -4277,7 +4455,9 @@ def walk(th: () -> S, alt: () -> S) -> Int:
   private def assertRecurNotOnArg(msg: String): Unit =
     assert(msg.contains("recur not on an argument"), msg)
 
-  test("a let's value is outside the let's scope, so it can recur on the name the let shadows") {
+  test(
+    "a let's value is outside the let's scope, so it can recur on the name the let shadows"
+  ) {
     allowed("""#
 def f(xs: List[Int]) -> List[Int]:
   xs = recur xs:
@@ -4298,7 +4478,9 @@ def f(xs: List[Int]) -> List[Int]:
 """)(assertRecurNotOnArg)
   }
 
-  test("a binder whose scope has ended does not block a later loop on the parameter") {
+  test(
+    "a binder whose scope has ended does not block a later loop on the parameter"
+  ) {
     // the nested def's scope ends with the match branch
     allowed("""#
 enum S:
@@ -4476,7 +4658,9 @@ def bad(th: () -> S) -> Int:
 """)(assertRecurNotOnArg)
   }
 
-  test("subsumed loop guard facts skip a guard about an outer name the pattern rebinds") {
+  test(
+    "subsumed loop guard facts skip a guard about an outer name the pattern rebinds"
+  ) {
     // bad(0, 5) -> bad(-1, 5) -> ...: as above, in the loop match itself
     disallowed("""#
 def bad(i: Int, m: Int) -> Int:
@@ -4486,7 +4670,9 @@ def bad(i: Int, m: Int) -> Int:
 """)
   }
 
-  test("an Int target passed unchanged before a smaller target need not be non-negative") {
+  test(
+    "an Int target passed unchanged before a smaller target need not be non-negative"
+  ) {
     allowed("""#
 def f(n: Int, xs: List[Int]) -> Int:
   loop (n, xs):
@@ -4503,13 +4689,19 @@ def bad(i: Int) -> Int:
     case _ if cmp_Int(i, 0) matches GT: bad(i.sub(2))
     case _: i
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (>= "))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for bad: (>= "
+        )
+      )
       assert(clue(msg).contains("model:\n(define-fun i_"))
       assert(clue(msg).contains(" () Int 1)"))
     }
   }
 
-  test("a failed Int obligation shows values at which the step is no closer to zero") {
+  test(
+    "a failed Int obligation shows values at which the step is no closer to zero"
+  ) {
     // i + 1 >= 0 is the half that fails first, at i == -2. But up(-2) calls
     // up(-1), which is a step toward zero. What breaks the rule is an i
     // above zero.
@@ -4519,7 +4711,11 @@ def up(i: Int) -> Int:
     case 0: 0
     case _: up(i.add(1))
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for up: (< (+ i_0 1) i_0)"))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for up: (< (+ i_0 1) i_0)"
+        )
+      )
       assert(clue(msg).contains("model:\n(define-fun i_0 () Int 1)"))
     }
     // the other half, from below: -3 goes to 4
@@ -4529,12 +4725,18 @@ def over(i: Int) -> Int:
     case _ if cmp_Int(i, -2) matches LT: over(1.sub(i))
     case _: i
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for over: (< (- 1 i_0) i_0)"))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for over: (< (- 1 i_0) i_0)"
+        )
+      )
       assert(clue(msg).contains("model:\n(define-fun i_0 () Int "))
     }
   }
 
-  test("unchanged Int targets with none smaller report the first target's failed obligation") {
+  test(
+    "unchanged Int targets with none smaller report the first target's failed obligation"
+  ) {
     // n is unchanged, so its error is built only when m doesn't decrease
     // either: n >= 0 holds there, and n < n fails at any n > 0
     disallowedWithMessage("""#
@@ -4543,7 +4745,11 @@ def bad(n: Int, m: Int) -> Int:
     case _ if cmp_Int(n, 0) matches GT: bad(n, m)
     case _: 0
 """) { msg =>
-      assert(clue(msg).contains("cannot prove Int recursion obligation for bad: (< n_"))
+      assert(
+        clue(msg).contains(
+          "cannot prove Int recursion obligation for bad: (< n_"
+        )
+      )
       assert(clue(msg).contains("recur target: n"))
       assert(clue(msg).contains("model:\n(define-fun "))
     }
@@ -4563,7 +4769,9 @@ def f(n: Int, m: Int) -> Int:
 """)
   }
 
-  test("Int recursion proves steps that need a case split or a fact relating two variables") {
+  test(
+    "Int recursion proves steps that need a case split or a fact relating two variables"
+  ) {
     // an ite on a Bool argument: n - 2 or n - 1, both >= 0 and < n
     allowed("""#
 def f(n: Int, fast: Bool) -> Int:
@@ -4595,7 +4803,9 @@ def h(n: Int, done: Bool) -> Int:
 """)
   }
 
-  test("an earlier Int target that changes is not an equal lexicographic step") {
+  test(
+    "an earlier Int target that changes is not an equal lexicographic step"
+  ) {
     // bad(0, []) -> bad(-1, [1]) -> bad(-1, []) -> bad(-2, [1]) -> ...: n
     // goes down without a lower bound
     disallowed("""#
@@ -4724,7 +4934,9 @@ def f(n: Int, p: P) -> Int:
 """)
   }
 
-  test("a name a struct pattern bound that may not be positive does not decrease") {
+  test(
+    "a name a struct pattern bound that may not be positive does not decrease"
+  ) {
     // bad(11, P(-1)) -> bad(12, P(-1)) -> ...
     disallowed("""#
 struct P(a: Int)
@@ -4741,7 +4953,9 @@ def bad(n: Int, p: P) -> Int:
 """)
   }
 
-  test("an earlier miss about an unbound outer name says nothing of a pattern name") {
+  test(
+    "an earlier miss about an unbound outer name says nothing of a pattern name"
+  ) {
     // bad(11, P(5), -1) -> bad(12, P(5), -1) -> ...: the first guard is
     // about the k of P(k), and the second pattern's k is q
     disallowed("""#
@@ -4759,7 +4973,9 @@ def bad(n: Int, p: P, q: Int) -> Int:
 """)
   }
 
-  test("a name an earlier branch binds is not the outer name a later guard reads") {
+  test(
+    "a name an earlier branch binds is not the outer name a later guard reads"
+  ) {
     // bad(11, P(-1), 5) -> bad(12, P(-1), 5) -> ...: the first pattern's
     // k is q, and the second guard is about the k of P(k)
     disallowed("""#
@@ -4777,7 +4993,9 @@ def bad(n: Int, p: P, q: Int) -> Int:
 """)
   }
 
-  test("a name an earlier guard pattern binds is not the outer name a later guard reads") {
+  test(
+    "a name an earlier guard pattern binds is not the outer name a later guard reads"
+  ) {
     // bad(11, P(-1), 5) -> bad(12, P(-1), 5) -> ...: the first guard's k
     // is q, and the second guard is about the k of P(k)
     disallowed("""#
@@ -4877,7 +5095,9 @@ main = bar(1, "", Thing1)
 """)
   }
 
-  test("passing recursive function value through reachable continuation is allowed") {
+  test(
+    "passing recursive function value through reachable continuation is allowed"
+  ) {
     allowed("""#
 enum Cont[a: *]:
   Item(a: a)
@@ -5180,7 +5400,9 @@ main = bad(More(k -> k(Done)))
 """)
   }
 
-  test("a reachable function's result may hold the target type at output positions") {
+  test(
+    "a reachable function's result may hold the target type at output positions"
+  ) {
     // the Cont in the result is one f built
     allowed("""#
 enum Cont:
@@ -5270,7 +5492,9 @@ def loop(box: Cont) -> Int:
     )
   }
 
-  test("a type that wraps the target can't reach an input position of the callback rule") {
+  test(
+    "a type that wraps the target can't reach an input position of the callback rule"
+  ) {
     // The callback rule treats an opaque type at an input position as
     // harmless. Handing g the target wrapped in O, which g can unwrap,
     // would loop, but O recurs through T's parameter, which g takes as
@@ -5600,7 +5824,9 @@ def fold_down_by(top: Int, step: Int, scale: Int) -> Int:
 """)
   }
 
-  test("a def in a top-level value keeps the facts of the place it is written") {
+  test(
+    "a def in a top-level value keeps the facts of the place it is written"
+  ) {
     allowed(intGeOp + """
 main = (
   step = 3
@@ -5724,7 +5950,9 @@ def fold_down_by(top: Int, step: Int, init: a, fn: (Int, a) -> a) -> a:
     }
   }
 
-  test("an enclosing fact about a name is not a fact about a name that shadows it") {
+  test(
+    "an enclosing fact about a name is not a fact about a name that shadows it"
+  ) {
     // go's own step parameter
     intObligationFails("go")(intOrderOps + """
 def fold_down_by(top: Int, step: Int) -> Int:
@@ -5941,7 +6169,10 @@ main = loop(1)
   }
 
   test("Platform.onJvm only evaluates on JVM") {
-    assertEquals(Try(Platform.onJvm(sys.error("boom"))).isFailure, Platform.isJvm)
+    assertEquals(
+      Try(Platform.onJvm(sys.error("boom"))).isFailure,
+      Platform.isJvm
+    )
   }
 
   // Coverage instrumentation adds stack depth during normalization. Keep
@@ -5950,13 +6181,17 @@ main = loop(1)
   private val largeListSize = 128
 
   Platform.onJvm(
-    test("Int recursion checks long chains of top-level helpers on a small stack") {
+    test(
+      "Int recursion checks long chains of top-level helpers on a small stack"
+    ) {
       val size = 256
-      val defs = (1 to size).map { i =>
-        s"""def step$i(a: Bool) -> Bool: both${i - 1}(a, True)
+      val defs = (1 to size)
+        .map { i =>
+          s"""def step$i(a: Bool) -> Bool: both${i - 1}(a, True)
 def both$i(a: Bool, b: Bool) -> Bool: and(step$i(a), b)
 def positive$i(n: Int) -> Bool: positive${i - 1}(n)"""
-      }.mkString("\n")
+        }
+        .mkString("\n")
       recursionCheckOnSmallStack(s"""#
 def both0(a: Bool, b: Bool) -> Bool: and(a, b)
 def positive0(n: Int) -> Bool: cmp_Int(n, 0) matches GT
@@ -5970,11 +6205,15 @@ def count(n: Int, p: Bool) -> Int:
     }
   )
 
-  test("Int recursion keeps an independent bound when helper arguments double in size") {
+  test(
+    "Int recursion keeps an independent bound when helper arguments double in size"
+  ) {
     val size = 24
-    val defs = (1 to size).map { i =>
-      s"def check$i(p: Bool) -> Bool: check${i - 1}(and(p, p))"
-    }.mkString("\n")
+    val defs = (1 to size)
+      .map { i =>
+        s"def check$i(p: Bool) -> Bool: check${i - 1}(and(p, p))"
+      }
+      .mkString("\n")
     def source(op: String) = s"""#
 def check0(p: Bool) -> Bool: p
 $defs
@@ -5989,7 +6228,9 @@ def count(n: Int, flag: Bool) -> Int:
   }
 
   Platform.onJvm(
-    test("Int recursion checks a wide match in an inline guard on a small stack") {
+    test(
+      "Int recursion checks a wide match in an inline guard on a small stack"
+    ) {
       val cases =
         (0 until 512).map(i => s"""    case "s$i": False""").mkString("\n")
       recursionCheckOnSmallStack(s"""#
@@ -6015,7 +6256,9 @@ main = vals
   )
 
   Platform.onJvm(
-    test("a large list literal scrutinee in a recur branch does not overflow the stack") {
+    test(
+      "a large list literal scrutinee in a recur branch does not overflow the stack"
+    ) {
       val items = List.fill(largeListSize)("1").mkString(", ")
       recursionCheckOnSmallStack(s"""#
 def count(n: Int) -> Int:
@@ -6030,7 +6273,9 @@ def count(n: Int) -> Int:
   )
 
   Platform.onJvm(
-    test("Int recursion shares a large inline predicate argument on a small stack") {
+    test(
+      "Int recursion shares a large inline predicate argument on a small stack"
+    ) {
       val items = List.fill(largeListSize)("1").mkString(", ")
       recursionCheckOnSmallStack(s"""#
 def count(n: Int, p: List[Int] -> Bool) -> Int:
@@ -6043,7 +6288,9 @@ def count(n: Int, p: List[Int] -> Bool) -> Int:
     }
   )
 
-  test("Int recursion distinguishes inline predicates that differ deep inside a list") {
+  test(
+    "Int recursion distinguishes inline predicates that differ deep inside a list"
+  ) {
     val items = List.fill(largeListSize)("1").mkString(", ")
     // p can test the last item for equality with 0.
     intObligationFails("bad")(s"""#
@@ -6055,10 +6302,14 @@ def bad(n: Int, p: List[Int] -> Bool) -> Int:
   }
 
   Platform.onJvm(
-    test("a long chain of lets before a recur match does not overflow the stack") {
+    test(
+      "a long chain of lets before a recur match does not overflow the stack"
+    ) {
       // the recur match lowers every let on the way to it at once
       val lets =
-        (1 to largeListSize).map(i => s"  x$i = x${i - 1}.add(1)").mkString("\n")
+        (1 to largeListSize)
+          .map(i => s"  x$i = x${i - 1}.add(1)")
+          .mkString("\n")
       recursionCheckOnSmallStack(s"""#
 def count(n: Int, x0: Int) -> Int:
 $lets
@@ -6123,7 +6374,7 @@ $lets
         throw other
       case None =>
         result match {
-          case Some(Validated.Valid(_)) => ()
+          case Some(Validated.Valid(_))      => ()
           case Some(Validated.Invalid(errs)) =>
             fail(
               s"expected recursion checker success, got:\n${errs.iterator.mkString("\n")}"
@@ -6241,7 +6492,9 @@ def depth(t: Tree) -> Int:
 """)
   }
 
-  test("parametricity: every way the caller can supply the variable is checked") {
+  test(
+    "parametricity: every way the caller can supply the variable is checked"
+  ) {
     // the caller supplies an `a` to a function f hands it
     paramDisallowed("""
 def relay[a](xs: List[a], cb1: a -> Int, cb2: (a -> Int) -> Int) -> Int:
@@ -6340,7 +6593,9 @@ def bad(t: Tree) -> Int:
 """)
   }
 
-  test("parametricity: a function that is not parametric in the element gets nothing") {
+  test(
+    "parametricity: a function that is not parametric in the element gets nothing"
+  ) {
     paramDisallowed("""
 def mono(xs: List[Tree], cb: Tree -> Int) -> Int:
   cb(Branch(xs))
@@ -6761,7 +7016,7 @@ def count(t: Tree) -> Int:
       go(children)
 """
     recursionErrorsOf(source, pack) match {
-      case Right(_)   =>
+      case Right(_) =>
         fail("expected the tail recursive recur to be reported")
       case Left(errs) =>
         val msg = formatErrors(source, errs, pack)
@@ -7303,7 +7558,10 @@ def count(t: Tree) -> Int:
     recursionErrorsOf(source, pack) match {
       case Left(errors) =>
         val message = formatErrors(source, errors)
-        assert(message.contains("not all union elements bind the same names"), message)
+        assert(
+          message.contains("not all union elements bind the same names"),
+          message
+        )
       case Right(_) => fail("expected union bind mismatch")
     }
   }
@@ -7440,16 +7698,21 @@ def fine(t: Tree) -> Int:
     )
   }
 
-  test("local defs: a run of defs that need facts is checked without doubling") {
+  test(
+    "local defs: a run of defs that need facts is checked without doubling"
+  ) {
     // Each go needs the facts of its calls. Checking the scope of each
     // one twice would check the last one 2^24 times.
-    val defs = (1 to 24).map { i =>
-      s"""      def go$i(items, acc):
+    val defs = (1 to 24)
+      .map { i =>
+        s"""      def go$i(items, acc):
         loop items:
           case []: acc
           case [h, *rest]: go$i(rest, acc.add(count(h)))"""
-    }.mkString("\n")
-    val calls = (1 to 24).map(i => s"go$i(children, 0)").mkString("[", ", ", "]")
+      }
+      .mkString("\n")
+    val calls =
+      (1 to 24).map(i => s"go$i(children, 0)").mkString("[", ", ", "]")
     paramAllowed(s"""
 def count(t: Tree) -> Int:
   recur t:
@@ -7460,7 +7723,9 @@ $defs
 """)
   }
 
-  test("local defs: nested bodies that need parameter facts are checked without doubling") {
+  test(
+    "local defs: nested bodies that need parameter facts are checked without doubling"
+  ) {
     val depth = 27
     val defs = (0 until depth).foldRight("") { (i, inner) =>
       val indent = " " * (6 + 4 * i)
@@ -7486,7 +7751,10 @@ $defs
 """
     paramAllowed(program)
     localDisallowed(
-      program.replace(s"count(p${depth - 1})", s"count(p${depth - 1}).add(count(t))")
+      program.replace(
+        s"count(p${depth - 1})",
+        s"count(p${depth - 1}).add(count(t))"
+      )
     )
   }
 
@@ -7818,7 +8086,9 @@ def bad(t: Tree) -> Int:
   // taken out of the checker: they were written for the conditions no
   // other test failed for.
 
-  test("local defs: a parameter that is sometimes the target is not equal to it") {
+  test(
+    "local defs: a parameter that is sometimes the target is not equal to it"
+  ) {
     // go's x is the target at one call and a part of it at the other. Were
     // it a name equal to the target, `case Top(_)` would say the target is
     // a Top, and Mid(items), which is the target, would be smaller by its
@@ -7893,7 +8163,9 @@ def count(t: Tree) -> Int:
 """)
   }
 
-  test("local defs: a reachable function's callback is smaller only for its own def") {
+  test(
+    "local defs: a reachable function's callback is smaller only for its own def"
+  ) {
     // k is a part of run's target, so the binder of its callback is
     // smaller for run. It is nothing of bad's target.
     localDisallowed("""
@@ -7929,7 +8201,9 @@ def bad(t: Tree, p: Prog) -> Int:
 """)
   }
 
-  test("parametricity: the caller must not supply the variable through the result") {
+  test(
+    "parametricity: the caller must not supply the variable through the result"
+  ) {
     // the function returned takes an `a` and hands it to the callback
     paramDisallowed("""
 def later[a](xs: List[a], cb: a -> Int) -> (a -> Int):
@@ -8073,7 +8347,9 @@ def count(t: Tree) -> Int:
 """)
   }
 
-  test("package flows: a local def of the helper that takes nothing from the flow") {
+  test(
+    "package flows: a local def of the helper that takes nothing from the flow"
+  ) {
     // inc passes as written and loses nothing of the summary, so it is
     // not tried again
     paramAllowed("""
@@ -8120,7 +8396,9 @@ def count(t: Tree) -> Int:
       body,
       sourceTag
     )
-    val patterns = NonEmptyList.one(NonEmptyList.of(Pattern.Var(source), Pattern.Var(callback)))
+    val patterns = NonEmptyList.one(
+      NonEmptyList.of(Pattern.Var(source), Pattern.Var(callback))
+    )
     val result = TypedExprRecursionCheck.checkLets(
       pack,
       TypeEnv.empty,
@@ -8159,7 +8437,9 @@ def count(t: Tree) -> Int:
 """)
   }
 
-  test("parametricity: a parameter known not to hold parts stays so inside another type") {
+  test(
+    "parametricity: a parameter known not to hold parts stays so inside another type"
+  ) {
     // Bad's parameter is decided first, by the call of use_bad, and is not
     // content: its `a` is the result of a function. Wrap's parameter is
     // decided after it and reaches it.

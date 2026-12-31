@@ -19,7 +19,13 @@ import dev.bosatsu.library.{
   WantedLibrary
 }
 import com.sun.net.httpserver.HttpServer
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, File, InputStream, PrintStream}
+import java.io.{
+  ByteArrayInputStream,
+  ByteArrayOutputStream,
+  File,
+  InputStream,
+  PrintStream
+}
 import java.net.{InetAddress, InetSocketAddress}
 import java.nio.file.{Files, Path, Paths}
 import java.util.Comparator
@@ -83,7 +89,9 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         override protected def stdout: PrintStream = stream
       }
       try {
-        platform.writeStdoutBytes(Bytes.copyFromArray(values.toArray)).unsafeRunSync()
+        platform
+          .writeStdoutBytes(Bytes.copyFromArray(values.toArray))
+          .unsafeRunSync()
         assertEquals(output.toByteArray.toList, values)
       } finally stream.close()
     }
@@ -95,7 +103,10 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
       val platform = new IOPlatformIO(CompilerBuildInfo.constant) {
         override protected def stdin: InputStream = input
       }
-      assertEquals(platform.readStdinBytes.unsafeRunSync().copyToArray.toList, values)
+      assertEquals(
+        platform.readStdinBytes.unsafeRunSync().copyToArray.toList,
+        values
+      )
     }
   }
 
@@ -104,9 +115,11 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
       val original = Files.writeString(root.resolve("original"), "contents")
       val other = Files.writeString(root.resolve("other"), "contents")
       val hard = Files.createLink(root.resolve("hard"), original)
-      val symbolic = Files.createSymbolicLink(root.resolve("symbolic"), original)
+      val symbolic =
+        Files.createSymbolicLink(root.resolve("symbolic"), original)
       val paths = List(original, original, hard, symbolic, other)
-      val keys = paths.traverse(IOPlatformIO.existingFileKey).unsafeRunSync().flatten
+      val keys =
+        paths.traverse(IOPlatformIO.existingFileKey).unsafeRunSync().flatten
       assertEquals(keys.size, paths.size)
       // This fixture must exercise native identities. A resolved-path fallback
       // alone cannot equate distinct hard-link names.
@@ -154,33 +167,48 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
   test("whole package readers retain and validate scoped bundle requirements") {
     val local = proto.Packages(
       packages = List(proto.Package(strings = List("Demo"), packageName = 1)),
-      buildRequirements = Some(proto.BuildRequirements(
-        scopedVersion = 1,
-        members = List(proto.MemberBuildRequirements(memberName = 1)),
-        strings = List("Demo")
-      ))
+      buildRequirements = Some(
+        proto.BuildRequirements(
+          scopedVersion = 1,
+          members = List(proto.MemberBuildRequirements(memberName = 1)),
+          strings = List("Demo")
+        )
+      )
     )
     val imported = proto.Packages(
-      packages = List(proto.Package(
-        strings = List("Client", "External"),
-        packageName = 1,
-        imports = List(proto.Imports(packageName = 2))
-      )),
-      buildRequirements = Some(proto.BuildRequirements(
-        scopedVersion = 1,
-        members = List(proto.MemberBuildRequirements(
-          memberName = 1,
-          bindings = List(proto.ScopedBindingRequirement(
-            referrer = Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
-            packageName = 2,
-            owner = Some(proto.BuildScope(
-              proto.BuildScope.Value.Library(proto.LibIdentity(3, Some(proto.Version(major = 1))))
-            ))
-          )),
-          interfaces = List(proto.InterfaceRequirement(2, 4))
-        )),
-        strings = List("Client", "External", "shared", "0" * 64)
-      ))
+      packages = List(
+        proto.Package(
+          strings = List("Client", "External"),
+          packageName = 1,
+          imports = List(proto.Imports(packageName = 2))
+        )
+      ),
+      buildRequirements = Some(
+        proto.BuildRequirements(
+          scopedVersion = 1,
+          members = List(
+            proto.MemberBuildRequirements(
+              memberName = 1,
+              bindings = List(
+                proto.ScopedBindingRequirement(
+                  referrer =
+                    Some(proto.BuildScope(proto.BuildScope.Value.Member(1))),
+                  packageName = 2,
+                  owner = Some(
+                    proto.BuildScope(
+                      proto.BuildScope.Value.Library(
+                        proto.LibIdentity(3, Some(proto.Version(major = 1)))
+                      )
+                    )
+                  )
+                )
+              ),
+              interfaces = List(proto.InterfaceRequirement(2, 4))
+            )
+          ),
+          strings = List("Client", "External", "shared", "0" * 64)
+        )
+      )
     )
 
     testWithTempFile { path =>
@@ -190,26 +218,42 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         _ = assertEquals(localPackages.map(_.name.asString), List("Demo"))
         _ <- IOPlatformIO.writePackageBundle(imported, path)
         rejected <- IOPlatformIO.readPackages(List(path)).attempt
-        msg = rejected.swap.toOption.getOrElse(fail("accepted an imported scoped bundle")).getMessage
+        msg = rejected.swap.toOption
+          .getOrElse(fail("accepted an imported scoped bundle"))
+          .getMessage
         _ = assert(msg.contains("unavailable imported provider context"), msg)
         malformed <- IOPlatformIO.writePackageBundle(
-          local.copy(buildRequirements = Some(proto.BuildRequirements(scopedVersion = 2))), path
+          local.copy(buildRequirements =
+            Some(proto.BuildRequirements(scopedVersion = 2))
+          ),
+          path
         ) *> IOPlatformIO.readPackages(List(path)).attempt
-        malformedMsg = malformed.swap.toOption.getOrElse(fail("accepted an unsupported requirement version")).getMessage
-        _ = assert(malformedMsg.contains("unsupported scoped build requirements version 2"), malformedMsg)
+        malformedMsg = malformed.swap.toOption
+          .getOrElse(fail("accepted an unsupported requirement version"))
+          .getMessage
+        _ = assert(
+          malformedMsg.contains(
+            "unsupported scoped build requirements version 2"
+          ),
+          malformedMsg
+        )
       } yield ()
     }
   }
 
-  test("a cached library is filed under its other hash in a cache directory that does not exist yet") {
+  test(
+    "a cached library is filed under its other hash in a cache directory that does not exist yet"
+  ) {
     val version = Some(Version(1, 0, 0).toProto)
     val lib = proto.Library(
       name = "dep",
       descriptor = Some(proto.LibDescriptor(version = version))
     )
     val bytes = Bytes.fromMessage(lib)
-    val blake3 = Algo.WithAlgo[HashValue, Algo.Blake3](Algo.hash[Algo.Blake3](bytes))
-    val sha256 = Algo.WithAlgo[HashValue, Algo.Sha256](Algo.hash[Algo.Sha256](bytes))
+    val blake3 =
+      Algo.WithAlgo[HashValue, Algo.Blake3](Algo.hash[Algo.Blake3](bytes))
+    val sha256 =
+      Algo.WithAlgo[HashValue, Algo.Sha256](Algo.hash[Algo.Sha256](bytes))
     val dep = proto.LibDependency(
       name = "dep",
       desc = Some(
@@ -224,7 +268,9 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
       val unchanged = List(Right(false), Right(false))
       val check = for {
         // in the cache under its BLAKE3 only: there is no sha256 directory
-        _ <- IOPlatformIO.writeFileSetAtomic(List(cas.hashPath(blake3) -> bytes))
+        _ <- IOPlatformIO.writeFileSetAtomic(
+          List(cas.hashPath(blake3) -> bytes)
+        )
         filed <- cas.fetchIfNeeded(dep)
         _ = assertEquals(filed.values.toList, unchanged)
         copy <- IOPlatformIO.readBytes(cas.hashPath(sha256))
@@ -240,116 +286,156 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
   /** Serve `files` by path on this machine, and `/moved` as a redirect to
     * `/dep.bosatsu_lib`; any other path is not found.
     */
-  private def withHttpServer[A](files: List[(String, Bytes)])(fn: String => IO[A]): IO[A] =
-    Resource.make(IO.blocking {
-      val server = HttpServer.create(
-        new InetSocketAddress(InetAddress.getLoopbackAddress, 0),
-        0
-      )
-      server.createContext(
-        "/",
-        exchange => {
-          val requested = exchange.getRequestURI.getPath
-          files.collectFirst { case (path, bytes) if path == requested => bytes } match {
-            case Some(bytes) =>
-              exchange.sendResponseHeaders(200, bytes.length.toLong)
-              exchange.getResponseBody.write(bytes.copyToArray)
-            case None if requested == "/moved" =>
-              exchange.getResponseHeaders.add("Location", "/dep.bosatsu_lib")
-              exchange.sendResponseHeaders(302, -1L)
-            case None =>
-              exchange.sendResponseHeaders(404, -1L)
+  private def withHttpServer[A](
+      files: List[(String, Bytes)]
+  )(fn: String => IO[A]): IO[A] =
+    Resource
+      .make(IO.blocking {
+        val server = HttpServer.create(
+          new InetSocketAddress(InetAddress.getLoopbackAddress, 0),
+          0
+        )
+        server.createContext(
+          "/",
+          exchange => {
+            val requested = exchange.getRequestURI.getPath
+            files.collectFirst {
+              case (path, bytes) if path == requested => bytes
+            } match {
+              case Some(bytes) =>
+                exchange.sendResponseHeaders(200, bytes.length.toLong)
+                exchange.getResponseBody.write(bytes.copyToArray)
+              case None if requested == "/moved" =>
+                exchange.getResponseHeaders.add("Location", "/dep.bosatsu_lib")
+                exchange.sendResponseHeaders(302, -1L)
+              case None =>
+                exchange.sendResponseHeaders(404, -1L)
+            }
+            exchange.close()
           }
-          exchange.close()
-        }
-      )
-      server.start()
-      server
-    })(server => IO.blocking(server.stop(0)))
+        )
+        server.start()
+        server
+      })(server => IO.blocking(server.stop(0)))
       .use(server => fn(s"http://127.0.0.1:${server.getAddress.getPort}"))
 
   private val lockDep = proto.Library(
     name = "dep",
-    descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto)))
+    descriptor =
+      Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto)))
   )
   private val lockDepBytes = Bytes.fromMessage(lockDep)
   private val lockDepDigests = LibraryDigests.ofBytes(lockDepBytes)
 
-  test("downloads with and without a known hash follow redirects and report each failure") {
+  test(
+    "downloads with and without a known hash follow redirects and report each failure"
+  ) {
     withTempDir { dir =>
-      val check = withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
-        val kept = dir.resolve("kept").resolve("dep.bosatsu_lib")
-        val wrong = dir.resolve("wrong.bosatsu_lib")
-        val sha256 = lockDepDigests.sha256
-        for {
-          direct <- IOPlatformIO.fetchBytes(s"$base/dep.bosatsu_lib")
-          _ = assert(direct.exists(_.sameBytes(lockDepBytes)), direct)
-          moved <- IOPlatformIO.fetchBytes(s"$base/moved")
-          _ = assert(moved.exists(_.sameBytes(lockDepBytes)), moved)
-          missing <- IOPlatformIO.fetchBytes(s"$base/missing")
-          _ = assertEquals(
-            missing.left.map(Some(_)),
-            Left(Some(PlatformIO.FetchFailure.HttpStatus(s"$base/missing", "404 Not Found")))
-          )
-          malformed <- IOPlatformIO.fetchBytes("http://[not a uri")
-          _ = assert(
-            malformed.left.exists {
-              case PlatformIO.FetchFailure.Network(uri, _) => uri == "http://[not a uri"
-              case _                                       => false
-            },
-            malformed
-          )
-          // Nothing listens on a port this machine just gave back.
-          closed <- withHttpServer(Nil)(IO.pure)
-          refused <- IOPlatformIO.fetchBytes(s"$closed/dep.bosatsu_lib")
-          _ = assert(
-            refused.left.exists {
-              case PlatformIO.FetchFailure.Network(_, _) => true
-              case _                                     => false
-            },
-            refused
-          )
-
-          stored <- IOPlatformIO.fetchHash(Algo.sha256Algo, sha256, kept, s"$base/moved")
-          _ = assertEquals(stored, Right(()))
-          onDisk <- IOPlatformIO.readBytes(kept)
-          _ = assert(onDisk.sameBytes(lockDepBytes))
-          other = HashValue[Algo.Sha256]("0" * 64)
-          mismatch <- IOPlatformIO.fetchHash(Algo.sha256Algo, other, wrong, s"$base/dep.bosatsu_lib")
-          _ = assertEquals(
-            mismatch,
-            Left(
-              PlatformIO.FetchHashFailure.HashMismatch(
-                s"$base/dep.bosatsu_lib",
-                other.toIdent,
-                sha256.toIdent
+      val check = withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) {
+        base =>
+          val kept = dir.resolve("kept").resolve("dep.bosatsu_lib")
+          val wrong = dir.resolve("wrong.bosatsu_lib")
+          val sha256 = lockDepDigests.sha256
+          for {
+            direct <- IOPlatformIO.fetchBytes(s"$base/dep.bosatsu_lib")
+            _ = assert(direct.exists(_.sameBytes(lockDepBytes)), direct)
+            moved <- IOPlatformIO.fetchBytes(s"$base/moved")
+            _ = assert(moved.exists(_.sameBytes(lockDepBytes)), moved)
+            missing <- IOPlatformIO.fetchBytes(s"$base/missing")
+            _ = assertEquals(
+              missing.left.map(Some(_)),
+              Left(
+                Some(
+                  PlatformIO.FetchFailure
+                    .HttpStatus(s"$base/missing", "404 Not Found")
+                )
               )
             )
-          )
-          absent <- IOPlatformIO.fetchHash(Algo.sha256Algo, sha256, wrong, s"$base/missing")
-          _ = assertEquals(
-            absent,
-            Left(PlatformIO.FetchHashFailure.HttpStatus(s"$base/missing", "404 Not Found"))
-          )
-          wrongExists <- IOPlatformIO.fileExists(wrong)
-          _ = assert(!wrongExists)
-        } yield ()
+            malformed <- IOPlatformIO.fetchBytes("http://[not a uri")
+            _ = assert(
+              malformed.left.exists {
+                case PlatformIO.FetchFailure.Network(uri, _) =>
+                  uri == "http://[not a uri"
+                case _ => false
+              },
+              malformed
+            )
+            // Nothing listens on a port this machine just gave back.
+            closed <- withHttpServer(Nil)(IO.pure)
+            refused <- IOPlatformIO.fetchBytes(s"$closed/dep.bosatsu_lib")
+            _ = assert(
+              refused.left.exists {
+                case PlatformIO.FetchFailure.Network(_, _) => true
+                case _                                     => false
+              },
+              refused
+            )
+
+            stored <- IOPlatformIO.fetchHash(
+              Algo.sha256Algo,
+              sha256,
+              kept,
+              s"$base/moved"
+            )
+            _ = assertEquals(stored, Right(()))
+            onDisk <- IOPlatformIO.readBytes(kept)
+            _ = assert(onDisk.sameBytes(lockDepBytes))
+            other = HashValue[Algo.Sha256]("0" * 64)
+            mismatch <- IOPlatformIO.fetchHash(
+              Algo.sha256Algo,
+              other,
+              wrong,
+              s"$base/dep.bosatsu_lib"
+            )
+            _ = assertEquals(
+              mismatch,
+              Left(
+                PlatformIO.FetchHashFailure.HashMismatch(
+                  s"$base/dep.bosatsu_lib",
+                  other.toIdent,
+                  sha256.toIdent
+                )
+              )
+            )
+            absent <- IOPlatformIO.fetchHash(
+              Algo.sha256Algo,
+              sha256,
+              wrong,
+              s"$base/missing"
+            )
+            _ = assertEquals(
+              absent,
+              Left(
+                PlatformIO.FetchHashFailure
+                  .HttpStatus(s"$base/missing", "404 Not Found")
+              )
+            )
+            wrongExists <- IOPlatformIO.fileExists(wrong)
+            _ = assert(!wrongExists)
+          } yield ()
       }
       check.unsafeRunSync()
     }
   }
 
-  test("a lock is made from file and http URIs, and again from its store alone") {
+  test(
+    "a lock is made from file and http URIs, and again from its store alone"
+  ) {
     withTempDir { dir =>
       def userLibrary(depUri: String): proto.Library =
         proto.Library(
           name = "user",
-          descriptor = Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto))),
+          descriptor =
+            Some(proto.LibDescriptor(version = Some(Version(1, 0, 0).toProto))),
           privateDependencies = List(
             proto.LibDependency(
               "dep",
               Some(
-                proto.LibDescriptor(Some(Version(1, 0, 0).toProto), lockDepDigests.idents, List(depUri))
+                proto.LibDescriptor(
+                  Some(Version(1, 0, 0).toProto),
+                  lockDepDigests.idents,
+                  List(depUri)
+                )
               )
             )
           )
@@ -370,20 +456,32 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         )
 
       val check = for {
-        made <- withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) { base =>
-          val user = userLibrary(s"$base/dep.bosatsu_lib")
-          IOPlatformIO.writeFileSetAtomic(List(userFile -> Bytes.fromMessage(user))) *>
-            LibraryLocker.lock(IOPlatformIO, request(None)).map(_ -> user)
+        made <- withHttpServer(List("/dep.bosatsu_lib" -> lockDepBytes)) {
+          base =>
+            val user = userLibrary(s"$base/dep.bosatsu_lib")
+            IOPlatformIO.writeFileSetAtomic(
+              List(userFile -> Bytes.fromMessage(user))
+            ) *>
+              LibraryLocker.lock(IOPlatformIO, request(None)).map(_ -> user)
         }
         (result, user) = made
         lock = result.fold(error => fail(error.message), identity)
-        _ = assertEquals(lock.libraries.keys.toList.map(_.text), List("dep_1", "user_1"))
-        _ = assertEquals(lock.libraries(LockKey(Name("dep"), 1L)).digests, lockDepDigests)
+        _ = assertEquals(
+          lock.libraries.keys.toList.map(_.text),
+          List("dep_1", "user_1")
+        )
+        _ = assertEquals(
+          lock.libraries(LockKey(Name("dep"), 1L)).digests,
+          lockDepDigests
+        )
         _ = assertEquals(
           lock.libraries(wanted.key).digests,
           LibraryDigests.ofBytes(Bytes.fromMessage(user))
         )
-        _ = assertEquals(lock.libraries(wanted.key).uris, List(userFile.toUri.toString))
+        _ = assertEquals(
+          lock.libraries(wanted.key).uris,
+          List(userFile.toUri.toString)
+        )
         // The server is gone and so is the file: the store and the old lock
         // are enough, and give the same bytes.
         _ <- IO.blocking(Files.delete(userFile))
@@ -391,7 +489,9 @@ class IOPlatformIOTest extends munit.ScalaCheckSuite {
         _ = assertEquals(again.map(_.render), Right(lock.render))
         cold <- LibraryLocker.lock(IOPlatformIO, request(None))
         _ = assert(
-          cold.left.exists(_.message.startsWith("cannot read user 1.0.0, which is wanted:")),
+          cold.left.exists(
+            _.message.startsWith("cannot read user 1.0.0, which is wanted:")
+          ),
           cold
         )
       } yield ()

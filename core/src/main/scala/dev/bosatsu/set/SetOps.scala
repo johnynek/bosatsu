@@ -50,8 +50,8 @@ trait SetOps[A] extends Relatable[A] {
   def equiv(a: A, b: A): Boolean =
     relate(a, b) == Rel.Same
 
-  /** Equality of representations, which is finer than equiv: equiv compares
-    * the sets two values denote, this compares the values themselves.
+  /** Equality of representations, which is finer than equiv: equiv compares the
+    * sets two values denote, this compares the values themselves.
     *
     * Law: every operation here gives equal results (lists compared element by
     * element) for equal arguments. Structural equality always satisfies it.
@@ -94,7 +94,7 @@ trait SetOps[A] extends Relatable[A] {
 
     val superSetIsSmaller =
       new Ordering[List[A]] {
-        def compare(x: List[A], y: List[A]): Int = {
+        def compare(x: List[A], y: List[A]): Int =
           // Greedy search mostly compares candidates that are equal, since
           // diffs often commute. For equal x and y, structuralEq's law makes
           // both subset checks below agree, and the sizes are equal, so the
@@ -108,7 +108,6 @@ trait SetOps[A] extends Relatable[A] {
             else if (rBigger && !lBigger) 1
             else java.lang.Integer.compare(x.size, y.size)
           }
-        }
       }
     val normB = clearSubs(branches, Nil)
     given Eq[A] = Eq.instance(equiv)
@@ -142,9 +141,8 @@ trait SetOps[A] extends Relatable[A] {
         lastAdded: Int,
         remainingRounds: Int
     ): List[A] =
-      if (
-        (remainingRounds <= 0) || current.sizeIs > SetOps.CloseMissingLimit
-      ) current
+      if ((remainingRounds <= 0) || current.sizeIs > SetOps.CloseMissingLimit)
+        current
       else {
         val next = greedyMissing(unifyUnion(normalizedBranches ::: current))
         val additional = differenceAll(next, current)

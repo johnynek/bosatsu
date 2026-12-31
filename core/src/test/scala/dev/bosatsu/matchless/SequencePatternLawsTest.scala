@@ -529,13 +529,24 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
     }
   }
 
-  test("raw and optimized matches preserve Unicode boundaries, branch priority and seeded replay") {
+  test(
+    "raw and optimized matches preserve Unicode boundaries, branch priority and seeded replay"
+  ) {
     verify(replay)
   }
 
-  test("character-led runs preserve both captures when literal search cannot apply") {
+  test(
+    "character-led runs preserve both captures when literal search cannot apply"
+  ) {
     import Part.*
-    val arm = List(Span("_"), Item("first"), Fixed('a'), Span("_"), Item("last"), Fixed('b'))
+    val arm = List(
+      Span("_"),
+      Item("first"),
+      Fixed('a'),
+      Span("_"),
+      Item("last"),
+      Fixed('b')
+    )
     val subject = StringUtil.codePoints("x👋a--éb").toVector
     verify(List(Example(subject, List(arm), Nil)))
   }

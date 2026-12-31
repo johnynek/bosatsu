@@ -71,14 +71,15 @@ object HoistInvariantLoopLets {
       b match {
         case And(left, right) =>
           And(recurBool(left), recurBool(right))
-        case v: StringTest[A] => v
+        case v: StringTest[A]      => v
         case SetMut(target, value) =>
           SetMut(target, recurExpr(value))
         case LetBool(arg, value, in) =>
           LetBool(arg, recurExpr(value), recurBool(in))
         case LetMutBool(name, in) =>
           LetMutBool(name, recurBool(in))
-        case Compare(_, _, _, _) | EqualsNat(_, _) | CheckVariantSet(_, _, _, _) | TrueConst =>
+        case Compare(_, _, _, _) | EqualsNat(_, _) |
+            CheckVariantSet(_, _, _, _) | TrueConst =>
           // these hold only cheap expressions, which hold no loops
           b
       }
@@ -109,11 +110,11 @@ object HoistInvariantLoopLets {
         case Always(cond, thenExpr) =>
           rewriteCanonicalRecursionLoop(recurBool(cond), recurExpr(thenExpr))
         case v: StringSlice[A] => v
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           PrevNat(recurExpr(of))
         case Local(_) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) |
-            SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
+            Global(_, _, _) | Literal(_) | CursorZero | MakeEnum(_, _, _) |
+            MakeStruct(_) | SuccNat | ZeroNat | GetEnumElement(_, _, _, _, _) |
             GetStructElement(_, _, _) =>
           ex
       }

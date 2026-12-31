@@ -74,7 +74,8 @@ sealed abstract class Declaration extends Product derives CanEqual {
           // A full-width word such as 0xffff_ffff_ffff_ffffi64
           // prints as -1i64. A leading minus needs grouping before **.
           val lhs = node.left match {
-            case Literal(Lit.Int64(n)) if n < 0 && Operators.isPower(node.op.asString) =>
+            case Literal(Lit.Int64(n))
+                if n < 0 && Operators.isPower(node.op.asString) =>
               Doc.char('(') + left + Doc.char(')')
             case _ => left
           }
@@ -173,7 +174,9 @@ sealed abstract class Declaration extends Product derives CanEqual {
               case MatchBranchHeader.Else =>
                 Doc.text("else")
             }
-            header + Doc.char(':') + branch.body.sepDoc + pid.document(branch.body)
+            header + Doc.char(':') + branch.body.sepDoc + pid.document(
+              branch.body
+            )
           }
         implicit def linesDoc[T: Document]: Document[NonEmptyList[T]] =
           Document.instance { ts =>
@@ -188,8 +191,8 @@ sealed abstract class Declaration extends Product derives CanEqual {
       case m @ Matches(arg, p, guard) =>
         val da = arg match {
           // matches binds tighter than all these
-          case Lambda(_, _) | IfElse(_, _) | ApplyOp(_, _, _) |
-              Match(_, _, _) | Matches(_, _, Some(_)) | Ternary(_, _, _) =>
+          case Lambda(_, _) | IfElse(_, _) | ApplyOp(_, _, _) | Match(_, _, _) |
+              Matches(_, _, Some(_)) | Ternary(_, _, _) =>
             Parens(arg)(using m.region).toDoc
           case _ =>
             arg.toDoc
@@ -198,7 +201,8 @@ sealed abstract class Declaration extends Product derives CanEqual {
         def syntacticGuardParens(g: NonBinding): Boolean =
           g match {
             case Annotation(of, _) => syntacticGuardParens(of)
-            case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) | Ternary(_, _, _) =>
+            case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) |
+                Ternary(_, _, _) =>
               true
             case _ =>
               false
@@ -207,7 +211,7 @@ sealed abstract class Declaration extends Product derives CanEqual {
         @annotation.tailrec
         def guardNeedsParens(g: NonBinding): Boolean =
           g match {
-            case Annotation(of, _) => guardNeedsParens(of)
+            case Annotation(of, _)      => guardNeedsParens(of)
             case Matches(_, _, Some(_)) =>
               true
             case g if syntacticGuardParens(g) =>
@@ -230,7 +234,9 @@ sealed abstract class Declaration extends Product derives CanEqual {
               }
             Doc.text(" if ") + gd
           }
-        da + Doc.text(" matches ") + Document[Pattern.Parsed].document(p) + guardDoc
+        da + Doc.text(" matches ") + Document[Pattern.Parsed].document(
+          p
+        ) + guardDoc
       case Parens(p) =>
         Doc.char('(') + p.toDoc + Doc.char(')')
       case TupleCons(h :: Nil) =>
@@ -303,7 +309,10 @@ sealed abstract class Declaration extends Product derives CanEqual {
         case Apply(fn, args, _)  =>
           (fn :: args).foldLeft(acc)((acc0, d) => loop(d, bound, acc0))
         case op: ApplyOp =>
-          op.foldNames(acc)((term, names) => loop(term, bound, names), !bound(_))
+          op.foldNames(acc)(
+            (term, names) => loop(term, bound, names),
+            !bound(_)
+          )
         case Binding(BindingStatement(n, v, in)) =>
           val acc0 = loop(v, bound, acc)
           val bound1 = bound ++ n.names
@@ -614,8 +623,8 @@ object Declaration {
   object ConditionalMatch {
     def unapply(cond: NonBinding): Option[(Matches, List[TypeRef])] =
       cond match {
-        case m @ Matches(_, _, _)   => Some((m, Nil))
-        case Annotation(of, tpe)    =>
+        case m @ Matches(_, _, _) => Some((m, Nil))
+        case Annotation(of, tpe)  =>
           unapply(of).map { case (m, annots) => (m, tpe :: annots) }
         case Parens(of: NonBinding) => unapply(of)
         case _                      => None
@@ -722,16 +731,17 @@ object Declaration {
             (left, right).mapN { (l, r) =>
               if ((node.op: Bindable) != ident)
                 ApplyOp(l, node.op, r)(using node.opRegion)
-              else ex match {
-                case Var(op1: Identifier.Operator) =>
-                  ApplyOp(l, op1, r)(using node.opRegion)
-                case _ =>
-                  Apply(
-                    ex.replaceRegionsNB(node.opRegion),
-                    NonEmptyList.of(l, r),
-                    ApplyKind.Parens
-                  )(using node.region)
-              }
+              else
+                ex match {
+                  case Var(op1: Identifier.Operator) =>
+                    ApplyOp(l, op1, r)(using node.opRegion)
+                  case _ =>
+                    Apply(
+                      ex.replaceRegionsNB(node.opRegion),
+                      NonEmptyList.of(l, r),
+                      ApplyKind.Parens
+                    )(using node.region)
+                }
             }
           }
         case CommentNB(CommentStatement(msg, Padding(l, nb))) =>
@@ -743,7 +753,7 @@ object Declaration {
             val br1 = ConditionalMatch.unapply(cond) match {
               case Some((m, _)) =>
                 br.traverse(loopScopedDecl(_, m.pattern.names))
-              case None    => br.traverse(loopDec)
+              case None => br.traverse(loopDec)
             }
             (loop(cond), br1).tupled
           }
@@ -753,7 +763,7 @@ object Declaration {
         case Ternary(t, c, f) =>
           val t1 = ConditionalMatch.unapply(c) match {
             case Some((m, _)) => loopScopedNB(t, m.pattern.names)
-            case None    => loop(t)
+            case None         => loop(t)
           }
           (t1, loop(c), loop(f)).mapN(Ternary(_, _, _))
         case Lambda(args, body) =>
@@ -979,7 +989,7 @@ object Declaration {
           )
         case Lambda(args, body) =>
           Lambda(args, body.replaceRegions(r))(using r)
-        case l: Literal                => new Literal(l.lit)(r, l.hasLeadingMinus)
+        case l: Literal => new Literal(l.lit)(r, l.hasLeadingMinus)
         case Match(rec, arg, branches) =>
           Match(
             rec,
@@ -1147,7 +1157,8 @@ object Declaration {
       left: NonBinding,
       op: Identifier.Operator,
       right: NonBinding
-  )(using val opRegion: Region) extends NonBinding {
+  )(using val opRegion: Region)
+      extends NonBinding {
     val region = left.region + right.region
 
     def opVar: Var = Var(op)(using opRegion)
@@ -1263,7 +1274,7 @@ object Declaration {
       header match {
         case MatchBranchHeader.Case(_, guard) => guard
         case MatchBranchHeader.If(guard)      => Some(guard)
-        case MatchBranchHeader.Else          => None
+        case MatchBranchHeader.Else           => None
       }
   }
 
@@ -1293,8 +1304,7 @@ object Declaration {
       extends NonBinding
   case class TupleCons(items: List[NonBinding])(using val region: Region)
       extends NonBinding
-  case class Var(name: Identifier)(using val region: Region)
-      extends NonBinding
+  case class Var(name: Identifier)(using val region: Region) extends NonBinding
 
   /** This represents code like: Foo { bar: 12 }
     */
@@ -1329,17 +1339,19 @@ object Declaration {
   case class DictDecl(
       list: ListLang[KVPair, NonBinding, Pattern.Parsed],
       updateFrom: Option[NonBinding]
-  )(implicit val region: Region) extends NonBinding
+  )(implicit val region: Region)
+      extends NonBinding
 
   /** Here are set constructors and comprehensions, such as `{a, b}` and `{f(x)
     * for x in xs}`. As in DictDecl, updateFrom is the trailing `..base` that
-    * the items are added to. A set literal has at least one item, because
-    * `{}` is a DictDecl.
+    * the items are added to. A set literal has at least one item, because `{}`
+    * is a DictDecl.
     */
   case class SetDecl(
       list: ListLang.NonEmpty[Id, NonBinding, Pattern.Parsed],
       updateFrom: Option[NonBinding]
-  )(implicit val region: Region) extends NonBinding
+  )(implicit val region: Region)
+      extends NonBinding
 
   private def matchHeaderKeyword(keyword: String): P[Unit] =
     // Backtrack only at keyword boundary so `loop(...)` stays a normal
@@ -1594,7 +1606,8 @@ object Declaration {
       }
 
     val caseHeader: Indy[(Region, MatchBranchHeader)] = Indy { indent =>
-      val pattern = (P.string("case") *> spaces).with1 *> Pattern.matchParser.region
+      val pattern =
+        (P.string("case") *> spaces).with1 *> Pattern.matchParser.region
       val guard = ((spaces *> keySpace("if")).backtrack *> arg(indent)).?
       (pattern ~ guard).map { case ((region, pat), cond) =>
         (region, MatchBranchHeader.Case(pat, cond))
@@ -1643,7 +1656,9 @@ object Declaration {
       // Keep `loop` contextual in declaration position:
       // - `loop = ...` should remain a normal binding
       // - malformed recursion headers should commit once the header is chosen
-      ((((matchKindParser <* spaces).soft <* P.not(P.char('='))) ~ arg(indent)) <* maybeSpace)
+      ((((matchKindParser <* spaces).soft <* P.not(P.char('='))) ~ arg(
+        indent
+      )) <* maybeSpace)
     }
     Indy { indent =>
       // An inline match shares the enclosing indentation, where a following
@@ -1807,12 +1822,14 @@ object Declaration {
       .bracesParser(p, src, Pattern.bindParser)
       .region
       .map {
-        case (r, (ListLang.Braces.OfDict(l), base)) => DictDecl(l, base)(using r)
-        case (r, (ListLang.Braces.OfSet(l), base))  => SetDecl(l, base)(using r)
+        case (r, (ListLang.Braces.OfDict(l), base)) =>
+          DictDecl(l, base)(using r)
+        case (r, (ListLang.Braces.OfSet(l), base)) => SetDecl(l, base)(using r)
       }
 
   val lits: P[Literal] = {
-    val literal = Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser
+    val literal =
+      Lit.float64Parser.backtrack | Lit.integerParser | Lit.codePointParser
     (P.char('-').peek.?.with1 ~ literal).region.map { case (r, (minus, l)) =>
       new Literal(l)(r, minus.isDefined)
     }
@@ -2023,7 +2040,8 @@ object Declaration {
           def stripsSyntacticGuardParens(g: NonBinding): Boolean =
             g match {
               case Annotation(of, _) => stripsSyntacticGuardParens(of)
-              case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) | Ternary(_, _, _) =>
+              case Lambda(_, _) | IfElse(_, _) | Match(_, _, _) |
+                  Ternary(_, _, _) =>
                 true
               case _ =>
                 false
@@ -2031,7 +2049,8 @@ object Declaration {
 
           def stripSyntacticGuardParens(g: NonBinding): NonBinding =
             g match {
-              case Parens(inner: NonBinding) if stripsSyntacticGuardParens(inner) =>
+              case Parens(inner: NonBinding)
+                  if stripsSyntacticGuardParens(inner) =>
                 inner
               case _ =>
                 g
@@ -2066,7 +2085,9 @@ object Declaration {
         // now parse an operator apply
         def postOperators(nb: P[NonBinding]): P[NonBinding] = {
           val ops =
-            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.infixOps1(nb))
+            maybeSpace.with1.soft *> ((!bindOp).with1 *> Operators.infixOps1(
+              nb
+            ))
           nb.maybeAp(ops)
         }
 
@@ -2093,7 +2114,7 @@ object Declaration {
               Right { (trueCase: NonBinding) =>
                 Ternary(trueCase, cond, falseCase)
               }
-            }
+          }
           val repair: P[Unit => (NonBinding => NonBinding)] =
             P.failWith("composed ternary expressions require parentheses")
 

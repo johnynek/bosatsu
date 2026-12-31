@@ -48,8 +48,9 @@ class LinearBoundsZ3Test extends Z3BatchSuite {
       Z3Oracle.Question(goal, facts.toVector, varNames, Vector.empty)
     }
     val answers = Z3Oracle.answers(questions.toVector)
-    Prop.all(cases.zip(questions).zip(answers).map { case (((facts, goal), question), answer) =>
-      agreesWithZ3(facts, goal, question, answer)
+    Prop.all(cases.zip(questions).zip(answers).map {
+      case (((facts, goal), question), answer) =>
+        agreesWithZ3(facts, goal, question, answer)
     }*)
   }
 
@@ -59,7 +60,10 @@ class LinearBoundsZ3Test extends Z3BatchSuite {
 
   property("every goal pathImplies proves, z3 proves too") {
     val proves = (goal: BoolExpr, facts: List[BoolExpr]) =>
-      pathImplies(normalizeBoolForSolver(goal), facts.map(normalizeBoolForSolver))
+      pathImplies(
+        normalizeBoolForSolver(goal),
+        facts.map(normalizeBoolForSolver)
+      )
     forAllNoShrink(provedCases(proves))(allAgreeWithZ3)
   }
 }

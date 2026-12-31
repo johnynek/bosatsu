@@ -233,7 +233,7 @@ object Syntax {
       (values, rec, params, body) => {
         val captures = values.map {
           case c @ (Local(_) | LocalAnon(_)) => c
-          case value =>
+          case value                         =>
             val idx = operands.length
             operands += value
             ClosureSlot(idx)
@@ -334,7 +334,7 @@ object Syntax {
     }
 
   private def literal(l: Lit)(using Quotes): Q[Lit] = l match {
-    case Lit.Int64(n) => '{ Lit.Int64(${ Q(n) }) }
+    case Lit.Int64(n)                        => '{ Lit.Int64(${ Q(n) }) }
     case Lit.Integer(n) if n.bitLength <= 63 =>
       '{ Lit.Integer(${ Q(n.longValue) }) }
     case Lit.Integer(n) => '{ Lit.Integer(${ Q(BigInt(n)) }.bigInteger) }
@@ -344,13 +344,19 @@ object Syntax {
       '{ Lit.Float64.fromRawLongBits(${ Q(f.toRawLongBits) }) }
   }
 
-  private def domain(d: BuiltinCompareDomain)(using Quotes): Q[BuiltinCompareDomain] =
+  private def domain(
+      d: BuiltinCompareDomain
+  )(using Quotes): Q[BuiltinCompareDomain] =
     d match {
       case BuiltinCompareDomain.IntDomain => '{ BuiltinCompareDomain.IntDomain }
-      case BuiltinCompareDomain.Int64Domain => '{ BuiltinCompareDomain.Int64Domain }
-      case BuiltinCompareDomain.Float64Domain => '{ BuiltinCompareDomain.Float64Domain }
-      case BuiltinCompareDomain.StringDomain => '{ BuiltinCompareDomain.StringDomain }
-      case BuiltinCompareDomain.CharDomain => '{ BuiltinCompareDomain.CharDomain }
+      case BuiltinCompareDomain.Int64Domain =>
+        '{ BuiltinCompareDomain.Int64Domain }
+      case BuiltinCompareDomain.Float64Domain =>
+        '{ BuiltinCompareDomain.Float64Domain }
+      case BuiltinCompareDomain.StringDomain =>
+        '{ BuiltinCompareDomain.StringDomain }
+      case BuiltinCompareDomain.CharDomain =>
+        '{ BuiltinCompareDomain.CharDomain }
     }
 
   private def rel(r: CompareRel)(using Quotes): Q[CompareRel] = r match {
@@ -452,9 +458,12 @@ object Syntax {
       case MakeStruct(n)              => '{ MakeStruct(${ Q(n) }) }
       case MakeEnum(tag, n, fam)      =>
         '{ MakeEnum(${ Q(tag) }, ${ Q(n) }, ${ Q(fam) }) }
-      case ZeroNat      => '{ ZeroNat }
-      case SuccNat      => '{ SuccNat }
-      case StringSlice(s, i, end) => '{ StringSlice(${cheap(s)}, ${cheap(i)}, ${option(end.map(cheap))}) }
+      case ZeroNat                => '{ ZeroNat }
+      case SuccNat                => '{ SuccNat }
+      case StringSlice(s, i, end) =>
+        '{
+          StringSlice(${ cheap(s) }, ${ cheap(i) }, ${ option(end.map(cheap)) })
+        }
       case PrevNat(x)   => '{ PrevNat(${ expr(x) }) }
       case App(f, args) => '{ App(${ expr(f) }, ${ nel(args.map(expr)) }) }
       case Lambda(captures, rec, params, body) =>
@@ -493,8 +502,12 @@ object Syntax {
     private def boolNode(b: BoolExpr[In]): Q[BoolExpr[A]] = b match {
       // A real (true? $x) also has this shape. Only a predicate splice
       // replaces the entire check, while an expression replaces its operand.
-      case CheckVariantSet(Global(Spliced(arg), _, _), NonEmptyList(1, Nil), None, List(0, 0))
-          if arg.isExprOf[BoolExpr[A]] =>
+      case CheckVariantSet(
+            Global(Spliced(arg), _, _),
+            NonEmptyList(1, Nil),
+            None,
+            List(0, 0)
+          ) if arg.isExprOf[BoolExpr[A]] =>
         arg.asExprOf[BoolExpr[A]]
       case TrueConst           => '{ TrueConst }
       case Compare(d, x, r, y) =>
@@ -514,21 +527,38 @@ object Syntax {
             ${ Q(fam) }
           )
         }
-      case And(l, r)               => '{ And(${ bool(l) }, ${ bool(r) }) }
+      case And(l, r) => '{ And(${ bool(l) }, ${ bool(r) }) }
       case StringNext(mode, s, i, ch, end) =>
         val step = mode match {
           case StringNextMode.Advance    => '{ StringNextMode.Advance }
           case StringNextMode.RequireEnd => '{ StringNextMode.RequireEnd }
         }
-        '{ StringNext($step, ${cheap(s)}, ${cheap(i)}, ${option(ch.map(cell))}, ${option(end.map(cell))}) }
+        '{
+          StringNext(
+            $step,
+            ${ cheap(s) },
+            ${ cheap(i) },
+            ${ option(ch.map(cell)) },
+            ${ option(end.map(cell)) }
+          )
+        }
       case StringFind(mode, s, i, limit, lit, start, end) =>
         val anchor = mode match {
           case StringFindMode.Prefix   => '{ StringFindMode.Prefix }
           case StringFindMode.Suffix   => '{ StringFindMode.Suffix }
           case StringFindMode.Anywhere => '{ StringFindMode.Anywhere }
         }
-        '{ StringFind($anchor, ${cheap(s)}, ${cheap(i)}, ${option(limit.map(cheap))}, ${Q(lit)},
-            ${option(start.map(cell))}, ${option(end.map(cell))}) }
+        '{
+          StringFind(
+            $anchor,
+            ${ cheap(s) },
+            ${ cheap(i) },
+            ${ option(limit.map(cheap)) },
+            ${ Q(lit) },
+            ${ option(start.map(cell)) },
+            ${ option(end.map(cell)) }
+          )
+        }
       case SetMut(m, x)            => '{ SetMut(${ cell(m) }, ${ expr(x) }) }
       case LetBool(b, value, body) =>
         '{ LetBool(${ binder(b) }, ${ expr(value) }, ${ bool(body) }) }

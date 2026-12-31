@@ -110,7 +110,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
   private def cursor(depth: Int): Gen[CheapExpr[A]] =
     pick(cheapRoots(depth)).map {
       case Literal(_) => CursorZero
-      case ref                     => ref
+      case ref        => ref
     }
 
   private val constructors: List[(String, Gen[Expr[A]])] = List(
@@ -197,11 +197,12 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
         (a, b) <- outputs
       } yield StringNext(mode, s, i, a, b)),
       "TrueConst" -> Gen.const(TrueConst),
-      "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare.literal(
-        x,
-        op,
-        l
-      )),
+      "literal comparison" -> (for { x <- c; op <- rel; l <- lit } yield Compare
+        .literal(
+          x,
+          op,
+          l
+        )),
       "Compare" -> (for {
         domain <- Gen.oneOf(BuiltinCompareDomain.values.toList)
         (l, op, r) <- two

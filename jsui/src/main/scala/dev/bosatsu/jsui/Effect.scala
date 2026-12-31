@@ -8,8 +8,8 @@ import dev.bosatsu.MemoryMain
   */
 enum Effect derives CanEqual {
 
-  /** One change to what is saved, as [[Storage.commit]] makes it: a write
-    * that fails stops the ones after it, and is answered with
+  /** One change to what is saved, as [[Storage.commit]] makes it: a write that
+    * fails stops the ones after it, and is answered with
     * [[Action.StorageFailed]].
     */
   case Save(writes: NonEmptyList[Storage.Write])

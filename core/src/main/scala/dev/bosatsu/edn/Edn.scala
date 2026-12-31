@@ -29,8 +29,10 @@ object Edn {
       node match {
         case EList(xs)   => pending = xs ::: pending
         case EVector(xs) => pending = xs ::: pending
-        case EMap(kvs) =>
-          kvs.reverseIterator.foreach { case (k, v) => pending = k :: v :: pending }
+        case EMap(kvs)   =>
+          kvs.reverseIterator.foreach { case (k, v) =>
+            pending = k :: v :: pending
+          }
         case _ => ()
       }
       node
@@ -40,15 +42,15 @@ object Edn {
   given Hash[Edn] with {
     def eqv(left: Edn, right: Edn): Boolean =
       preorder(left).corresponds(preorder(right)) {
-        case (EList(xs), EList(ys))     => xs.length == ys.length
-        case (EVector(xs), EVector(ys)) => xs.length == ys.length
-        case (EMap(xs), EMap(ys))       => xs.length == ys.length
-        case (EString(a), EString(b))   => a == b
-        case (ESymbol(a), ESymbol(b))   => a == b
-        case (EKeyword(a), EKeyword(b)) => a == b
-        case (EBool(a), EBool(b))       => a == b
+        case (EList(xs), EList(ys))       => xs.length == ys.length
+        case (EVector(xs), EVector(ys))   => xs.length == ys.length
+        case (EMap(xs), EMap(ys))         => xs.length == ys.length
+        case (EString(a), EString(b))     => a == b
+        case (ESymbol(a), ESymbol(b))     => a == b
+        case (EKeyword(a), EKeyword(b))   => a == b
+        case (EBool(a), EBool(b))         => a == b
         case (_: ENil.type, _: ENil.type) => true
-        case _ => false
+        case _                            => false
       }
 
     def hash(root: Edn): Int = {
@@ -163,13 +165,13 @@ object Edn {
   private def escapeEdnString(str: String): String = {
     val sb = new java.lang.StringBuilder(str.length)
     str.foreach {
-      case '"'  => sb.append("\\\"")
-      case '\\' => sb.append("\\\\")
-      case '\n' => sb.append("\\n")
-      case '\r' => sb.append("\\r")
-      case '\t' => sb.append("\\t")
-      case '\b' => sb.append("\\b")
-      case '\f' => sb.append("\\f")
+      case '"'                            => sb.append("\\\"")
+      case '\\'                           => sb.append("\\\\")
+      case '\n'                           => sb.append("\\n")
+      case '\r'                           => sb.append("\\r")
+      case '\t'                           => sb.append("\\t")
+      case '\b'                           => sb.append("\\b")
+      case '\f'                           => sb.append("\\f")
       case c if Character.isISOControl(c) =>
         sb.append(f"\\u${c.toInt}%04x")
       case c =>
@@ -203,8 +205,12 @@ object Edn {
       node match {
         case EList(items)   => group('(', ')', items)
         case EVector(items) => group('[', ']', items)
-        case EMap(items) =>
-          group('{', '}', items.flatMap { case (key, value) => key :: value :: Nil })
+        case EMap(items)    =>
+          group(
+            '{',
+            '}',
+            items.flatMap { case (key, value) => key :: value :: Nil }
+          )
         case c: Char   => out.append(c): Unit
         case atom: Edn => out.append(docOf(atom, 0).render(80)): Unit
       }
@@ -215,11 +221,11 @@ object Edn {
 
   private def docOf(edn: Edn, depth: Int): Doc =
     edn match {
-      case _: ENil.type   => Doc.text("nil")
-      case EBool(true)    => Doc.text("true")
-      case EBool(false)   => Doc.text("false")
-      case EString(value) => renderString(value)
-      case ESymbol(value) => Doc.text(value)
+      case _: ENil.type    => Doc.text("nil")
+      case EBool(true)     => Doc.text("true")
+      case EBool(false)    => Doc.text("false")
+      case EString(value)  => renderString(value)
+      case ESymbol(value)  => Doc.text(value)
       case EKeyword(value) =>
         Doc.char(':') + Doc.text(value)
       case _ if depth >= MaxPrettyDepth =>

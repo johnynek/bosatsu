@@ -35,7 +35,9 @@ object InferPhases {
           compileOptions: CompileOptions
       ): Package.Inferred = {
         val lowered =
-          if (compileOptions.enables(CompileOptions.TypedPass.LoopRecurLowering)) {
+          if (
+            compileOptions.enables(CompileOptions.TypedPass.LoopRecurLowering)
+          ) {
             val loweredProgram =
               TypedExprLoopRecurLowering.lowerProgram(pack.program._1)
             pack.copy(program = (loweredProgram, pack.program._2))
@@ -49,7 +51,9 @@ object InferPhases {
             // A pattern can match an imported constructor, and the
             // normalizer reads that constructor's field types.
             val fullTypeEnv =
-              Referant.importedTypeEnv(lowered.imports)(_.name) ++ loweredProgram.types
+              Referant.importedTypeEnv(lowered.imports)(
+                _.name
+              ) ++ loweredProgram.types
             lowered.copy(program =
               (
                 TypedExprNormalization.normalizeProgram(

@@ -25,21 +25,20 @@ object InlineBenefitModel {
   )
 
   /** @param makesClosureStatic
-    *   the callee creates a closure that captures nothing but arguments
-    *   which at this call site are literals, globals, or closed values that
-    *   the closure can take in without copying much code (see
+    *   the callee creates a closure that captures nothing but arguments which
+    *   at this call site are literals, globals, or closed values that the
+    *   closure can take in without copying much code (see
     *   matchless.ClosedValue.movesCheaply), so the caller could create it
     *   without allocating if the call were inlined
     * @param movesLambdaIntoClosure
-    *   the callee only calls one of its parameters, from inside a closure
-    *   that it creates (and perhaps directly as well), and the argument
-    *   at this call site is a lambda with captures that such a closure can
-    *   take in (see matchless.CalledLambda). The call creates that lambda
-    *   and the callee creates its closure around it. If the call were
-    *   inlined the caller would not create the lambda, and a call of the
-    *   closure would no longer make a second indirect call. A callee that
-    *   uses the parameter in any other way does not count: it would still
-    *   need the lambda as a value.
+    *   the callee only calls one of its parameters, from inside a closure that
+    *   it creates (and perhaps directly as well), and the argument at this call
+    *   site is a lambda with captures that such a closure can take in (see
+    *   matchless.CalledLambda). The call creates that lambda and the callee
+    *   creates its closure around it. If the call were inlined the caller would
+    *   not create the lambda, and a call of the closure would no longer make a
+    *   second indirect call. A callee that uses the parameter in any other way
+    *   does not count: it would still need the lambda as a value.
     */
   final case class CallSiteSummary(
       calleeWeight: Int,
@@ -52,8 +51,8 @@ object InlineBenefitModel {
   ) {
     def allArgsCheap: Boolean = args.forall(_.isCheap)
 
-    /** Inlining this call takes away a closure allocation that happens on
-      * every evaluation of the call, whatever else is inlined.
+    /** Inlining this call takes away a closure allocation that happens on every
+      * evaluation of the call, whatever else is inlined.
       */
     def savesClosure: Boolean = makesClosureStatic || movesLambdaIntoClosure
   }
@@ -64,7 +63,7 @@ object InlineBenefitModel {
   val MinDefinitionInlineBudget = 12
   val DefinitionInlineBudgetPenaltyDivisor = 64
 
-  def shouldInlineCall(summary: CallSiteSummary): Boolean = {
+  def shouldInlineCall(summary: CallSiteSummary): Boolean =
     if (summary.calleeWeight > MaxCallWeightBudget) false
     else {
       val structuralBenefit =
@@ -117,17 +116,18 @@ object InlineBenefitModel {
           !summary.containsLoopLike &&
           (
             hasArgSpecificPayoff ||
-            (
-              summary.calleeWeight <= TinyCallWeightBudget &&
-              summary.allArgsCheap
-            )
+              (
+                summary.calleeWeight <= TinyCallWeightBudget &&
+                  summary.allArgsCheap
+              )
           )
         ) 2
         else 0
       val followOnArgBenefit =
         if (
           summary.exposesFollowOnReduction &&
-          summary.args.exists(arg => arg.isKnownValue || arg.isKnownDirectCallee)
+          summary.args
+            .exists(arg => arg.isKnownValue || arg.isKnownDirectCallee)
         ) 2
         else 0
       // The callee allocates such a closure each time it reaches it. In
@@ -165,7 +165,6 @@ object InlineBenefitModel {
 
       (score > 0) && (totalBenefit > 0)
     }
-  }
 
   def callInlineBudgetCost(summary: CallSiteSummary): Int = {
     val baseCost =
@@ -183,83 +182,77 @@ object InlineBenefitModel {
     (MaxDefinitionInlineBudget - (exprWeight / DefinitionInlineBudgetPenaltyDivisor))
       .max(MinDefinitionInlineBudget)
 
-  /** The weight of the callees that a definition of this weight may copy
-    * in for calls with savesClosure, beyond its ordinary budget.
+  /** The weight of the callees that a definition of this weight may copy in for
+    * calls with savesClosure, beyond its ordinary budget.
     *
-    * The ordinary budget is a constant at most, and it falls as the
-    * definition gets larger. The number of these calls rises with it: a
-    * list of thirty properties, each `forall_Prop(rand, name, fn)` with
-    * static arguments, has thirty, and each saves its own allocation
-    * whatever happens to the others. The same holds of thirty calls of a
-    * wrapper such as `map(prog, x -> f(x, n))`, each with a function that
-    * captures a local. A constant pays for the first few
-    * (four of them at weight 32 in a definition of weight 1,280 or more)
-    * and leaves the rest allocating. Charging each call less only moves
-    * that number, unless the charge is nothing, and then nothing limits
-    * the copies. So the limit has to rise with the definition.
+    * The ordinary budget is a constant at most, and it falls as the definition
+    * gets larger. The number of these calls rises with it: a list of thirty
+    * properties, each `forall_Prop(rand, name, fn)` with static arguments, has
+    * thirty, and each saves its own allocation whatever happens to the others.
+    * The same holds of thirty calls of a wrapper such as
+    * `map(prog, x -> f(x, n))`, each with a function that captures a local. A
+    * constant pays for the first few (four of them at weight 32 in a definition
+    * of weight 1,280 or more) and leaves the rest allocating. Charging each
+    * call less only moves that number, unless the charge is nothing, and then
+    * nothing limits the copies. So the limit has to rise with the definition.
     *
-    * It rises with the weight and not with the number of such calls,
-    * because an allowance of so much for each call would not limit the
-    * definition: one made of calls of weight 6 to a callee of weight 79
-    * could become thirteen times larger. With the weight as the limit,
-    * what these calls copy in on the allowance weighs no more than the
-    * definition did, and where they are that dense only some of them
-    * are inlined.
+    * It rises with the weight and not with the number of such calls, because an
+    * allowance of so much for each call would not limit the definition: one
+    * made of calls of weight 6 to a callee of weight 79 could become thirteen
+    * times larger. With the weight as the limit, what these calls copy in on
+    * the allowance weighs no more than the definition did, and where they are
+    * that dense only some of them are inlined.
     *
-    * Half the weight is too little for the library as it was when this
-    * was added: of the 92 such calls in test_workspace that the ordinary
-    * budget refused, 9 stayed refused.
+    * Half the weight is too little for the library as it was when this was
+    * added: of the 92 such calls in test_workspace that the ordinary budget
+    * refused, 9 stayed refused.
     */
   def definitionSavedClosureAllowance(exprWeight: Int): Int =
     exprWeight
 
   /** What one definition may still spend on inlining calls.
     *
-    * Inlining a call puts one copy of the callee's body in place of the
-    * call, and the weight of those copies is what this limits. (The
-    * arguments were in the definition already. Whether one may be
-    * written at more than one use is decided apart from the budget, in
-    * matchless.GlobalInlining.shouldInline.) For the calls that
-    * callInlineBudgetCost charges, in a definition of weight w before
-    * inlining:
+    * Inlining a call puts one copy of the callee's body in place of the call,
+    * and the weight of those copies is what this limits. (The arguments were in
+    * the definition already. Whether one may be written at more than one use is
+    * decided apart from the budget, in matchless.GlobalInlining.shouldInline.)
+    * For the calls that callInlineBudgetCost charges, in a definition of weight
+    * w before inlining:
     *
-    *   - Bodies paid from `ordinary` weigh at most
-    *     TinyCallWeightBudget * MaxDefinitionInlineBudget = 640 together.
-    *     A unit pays for at most 20 of weight: a body over
-    *     TinyCallWeightBudget costs more than a twelfth of its weight,
-    *     and a smaller one that is charged costs at least 1.
-    *   - Bodies paid from `savedClosureWeight` weigh at most w together,
-    *     since each costs its weight.
+    *   - Bodies paid from `ordinary` weigh at most TinyCallWeightBudget *
+    *     MaxDefinitionInlineBudget = 640 together. A unit pays for at most 20
+    *     of weight: a body over TinyCallWeightBudget costs more than a twelfth
+    *     of its weight, and a smaller one that is charged costs at least 1.
+    *   - Bodies paid from `savedClosureWeight` weigh at most w together, since
+    *     each costs its weight.
     *
     * So the charged bodies weigh at most w + 640, and each one at most
     * MaxCallWeightBudget, the limit of shouldInlineCall.
     *
-    * Not limited here, as before: the calls that cost nothing (a body of
-    * at most TinyCallWeightBudget with no loop and no branch to expose),
-    * and what the later cleanup does with the arguments. That cleanup
-    * copies the code of a function argument, closed or with captures,
-    * only under the limit of matchless.ClosedValue.mayCopy. A larger one
-    * moves to its one use.
+    * Not limited here, as before: the calls that cost nothing (a body of at
+    * most TinyCallWeightBudget with no loop and no branch to expose), and what
+    * the later cleanup does with the arguments. That cleanup copies the code of
+    * a function argument, closed or with captures, only under the limit of
+    * matchless.ClosedValue.mayCopy. A larger one moves to its one use.
     *
     * @param ordinary
     *   what is left of definitionInlineBudget, in the units of
     *   callInlineBudgetCost. Any call may spend it.
     * @param savedClosureWeight
-    *   what is left of definitionSavedClosureAllowance, in units of
-    *   callee weight. Only a call with savesClosure may spend it.
+    *   what is left of definitionSavedClosureAllowance, in units of callee
+    *   weight. Only a call with savesClosure may spend it.
     */
   final case class InlineBudget(ordinary: Int, savedClosureWeight: Int) {
 
-    /** The budget once this call is inlined, or None if nothing here can
-      * pay for it. This decides only the limits: whether the call is
-      * worth inlining at all is shouldInlineCall.
+    /** The budget once this call is inlined, or None if nothing here can pay
+      * for it. This decides only the limits: whether the call is worth inlining
+      * at all is shouldInlineCall.
       *
-      * A call that saves a closure spends its own allowance
-      * first, so that these calls do not use up the ordinary budget,
-      * which is all that the other calls have. When the allowance cannot
-      * pay, because the definition is small beside the callee, such a
-      * call is charged like any other. So a small definition inlines
-      * what it would without the allowance.
+      * A call that saves a closure spends its own allowance first, so that
+      * these calls do not use up the ordinary budget, which is all that the
+      * other calls have. When the allowance cannot pay, because the definition
+      * is small beside the callee, such a call is charged like any other. So a
+      * small definition inlines what it would without the allowance.
       */
     def pay(summary: CallSiteSummary): Option[InlineBudget] = {
       val cost = callInlineBudgetCost(summary)
@@ -270,7 +263,9 @@ object InlineBenefitModel {
         summary.savesClosure &&
         (summary.calleeWeight <= savedClosureWeight)
       )
-        Some(copy(savedClosureWeight = savedClosureWeight - summary.calleeWeight))
+        Some(
+          copy(savedClosureWeight = savedClosureWeight - summary.calleeWeight)
+        )
       else if (cost <= ordinary) Some(copy(ordinary = ordinary - cost))
       else None
     }
@@ -278,8 +273,8 @@ object InlineBenefitModel {
 
   object InlineBudget {
 
-    /** The budget of a definition of this weight, before any call in it
-      * is inlined.
+    /** The budget of a definition of this weight, before any call in it is
+      * inlined.
       */
     def forDefinition(exprWeight: Int): InlineBudget =
       InlineBudget(

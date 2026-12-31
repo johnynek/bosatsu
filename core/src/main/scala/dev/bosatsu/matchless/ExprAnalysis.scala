@@ -37,15 +37,13 @@ object ExprAnalysis {
         case If(cond, thenExpr, elseExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr) + loopExpr(elseExpr)
         case SwitchVariant(on, _, cases, default) =>
-          1 + loopExpr(on) + cases.iterator
-            .map { case (_, branch) =>
-              loopExpr(branch)
-            }
-            .sum + default.fold(0)(loopExpr)
+          1 + loopExpr(on) + cases.iterator.map { case (_, branch) =>
+            loopExpr(branch)
+          }.sum + default.fold(0)(loopExpr)
         case Always(cond, thenExpr) =>
           1 + loopBool(cond) + loopExpr(thenExpr)
         case s: StringSlice[A] => 1 + s.inputs.size
-        case PrevNat(of) =>
+        case PrevNat(of)       =>
           1 + loopExpr(of)
         case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
             SuccNat =>
@@ -77,8 +75,8 @@ object ExprAnalysis {
   }
 
   /** Cost estimate for inlining and loop hoisting. This includes some
-    * computations outside CheapExpr, such as a single predecessor step.
-    * Check Expr.isStable separately before moving work across writes.
+    * computations outside CheapExpr, such as a single predecessor step. Check
+    * Expr.isStable separately before moving work across writes.
     */
   def isTriviallyCheap[A](value: Expr[A]): Boolean =
     value match {
@@ -87,16 +85,16 @@ object ExprAnalysis {
       // A decrement of an existing operand is usually cheap even on
       // backends that may allocate the result.
       case PrevNat(_: CheapExpr[A]) => true
-      case cons: ConsExpr =>
+      case cons: ConsExpr           =>
         cons.arity == 0
       case _ =>
         false
     }
 
-  /** Find callees whose dispatch can be prepared once on entry to a loop.
-    * Pass only mutable cells known to be initialized before the loop. Use
-    * the resulting predicate for calls in this loop, outside nested lambda
-    * bodies. Their parameters and closure slots have their own scope.
+  /** Find callees whose dispatch can be prepared once on entry to a loop. Pass
+    * only mutable cells known to be initialized before the loop. Use the
+    * resulting predicate for calls in this loop, outside nested lambda bodies.
+    * Their parameters and closure slots have their own scope.
     */
   def stableLoopCallees[A](
       loop: Expr[A],
@@ -113,13 +111,14 @@ object ExprAnalysis {
       case (acc, _)                   => acc
     }
 
-    (fn: Expr[A]) => fn match {
-      case m: LocalAnonMut => initialized(m) && !excluded(m)
-      case name: Local     => !excluded(name)
-      case anon: LocalAnon => !excluded(anon)
-      case ClosureSlot(_) | Global(_, _, _) => true
-      case _ => false
-    }
+    (fn: Expr[A]) =>
+      fn match {
+        case m: LocalAnonMut                  => initialized(m) && !excluded(m)
+        case name: Local                      => !excluded(name)
+        case anon: LocalAnon                  => !excluded(anon)
+        case ClosureSlot(_) | Global(_, _, _) => true
+        case _                                => false
+      }
   }
 
   def allNames[A](expr: Expr[A]): Set[Bindable] = {
@@ -156,13 +155,13 @@ object ExprAnalysis {
         case SwitchVariant(on, _, cases, default) =>
           val acc0 = loopCheap(on, acc)
           val acc1 = default.fold(acc0)(loopExpr(_, acc0))
-          cases.foldLeft(acc1) {
-            case (accN, (_, branch)) =>
-              loopExpr(branch, accN)
+          cases.foldLeft(acc1) { case (accN, (_, branch)) =>
+            loopExpr(branch, accN)
           }
         case Always(cond, thenExpr) =>
           loopExpr(thenExpr, loopBool(cond, acc))
-        case s: StringSlice[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
+        case s: StringSlice[A] =>
+          s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
         case PrevNat(of) =>
           loopExpr(of, acc)
         case Local(name) =>
@@ -174,8 +173,8 @@ object ExprAnalysis {
         case gs: GetStructElement[?] =>
           loopCheap(gs.arg, acc)
         case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Literal(_) |
-            CursorZero |
-            MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
+            CursorZero | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
+            ZeroNat =>
           acc
       }
 
@@ -192,7 +191,8 @@ object ExprAnalysis {
           loopBool(right, loopBool(left, acc))
         case CheckVariantSet(expr, _, _, _) =>
           loopCheap(expr, acc)
-        case s: StringTest[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
+        case s: StringTest[A] =>
+          s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
         case SetMut(_, value) =>
           loopExpr(value, acc)
         case TrueConst =>

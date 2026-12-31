@@ -2,7 +2,11 @@ package external {
   import cats.Order
   import dev.bosatsu.{Identifier, Par, TestUtils}
   import dev.bosatsu.matchless._
-  import dev.bosatsu.matchless.ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds, foldNodes}
+  import dev.bosatsu.matchless.ExprTraversal.{
+    allLocalAnonIds,
+    allLocalAnonMutIds,
+    foldNodes
+  }
 
   // Compile these assertions with the same access as a published backend.
   abstract class StringLoopChecks extends munit.FunSuite {
@@ -27,13 +31,15 @@ def dots(rest: String, n: Int) -> (Int, String):
             assert(allLocalAnonIds(body).nonEmpty)
             assertEquals(allLocalAnonMutIds(fold.finish), Set(fold.state.ident))
 
-            val char = fold.char.getOrElse(fail("expected a code point binding"))
+            val char =
+              fold.char.getOrElse(fail("expected a code point binding"))
             val predicate: ExprOrBool[Unit] =
-              StringLoop.countWhen(fold.state, fold.update)
+              StringLoop
+                .countWhen(fold.state, fold.update)
                 .getOrElse(fail("expected a conditional count"))
             val names = foldNodes(predicate, Set.empty[Identifier.Bindable]) {
               case (acc, Local(name)) => acc + name
-              case (acc, _)                     => acc
+              case (acc, _)           => acc
             }
             assertEquals(names, Set(char))
           case _ => fail("expected a string fold")

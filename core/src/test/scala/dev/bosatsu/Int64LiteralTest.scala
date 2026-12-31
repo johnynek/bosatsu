@@ -8,7 +8,9 @@ import org.scalacheck.Prop.forAll
 import org.typelevel.paiges.Document
 
 class Int64LiteralTest extends munit.ScalaCheckSuite {
-  property("signed values round-trip as Int64 through source, patterns and both codecs") {
+  property(
+    "signed values round-trip as Int64 through source, patterns and both codecs"
+  ) {
     forAll { (n: Long) =>
       val lit = Lit.Int64(n)
       val text = n.toString + "i64"
@@ -61,15 +63,23 @@ class Int64LiteralTest extends munit.ScalaCheckSuite {
       assertEquals(Lit.parser.parseAll(text), Right(Lit.Int64(n)), text)
     }
     List(
-      "9223372036854775808i64", "-9223372036854775809i64",
-      "0x1_ffff_ffff_ffff_ffffi64", "-0xffff_ffff_ffff_ffffi64",
-      "0i640", "42 i64", "1.0i64", "1e3i64", "0xi64", "1I64"
+      "9223372036854775808i64",
+      "-9223372036854775809i64",
+      "0x1_ffff_ffff_ffff_ffffi64",
+      "-0xffff_ffff_ffff_ffffi64",
+      "0i640",
+      "42 i64",
+      "1.0i64",
+      "1e3i64",
+      "0xi64",
+      "1I64"
     ).foreach(text => assert(Lit.parser.parseAll(text).isLeft, text))
     assertEquals(Lit.parser.parseAll("42"), Right(Lit.Integer(42)))
   }
 
   test("EDN rejects out-of-range Int64 patterns") {
-    val bad = ShowEdn.patternCodec.parse("""(plit (i64 "9223372036854775808"))""")
+    val bad =
+      ShowEdn.patternCodec.parse("""(plit (i64 "9223372036854775808"))""")
     assertEquals(bad, Left("invalid Int64 literal: 9223372036854775808"))
   }
 
@@ -78,15 +88,26 @@ class Int64LiteralTest extends munit.ScalaCheckSuite {
     val max = Lit.Int64(Long.MaxValue)
     val one = Lit.Int64(1)
     val integer = Lit.Integer(1)
-    assert(Lit.semanticEquals(Lit.Int64(-1), Lit.parser.parseAll("0xffffffffffffffffi64").toOption.get))
+    assert(
+      Lit.semanticEquals(
+        Lit.Int64(-1),
+        Lit.parser.parseAll("0xffffffffffffffffi64").toOption.get
+      )
+    )
     assert(!Lit.semanticEquals(integer, one))
     assertEquals(CompareRel.Lt.compareLiterals(min, max), Some(true))
     assertEquals(CompareRel.Eq.compareLiterals(one, integer), None)
-    assertEquals(BuiltinCompareDomain.ofLiteral(one), BuiltinCompareDomain.Int64Domain)
-    val sorted = List[Lit](integer, min, one, max, Lit.Float64.fromDouble(1), Lit.Str("x"))
+    assertEquals(
+      BuiltinCompareDomain.ofLiteral(one),
+      BuiltinCompareDomain.Int64Domain
+    )
+    val sorted =
+      List[Lit](integer, min, one, max, Lit.Float64.fromDouble(1), Lit.Str("x"))
     assertEquals(sorted.reverse.sorted, sorted)
-    sorted.foreach(a => sorted.foreach { b =>
-      assertEquals(Lit.litOrdering.compare(a, b) == 0, Lit.eqLit.eqv(a, b))
-    })
+    sorted.foreach(a =>
+      sorted.foreach { b =>
+        assertEquals(Lit.litOrdering.compare(a, b) == 0, Lit.eqLit.eqv(a, b))
+      }
+    )
   }
 }
