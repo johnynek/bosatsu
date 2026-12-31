@@ -259,12 +259,181 @@ class IntDecideLawsTest extends munit.ScalaCheckSuite {
     )
   }
 
-  test("division by a variable or zero is an unknown") {
+  test("division by zero is an unknown") {
+    // the same one for the same numerator
     assertEquals(implies(Lte(Div(n, c(0)), Div(n, c(0))), Nil), Result.Proved)
-    implies(Gte(Div(n, k), c(0)), List(Gt(n, c(0)), Gt(k, c(0)))) match {
-      case Result.Unknown(Reason.OutsideFragment) => ()
-      case other                                  => fail(s"expected unknown, got $other")
+    assertEquals(implies(EqInt(Mod(n, c(0)), Mod(Add(Vector(n, c(0))), c(0))), Nil), Result.Proved)
+    // and nothing is known of it
+    List(Gte(Div(n, c(0)), c(0)), Gte(Mod(n, c(0)), c(0)), Lte(Mod(n, c(0)), n)).foreach { goal =>
+      assertEquals(implies(goal, List(Gt(n, c(0)))), Result.Unknown(Reason.OutsideFragment))
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Division by a term that isn't a constant
+
+  private def assertNotProved(goal: BoolExpr, facts: BoolExpr*)(using munit.Location): Unit =
+    assertNotEquals(implies(goal, facts.toList), Result.Proved)
+
+  private def neg(e: IntExpr): IntExpr = Sub(Vector(c(0), e))
+  private def abs(e: IntExpr): IntExpr = Ite[SmtSort.IntSort](Gte(e, c(0)), e, neg(e))
+  private def both(l: BoolExpr, r: BoolExpr): BoolExpr = And(Vector(l, r))
+
+  test("mod by a variable is in the range its divisor gives") {
+    val m = Mod(n, k)
+    assertProvedNew(both(Gte(m, c(0)), Lt(m, k)), Gt(k, c(0)))
+    assertProvedNew(both(Gte(m, c(0)), Lt(m, neg(k))), Lt(k, c(0)))
+    assertProvedNew(both(Gte(m, c(0)), Lt(m, abs(k))), Not(EqInt(k, c(0))))
+    // the divisor can be any term
+    val d = Add(Vector(k, step))
+    assertProvedNew(Lt(Mod(n, d), d), Gt(d, c(0)))
+    // SMT-LIB doesn't say what mod by zero is
+    assertNotProved(Gte(m, c(0)))
+    assertNotProved(Lt(m, abs(k)))
+    // and the range is all there is: k - 1 is a remainder
+    assertNotProved(Lt(m, Sub(Vector(k, c(1)))), Gt(k, c(0)))
+    assertNotProved(Gt(m, c(0)), Gt(k, c(0)))
+  }
+
+  test("Euclid's algorithm: the obligations of gcd(k, n mod_Int k), recursing on k") {
+    val r = bosatsuMod(n, k)
+    assertProvedNew(Gte(r, c(0)), Gt(k, c(0)))
+    assertProvedNew(Lt(r, k), Gt(k, c(0)))
+    // six times the work they need, which is 1/600 of the default limit
+    assertEquals(IntDecide.implies(Gte(r, c(0)), List(Gt(k, c(0))), 2000), Result.Proved)
+    assertEquals(IntDecide.implies(Lt(r, k), List(Gt(k, c(0))), 2000), Result.Proved)
+    // mod_Int has the sign of its divisor
+    assertProvedNew(both(Gt(r, k), Lte(r, c(0))), Lt(k, c(0)))
+    // and n mod_Int 0 is n, so without k > 0 neither obligation holds
+    val m = assertRefuted(Gte(r, c(0)), Gte(k, c(0)))
+    assertEquals(m.ints.get("k"), Some(BigInt(0)))
+    assertNotProved(Lt(r, k), Gte(k, c(0)))
+    assertNotProved(Gte(r, c(0)))
+  }
+
+  test("Bosatsu's div by a variable is between zero and the numerator") {
+    val q = bosatsuDiv(n, k)
+    val r = bosatsuMod(n, k)
+    // also for k == 0, where the quotient is 0 and the remainder is n
+    assertProvedNew(both(Gte(q, c(0)), Lte(q, n)), Gte(n, c(0)), Gte(k, c(0)))
+    assertProvedNew(both(Gte(r, c(0)), Lte(r, n)), Gte(n, c(0)), Gte(k, c(0)))
+    assertProvedNew(both(Lte(n, q), Lte(q, c(-1))), Lt(n, c(0)), Gt(k, c(0)))
+    // the obligations of a recursion on n div k, such as counting digits
+    assertProvedNew(Lt(q, n), Gt(n, c(0)), Gte(k, c(2)))
+    assertNotProved(Lt(q, n), Gt(n, c(0)), Gte(k, c(1)))
+    // a numerator smaller than its divisor
+    assertProvedNew(both(EqInt(q, c(0)), EqInt(r, n)), Gte(n, c(0)), Lt(n, k))
+    assertProvedNew(both(Gte(q, c(1)), Lte(r, Sub(Vector(n, k)))), Gt(k, c(0)), Gte(n, k))
+    // negative divisors round down too
+    assertProvedNew(both(Gte(q, c(0)), Lte(q, neg(n))), Lte(n, c(0)), Lt(k, c(0)))
+    assertProvedNew(Lte(q, c(-1)), Gt(n, c(0)), Lt(k, c(0)))
+    // not without the sign of the numerator
+    assertNotProved(Lte(q, n), Gte(k, c(0)))
+    assertNotProved(Lte(r, n), Gt(k, c(0)))
+  }
+
+  test("a quotient times its divisor, plus the remainder, is the numerator") {
+    val q = bosatsuDiv(n, k)
+    val r = bosatsuMod(n, k)
+    // for every k: n div 0 is 0 and n mod_Int 0 is n
+    assertProvedNew(EqInt(n, Add(Vector(Mul(Vector(q, k)), r))))
+    assertProvedNew(EqInt(n, Add(Vector(Mul(Vector(k, q)), r))))
+    // q * k <= n < (q + 1) * k for k > 0
+    assertProvedNew(Lte(Mul(Vector(q, k)), n), Gt(k, c(0)))
+    assertProvedNew(Lt(n, Mul(Vector(Add(Vector(q, c(1))), k))), Gt(k, c(0)))
+    // a multiple of the divisor, and a constant factor
+    assertProvedNew(
+      EqInt(Mul(Vector(c(2), n)), Add(Vector(Mul(Vector(q, c(3), neg(k))), Mul(Vector(c(5), q, k)), r, r)))
+    )
+    // SMT-LIB's div and mod, where the divisor isn't zero
+    val euclid = EqInt(n, Add(Vector(Mul(Vector(k, Div(n, k))), Mod(n, k))))
+    assertProvedNew(euclid, Not(EqInt(k, c(0))))
+    assertNotProved(euclid)
+    // a quotient times another term is still an unknown
+    assertNotProved(Lte(Mul(Vector(q, step)), n), Gt(k, c(0)), Gt(step, c(0)), Lte(step, k), Gte(n, c(0)))
+  }
+
+  test("the facts kept about a division hold of the real quotient, remainder and product") {
+    // If one of them failed at some numerator and divisor, then stating
+    // those two with the real quotient, remainder and product would
+    // contradict it, and anything would follow.
+    val x = iv("x")
+    val y = iv("y")
+    val quotient = Div(x, y)
+    val product = Mul(Vector(quotient, y))
+    for {
+      nv <- -30 to 30
+      dv <- -9 to 9
+      if dv != 0
+    } {
+      val rv = BigInt(nv).mod(BigInt(dv).abs)
+      val qv = (BigInt(nv) - rv) / dv
+      val m = assertRefuted(
+        BoolConst.False,
+        EqInt(x, c(nv)),
+        EqInt(y, c(dv)),
+        EqInt(quotient, IntConst(qv)),
+        EqInt(Mod(x, y), IntConst(rv)),
+        EqInt(product, IntConst(qv * dv))
+      )
+      assertEquals((m.ints.get("x"), m.ints.get("y")), (Some(BigInt(nv)), Some(BigInt(dv))))
+    }
+    // by zero the quotient and the remainder can be anything
+    assertNotProved(
+      BoolConst.False,
+      EqInt(y, c(0)), EqInt(quotient, c(5)), EqInt(Mod(x, y), c(-7)), EqInt(product, c(0))
+    )
+    // and anything times zero is zero
+    assertProved(EqInt(product, c(0)), EqInt(y, c(0)))
+    // a remainder out of range, or a product on the wrong side, is ruled out
+    assertProved(BoolConst.False, EqInt(y, c(4)), EqInt(Mod(x, y), c(4)))
+    assertProved(BoolConst.False, Gt(y, c(0)), Gt(quotient, c(0)), Lt(product, quotient))
+  }
+
+  test("what the facts kept about a quotient don't give") {
+    // true, since n div k <= n div 2, but it needs more than the facts kept
+    assertNotProved(Lte(Mul(Vector(c(2), bosatsuDiv(n, k))), n), Gte(n, c(0)), Gte(k, c(2)))
+  }
+
+  property("a remainder by a term that isn't zero is in range, and Euclid's identity holds") {
+    val term = intTermGen(2, nonlinear = false)
+    forAll(term, term) { (num, den) =>
+      val nonzero = List(Not(EqInt(den, c(0))))
+      val m = Mod(num, den)
+      val range = both(Gte(m, c(0)), Lt(m, abs(den)))
+      val euclid = EqInt(num, Add(Vector(Mul(Vector(den, Div(num, den))), m)))
+      val bosatsu = EqInt(num, Add(Vector(Mul(Vector(bosatsuDiv(num, den), den)), bosatsuMod(num, den))))
+      Prop.all(
+        (decide(range, nonzero) == Result.Proved) :| s"range of $m",
+        (decide(euclid, nonzero) == Result.Proved) :| s"$euclid",
+        (decide(bosatsu, Nil) == Result.Proved) :| s"$bosatsu"
+      )
+    }
+  }
+
+  property("goals about division by a variable: proofs are sound and counterexamples real") {
+    forAll(divModCaseGen) { case (facts, goal) =>
+      decide(goal, facts) match {
+        case Result.Proved     =>
+          val bad = counterexample(divModGrid, facts, goal)
+          bad.isEmpty :| s"proved, but $bad is a counterexample\n${describe(facts, goal)}"
+        case Result.Refuted(m) => realCounterexample(m, facts, goal)
+        case Result.Unknown(r) =>
+          (r != Reason.UnverifiedCounterexample) :| s"unverified counterexample\n${describe(facts, goal)}"
+      }
+    }
+  }
+
+  test("the goals about division by a variable go every way") {
+    // so the property above checks proofs that need the facts kept about
+    // a quotient and a remainder, and not only goals that fail
+    val cases = (0 until 400).flatMap(i => divModCaseGen(Gen.Parameters.default, Seed(i.toLong)))
+    val results = cases.map { case (facts, goal) => (pathImplies(goal, facts), implies(goal, facts)) }
+    val proved = results.count { case (fast, res) => !fast && (res == Result.Proved) }
+    val refuted = results.count { case (_, res) => res match { case Result.Refuted(_) => true; case _ => false } }
+    // of 400: 41 proved by the search, 243 refuted
+    assert(proved * 20 >= cases.size, s"$proved of ${cases.size} proved by the search")
+    assert(refuted * 4 >= cases.size, s"$refuted of ${cases.size} refuted")
   }
 
   test("terms with no arguments and uninterpreted functions are unknowns") {

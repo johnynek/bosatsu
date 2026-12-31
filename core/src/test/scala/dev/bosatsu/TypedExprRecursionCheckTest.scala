@@ -2852,6 +2852,128 @@ def good(i: Int) -> Int:
 """)
   }
 
+  // mod_Int(a, b) is in [0, b - 1] for b > 0, for a b that is not a constant
+  test("Int recursion on a remainder by a variable: Euclid's algorithm") {
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT:
+      gcd(b, mod_Int(a, b))
+    case _:
+      a
+""")
+    // the same, recursing on the first argument
+    allowed("""#
+def gcd(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(a, 0) matches GT:
+      gcd(mod_Int(b, a), a)
+    case _:
+      b
+""")
+    // a remainder is smaller than a numerator that is at least the divisor
+    allowed("""#
+def reduce(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, b) matches GT | EQ:
+        reduce(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  test("Int recursion on a remainder by a variable needs the sign of the divisor") {
+    // mod_Int(a, 0) is a, which can be anything
+    disallowedWithMessage("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case _ if cmp_Int(b, 0) matches GT | EQ:
+      bad(b, mod_Int(a, b))
+    case _:
+      a
+""") { msg =>
+      assert(clue(msg).contains("recur target: b"))
+    }
+    // for b < 0 the remainder is in [b + 1, 0]: it is closer to zero than
+    // b, but not smaller, which is what an Int target has to be
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop b:
+    case 0:
+      a
+    case _:
+      bad(b, mod_Int(a, b))
+""")
+    // and a remainder is not smaller than a numerator below the divisor:
+    // bad(1, 2) calls bad(1, 2)
+    disallowed("""#
+def bad(a: Int, b: Int) -> Int:
+  loop a:
+    case _ if cmp_Int(b, 0) matches GT:
+      if cmp_Int(a, 0) matches GT:
+        bad(mod_Int(a, b), b)
+      else:
+        a
+    case _:
+      a
+""")
+  }
+
+  // div(n, base) is in [0, n] for n >= 0 and base >= 0, and below n for
+  // n > 0 and base >= 2
+  test("Int recursion on a quotient by a variable") {
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // the same step written with the remainder: n is base * q + r
+    allowed("""#
+def digits(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 1) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        digits(n.sub(n.mod_Int(base)).sub(n.div(base).mul(base)).add(n.div(base)), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(1) is n: bad(1, 1, 0) calls itself forever
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, 0) matches GT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+    // n.div(-2) is negative for n > 0
+    disallowed("""#
+def bad(n: Int, base: Int, count: Int) -> Int:
+  loop n:
+    case _ if cmp_Int(base, -1) matches LT:
+      if cmp_Int(n, 0) matches GT:
+        bad(n.div(base), base, count.add(1))
+      else:
+        count
+    case _:
+      count
+""")
+  }
+
   // Bosatsu's 5.div(-3) is -2, while SMT-LIB's (div 5 (- 3)) is -1: here
   // i.add(i.div(-3).mul(3)) is Bosatsu's i.mod_Int(-3), in [-2, 0], so bad(5)
   // calls bad(5) forever, but with SMT-LIB div it is in [0, 2].

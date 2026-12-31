@@ -43,17 +43,29 @@ object Z3Api {
 
   /** Declarations and assertions with one question at the end: are the
     * assertions satisfiable? So z3 answers each query with one status.
+    *
+    * In QF_NIA the question goes to z3's SMT core. The tactic z3 picks for
+    * that logic traps in the embedded (wasm) z3 on every query with a
+    * product of terms or a division by one, and the SMT core doesn't. It
+    * knows what `div` and `mod` by a term mean (`n == d * q + r` and
+    * `0 <= r < |d|` for `d != 0`) and reasons about products by
+    * linearization, so it answers `unknown` more often than the tactic
+    * would, but `sat` and `unsat` mean what they say.
     */
   final case class Query(
       logic: SmtCommand.SetLogic,
       consts: Vector[(String, SmtSort)],
       asserts: Vector[SmtExpr.BoolExpr]
   ) {
+    private def check: SmtCommand =
+      if (logic == SmtCommand.SetLogic.QF_NIA) SmtCommand.CheckSatUsing("smt")
+      else SmtCommand.CheckSat
+
     def script: SmtScript =
       SmtScript(
         (logic +: consts.map(SmtCommand.DeclareConst(_, _))) ++
           asserts.map(SmtCommand.Assert(_)) :+
-          SmtCommand.CheckSat
+          check
       )
   }
 

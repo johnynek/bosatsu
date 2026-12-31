@@ -42,9 +42,13 @@ class IntObligationCorpusTest extends munit.FunSuite {
         case (Result.Refuted(m), Right(Some(false))) =>
           assert(o.facts.forall(IntDecide.evalBool(_, m).contains(true)), clue)
           assertEquals(IntDecide.evalBool(o.goal, m), Some(false), clue)
-        // z3 can't decide division by a variable, which some obligations
-        // have; IntDecide reads it as an unknown, so its proofs stay sound
+        // outside linear arithmetic (a product of variables, division by a
+        // variable) either may fail to answer. IntDecide keeps only some
+        // facts about such terms, so its proofs stay sound, and it may give
+        // up on a goal that z3 refutes. One that z3 proves and it doesn't
+        // still fails here.
         case (Result.Proved | Result.Unknown(_), Right(None) | Left(_)) => ()
+        case (Result.Unknown(IntDecide.Reason.OutsideFragment), Right(Some(false))) => ()
         case _                                       => fail(s"IntDecide and z3 disagree\n$clue")
       }
     }
@@ -65,7 +69,7 @@ class IntObligationCorpusTest extends munit.FunSuite {
   }
 
   test("IntDecide and z3 agree on every obligation from TypedExprRecursionCheckTest") {
-    check("TypedExprRecursionCheckTest", recursionCheckTest, 163)
+    check("TypedExprRecursionCheckTest", recursionCheckTest, 185)
   }
 
   test("the reader gives back what SmtToSExpr renders") {

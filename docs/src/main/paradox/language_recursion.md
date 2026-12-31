@@ -93,6 +93,21 @@ def int_loop(int_v: Int, state: a, fn: (Int, a) -> (Int, a)) -> a:
       state
 ```
 
+A remainder or a quotient can be the next integer too, also when the
+divisor is not a constant. For a positive `b`, `mod_Int(a, b)` is at least
+0 and less than `b`, which is all Euclid's algorithm needs:
+
+```bosatsu
+def gcd(a: Int, b: Int) -> Int:
+  loop b:
+    if cmp_Int(b, 0) matches GT: gcd(b, mod_Int(a, b))
+    else: a
+```
+
+Likewise `div(n, base)` is between 0 and `n` when neither is negative, and
+less than `n` when `n` is positive and `base` is at least 2. The checker
+also knows that `div(a, b).mul(b).add(mod_Int(a, b))` is `a`, for every `b`.
+
 ## Counting with Int64
 
 An `Int64` has a finite range. A loop can count up or down, in signed

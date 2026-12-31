@@ -117,6 +117,8 @@ object SmtToSExpr {
         s("assert", Vector(expr(e)))
       case CheckSat =>
         s("check-sat")
+      case CheckSatUsing(tactic) =>
+        s("check-sat-using", Vector(symbol(tactic)))
       case GetModel =>
         s("get-model")
     }

@@ -141,9 +141,39 @@ Interpretation:
    that only refute the goal because of that, or reaching the work limit,
    fail conservatively.
 
+### Division by a variable
+`a div b` and `a mod b` for a `b` that is not a constant are outside the
+fragment, since `a == b * q + r` has a product of unknowns in it. They are
+not read as plain unknowns, though: the quotient `q`, the remainder `r`
+and the product `p` of `b` and `q` are three unknown integers with the
+linear facts that hold of them. Where `b` is not zero:
+1. `a == p + r` and `0 <= r <= |b| - 1`,
+2. `p` is at least as far from zero as `q` and `b` are. With `e = |b|` and
+   `t` the quotient with the sign of `b`, so that `p == e * t`: `t >= 1`
+   gives `p >= t + e - 1`, `t <= -1` gives `p <= t - e + 1`, and `t == 0`
+   gives `p == 0`.
+
+A quotient times its divisor is read as `p`, also through the `ite` on the
+sign of the divisor that `bosatsuDiv` builds.
+
+So these follow, in Bosatsu's rounding, and each is what some recursion
+needs:
+1. `0 <= mod_Int(a, b) < b` for `b > 0`, which is Euclid's algorithm
+   recursing on `b`,
+2. `0 <= div(a, b) <= a` for `a >= 0` and `b >= 0`, and `div(a, b) < a` for
+   `a > 0` and `b >= 2`, which is counting digits in a base,
+3. `a == div(a, b) * b + mod_Int(a, b)` for every `b`, zero included, where
+   `div(a, 0) == 0` and `mod_Int(a, 0) == a`.
+
+These facts are not all there is to know about a product: `2 * div(a, b) <=
+a` for `b >= 2` is true and does not follow from them.
+
 The tests check `IntDecide` against z3 (through `scalawasiz3`, a test-only
 dependency) in both directions, and replay the obligations the checker
 produces for `test_workspace` (`core/src/test/resources/int_obligations`).
+The facts about division by a variable are stated once in
+`BosatsuDivModTest` and checked three ways: `IntDecide` proves them, z3
+agrees, and they hold of what `PredefImpl` computes.
 
 ## Compiler Placement
 1. Keep existing declaration-phase recursion checks for structural shape.

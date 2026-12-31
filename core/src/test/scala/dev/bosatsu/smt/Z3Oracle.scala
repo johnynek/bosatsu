@@ -57,7 +57,8 @@ object Z3Oracle {
 
   /** Right(Some(true)) if facts and not goal is unsat, Right(Some(false)) if
     * sat, Right(None) if z3 says unknown, and Left if z3 failed (the embedded
-    * z3 traps on some valid queries, such as division by a variable).
+    * z3 traps on some valid queries, mostly ones that aren't linear: see
+    * `Z3Api.Query`).
     */
   type Answer = Either[String, Option[Boolean]]
 
@@ -68,7 +69,7 @@ object Z3Oracle {
     val pathCond = normalizeBoolForSolver(And(question.facts))
     val goal1 = normalizeBoolForSolver(question.goal)
     val logic =
-      if (isNonlinear(pathCond) || isNonlinear(goal1)) SetLogic("QF_NIA")
+      if (isNonlinear(pathCond) || isNonlinear(goal1)) SetLogic.QF_NIA
       else SetLogic.QF_LIA
     Z3Api.Query(
       logic,
