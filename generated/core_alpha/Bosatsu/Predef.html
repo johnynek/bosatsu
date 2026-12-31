@@ -2086,6 +2086,7 @@ Try
 <a id="value-gcd-int"></a>
 <h3><a href="#gcd-int" name="gcd-int" class="anchor"><span class="anchor-link"></span></a><code>gcd_Int</code></h3>
 <p>Returns the greatest common divisor of <code>a</code> and <code>b</code>, which is the largest integer that divides both. <code>gcd_Int(a, 0)</code> is <code>a</code>. If neither argument is negative, neither is the result. Otherwise the result has the sign of <code>b</code>, or the sign of <code>a</code> if <code>b</code> is 0, so <code>gcd_Int(-4, -3)</code> is <code>-1</code>.</p>
+<p>This is Euclid&rsquo;s algorithm. It ends because <code>mod_Int(a, b)</code> is closer to 0 than <code>b</code> is, whatever the sign of <code>b</code>.</p>
 <p>references: <a href="#type-int"><code>Int</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def gcd_Int(a: Int, b: Int) -&gt; Int
 </code></pre>

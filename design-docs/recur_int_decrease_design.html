@@ -179,10 +179,16 @@ Try
     <li><a href="../design-docs/recur_int_decrease_design.html#why-this-change" class="header">Why this change</a></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#language-surface" class="header">Language Surface</a></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#type-directed-strategy-model" class="header">Type-Directed Strategy Model</a></li>
-    <li><a href="../design-docs/recur_int_decrease_design.html#phase-1-int-strategy" class="header">Phase 1: <code>Int</code> Strategy</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#phase-1-int-strategy" class="header">Phase 1: <code>Int</code> Strategy</a>
+    <ul>
+      <li><a href="../design-docs/recur_int_decrease_design.html#closer-to-zero" class="header">Closer to zero</a></li>
+    </ul></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#example" class="header">Example</a></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#where-the-path-condition-comes-from" class="header">Where the Path Condition Comes From</a></li>
-    <li><a href="../design-docs/recur_int_decrease_design.html#deciding-the-obligations" class="header">Deciding the Obligations</a></li>
+    <li><a href="../design-docs/recur_int_decrease_design.html#deciding-the-obligations" class="header">Deciding the Obligations</a>
+    <ul>
+      <li><a href="../design-docs/recur_int_decrease_design.html#division-by-a-variable" class="header">Division by a variable</a></li>
+    </ul></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#compiler-placement" class="header">Compiler Placement</a></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#error-reporting" class="header">Error Reporting</a></li>
     <li><a href="../design-docs/recur_int_decrease_design.html#future-direction-enums-not-phase-1-" class="header">Future Direction: Enums (Not Phase 1)</a></li>
@@ -224,9 +230,19 @@ Try
 <p>At each recursive self-call, for each recur target, the checker: 1. Looks up the target type. 2. Finds applicable recursion strategies for that type. 3. Tries to discharge the obligations for at least one applicable strategy. 4. Reports an error if no strategy can be proven.</p>
 <p>This keeps <code>recur</code> syntax stable while allowing strategy growth by type over time.</p>
 <h2><a href="#phase-1-int-strategy" name="phase-1-int-strategy" class="anchor"><span class="anchor-link"></span></a>Phase 1: <code>Int</code> Strategy</h2>
-<p><code>Int</code> gets one strategy in phase 1: 1. measure is the next recursive <code>Int</code> argument, 2. recursive call must decrease strictly, 3. recursive argument must stay in the non-negative region.</p>
+<p><code>Int</code> gets one strategy in phase 1: 1. measure is the next recursive <code>Int</code> argument, 2. recursive call must decrease strictly, 3. recursive argument must stay in the non-negative region. (A step toward  zero from below is accepted too: see <a href="#closer-to-zero">Closer to zero</a>.)</p>
 <p>For current value <code>i</code>, next recursive value <code>next_i</code>, and path condition <code>PC</code>, require: 1. <code>PC =&gt; next_i &gt;= 0</code> 2. <code>PC =&gt; next_i &lt; i</code></p>
 <p>This is the same well-founded argument as before, but now selected because the target type is <code>Int</code>, not because syntax requested <code>int_decrease</code>.</p>
+<h3><a href="#closer-to-zero" name="closer-to-zero" class="anchor"><span class="anchor-link"></span></a>Closer to zero</h3>
+<p>The measure behind those two obligations is the absolute value: <code>0 &lt;=
+next_i &lt; i</code> gives <code>|next_i| &lt; |i|</code>. A step toward zero from below decreases the same measure, so when the two obligations are not both proved the checker tries a third, <code>PC =&gt; |next_i| &lt; |i|</code>. It is sent to the decision procedure without an <code>ite</code>, as <code>(i &gt; 0 and -i &lt; next_i &lt; i) or (i &lt; 0 and i &lt; next_i &lt; -i)</code>.</p>
+<p>The calls of one def may be accepted in different ways, since each is a step down in <code>|i|</code>, a natural number. This is what Euclid&rsquo;s algorithm needs when it tests <code>b</code> against zero and not its sign: <code>mod_Int(a, b)</code> is in <code>[0, b - 1]</code> for <code>b &gt; 0</code> and in <code>[b + 1, 0]</code> for <code>b &lt; 0</code>.</p>
+<pre class="prettyprint"><code class="language-bosatsu">def gcd(a: Int, b: Int) -&gt; Int:
+  loop b:
+    case 0: a
+    case _: gcd(b, mod_Int(a, b))
+</code></pre>
+<p>The first two obligations stay first: they are single comparisons that the fast paths of the decision procedure prove, and they are what an error reports.</p>
 <h2><a href="#example" name="example" class="anchor"><span class="anchor-link"></span></a>Example</h2>
 <pre class="prettyprint"><code class="language-bosatsu">def int_loop[a](i: Int, state: a, fn: (Int, a) -&gt; (Int, a)) -&gt; a:
   loop i:
@@ -265,7 +281,13 @@ Try
 <p>The checker lowers each obligation <code>PC =&gt; goal</code> to <code>SmtExpr</code> terms (<code>intdecide/src/main/scala/dev/bosatsu/smt</code>) and decides it with <code>IntDecide</code>, which is plain Scala in the <code>intdecide</code> module, so every platform (JVM, Scala.js, native image) accepts the same programs and the compiler ships no SMT solver.</p>
 <p>The obligations are linear integer arithmetic with booleans (Presburger arithmetic): <code>+</code>, <code>-</code>, multiplication by a constant, <code>div</code> and <code>mod</code> by a constant (Bosatsu&rsquo;s rounding, built by <code>SmtExpr.bosatsuDiv</code> and <code>bosatsuMod</code>), <code>ite</code>, comparisons and the boolean connectives, which is decidable. <code>IntDecide</code>: 1. tries <code>SmtExpr.pathImplies</code> and <code>LinearBounds</code>, which prove the common  goals quickly, 2. otherwise puts <code>PC and not goal</code> in negation normal form over linear  constraints, with a fresh quotient and remainder for each <code>div</code> or <code>mod</code> and  a fresh variable for each <code>ite</code>, 3. searches for integer values that make it true, splitting a disjunction  only when the values found so far make it false, and deciding each  conjunction of linear constraints exactly with the Omega test.</p>
 <p>Interpretation: 1. no values: obligation proven, 2. values found: obligation failed, and the values are checked against  <code>PC</code> and <code>goal</code> and shown in the error, 3. a term outside the fragment (a product of variables, division by a  variable) is read as an unknown integer, which keeps proofs sound; values  that only refute the goal because of that, or reaching the work limit,  fail conservatively.</p>
-<p>The tests check <code>IntDecide</code> against z3 (through <code>scalawasiz3</code>, a test-only dependency) in both directions, and replay the obligations the checker produces for <code>test_workspace</code> (<code>core/src/test/resources/int_obligations</code>).</p>
+<h3><a href="#division-by-a-variable" name="division-by-a-variable" class="anchor"><span class="anchor-link"></span></a>Division by a variable</h3>
+<p><code>a div b</code> and <code>a mod b</code> for a <code>b</code> that is not a constant are outside the fragment, since <code>a == b * q + r</code> has a product of unknowns in it. They are not read as plain unknowns, though: the quotient <code>q</code>, the remainder <code>r</code> and the product <code>p</code> of <code>b</code> and <code>q</code> are three unknown integers with the linear facts that hold of them. Where <code>b</code> is not zero: 1. <code>a == p + r</code> and <code>0 &lt;= r &lt;= |b| - 1</code>, 2. <code>p</code> is zero when <code>q</code> is, and otherwise at least as far from zero as <code>q</code>  and <code>b</code> are. With <code>e = |b|</code> and <code>t</code> the quotient with the sign of <code>b</code>, so  that <code>p == e * t</code>: <code>t &gt;= 1</code> gives <code>p &gt;= t + e - 1</code>, <code>t &lt;= -1</code> gives  <code>p &lt;= t - e + 1</code>, and <code>t == 0</code> gives <code>p == 0</code>.</p>
+<p>A quotient times its divisor is read as <code>p</code>, also through the <code>ite</code> on the sign of the divisor that <code>bosatsuDiv</code> builds.</p>
+<p>So these follow, in Bosatsu&rsquo;s rounding, and each is what some recursion needs: 1. <code>0 &lt;= mod_Int(a, b) &lt; b</code> for <code>b &gt; 0</code>, and <code>b &lt; mod_Int(a, b) &lt;= 0</code> for  <code>b &lt; 0</code>, which is Euclid&rsquo;s algorithm recursing on <code>b</code>, 2. <code>0 &lt;= div(a, b) &lt;= a</code> for <code>a &gt;= 0</code> and <code>b &gt;= 0</code>, and <code>div(a, b) &lt; a</code> for  <code>a &gt; 0</code> and <code>b &gt;= 2</code>, which is counting digits in a base, 3. <code>a == div(a, b) * b + mod_Int(a, b)</code> for every <code>b</code>, zero included, where  <code>div(a, 0) == 0</code> and <code>mod_Int(a, 0) == a</code>.</p>
+<p>These facts are not all there is to know about a product: <code>2 * div(a, b) &lt;=
+a</code> for <code>b &gt;= 2</code> is true and does not follow from them.</p>
+<p>The tests check <code>IntDecide</code> against z3 (through <code>scalawasiz3</code>, a test-only dependency) in both directions, and replay the obligations the checker produces for <code>test_workspace</code> (<code>core/src/test/resources/int_obligations</code>). The facts about division by a variable are stated once in <code>BosatsuDivModTest</code> and checked three ways: <code>IntDecide</code> proves them, z3 agrees, and they hold of what <code>PredefImpl</code> computes.</p>
 <h2><a href="#compiler-placement" name="compiler-placement" class="anchor"><span class="anchor-link"></span></a>Compiler Placement</h2>
 <ol>
   <li>Keep existing declaration-phase recursion checks for structural shape.</li>
@@ -274,7 +296,8 @@ Try
 </ol>
 <p>No parser changes are required for this issue.</p>
 <h2><a href="#error-reporting" name="error-reporting" class="anchor"><span class="anchor-link"></span></a>Error Reporting</h2>
-<p>When an <code>Int</code> obligation fails, report: 1. recursive call location, 2. failed obligation (<code>next_i &gt;= 0</code> or <code>next_i &lt; i</code>), 3. simplified path condition used, 4. values of the variables that make the path condition true and the  obligation false, when there are some.</p>
+<p>When an <code>Int</code> obligation fails, report: 1. recursive call location, 2. failed obligation, <code>next_i &gt;= 0</code> or <code>next_i &lt; i</code>, 3. simplified path condition used, 4. values of the variables that make the path condition true and the  obligation false, when there are some.</p>
+<p>A step can fail <code>next_i &gt;= 0</code> at values where it is closer to zero, which is no reason to reject it: <code>up(i.add(1))</code> fails it at <code>i == -2</code>, where the call is <code>up(-1)</code>. So when the decision procedure finds values at which <code>|next_i| &lt; |i|</code> fails, those are the values reported, with whichever of the two obligations is false at them. One always is, since the two together give <code>|next_i| &lt; |i|</code>. For <code>up</code> that is <code>i + 1 &lt; i</code> at <code>i == 1</code>. Without such values, the first of the two that was not proved is reported.</p>
 <h2><a href="#future-direction-enums-not-phase-1-" name="future-direction-enums-not-phase-1-" class="anchor"><span class="anchor-link"></span></a>Future Direction: Enums (Not Phase 1)</h2>
 <p>We should keep moving toward one unified, type-directed notion of decrease.</p>
 <p>A likely next step for enums: 1. <code>EnumOrdinal</code>: constructor declaration order defines base order. 2. Example: <code>enum Opt[a]: None, Some(v: a)</code> gives <code>None &lt; Some(_)</code>.</p>

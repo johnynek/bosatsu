@@ -3078,6 +3078,9 @@ integer that divides both. `gcd_Int(a, 0)` is `a`. If neither argument is
 negative, neither is the result. Otherwise the result has the sign of `b`,
 or the sign of `a` if `b` is 0, so `gcd_Int(-4, -3)` is `-1`.
 
+This is Euclid's algorithm. It ends because `mod_Int(a, b)` is closer to 0
+than `b` is, whatever the sign of `b`.
+
 references: [`Int`](#type-int)
 
 ```bosatsu

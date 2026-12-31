@@ -176,6 +176,7 @@ Try
   <ul>
     <li><a href="language_recursion.html#recursive-functions" class="header">Recursive functions</a></li>
     <li><a href="language_recursion.html#counting-down" class="header">Counting down</a></li>
+    <li><a href="language_recursion.html#getting-closer-to-zero" class="header">Getting closer to zero</a></li>
     <li><a href="language_recursion.html#counting-with-int64" class="header">Counting with Int64</a></li>
     <li><a href="language_recursion.html#other-ways-to-show-progress" class="header">Other ways to show progress</a>
     <ul>
@@ -262,6 +263,20 @@ Try
     else:
       state
 </code></pre>
+<h2><a href="#getting-closer-to-zero" name="getting-closer-to-zero" class="anchor"><span class="anchor-link"></span></a>Getting closer to zero</h2>
+<p>What the checker needs of an <code>Int</code> is that the next value is closer to zero than the current one. Counting down to zero is the usual case, and a loop can also step toward zero from below:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def count_up(i: Int, acc: Int) -&gt; Int:
+  loop i:
+    if cmp_Int(i, 0) matches LT: count_up(i.add(1), acc.add(1))
+    else: acc
+</code></pre>
+<p>A remainder or a quotient can be the next integer too, also when the divisor is not a constant. <code>mod_Int(a, b)</code> is closer to zero than <code>b</code> is, unless <code>b</code> is zero: it is at least 0 and less than <code>b</code> for a positive <code>b</code>, and at most 0 and more than <code>b</code> for a negative one. That is all Euclid&rsquo;s algorithm needs, and it is how <code>gcd_Int</code> is written in <code>Bosatsu/Predef</code>:</p>
+<pre class="prettyprint"><code class="language-bosatsu">def gcd(a: Int, b: Int) -&gt; Int:
+  loop b:
+    case 0: a
+    case _: gcd(b, mod_Int(a, b))
+</code></pre>
+<p>Likewise <code>div(n, base)</code> is between 0 and <code>n</code> when neither is negative, and less than <code>n</code> when <code>n</code> is positive and <code>base</code> is at least 2. The checker also knows that <code>div(a, b).mul(b).add(mod_Int(a, b))</code> is <code>a</code>, for every <code>b</code>.</p>
 <h2><a href="#counting-with-int64" name="counting-with-int64" class="anchor"><span class="anchor-link"></span></a>Counting with Int64</h2>
 <p>An <code>Int64</code> has a finite range. A loop can count up or down, in signed order or in unsigned order. Bosatsu looks for one order per target that works across all recursive calls. For multiple targets, the first one that changes must make progress in its order.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Num/Int64 import Int64, add_Int64, cmp_Int64
