@@ -13,6 +13,8 @@ object SimplifyKnownConditions {
   // A saturated constructor fixes the tag even when its arguments are
   // computations. Only a full value can be substituted or projected.
   private enum Known[+A] {
+    // A value with no free local: it means the same in every scope.
+    //
     // shared matters only for a closed lambda. It is false while the binder
     // of the lambda, and every alias of it, has at most one reference. Then
     // reducing a call of the lambda, or moving it into a closure that
@@ -20,6 +22,20 @@ object SimplifyKnownConditions {
     // if ClosedValue.mayCopy allows.
     case Value(expr: Expr[A], shared: Boolean)
     case TagOnly(cons: MakeEnum)
+    // A lambda with captures and no recursive name, bound to a local.
+    // Unlike a Value it has free references, its captures, so it is only
+    // usable where each of them still denotes what it did at the let.
+    // KnownEnv.bind keeps that true of every entry: it drops the entry
+    // when a binder shadows one of the captures. A slot is never shadowed.
+    //
+    // It is kept apart from Value so that it never becomes part of another
+    // known value (a field of a known constructor, an operand of a fold),
+    // which could then be read in a scope where the captures mean
+    // something else. Only two places use it: a direct call of the local,
+    // and a closure that captures the local (see CalledLambda).
+    //
+    // shared is as for Value.
+    case OpenLambda(lam: Lambda[A], shared: Boolean)
   }
 
   // Evaluate selector-like tests against locally known pure values so inlining
@@ -35,10 +51,14 @@ object SimplifyKnownConditions {
       phase: CleanupPhase,
       topLevel: Option[Global[A]]
   ): Expr[A] = {
+    // pinned holds every local that an OpenLambda entry captures, and may
+    // hold more: nothing is taken out when an entry goes. It only makes
+    // the common let cheap, which binds a local that no entry captures.
     case class KnownEnv(
         bindables: Map[Bindable, Known[A]],
         anons: Map[Long, Known[A]],
-        self: Option[(Bindable, Global[A])]
+        self: Option[(Bindable, Global[A])],
+        pinned: Set[Capture]
     ) {
       // What is known of a reference to a local. A slot belongs to a
       // closure instance, so nothing is known of it here.
@@ -53,27 +73,68 @@ object SimplifyKnownConditions {
       // become shared.
       def share(refs: List[Capture]): KnownEnv =
         refs.foldLeft(this) { (env, ref) =>
-          (ref, env.get(ref)) match {
-            case (Local(name), Some(Known.Value(lam: Lambda[A], false))) =>
-              env.copy(bindables = env.bindables.updated(name, Known.Value(lam, true)))
-            case (LocalAnon(id), Some(Known.Value(lam: Lambda[A], false))) =>
-              env.copy(anons = env.anons.updated(id, Known.Value(lam, true)))
+          val shared = env.get(ref) match {
+            case Some(Known.Value(lam: Lambda[A], false)) => Some(Known.Value(lam, true))
+            case Some(Known.OpenLambda(lam, false))       => Some(Known.OpenLambda(lam, true))
+            case _                                        => None
+          }
+          (ref, shared) match {
+            case (Local(name), Some(known)) =>
+              env.copy(bindables = env.bindables.updated(name, known))
+            case (LocalAnon(id), Some(known)) =>
+              env.copy(anons = env.anons.updated(id, known))
             case _ => env
           }
         }
 
       // Even an unknown initializer shadows a previous binding.
-      def bind(arg: Either[LocalAnon, Bindable], known: Option[Known[A]]): KnownEnv =
+      //
+      // Every immutable binder of a scope comes through here: Let and
+      // LetBool, named or anonymous. (A lambda parameter starts a new
+      // environment, and a mutable cell is never a capture.) So this is
+      // where an OpenLambda stops being usable: from here on `arg` denotes
+      // a new value, and a lambda that captured the old one would read the
+      // new one if its code moved into this scope. The environment is a
+      // value, so the entry is only gone inside the scope of this binder.
+      def bind(arg: Either[LocalAnon, Bindable], known: Option[Known[A]]): KnownEnv = {
+        val ref: Capture = arg.fold(anon => anon, Local(_))
+        def captures(known: Known[A]): Boolean =
+          known match {
+            case Known.OpenLambda(lam, _) => lam.captures.contains(ref)
+            case _                        => false
+          }
+        val kept =
+          if (pinned(ref))
+            copy(
+              bindables = bindables.filterNot { case (_, k) => captures(k) },
+              anons = anons.filterNot { case (_, k) => captures(k) }
+            )
+          else this
+        // The initializer was evaluated outside this binder. A lambda that
+        // captured the previous value of `arg` is not usable inside it.
+        val known1 = known.filterNot(captures)
+        val pinned1 = known1 match {
+          case Some(Known.OpenLambda(lam, _)) =>
+            lam.captures.foldLeft(kept.pinned) {
+              case (acc, ClosureSlot(_)) => acc
+              case (acc, local)          => acc + local
+            }
+          case _ => kept.pinned
+        }
         arg match {
           case Right(name) =>
-            val names = bindables.updatedWith(name)(_ => known)
-            copy(bindables = names, self = self.filterNot(_._1 == name))
+            kept.copy(
+              bindables = kept.bindables.updatedWith(name)(_ => known1),
+              self = self.filterNot(_._1 == name),
+              pinned = pinned1
+            )
           case Left(LocalAnon(id)) =>
-            copy(anons = anons.updatedWith(id)(_ => known))
+            kept.copy(anons = kept.anons.updatedWith(id)(_ => known1), pinned = pinned1)
         }
+      }
     }
 
-    val emptyEnv = KnownEnv(Map.empty, Map.empty, None)
+    val emptyEnv = KnownEnv(Map.empty, Map.empty, None, Set.empty)
 
     // Resolve a binding once in the environment of its initializer. An entry
     // cannot refer back to itself. Rewalking the value on every lookup would
@@ -137,6 +198,11 @@ object SimplifyKnownConditions {
             value match {
               case App(cons: MakeEnum, args) if args.length == cons.arity =>
                 Some(Known.TagOnly(cons))
+              // knownValue took the lambdas with no captures. The captures
+              // of this one are references of the scope we are in, so they
+              // denote here what they denote at the let that binds it.
+              case lam: Lambda[A] if lam.recursiveName.isEmpty =>
+                Some(Known.OpenLambda(lam, false))
               case _ => None
             }
           }
@@ -148,6 +214,7 @@ object SimplifyKnownConditions {
         case ref: Capture =>
           env.get(ref) match {
             case Some(Known.Value(_: Lambda[A], shared)) => shared
+            case Some(Known.OpenLambda(_, shared))       => shared
             case _                                       => false
           }
         case _ => false
@@ -156,7 +223,20 @@ object SimplifyKnownConditions {
     def isUnsharedLambda(ref: Capture, env: KnownEnv): Boolean =
       env.get(ref) match {
         case Some(Known.Value(_: Lambda[A], shared)) => !shared
+        case Some(Known.OpenLambda(_, shared))       => !shared
         case _                                       => false
+      }
+
+    // The lambda that a call of `fn` runs, where knownValue has none: `fn`
+    // is a local bound to a lambda with captures. The entry is in the
+    // environment, so the captures denote here what they did at the let
+    // (see Known.OpenLambda), and inlineApplyArgs may write them where the
+    // body of the lambda reads its slots.
+    def knownOpenLambda(fn: Expr[A], env: KnownEnv): Option[Lambda[A]] =
+      fn match {
+        case ref: Capture =>
+          env.get(ref).collect { case Known.OpenLambda(lam, _) => lam }
+        case _ => None
       }
 
     // What a let records for its binder while `in` is simplified. A closed
@@ -174,6 +254,9 @@ object SimplifyKnownConditions {
         case Known.Value(lam: Lambda[A], false)
             if ExprTraversal.countReads(in, arg.fold[Capture](a => a, Local(_)), 1) > 1 =>
           Known.Value(lam, true)
+        case Known.OpenLambda(lam, false)
+            if ExprTraversal.countReads(in, arg.fold[Capture](a => a, Local(_)), 1) > 1 =>
+          Known.OpenLambda(lam, true)
         case known => known
       }
 
@@ -370,7 +453,20 @@ object SimplifyKnownConditions {
     // ClosedValue.movesCheaply accepts that. Otherwise it stays in its
     // slot, as it did before closed values could move.
     //
-    // GlobalInlining.isStaticCaptureArgument asks the same question of an
+    // A capture that is known to be a lambda with captures leaves too, if
+    // the body only calls it (see CalledLambda for why that is the same
+    // program and what it costs). The closure then stores the captures of
+    // the lambda. They are evaluated here, where the closure is created,
+    // and the entry in env says that they denote here what they did where
+    // the lambda was created. In the body the lambda is a let whose value
+    // captures slots of this closure, and the App case of recurExpr
+    // reduces each call of it: CalledLambda.from accepted the lambda under
+    // the condition that case tests, so none stays a call. That matters,
+    // because a call that stayed would create the lambda on every call of
+    // this closure.
+    //
+    // GlobalInlining.isStaticCaptureArgument and
+    // GlobalInlining.isCalledLambdaArgument ask the same questions of an
     // argument before a call is inlined.
     def inlineStaticCaptures(fn: Lambda[A], env: KnownEnv): Lambda[A] = {
       // A closure that only forwards its arguments to its one slot is that
@@ -389,6 +485,12 @@ object SimplifyKnownConditions {
           case Known.Value(v, shared) if !forwardsToSlot =>
             ClosedValue.fromExpr(v).filter(
               _.movesCheaply(ExprTraversal.countReads(fn.body, ClosureSlot(slot), 1), shared)
+            )
+          case Known.OpenLambda(lam, shared) if !forwardsToSlot =>
+            CalledLambda.from(
+              lam,
+              ExprTraversal.directCalls(fn.body, ClosureSlot(slot)),
+              shared
             )
           case _ => None
         }
@@ -468,7 +570,23 @@ object SimplifyKnownConditions {
                   if isSharedLambda(fn1, env) && !ClosedValue.mayCopy(lam) =>
                 fn1
               case Some(known) => known
-              case None        => fn1
+              case None        =>
+                // A lambda with captures is reduced under the same rule:
+                // the one reference moves the code here, and another
+                // reference means a copy, which needs mayCopy. Closure
+                // creation has no effect and runs no code, so a lambda
+                // whose calls are all reduced is simply never created.
+                //
+                // A call with the wrong number of arguments is not reduced
+                // below, and would only get a copy of the lambda in place
+                // of the reference. It stays a call of the local.
+                knownOpenLambda(fn1, env) match {
+                  case Some(lam)
+                      if (lam.arity == args1.length) &&
+                        (!isSharedLambda(fn1, env) || ClosedValue.mayCopy(lam)) =>
+                    lam
+                  case _ => fn1
+                }
             }
 
           // Recovery puts callee selection inside the new lambda body.
@@ -484,16 +602,28 @@ object SimplifyKnownConditions {
               args1.head
             case lam: Lambda[A] if lam.arity == args1.length =>
               val inlined = inlineApplyArgs(lam, args1)
+              // Whether a lambda that had one reference has more now, so
+              // that reducing its calls in `inlined` would copy it.
+              // `outside` is the number of references that are not in
+              // `inlined`.
+              def nowShared(ref: Capture, outside: Int): Boolean =
+                isUnsharedLambda(ref, env) &&
+                  ((outside + ExprTraversal.countReads(inlined, ref, 1)) > 1)
               // inlineApplyArgs puts an argument that is a reference at
               // every use of its parameter. A lambda with one reference
               // before can have two now, and reducing both would copy it.
-              val duplicated = args1.toList.collect {
-                case ref: Capture
-                    if isUnsharedLambda(ref, env) &&
-                      (ExprTraversal.countReads(inlined, ref, 1) > 1) =>
-                  ref
+              val duplicatedArgs = args1.toList.collect {
+                case ref: Capture if nowShared(ref, 0) => ref
               }
-              recurExpr(inlined, env.share(duplicated))
+              // It also puts each capture of the lambda at every read of
+              // the slot. The capture list was the one reference of such a
+              // lambda. If the lambda we reduce here is itself a copy,
+              // because another reference keeps the original, that capture
+              // list is still there.
+              val lamStays = isSharedLambda(fn1, env)
+              val duplicatedCaptures =
+                lam.captures.filter(nowShared(_, if (lamStays) 1 else 0))
+              recurExpr(inlined, env.share(duplicatedArgs ::: duplicatedCaptures))
             case _ =>
               foldCall(resolvedFn, args1, env)
                 .getOrElse(App(resolvedFn, args1))

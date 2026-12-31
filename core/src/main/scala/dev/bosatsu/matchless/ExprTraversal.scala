@@ -67,6 +67,34 @@ object ExprTraversal {
       }
     }
 
+  /** The calls that a closure body makes of the function in one of its
+    * slots, if calling it is all that the body does with the slot.
+    *
+    * @return
+    *   None if body reads the slot in any place that is not the function
+    *   of a call: as an argument, as a result, as the value of a let, or
+    *   in the captures of a nested closure. Otherwise the number of
+    *   arguments of each call, one entry for each call. A nested closure
+    *   body has its own slots and is not entered, and nothing in body can
+    *   shadow a slot, so every read is seen.
+    */
+  def directCalls[A](body: ExprOrBool[A], slot: ClosureSlot): Option[List[Int]] = {
+    // The walk visits a call and then its function before anything else.
+    // So the reads and the calls are equal in number after each such pair,
+    // and a read that is not the function of a call leaves one read more
+    // from then on. The walk can stop there.
+    val (reads, arities) =
+      walk(body, (0, List.empty[Int]), Walk.Evaluation) { case (reads, arities) =>
+        reads <= arities.length
+      } {
+        case ((reads, arities), App(ClosureSlot(slot.idx), args)) =>
+          (reads, args.length :: arities)
+        case ((reads, arities), ClosureSlot(slot.idx)) => (reads + 1, arities)
+        case (acc, _)                                  => acc
+      }
+    Option.when(reads == arities.length)(arities)
+  }
+
   private def walk[A, B](expr: ExprOrBool[A], initial: B, mode: Walk)(
       more: B => Boolean
   )(

@@ -30,6 +30,16 @@ object InlineBenefitModel {
     *   the closure can take in without copying much code (see
     *   matchless.ClosedValue.movesCheaply), so the caller could create it
     *   without allocating if the call were inlined
+    * @param movesLambdaIntoClosure
+    *   the callee only calls one of its parameters, from inside a closure
+    *   that it creates (and perhaps directly as well), and the argument
+    *   at this call site is a lambda with captures that such a closure can
+    *   take in (see matchless.CalledLambda). The call creates that lambda
+    *   and the callee creates its closure around it. If the call were
+    *   inlined the caller would not create the lambda, and a call of the
+    *   closure would no longer make a second indirect call. A callee that
+    *   uses the parameter in any other way does not count: it would still
+    *   need the lambda as a value.
     */
   final case class CallSiteSummary(
       calleeWeight: Int,
@@ -37,9 +47,15 @@ object InlineBenefitModel {
       exposesBranching: Boolean,
       exposesFollowOnReduction: Boolean,
       makesClosureStatic: Boolean,
+      movesLambdaIntoClosure: Boolean,
       args: Vector[ArgSummary]
   ) {
     def allArgsCheap: Boolean = args.forall(_.isCheap)
+
+    /** Inlining this call takes away a closure allocation that happens on
+      * every evaluation of the call, whatever else is inlined.
+      */
+    def savesClosure: Boolean = makesClosureStatic || movesLambdaIntoClosure
   }
 
   val MaxCallWeightBudget = 80
@@ -120,9 +136,17 @@ object InlineBenefitModel {
       // direct callee: each saves one closure operation per call.
       val staticClosureBenefit =
         if (summary.makesClosureStatic) 5 else 0
+      // Here the caller allocates the lambda and the callee allocates the
+      // closure that calls it. In the caller the lambda's code is in the
+      // closure, so one allocation goes, and each call of the closure
+      // loses the indirect call it made of the lambda. Score it like the
+      // static closure: one closure operation saved per call.
+      val movedLambdaBenefit =
+        if (summary.movesLambdaIntoClosure) 5 else 0
       val totalBenefit =
         structuralBenefit +
           staticClosureBenefit +
+          movedLambdaBenefit +
           loopDevirtualizationBenefit +
           branchingBenefit +
           selectorBenefit +
@@ -160,13 +184,15 @@ object InlineBenefitModel {
       .max(MinDefinitionInlineBudget)
 
   /** The weight of the callees that a definition of this weight may copy
-    * in for calls with makesClosureStatic, beyond its ordinary budget.
+    * in for calls with savesClosure, beyond its ordinary budget.
     *
     * The ordinary budget is a constant at most, and it falls as the
     * definition gets larger. The number of these calls rises with it: a
     * list of thirty properties, each `forall_Prop(rand, name, fn)` with
     * static arguments, has thirty, and each saves its own allocation
-    * whatever happens to the others. A constant pays for the first few
+    * whatever happens to the others. The same holds of thirty calls of a
+    * wrapper such as `map(prog, x -> f(x, n))`, each with a function that
+    * captures a local. A constant pays for the first few
     * (four of them at weight 32 in a definition of weight 1,280 or more)
     * and leaves the rest allocating. Charging each call less only moves
     * that number, unless the charge is nothing, and then nothing limits
@@ -184,7 +210,7 @@ object InlineBenefitModel {
     * was added: of the 92 such calls in test_workspace that the ordinary
     * budget refused, 9 stayed refused.
     */
-  def definitionStaticClosureAllowance(exprWeight: Int): Int =
+  def definitionSavedClosureAllowance(exprWeight: Int): Int =
     exprWeight
 
   /** What one definition may still spend on inlining calls.
@@ -202,7 +228,7 @@ object InlineBenefitModel {
     *     A unit pays for at most 20 of weight: a body over
     *     TinyCallWeightBudget costs more than a twelfth of its weight,
     *     and a smaller one that is charged costs at least 1.
-    *   - Bodies paid from `staticClosureWeight` weigh at most w together,
+    *   - Bodies paid from `savedClosureWeight` weigh at most w together,
     *     since each costs its weight.
     *
     * So the charged bodies weigh at most w + 640, and each one at most
@@ -210,24 +236,25 @@ object InlineBenefitModel {
     *
     * Not limited here, as before: the calls that cost nothing (a body of
     * at most TinyCallWeightBudget with no loop and no branch to expose),
-    * and what the later cleanup does with the arguments, which copies a
-    * closed function only under the limit of
-    * matchless.ClosedValue.mayCopy.
+    * and what the later cleanup does with the arguments. That cleanup
+    * copies the code of a function argument, closed or with captures,
+    * only under the limit of matchless.ClosedValue.mayCopy. A larger one
+    * moves to its one use.
     *
     * @param ordinary
     *   what is left of definitionInlineBudget, in the units of
     *   callInlineBudgetCost. Any call may spend it.
-    * @param staticClosureWeight
-    *   what is left of definitionStaticClosureAllowance, in units of
-    *   callee weight. Only a call with makesClosureStatic may spend it.
+    * @param savedClosureWeight
+    *   what is left of definitionSavedClosureAllowance, in units of
+    *   callee weight. Only a call with savesClosure may spend it.
     */
-  final case class InlineBudget(ordinary: Int, staticClosureWeight: Int) {
+  final case class InlineBudget(ordinary: Int, savedClosureWeight: Int) {
 
     /** The budget once this call is inlined, or None if nothing here can
       * pay for it. This decides only the limits: whether the call is
       * worth inlining at all is shouldInlineCall.
       *
-      * A call that makes a closure static spends its own allowance
+      * A call that saves a closure spends its own allowance
       * first, so that these calls do not use up the ordinary budget,
       * which is all that the other calls have. When the allowance cannot
       * pay, because the definition is small beside the callee, such a
@@ -240,10 +267,10 @@ object InlineBenefitModel {
       // weight from the calls that have to be paid for.
       if (cost == 0) Some(this)
       else if (
-        summary.makesClosureStatic &&
-        (summary.calleeWeight <= staticClosureWeight)
+        summary.savesClosure &&
+        (summary.calleeWeight <= savedClosureWeight)
       )
-        Some(copy(staticClosureWeight = staticClosureWeight - summary.calleeWeight))
+        Some(copy(savedClosureWeight = savedClosureWeight - summary.calleeWeight))
       else if (cost <= ordinary) Some(copy(ordinary = ordinary - cost))
       else None
     }
@@ -257,7 +284,7 @@ object InlineBenefitModel {
     def forDefinition(exprWeight: Int): InlineBudget =
       InlineBudget(
         ordinary = definitionInlineBudget(exprWeight),
-        staticClosureWeight = definitionStaticClosureAllowance(exprWeight)
+        savedClosureWeight = definitionSavedClosureAllowance(exprWeight)
       )
   }
 

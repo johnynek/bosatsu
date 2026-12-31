@@ -2120,7 +2120,8 @@ from Helper import Prog, Var, map, update
 def mapped(prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(1))
 def updated(v: Var[Int]) -> Prog[Unit]: v.update(x -> x.add(1))
 def captured(n: Int, prog: Prog[Int]) -> Prog[Int]: prog.map(x -> x.add(n))
-main = (mapped, updated, captured)
+def passed(fn: Int -> Int, prog: Prog[Int]) -> Prog[Int]: prog.map(fn)
+main = (mapped, updated, captured, passed)
 """
       ),
       "main"
@@ -2158,10 +2159,31 @@ main = (mapped, updated, captured)
     assert(!updated.contains("call_fn"), updated)
     assert(!updated.contains("bsts_c_slots"), updated)
 
-    // A function that captures a local is still passed to map.
+    // A function that captures a local needs a closure, but one is
+    // enough: the closure that map would build holds n, and runs the
+    // function of the caller in place of calling it.
     val captured = extractCFunction(rendered, "bsts_glob_Test_l_captured(")
-    assert(captured.contains("bsts_glob_Helper_l_map("), captured)
-    assert(captured.contains("BSTS_NEW_CLOSURE(1, 1,"), captured)
+    assert(!captured.contains("bsts_glob_Helper_l_map("), captured)
+    assertEquals("BSTS_NEW_CLOSURE".r.findAllIn(captured).length, 1, captured)
+    val closure =
+      """BSTS_NEW_CLOSURE\(1, 1, (bsts_c_t_closure\d+)\)""".r
+        .findFirstMatchIn(captured)
+        .getOrElse(fail(captured))
+        .group(1)
+        .nn
+    assert(captured.contains("->slots[0] = bsts_c_b_n0;"), captured)
+    assert(
+      """bsts_glob_Helper_l_flat__map\(bsts_c_b_prog0,""".r.findFirstIn(captured).nonEmpty,
+      captured
+    )
+    val closureBody = extractCFunction(rendered, s"$closure(")
+    assert(closureBody.contains("bsts_glob_Helper_l_pure("), closureBody)
+    assert(!closureBody.contains("call_fn"), closureBody)
+
+    // A function that is a parameter is a value, and is still passed to map.
+    val passed = extractCFunction(rendered, "bsts_glob_Test_l_passed(")
+    assert(passed.contains("bsts_glob_Helper_l_map("), passed)
+    assert(!passed.contains("BSTS_NEW_CLOSURE"), passed)
   }
 
   test("an Int64 conversion of a literal exposed by inlining a helper is folded") {

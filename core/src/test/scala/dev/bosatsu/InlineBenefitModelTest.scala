@@ -28,13 +28,18 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
       cheapPositionUses = 0
     )
 
-  private def call(weight: Int, makesClosureStatic: Boolean): CallSiteSummary =
+  private def call(
+      weight: Int,
+      makesClosureStatic: Boolean,
+      movesLambdaIntoClosure: Boolean = false
+  ): CallSiteSummary =
     CallSiteSummary(
       calleeWeight = weight,
       containsLoopLike = false,
       exposesBranching = false,
       exposesFollowOnReduction = false,
       makesClosureStatic = makesClosureStatic,
+      movesLambdaIntoClosure = movesLambdaIntoClosure,
       args = Vector(
         ArgSummary(
           demand = capturedOnce,
@@ -57,12 +62,31 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
     assert(!shouldInlineCall(call(weight = 80, makesClosureStatic = true)))
   }
 
-  // What the budget reads of a call: the callee's weight and three flags.
+  test("moving a lambda into the closure that calls it pays for inlining a callee under the size limit") {
+    // The parameter is captured once here too, as `fn` in
+    // `foldl(ary, init, fn) = foldl_idx(ary, init, (acc, x, _) -> fn(acc, x))`.
+    // It is one saved allocation, scored as the static closure is.
+    def moved(weight: Int): CallSiteSummary =
+      call(weight, makesClosureStatic = false, movesLambdaIntoClosure = true)
+    assert(shouldInlineCall(moved(12)))
+    assert(shouldInlineCall(moved(79)))
+    assert(!shouldInlineCall(moved(80)))
+    assert(moved(12).savesClosure)
+    assert(call(12, makesClosureStatic = true).savesClosure)
+    assert(!call(12, makesClosureStatic = false).savesClosure)
+    // A callee that does both saves two, and still not the largest size.
+    val both = call(79, makesClosureStatic = true, movesLambdaIntoClosure = true)
+    assert(shouldInlineCall(both))
+    assert(!shouldInlineCall(both.copy(calleeWeight = 81)))
+  }
+
+  // What the budget reads of a call: the callee's weight and the flags.
   private def site(
       weight: Int,
       makesClosureStatic: Boolean,
       containsLoopLike: Boolean,
-      exposesBranching: Boolean
+      exposesBranching: Boolean,
+      movesLambdaIntoClosure: Boolean = false
   ): CallSiteSummary =
     CallSiteSummary(
       calleeWeight = weight,
@@ -70,6 +94,7 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
       exposesBranching = exposesBranching,
       exposesFollowOnReduction = false,
       makesClosureStatic = makesClosureStatic,
+      movesLambdaIntoClosure = movesLambdaIntoClosure,
       args = Vector.empty
     )
 
@@ -93,7 +118,7 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
     val definitionWeight = 1432
     val calls = 22
     val budget = InlineBudget.forDefinition(definitionWeight)
-    assertEquals(budget, InlineBudget(ordinary = 12, staticClosureWeight = 1432))
+    assertEquals(budget, InlineBudget(ordinary = 12, savedClosureWeight = 1432))
 
     def thatMany(makesClosureStatic: Boolean): List[CallSiteSummary] =
       List.fill(calls)(
@@ -103,42 +128,47 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
     // Without the allowance each costs 1 + 32 / 12 = 3 of the 12.
     val (leftOrdinary, paidOrdinary) = payAll(budget, thatMany(false))
     assertEquals(paidOrdinary.length, 4)
-    assertEquals(leftOrdinary, InlineBudget(ordinary = 0, staticClosureWeight = 1432))
+    assertEquals(leftOrdinary, InlineBudget(ordinary = 0, savedClosureWeight = 1432))
 
     val (leftStatic, paidStatic) = payAll(budget, thatMany(true))
     assertEquals(paidStatic.length, calls)
     assertEquals(
       leftStatic,
-      InlineBudget(ordinary = 12, staticClosureWeight = 1432 - (calls * 32))
+      InlineBudget(ordinary = 12, savedClosureWeight = 1432 - (calls * 32))
     )
   }
 
   test("a call that makes a closure static spends the allowance first, then the ordinary budget") {
     val call = site(30, makesClosureStatic = true, containsLoopLike = false, exposesBranching = false)
     val budget = InlineBudget.forDefinition(70)
-    assertEquals(budget, InlineBudget(ordinary = 31, staticClosureWeight = 70))
+    assertEquals(budget, InlineBudget(ordinary = 31, savedClosureWeight = 70))
 
     val once = budget.pay(call)
-    assertEquals(once, Some(InlineBudget(ordinary = 31, staticClosureWeight = 40)))
+    assertEquals(once, Some(InlineBudget(ordinary = 31, savedClosureWeight = 40)))
     val twice = once.flatMap(_.pay(call))
-    assertEquals(twice, Some(InlineBudget(ordinary = 31, staticClosureWeight = 10)))
+    assertEquals(twice, Some(InlineBudget(ordinary = 31, savedClosureWeight = 10)))
     // 10 is less than 30, so this one costs 1 + 30 / 12 = 3 like any call.
     val thrice = twice.flatMap(_.pay(call))
-    assertEquals(thrice, Some(InlineBudget(ordinary = 28, staticClosureWeight = 10)))
+    assertEquals(thrice, Some(InlineBudget(ordinary = 28, savedClosureWeight = 10)))
 
     // Neither can pay: the call stays a call and nothing is spent.
-    assertEquals(InlineBudget(ordinary = 2, staticClosureWeight = 29).pay(call), None)
+    assertEquals(InlineBudget(ordinary = 2, savedClosureWeight = 29).pay(call), None)
     // The allowance is for these calls alone.
     val other = site(30, makesClosureStatic = false, containsLoopLike = false, exposesBranching = false)
     assertEquals(
-      InlineBudget(ordinary = 3, staticClosureWeight = 70).pay(other),
-      Some(InlineBudget(ordinary = 0, staticClosureWeight = 70))
+      InlineBudget(ordinary = 3, savedClosureWeight = 70).pay(other),
+      Some(InlineBudget(ordinary = 0, savedClosureWeight = 70))
     )
-    assertEquals(InlineBudget(ordinary = 2, staticClosureWeight = 70).pay(other), None)
+    assertEquals(InlineBudget(ordinary = 2, savedClosureWeight = 70).pay(other), None)
+    // A call that moves a lambda into a closure saves one as well, and
+    // spends the same allowance.
+    val moving = other.copy(movesLambdaIntoClosure = true)
+    assertEquals(budget.pay(moving), once)
+    assertEquals(InlineBudget(ordinary = 2, savedClosureWeight = 29).pay(moving), None)
   }
 
   test("a call that costs nothing spends nothing, whatever it does for a closure") {
-    val empty = InlineBudget(ordinary = 0, staticClosureWeight = 0)
+    val empty = InlineBudget(ordinary = 0, savedClosureWeight = 0)
     val full = InlineBudget.forDefinition(100)
     List(true, false).foreach { makesClosureStatic =>
       val free = site(
@@ -162,7 +192,7 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
     assertEquals(callInlineBudgetCost(branching), 1)
     assertEquals(
       full.pay(branching),
-      Some(full.copy(staticClosureWeight = full.staticClosureWeight - TinyCallWeightBudget))
+      Some(full.copy(savedClosureWeight = full.savedClosureWeight - TinyCallWeightBudget))
     )
   }
 
@@ -173,9 +203,16 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
       // depend on that.
       weight <- Gen.choose(1, 200)
       makesClosureStatic <- Gen.oneOf(true, false)
+      movesLambdaIntoClosure <- Gen.oneOf(true, false)
       containsLoopLike <- Gen.oneOf(true, false)
       exposesBranching <- Gen.oneOf(true, false)
-    } yield site(weight, makesClosureStatic, containsLoopLike, exposesBranching)
+    } yield site(
+      weight,
+      makesClosureStatic,
+      containsLoopLike,
+      exposesBranching,
+      movesLambdaIntoClosure
+    )
 
   property("the callees a definition pays for weigh at most its own weight and 640 more") {
     forAll(Gen.choose(0, 6000), Gen.listOf(genSite)) { (definitionWeight, sites) =>
@@ -197,14 +234,14 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
       val refused = steps.collect { case (site, before, None) => (site, before) }
 
       val fromAllowance = paid.filter { case (_, before, after) =>
-        after.staticClosureWeight < before.staticClosureWeight
+        after.savedClosureWeight < before.savedClosureWeight
       }
       val fromOrdinary = paid.filter { case (_, before, after) =>
         after.ordinary < before.ordinary
       }
       val free = paid.filter { case (_, before, after) =>
         (after.ordinary == before.ordinary) &&
-        (after.staticClosureWeight == before.staticClosureWeight)
+        (after.savedClosureWeight == before.savedClosureWeight)
       }
 
       // Each paid call is charged in exactly one way, for what it costs
@@ -212,21 +249,21 @@ class InlineBenefitModelTest extends munit.ScalaCheckSuite {
       assertEquals(fromAllowance.length + fromOrdinary.length + free.length, paid.length)
       assert(free.forall { case (site, _, _) => callInlineBudgetCost(site) == 0 })
       assert(fromAllowance.forall { case (site, before, after) =>
-        site.makesClosureStatic &&
+        site.savesClosure &&
         (after.ordinary == before.ordinary) &&
-        (before.staticClosureWeight - after.staticClosureWeight == site.calleeWeight)
+        (before.savedClosureWeight - after.savedClosureWeight == site.calleeWeight)
       })
       assert(fromOrdinary.forall { case (site, before, after) =>
-        (after.staticClosureWeight == before.staticClosureWeight) &&
+        (after.savedClosureWeight == before.savedClosureWeight) &&
         (before.ordinary - after.ordinary == callInlineBudgetCost(site))
       })
       assert(paid.forall { case (_, _, after) =>
-        (after.ordinary >= 0) && (after.staticClosureWeight >= 0)
+        (after.ordinary >= 0) && (after.savedClosureWeight >= 0)
       })
       // A call is refused only when neither part can pay for it.
       assert(refused.forall { case (site, before) =>
         (callInlineBudgetCost(site) > before.ordinary) &&
-        (!site.makesClosureStatic || (site.calleeWeight > before.staticClosureWeight))
+        (!site.savesClosure || (site.calleeWeight > before.savedClosureWeight))
       })
 
       // The limit that InlineBudget states.

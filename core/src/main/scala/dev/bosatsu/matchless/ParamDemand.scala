@@ -33,10 +33,22 @@ object ParamDemand {
     *   because SimplifyKnownConditions.inlineStaticCaptures then takes
     *   every capture out of it. A closure with any other capture is not
     *   listed: it keeps a slot whatever the arguments are.
+    * @param calledCaptures
+    *   one entry for each slot of a closure that the body creates outside
+    *   any other closure, when the slot holds a parameter and the closure
+    *   body only calls it: the index of the parameter, and the number of
+    *   arguments of each call (ExprTraversal.directCalls). The closure may
+    *   capture other things as well. If these captures are the only uses
+    *   of the parameter that are not direct calls, a call that passes a
+    *   lambda with captures for it creates that lambda and these closures,
+    *   and only the closures once it is inlined, because
+    *   SimplifyKnownConditions.inlineStaticCaptures then moves the lambda
+    *   into each of them (see CalledLambda).
     */
   final case class LambdaDemand(
       params: Vector[ParamDemand],
-      closuresOverParams: List[Map[Int, Int]]
+      closuresOverParams: List[Map[Int, Int]],
+      calledCaptures: List[(Int, List[Int])]
   )
 
   def parameterDemandSummary[A](
@@ -56,6 +68,7 @@ object ParamDemand {
     val nonDirectCalleeUses = Array.fill(args.length)(0)
     val cheapPositionUses = Array.fill(args.length)(0)
     val closuresOverParams = List.newBuilder[Map[Int, Int]]
+    val calledCaptures = List.newBuilder[(Int, List[Int])]
 
     inline def record(
         name: Bindable,
@@ -102,6 +115,14 @@ object ParamDemand {
               // locals, never a parameter, so only the body's own closures
               // can qualify.
               if (!insideLambda && captures.nonEmpty) {
+                captures.iterator.zipWithIndex.foreach {
+                  case (Local(name), slot) if !shadowed(name) =>
+                    for {
+                      param <- indexOf.get(name)
+                      calls <- ExprTraversal.directCalls(body, ClosureSlot(slot))
+                    } calledCaptures += ((param, calls))
+                  case _ => ()
+                }
                 val params = captures.collect {
                   case Local(name) if !shadowed(name) && indexOf.contains(name) =>
                     indexOf(name)
@@ -264,7 +285,8 @@ object ParamDemand {
           cheapPositionUses(idx)
         )
       },
-      closuresOverParams.result()
+      closuresOverParams.result(),
+      calledCaptures.result()
     )
   }
 }
