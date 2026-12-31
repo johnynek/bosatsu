@@ -551,11 +551,12 @@ sealed trait Atom[+A] extends CheapExpr[A] with SlotValue[A]
 /** What the scope that creates a closure can supply for one of its slots.
   *
   * {{{
-  * SlotValue[A] = Atom[A] | ClosedValue[A]
+  * SlotValue[A] = Atom[A] | ClosedValue[A] | CalledLambda[A]
   * }}}
   *
   * Only a Capture has to be stored in the closure. ClosureSlots.fromSlotValues
-  * moves the other two kinds into the body.
+  * moves the other kinds into the body. A CalledLambda brings its own
+  * captures with it, and the closure stores those in its place.
   */
 sealed trait SlotValue[+A]
 
@@ -617,6 +618,97 @@ object ClosedValue {
     */
   def mayCopy[A](lam: Lambda[A]): Boolean =
     ExprAnalysis.exprWeight(lam) <= InlineBenefitModel.MaxCallWeightBudget
+}
+
+/** A lambda with captures that a closure holds in a slot only to call it.
+  * The closure can hold what the lambda captures instead, and run the code
+  * of the lambda where it called the slot. Then there is one closure where
+  * there were two, and one indirect call where there were two.
+  *
+  * `my_foldl(ary, init, fn)` is `foldl_idx(ary, init, (acc, x, _) -> fn(acc, x))`.
+  * Once a call of it with `(acc, x) -> add(acc, add(x, k))` is inlined, the
+  * scope has
+  *
+  * {{{
+  * (let [%0 (fn [acc x] {:captures [k]} (add acc (add x slot-0)))]
+  *   (fn [a b c] {:captures [%0]} (slot-0 a b)))
+  * }}}
+  *
+  * and with `%0` as a CalledLambda the closure becomes
+  * `(fn [a b c] {:captures [k]} (add a (add b slot-0)))`.
+  *
+  * Why this is the same program:
+  *
+  *   - The captures of a lambda are references, and creating the lambda
+  *     only stores what they denote. The closure is created in a scope
+  *     where each of them still denotes what it did when the lambda was
+  *     created (the caller of `from` has to know that), so the closure
+  *     stores the same values.
+  *   - Creating a lambda runs none of its code and has no effect, so it
+  *     does not matter that the lambda is no longer created where it was.
+  *   - The body of the closure used the slot only as the function of a
+  *     call with as many arguments as the lambda has parameters. Each such
+  *     call ran the body of the lambda with the stored captures, and after
+  *     the move it is that body, reading the same values from the slots of
+  *     the closure.
+  *
+  * What it costs:
+  *
+  *   - No work is added. The body of the lambda runs when the closure
+  *     reaches the place of a call, as before. The lambda is never created
+  *     inside the closure, because no read of the slot is left that needs
+  *     the function as a value: a slot that is passed on, returned, stored
+  *     or captured again is refused here.
+  *   - No closure is created that was not created before, and the lambda
+  *     is not created at all once nothing else refers to it. The closure
+  *     has a slot for each capture of the lambda where it had one slot for
+  *     the lambda, so creating it stores that many values in place of one.
+  *     A closure created in a loop pays that on each iteration, where the
+  *     lambda stored them once outside the loop. In return each call of
+  *     the closure makes one indirect call fewer.
+  *   - The code of the lambda goes to each call in the closure body, and
+  *     the original stays if the scope refers to it in another place. So,
+  *     as for a ClosedValue, more than one copy needs ClosedValue.mayCopy.
+  *     A larger lambda only moves: it is the function of one call in one
+  *     closure and nothing else, before and after.
+  *
+  * A recursive lambda is refused: inlining a call of one binds the lambda
+  * again at the call, which would create it on every call of the closure.
+  * A lambda with no captures is a ClosedValue, which needs none of this.
+  */
+final case class CalledLambda[+A] private (lambda: Lambda[A]) extends SlotValue[A]
+
+object CalledLambda {
+
+  /** The lambda as something a closure can take out of a slot, if it may.
+    *
+    * @param lam
+    *   the lambda that the slot holds. The caller knows that each capture
+    *   of it means, where the closure is created, what it meant where the
+    *   lambda was created.
+    * @param calls
+    *   ExprTraversal.directCalls of the slot in the body of the closure:
+    *   None if the body does anything with the slot but call it, and
+    *   otherwise the number of arguments of each call
+    * @param shared
+    *   the scope that creates the closure refers to the lambda in some
+    *   other place too
+    */
+  def from[A](
+      lam: Lambda[A],
+      calls: Option[List[Int]],
+      shared: Boolean
+  ): Option[CalledLambda[A]] =
+    calls.flatMap { arities =>
+      val moves =
+        lam.recursiveName.isEmpty &&
+          lam.captures.nonEmpty &&
+          arities.forall(_ == lam.arity) &&
+          // One call and no other reference: the code moves. Anything
+          // more is a copy of it.
+          ((!shared && arities.lengthCompare(1) <= 0) || ClosedValue.mayCopy(lam))
+      Option.when(moves)(CalledLambda(lam))
+    }
 }
 
 /** A reference in the enclosing scope. The closure stores the value it

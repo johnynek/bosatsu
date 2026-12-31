@@ -23,6 +23,15 @@ import dev.bosatsu.Identifier.Bindable
   * local that no other binder in the body uses, and reads that local:
   * `(let [%3 (fn [x] (f x 1))] (slot-1 (%3 slot-0)))`. The known-value pass
   * then treats `%3` as it treats any local bound to a lambda.
+  *
+  * A capture that resolves to a lambda with captures, which the body only
+  * calls, is bound in the same way (see CalledLambda). What that lambda
+  * captured takes new slots after the ones that stay: with `foo` as
+  * `(fn [x] {:captures [k]} (f x slot-0))` and the body
+  * `(slot-2 (slot-1 slot-0))`, the closure keeps `[a b k]` and its body is
+  * `(let [%3 (fn [x] {:captures [slot-2]} (f x slot-0))] (slot-1 (%3 slot-0)))`.
+  * The known-value pass reduces the call of `%3`, and the closure never
+  * creates that lambda.
   */
 private[matchless] object ClosureSlots {
   /** When inlining a call, replace the callee's slots with references from
@@ -33,8 +42,12 @@ private[matchless] object ClosureSlots {
 
   /** Each input value corresponds to one slot in the original body.
     * Lambda.withCaptures supplies the initial atoms. SimplifyKnownConditions
-    * calls this again when it resolves a capture to a literal, a global or
-    * a closed value. Only the captures stay in the closure.
+    * calls this again when it resolves a capture to a literal, a global, a
+    * closed value or a lambda that the body only calls. The closure keeps
+    * the captures among `captures`, in their order, and then the captures
+    * of each CalledLambda. It has as many slots as before, less one for
+    * each static atom and closed value, plus one less than its number of
+    * captures for each CalledLambda.
     */
   def fromSlotValues[A](
       captures: List[SlotValue[A]],
@@ -86,13 +99,17 @@ private[matchless] object ClosureSlots {
       // No binder in the body may shadow that local before a read of the
       // slot, so its id is above every anonymous id in the body. Mutable
       // ids count too: C declares both kinds in one namespace. Only a body
-      // that receives a closed value pays for these traversals.
+      // that receives a value to bind pays for these traversals.
       lazy val freshId = RefreshAnonBinders.freshIds(
         body,
         (RefreshAnonBinders.maxLocalAnonId(body) max
           RefreshAnonBinders.maxLocalAnonMutId(body)) + 1L
       )
-      val closedValues = List.newBuilder[(LocalAnon, Expr[A])]
+      val boundValues = List.newBuilder[(LocalAnon, Expr[A])]
+      // What the lambdas that move in captured, in the order they are met.
+      // The closure stores these after the captures that stay.
+      val movedCaptures = List.newBuilder[Capture]
+      var nextMoved = dynamicCaptures.length
       // Index by the original slot. Only dynamic captures consume a new slot.
       var next = 0
       val replacements = captures.iterator.map[Atom[A]] {
@@ -103,7 +120,24 @@ private[matchless] object ClosureSlots {
           slot
         case ClosedValue(value) =>
           val local = LocalAnon(freshId())
-          closedValues += ((local, value))
+          boundValues += ((local, value))
+          local
+        case CalledLambda(lam) =>
+          // The lambda is bound in the body like a closed value, but it is
+          // not closed: each of its captures is a reference of the scope
+          // that creates this closure. That scope now stores them in new
+          // slots of this closure, and the lambda captures those slots.
+          // A slot means the same everywhere in the body outside nested
+          // closure bodies, so the lambda means the same wherever the body
+          // calls the local.
+          val local = LocalAnon(freshId())
+          val slots = lam.captures.map { capture =>
+            movedCaptures += capture
+            val slot = ClosureSlot(nextMoved)
+            nextMoved += 1
+            slot
+          }
+          boundValues += ((local, lam.copy(captures = slots)))
           local
       }.toVector
       // The EDN reader also builds open fragments. Preserve an unbound
@@ -115,10 +149,10 @@ private[matchless] object ClosureSlots {
       // scope wherever the body creates that closure.
       rewrite(lookup, body).map { rewritten =>
         Lambda(
-          dynamicCaptures,
+          dynamicCaptures ::: movedCaptures.result(),
           recursiveName,
           args,
-          Let.bindAnons(closedValues.result(), rewritten)
+          Let.bindAnons(boundValues.result(), rewritten)
         )
       }
     }

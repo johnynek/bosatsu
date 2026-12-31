@@ -3546,6 +3546,7 @@ object TypedExprNormalization {
               // What a lambda captures is decided when Matchless lowers
               // it, so only GlobalInlining can count these.
               makesClosureStatic = false,
+              movesLambdaIntoClosure = false,
               args = parameterDemandSummary(lamArgs, body)
                 .iterator
                 .zip(callArgs.iterator)

@@ -6230,7 +6230,7 @@ ${tmpLines}
     }
   }
 
-  test("optimized Matchless inlines a helper that only captures its argument when the argument is a closed function or a constructor") {
+  test("optimized Matchless inlines a helper that only captures its argument when the argument is a function literal or a constructor") {
     val helperPack = PackageName.parts("Helper", "Prog")
     val callerPack = PackageName.parts("Caller", "Prog")
     val predef = PackageName.PredefName
@@ -6273,7 +6273,7 @@ ${tmpLines}
           |
           |from Helper/Prog import Prog, Var, Mode, Lenient, map, update, or_mode
           |
-          |export mapped, wrapped, updated, lenient, dynamic
+          |export mapped, wrapped, updated, lenient, dynamic, variable
           |exposes Helper/Prog
           |
           |def mapped(prog: Prog[Int]) -> Prog[Int]:
@@ -6288,9 +6288,14 @@ ${tmpLines}
           |def lenient(prog: Prog[Int]) -> Prog[Int]:
           |  prog.or_mode(Lenient)
           |
-          |# The function captures n, so map would only move its closure here.
+          |# The function captures n, which the closure of map can hold for it.
           |def dynamic(n: Int, prog: Prog[Int]) -> Prog[Int]:
           |  prog.map(x -> x.add(n))
+          |
+          |# The parameters are in another order so that this is not an
+          |# alias of map.
+          |def variable(fn: Int -> Int, prog: Prog[Int]) -> Prog[Int]:
+          |  prog.map(fn)
           |""".stripMargin
       )
     ) { compiled =>
@@ -6385,10 +6390,137 @@ ${tmpLines}
         case other =>
           fail(s"expected a closed function returning pure(0), found: $other")
       }
-      // A function that captures a local needs its slot wherever it is
-      // created, so inlining map would copy it and save nothing.
-      val dynamic = caller(Identifier.Name("dynamic"))
-      assert(containsGlobal(dynamic, helperPack, mapName), dynamic.toString)
+      // A function that captures a local is not static. But the closure
+      // of map only calls it, so that closure holds n and runs the code
+      // of the function: one closure, where a call of map creates two.
+      callbackOf("dynamic", mapName, flatMapName) match {
+        case Matchless.Lambda(
+              Matchless.Local(Identifier.Name("n")) :: Nil,
+              None,
+              NonEmptyList(res, Nil),
+              Matchless.App(
+                Matchless.Global(_, `helperPack`, `pureName`),
+                NonEmptyList(
+                  Matchless.App(Matchless.Global(_, `predef`, `addName`), operands),
+                  Nil
+                )
+              )
+            ) =>
+          assertEquals(
+            operands.toList.toSet,
+            Set[Matchless.Expr[Unit]](Matchless.Local(res), Matchless.ClosureSlot(0))
+          )
+        case other =>
+          fail(s"expected one closure that holds n and returns pure(res + n), found: $other")
+      }
+      // A function that is a parameter is a value and not code: the
+      // closure of map needs it in a slot wherever that closure is created,
+      // so inlining map would copy it and save nothing.
+      val variable = caller(Identifier.Name("variable"))
+      assert(containsGlobal(variable, helperPack, mapName), variable.toString)
+    }
+  }
+
+  test("optimized Matchless compiles a callback wrapper called with a function literal to the wrapped call") {
+    val pack = PackageName.parts("FoldProbe")
+    val foldlIdxName = Identifier.Name("foldl_idx")
+    val myFoldlName = Identifier.Name("my_foldl")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.one(
+        // my_foldl has the shape of a fold without the index over the fold
+        // with it. foldl_idx is external so that nothing but the closures
+        // is at stake.
+        """package FoldProbe
+          |
+          |export Arr, my_foldl, sum_plus, sum_plus_direct, sum_closed, sum_closed_direct, sum_named, fold_var, fold_rec
+          |
+          |external struct Arr[a: +*]
+          |external def foldl_idx[a, b](ary: Arr[a], init: b, fn: (b, a, Int) -> b) -> b
+          |
+          |def my_foldl[a, b](ary: Arr[a], init: b, fn: (b, a) -> b) -> b:
+          |  foldl_idx(ary, init, (acc, x, _) -> fn(acc, x))
+          |
+          |def sum_plus(ary: Arr[Int], k: Int) -> Int:
+          |  my_foldl(ary, 0, (acc, x) -> add(acc, add(x, k)))
+          |
+          |def sum_plus_direct(ary: Arr[Int], k: Int) -> Int:
+          |  foldl_idx(ary, 0, (acc, x, _) -> add(acc, add(x, k)))
+          |
+          |def sum_closed(ary: Arr[Int]) -> Int:
+          |  my_foldl(ary, 0, (acc, x) -> add(acc, mul(x, x)))
+          |
+          |def sum_closed_direct(ary: Arr[Int]) -> Int:
+          |  foldl_idx(ary, 0, (acc, x, _) -> add(acc, mul(x, x)))
+          |
+          |def sum_named(ary: Arr[Int], k: Int) -> Int:
+          |  def step(acc: Int, x: Int) -> Int: add(acc, add(x, k))
+          |  my_foldl(ary, 0, step)
+          |
+          |def fold_var(ary: Arr[Int], fn: (Int, Int) -> Int) -> Int:
+          |  my_foldl(ary, 0, fn)
+          |
+          |def fold_rec(ary: Arr[List[Int]], k: Int) -> Int:
+          |  def total(acc: Int, xs: List[Int]) -> Int:
+          |    recur xs:
+          |      case []: acc
+          |      case [h, *t]: total(acc, t).add(h).add(k)
+          |  my_foldl(ary, 0, total)
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val defs = compiled(pack).toMap
+      def definition(name: String): Matchless.Expr[Unit] = defs(Identifier.Name(name))
+
+      // A definition as a direct call of foldl_idx: the other arguments,
+      // what the callback captures, and the callback applied to acc, x and
+      // i. The parameters of an inlined closure have new names, so two
+      // definitions are compared on the same arguments.
+      def foldOf(
+          name: String
+      ): (List[Matchless.Expr[Unit]], List[Matchless.Capture], Matchless.Expr[Unit]) =
+        ApplyArgs.recoverTopLevelLambda(definition(name)) match {
+          case Matchless.Lambda(
+                Nil,
+                None,
+                _,
+                Matchless.App(Matchless.Global(_, `pack`, `foldlIdxName`), args)
+              ) =>
+            args.last match {
+              case callback: Matchless.Lambda[Unit] =>
+                val on = NonEmptyList.of("acc", "x", "i").map { n =>
+                  Matchless.Local(Identifier.Name(n)): Matchless.Expr[Unit]
+                }
+                (args.toList.init, callback.captures, ApplyArgs.inlineApplyArgs(callback, on))
+              case other =>
+                fail(s"expected $name to pass a function literal, found: $other")
+            }
+          case other =>
+            fail(s"expected $name to call foldl_idx directly, found: $other")
+        }
+
+      // With a function that captures k there is one closure, which holds
+      // k: the code that the direct call gives.
+      val plus = foldOf("sum_plus")
+      assertEquals(plus, foldOf("sum_plus_direct"))
+      assertEquals(plus._2, List[Matchless.Capture](Matchless.Local(Identifier.Name("k"))))
+      assertEquals(countLambdasWithCaptures(definition("sum_plus")), 1)
+      // A local function with one use is the same function.
+      assertEquals(foldOf("sum_named"), plus)
+      // With a closed function there is no closure at all.
+      val closed = foldOf("sum_closed")
+      assertEquals(closed, foldOf("sum_closed_direct"))
+      assertEquals(closed._2, Nil)
+      assertEquals(countLambdasWithCaptures(definition("sum_closed")), 0)
+
+      // A function that is a parameter is a value and not code, so the
+      // closure of my_foldl needs it in a slot wherever it is created.
+      val variable = definition("fold_var")
+      assert(containsGlobal(variable, pack, myFoldlName), variable.toString)
+      // A recursive function has to exist as a value to call itself.
+      val recursive = definition("fold_rec")
+      assert(containsGlobal(recursive, pack, myFoldlName), recursive.toString)
+      assertEquals(countLambdasWithCaptures(recursive), 1)
     }
   }
 
@@ -6549,6 +6681,7 @@ ${tmpLines}
         exposesBranching = false,
         exposesFollowOnReduction = false,
         makesClosureStatic = true,
+        movesLambdaIntoClosure = false,
         args = Vector.empty
       )
       val paidFor =

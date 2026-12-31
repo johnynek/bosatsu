@@ -833,6 +833,71 @@ def branch_blowup(args: L) -> Nat:
     }
   }
 
+  test("lambdaDemand lists the parameters that a closure of the body only calls") {
+    def called(fn: Expr[Unit]): List[(Int, List[Int])] =
+      fn match {
+        case lam: Matchless.Lambda[Unit] =>
+          ParamDemand.lambdaDemand(lam).calledCaptures.map { case (param, calls) =>
+            (param, calls.sorted)
+          }
+        case other => fail(s"expected a lambda, found: $other")
+      }
+
+    // the shape of a callback wrapper: the closure calls the function with
+    // two of its three arguments
+    assertEquals(
+      called(ml"""
+        (fn [ary init f]
+          (Helper/foldl_idx ary init (fn [acc x i] {:captures [f]} (slot-0 acc x))))
+      """),
+      List((2, List(2)))
+    )
+    // what else the closure captures does not matter, and each call counts
+    assertEquals(
+      called(ml"""
+        (fn [f g]
+          (Helper/run (fn [i] {:captures [g f]}
+            (Helper/pair slot-0 (slot-1 (slot-1 i) i)))))
+      """),
+      List((0, List(1, 2)))
+    )
+    // one entry for each closure, so the caller can tell two copies from one
+    assertEquals(
+      called(ml"""
+        (fn [f]
+          (Helper/pair
+            (fn [i] {:captures [f]} (Helper/run (slot-0 i)))
+            (fn [j] {:captures [f]} (Helper/run (slot-0 j)))))
+      """),
+      List((0, List(1)), (0, List(1)))
+    )
+    // a function that the closure passes on, returns or captures again has
+    // to exist as a value
+    assertEquals(
+      called(ml"(fn [f] (Helper/run (fn [i] {:captures [f]} (Helper/pair (slot-0 i) slot-0))))"),
+      Nil
+    )
+    assertEquals(
+      called(ml"""
+        (fn [f]
+          (Helper/run (fn [i] {:captures [f]}
+            (fn [j] {:captures [slot-0]} (slot-0 j)))))
+      """),
+      Nil
+    )
+    // where the closure is created, f is the let and not the parameter
+    assertEquals(
+      called(ml"""
+        (fn [f]
+          (let [f (Helper/make f)]
+            (Helper/run (fn [i] {:captures [f]} (Helper/run (slot-0 i))))))
+      """),
+      Nil
+    )
+    // a parameter that the body calls itself is in no closure
+    assertEquals(called(ml"(fn [f a] (Helper/run (f a)))"), Nil)
+  }
+
   test("inlining keeps a recursive name distinct from a capture and argument of the same name") {
     val fn = ml"""
       (fn self [n] {:captures [self]}

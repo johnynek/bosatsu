@@ -32,6 +32,7 @@ object GlobalInlining {
       bodyWeight: Int,
       paramDemand: Vector[ParamDemand],
       closuresOverParams: List[Map[Int, Int]],
+      calledCaptures: List[(Int, List[Int])],
       containsWhileExpr: Boolean,
       exposesFreeMutableAnon: Boolean,
       exposesBranching: Boolean,
@@ -564,6 +565,23 @@ object GlobalInlining {
                 )
               }
             ),
+            movesLambdaIntoClosure = summary.calledCaptures
+              .groupMap(_._1)(_._2)
+              .exists { case (idx, closures) =>
+                val demand = summary.paramDemand(idx)
+                // The lambda is gone only if nothing needs it as a value:
+                // every use of the parameter is the function of a call,
+                // or one of these captures. A callee that also stores or
+                // returns the parameter would still create the lambda,
+                // and would only gain a copy of its code.
+                (demand.nonDirectCalleeUses == closures.length) &&
+                isCalledLambdaArgument(
+                  argList(idx),
+                  closures,
+                  // As for makesClosureStatic: a capture is one use.
+                  shared = demand.totalUses > 1
+                )
+              },
             args = summary.paramDemand.iterator
               .zip(argList.iterator)
               .map { case (demand, arg) =>
@@ -655,6 +673,32 @@ object GlobalInlining {
         ClosedValue.fromExpr(expr).exists(_.movesCheaply(slotReads, shared))
     }
 
+  // What SimplifyKnownConditions.inlineStaticCaptures moves into each
+  // closure that only calls its slot, once the call is inlined: a lambda
+  // with captures that CalledLambda.from accepts. `closures` has the calls
+  // of the slot in each closure that captures the parameter, and `shared`
+  // says that the parameter has another use than one capture, both as the
+  // callee's summary gives them. As above, keep the two in step.
+  //
+  // The argument has to be the lambda itself. After inlining it is bound
+  // by a let around the callee's body (inlineApplyArgs, when the parameter
+  // has more than one use) or around the closure (Lambda.withCaptures).
+  // The known-value pass needs each capture of the lambda to denote, where
+  // the closure is created, what it does at that let. That holds: the
+  // binders between the two are the callee's own, and inlineApplyArgs
+  // renames all of them away from every name and anonymous id in the
+  // arguments, which the captures of this lambda are among.
+  private def isCalledLambdaArgument[A](
+      expr: Expr[A],
+      closures: List[List[Int]],
+      shared: Boolean
+  ): Boolean =
+    expr match {
+      case lam: Lambda[A] =>
+        closures.forall(calls => CalledLambda.from(lam, Some(calls), shared).nonEmpty)
+      case _ => false
+    }
+
   private def isKnownArgumentValue[A](expr: Expr[A]): Boolean = {
     @annotation.tailrec
     def loop(todo: List[Expr[A]]): Boolean =
@@ -739,6 +783,7 @@ object GlobalInlining {
               bodyWeight = bodyWeight,
               paramDemand = demand.params,
               closuresOverParams = demand.closuresOverParams,
+              calledCaptures = demand.calledCaptures,
               containsWhileExpr = Expr.containsWhileExpr(expr),
               exposesFreeMutableAnon = freeMutableAnonIds(expr).nonEmpty,
               exposesBranching = exposesBranching(lam.body),
