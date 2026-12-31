@@ -1,0 +1,1005 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Externals in Predef and core_alpha · Bosatsu Documentation</title>
+<meta name="description" content="Learn Bosatsu, build a project and browse the language and core library reference.">
+<link rel="canonical" href="https://johnynek.github.io/bosatsu/externals.html">
+<link rel="stylesheet" href="css/bosatsu.css">
+<script defer src="lib/prettify/prettify.js"></script>
+<script defer src="lib/prettify/lang-scala.js"></script>
+<script defer src="js/bosatsu.js"></script>
+<script defer src="js/search.js"></script>
+</head>
+<body>
+<a class="skip" href="#docs">Skip to content</a>
+<header>
+<div class="masthead">
+<a class="brand" href="index.html">
+<svg width="36" height="32" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+<path d="M18 1Q8 12 18 24Q28 12 18 1Z"/>
+<path d="M2 9Q3 27 18 30Q15 14 2 9M34 9Q33 27 18 30Q21 14 34 9Z"/>
+</svg>
+Bosatsu
+</a>
+<span class="version">Development (main)</span>
+<nav aria-label="Quick links">
+<button id="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog" aria-keyshortcuts="/" hidden>
+<svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+<circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/>
+</svg>
+<span>Search docs</span><kbd>/</kbd>
+</button>
+<a href="generated/core_alpha/index.html">Core API</a>
+<a class="github" href="https://github.com/johnynek/bosatsu">GitHub</a>
+<a class="try" href="https://johnynek.github.io/bosatsu/compiler/">Try Bosatsu</a>
+</nav>
+</div>
+</header>
+<dialog id="search" aria-label="Search documentation">
+<div class="search-box">
+<input type="search" aria-label="Search guides, errors and the Core API" placeholder="Search documentation" autocomplete="off" spellcheck="false" autofocus>
+<button type="button" aria-label="Close search">Esc</button>
+</div>
+<div class="search-examples">
+Try
+<button type="button">pattern matching</button>
+<button type="button">map_List</button>
+<button type="button">unused value</button>
+</div>
+<div role="status"></div>
+<ul aria-label="Search results"></ul>
+<div class="search-keys" aria-hidden="true">
+<kbd>↑</kbd> <kbd>↓</kbd> Navigate
+<kbd>Enter</kbd> Open
+<kbd>Esc</kbd> Close
+</div>
+</dialog>
+<div class="layout">
+<nav class="sections" aria-label="Documentation">
+<details open>
+<summary>Documentation</summary>
+<ul>
+  <li><a href="start.html" class="page">Start here</a>
+  <ul>
+    <li><a href="why_bosatsu.html" class="page">Why Bosatsu?</a></li>
+    <li><a href="getting_started.html" class="page">Getting started</a></li>
+    <li><a href="faq.html" class="page">Frequently asked questions</a></li>
+  </ul></li>
+  <li><a href="learn.html" class="page">Learn</a>
+  <ul>
+    <li><a href="pythonistas.html" class="page">Bosatsu for Pythonistas</a></li>
+    <li><a href="already_functional.html" class="page">Already Functional?</a></li>
+    <li><a href="writing_bosatsu_5_minutes.html" class="page">Writing Bosatsu in 5 minutes</a></li>
+    <li><a href="language_guide.html" class="page">Language Guide</a>
+    <ul>
+      <li><a href="language_values.html" class="page">Values and bindings</a></li>
+      <li><a href="language_functions.html" class="page">Functions and calls</a></li>
+      <li><a href="language_data.html" class="page">Data types and records</a></li>
+      <li><a href="language_patterns.html" class="page">Pattern matching</a></li>
+      <li><a href="language_recursion.html" class="page">Loops and recursion</a></li>
+      <li><a href="language_packages.html" class="page">Packages</a></li>
+      <li><a href="language_testing.html" class="page">Tests and effects</a></li>
+      <li><a href="language_types.html" class="page">Advanced types</a></li>
+    </ul></li>
+    <li><a href="idiomatic_bosatsu.html" class="page">Idiomatic Bosatsu</a></li>
+    <li><a href="naming_conventions.html" class="page">Naming Bosatsu APIs</a></li>
+    <li><a href="recursion.html" class="page">Recursion in Bosatsu</a></li>
+  </ul></li>
+  <li><a href="projects.html" class="page">Build projects</a>
+  <ul>
+    <li><a href="library.html" class="page">Build a library</a></li>
+    <li><a href="dependencies.html" class="page">Use a dependency</a></li>
+    <li><a href="publishing.html" class="page">Publish on GitHub</a></li>
+    <li><a href="bazel.html" class="page">Build with Bazel</a></li>
+    <li><a href="build_tools.html" class="page">Compiler commands for build tools</a></li>
+  </ul></li>
+  <li><a href="guides.html" class="page">How-to guides</a>
+  <ul>
+    <li><a href="generating_json.html" class="page">Generating JSON and YAML</a></li>
+    <li><a href="generating_protobuf.html" class="page">Generating Protobuf from Bosatsu Values</a></li>
+    <li><a href="debugging_with_eval.html" class="page">Debugging with <code>eval</code></a></li>
+    <li><a href="files_and_directories.html" class="page">Files and directories in core_alpha 10</a></li>
+    <li><a href="transpile_python.html" class="page">Compiling to Python</a></li>
+  </ul></li>
+  <li><a href="reference.html" class="page">Reference</a>
+  <ul>
+    <li><a href="generated/core_alpha/index.html" class="page">Core Alpha API</a>
+    <ul>
+      <li><a href="generated/core_alpha/Bosatsu/Predef.html" class="page"><code>Bosatsu/Predef</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Array.html" class="page"><code>Bosatsu/Array</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Bytes.html" class="page"><code>Bosatsu/Bytes</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Char.html" class="page"><code>Bosatsu/Char</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Dict.html" class="page"><code>Bosatsu/Dict</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/List.html" class="page"><code>Bosatsu/List</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Float64.html" class="page"><code>Bosatsu/Num/Float64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Num/Int64.html" class="page"><code>Bosatsu/Num/Int64</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Option.html" class="page"><code>Bosatsu/Option</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Set.html" class="page"><code>Bosatsu/Set</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Eval.html" class="page"><code>Bosatsu/Eval</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Lazy.html" class="page"><code>Bosatsu/Lazy</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog.html" class="page"><code>Bosatsu/Prog</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Prog/Concurrent.html" class="page"><code>Bosatsu/Prog/Concurrent</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Error.html" class="page"><code>Bosatsu/IO/Error</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/File.html" class="page"><code>Bosatsu/IO/File</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Handle.html" class="page"><code>Bosatsu/IO/Handle</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Path.html" class="page"><code>Bosatsu/IO/Path</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Process.html" class="page"><code>Bosatsu/IO/Process</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Random.html" class="page"><code>Bosatsu/IO/Random</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Std.html" class="page"><code>Bosatsu/IO/Std</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/System.html" class="page"><code>Bosatsu/IO/System</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Terminal.html" class="page"><code>Bosatsu/IO/Terminal</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/IO/Time.html" class="page"><code>Bosatsu/IO/Time</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Json.html" class="page"><code>Bosatsu/Json</code></a></li>
+      <li><a href="generated/core_alpha/Bosatsu/Proto/Wire.html" class="page"><code>Bosatsu/Proto/Wire</code></a></li>
+    </ul></li>
+    <li><a href="compiler_errors.html" class="page">Common compiler errors</a></li>
+    <li><a href="cli.html" class="page">Command-line reference</a></li>
+    <li><a href="project_configuration.html" class="page">Project configuration</a></li>
+    <li><a href="platforms.html" class="page">Platforms and outputs</a></li>
+    <li><a href="glossary.html" class="page">Glossary</a></li>
+    <li><a href="core_alpha_10.html" class="page">Migrating to core_alpha 10</a></li>
+  </ul></li>
+  <li><a href="contribute.html" class="page">Contribute</a>
+  <ul>
+    <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
+    <li><a href="bosatsu_and_ai.html" class="page">Bosatsu and AI</a></li>
+    <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="externals.html" class="active page">Externals in Predef and core_alpha</a></li>
+    <li><a href="design-docs/index.html" class="page">Design Docs</a>
+    <ul>
+      <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
+      <li><a href="design-docs/pattern_guards_design.html" class="page">Pattern Guards Design</a></li>
+      <li><a href="design-docs/issue_1628_pattern_value_reuse_design.html" class="page">Issue 1628: Pattern Value Reuse in <code>TypedExprNormalization</code></a></li>
+      <li><a href="design-docs/issue_1676_default_values_struct_enum_design.html" class="page">Issue 1676: Default Values in Struct and Enum Constructors</a></li>
+      <li><a href="design-docs/issue_356_struct_update_syntax_design.html" class="page">Issue 356: Struct Update Syntax (<code>..old</code>)</a></li>
+      <li><a href="design-docs/well_typed_statement_generator_design.html" class="page">Well-Typed Statement Generator Design</a></li>
+      <li><a href="design-docs/quantifier-evidence-design.html" class="page">Quantifier Evidence on <code>TypedExpr.Annotation</code></a></li>
+      <li><a href="design-docs/issue_1718_instantiate_pushdown_unification_plan.html" class="page">Issue 1718: Instantiate/Pushdown Unification Plan</a></li>
+      <li><a href="design-docs/issue_1727_multi_parameter_group_recursion_design.html" class="page">Issue 1727: Tail-Loop Rewrite for Multi-Parameter-Group Functions</a></li>
+      <li><a href="design-docs/issue_1732_match_site_struct_scrutinee_elision_design.html" class="page">Issue 1732: Match-Site Struct/Tuple Scrutinee Elision in <code>Matchless</code></a></li>
+      <li><a href="design-docs/lexicographic_recur_design.html" class="page">Lexicographic <code>recur</code> Tuple Design</a></li>
+      <li><a href="design-docs/minimal_prog_io_tools_design.html" class="page">Minimal IO Functions for Basic Tools (<code>core_alpha</code> + <code>Prog</code>)</a></li>
+      <li><a href="design-docs/prog_concurrency_design.html" class="page">Prog Concurrency API Design</a></li>
+      <li><a href="design-docs/cli_host_io_additions_design.html" class="page">Host IO Additions for CLI Tools: Timeouts, System Info, Randomness, File Metadata and Terminals</a></li>
+      <li><a href="design-docs/recur_int_decrease_design.html" class="page"><code>recur</code> Type-Directed Decrease Design</a></li>
+    </ul></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="externals.html#externals-in-predef-and-core-alpha" class="header">Externals in Predef and core_alpha</a>
+  <ul>
+    <li><a href="externals.html#reasons" class="header">Reasons</a></li>
+    <li><a href="externals.html#the-externals" class="header">The externals</a>
+    <ul>
+      <li><a href="externals.html#without-prog" class="header">Without Prog</a></li>
+      <li><a href="externals.html#with-prog" class="header">With Prog</a></li>
+    </ul></li>
+    <li><a href="externals.html#compiler-changes-that-would-remove-more" class="header">Compiler changes that would remove more</a>
+    <ul>
+      <li><a href="externals.html#names-the-compiler-refers-to" class="header">Names the compiler refers to</a></li>
+      <li><a href="externals.html#closures-that-do-not-escape" class="header">Closures that do not escape</a></li>
+      <li><a href="externals.html#reads-that-cannot-miss" class="header">Reads that cannot miss</a></li>
+      <li><a href="externals.html#building-without-a-list-or-a-call-for-each-item" class="header">Building without a list or a call for each item</a></li>
+      <li><a href="externals.html#constant-values" class="header">Constant values</a></li>
+      <li><a href="externals.html#integers-that-fit-in-a-word" class="header">Integers that fit in a word</a></li>
+      <li><a href="externals.html#a-literal-argument-of-a-definition" class="header">A literal argument of a definition</a></li>
+    </ul></li>
+    <li><a href="externals.html#not-a-matter-for-the-compiler" class="header">Not a matter for the compiler</a>
+    <ul>
+      <li><a href="externals.html#reads-of-a-var" class="header">Reads of a Var</a></li>
+      <li><a href="externals.html#loops-of-effects" class="header">Loops of effects</a></li>
+    </ul></li>
+    <li><a href="externals.html#checking-a-candidate" class="header">Checking a candidate</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
+<main id="docs" tabindex="-1">
+<nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
+  <li><a href="index.html">Bosatsu Documentation</a></li>
+  <li><a href="contribute.html">Contribute</a></li>
+  <li>Externals in Predef and core_alpha</li>
+</ul></nav>
+<article>
+<h1><a href="#externals-in-predef-and-core-alpha" name="externals-in-predef-and-core-alpha" class="anchor"><span class="anchor-link"></span></a>Externals in Predef and core_alpha</h1>
+<p>An <code>external</code> is a name with a type and no Bosatsu definition. Each one is written by hand for every runtime: the evaluator on the JVM and on Scala.js, Python and C. The copies have to agree, and no part of the compiler checks that they do. So an external needs a reason, and this page records the reason for each of the 221 in <a href="https://github.com/johnynek/bosatsu/blob/main/core/src/main/resources/bosatsu/predef.bosatsu">Predef</a> and <a href="https://github.com/johnynek/bosatsu/tree/main/test_workspace">test_workspace</a>.</p>
+<p><code>ExternalsDocTest</code> compares this page with the sources. It fails when an external is added or removed and the tables below are not updated.</p>
+<h2><a href="#reasons" name="reasons" class="anchor"><span class="anchor-link"></span></a>Reasons</h2>
+<p>The two counts are the externals a program can reach without <code>Prog</code> and the ones it can reach only through <code>Prog</code>. The split is described <a href="#the-externals">below</a>.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Reason </th>
+      <th>Without Prog </th>
+      <th>With Prog </th>
+      <th>Meaning </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>kernel</code> </td>
+      <td>39 </td>
+      <td>0 </td>
+      <td>A built-in type, or an operation on one that has no definition from the other externals at the same cost in time and memory. </td>
+    </tr>
+    <tr>
+      <td><code>host</code> </td>
+      <td>1 </td>
+      <td>62 </td>
+      <td>A request to the operating system or the host: files, processes, the environment, clocks, the terminal, random bytes. </td>
+    </tr>
+    <tr>
+      <td><code>math</code> </td>
+      <td>18 </td>
+      <td>0 </td>
+      <td>A function of the host&rsquo;s math library, or a conversion between <code>Float64</code> and text. </td>
+    </tr>
+    <tr>
+      <td><code>runtime</code> </td>
+      <td>0 </td>
+      <td>15 </td>
+      <td>A constructor of <code>Prog</code>, <code>Var</code> or <code>Fiber</code> that the run loop interprets. </td>
+    </tr>
+    <tr>
+      <td><code>effect</code> </td>
+      <td>4 </td>
+      <td>2 </td>
+      <td>A pure type with an effect behind it: a memo cell, a log line, another thread. </td>
+    </tr>
+    <tr>
+      <td><code>totality</code> </td>
+      <td>1 </td>
+      <td>1 </td>
+      <td>A loop that the recursion checker cannot show to end. </td>
+    </tr>
+    <tr>
+      <td><code>abort</code> </td>
+      <td>2 </td>
+      <td>0 </td>
+      <td>A function that stops the program and never returns. </td>
+    </tr>
+    <tr>
+      <td><code>compiler</code> </td>
+      <td>7 </td>
+      <td>0 </td>
+      <td>Has a definition that compiles to the same code, but the compiler refers to the name. </td>
+    </tr>
+    <tr>
+      <td><code>speed</code> </td>
+      <td>63 </td>
+      <td>6 </td>
+      <td>Has a definition from other externals. It stays external because the definition compiles to slower code. </td>
+    </tr>
+    <tr>
+      <td>Total </td>
+      <td>135 </td>
+      <td>86 </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<p>Only the last two can shrink without a change to the language. What each of the others would need:</p>
+<ul>
+  <li><code>kernel</code>: a way to describe a machine representation in Bosatsu, such as  a word or a block of memory, with operations on it. That moves the same  code from the four runtimes into the four backends. The choice of kernel  is not unique. <code>mul</code> could be a loop of additions and <code>tabulate_Array</code>  could go through a list. An operation is in the kernel when any such  definition changes its cost by more than a constant.</li>
+  <li><code>host</code>: nothing removes these. The set can be made smaller by replacing  several calls with one more general call.</li>
+  <li><code>math</code>: a port of a math library and of a shortest round-trip printer to  Bosatsu. Every backend would then give the same bits, which they do not  promise today. It would be slower without fused multiply-add and a  hardware square root.</li>
+  <li><code>runtime</code>: <code>Prog</code> could be an enum if the variance solver accepted a  field of type <code>(a -&gt; Prog[e, r]) -&gt; (a -&gt; Prog[e, r])</code>, which  <code>apply_fix</code> needs. <code>Var</code> and fibers need mutation and threads, which the  language leaves out on purpose.</li>
+  <li><code>effect</code>: these are external by design. <code>Lazy</code> needs a cell that is  written once, <code>trace</code> writes a line, <code>black_box</code> hides a value from the  optimizer and <code>compute</code> uses another thread.</li>
+  <li><code>totality</code>: a termination proof that the checker accepts. For  <code>eval_loop</code> the proof that enough fuel exists is in  <a href="https://github.com/johnynek/bosatsu/blob/main/lean_proofs/LeanProofs/EvalFuelExistence.lean">Lean</a>  and not in Bosatsu. <code>apply_fix</code> builds a program that may run forever.</li>
+  <li><code>abort</code>: a type with no values that the checker knows about, so that a  call can stand where any type is expected.</li>
+</ul>
+<h2><a href="#the-externals" name="the-externals" class="anchor"><span class="anchor-link"></span></a>The externals</h2>
+<p>In each table a row lists the externals that share a reason. The second column is one of the reasons above.</p>
+<h3><a href="#without-prog" name="without-prog" class="anchor"><span class="anchor-link"></span></a>Without Prog</h3>
+<p>A backend for programs that never create or run a <code>Prog</code> value needs at most these 135. None of them has <code>Prog</code> in its type, and none of these packages imports <code>Bosatsu/Prog</code>. A program needs only the externals of the packages it uses, directly or through another package, and every program uses Predef.</p>
+<p>Of these, 70 have the reason <code>speed</code> or <code>compiler</code>. If each of those became a definition, 65 would remain: the other rows of the Without Prog column above.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Package </th>
+      <th>Externals </th>
+      <th><code>speed</code> or <code>compiler</code> </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Bosatsu/Predef </td>
+      <td>32 </td>
+      <td>10 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Num/Int64 </td>
+      <td>22 </td>
+      <td>17 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Num/Float64 </td>
+      <td>25 </td>
+      <td>6 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Array </td>
+      <td>23 </td>
+      <td>16 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Bytes </td>
+      <td>27 </td>
+      <td>21 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Lazy </td>
+      <td>3 </td>
+      <td>0 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Eval </td>
+      <td>1 </td>
+      <td>0 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/Proto/Wire </td>
+      <td>1 </td>
+      <td>0 </td>
+    </tr>
+    <tr>
+      <td>Bosatsu/IO/Path </td>
+      <td>1 </td>
+      <td>0 </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-predef" name="bosatsu-predef" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Predef</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Int</code>, <code>Float64</code>, <code>String</code>, <code>Char</code> </td>
+      <td>kernel </td>
+      <td>The types of the literals. </td>
+    </tr>
+    <tr>
+      <td><code>add</code>, <code>mul</code>, <code>div</code>, <code>cmp_Int</code> </td>
+      <td>kernel </td>
+      <td>Arithmetic and order on integers of any size. </td>
+    </tr>
+    <tr>
+      <td><code>and_Int</code>, <code>shift_left_Int</code>, <code>popcount_Int</code> </td>
+      <td>kernel </td>
+      <td>A definition from arithmetic works one bit at a time, or multiplies by a power of two that it has to compute first. </td>
+    </tr>
+    <tr>
+      <td><code>addf</code>, <code>mulf</code>, <code>divf</code>, <code>cmp_Float64</code> </td>
+      <td>kernel </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>char_to_String</code>, <code>char_to_Int</code>, <code>int_to_Char</code>, <code>concat_all_String</code> </td>
+      <td>kernel </td>
+      <td>String interpolation compiles to <code>concat_all_String</code>. </td>
+    </tr>
+    <tr>
+      <td><code>partition_String</code>, <code>rpartition_String</code> </td>
+      <td>kernel </td>
+      <td>A pattern can search for a literal only. These search for a string that is a value. </td>
+    </tr>
+    <tr>
+      <td><code>sub</code> </td>
+      <td>compiler </td>
+      <td><code>add(a, mul(b, -1))</code> compiles to the same 11 instructions. The normalizer rewrites that expression to <code>sub</code>, so the definition would call itself. </td>
+    </tr>
+    <tr>
+      <td><code>shift_right_Int</code> </td>
+      <td>compiler </td>
+      <td>A division by a power of two. The normalizer rewrites such a division to this name. </td>
+    </tr>
+    <tr>
+      <td><code>mod_Int</code> </td>
+      <td>speed </td>
+      <td><code>sub(a, mul(b, div(a, b)))</code>: 25 → 64 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>divmod</code> </td>
+      <td>speed </td>
+      <td><code>(div(a, b), mod_Int(a, b))</code>: 4 → 66 instructions, and it divides twice. </td>
+    </tr>
+    <tr>
+      <td><code>or_Int</code>, <code>xor_Int</code> </td>
+      <td>speed </td>
+      <td><code>sub(add(a, b), and_Int(a, b))</code>, and the same with <code>and_Int</code> taken away twice: 4 → 31 and 4 → 48 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>cmp_String</code> </td>
+      <td>speed </td>
+      <td>A loop over both strings one character at a time. The runtime compares bytes. </td>
+    </tr>
+    <tr>
+      <td><code>char_List_to_String</code> </td>
+      <td>speed </td>
+      <td><code>concat_all_String</code> of a list of one-character strings. </td>
+    </tr>
+    <tr>
+      <td><code>int_to_String</code>, <code>string_to_Int</code> </td>
+      <td>speed </td>
+      <td>A loop over the digits with <code>divmod</code>. </td>
+    </tr>
+    <tr>
+      <td><code>trace</code> </td>
+      <td>effect </td>
+      <td>Writes a line to standard error. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-num-int64" name="bosatsu-num-int64" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Num/Int64</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Int64</code> </td>
+      <td>kernel </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>int_low_bits_to_Int64</code>, <code>int64_to_Int</code> </td>
+      <td>kernel </td>
+      <td>To and from <code>Int</code>. </td>
+    </tr>
+    <tr>
+      <td><code>int64_bits_to_Float64</code>, <code>float64_bits_to_Int64</code> </td>
+      <td>kernel </td>
+      <td>The same 64 bits read as the other type. </td>
+    </tr>
+    <tr>
+      <td><code>eq_Int64</code> </td>
+      <td>compiler </td>
+      <td><code>cmp_Int64(a, b) matches EQ</code>: 3 → 3 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>sub_Int64</code> </td>
+      <td>compiler </td>
+      <td><code>add_Int64(a, mul_Int64(b, -1i64))</code>: 2 → 2 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>min_value_Int64</code>, <code>max_value_Int64</code> </td>
+      <td>compiler </td>
+      <td>The literals <code>-9223372036854775808i64</code> and <code>9223372036854775807i64</code>. </td>
+    </tr>
+    <tr>
+      <td><code>mod_Int64</code> </td>
+      <td>compiler </td>
+      <td><code>sub_Int64(a, mul_Int64(b, div_Int64(a, b)))</code>: 17 → 19 instructions, one division in both. </td>
+    </tr>
+    <tr>
+      <td><code>add_Int64</code>, <code>mul_Int64</code>, <code>div_Int64</code>, <code>and_Int64</code>, <code>shift_left_Int64</code>, <code>shift_right_Int64</code>, <code>shift_right_unsigned_Int64</code>, <code>popcount_Int64</code>, <code>cmp_Int64</code> </td>
+      <td>speed </td>
+      <td>Each is the operation on <code>Int</code> between <code>int64_to_Int</code> and <code>int_low_bits_to_Int64</code>. <code>Int64</code> exists to avoid that. </td>
+    </tr>
+    <tr>
+      <td><code>int_to_Int64</code> </td>
+      <td>speed </td>
+      <td><code>int_low_bits_to_Int64</code> and a test that <code>int64_to_Int</code> gives the argument back: 14 → 67 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>int64_to_Float64</code> </td>
+      <td>speed </td>
+      <td><code>int_to_Float64(int64_to_Int(a))</code>: 4 → 18 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>float64_to_Int64</code> </td>
+      <td>speed </td>
+      <td>Through <code>float64_to_Int</code> and <code>int_to_Int64</code>, which is two calls. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-num-float64" name="bosatsu-num-float64" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Num/Float64</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>int_to_Float64</code> </td>
+      <td>kernel </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>acos</code>, <code>asin</code>, <code>atan</code>, <code>atan2</code>, <code>cos</code>, <code>cosh</code>, <code>exp</code>, <code>hypot</code>, <code>log</code>, <code>log10</code>, <code>pow</code>, <code>sin</code>, <code>sinh</code>, <code>sqrt</code>, <code>tan</code>, <code>tanh</code> </td>
+      <td>math </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>float64_to_String</code>, <code>string_to_Float64</code> </td>
+      <td>math </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>ceil</code>, <code>floor</code>, <code>float64_to_Int</code> </td>
+      <td>speed </td>
+      <td>Arithmetic on the exponent and fraction bits. </td>
+    </tr>
+    <tr>
+      <td><code>float64_bits_to_Int</code> </td>
+      <td>speed </td>
+      <td><code>int64_to_Int</code> of the bits, plus 2^64 if negative: 5 → 51 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>float32_bits_to_Float64</code>, <code>float64_to_float32_bits</code> </td>
+      <td>speed </td>
+      <td>Arithmetic on the bits, with rounding. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-array" name="bosatsu-array" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Array</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Array</code> </td>
+      <td>kernel </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>tabulate_Array</code>, <code>list_to_Array</code>, <code>length_Array</code>, <code>get_map_Array</code> </td>
+      <td>kernel </td>
+      <td>Create, measure and read. </td>
+    </tr>
+    <tr>
+      <td><code>slice_Array</code> </td>
+      <td>kernel </td>
+      <td>Shares the items of its argument, so it takes constant time. </td>
+    </tr>
+    <tr>
+      <td><code>oversized_range</code> </td>
+      <td>abort </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>foldl_Array</code>, <code>map_Array</code>, <code>zip_sumf_Array</code> </td>
+      <td>speed </td>
+      <td>Each is its neighbour with an adapter: <code>foldl_with_index_Array(ary, init, (acc, x, _) -&gt; fn(acc, x))</code>. See <a href="#closures-that-do-not-escape">closures that do not escape</a>. </td>
+    </tr>
+    <tr>
+      <td><code>foldl_with_index_Array</code>, <code>foldr_Array</code>, <code>zip_foldl_Array</code> </td>
+      <td>speed </td>
+      <td>A loop of <code>get_map_Array</code>. <code>zip_foldl_Array</code> as <code>foldl_with_index_Array</code> with a read of the other array: 48 → 137 instructions, and two closures allocated for each item. </td>
+    </tr>
+    <tr>
+      <td><code>map_with_index_Array</code>, <code>zip_map_Array</code>, <code>filter_Array</code>, <code>flat_map_Array</code>, <code>concat_all_Array</code>, <code>char_Array_to_String</code> </td>
+      <td>speed </td>
+      <td>Build a list and convert it, where the runtime fills one buffer. </td>
+    </tr>
+    <tr>
+      <td><code>set_or_self_Array</code>, <code>insert_or_self_Array</code>, <code>remove_or_self_Array</code> </td>
+      <td>speed </td>
+      <td><code>tabulate_Array</code> over the old array, where the runtime copies memory. <code>set_or_self_Array</code>: 5 → 131 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>sort_Array</code> </td>
+      <td>speed </td>
+      <td>A merge sort written with the others. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-bytes" name="bosatsu-bytes" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Bytes</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Bytes</code> </td>
+      <td>kernel </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>tabulate_Bytes</code>, <code>int_List_to_Bytes</code>, <code>length_Bytes</code>, <code>get_map_Bytes</code> </td>
+      <td>kernel </td>
+      <td>Create, measure and read. </td>
+    </tr>
+    <tr>
+      <td><code>slice_Bytes</code> </td>
+      <td>kernel </td>
+      <td>Shares the bytes of its argument, so it takes constant time. </td>
+    </tr>
+    <tr>
+      <td><code>empty_Bytes</code> </td>
+      <td>speed </td>
+      <td><code>int_List_to_Bytes([])</code>: 2 → 16 instructions. See <a href="#constant-values">constant values</a>. </td>
+    </tr>
+    <tr>
+      <td><code>get_le16_or_Bytes</code>, <code>get_be16_or_Bytes</code>, <code>get_le32_or_Bytes</code>, <code>get_be32_or_Bytes</code>, <code>get_le64_map_Bytes</code>, <code>get_be64_map_Bytes</code>, <code>get64_array_Bytes</code> </td>
+      <td>speed </td>
+      <td>Several reads with <code>get_map_Bytes</code>, shifted and joined. 16 bits: 19 → 34 instructions. 32 bits: 19 → 66. </td>
+    </tr>
+    <tr>
+      <td><code>foldl_Bytes</code>, <code>foldr_Bytes</code> </td>
+      <td>speed </td>
+      <td>A loop of <code>get_map_Bytes</code>. <code>foldl_Bytes</code>: 40 → 108 instructions. </td>
+    </tr>
+    <tr>
+      <td><code>cmp_Bytes</code>, <code>index_of_Bytes</code> </td>
+      <td>speed </td>
+      <td>A loop that compares one byte at a time, where the runtime compares memory. </td>
+    </tr>
+    <tr>
+      <td><code>starts_with_Bytes</code>, <code>ends_with_Bytes</code> </td>
+      <td>speed </td>
+      <td><code>cmp_Bytes</code> of a slice. <code>starts_with_Bytes</code>: 31 → 47 instructions, and it allocates the slice. </td>
+    </tr>
+    <tr>
+      <td><code>int_Array_to_Bytes</code>, <code>bytes_to_Int_Array</code>, <code>concat_all_Bytes</code>, <code>bytes_to_hex_String</code> </td>
+      <td>speed </td>
+      <td><code>tabulate</code> over the source, with a call for each item. <code>bytes_to_Int_Array</code>: 28 → 149 instructions. <code>int_Array_to_Bytes</code>: 28 → 141. </td>
+    </tr>
+    <tr>
+      <td><code>string_to_utf8_Bytes</code>, <code>utf8_Bytes_to_String</code>, <code>get_utf8_Char_Bytes</code> </td>
+      <td>speed </td>
+      <td>UTF-8 written out with <code>char_to_Int</code> and <code>int_to_Char</code>. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-lazy" name="bosatsu-lazy" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Lazy</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Lazy</code>, <code>lazy</code>, <code>get_Lazy</code> </td>
+      <td>effect </td>
+      <td>A cell that is written the first time it is read. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-eval" name="bosatsu-eval" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Eval</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>eval_loop</code> </td>
+      <td>totality </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-proto-wire" name="bosatsu-proto-wire" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Proto/Wire</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>oversized_payload</code> </td>
+      <td>abort </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-path" name="bosatsu-io-path" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Path</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>path_sep</code> </td>
+      <td>host </td>
+      <td>A <code>String</code>, fixed when the program starts. </td>
+    </tr>
+  </tbody>
+</table>
+<h3><a href="#with-prog" name="with-prog" class="anchor"><span class="anchor-link"></span></a>With Prog</h3>
+<p>These 86 are reached only through <code>Prog</code>. Most have <code>Prog</code> in their type. The others are the types <code>Var</code>, <code>Fiber</code>, <code>Handle</code> and <code>Process</code> and the values <code>stdin</code>, <code>stdout</code> and <code>stderr</code>, which only the first kind can use.</p>
+<h4><a href="#bosatsu-prog" name="bosatsu-prog" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Prog</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Prog</code>, <code>pure</code>, <code>raise_error</code>, <code>flat_map</code>, <code>recover</code> </td>
+      <td>runtime </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>Var</code>, <code>new_var</code>, <code>modify</code> </td>
+      <td>runtime </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>apply_fix</code> </td>
+      <td>totality </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>black_box</code> </td>
+      <td>effect </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>get</code>, <code>set</code>, <code>swap</code> </td>
+      <td>speed </td>
+      <td>Each is a <code>modify</code>. See <a href="#reads-of-a-var">reads of a Var</a>. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-prog-concurrent" name="bosatsu-prog-concurrent" class="anchor"><span class="anchor-link"></span></a>Bosatsu/Prog/Concurrent</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>cede</code>, <code>Fiber</code>, <code>start</code>, <code>join_either</code>, <code>wait_fiber</code>, <code>request_cancel</code>, <code>scoped</code> </td>
+      <td>runtime </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>compute</code> </td>
+      <td>effect </td>
+      <td>Runs a pure function on another thread. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-handle" name="bosatsu-io-handle" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Handle</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Handle</code>, <code>stdin</code>, <code>stdout</code>, <code>stderr</code>, <code>read_utf8</code>, <code>read_bytes</code>, <code>write_bytes</code>, <code>flush</code>, <code>close</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+    <tr>
+      <td><code>write_utf8</code> </td>
+      <td>speed </td>
+      <td><code>write_bytes(h, string_to_utf8_Bytes(s))</code>. Not measured. </td>
+    </tr>
+    <tr>
+      <td><code>read_all_bytes</code>, <code>copy_bytes</code> </td>
+      <td>speed </td>
+      <td>A loop of <code>read_bytes</code> in <code>Prog</code>. See <a href="#loops-of-effects">loops of effects</a>. </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-file" name="bosatsu-io-file" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/File</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>native_open_file</code>, <code>native_open_file_follow</code>, <code>native_open_at</code>, <code>native_stat</code>, <code>native_stat_at</code>, <code>native_set_mtime_at</code>, <code>native_create_hard_link</code>, <code>native_create_hard_link_at</code>, <code>native_create_symlink</code>, <code>native_create_symlink_at</code>, <code>native_read_link</code>, <code>native_read_link_at</code>, <code>stat_handle</code>, <code>same_file</code>, <code>canonicalize</code>, <code>set_mode</code>, <code>set_mtime</code>, <code>seek</code>, <code>truncate</code>, <code>sync</code>, <code>native_open_dir</code>, <code>native_open_dir_at</code>, <code>list_dir</code>, <code>list_dir_handle</code>, <code>native_create_dir</code>, <code>native_create_dir_at</code>, <code>native_remove</code>, <code>native_remove_at</code>, <code>native_rename</code>, <code>native_rename_at</code>, <code>create_temp_file</code>, <code>create_temp_dir</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-process" name="bosatsu-io-process" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Process</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>Process</code>, <code>native_spawn_prepared</code>, <code>native_capture_prepared</code>, <code>wait</code>, <code>terminate</code>, <code>kill</code>, <code>wait_timeout</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-system" name="bosatsu-io-system" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/System</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>get_env</code>, <code>env_names</code>, <code>working_dir</code>, <code>home_dir</code>, <code>hostname</code>, <code>process_id</code>, <code>available_parallelism</code>, <code>native_platform</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-time" name="bosatsu-io-time" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Time</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>now_wall</code>, <code>now_mono</code>, <code>sleep</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-terminal" name="bosatsu-io-terminal" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Terminal</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>is_terminal</code>, <code>terminal_size</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h4><a href="#bosatsu-io-random" name="bosatsu-io-random" class="anchor"><span class="anchor-link"></span></a>Bosatsu/IO/Random</h4>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Reason </th>
+      <th>Note </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>random_bytes</code> </td>
+      <td>host </td>
+      <td> </td>
+    </tr>
+  </tbody>
+</table>
+<h2><a href="#compiler-changes-that-would-remove-more" name="compiler-changes-that-would-remove-more" class="anchor"><span class="anchor-link"></span></a>Compiler changes that would remove more</h2>
+<p>Instruction counts on this page are arm64, Apple clang at <code>-O3 -flto</code>, external → Bosatsu definition, measured at commit <code>ebe184532</code>. An entry here is a change that would let the externals it names become definitions with no loss in C. The last entry is about the evaluator and the Python backend instead: it would win back part of what a definition costs there.</p>
+<h3><a href="#names-the-compiler-refers-to" name="names-the-compiler-refers-to" class="anchor"><span class="anchor-link"></span></a>Names the compiler refers to</h3>
+<p>Seven externals have a definition that already compiles to the same code.</p>
+<ul>
+  <li><code>Int64Intrinsics</code> lists <code>eq_Int64</code>, <code>sub_Int64</code>, <code>min_value_Int64</code>,  <code>max_value_Int64</code> and <code>mod_Int64</code> among the names the recursion checker  and the constant folder reason about, and it rejects a package that  defines one of them with <code>def</code>. To free them, the checker has to read the  same facts from a definition: for example by expanding it before a loop  is lowered to SMT. A loop that counts down with <code>sub_Int64(n, 1i64)</code>  must still pass.</li>
+  <li><code>TypedExprNormalization</code> rewrites <code>add(a, mul(b, -1))</code> to <code>sub</code> and a  division by a power of two to <code>shift_right_Int</code>. To free these two, the  rewrite has to leave the definition of its own target alone.</li>
+</ul>
+<p>Predef&rsquo;s <code>eq_Int</code>, <code>eq_Float64</code>, <code>eq_Char</code> and <code>cmp_Char</code> were in the same position and needed no change. The compiler looks them up by name and does not ask whether the name is external.</p>
+<h3><a href="#closures-that-do-not-escape" name="closures-that-do-not-escape" class="anchor"><span class="anchor-link"></span></a>Closures that do not escape</h3>
+<p><code>foldl_Array(ary, init, fn)</code> could be <code>foldl_with_index_Array(ary, init, (acc, x, _) -&gt; fn(acc, x))</code>. When <code>fn</code> is a lambda or a top-level function, the callers already compile to the same code. When <code>fn</code> is a variable, the adapter is a closure on the heap:</p>
+<table>
+  <thead>
+    <tr>
+      <th>External </th>
+      <th>Instructions </th>
+      <th>Allocation sites </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>foldl_Array</code> </td>
+      <td>40 → 58 </td>
+      <td>0 → 1 </td>
+    </tr>
+    <tr>
+      <td><code>map_Array</code> </td>
+      <td>95 → 100 </td>
+      <td>2 → 3 </td>
+    </tr>
+    <tr>
+      <td><code>zip_sumf_Array</code> </td>
+      <td>66 → 67 </td>
+      <td>0 → 1 </td>
+    </tr>
+  </tbody>
+</table>
+<p>The closure does not outlive the call. The C backend cannot know that about an external. It needs a way to say that an external does not keep its callback, and then it can put the closure on the stack.</p>
+<h3><a href="#reads-that-cannot-miss" name="reads-that-cannot-miss" class="anchor"><span class="anchor-link"></span></a>Reads that cannot miss</h3>
+<p><code>get_map_Array(ary, i, default, fn)</code> takes one function for an index in range and one for an index out of range. A loop from zero to <code>length_Array(ary)</code> never takes the second. It still builds both, with an allocation for each item when <code>fn</code> captures a variable, and it still tests the index. The test of the loop already bounds the index, but Matchless does not use that.</p>
+<p>With it, <code>get_map_Array</code> and <code>get_map_Bytes</code> could compile to one load. That frees the folds and comparisons that are loops of reads: <code>foldl_with_index_Array</code>, <code>foldr_Array</code>, <code>zip_foldl_Array</code>, <code>foldl_Bytes</code>, <code>foldr_Bytes</code>, <code>cmp_Bytes</code>, <code>starts_with_Bytes</code>, <code>ends_with_Bytes</code>, <code>index_of_Bytes</code>, and the seven fixed-width reads of <code>Bosatsu/Bytes</code>.</p>
+<p>There is a second cost. <code>map_with_index_Array</code> cannot be <code>tabulate_Array(length_Array(ary), i -&gt; get_map_Array(ary, i, ..., fn))</code>, because the function for a miss has to return a value of the result type and has none. Today the definition has to build a list.</p>
+<h3><a href="#building-without-a-list-or-a-call-for-each-item" name="building-without-a-list-or-a-call-for-each-item" class="anchor"><span class="anchor-link"></span></a>Building without a list or a call for each item</h3>
+<p>The runtime builds an array or a byte string by filling a buffer or copying memory. A definition calls a closure for each item through <code>tabulate_Array</code>, or builds a list and converts it. Compiling <code>tabulate</code> with a known function to a loop over a fresh buffer would let clang turn the plain copies into <code>memcpy</code>. That covers <code>set_or_self_Array</code>, <code>insert_or_self_Array</code>, <code>remove_or_self_Array</code>, <code>map_with_index_Array</code>, <code>zip_map_Array</code>, <code>filter_Array</code>, <code>flat_map_Array</code>, <code>concat_all_Array</code>, <code>concat_all_Bytes</code>, <code>int_Array_to_Bytes</code>, <code>bytes_to_Int_Array</code>, <code>char_Array_to_String</code> and <code>char_List_to_String</code>.</p>
+<h3><a href="#constant-values" name="constant-values" class="anchor"><span class="anchor-link"></span></a>Constant values</h3>
+<p>A top-level value is built on first use. Each later use loads it and compares it with a marker. <code>empty_Bytes</code> as an external is a constant the C compiler sees, so <code>int_List_to_Bytes([])</code> costs 2 → 16 instructions. A value whose expression the compiler can evaluate could be emitted as static data.</p>
+<p><code>empty_Array</code> went the other way. The external made a new array on each use, so the definition, which is built once, is the faster one.</p>
+<h3><a href="#integers-that-fit-in-a-word" name="integers-that-fit-in-a-word" class="anchor"><span class="anchor-link"></span></a>Integers that fit in a word</h3>
+<p><code>or_Int</code>, <code>xor_Int</code>, <code>mod_Int</code> and <code>divmod</code> each have a definition of two or three operations on <code>Int</code>. Every operation tests for a small integer and has its own path for a large one, and the C compiler cannot join them. The same holds for <code>Int64</code> arithmetic written through <code>Int</code>, and for <code>int_to_Int64</code>, <code>int64_to_Float64</code> and <code>float64_bits_to_Int</code>. A range analysis that keeps a value in a register across several operations would help all of them. It is a large change for a small gain.</p>
+<h3><a href="#a-literal-argument-of-a-definition" name="a-literal-argument-of-a-definition" class="anchor"><span class="anchor-link"></span></a>A literal argument of a definition</h3>
+<p>Matchless folds an operation on <code>Int</code> or <code>Int64</code> whose operands are literals. It also folds <code>float64_bits_to_Int64</code> and <code>int64_bits_to_Float64</code> on a literal, and writes an <code>Int64</code> or <code>Float64</code> literal in their place. It folds what is next to the literal and no further. <code>abs(x)</code> is <code>copysign(x, 0.0)</code>, and the two operations on the bits of <code>0.0</code> are inside <code>copysign</code>, which is not inlined into <code>abs</code>: the inliner counts no benefit for a literal argument that reaches an operation it could fold.</p>
+<p>If it did, and if <code>add_Int64(a, 0i64)</code> were reduced to <code>a</code>, <code>abs</code> would be three operations on the bits of <code>x</code> and not six. The C compiler does all of this already. The evaluator and the Python backend run each operation as a call, so they are where it would show. PythonGen could then lower those three operations to Python&rsquo;s <code>abs</code>, where today it goes by the name <code>copysign</code>.</p>
+<h2><a href="#not-a-matter-for-the-compiler" name="not-a-matter-for-the-compiler" class="anchor"><span class="anchor-link"></span></a>Not a matter for the compiler</h2>
+<h3><a href="#reads-of-a-var" name="reads-of-a-var" class="anchor"><span class="anchor-link"></span></a>Reads of a Var</h3>
+<p><code>get(v)</code> is <code>modify(v, x -&gt; (x, x))</code>, and <code>set</code> and <code>swap</code> are similar. The runtime interprets <code>modify</code> by calling the function, building the pair and storing the result with a compare-and-swap that can retry. It reads a <code>Var</code> with one atomic load. The difference is in the runtime.</p>
+<h3><a href="#loops-of-effects" name="loops-of-effects" class="anchor"><span class="anchor-link"></span></a>Loops of effects</h3>
+<p><code>read_all_bytes</code> and <code>copy_bytes</code> could be loops of <code>read_bytes</code> and <code>write_bytes</code> in <code>Prog</code>. The C runtime runs the whole copy as one effect. A loop in <code>Prog</code> goes through the run loop once for each chunk.</p>
+<h2><a href="#checking-a-candidate" name="checking-a-candidate" class="anchor"><span class="anchor-link"></span></a>Checking a candidate</h2>
+<ol>
+  <li>Search the compiler for the name: <code>BuiltinCompareDomain</code>,  <code>Int64Intrinsics</code>, <code>TypedExprRecursionCheck</code>, <code>TypedExprNormalization</code>,  <code>FoldConstants</code> and <code>SourceConverter</code>.</li>
+  <li>Write the definition next to the external in a scratch package of  <code>test_workspace</code>, with one caller of each. Generate the C with  <code>./bosatsuj test --outdir &lt;dir&gt; --emitmode all</code>, mark the scratch  functions <code>noinline</code>, build at <code>-O3 -flto</code> and compare the instructions  of each pair. Try a caller that reads its argument from memory and one  that has just computed it.</li>
+  <li>Replace the external. Remove it from <code>Predef.scala</code>, <code>PythonGen.scala</code>,  <code>ProgExt.py</code>, <code>Prog.bosatsu_externals</code> and the C runtime. Build the  library&rsquo;s object again and compare every function with <code>main</code>. Deleting  an external changes what clang inlines elsewhere.</li>
+  <li>Measure the evaluator and the Python backend. They run a definition as  written, so a loop there is several times slower than the external was.  Where a definition is far slower in Python, PythonGen can lower one  shape of call to it. It does that for <code>copysign</code> of <code>Bosatsu/Num/Float64</code>  with a positive literal as the sign, which is how <code>abs</code> reaches it, and  emits Python&rsquo;s <code>abs</code>.</li>
+  <li>Update the tables on this page and the list in  <a href="core_alpha_10.html">Migrating to core_alpha 10</a>.</li>
+</ol>
+</article>
+<footer>
+<a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/externals.md">Page source</a>
+<span>Next <a href="design-docs/index.html">Design Docs</a></span>
+</footer>
+</main>
+</div>
+</body>
+</html>

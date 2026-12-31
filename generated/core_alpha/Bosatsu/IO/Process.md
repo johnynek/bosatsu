@@ -367,7 +367,8 @@ def kill(p: Process) -> Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, StopResult
 ### `poll`
 
 Succeeds at once with `Some` of the exit status of `p` if it has ended, as
-`wait` gives it, or `None` if it is still running.
+`wait` gives it, or `None` if it is still running. It is `wait_timeout`
+with a duration of zero.
 
 Where polling is unsupported, `wait` suffices if blocking is acceptable
 and a child was started.

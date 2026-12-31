@@ -146,6 +146,7 @@ Try
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="bosatsu_and_ai.html" class="page">Bosatsu and AI</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="externals.html" class="page">Externals in Predef and core_alpha</a></li>
     <li><a href="design-docs/index.html" class="page">Design Docs</a>
     <ul>
       <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
@@ -290,7 +291,7 @@ Try
   <li><strong>A loop does not change type.</strong> Write the obvious loop over a proposed  signature and count the conversions in its body. There should be none.  A fold over <code>Bytes</code> hands each byte to the callback as <code>Int64</code>, so a  checksum adds with <code>add_Int64</code> and never builds an <code>Int</code>. <code>shift_left_Int64</code>  takes its count as <code>Int64</code> and <code>popcount_Int64</code> returns one, because both  sit between other <code>Int64</code> operations.</li>
   <li><strong>A function that crosses says so in its name.</strong> <code>int64_to_Int</code>,  <code>int_to_Int64</code> and <code>int_List_to_Bytes</code> name both sides, following the  conversion rule above. Convert once at the edge of the loop, not inside  it.</li>
 </ol>
-<p>The compiler folds <code>int_low_bits_to_Int64</code> and <code>int_to_Int64</code> applied to an <code>Int</code> literal. The C backend emits the raw word for <code>1i64</code>. Building an <code>Option</code> or boxing the result can still cost an allocation.</p>
+<p>The compiler folds <code>int_low_bits_to_Int64</code> and <code>int_to_Int64</code> applied to an <code>Int</code> literal. It also folds <code>float64_bits_to_Int64</code> and <code>int64_bits_to_Float64</code> applied to a literal, except for a NaN other than <code>.NaN</code>. The C backend emits the raw word for <code>1i64</code>. Building an <code>Option</code> or boxing the result can still cost an allocation.</p>
 <p>A loop over indexes can <a href="language_recursion.html#counting-with-int64">recur on the <code>Int64</code> index</a> directly. A fold can also keep the byte and accumulator in the same type.</p>
 <pre class="prettyprint"><code class="language-bosatsu">from Bosatsu/Bytes import Bytes, foldl_Bytes
 from Bosatsu/Num/Int64 import Int64, add_Int64

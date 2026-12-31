@@ -146,6 +146,7 @@ Try
     <li><a href="design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="bosatsu_and_ai.html" class="page">Bosatsu and AI</a></li>
     <li><a href="debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="externals.html" class="page">Externals in Predef and core_alpha</a></li>
     <li><a href="design-docs/index.html" class="page">Design Docs</a>
     <ul>
       <li><a href="design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
@@ -205,7 +206,7 @@ Try
   <li>For a capturing callback, <code>BSTS_NEW_CLOSURE(arity, count, function)</code>  returns a heap-allocated <code>BSTS_Closure*</code>. Fill its <code>count</code> slots before  passing it with <code>BSTS_VALUE_FROM_PTR</code>. Keep the function pointer and slot  count fixed. When calling the same callback in a loop, you can prepare  <code>const BSTS_Call step = bsts_prepare_call(fn);</code> once and use  <code>call_prepared2(step, acc, item)</code> for each item. In an external defined  inline in a header, prepare it before the first call the C compiler cannot  see into, such as an allocation: where the caller has just created the  closure, the compiler can then inline it into the loop. Store or return  the original function value when it needs to escape.</li>
   <li>The callback passed to <code>alloc_external</code> now receives the original payload  pointer. The garbage collector owns the wrapper.</li>
 </ul>
-<p>Seventeen functions are now written in Bosatsu, so the package headers no longer declare a C symbol for them. Bosatsu callers do not change. Native C that called one must call the function it is defined with, or the runtime function behind it, such as <code>bsts_integer_not</code>.</p>
+<p>Twenty-seven names are now written in Bosatsu, so the package headers no longer declare a C symbol for them. Bosatsu callers do not change. Native C that called one must call the function it is defined with, or the runtime function behind it, such as <code>bsts_integer_not</code> or <code>bsts_integer_equals</code>.</p>
 <table>
   <thead>
     <tr>
@@ -222,6 +223,21 @@ Try
     </tr>
     <tr>
       <td>Predef </td>
+      <td><code>eq_Int</code>, <code>eq_Float64</code>, <code>eq_Char</code> </td>
+      <td><code>cmp_Int</code>, <code>cmp_Float64</code> and <code>cmp_Char</code> matching <code>EQ</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>cmp_Char</code> </td>
+      <td><code>cmp_Int</code> of <code>char_to_Int</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
+      <td><code>subf</code> </td>
+      <td><code>addf</code> and <code>mulf</code> </td>
+    </tr>
+    <tr>
+      <td>Predef </td>
       <td><code>gcd_Int</code> </td>
       <td>A loop over <code>mod_Int</code> </td>
     </tr>
@@ -229,6 +245,11 @@ Try
       <td>Predef </td>
       <td><code>uncons_String</code>, <code>tail_or_empty_String</code> </td>
       <td>A string pattern </td>
+    </tr>
+    <tr>
+      <td>Array </td>
+      <td><code>empty_Array</code> </td>
+      <td><code>list_to_Array([])</code> </td>
     </tr>
     <tr>
       <td>Array </td>
@@ -262,13 +283,23 @@ Try
     </tr>
     <tr>
       <td>Num/Float64 </td>
+      <td><code>copysign</code> </td>
+      <td>The bits of both arguments </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
       <td><code>abs</code> </td>
       <td><code>copysign</code> </td>
     </tr>
     <tr>
       <td>Num/Float64 </td>
-      <td><code>is_nan</code>, <code>is_infinite</code> </td>
+      <td><code>is_nan</code> </td>
       <td><code>eq_Float64</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Float64 </td>
+      <td><code>is_infinite</code> </td>
+      <td><code>abs</code> and <code>float64_bits_to_Int64</code> </td>
     </tr>
     <tr>
       <td>Num/Float64 </td>
@@ -277,8 +308,18 @@ Try
     </tr>
     <tr>
       <td>Num/Int64 </td>
+      <td><code>or_Int64</code>, <code>xor_Int64</code> </td>
+      <td><code>add_Int64</code>, <code>sub_Int64</code> and <code>and_Int64</code> </td>
+    </tr>
+    <tr>
+      <td>Num/Int64 </td>
       <td><code>not_Int64</code> </td>
-      <td><code>xor_Int64</code> </td>
+      <td><code>sub_Int64</code> </td>
+    </tr>
+    <tr>
+      <td>IO/Process </td>
+      <td><code>poll</code> </td>
+      <td><code>wait_timeout</code> with a duration of zero </td>
     </tr>
   </tbody>
 </table>

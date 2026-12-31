@@ -146,6 +146,7 @@ Try
     <li><a href="../../../../design.html" class="page">Bosatsu Design Philosophy and Goals</a></li>
     <li><a href="../../../../bosatsu_and_ai.html" class="page">Bosatsu and AI</a></li>
     <li><a href="../../../../debugging_with_show.html" class="page">Inspecting Compiled Output with <code>show</code></a></li>
+    <li><a href="../../../../externals.html" class="page">Externals in Predef and core_alpha</a></li>
     <li><a href="../../../../design-docs/index.html" class="page">Design Docs</a>
     <ul>
       <li><a href="../../../../design-docs/compiler_leveraging_type_inhabitedness.html" class="page">Compiler Leveraging Type Inhabitedness</a></li>
@@ -440,7 +441,7 @@ Try
 </code></pre>
 <a id="value-poll"></a>
 <h3><a href="#poll" name="poll" class="anchor"><span class="anchor-link"></span></a><code>poll</code></h3>
-<p>Succeeds at once with <code>Some</code> of the exit status of <code>p</code> if it has ended, as <code>wait</code> gives it, or <code>None</code> if it is still running.</p>
+<p>Succeeds at once with <code>Some</code> of the exit status of <code>p</code> if it has ended, as <code>wait</code> gives it, or <code>None</code> if it is still running. It is <code>wait_timeout</code> with a duration of zero.</p>
 <p>Where polling is unsupported, <code>wait</code> suffices if blocking is acceptable and a child was started.</p>
 <p>references: <a href="Error.html#type-ioerror"><code>Bosatsu/IO/Error::IOError</code></a>, <a href="../Prog.html#type-prog"><code>Bosatsu/Prog::Prog</code></a>, <a href="../Predef.html#type-int"><code>Int</code></a>, <a href="../Predef.html#type-option"><code>Option</code></a>, <a href="#type-process"><code>Process</code></a></p>
 <pre class="prettyprint"><code class="language-bosatsu">def poll(p: Process) -&gt; Bosatsu/Prog::Prog[Bosatsu/IO/Error::IOError, Option[Int]]
