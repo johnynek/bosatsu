@@ -1,11 +1,12 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
-import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
+import dev.bosatsu.matchless.Expr.{hasSideEffect, isIdentity}
 import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop, StringWindow}
 import ProductValues.Worker
 import dev.bosatsu.matchless
-import cats.{Eval, Functor, Monad, Order, Show, Traverse}
+import cats.{Eval, Functor, Hash, Monad, Show, Traverse}
+import cats.collections.HashMap
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
@@ -1061,14 +1062,19 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def boxFn(ident: Code.Ident, arity: Int): T[Code.Expression]
 
-      def liftedFnName(lambda: Lambda[K]): T[Code.Ident] = {
-        val fn = canonicalLambda(lambda)
+      def liftedFnName(fn: Lambda[K]): T[Code.Ident] = {
+        // The lifted code reads slots. Each allocation in innerFn still
+        // supplies its own values. Only abstract the outer capture list:
+        // building a nested closure is part of the code being compared.
+        val key =
+          if (fn.captures.isEmpty) fn
+          else fn.copy(captures = List.tabulate(fn.captures.length)(ClosureSlot(_)))
         val nameSuffix = fn.recursiveName match {
           case None    => ""
           case Some(n) => Idents.escape("_", n.sourceCodeRepr)
         }
         val prefix = if (fn.captures.isEmpty) "lambda" else "closure"
-        cachedIdent(fn) {
+        cachedIdent(key) {
           for {
             ident <- newTopName(prefix + nameSuffix)
             stmt <- fnStatement(ident, fn, None)
@@ -1938,7 +1944,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 }
             }
             val body = value.map(Code.returnValue(_))
-            val body1 = name match {
+            // As in ToValue and Alpha, parameters shadow the recursive name.
+            val body1 = name.filterNot(n => args.exists(_ == n)) match {
               case None      => body
               case Some(rec) =>
                 recursiveName(
@@ -2140,7 +2147,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               nativeInts: Map[Code.Ident, T[Code.ValueLike]],
               proofsLeft: Int,
               counter: Long,
-              identCache: SortedMap[Expr[K], Code.Ident],
+              identCache: HashMap[Expr[K], Code.Ident],
               staticFunctions: Map[Code.Ident, Code.Ident],
               staticStringCache: Map[List[Int], Code.Ident],
               // the function that reads each allocated literal
@@ -2175,7 +2182,13 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               val defaultIncludes =
                 List(Code.Include.quote("bosatsu_runtime.h"))
 
-              val keyOrder = Order.fromOrdering(using ns.keyOrder)
+              // Namespace equality comes from its ordering. Give equivalent
+              // origins the same hash even if their JVM hash codes differ.
+              val origins = SortedMap.from(ns.compiled.keysIterator.zipWithIndex)(using ns.keyOrder)
+              given Hash[K] with {
+                def eqv(x: K, y: K): Boolean = ns.keyOrder.equiv(x, y)
+                def hash(k: K): Int = origins.getOrElse(k, -1)
+              }
               State(
                 allValues,
                 externals,
@@ -2190,7 +2203,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 Map.empty,
                 if (specializeIntLoops) IntLoop.compilationBudget else 0,
                 0L,
-                SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
+                HashMap.empty[Expr[K], Code.Ident](using Alpha.exprHash[K]),
                 Map.empty,
                 Map.empty,
                 Map.empty

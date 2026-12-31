@@ -814,6 +814,53 @@ main = set_in_range_ok
     }
   }
 
+  test("alpha-equivalent lifted functions share one definition and static closure") {
+    val main = ml"""
+      [(fn [x] (let [a (x 0)] (x a)))
+       (fn [y] (let [%8 (y 0)] (y %8)))
+       (fn [z] (let [b (z 0)] (z z)))]
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assertEquals(staticUnaryFunctions(code).size, 2, code)
+    val refs = staticFunctionRefs(code)
+    assertEquals(refs.length, 3, code)
+    assertEquals(refs(0), refs(1), code)
+    assertNotEquals(refs(0), refs(2), code)
+  }
+
+  test("shared code still takes each closure's own captures") {
+    val main = ml"""
+      (fn [left right]
+        [(fn [x] {:captures [left]} (slot-0 x))
+         (fn [y] {:captures [right]} (slot-0 y))])
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 1, code)
+    assertEquals(code.linesIterator.count(_.contains("BSTS_NEW_CLOSURE(1, 1,")), 2, code)
+    assert(code.contains("->slots[0] = bsts_c_b_left0;"), code)
+    assert(code.contains("->slots[0] = bsts_c_b_right0;"), code)
+  }
+
+  test("a nested closure's capture selection distinguishes its enclosing functions") {
+    val main = ml"""
+      [(fn [a b] (fn [x] {:captures [a]} [slot-0 x]))
+       (fn [a b] (fn [y] {:captures [b]} [slot-0 y]))]
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 1, code)
+    assert(code.contains("->slots[0] = bsts_c_b_a0;"), code)
+    assert(code.contains("->slots[0] = bsts_c_b_b0;"), code)
+  }
+
+  test("an argument shadows self even when its lambda is lifted first") {
+    val main = ml"[(fn f [f] f) (fn g [x] x) (fn h [y] h)]"
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(staticUnaryFunctions(code).values.toSet.size, 2, code)
+    assert(code.contains("return bsts_c_b_f0;"), code)
+  }
+
   test("lifted lambdas keep distinct accessors for different enum families") {
     val main = ml"""
       [(fn [x] (get-enum x 1 0 [0 1]))

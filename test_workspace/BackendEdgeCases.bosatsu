@@ -153,7 +153,12 @@ test_int = TestSuite("Int edge cases", [
   Assertion(roundtrips(minus_two), "small Int round trip"),
 ])
 
+# The two closures can share one lifted function but each needs its own slot.
+def apply_offsets(left: Int, right: Int) -> List[Int]:
+  [x -> left.add(x), y -> right.add(y)].map_List(f -> f(3))
+
 test_names = TestSuite("Names", [
+  Assertion(apply_offsets(two, minus_one) matches [5, 2], "shared code keeps distinct captures"),
   Assertion(same_string(int("x"), "x!"), "a top-level int"),
   Assertion(same_string(float("y"), "y"), "a top-level float"),
   Assertion(parses_to("12", Some(12)), "string_to_Int beside a top-level int"),
