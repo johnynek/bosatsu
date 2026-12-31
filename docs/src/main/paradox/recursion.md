@@ -336,7 +336,15 @@ type `(a, T[b] -> Int) -> Int` could simply pass its first argument to the
 callback if a polymorphic recursive call chose `a = T[b]`. The checker
 therefore gives the callback no automatic decrease if the caller can
 supply that `a` through a separate parameter of the recursive definition
-or through a function it returns.
+or through a function it returns. The function need not take an `a`
+itself: a field such as `pack: a -> c` could turn the caller's value into
+the `c` that a field of type `(c, T[b] -> Int) -> Int` takes. So once the
+caller can supply any type variable of the target separately, a call that
+passes such a function a value of an abstract type gets no automatic
+decrease. The one exception is a type parameter of the recursive
+definition, or of a definition around it, that the target's type does not
+mention. An accumulator of type `b` in a fold over `T[a]` is an example:
+nothing reachable from the target can know what `b` stands for.
 
 ### Local Defs In A Recur Branch
 A `def` written inside a recur branch runs with the values that were in scope

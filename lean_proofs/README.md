@@ -114,6 +114,10 @@ values have the inductive interpretation and that the checker's field and
 callback analyses account for every observable child. They do not verify
 the Scala implementation. Bosatsu's covariance check also allows shapes
 outside the fixed-domain proof, such as `(Foo -> Int) -> Foo`.
+`Family.callback` relates only deliveries on the stored input. A value the
+caller supplies apart from the target, through another parameter or a
+returned function, is outside the model. The checker guards that case in
+`reachableCallbackRuleApplies`.
 
 ## Inhabitedness
 

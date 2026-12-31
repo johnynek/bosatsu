@@ -2732,24 +2732,138 @@ enum T[a]:
   More[b](send: (a, T[b] -> Int) -> Int, saved: b)
   Seed(g: forall z. (z, z -> Int) -> Int, value: a)
 """
-    def rejectCallback(body: String): Unit = {
-      val source = data + body
+    def rejectCallback(types: String, body: String): Unit = {
+      val source = types + body
       val (errors, _) = recursionDiagnosticsOf(source)
       assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(y")))
     }
 
-    rejectCallback("""
+    rejectCallback(data, """
 def bad[a](t: T[a], other: a) -> Int:
   recur t:
     case More(send, saved): send(other, y -> bad(y, saved))
     case Seed(g, value): bad(More(g, value), t)
 """)
 
-    rejectCallback("""
+    rejectCallback(data, """
 def bad[a](t: T[a]) -> (a -> Int):
   recur t:
     case More(send, saved): other -> send(other, y -> bad(y)(saved))
     case Seed(g, value): _ -> bad(More(g, value))(t)
+""")
+
+    // The parent need not reach send as an a. Here pack converts it to
+    // the existential c first. After the rank step pack is the identity
+    // and c is T[Int], so send still hands the parent to the callback.
+    val converted = """#
+enum T[a]:
+  More[b, c](send: (c, T[b] -> Int) -> Int, pack: a -> c, saved: b)
+  Seed(g: forall z. (z, z -> Int) -> Int, idf: forall z. z -> z, value: a)
+"""
+
+    rejectCallback(converted, """
+def bad[a](t: T[a], other: a) -> Int:
+  recur t:
+    case More(send, pack, saved): send(pack(other), y -> bad(y, saved))
+    case Seed(g, idf, value): bad(More(g, idf, value), t)
+
+main = bad(Seed((z, k) -> k(z), x -> x, 1), 1)
+""")
+
+    rejectCallback(converted, """
+def bad[a](t: T[a]) -> (a -> Int):
+  recur t:
+    case More(send, pack, saved): other -> send(pack(other), y -> bad(y)(saved))
+    case Seed(g, idf, value): _ -> bad(More(g, idf, value))(t)
+""")
+  }
+
+  test("reachable callbacks: with a separate input, only variables the target cannot know are passed in") {
+    // T is covariant in a, so nothing reachable from t can take default.
+    allowed("""#
+enum T[a]:
+  Leaf(value: a)
+  More(each: (T[a] -> Int) -> Int)
+
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(each): each(child -> count(child, default))
+""")
+
+    val rose = """#
+enum Rose[a]:
+  Leaf(value: a)
+  Node(each: forall r. (r, (r, Rose[a]) -> r) -> r)
+"""
+
+    // b is not in the target's type, so each is parametric in it.
+    allowed(rose + """
+def fold[a, b](t: Rose[a], default: a, init: b, fn: (b, a) -> b) -> b:
+  recur t:
+    case Leaf(_): fn(init, default)
+    case Node(each): each(init, (acc, kid) -> fold(kid, default, acc, fn))
+""")
+
+    // The same for a variable of a def around the recursive one.
+    allowed(rose + """
+def bump[b](pair: (b, Int), n: Int) -> (b, Int):
+  (acc, m) = pair
+  (acc, m.add(n))
+
+def count_all[a, b](root: Rose[a], init: b) -> Int:
+  def go[e](t: Rose[e], default: e) -> Int:
+    recur t:
+      case Leaf(_): 1
+      case Node(each):
+        (_, total) = each((init, 0), (pair, kid) -> bump(pair, go(kid, default)))
+        total
+  match root:
+    case Leaf(v): go(root, v)
+    case Node(_): 0
+""")
+
+    // At r := a the caller's default could be handed in.
+    disallowed(rose + """
+def last[a](t: Rose[a], default: a) -> a:
+  recur t:
+    case Leaf(v): v
+    case Node(each): each(default, (_, kid) -> last(kid, default))
+""")
+
+    val packed = """#
+enum T[a]:
+  Leaf(value: a)
+  More[c](seed: c, send: (c, T[a] -> Int) -> Int)
+"""
+
+    // The input is packed with send, and the caller supplies nothing else.
+    allowed(packed + """
+def count[a](t: T[a]) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child))
+""")
+
+    // Conservative: no field of T can make a c from default.
+    disallowed(packed + """
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child, default))
+""")
+
+    // A second variable of the target is as unsafe as the supplied one:
+    // pack makes an e from the caller's a.
+    disallowed("""#
+enum T[a, e]:
+  Leaf(value: a)
+  More(pack: a -> e, send: (e, T[a, e] -> Int) -> Int)
+
+def count[a, e](t: T[a, e], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(pack, send): send(pack(default), child -> count(child, default))
 """)
   }
 

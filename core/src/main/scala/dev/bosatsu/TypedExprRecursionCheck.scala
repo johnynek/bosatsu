@@ -872,6 +872,18 @@ object TypedExprRecursionCheck {
         // those defs is checked against its frame.
         outerFrames: List[Frame]
     ) extends InDefState {
+      // The free type variables of the parameters and result of this def
+      // and of the defs around it.
+      lazy val signatureVars: Set[Type.Var] = {
+        val own = Type.freeTyVars(
+          signature.result :: typedArgs.toList.flatMap(_.toList.map(_._2))
+        )
+        outer match {
+          case around: InDefState => around.inDef.signatureVars ++ own
+          case _: TopLevel        => own.toSet
+        }
+      }
+
       def withLocalScope(scope: Set[Bindable]): InDef =
         copy(localScope = scope)
 
@@ -926,26 +938,38 @@ object TypedExprRecursionCheck {
         recur: Declaration.Match
     ) extends InDefState
         with TargetScope {
-      // Variables of the target the caller can also supply independently,
-      // through a different parameter group, another parameter of the same
-      // group or an input in the result. See reachableCallbackRuleApplies.
-      lazy val callerInputs: Set[Type.Var] = {
-        val vars = Type.freeTyVars(target.toList.map(_.tpe)).toSet
-        if (vars.isEmpty) Set.empty
-        else {
-          val containment = inRec.types.containment(Nil)
-          def inputs(t: Type, v: Variance): List[Type.Var] =
-            containment.occurrences(t, v, TargetContainment.isInput).vars
+      private lazy val targetVars: Set[Type.Var] =
+        Type.freeTyVars(target.toList.map(_.tpe)).toSet
 
-          val supplied = for {
+      // Whether the caller can supply a value of a type variable of the
+      // target apart from the target: through a different parameter group,
+      // another parameter of the same group or an input in the result.
+      private lazy val callerSuppliesTargetVar: Boolean =
+        targetVars.nonEmpty && {
+          val containment = inRec.types.containment(Nil)
+          // a type we cannot read may take anything
+          def supplies(t: Type, v: Variance): Boolean = {
+            val occs =
+              containment.occurrences(t, v, TargetContainment.isInput)
+            occs.unknown || occs.vars.exists(targetVars)
+          }
+
+          val otherParams = for {
             (group, g) <- inRec.typedArgs.iterator.zipWithIndex
             ((_, tpe), i) <- group.iterator.zipWithIndex
             if !target.exists(t => t.group == g && t.index == i)
-            v <- inputs(tpe, Variance.contra)
-          } yield v
-          (supplied ++ inputs(inRec.signature.result, Variance.co)).filter(vars).toSet
+          } yield tpe
+
+          otherParams.exists(supplies(_, Variance.contra)) ||
+          supplies(inRec.signature.result, Variance.co)
         }
-      }
+
+      // Whether a value of type variable `v`, passed to a function reachable
+      // from the target, may be one the caller supplied apart from the
+      // target. See reachableCallbackRuleApplies.
+      def mayHoldCallerInput(v: Type.Var): Boolean =
+        callerSuppliesTargetVar &&
+          (targetVars(v) || !inRec.signatureVars(v))
 
       // `recur (a,)` matches a 1-tuple holding a, and `recur a` matches a
       // itself, so the branch patterns of a one-name target are read by how
@@ -5469,7 +5493,20 @@ object TypedExprRecursionCheck {
      * one separately. For T[a] with More[b](f: (a, T[b] -> Int) -> Int),
      * instantiate a := T[a] and f := (x, k) -> k(x). Supplying the parent
      * through another parameter or a returned function lets f hand it
-     * straight back. Treat such variables as possible targets at inputs.
+     * straight back. The variable at the input of f need not be that a: a
+     * field packed with f can convert the caller's value first, as
+     * `pack: a -> c` does for `send: (c, T[b] -> Int) -> Int` with
+     * pack := identity. So when the caller can supply any variable of the
+     * target separately, a variable at an input is a possible target if
+     * something reachable from the target may know what it stands for:
+     * every variable of the target's type, and every variable that is not
+     * of the signature of the def or of a def around it, such as the c
+     * that matching More opens. That is conservative for a c no field can
+     * make from the caller's value. A variable of the signature that the
+     * target's type does not mention can only reach the input through a
+     * forall instantiated at it, of f or of the function that handed f
+     * over. That function is parametric there: it may wrap the value in a
+     * new node but cannot hand it to a callback as a T.
      */
     private def reachableCallbackRuleApplies(
         inrec: InDefRecurred,
@@ -5493,7 +5530,7 @@ object TypedExprRecursionCheck {
       def unsafe(t: Type, v: Variance): Boolean = {
         val occs = containment.occurrences(t, v, TargetContainment.isInput)
         occs.unknown || occs.consts.exists(containment.mayContain) ||
-        occs.vars.exists(v => inrec.callerInputs(v))
+        occs.vars.exists(inrec.mayHoldCallerInput)
       }
 
       // the input positions of `(A1, ..., An) -> R`
