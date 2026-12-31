@@ -277,4 +277,41 @@ test_counters = TestSuite("Loop counters", [
   ]
 ])
 
-tests = TestSuite("Backend edge cases", [test_float, test_int, test_names, test_boxed, test_counters])
+# A loop that calls two functions on each pass: fn on each item, and
+# combine_fn on the results.
+def fold_map[a, b](combine_fn: (b, b) -> b, head: a, tail: List[a], fn: a -> b) -> b:
+  tail.foldl_List(fn(head), (acc, item) -> combine_fn(acc, fn(item)))
+
+# Each of these knows one of the two functions and is given the other, and
+# the compiler copies the loop into it so that the known one is called
+# directly. sub gives a different result if the copy swaps the arguments
+# of combine_fn, and ten times the left side also if it changes the order
+# of the items.
+def sub_map(head: Int, tail: List[Int], fn: Int -> Int) -> Int:
+  fold_map(sub, head, tail, fn)
+
+def combine_squares(head: Int, tail: List[Int], combine_fn: (Int, Int) -> Int) -> Int:
+  fold_map(combine_fn, head, tail, x -> x.mul(x))
+
+# Chosen by a value computed at runtime, so that no caller knows which
+# function it passes.
+def scale_by(k: Int) -> (Int -> Int):
+  if eq_i(k, 0): x -> x
+  else: x -> x.mul(k)
+
+def combine_by(k: Int) -> ((Int, Int) -> Int):
+  if eq_i(k, 0): add
+  else: (acc, item) -> acc.mul(10).add(item)
+
+test_known_step = TestSuite("A loop with one known function of two", [
+  Assertion(eq_i(sub_map(100, [1, 2, 3], scale_by(two)), 188), "sub of the doubled items"),
+  Assertion(eq_i(sub_map(100, [1, 2, 3], scale_by(zero)), 94), "sub of the items as they are"),
+  Assertion(eq_i(sub_map(100, [], scale_by(two)), 200), "no pass of the loop"),
+  Assertion(eq_i(combine_squares(1, [2, 3], combine_by(two)), 149), "squares as decimal digits"),
+  Assertion(eq_i(combine_squares(1, [2, 3], combine_by(zero)), 14), "sum of squares"),
+  Assertion(eq_i(combine_squares(3, [], combine_by(two)), 9), "one square and no pass of the loop"),
+])
+
+tests = TestSuite("Backend edge cases", [
+  test_float, test_int, test_names, test_boxed, test_counters, test_known_step,
+])

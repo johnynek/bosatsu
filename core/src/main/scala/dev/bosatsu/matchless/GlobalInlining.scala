@@ -521,12 +521,58 @@ object GlobalInlining {
           case (demand, arg) =>
             (demand.cheapPositionUses > 0) && isKnownArgumentValue(arg)
         }
+      // Whether some parameter that the callee only calls satisfies `p`
+      // with its argument at this call.
+      def calledParamExists(p: (ParamDemand, Expr[K]) => Boolean): Boolean =
+        summary.paramDemand.iterator.zip(argList.iterator).exists {
+          case (demand, arg) => demand.lambdaCalleeOnly && p(demand, arg)
+        }
+      // Whether the copy of the callee would evaluate one of the arguments
+      // on each pass of a loop. inlineApplyArgs can write an argument at
+      // the use of its parameter instead of binding it once (needsMemo
+      // there), so an argument that has to be computed, like `make_fn(x)`,
+      // is computed as often as that use is evaluated. A reference costs
+      // nothing to read again, and neither does a lambda where every use
+      // is the function of a call, which reduces the call.
+      def loopRepeatsArgument: Boolean =
+        summary.paramDemand.iterator.zip(argList.iterator).exists {
+          case (demand, arg) =>
+            (demand.loopUses > 0) && (arg match {
+              case _: Atom[K]   => false
+              case _: Lambda[K] => !demand.lambdaCalleeOnly
+              case _            => true
+            })
+        }
+      // A function that the caller does not know is called through a
+      // pointer wherever the callee's body is. So a callee with a loop is
+      // not copied for a call that passes one: whatever else the model
+      // counts for the call is gained once, and the loop is as slow as it
+      // was.
+      //
+      // The exception is a call that also passes a known function for a
+      // parameter that the callee only calls, and calls in its loop, as
+      // `combine_fn` in
+      //   combine_map_all(combine_fn, head, tail, fn) =
+      //     tail.foldl_List(fn(head), (acc, item) -> combine_fn(acc, fn(item)))
+      // called with `add` and a parameter of the caller. In the copy that
+      // call is direct on every pass, which is what the model counts for
+      // a known function in a callee with a loop.
+      //
+      // Two conditions keep the exception to copies whose loop does what
+      // the callee's loop did, less that indirect call:
+      //   - A pass of the loop has to call the known function
+      //     (ParamDemand.loopUses). For one that is called before the
+      //     loop, or in the branch that ends it, the copy saves one
+      //     indirect call for each call of the callee, and each pass
+      //     still makes the indirect calls it made.
+      //   - No argument is evaluated on each pass that the call
+      //     evaluated once (loopRepeatsArgument).
       val whileUnknownDirectCallee =
         summary.containsWhileExpr &&
-          summary.paramDemand.iterator.zip(argList.iterator).exists {
-            case (demand, arg) =>
-              demand.lambdaCalleeOnly && !isKnownDirectCalleeArgument(arg)
-          }
+          calledParamExists((_, arg) => !isKnownDirectCalleeArgument(arg)) &&
+          !(calledParamExists { (demand, arg) =>
+            (demand.loopUses > 0) && isKnownDirectCalleeArgument(arg)
+          } && !loopRepeatsArgument)
       val deferredCheapPositionArgument =
         summary.paramDemand.iterator.zip(argList.iterator).exists {
           case (demand, arg) =>
