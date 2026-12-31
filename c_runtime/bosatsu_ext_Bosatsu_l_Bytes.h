@@ -32,9 +32,10 @@ BSTS_BYTES_INLINE BValue bsts_glob_Bosatsu_l_Bytes_l_tabulate__Bytes(BValue n, B
   }
 
   size_t len = (size_t)count;
+  // Before the allocation: see bsts_prepare_call.
+  const BSTS_Call call = bsts_prepare_call(fn);
   uint8_t small[BSTS_TINY_BYTES_MAX_LEN];
   uint8_t *data = bsts_bytes_build("tabulate_Bytes", len, small);
-  const BSTS_Call call = bsts_prepare_call(fn);
   for (size_t idx = 0; idx < len; idx++)
   {
     // Narrowing keeps the low eight bits, like int_List_to_Bytes.
