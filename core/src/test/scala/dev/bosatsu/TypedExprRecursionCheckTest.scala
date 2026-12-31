@@ -81,6 +81,82 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
     }
   }
 
+  // What a test source writes above one of its lines: given the line's
+  // indentation, the comment lines to put there, or nothing.
+  private type CommentAt = String => String
+
+  private val noComment: CommentAt = _ => ""
+
+  private val comments: List[CommentAt] =
+    List(
+      indent => s"$indent# one line\n",
+      // the blank line ends the first comment, so the second one is a
+      // comment on a comment
+      indent => s"$indent# first\n$indent# still the first\n\n$indent# second\n"
+    )
+
+  // The messages of the recursion errors and of the recursion lints of
+  // `source`, which must have no other error. They leave out the regions,
+  // which a comment moves.
+  private def recursionMessagesOf(source: String): (List[String], List[String]) = {
+    val stmts = TestUtils.statementsOf(source)
+    val parsed = Package.fromStatements(pack, stmts)
+    given Show[String] = Show.fromToString
+    val errs =
+      TestUtils
+        .typeCheckParsedInferred(
+          NonEmptyList.one((("<generated>", LocationMap(source)), parsed)),
+          Nil,
+          "<predef>",
+          CompileOptions.Default
+        )
+        .left
+        .fold(List.empty[PackageError])(_.toList)
+    val notRecursion = errs.filter {
+      case _: PackageError.RecursionError | _: PackageError.RecursionLint => false
+      case _                                                              => true
+    }
+    NonEmptyList.fromList(notRecursion).foreach { other =>
+      fail(
+        s"expected only recursion errors and lints, got:\n${formatErrors(source, other)}"
+      )
+    }
+    (
+      errs.collect { case err: PackageError.RecursionError => err.err.message },
+      errs.collect { case lint: PackageError.RecursionLint => lint.lint.message }
+    )
+  }
+
+  // Checks with `expected` what the recursion check says of `source`
+  // without a comment, then that it says the same with each of `comments`.
+  private def sameWithComments(source: CommentAt => String)(
+      expected: (List[String], List[String]) => Unit
+  ): Unit = {
+    val plain = recursionMessagesOf(source(noComment))
+    expected.tupled(plain)
+    comments.foreach { comment =>
+      val commented = source(comment)
+      assertEquals(recursionMessagesOf(clue(commented)), plain)
+    }
+  }
+
+  private def allowedWithComments(source: CommentAt => String): Unit =
+    sameWithComments(source) { (errors, lints) =>
+      assertEquals(errors, Nil)
+      assertEquals(lints, Nil)
+    }
+
+  // `source` has one recursion error and no lint, with and without
+  // comments, and the error's message contains `message`.
+  private def disallowedWithComments(message: String)(
+      source: CommentAt => String
+  ): Unit =
+    sameWithComments(source) { (errors, lints) =>
+      assertEquals(errors.length, 1, clue(errors))
+      assert(clue(errors.head).contains(message))
+      assertEquals(lints, Nil)
+    }
+
   private def allowed(
       source: String
   ): Unit =
@@ -476,6 +552,186 @@ main = (
 """)
     assertEquals(errors, Nil)
     assertEquals(lints.length, 1)
+  }
+
+  test("a comment above a loop or recur does not hide it") {
+    // a loop on an Int, as the body of the def
+    allowedWithComments(c => s"""#
+def count(i: Int, acc: Int) -> Int:
+${c("  ")}  loop i:
+    case _ if cmp_Int(i, 0) matches GT: count(i.sub(1), acc.add(1))
+    case _: acc
+""")
+
+    // a recur on an Int
+    allowedWithComments(c => s"""#
+def count(i: Int) -> Int:
+${c("  ")}  recur i:
+    case _ if cmp_Int(i, 0) matches GT: count(i.sub(1)).add(1)
+    case _: 0
+""")
+
+    // a structural recur on a list
+    allowedWithComments(c => s"""#
+def len(lst):
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+
+    // after a let
+    allowedWithComments(c => s"""#
+def len(lst):
+  one = 1
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(one)
+""")
+
+    // in a branch of a match
+    allowedWithComments(c => s"""#
+def len(lst, count):
+  match count:
+    case True:
+${c("      ")}      recur lst:
+        case []: 0
+        case [_, *tail]: len(tail, count).add(1)
+    case False: 0
+""")
+
+    // in a local def
+    allowedWithComments(c => s"""#
+def len(lst):
+  def go(rest):
+${c("    ")}    recur rest:
+      case []: 0
+      case [_, *tail]: go(tail).add(1)
+  go(lst)
+""")
+  }
+
+  test("parentheses around a loop or recur do not hide it") {
+    allowedWithComments(c => s"""#
+def len(lst):
+${c("  ")}  (recur lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1))
+""")
+
+    // the comment is inside the parentheses
+    allowedWithComments(c => s"""#
+def len(lst, acc):
+  (
+${c("    ")}    loop lst:
+      case []: acc
+      case [_, *tail]: len(tail, acc.add(1))
+  )
+""")
+  }
+
+  test("a commented loop or recur is rejected where it is without the comment") {
+    // a second recur, in a branch of the first
+    disallowedWithComments("unexpected recur")(c => s"""#
+def len(lst):
+  recur lst:
+    case []: 0
+    case [_, *tail]:
+${c("      ")}      recur tail:
+        case []: 1
+        case [_, *rest]: len(rest).add(2)
+""")
+
+    // not in a def
+    disallowedWithComments("unexpected recur")(c => s"""#
+items = [1]
+size = (
+${c("  ")}  recur items:
+    case []: 0
+    case [_, *_]: 1
+)
+""")
+
+    // on a name that is not a parameter
+    disallowedWithComments("recur not on an argument")(c => s"""#
+def len(lst):
+  same = lst
+${c("  ")}  recur same:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+
+    // a call that is not on a smaller value
+    disallowedWithComments("not lexicographically smaller")(c => s"""#
+def len(lst):
+${c("  ")}  recur lst:
+    case []: 0
+    case [_, *_]: len(lst).add(1)
+""")
+
+    // a loop with a call that is not a tail call
+    disallowedWithComments("to be in tail position")(c => s"""#
+def len(lst):
+${c("  ")}  loop lst:
+    case []: 0
+    case [_, *tail]: len(tail).add(1)
+""")
+  }
+
+  test("a commented loop or recur has the lints it has without the comment") {
+    def oneLint(message: String)(source: CommentAt => String): Unit =
+      sameWithComments(source) { (errors, lints) =>
+        assertEquals(errors, Nil)
+        assertEquals(lints.length, 1, clue(lints))
+        assert(clue(lints.head).contains(message))
+      }
+
+    oneLint("Use `match` for non-recursive branching.")(c => s"""#
+def fn(x):
+${c("  ")}  recur x:
+    case _: 0
+""")
+
+    oneLint("Use `match` if this code is not recursive.")(c => s"""#
+def fn(x):
+${c("  ")}  loop x:
+    case _: 0
+""")
+
+    oneLint("use `loop` to make the stack-safety guarantee explicit")(c => s"""#
+def len(lst, acc):
+${c("  ")}  recur lst:
+    case []: acc
+    case [_, *tail]: len(tail, acc)
+""")
+  }
+
+  test("a comment above a local def does not make it a plain let") {
+    // the call in go is of the def around it: it is allowed because go is
+    // only called on the smaller tail
+    allowedWithComments(c => s"""#
+def len(lst):
+  recur lst:
+    case []: 0
+    case [_, *tail]:
+${c("      ")}      def go(rest): len(rest).add(1)
+      go(tail)
+""")
+
+    // a recur in a local def that is not recursive is on the local def's
+    // parameter, not on a parameter of the def around it
+    sameWithComments(c => s"""#
+def len(lst):
+${c("  ")}  def is_empty(items):
+    recur items:
+      case []: True
+      case [_, *_]: False
+  if is_empty(lst): 0
+  else: 1
+""") { (errors, lints) =>
+      assertEquals(errors, Nil)
+      assertEquals(lints.length, 1, clue(lints))
+      assert(clue(lints.head).contains("recur but no recursive call to is_empty"))
+    }
   }
 
   test("loop allows constructor-rank decrease from Some(_) to None") {

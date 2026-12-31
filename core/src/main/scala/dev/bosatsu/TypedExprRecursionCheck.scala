@@ -1270,12 +1270,32 @@ object TypedExprRecursionCheck {
           state
       }
 
+    // The declaration `tag` was written as, without the comments above it
+    // and the parentheses around it.
+    //
+    // SourceConverter converts the declaration under a comment or inside
+    // parentheses, then gives that expression the comment or the
+    // parentheses as its tag (see ReplaceTagFrame there). So the tag of a
+    // local def's let, or of a recur match, can be the def or the match
+    // under any number of them. Neither changes what the declaration
+    // means, so the check reads the tag the same with and without them.
     @annotation.tailrec
+    private def withoutCommentsAndParens(tag: Declaration): Declaration =
+      tag match {
+        case Declaration.Comment(comment)   =>
+          withoutCommentsAndParens(comment.on.padded)
+        case Declaration.CommentNB(comment) =>
+          withoutCommentsAndParens(comment.on.padded)
+        case Declaration.Parens(inner)      =>
+          withoutCommentsAndParens(inner)
+        case other                          =>
+          other
+      }
+
     private def localDefArgs(
         tag: Declaration
     ): Option[NonEmptyList[NonEmptyList[Pattern.Parsed]]] =
-      tag match {
-        case Declaration.Parens(inner) => localDefArgs(inner)
+      withoutCommentsAndParens(tag) match {
         case Declaration.DefFn(defstmt) => Some(normalizedDefArgs(defstmt.args))
         case _ => None
       }
@@ -1322,7 +1342,7 @@ object TypedExprRecursionCheck {
         matchArg: TypedExpr[Declaration],
         tag: Declaration
     ): Option[(Declaration.Match, Declaration.MatchKind.Recursive)] =
-      tag match {
+      withoutCommentsAndParens(tag) match {
         case m @ Declaration.Match(kind: Declaration.MatchKind.Recursive, target, _) =>
           (recurTargetNames(target), simpleMatchArgNames(currentPackage, matchArg)) match {
             case (Some(expected), Some(actual)) =>
