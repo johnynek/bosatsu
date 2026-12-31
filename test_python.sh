@@ -714,12 +714,13 @@ class RunOwnershipTest(unittest.TestCase):
                 ProgExt.wait_timeout_process(proc, 30_000_000_000),
                 lambda code: ProgExt.pure(code[1]))
 
+        # Bosatsu/IO/Process::poll is wait_timeout with a duration of zero
         def poll(proc):
             def again(code):
                 if code[0]:
                     return ProgExt.pure(code[1])
                 return ProgExt.flat_map(ProgExt.sleep_for(5_000_000), lambda _: poll(proc))
-            return ProgExt.flat_map(ProgExt.poll_process(proc), again)
+            return ProgExt.flat_map(ProgExt.wait_timeout_process(proc, 0), again)
 
         for collect in (wait, wait_timeout, poll):
             with self.subTest(collect.__name__):

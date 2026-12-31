@@ -818,24 +818,6 @@ object PythonGen {
       private def utf32Bytes(expr: Code.Expression): Code.Expression =
         expr.dot(Code.Ident("encode"))(Code.PyString("utf-32-be"))
 
-      private def cmpEncodedFn(
-          encode: Code.Expression => Code.Expression
-      ): List[ValueLike] => Env[ValueLike] = { input =>
-        (Env.newAssignableVar, Env.newAssignableVar).mapN { (enc0, enc1) =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
-            Code
-              .block(
-                enc0 := encode(arg0),
-                enc1 := encode(arg1)
-              )
-              .withValue(cmpExpr(enc0, enc1))
-          }
-        }.flatten
-      }
-
-      private val cmpUtf32Fn: List[ValueLike] => Env[ValueLike] =
-        cmpEncodedFn(utf32Bytes)
-
       private def buildPyStringCmpHelper(
           helperName: Code.Ident
       ): Env[List[Statement]] = {
@@ -1368,18 +1350,6 @@ object PythonGen {
         }
       }
 
-      private val eqFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
-        mathModule.flatMap { math =>
-          Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
-            val bothNaN =
-              math.dot(Code.Ident("isnan"))(arg0).evalAnd(
-                math.dot(Code.Ident("isnan"))(arg1)
-              )
-            Code.Ternary(Code.Const.True, arg0 =:= arg1, bothNaN).simplify
-          }
-        }
-      }
-
       private val divFloatFn: List[ValueLike] => Env[ValueLike] = { input =>
         mathModule.flatMap { math =>
           Env.onLast2(input.head, input.tail.head) { (arg0, arg1) =>
@@ -1834,15 +1804,6 @@ object PythonGen {
             )
           ),
           (
-            PredefName.value("subf"),
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(_.evalMinus(_))
-              },
-              2
-            )
-          ),
-          (
             PredefName.value("mulf"),
             (
               { input =>
@@ -1876,31 +1837,7 @@ object PythonGen {
             )
           ),
           (PredefNames.cmp_Int, (cmpFn, 2)),
-          (
-            PredefNames.eq_Int,
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.Eq, _)
-                )
-              },
-              2
-            )
-          ),
-          (PredefNames.cmp_Char, (cmpUtf32Fn, 2)),
-          (
-            PredefNames.eq_Char,
-            (
-              { input =>
-                Env.onLast2(input.head, input.tail.head)(
-                  _.eval(Code.Const.Eq, _)
-                )
-              },
-              2
-            )
-          ),
           (PredefNames.cmp_Float64, (cmpFloatFn, 2)),
-          (PredefNames.eq_Float64, (eqFloatFn, 2)),
           (
             PredefName.value("shift_left_Int"),
             (shiftFn(left = true), 2)
@@ -2219,10 +2156,6 @@ object PythonGen {
       val arrayResults
           : Map[Bindable, (List[ValueLike] => Env[ValueLike], Int)] =
         Map(
-          (
-            ReservedPackage.Array.value("empty_Array"),
-            ((_: List[ValueLike]) => Env.pure(emptyArray), 0)
-          ),
           (
             ReservedPackage.Array.value("tabulate_Array"),
             (
@@ -3232,10 +3165,6 @@ object PythonGen {
           (ReservedPackage.Float64.value("tan"), (tanFn, 1)),
           (ReservedPackage.Float64.value("tanh"), (unaryMath("tanh"), 1)),
           (
-            ReservedPackage.Float64.value("copysign"),
-            (binaryMath("copysign"), 2)
-          ),
-          (
             ReservedPackage.Float64.value("float64_to_String"),
             (floatToStringFn, 1)
           ),
@@ -3306,6 +3235,36 @@ object PythonGen {
             resultsByPackage.get(p).flatMap(_.get(name))
           case _ => None
         }
+
+      /** Matches `copysign(x, sign)` of Bosatsu/Num/Float64 where `sign` is a
+        * literal with a clear sign bit, and gives `x`. `abs(x)` of that
+        * package is `copysign(x, 0.0)`, so this is also how `abs` arrives.
+        *
+        * copysign is a Bosatsu definition on the bits of its two arguments,
+        * which in Python is six calls into the runtime. With this sign the
+        * result is `x` with its sign bit cleared, and Python's `abs` does
+        * exactly that to a float: it also clears the sign of -0.0 and of a
+        * NaN.
+        *
+        * A negative literal is left to the definition. `-abs(x)` would be
+        * right too, but it is not worth a second case here.
+        */
+      object MagnitudeOfFloat64 {
+        private val copysign: Bindable =
+          ReservedPackage.Float64.value("copysign")
+
+        def unapply[A](expr: Expr[A]): Option[Expr[A]] =
+          expr match {
+            case App(
+                  Global(_, p, n),
+                  NonEmptyList(x, Literal(sign: Lit.Float64) :: Nil)
+                )
+                if p == float64Package && n == copysign &&
+                  sign.toRawLongBits >= 0L =>
+              Some(x)
+            case _ => None
+          }
+      }
 
       def makeLambda(
           arity: Int
@@ -3961,6 +3920,9 @@ object PythonGen {
                 Code.SelectRange(xs.head, Option.when(xs(1) != Code.fromInt(0))(xs(1)), v.end.map(_ => xs(2)))
               }
             }
+          case PredefExternal.MagnitudeOfFloat64(x) =>
+            loop(x, slotName, inlineSlots)
+              .flatMap(Env.onLast(_)(Code.Ident("abs")(_)))
           case app @ App(fn, args) =>
             def lower(arg: Expr[K]): Env[ValueLike] =
               loop(arg, slotName, inlineSlots)

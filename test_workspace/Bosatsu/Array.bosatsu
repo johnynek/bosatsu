@@ -89,9 +89,6 @@ exposes Bosatsu/Num/Int64
 # running out of memory.
 external type Array[a: +*]
 
-# The array with no items.
-external empty_Array: forall a. Array[a]
-
 # Builds an array from a function of the index.
 #
 # - `n`: the length of the result. Zero or less gives `empty_Array`.
@@ -104,6 +101,9 @@ external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
 # Returns an array of the items of `xs`, in the same order. `array_to_List`
 # turns it back into the same list.
 external def list_to_Array[a](xs: List[a]) -> Array[a]
+
+# The array with no items.
+empty_Array: forall a. Array[a] = list_to_Array([])
 
 # Returns the number of items in `ary`, which is never negative. It takes
 # constant time.

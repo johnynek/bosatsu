@@ -4260,7 +4260,6 @@ from Bosatsu/Num/Int64 import (
 
 external type Array[a: +*]
 
-external empty_Array: forall a. Array[a]
 external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
 external def list_to_Array[a](xs: List[a]) -> Array[a]
 external def length_Array[a](ary: Array[a]) -> Int64
@@ -4282,7 +4281,9 @@ external def sort_Array[a](ary: Array[a], fn: (a, a) -> Comparison) -> Array[a]
 external def concat_all_Array[a](arrays: List[Array[a]]) -> Array[a]
 external def slice_Array[a](ary: Array[a], start: Int64, end: Int64) -> Array[a]
 
-# The library defines these six the same way.
+# The library defines these seven the same way.
+empty_Array: forall a. Array[a] = list_to_Array([])
+
 def array_to_List[a](ary: Array[a]) -> List[a]:
   foldr_Array(ary, (item, tail) -> [item, *tail], [])
 

@@ -50,9 +50,20 @@ class LongElifChainTest extends FunSuite {
       // branch of the match before.
       program.lets match {
         case (_, _, fn @ TypedExpr.AnnotatedLambda(args, body, _)) :: Nil =>
-          val checked = TypeValidator.validateTypes(fn, Map.empty, PackageMap.predefCompiled.types,
+          // Predef's TypeEnv has the types of its constructors and externals.
+          // eq_Int is a definition, so the validator is told its type here.
+          val eqInt: Identifier.Bindable = Identifier.Name("eq_Int")
+          val eqIntType = PackageMap.predefCompiled.lets
+            .collectFirst { case (name, _, te) if name == eqInt => te.getType }
+            .getOrElse(fail("Predef does not define eq_Int"))
+          val names = Map[TypedExpr.Name[Declaration], rankn.Type](
+            TypedExpr.Global(PackageName.PredefName, eqInt, eqIntType, fn.tag) -> eqIntType
+          )
+          val checked = TypeValidator.validateTypes(fn, names, PackageMap.predefCompiled.types,
             TypeValidator.Evidence.Recorded)
-          assert(checked.isValid, TypeValidator.validationFailureMessage("long-elif", checked).getOrElse(""))
+          // Say how many errors there are, not what each is: with 10,000
+          // branches the paths in the messages add up to hundreds of megabytes.
+          assert(checked.isValid, s"${checked.fold(_.length, _ => 0L)} type validation errors")
           val (literals, innermost) = chain(body, Nil)
           assertEquals(literals, (0 until size).toList)
           assertEquals(intLit(innermost), -1)

@@ -134,7 +134,9 @@ ThisBuild / reservedNamesDigest := Def.uncached {
       .flatMap(IO.relativize(root, _))
   val headers =
     ((root / "c_runtime") * "*.h").get().flatMap(IO.relativize(root, _))
-  repoFilesDigest(root, namingSources ++ headers)
+  // ExternalsDocTest reads this page and compares it with the sources
+  val externalsPage = List("docs/src/main/paradox/externals.md")
+  repoFilesDigest(root, namingSources ++ headers ++ externalsPage)
 }
 
 // Repo files that core's main code reads at compile time, through the macros

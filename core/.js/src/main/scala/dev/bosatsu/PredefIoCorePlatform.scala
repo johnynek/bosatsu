@@ -1815,16 +1815,6 @@ private[bosatsu] object PredefIoCorePlatform {
     )
   }
 
-  def prog_core_poll(process: Value): Value = {
-    val _ = process
-    PredefImpl.prog_raise_error(
-      ioerror_known(
-        IOErrorTagUnsupported,
-        "poll is unsupported in the Scala.js evaluator runtime"
-      )
-    )
-  }
-
   def prog_core_wait_timeout(process: Value, duration: Value): Value = {
     val _ = (process, duration)
     PredefImpl.prog_raise_error(
@@ -2228,10 +2218,6 @@ private[bosatsu] object PredefIoCorePlatform {
       .add(
         IoProcess.external("kill"),
         FfiCall.Fn1(prog_core_kill(_))
-      )
-      .add(
-        IoProcess.external("poll"),
-        FfiCall.Fn1(prog_core_poll(_))
       )
       .add(
         IoProcess.external("wait_timeout"),

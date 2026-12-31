@@ -558,6 +558,11 @@ static BValue prog_runner_recover_after_pure_test_fn(BValue arg) {
       recover);
 }
 
+// poll is defined in Bosatsu as wait_timeout with a zero duration
+static BValue io_core_poll(BValue process) {
+  return bsts_glob_Bosatsu_l_IO_l_Process_l_wait__timeout(process, bsts_integer_from_int(0));
+}
+
 static BValue io_core_now_wall_test_fn(BValue arg) {
   (void)arg;
   return bsts_glob_Bosatsu_l_IO_l_Time_l_now__wall();
@@ -814,14 +819,14 @@ static BValue io_core_spawn_stable_status_first_poll_fn(BValue* slots, BValue op
       bsts_integer_cmp(bsts_option_get(opt), slots[1]) == 0,
       "IO/Core poll after recorded exit should return the cached child status");
   return bsts_glob_Bosatsu_l_Prog_l_flat__map(
-      bsts_glob_Bosatsu_l_IO_l_Process_l_poll(slots[0]),
+      io_core_poll(slots[0]),
       alloc_closure1(2, slots, io_core_spawn_stable_status_second_poll_fn));
 }
 
 static BValue io_core_spawn_assert_stable_status(BValue process, BValue status) {
   BValue slots[2] = { process, status };
   return bsts_glob_Bosatsu_l_Prog_l_flat__map(
-      bsts_glob_Bosatsu_l_IO_l_Process_l_poll(process),
+      io_core_poll(process),
       alloc_closure1(2, slots, io_core_spawn_stable_status_first_poll_fn));
 }
 
@@ -843,7 +848,7 @@ static BValue io_core_spawn_poll_process_fn(BValue spawn_result) {
   BValue process = get_struct_index(spawn_result, 0);
   BValue slots[1] = { process };
   return bsts_glob_Bosatsu_l_Prog_l_flat__map(
-      bsts_glob_Bosatsu_l_IO_l_Process_l_poll(process),
+      io_core_poll(process),
       alloc_closure1(1, slots, io_core_spawn_poll_before_wait_fn));
 }
 
@@ -1461,7 +1466,7 @@ static BValue io_core_spawn_low_level_pipe_owner_ready_fn(BValue* slots, BValue 
       (int)sizeof(expected),
       "IO/Core low-level pipe ownership test child should install its TERM trap before stop");
   return bsts_glob_Bosatsu_l_Prog_l_flat__map(
-      bsts_glob_Bosatsu_l_IO_l_Process_l_poll(slots[0]),
+      io_core_poll(slots[0]),
       alloc_closure1(3, slots, io_core_spawn_low_level_pipe_owner_poll_fn));
 }
 
@@ -3735,9 +3740,15 @@ void test_runtime_strings(void) {
     assert(bsts_string_cmp(u_e000, u_10000) == -1, "cmp U+E000 < U+10000");
     assert(bsts_string_cmp(u_ffff, u_10000) == -1, "cmp U+FFFF < U+10000");
     assert(bsts_string_cmp(a_u_e000, a_u_10000) == -1, "cmp a+U+E000 < a+U+10000");
-    assert(bsts_glob_Bosatsu_l_Predef_l_cmp__Char(u_e000, u_10000) == bsts_tag_value(0), "cmp_Char U+E000 < U+10000");
-    assert(bsts_glob_Bosatsu_l_Predef_l_eq__Char(u_e000, u_e000) == bsts_bool(1), "eq_Char same");
-    assert(bsts_glob_Bosatsu_l_Predef_l_eq__Char(u_e000, u_10000) == bsts_bool(0), "eq_Char different");
+    // cmp_Char and eq_Char are defined in Bosatsu. cmp_Char compares
+    // char_to_Int of each side, and generated code tests eq_Char with ==.
+    assert(
+        bsts_integer_cmp(
+            bsts_glob_Bosatsu_l_Predef_l_char__to__Int(u_e000),
+            bsts_glob_Bosatsu_l_Predef_l_char__to__Int(u_10000)) < 0,
+        "char_to_Int U+E000 < U+10000");
+    assert(u_e000 == bsts_char_from_code_point(0xE000), "a code point has one Char value");
+    assert(u_e000 != u_10000, "different code points are different Char values");
   }
 
   {
@@ -3987,12 +3998,9 @@ void test_float64(void) {
   assert(bsts_float64_cmp_total(one, two) < 0, "1.0 < 2.0");
   assert(bsts_float64_equals(neg_zero, pos_zero) == 1, "float equality treats signed zeros as equal");
   assert(bsts_float64_equals(nan1, nan2) == 1, "float equality matches all nan values");
-  assert(bsts_bool_value(bsts_glob_Bosatsu_l_Predef_l_eq__Float64(neg_zero, pos_zero)),
-      "predef eq_Float64 treats signed zeros as equal");
-  assert(bsts_bool_value(bsts_glob_Bosatsu_l_Predef_l_eq__Float64(nan1, nan2)),
-      "predef eq_Float64 treats all nan values as equal");
-  assert(!bsts_bool_value(bsts_glob_Bosatsu_l_Predef_l_eq__Float64(one, two)),
-      "predef eq_Float64 is false for different finite values");
+  // eq_Float64 is defined in Bosatsu as cmp_Float64 matching EQ, which
+  // generated code tests with bsts_float64_equals
+  assert(bsts_float64_equals(one, two) == 0, "float equality is false for different finite values");
 
   // Every relation on every pair of a table that holds each kind of value:
   // NaNs of either sign and payload, both zeros, both infinities, and the
@@ -4236,23 +4244,6 @@ void test_int64(void) {
           bsts_int64_from_bits(UINT64_C(0x0f0f0f0f0f0f0f0f))),
       UINT64_C(0x0f0f00000f0f0000),
       "bitwise and keeps low bits");
-  assert_int64_bits(
-      bsts_glob_Bosatsu_l_Num_l_Int64_l_or__Int64(
-          bsts_int64_from_bits(UINT64_C(0xf0f00000f0f00000)),
-          bsts_int64_from_bits(UINT64_C(0x0f0f0f0f0f0f0f0f))),
-      UINT64_C(0xffff0f0fffff0f0f),
-      "bitwise or keeps low bits");
-  assert_int64_bits(
-      bsts_glob_Bosatsu_l_Num_l_Int64_l_xor__Int64(
-          bsts_int64_from_bits(UINT64_C(0xffff0000ffff0000)),
-          bsts_int64_from_bits(UINT64_C(0x0f0f0f0f0f0f0f0f))),
-      UINT64_C(0xf0f00f0ff0f00f0f),
-      "bitwise xor keeps low bits");
-  assert_int64_bits(
-      bsts_glob_Bosatsu_l_Num_l_Int64_l_xor__Int64(
-          bsts_int64_from_int64(0), bsts_int64_from_int64(-1)),
-      UINT64_C(0xffffffffffffffff),
-      "bitwise xor with minus one flips all bits");
 
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
@@ -4586,7 +4577,8 @@ static void test_array_single_element_updates(void) {
   BValue view =
       bsts_glob_Bosatsu_l_Array_l_slice__Array(
           base, bsts_int64_from_int64(1), bsts_int64_from_int64(3));
-  BValue empty = bsts_glob_Bosatsu_l_Array_l_empty__Array();
+  BValue empty =
+      bsts_glob_Bosatsu_l_Array_l_tabulate__Array(bsts_int64_from_int64(0), identity_fn);
   BValue nine = bsts_int64_from_int64(9);
 
   uint64_t base_bits[] = { 0, 1, 2 };

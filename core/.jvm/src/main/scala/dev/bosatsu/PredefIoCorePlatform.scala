@@ -310,10 +310,6 @@ private[bosatsu] object PredefIoCorePlatform {
         FfiCall.Fn1(PredefImpl.prog_core_kill(_))
       )
       .add(
-        IoProcess.external("poll"),
-        FfiCall.Fn1(PredefImpl.prog_core_poll(_))
-      )
-      .add(
         IoProcess.external("wait_timeout"),
         FfiCall.Fn2(PredefImpl.prog_core_wait_timeout(_, _))
       )

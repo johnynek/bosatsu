@@ -953,6 +953,69 @@ main = classify_char
     }
   }
 
+  test("copysign with a positive literal sign is Python's abs") {
+    // copysign is a definition in the library. The lowering goes by the
+    // name and the literal, so this body only has to be as large as the
+    // real one: a small body would be inlined before PythonGen sees the
+    // call.
+    val floatPm = typeCheckPackage(
+      """package Bosatsu/Num/Float64
+        |
+        |from Bosatsu/Predef import Float64
+        |
+        |export copysign
+        |
+        |def copysign(x: Float64, sign: Float64) -> Float64:
+        |  a = mulf(addf(x, sign), divf(x, sign))
+        |  b = mulf(addf(sign, x), divf(sign, x))
+        |  addf(mulf(a, b), divf(a, b))
+        |""".stripMargin
+    )
+    val floatIface =
+      Package.interfaceOf(
+        floatPm.toMap(PackageName.parts("Bosatsu", "Num", "Float64"))
+      )
+
+    val rootPm = typeCheckPackage(
+      """package Test
+        |
+        |from Bosatsu/Num/Float64 import copysign
+        |
+        |export (magnitude, positive, negative, negative_zero, variable)
+        |
+        |def magnitude(x: Float64) -> Float64: copysign(x, 0.0)
+        |def positive(x: Float64) -> Float64: copysign(mulf(x, x), 2.5)
+        |def negative(x: Float64) -> Float64: copysign(x, -2.5)
+        |def negative_zero(x: Float64) -> Float64: copysign(x, -0.0)
+        |def variable(x: Float64, sign: Float64) -> Float64: copysign(sign, x)
+        |""".stripMargin,
+      floatIface :: Nil
+    )
+
+    val pm =
+      (PackageMap.empty + PackageMap.predefInferred) ++
+        floatPm.toMap.values ++
+        rootPm.toMap.values
+
+    Par.withEC {
+      val rendered = PythonGen.renderSource(pm, Map.empty, Map.empty)
+      val code = rendered(())(PackageName.parts("Test"))._2.render(120)
+      def body(name: String): String = extractPythonDef(code, name)
+
+      // the sign bit is known to be clear: the builtin, and no call of copysign
+      assert(body("magnitude").contains("return abs(___bx0)"), body("magnitude"))
+      assert(body("positive").contains("return abs(___bx1 * ___bx1)"), body("positive"))
+      List("magnitude", "positive").foreach { name =>
+        assert(!body(name).contains("copysign"), body(name))
+      }
+      // every other sign goes to the definition
+      List("negative", "negative_zero", "variable").foreach { name =>
+        assert(body(name).contains(".copysign("), body(name))
+        assert(!body(name).contains("abs("), body(name))
+      }
+    }
+  }
+
   test("float32 conversion externals render in python codegen") {
     val src =
       """package Test

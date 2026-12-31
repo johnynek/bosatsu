@@ -9,7 +9,16 @@ from Bosatsu/Predef import (
   cmp_Float64 as cmp_Float64_predef,
   eq_Float64 as eq_Float64_predef,
 )
-from Bosatsu/Num/Int64 import int64_bits_to_Float64, int_low_bits_to_Int64
+from Bosatsu/Num/Int64 import (
+  add_Int64,
+  and_Int64,
+  eq_Int64,
+  float64_bits_to_Int64,
+  int64_bits_to_Float64,
+  int_low_bits_to_Int64,
+  max_value_Int64,
+  min_value_Int64,
+)
 
 export (
   addf,
@@ -86,7 +95,12 @@ external def ceil(x: Float64) -> Float64
 
 # Returns a number with the magnitude of `x` and the sign of `sign`. The
 # sign of a zero counts, so `copysign(3.0, -0.0)` is `-3.0`.
-external def copysign(x: Float64, sign: Float64) -> Float64
+def copysign(x: Float64, sign: Float64) -> Float64:
+  # Bit 63 is the sign, and max_value_Int64 is every bit below it. The two
+  # parts have no bit in common, so adding them joins them.
+  magnitude = and_Int64(float64_bits_to_Int64(x), max_value_Int64)
+  sign_bit = and_Int64(float64_bits_to_Int64(sign), min_value_Int64)
+  int64_bits_to_Float64(add_Int64(magnitude, sign_bit))
 
 # Returns the absolute value of `x`: `x` with its sign removed. `abs(-0.0)`
 # is `0.0`, `abs(-∞)` is `∞` and `abs(.NaN)` is `.NaN`.
@@ -164,7 +178,11 @@ def int_bits_to_Float64(int: Int) -> Float64:
 external def int_to_Float64(i: Int) -> Float64
 
 # Returns `True` if `x` is `∞` or `-∞`.
-def is_infinite(x: Float64) -> Bool: eq_Float64_predef(abs(x), ∞)
+def is_infinite(x: Float64) -> Bool:
+  # ∞ has one bit pattern, so comparing bits gives the same answer as
+  # comparing values. Compiled to C it is one integer compare, whether `x`
+  # was just computed or was read from memory.
+  eq_Int64(float64_bits_to_Int64(abs(x)), float64_bits_to_Int64(∞))
 
 # Returns `True` if `x` is not-a-number. All NaN values are equal in
 # `eq_Float64`, so this is `eq_Float64(x, .NaN)`.
@@ -279,9 +297,5 @@ def eq_Float64(a: Float64, b: Float64) -> Bool:
 
 # Returns `True` if `x` is neither NaN nor an infinity.
 def is_finite(x: Float64) -> Bool:
-  if is_nan(x):
-    False
-  elif is_infinite(x):
-    False
-  else:
-    True
+  # x - x is 0.0 if x is finite. It is NaN if x is an infinity or a NaN.
+  eq_Float64_predef(subf_predef(x, x), 0.0)

@@ -20,10 +20,6 @@ static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_ceil(BValue a) {
   return bsts_float64_from_double(ceil(bsts_float64_to_double(a)));
 }
 
-static inline BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_copysign(BValue a, BValue b) {
-  return bsts_float64_from_double(copysign(bsts_float64_to_double(a), bsts_float64_to_double(b)));
-}
-
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_cos(BValue a);
 
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_cosh(BValue a);

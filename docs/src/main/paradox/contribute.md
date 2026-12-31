@@ -4,6 +4,7 @@
 * [Design philosophy](design.md)
 * [Bosatsu and AI](bosatsu_and_ai.md)
 * [Inspecting compiled output](debugging_with_show.md)
+* [Externals in Predef and core_alpha](externals.md)
 * [Design docs](design-docs/index.md)
 @@@
 

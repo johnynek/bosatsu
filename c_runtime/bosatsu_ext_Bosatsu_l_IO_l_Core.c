@@ -5467,12 +5467,6 @@ BValue bsts_glob_Bosatsu_l_IO_l_Process_l_kill(BValue process)
   return bsts_core_stop_process(process, signal_number);
 }
 
-BValue bsts_glob_Bosatsu_l_IO_l_Process_l_poll(BValue process)
-{
-  static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_poll_effect);
-  return bsts_prog_effect(process, &effect);
-}
-
 BValue bsts_glob_Bosatsu_l_IO_l_Process_l_wait__timeout(BValue process, BValue duration)
 {
   static const BSTS_Closure effect = BSTS_STATIC_FN_INIT(1, bsts_core_wait_timeout_effect);

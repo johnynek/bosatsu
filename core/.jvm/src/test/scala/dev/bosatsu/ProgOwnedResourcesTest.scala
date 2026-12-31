@@ -80,6 +80,10 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
       stderr: Option[Value]
   )
 
+  // Bosatsu/IO/Process::poll is wait_timeout with a duration of zero
+  private def poll(process: Value): Value =
+    PredefImpl.prog_core_wait_timeout(process, VInt(BigInt(0)))
+
   private def spawned(result: Value): Spawned =
     result match {
       case Value.Tuple(process, VOption(in), VOption(out), VOption(err)) =>
@@ -207,7 +211,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
       val child = spawned(result)
       bind(readPid(pipeEnd(child.stdout))) { p =>
         pid = Some(pidOf(p))
-        bind(PredefImpl.prog_core_poll(child.process)) { status =>
+        bind(poll(child.process)) { status =>
           assertEquals(status, VOption.none)
           // A child that is still running stays owned after a poll.
           bind(check(assertEquals(ProgFibers.ownedChildren, 1)))(_ => pure(p))
@@ -235,7 +239,7 @@ class ProgOwnedResourcesTest extends munit.FunSuite {
       }
     // Poll until the child has exited.
     def pollUntilExit(process: Value): Value =
-      bind(PredefImpl.prog_core_poll(process)) {
+      bind(poll(process)) {
         case VOption(Some(code)) => pure(code)
         case _                   =>
           bind(PredefImpl.prog_core_sleep(VInt(1000000)))(_ => pollUntilExit(process))
