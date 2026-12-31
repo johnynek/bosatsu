@@ -93,12 +93,11 @@ static void bsts_array_merge_pass(
   }
 }
 
-static void bsts_array_stable_sort(BValue* data, size_t len, BValue cmp_fn) {
+static void bsts_array_stable_sort(BValue* data, size_t len, BSTS_Call compare) {
   if (len < 2) {
     return;
   }
 
-  const BSTS_Call compare = bsts_prepare_call(cmp_fn);
   BValue* tmp = bsts_array_alloc_data("sort_Array", len);
   BValue* src = data;
   BValue* dst = tmp;
@@ -299,10 +298,12 @@ BValue bsts_glob_Bosatsu_l_Array_l_sort__Array(BValue array, BValue cmp_fn) {
     return array;
   }
 
+  // Before the allocation: see bsts_prepare_call.
+  const BSTS_Call compare = bsts_prepare_call(cmp_fn);
   BValue* data = bsts_array_alloc_data("sort_Array", arr->len);
   memcpy(data, arr->data, sizeof(BValue) * arr->len);
 
-  bsts_array_stable_sort(data, arr->len, cmp_fn);
+  bsts_array_stable_sort(data, arr->len, compare);
   return bsts_array_wrap(data, arr->len);
 }
 

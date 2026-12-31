@@ -40,8 +40,11 @@ implementations in `bosatsu_generated.h` are private.
   passing it with `BSTS_VALUE_FROM_PTR`. Keep the function pointer and slot
   count fixed. When calling the same callback in a loop, you can prepare
   `const BSTS_Call step = bsts_prepare_call(fn);` once and use
-  `call_prepared2(step, acc, item)` for each item. Store or return the
-  original function value when it needs to escape.
+  `call_prepared2(step, acc, item)` for each item. In an external defined
+  inline in a header, prepare it before the first call the C compiler cannot
+  see into, such as an allocation: where the caller has just created the
+  closure, the compiler can then inline it into the loop. Store or return
+  the original function value when it needs to escape.
 - The callback passed to `alloc_external` now receives the original payload
   pointer. The garbage collector owns the wrapper.
 

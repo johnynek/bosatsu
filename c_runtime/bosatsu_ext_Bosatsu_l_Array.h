@@ -33,8 +33,9 @@ BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_tabulate__Array(BValue n, B
   }
 
   size_t len = (size_t)count;
-  BValue* data = bsts_array_alloc_data("tabulate_Array", len);
+  // Before the allocation: see bsts_prepare_call.
   const BSTS_Call call = bsts_prepare_call(fn);
+  BValue* data = bsts_array_alloc_data("tabulate_Array", len);
   for (size_t idx = 0; idx < len; idx++) {
     data[idx] = call_prepared1(call, bsts_int64_from_int64((int64_t)idx));
   }
@@ -113,8 +114,9 @@ BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_map__Array(BValue array, BV
     return bsts_array_empty();
   }
 
-  BValue* data = bsts_array_alloc_data("map_Array", arr->len);
+  // Before the allocation: see bsts_prepare_call.
   const BSTS_Call call = bsts_prepare_call(fn);
+  BValue* data = bsts_array_alloc_data("map_Array", arr->len);
   for (size_t idx = 0; idx < arr->len; idx++) {
     data[idx] = call_prepared1(call, arr->data[idx]);
   }
@@ -129,8 +131,9 @@ BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_map__with__index__Array(BVa
     return bsts_array_empty();
   }
 
-  BValue* data = bsts_array_alloc_data("map_with_index_Array", arr->len);
+  // Before the allocation: see bsts_prepare_call.
   const BSTS_Call call = bsts_prepare_call(fn);
+  BValue* data = bsts_array_alloc_data("map_with_index_Array", arr->len);
   for (size_t idx = 0; idx < arr->len; idx++) {
     data[idx] = call_prepared2(
         call,
@@ -201,8 +204,9 @@ BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_zip__map__Array(BValue left
     return bsts_array_empty();
   }
 
-  BValue* data = bsts_array_alloc_data("zip_map_Array", pair_len);
+  // Before the allocation: see bsts_prepare_call.
   const BSTS_Call call = bsts_prepare_call(fn);
+  BValue* data = bsts_array_alloc_data("zip_map_Array", pair_len);
   for (size_t idx = 0; idx < pair_len; idx++) {
     data[idx] = call_prepared2(
         call,

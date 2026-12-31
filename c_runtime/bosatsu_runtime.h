@@ -1091,6 +1091,14 @@ typedef struct {
   BValue* slots;
 } BSTS_Call;
 
+// For speed, not correctness: where this is followed by a loop, call it
+// before the first call the compiler cannot see into, such as an allocation.
+// An external defined inline in a header is compiled into its callers, and a
+// caller has often just created the closure it passes. The compiler then
+// knows what the caller stored in the header, takes the target from there,
+// and inlines the closure's code into the loop. After an opaque call it has
+// to read the header back from memory, and the loop makes an indirect call
+// for each item.
 static inline BSTS_Call bsts_prepare_call(BValue value) {
   const BSTS_Closure* closure = BSTS_CONST_PTR(BSTS_Closure, value);
   BValue* slots = closure->slot_len == 0 ? NULL : BSTS_PTR(BSTS_Closure, value)->slots;
