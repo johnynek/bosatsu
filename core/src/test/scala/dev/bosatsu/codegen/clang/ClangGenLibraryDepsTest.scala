@@ -193,7 +193,10 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     val first = library("shared", v1, common,
       "package Shared/Api\nexport pick, native_value\n" +
         "external def native_value(i: Int) -> Int\n" +
-        "def pick(i: Int) -> Int: i\n", Nil)
+        "def pick(xs: List[Int]) -> Int:\n" +
+        "  loop xs:\n" +
+        "    case []: 0\n" +
+        "    case [h, *t]: pick(t) if h matches 0 else native_value(h)\n", Nil)
     val second = library("shared", v2, common,
       "package Shared/Api\nexport pick\ndef pick(flag: Bool) -> Int: 2 if flag else 0\n", Nil)
     def wrapper(name: String, arg: String, dep: Library): Library =
@@ -201,15 +204,21 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         name,
         v1,
         PackageName.parts(name),
-        s"package $name\nfrom Shared/Api import pick\nexport answer\nanswer = pick($arg)\n",
+        s"package $name\nfrom Shared/Api import pick\nexport answer, callback\n" +
+          s"answer = pick($arg)\ncallback = pick\n",
         List(dep)
       )
-    val left = wrapper("Left", "1", first)
+    val left = wrapper("Left", "[1]", first)
     val right = wrapper("Right", "True", second)
     val rootName = PackageName.parts("App")
     val root = library("app", v1, rootName,
-      "package App\nfrom Left import answer as one\n" +
-        "from Right import answer as two\nmain = (one, two)\n",
+      """package App
+        |from Left import answer as one, callback as f
+        |from Right import answer as two, callback as g
+        |export callbacks
+        |callbacks = (f, g)
+        |main = (one, two)
+        |""".stripMargin,
       List(left, right))
 
     // Compile the five library scopes on a single worker, so any task that
@@ -241,6 +250,21 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
         .fold(e => fail(e.display.render(80)), _.render(120))
       assert(rendered.contains(oldSymbol), oldSymbol)
       assert(rendered.contains(newSymbol), newSymbol)
+
+      // Both aliases disappear. Only the looping pick survives as a first-class
+      // value in App, which cannot resolve Shared/Api from its own scope.
+      val callbacks = Identifier.Name("callbacks")
+      val shaken = ns.treeShake(Set(rootName -> callbacks))
+      val compiled = shaken.compiled
+      assertEquals(compiled(first.nameVersion)(common).map(_._1), List(pick))
+      assertEquals(compiled(second.nameVersion)(common), Nil)
+      assertEquals(compiled(left.nameVersion)(PackageName.parts("Left")), Nil)
+      assertEquals(compiled(right.nameVersion)(PackageName.parts("Right")), Nil)
+      val code = new ClangGen(shaken).renderMain(rootName, callbacks, Code.Ident("run_main"))
+        .fold(e => fail(e.display.render(80)), _.render(120))
+      assert(code.contains(oldSymbol), code)
+      assert(!code.contains(newSymbol), code)
+      assert(code.contains("bsts_glob_Shared_l_Api_l_native__value("), code)
     }
   }
 
@@ -471,6 +495,11 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       )
       assert(both(firstKey)(api).nonEmpty)
       assert(both(secondKey)(api).nonEmpty)
+      val emitted = bothRoots.compiled
+      assertEquals(emitted(oneKey)(one).map(_._1), List(main))
+      assertEquals(emitted(twoKey)(two).map(_._1), List(main))
+      assertEquals(emitted(firstKey)(api), Nil)
+      assertEquals(emitted(secondKey)(api), Nil)
 
       val gen = new ClangGen(ns)
       assertNotEquals(

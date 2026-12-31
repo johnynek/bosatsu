@@ -1081,7 +1081,9 @@ class EmitCCommandTest extends FileCommandFixtures {
         progHeaderBytes <- bytes(root, "headers/prog_impl.h")
         appHeader <- read(root, "headers/native_impl.h")
         nativeHeaderBytes <- bytes(root, "headers/native_impl.h")
-        _ = assert(programCode.contains("bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick"), programCode)
+        // The selected release's pick is the identity and inlines into main.
+        _ = assert(programCode.contains("mixed_pure(imported_active(bsts_integer_from_int(1)))"), programCode)
+        _ = assert(!programCode.contains("Shared_l_Api_l_pick"), programCode)
         _ = assert(programCode.contains("bsts_glob_Client_l_Program_l_main"), programCode)
         _ = assert(programCode.contains("prog_impl.h") && programCode.contains("native_impl.h"), programCode)
         _ = assert(progHeader.contains("mixed_pure("), progHeader)
@@ -2817,13 +2819,10 @@ class EmitCCommandTest extends FileCommandFixtures {
         program <- emitProgram(runner, root, "score.pkg", "Demo/Score", "program.c")
         _ = success(program)
         code <- read(root, "program.c")
-        // Library code keeps its release in its C names, so both private
-        // releases of Shared/Api link into one program beside Parser.
-        _ = List(
-          "bsts_glob___parser_l_1_k_0_k_0_l_Parser_l_parse__score",
-          "bsts_glob___shared_l_1_k_0_k_0_l_Shared_l_Api_l_pick",
-          "bsts_glob___shared_l_2_k_0_k_0_l_Shared_l_Api_l_pick"
-        ).foreach(symbol => assert(code.contains(symbol), symbol))
+        // Both private releases contribute to the folded score (40 + 40 + 1 + 2).
+        _ = assert(code.contains("bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(83))"), code)
+        _ = assert(!code.contains("Parser_l_parse__score"), code)
+        _ = assert(!code.contains("Shared_l_Api_l_pick"), code)
       } yield ()
     }
   }
@@ -2880,13 +2879,10 @@ class EmitCCommandTest extends FileCommandFixtures {
         program <- emitProgram(runner, root, "stand.pkg", "Demo/Stand", "program.c")
         _ = success(program)
         code <- read(root, "program.c")
-        // Library code keeps its release in its C names: `stand_user` calls
-        // the release that stands in, and the recorded one is not linked.
-        _ = List(
-          "bsts_glob___stand__user_l_1_k_0_k_0_l_Stand_l_User_l_total",
-          "bsts_glob___stand__dep_l_1_k_1_k_0_l_Stand_l_Dep_l_first"
-        ).foreach(symbol => assert(code.contains(symbol), symbol))
-        _ = assert(!code.contains("stand__dep_l_1_k_0_k_0"), code)
+        // The inlined first is 10 in the stand-in and 1 in the recorded release.
+        _ = assert(code.contains("bsts_glob_Bosatsu_l_Prog_l_pure(bsts_integer_from_int(10))"), code)
+        _ = assert(!code.contains("Stand_l_User_l_total"), code)
+        _ = assert(!code.contains("Stand_l_Dep_l_first"), code)
         // Without the claim, nothing answers the edge to 1.0.0.
         _ <- imports(Nil)
         _ <- IO.blocking(Files.delete(root.resolve("program.c")))

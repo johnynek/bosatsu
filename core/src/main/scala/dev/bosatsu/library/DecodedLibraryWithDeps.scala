@@ -321,6 +321,12 @@ object DecodedLibraryWithDeps {
       def namespace(
           a: DecodedLibraryWithDeps[A]
       ): CompilationNamespace[ScopeKey] =
+        namespace(a, None)
+
+      private def namespace(
+          a: DecodedLibraryWithDeps[A],
+          emissionRoots: Option[Set[(PackageName, Identifier)]]
+      ): CompilationNamespace[ScopeKey] =
         new CompilationNamespace[ScopeKey] {
           override def toString: String =
             s"DecodedLibraryWithDepsCompilationSource($a)"
@@ -393,7 +399,7 @@ object DecodedLibraryWithDeps {
               depForKey(key)
             }
 
-          private def compileWithMatchlessOptions(
+          def compiledWithMatchlessOptions(
               localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
@@ -418,18 +424,7 @@ object DecodedLibraryWithDeps {
                 }
                 .to(SortedMap)
 
-          lazy val compiled
-              : SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
-            compileWithMatchlessOptions(
-              LocalPassOptions.Default,
-              enableGlobalInlining = true
-            )
-
-          def compiledWithMatchlessOptions(
-              localPassOptions: LocalPassOptions,
-              enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
-            compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)
+          lazy val compiled = compileForEmission(emissionRoots)
 
           def exportedValues(
               packageName: PackageName
@@ -509,20 +504,17 @@ object DecodedLibraryWithDeps {
                 .groupBy(_._1)
                 .transform((_, vs) => vs.map(_._2))
 
-            a.filterLets(keep.get(_)) match {
-              case Some(a1) => namespace(a1)
-              case None     =>
-                // we have filtered everything out
-                namespace(
-                  DecodedLibraryWithDeps(
-                    lib = a.lib.copy(
-                      implementations = PackageMap.empty,
-                      interfaces = Nil
-                    ),
-                    deps = SortedMap.empty
-                  )
-                )
+            val filtered = a.filterLets(keep.get(_)).getOrElse {
+              // We have filtered everything out.
+              DecodedLibraryWithDeps(
+                lib = a.lib.copy(
+                  implementations = PackageMap.empty,
+                  interfaces = Nil
+                ),
+                deps = SortedMap.empty
+              )
             }
+            namespace(filtered, Some(roots))
           }
 
           def rootPackages: SortedSet[PackageName] =

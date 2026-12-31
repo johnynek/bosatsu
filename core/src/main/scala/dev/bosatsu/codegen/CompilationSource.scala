@@ -44,6 +44,12 @@ object CompilationSource {
       type ScopeKey = Unit
 
       def namespace(pm: PackageMap.Typed[A]): CompilationNamespace[Unit] =
+        namespace(pm, None)
+
+      private def namespace(
+          pm: PackageMap.Typed[A],
+          emissionRoots: Option[Set[(PackageName, Identifier)]]
+      ): CompilationNamespace[Unit] =
         new CompilationNamespace[Unit] {
           implicit val keyOrder: Ordering[ScopeKey] = new Ordering[Unit] {
             def compare(x: Unit, y: Unit): Int = 0
@@ -57,7 +63,7 @@ object CompilationSource {
 
           lazy val topoSort = pm.topoSort.map(p => ((), p))
 
-          private def compileWithMatchlessOptions(
+          def compiledWithMatchlessOptions(
               localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
           ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] = {
@@ -73,17 +79,7 @@ object CompilationSource {
               SortedMap(() -> FromTypedExpr.cleanup(raw, localPassOptions))
           }
 
-          lazy val compiled =
-            compileWithMatchlessOptions(
-              LocalPassOptions.Default,
-              enableGlobalInlining = true
-            )
-
-          def compiledWithMatchlessOptions(
-              localPassOptions: LocalPassOptions,
-              enableGlobalInlining: Boolean
-          ): SortedMap[ScopeKey, FromTypedExpr.Compiled[ScopeKey]] =
-            compileWithMatchlessOptions(localPassOptions, enableGlobalInlining)
+          lazy val compiled = compileForEmission(emissionRoots)
 
           def exportedValues(
               packageName: PackageName
@@ -127,7 +123,7 @@ object CompilationSource {
           def treeShake(
               roots: Set[(PackageName, Identifier)]
           ): CompilationNamespace[Unit] =
-            self.namespace(PackageMap.treeShake(pm, roots))
+            self.namespace(PackageMap.treeShake(pm, roots), Some(roots))
 
           def rootPackages: SortedSet[PackageName] = pm.toMap.keySet
         }

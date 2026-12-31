@@ -488,24 +488,13 @@ private[bosatsu] object MixedCompilationSource {
 
   private final class MixedCompilationNamespace[P](
       mixed: LocalRuntime.CheckedMixed[P],
-      basePackages: Packages,
+      scopedPackages: Packages,
       resolution: Resolution,
-      predefKeep: Option[Set[(PackageName, Identifier)]]
+      emissionRoots: Option[Set[(PackageName, Identifier)]]
   )(implicit ec: Par.EC)
       extends CompilationNamespace[MixedScopeKey] {
     override implicit val keyOrder: Ordering[MixedScopeKey] = MixedScopeKey.ordering
     override val keyShow: Show[MixedScopeKey] = MixedScopeKey.show
-
-    private val scopedPackages: Packages = predefKeep match {
-      case None => basePackages
-      case Some(keep) =>
-        val predef = basePackages(PredefKey)
-        val filtered = PackageMap.filterLets(
-          predef,
-          (packageName, name) => keep((packageName, name))
-        )
-        basePackages.updated(PredefKey, filtered)
-    }
 
     def rootKey: MixedScopeKey = LooseRoot
 
@@ -557,7 +546,7 @@ private[bosatsu] object MixedCompilationSource {
       }
     }
 
-    private def compileWithOptions(
+    def compiledWithMatchlessOptions(
         localPassOptions: LocalPassOptions,
         enableGlobalInlining: Boolean
     ): SortedMap[MixedScopeKey, FromTypedExpr.Compiled[MixedScopeKey]] = {
@@ -568,16 +557,7 @@ private[bosatsu] object MixedCompilationSource {
         raw.transform((_, packages) => FromTypedExpr.cleanup(packages, localPassOptions))
     }
 
-    lazy val compiled = compileWithOptions(
-      LocalPassOptions.Default,
-      enableGlobalInlining = true
-    )
-
-    def compiledWithMatchlessOptions(
-        localPassOptions: LocalPassOptions,
-        enableGlobalInlining: Boolean
-    ): SortedMap[MixedScopeKey, FromTypedExpr.Compiled[MixedScopeKey]] =
-      compileWithOptions(localPassOptions, enableGlobalInlining)
+    lazy val compiled = compileForEmission(emissionRoots)
 
     private def loosePack(packageName: PackageName): Option[Package.Compiled] =
       mixed.localImplementations.get(packageName)
@@ -653,8 +633,10 @@ private[bosatsu] object MixedCompilationSource {
         }
       )(using libraryIdentityOrdering)
       val filtered = mixed.copy(localImplementations = local, decodedLibraries = libraries)
-      val predef = keepByScope.getOrElse(PredefKey, Set.empty)
-      new MixedCompilationNamespace(filtered, packageScopes(filtered), resolution, Some(predef))
+      val keepPredef = keepByScope.getOrElse(PredefKey, Set.empty)
+      val predef = PackageMap.filterLets(scopedPackages(PredefKey), keepPredef)
+      val packages = packageScopes(filtered).updated(PredefKey, predef)
+      new MixedCompilationNamespace(filtered, packages, resolution, Some(roots))
     }
 
     def rootPackages: SortedSet[PackageName] = mixed.localImplementations.keySet
