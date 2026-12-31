@@ -109,7 +109,13 @@ class BytesInt64Laws extends munit.ScalaCheckSuite {
       val fallback = Long.MinValue + 7L
       assertEquals(
         int64Value(
-          PredefImpl.get_or_else_Bytes(sliced, int64(idx), FnValue(_ => int64(fallback)))
+          // get_or_else_Bytes is get_map_Bytes with the identity
+          PredefImpl.get_map_Bytes(
+            sliced,
+            int64(idx),
+            FnValue(_ => int64(fallback)),
+            FnValue(args => args.head)
+          )
         ),
         expected.getOrElse(fallback)
       )

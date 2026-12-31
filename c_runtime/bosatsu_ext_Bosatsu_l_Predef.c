@@ -154,30 +154,6 @@ BValue bsts_glob_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b) {
   return bsts_option_some(alloc_struct2(x, y));
 }
 
-BValue bsts_glob_Bosatsu_l_Predef_l_uncons__String(BValue a) {
-  size_t alen = bsts_string_utf8_len_ref(&a);
-  if (alen == 0) {
-    return bsts_option_none();
-  }
-
-  // a is nonempty, valid UTF-8, so its first code point has 1 to 4 bytes
-  size_t head_bytes = (size_t)bsts_string_code_point_bytes(a, 0);
-  BValue head = bsts_string_char_at(a, 0);
-  BValue tail = bsts_string_substring_tail(a, head_bytes);
-  return bsts_option_some(alloc_struct2(head, tail));
-}
-
-BValue bsts_glob_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a) {
-  size_t alen = bsts_string_utf8_len_ref(&a);
-  if (alen == 0) {
-    return bsts_string_from_utf8_bytes_static(0, NULL);
-  }
-
-  // as in uncons_String, the first code point has 1 to 4 bytes
-  size_t head_bytes = (size_t)bsts_string_code_point_bytes(a, 0);
-  return bsts_string_substring_tail(a, head_bytes);
-}
-
 BValue bsts_glob_Bosatsu_l_Predef_l_shift__right__Int(BValue a, BValue b) {
   BValue negb = bsts_integer_negate(b);
   return bsts_integer_shift_left(a, negb);

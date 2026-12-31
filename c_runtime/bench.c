@@ -103,7 +103,7 @@ static void bench_not(const char* name, size_t iters, BValue value) {
   uint64_t start = now_ns();
   BValue acc = value;
   for (size_t i = 0; i < iters; i++) {
-    acc = bsts_glob_Bosatsu_l_Predef_l_not__Int(value);
+    acc = bsts_integer_not(value);
   }
   sink = acc;
   uint64_t end = now_ns();

@@ -132,7 +132,7 @@ external def or_Int64(a: Int64, b: Int64) -> Int64
 external def xor_Int64(a: Int64, b: Int64) -> Int64
 
 # Returns `a` with every bit flipped, which equals -1 - `a`.
-external def not_Int64(a: Int64) -> Int64
+def not_Int64(a: Int64) -> Int64: xor_Int64(a, -1i64)
 
 # Returns `a` shifted left by `n` bits. Bits shifted past bit 63 are lost
 # and zeros come in on the right. A shift by 64 or more gives zero. A

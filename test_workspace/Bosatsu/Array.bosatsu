@@ -4,6 +4,7 @@ from Bosatsu/Num/Float64 import (
   addf,
   eq_Float64,
   float64_bits_to_Int,
+  int_bits_to_Float64,
   int_to_Float64,
   mulf,
 )
@@ -104,9 +105,6 @@ external def tabulate_Array[a](n: Int64, fn: Int64 -> a) -> Array[a]
 # turns it back into the same list.
 external def list_to_Array[a](xs: List[a]) -> Array[a]
 
-# Returns a list of the items of `ary`, in the same order.
-external def array_to_List[a](ary: Array[a]) -> List[a]
-
 # Returns the number of items in `ary`, which is never negative. It takes
 # constant time.
 external def length_Array[a](ary: Array[a]) -> Int64
@@ -124,7 +122,8 @@ external def get_map_Array[a, b](ary: Array[a], idx: Int64, default: Int64 -> b,
 # Returns the item of `ary` at `idx`, or `default(idx)` if `idx` is out of
 # range. `default` is called only in that case. Use `get_or_Array` when the
 # fallback is a value you already have.
-external def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a
+def get_or_else_Array[a](ary: Array[a], idx: Int64, default: Int64 -> a) -> a:
+  get_map_Array(ary, idx, default, item -> item)
 
 # Returns the item of `ary` at `idx`, or `default` if `idx` is out of range.
 # `default` is a plain value, so it is computed before the call whether or
@@ -164,6 +163,10 @@ external def foldl_with_index_Array[a, b](ary: Array[a], init: b, fn: (b, a, Int
 # Returns the result that includes every item, or `init` if `ary` is empty.
 # Unlike `foldr_List`, it runs in constant stack space.
 external def foldr_Array[a, b](ary: Array[a], fn: (a, b) -> b, init: b) -> b
+
+# Returns a list of the items of `ary`, in the same order.
+def array_to_List[a](ary: Array[a]) -> List[a]:
+  foldr_Array(ary, (item, tail) -> [item, *tail], [])
 
 # Returns an array of the same length as `ary` whose item at each index is
 # `fn` of the item of `ary` at that index.
@@ -206,17 +209,20 @@ external def zip_sumf_Array[a, b](left: Array[a], right: Array[b], fn: (a, b) ->
 
 # Returns the sum of the items of `ary`, or `0.0` if it is empty. It adds
 # from the first item to the last, which fixes how the result is rounded.
-external def sumf_Array(ary: Array[Float64]) -> Float64
+def sumf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, (item, _) -> item)
 
 # Returns the sum of the square of each item of `ary`, or `0.0` if it is
 # empty. It adds from the first item to the last. Every finite result is at
 # least 0.
-external def sumsqf_Array(ary: Array[Float64]) -> Float64
+def sumsqf_Array(ary: Array[Float64]) -> Float64:
+  zip_sumf_Array(ary, ary, mulf)
 
 # Returns the dot product of `left` and `right`: the sum of the products of
 # the items at each index, up to the length of the shorter array. It adds
 # from the first index to the last. Returns `0.0` if either array is empty.
-external def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64
+def dotf_Array(left: Array[Float64], right: Array[Float64]) -> Float64:
+  zip_sumf_Array(left, right, mulf)
 
 # Returns `ary` with the item at `idx` replaced by `value`, or `ary`
 # unchanged if `idx` is out of range. The length never changes. It copies
@@ -236,7 +242,8 @@ external def remove_or_self_Array[a](ary: Array[a], idx: Int64) -> Array[a]
 
 # Returns `ary` with `item` added at the end, which makes it one longer. It
 # copies the array once.
-external def append_Array[a](ary: Array[a], item: a) -> Array[a]
+def append_Array[a](ary: Array[a], item: a) -> Array[a]:
+  insert_or_self_Array(ary, length_Array(ary), item)
 
 # Returns the items of `ary` in increasing order according to `fn`, which
 # compares two items as `cmp_Int` does and must be a total order. The sort
@@ -693,6 +700,21 @@ tests = TestSuite("Array tests", [
   Assertion(
     float64_bits_to_Int(sumf_Array(list_to_Array([-0.0]))) matches 0x8000_0000_0000_0000,
     "sumf preserves negative zero"
+  ),
+  # The products below are not exact. Each one is rounded before it is added,
+  # so a backend must not fuse the multiply and the add into one rounding.
+  Assertion(
+    float64_bits_to_Int(dotf_Array(
+      list_to_Array([int_bits_to_Float64(0xbff0_0000_0400_0000), int_bits_to_Float64(0x3ff0_0000_0200_0000)]),
+      list_to_Array([1.0, int_bits_to_Float64(0x3ff0_0000_0200_0000)])
+    )) matches 0,
+    "dotf rounds each product before adding it"
+  ),
+  Assertion(
+    float64_bits_to_Int(sumsqf_Array(
+      list_to_Array([2.0, int_bits_to_Float64(0x3ff0_0000_0600_0000)])
+    )) matches 0x4014_0000_0300_0000,
+    "sumsqf rounds each square before adding it"
   ),
   Assertion(char_Array_to_String(list_to_Array([.'h', .'i'])) matches "hi", "char_Array_to_String ascii"),
   Assertion(char_Array_to_String(list_to_Array([.'👋', .'a'])) matches "👋a", "char_Array_to_String unicode"),

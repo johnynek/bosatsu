@@ -45,6 +45,31 @@ implementations in `bosatsu_generated.h` are private.
 - The callback passed to `alloc_external` now receives the original payload
   pointer. The garbage collector owns the wrapper.
 
+Sixteen functions are now written in Bosatsu, so the package headers no
+longer declare a C symbol for them. Bosatsu callers do not change. Native C
+that called one must call the function it is defined with, or the runtime
+function behind it, such as `bsts_integer_not`.
+
+| Package | Function | Defined with |
+|---|---|---|
+| Predef | `not_Int` | `sub` |
+| Predef | `uncons_String`, `tail_or_empty_String` | A string pattern |
+| Array | `array_to_List` | `foldr_Array` |
+| Array | `get_or_else_Array` | `get_map_Array` |
+| Array | `sumf_Array`, `sumsqf_Array`, `dotf_Array` | `zip_sumf_Array` |
+| Array | `append_Array` | `insert_or_self_Array` |
+| Bytes | `bytes_to_Int_List` | `foldr_Bytes` |
+| Bytes | `get_or_else_Bytes` | `get_map_Bytes` |
+| Num/Float64 | `abs` | `copysign` |
+| Num/Float64 | `is_nan`, `is_infinite` | `eq_Float64` |
+| Num/Float64 | `int_bits_to_Float64` | `int64_bits_to_Float64` |
+| Num/Int64 | `not_Int64` | `xor_Int64` |
+
+Compiled to C, `sumsqf_Array` and `dotf_Array` now round each product
+before adding it, as the other backends always did. On a machine with a
+fused multiply-add, such as arm64, the last bit of a result can differ from
+core_alpha 9.
+
 ## Update imports
 
 | Previous import | New import |

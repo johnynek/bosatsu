@@ -82,7 +82,9 @@ def main(s: String) -> String:
 """)
     assert(c.contains("bsts_cursor_next("), c)
     assert(c.contains("bsts_cursor_find("), c)
-    assert(!c.contains("partition__String") && !c.contains("uncons__String"), c)
+    // Predef defines uncons_String, so look at this package's code alone.
+    val own = c.substring(c.indexOf("bsts_glob_MixedSearch_l_main("))
+    assert(!own.contains("partition__String") && !own.contains("uncons__String"), c)
     assert(py.contains(""".find(u"b","""), py)
     assert(!py.contains(".partition(") && !py.contains(".rpartition("), py)
   }

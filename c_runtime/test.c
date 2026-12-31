@@ -2621,6 +2621,54 @@ static BValue array_float_mul_fn(BValue left, BValue right) {
       bsts_float64_to_double(left) * bsts_float64_to_double(right));
 }
 
+static BValue array_float_left_fn(BValue left, BValue right) {
+  (void)right;
+  return left;
+}
+
+static BValue bytes_cons_int_fn(BValue byte, BValue acc) {
+  return bsts_list_cons(bsts_integer_from_int64(bsts_int64_to_int64(byte)), acc);
+}
+
+// Bosatsu defines the functions below over the externals they call here, so
+// a test that uses one checks that external the way library code reaches it.
+
+// get_or_else_Array
+static BValue test_array_get_or_else(BValue array, BValue index, BValue default_fn) {
+  return bsts_glob_Bosatsu_l_Array_l_get__map__Array(
+      array, index, default_fn, alloc_boxed_pure_fn1(array_identity_i64_fn));
+}
+
+// append_Array
+static BValue test_array_append(BValue array, BValue item) {
+  return bsts_glob_Bosatsu_l_Array_l_insert__or__self__Array(
+      array, bsts_glob_Bosatsu_l_Array_l_length__Array(array), item);
+}
+
+// sumf_Array
+static BValue test_array_sumf(BValue array) {
+  return bsts_glob_Bosatsu_l_Array_l_zip__sumf__Array(
+      array, array, alloc_boxed_pure_fn2(array_float_left_fn));
+}
+
+// get_or_else_Bytes
+static BValue test_bytes_get_or_else(BValue bytes, BValue index, BValue default_fn) {
+  return bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(
+      bytes, index, default_fn, alloc_boxed_pure_fn1(array_identity_i64_fn));
+}
+
+// bytes_to_Int_List
+static BValue test_bytes_to_int_list(BValue bytes) {
+  return bsts_glob_Bosatsu_l_Bytes_l_foldr__Bytes(
+      bytes, alloc_boxed_pure_fn2(bytes_cons_int_fn), bsts_list_empty());
+}
+
+// int_bits_to_Float64
+static BValue test_int_bits_to_float64(BValue bits) {
+  return bsts_glob_Bosatsu_l_Num_l_Int64_l_int64__bits__to__Float64(
+      bsts_glob_Bosatsu_l_Num_l_Int64_l_int__low__bits__to__Int64(bits));
+}
+
 void test_runtime_enum_struct(void) {
   BValue s1 = alloc_struct2(alloc_enum0(0), alloc_enum0(1));
   assert(get_variant(get_struct_index(s1, 0)) == 0, "index0 == alloc_enum0");
@@ -3869,16 +3917,6 @@ static void test_strings_past_int_max(void) {
   BValue suffix = bsts_string_substring_tail(value, 1);
   assert(bsts_string_rfind(value, suffix, len) == 1, "rfind a slice where it was cut");
 
-  BValue uncons = bsts_glob_Bosatsu_l_Predef_l_uncons__String(value);
-  assert(bsts_option_is_some(uncons), "uncons long string is Some");
-  BValue uncons_pair = bsts_option_get(uncons);
-  assert(get_struct_index(uncons_pair, 0) == nul_char, "uncons long string head");
-  BValue uncons_tail = get_struct_index(uncons_pair, 1);
-  assert(bsts_string_utf8_len_ref(&uncons_tail) == len - 1, "uncons long string tail");
-
-  BValue tail_or_empty = bsts_glob_Bosatsu_l_Predef_l_tail__or__empty__String(value);
-  assert(bsts_string_utf8_len_ref(&tail_or_empty) == len - 1, "tail_or_empty long string");
-
   BValue part = bsts_glob_Bosatsu_l_Predef_l_partition__String(value, nul);
   assert(bsts_option_is_some(part), "partition long string is Some");
   BValue part_pair = bsts_option_get(part);
@@ -4013,12 +4051,12 @@ void test_float64(void) {
   for (size_t i = 0; i < sizeof(bits_cases) / sizeof(bits_cases[0]); i++) {
     BValue f = bsts_float64_from_bits(bits_cases[i]);
     BValue as_int = bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__bits__to__Int(f);
-    BValue round = bsts_glob_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(as_int);
+    BValue round = test_int_bits_to_float64(as_int);
     assert_u64_equals(bsts_float64_to_bits(round), bits_cases[i], "float64 <-> int bits roundtrip");
   }
 
   BValue minus_one = bsts_integer_from_int(-1);
-  BValue minus_one_float = bsts_glob_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(minus_one);
+  BValue minus_one_float = test_int_bits_to_float64(minus_one);
   assert_u64_equals(bsts_float64_to_bits(minus_one_float), UINT64_C(0xffffffffffffffff), "int_bits uses low 64 two's complement");
 
   {
@@ -4218,9 +4256,10 @@ void test_int64(void) {
       UINT64_C(0xf0f00f0ff0f00f0f),
       "bitwise xor keeps low bits");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Num_l_Int64_l_not__Int64(bsts_int64_from_int64(0)),
+      bsts_glob_Bosatsu_l_Num_l_Int64_l_xor__Int64(
+          bsts_int64_from_int64(0), bsts_int64_from_int64(-1)),
       UINT64_C(0xffffffffffffffff),
-      "bitwise not flips all bits");
+      "bitwise xor with minus one flips all bits");
 
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Num_l_Int64_l_shift__left__Int64(
@@ -4514,9 +4553,8 @@ static void call_flat_map_array_too_large(void) {
       two, alloc_boxed_pure_fn1(array_huge_fn));
 }
 
-static void call_append_array_too_large(void) {
-  (void)bsts_glob_Bosatsu_l_Array_l_append__Array(
-      test_huge_array(), bsts_int64_from_int64(0));
+static void call_insert_array_too_large(void) {
+  (void)test_array_append(test_huge_array(), bsts_int64_from_int64(0));
 }
 
 static void call_tabulate_bytes_too_large(void) {
@@ -4542,7 +4580,7 @@ static void test_oversized_results_abort(void) {
   assert_child_aborts(call_tabulate_array_too_large, "oversized tabulate_Array should abort");
   assert_child_aborts(call_concat_all_array_too_large, "oversized concat_all_Array should abort");
   assert_child_aborts(call_flat_map_array_too_large, "oversized flat_map_Array should abort");
-  assert_child_aborts(call_append_array_too_large, "oversized append_Array should abort");
+  assert_child_aborts(call_insert_array_too_large, "oversized insert_or_self_Array should abort");
   assert_child_aborts(call_tabulate_bytes_too_large, "oversized tabulate_Bytes should abort");
   assert_child_aborts(call_concat_all_bytes_too_large, "oversized concat_all_Bytes should abort");
 }
@@ -4618,7 +4656,7 @@ static void test_array_single_element_updates(void) {
   assert(
       test_array_unbox(
           bsts_glob_Bosatsu_l_Array_l_remove__or__self__Array(
-              bsts_glob_Bosatsu_l_Array_l_append__Array(empty, nine),
+              test_array_append(empty, nine),
               bsts_int64_from_int64(0)))->len == 0,
       "remove_or_self_Array of the only item is empty");
   uint64_t view_remove_bits[] = { 2 };
@@ -4629,14 +4667,14 @@ static void test_array_single_element_updates(void) {
 
   uint64_t view_append_bits[] = { 1, 2, 9 };
   assert_int64_array_bits(
-      bsts_glob_Bosatsu_l_Array_l_append__Array(base, nine),
-      back_bits, 4, "append_Array adds at the end");
+      test_array_append(base, nine),
+      back_bits, 4, "insert_or_self_Array at the length adds at the end");
   assert_int64_array_bits(
-      bsts_glob_Bosatsu_l_Array_l_append__Array(empty, nine),
-      one_bits, 1, "append_Array to an empty array");
+      test_array_append(empty, nine),
+      one_bits, 1, "insert_or_self_Array at the length of an empty array");
   assert_int64_array_bits(
-      bsts_glob_Bosatsu_l_Array_l_append__Array(view, nine),
-      view_append_bits, 3, "append_Array copies only the slice");
+      test_array_append(view, nine),
+      view_append_bits, 3, "insert_or_self_Array at the length copies only the slice");
 }
 
 static BValue bytes_index_plus_250_fn(BValue idx) {
@@ -4745,14 +4783,14 @@ static void test_bytes_immediate(void) {
         from_left = (from_left << 8) + source[i];
         from_right = (from_right << 8) + source[len - 1 - i];
         assert_int64_bits(
-            bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
+            test_bytes_get_or_else(bytes, bsts_int64_from_int64((int64_t)i), echo_fn),
             (int64_t)source[i],
-            "get_or_else_Bytes reads each byte in both forms");
+            "get_map_Bytes reads each byte in both forms");
       }
       assert_int64_bits(
-          bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64((int64_t)len), echo_fn),
+          test_bytes_get_or_else(bytes, bsts_int64_from_int64((int64_t)len), echo_fn),
           (int64_t)len,
-          "get_or_else_Bytes past the end calls the default");
+          "get_map_Bytes past the end calls the default");
       if (len <= 7) {
         // more bytes than that would overflow the Int64 that shows the order
         assert_int64_bits(
@@ -4775,7 +4813,7 @@ static void test_bytes_immediate(void) {
       // round trips through List and Array
       assert_bytes_equal(
           bsts_glob_Bosatsu_l_Bytes_l_int__List__to__Bytes(
-              bsts_glob_Bosatsu_l_Bytes_l_bytes__to__Int__List(bytes)),
+              test_bytes_to_int_list(bytes)),
           source, (int)len, "a Bytes survives the trip through an Int List");
       assert_bytes_equal(
           bsts_glob_Bosatsu_l_Bytes_l_int__Array__to__Bytes(ints),
@@ -5003,19 +5041,19 @@ static void test_bytes_int64(void) {
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Bytes_l_length__Bytes(bytes), UINT64_C(9), "length_Bytes returns Int64");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(5), echo_fn),
-      UINT64_C(255), "get_or_else_Bytes reads an unsigned byte");
+      test_bytes_get_or_else(bytes, bsts_int64_from_int64(5), echo_fn),
+      UINT64_C(255), "get_map_Bytes reads an unsigned byte");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(9), echo_fn),
-      UINT64_C(9), "get_or_else_Bytes passes a high index to the fallback");
+      test_bytes_get_or_else(bytes, bsts_int64_from_int64(9), echo_fn),
+      UINT64_C(9), "get_map_Bytes passes a high index to the fallback");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(bytes, bsts_int64_from_int64(-1), echo_fn),
-      UINT64_C(0xffffffffffffffff), "get_or_else_Bytes passes a negative index to the fallback");
+      test_bytes_get_or_else(bytes, bsts_int64_from_int64(-1), echo_fn),
+      UINT64_C(0xffffffffffffffff), "get_map_Bytes passes a negative index to the fallback");
   // An index whose low 32 bits are in range is still out of range.
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(
+      test_bytes_get_or_else(
           bytes, bsts_int64_from_int64((INT64_C(1) << 32) + 1), echo_fn),
-      UINT64_C(0x0000000100000001), "get_or_else_Bytes does not narrow the index");
+      UINT64_C(0x0000000100000001), "get_map_Bytes does not narrow the index");
   assert_int64_bits(
       bsts_glob_Bosatsu_l_Bytes_l_get__map__Bytes(
           bytes, bsts_int64_from_int64(0), echo_fn, alloc_boxed_pure_fn1(bytes_index_plus_250_fn)),
@@ -5051,11 +5089,11 @@ static void test_bytes_int64(void) {
               bytes, bsts_int64_from_int64(0), bsts_int64_from_int64(-1))) == 0,
       "slice_Bytes with a negative end is empty");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(tail_view, bsts_int64_from_int64(2), echo_fn),
-      UINT64_C(2), "get_or_else_Bytes indexes within a slice");
+      test_bytes_get_or_else(tail_view, bsts_int64_from_int64(2), echo_fn),
+      UINT64_C(2), "get_map_Bytes indexes within a slice");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Bytes_l_get__or__else__Bytes(tail_view, bsts_int64_from_int64(3), echo_fn),
-      UINT64_C(3), "get_or_else_Bytes misses past the end of a slice");
+      test_bytes_get_or_else(tail_view, bsts_int64_from_int64(3), echo_fn),
+      UINT64_C(3), "get_map_Bytes misses past the end of a slice");
 
   // ((0 * 3 + 0) * 3 + 1) * 3 + 2
   assert_int64_bits(
@@ -5161,19 +5199,19 @@ void test_array_int64(void) {
           bsts_int64_from_int64(5));
 
   assert_int_string(
-      bsts_glob_Bosatsu_l_Array_l_get__or__else__Array(
+      test_array_get_or_else(
           sliced,
           bsts_int64_from_int64(0),
           default_fn),
       "2",
-      "get_or_else_Array uses slice-relative visible indices");
+      "get_map_Array uses slice-relative visible indices");
   assert_int64_bits(
-      bsts_glob_Bosatsu_l_Array_l_get__or__else__Array(
+      test_array_get_or_else(
           sliced,
           bsts_int64_from_int64(9),
           default_fn),
       9,
-      "get_or_else_Array forwards the original miss index");
+      "get_map_Array forwards the original miss index");
 
   assert_int_string(
       bsts_glob_Bosatsu_l_Array_l_foldl__with__index__Array(
@@ -5225,19 +5263,13 @@ void test_array_int64(void) {
   BValue neg_zero_array = test_array_from_values(1, neg_zero_items);
   assert_u64_equals(
       bsts_float64_to_bits(
-          bsts_glob_Bosatsu_l_Array_l_sumf__Array(neg_zero_array)),
+          test_array_sumf(neg_zero_array)),
       UINT64_C(0x8000000000000000),
-      "sumf_Array preserves negative zero");
+      "zip_sumf_Array preserves negative zero");
   assert(
       bsts_float64_to_double(
-          bsts_glob_Bosatsu_l_Array_l_sumf__Array(
-              test_array_from_values(0, NULL))) == 0.0,
-      "sumf_Array returns 0.0 on empty arrays");
-  assert(
-      bsts_float64_to_double(
-          bsts_glob_Bosatsu_l_Array_l_sumsqf__Array(
-              test_array_from_values(0, NULL))) == 0.0,
-      "sumsqf_Array returns 0.0 on empty arrays");
+          test_array_sumf(test_array_from_values(0, NULL))) == 0.0,
+      "zip_sumf_Array returns 0.0 on empty arrays");
 
   const BValue left_float_items[] = { bsts_float64_from_double(INFINITY) };
   const BValue right_float_items[] = {
@@ -5247,12 +5279,6 @@ void test_array_int64(void) {
   BValue left_float_array = test_array_from_values(1, left_float_items);
   BValue right_float_array = test_array_from_values(2, right_float_items);
 
-  assert(
-      isinf(bsts_float64_to_double(
-          bsts_glob_Bosatsu_l_Array_l_dotf__Array(
-              left_float_array,
-              right_float_array))),
-      "dotf_Array truncates before reading past the shorter input");
   assert(
       isinf(bsts_float64_to_double(
           bsts_glob_Bosatsu_l_Array_l_zip__sumf__Array(

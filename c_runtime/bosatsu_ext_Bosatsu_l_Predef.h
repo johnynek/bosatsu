@@ -88,10 +88,6 @@ static inline BValue bsts_glob_Bosatsu_l_Predef_l_mod__Int(BValue a, BValue b) {
   return bsts_integer_mod(a, b);
 }
 
-static inline BValue bsts_glob_Bosatsu_l_Predef_l_not__Int(BValue a) {
-  return bsts_integer_not(a);
-}
-
 static inline BValue bsts_glob_Bosatsu_l_Predef_l_popcount__Int(BValue a) {
   return bsts_integer_popcount(a);
 }
@@ -103,10 +99,6 @@ static inline BValue bsts_glob_Bosatsu_l_Predef_l_or__Int(BValue a, BValue b) {
 BValue bsts_glob_Bosatsu_l_Predef_l_partition__String(BValue a, BValue b);
 
 BValue bsts_glob_Bosatsu_l_Predef_l_rpartition__String(BValue a, BValue b);
-
-BValue bsts_glob_Bosatsu_l_Predef_l_uncons__String(BValue a);
-
-BValue bsts_glob_Bosatsu_l_Predef_l_tail__or__empty__String(BValue a);
 
 static inline BValue bsts_glob_Bosatsu_l_Predef_l_shift__left__Int(BValue a, BValue b) {
   return bsts_integer_shift_left(a, b);

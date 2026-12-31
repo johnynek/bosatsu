@@ -20,6 +20,9 @@ class BosatsuJsonTest extends munit.ScalaCheckSuite with ParTest {
   private val optionSource = Predef.loadFileInCompile("test_workspace/Option.bosatsu")
   private val float64Source =
     Predef.loadFileInCompile("test_workspace/Float64.bosatsu")
+  // Float64 imports it
+  private val int64Source =
+    Predef.loadFileInCompile("test_workspace/Int64.bosatsu")
   private val lazySource =
     Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu")
   private val evalSource =
@@ -80,7 +83,15 @@ def json_test_render_with_budget(value: Json, budget: Int) -> Option[String]:
   private lazy val compiledModule: PackageMap.Compiled = {
     var result: Option[PackageMap.Compiled] = None
     TestUtils.testInferred(
-      List(charSource, optionSource, float64Source, lazySource, evalSource, jsonSource),
+      List(
+        charSource,
+        optionSource,
+        int64Source,
+        float64Source,
+        lazySource,
+        evalSource,
+        jsonSource
+      ),
       jsonPackage.asString,
       (pm, _) => result = Some(pm)
     )

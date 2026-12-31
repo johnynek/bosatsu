@@ -4048,11 +4048,11 @@ class ToolAndLibCommandTest extends FunSuite {
     val bytesSrc =
       """package Bosatsu/Bytes
 |
-|export Bytes, string_to_utf8_Bytes, bytes_to_Int_List
+|export Bytes, string_to_utf8_Bytes, bytes_to_hex_String
 |
 |external type Bytes
 |external def string_to_utf8_Bytes(s: String) -> Bytes
-|external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
+|external def bytes_to_hex_String(bytes: Bytes) -> String
 |""".stripMargin
     val ioCoreSrc =
       """package Bosatsu/IO/File
@@ -4079,13 +4079,13 @@ class ToolAndLibCommandTest extends FunSuite {
       """package MyLib/ListDirPathRepr
 |
 |from Bosatsu/Prog import Main, await, pure, recover
-|from Bosatsu/Bytes import bytes_to_Int_List
+|from Bosatsu/Bytes import bytes_to_hex_String
 |from Bosatsu/IO/File import current_dir, path_to_Bytes, list_dir
 |
 |main = Main(_ -> (
 |  paths <- list_dir(current_dir).await()
 |  match paths:
-|    case [h, *_] if bytes_to_Int_List(path_to_Bytes(h)) matches [_, *_]: pure(0)
+|    case [h, *_] if bytes_to_hex_String(path_to_Bytes(h)) matches "$.{_}${_}": pure(0)
 |    case _: pure(1)
 |).recover(_ -> pure(1)))
 |""".stripMargin
@@ -9001,18 +9001,18 @@ external def int64_to_Int(i: Int64) -> Int
     }
 
     val bytesFnSrc =
-      """from Bosatsu/Bytes import Bytes, bytes_to_Int_List
+      """from Bosatsu/Bytes import Bytes, bytes_to_hex_String
 |
-|main = (bs: Bytes) -> bytes_to_Int_List(bs)
+|main = (bs: Bytes) -> bytes_to_hex_String(bs)
 |""".stripMargin
     val bytesPkgSrc =
       """package Bosatsu/Bytes
 |
-|export Bytes, int_List_to_Bytes, bytes_to_Int_List
+|export Bytes, int_List_to_Bytes, bytes_to_hex_String
 |
 |external type Bytes
 |external def int_List_to_Bytes(ints: List[Int]) -> Bytes
-|external def bytes_to_Int_List(bytes: Bytes) -> List[Int]
+|external def bytes_to_hex_String(bytes: Bytes) -> String
 |""".stripMargin
     val bytesFnFiles = coreLibFiles(bytesFnSrc) :+ (
       Chain("repo", "src", "Bosatsu", "Bytes.bosatsu") -> bytesPkgSrc
@@ -9031,16 +9031,7 @@ external def int64_to_Int(i: Int64) -> Int
       )
     ) match {
       case Right(Output.JsonOutput(json, _)) =>
-        assertEquals(
-          json,
-          Json.JArray(
-            Vector(
-              Json.JNumberStr("0"),
-              Json.JNumberStr("255"),
-              Json.JNumberStr("42")
-            )
-          )
-        )
+        assertEquals(json, Json.JString("00ff2a"))
       case Right(other) =>
         fail(s"expected bytes apply output, got: $other")
       case Left(err) =>

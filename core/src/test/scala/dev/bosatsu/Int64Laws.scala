@@ -215,10 +215,12 @@ class Int64Laws extends munit.ScalaCheckSuite {
     }
   }
 
-  test("not_Int64 matches Int bitwise not followed by truncation") {
+  // not_Int64 is this xor
+  test("xor_Int64 with -1 matches Int bitwise not followed by truncation") {
     forAll(Arbitrary.arbitrary[Long]) { value =>
       val expected = BigInteger.valueOf(value).not().longValue()
-      val actual = int64Value(PredefImpl.not_Int64(valueInt64(value)))
+      val actual =
+        int64Value(PredefImpl.xor_Int64(valueInt64(value), valueInt64(-1L)))
       assertEquals(actual, expected)
     }
   }

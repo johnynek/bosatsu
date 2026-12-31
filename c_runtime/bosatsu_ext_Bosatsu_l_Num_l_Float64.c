@@ -176,10 +176,6 @@ BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_string__to__Float64(BValue a) {
   return bsts_some(bsts_boxf(parsed));
 }
 
-BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_int__bits__to__Float64(BValue a) {
-  return bsts_float64_from_bits(bsts_integer_to_low_uint64(a));
-}
-
 BValue bsts_glob_Bosatsu_l_Num_l_Float64_l_float64__bits__to__Int(BValue a) {
   return bsts_uint64_to_int(bsts_float64_to_bits(a));
 }

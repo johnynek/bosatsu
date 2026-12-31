@@ -57,8 +57,6 @@ object PredefNames {
   val eq_Char: Name = PredefName.value("eq_Char")
   val partition_String: Name = PredefName.value("partition_String")
   val rpartition_String: Name = PredefName.value("rpartition_String")
-  val uncons_String: Name = PredefName.value("uncons_String")
-  val tail_or_empty_String: Name = PredefName.value("tail_or_empty_String")
   val char_to_String: Name = PredefName.value("char_to_String")
   val concat_List: Name = PredefName.value("concat_List")
   val reverse_List: Name = PredefName.value("reverse_List")

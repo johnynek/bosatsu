@@ -162,17 +162,6 @@ BValue bsts_glob_Bosatsu_l_Array_l_list__to__Array(BValue items) {
   return bsts_array_wrap(data, count);
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_array__to__List(BValue array) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-
-  BValue result = bsts_list_empty();
-  for (size_t idx = arr->len; idx > 0; idx--) {
-    result = bsts_list_cons(arr->data[idx - 1], result);
-  }
-
-  return result;
-}
-
 BValue bsts_glob_Bosatsu_l_Array_l_length__Array(BValue array) {
   BSTS_Array* arr = bsts_array_unbox(array);
   return bsts_int64_from_int64((int64_t)arr->len);
@@ -222,56 +211,6 @@ BValue bsts_glob_Bosatsu_l_Array_l_flat__map__Array(BValue array, BValue fn) {
   return bsts_array_wrap(data, total);
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_sumf__Array(BValue array) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-  if (arr->len == 0) {
-    return bsts_float64_from_double(0.0);
-  }
-
-  const BValue* data = arr->data;
-  double acc = bsts_float64_to_double(data[0]);
-  for (size_t idx = 1; idx < arr->len; idx++) {
-    acc += bsts_float64_to_double(data[idx]);
-  }
-
-  return bsts_float64_from_double(acc);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_sumsqf__Array(BValue array) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-  if (arr->len == 0) {
-    return bsts_float64_from_double(0.0);
-  }
-
-  const BValue* data = arr->data;
-  double first = bsts_float64_to_double(data[0]);
-  double acc = first * first;
-  for (size_t idx = 1; idx < arr->len; idx++) {
-    double d = bsts_float64_to_double(data[idx]);
-    acc += d * d;
-  }
-
-  return bsts_float64_from_double(acc);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_dotf__Array(BValue left, BValue right) {
-  BSTS_Array* left_arr = bsts_array_unbox(left);
-  BSTS_Array* right_arr = bsts_array_unbox(right);
-  size_t pair_len = bsts_min_len(left_arr->len, right_arr->len);
-  if (pair_len == 0) {
-    return bsts_float64_from_double(0.0);
-  }
-
-  const BValue* left_data = left_arr->data;
-  const BValue* right_data = right_arr->data;
-  double acc = bsts_float64_to_double(left_data[0]) * bsts_float64_to_double(right_data[0]);
-  for (size_t idx = 1; idx < pair_len; idx++) {
-    acc += bsts_float64_to_double(left_data[idx]) * bsts_float64_to_double(right_data[idx]);
-  }
-
-  return bsts_float64_from_double(acc);
-}
-
 BValue bsts_glob_Bosatsu_l_Array_l_set__or__self__Array(BValue array, BValue index, BValue value) {
   BSTS_Array* arr = bsts_array_unbox(array);
 
@@ -289,11 +228,17 @@ BValue bsts_glob_Bosatsu_l_Array_l_set__or__self__Array(BValue array, BValue ind
 }
 
 // Copy `arr` with `item` placed before position `at`, for at <= len.
-static BValue bsts_array_insert_at(BSTS_Array* arr, size_t at, BValue item, const char* operation) {
+//
+// Not inlined, so that insert_or_self_Array is only its range check and a
+// call to this, which is small enough to inline where it is called.
+// append_Array inserts at the length: there the check folds away and only
+// this call is left.
+__attribute__((noinline))
+static BValue bsts_array_insert_at(BSTS_Array* arr, size_t at, BValue item) {
   size_t len = arr->len;
   // bsts_array_alloc_data rejects len + 1 when it passes the maximum, and
   // len is at most that maximum, so the addition cannot overflow.
-  BValue* data = bsts_array_alloc_data(operation, len + 1);
+  BValue* data = bsts_array_alloc_data("insert_or_self_Array", len + 1);
   const BValue* src = arr->data;
 
   if (at > 0) {
@@ -317,7 +262,7 @@ BValue bsts_glob_Bosatsu_l_Array_l_insert__or__self__Array(BValue array, BValue 
     return array;
   }
 
-  return bsts_array_insert_at(arr, (size_t)idx, item, "insert_or_self_Array");
+  return bsts_array_insert_at(arr, (size_t)idx, item);
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_remove__or__self__Array(BValue array, BValue index) {
@@ -345,11 +290,6 @@ BValue bsts_glob_Bosatsu_l_Array_l_remove__or__self__Array(BValue array, BValue 
   }
 
   return bsts_array_wrap(data, len);
-}
-
-BValue bsts_glob_Bosatsu_l_Array_l_append__Array(BValue array, BValue item) {
-  BSTS_Array* arr = bsts_array_unbox(array);
-  return bsts_array_insert_at(arr, arr->len, item, "append_Array");
 }
 
 BValue bsts_glob_Bosatsu_l_Array_l_sort__Array(BValue array, BValue cmp_fn) {

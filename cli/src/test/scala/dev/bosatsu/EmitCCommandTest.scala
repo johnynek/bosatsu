@@ -968,7 +968,7 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("mixed native aliases cannot steal Predef, retained value, or generated C symbols") {
     withRunner { (root, runner) =>
-      val predefSymbol = "bsts_glob_Bosatsu_l_Predef_l_not__Int"
+      val predefSymbol = "bsts_glob_Bosatsu_l_Predef_l_popcount__Int"
       val programValueSymbol = "bsts_glob_Demo_l_MixedProgram_l_main"
       val testValueSymbol = "bsts_glob_Demo_l_MixedSuite_l_checks"
       val programOutput = "alias-check/program.c"

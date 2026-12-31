@@ -276,7 +276,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
   test("explicit native aliases cannot reuse a Predef runtime symbol") {
     val nativePackage = PackageName.parts("Native/Api")
     val nativeName = Identifier.Name("native_value")
-    val runtimeName = Identifier.Name("not_Int")
+    val runtimeName = Identifier.Name("popcount_Int")
     val tpe = Type.Fun(Type.IntType, Type.IntType)
     val gen = new ClangGen(namespace(SortedMap(
       "native" -> Map(nativePackage -> List(nativeName -> tpe)),
