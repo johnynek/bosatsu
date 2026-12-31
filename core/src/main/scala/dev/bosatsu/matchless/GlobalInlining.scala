@@ -484,8 +484,8 @@ object GlobalInlining {
                     if (args.tail.isEmpty && isIdentity(summary.lambda))
                       Some(args.head)
                     else
-                      shouldInline(summary, args, remainingInlineBudget).map { paid =>
-                        remainingInlineBudget = paid
+                      shouldInline(summary, args, remainingInlineBudget).map { budgetLeft =>
+                        remainingInlineBudget = budgetLeft
                         loop(inlineApplyArgs(summary.lambda, args))
                       }
                   }
