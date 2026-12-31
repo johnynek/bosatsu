@@ -260,7 +260,8 @@ values `stdin`, `stdout` and `stderr`, which only the first kind can use.
 Instruction counts on this page are arm64, Apple clang at `-O3 -flto`,
 external → Bosatsu definition, measured at commit `ebe184532`. An entry
 here is a change that would let the externals it names become definitions
-with no loss in C.
+with no loss in C. The last entry is about the evaluator and the Python
+backend instead: it would win back part of what a definition costs there.
 
 ### Names the compiler refers to
 
@@ -350,6 +351,23 @@ The same holds for `Int64` arithmetic written through `Int`, and for
 `int_to_Int64`, `int64_to_Float64` and `float64_bits_to_Int`. A range
 analysis that keeps a value in a register across several operations would
 help all of them. It is a large change for a small gain.
+
+### A literal argument of a definition
+
+Matchless folds an operation on `Int` or `Int64` whose operands are
+literals. It also folds `float64_bits_to_Int64` and `int64_bits_to_Float64`
+on a literal, and writes an `Int64` or `Float64` literal in their place. It
+folds what is next to the literal and no further. `abs(x)` is
+`copysign(x, 0.0)`, and the two operations on the bits of `0.0` are
+inside `copysign`, which is not inlined into `abs`: the inliner counts no
+benefit for a literal argument that reaches an operation it could fold.
+
+If it did, and if `add_Int64(a, 0i64)` were reduced to `a`, `abs` would be
+three operations on the bits of `x` and not six. The C compiler does all of
+this already. The evaluator and the Python backend run each operation as a
+call, so they are where it would show. PythonGen could then lower those
+three operations to Python's `abs`, where today it goes by the name
+`copysign`.
 
 ## Not a matter for the compiler
 

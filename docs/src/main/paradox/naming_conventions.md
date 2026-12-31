@@ -149,7 +149,9 @@ boxes `Int64` values. Use the same rule when choosing between them.
    it.
 
 The compiler folds `int_low_bits_to_Int64` and `int_to_Int64` applied to
-an `Int` literal. The C backend emits the raw word for `1i64`. Building
+an `Int` literal. It also folds `float64_bits_to_Int64` and
+`int64_bits_to_Float64` applied to a literal, except for a NaN other than
+`.NaN`. The C backend emits the raw word for `1i64`. Building
 an `Option` or boxing the result can still cost an allocation.
 
 A loop over indexes can [recur on the `Int64` index](language_recursion.html#counting-with-int64)

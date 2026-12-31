@@ -29,6 +29,23 @@ private[matchless] object FoldConstants {
   // Check the magnitude before shifting. Negative counts reverse direction.
   private val MaxShiftBits = 10 // |count| <= 1023
 
+  // The NaN that `.NaN` writes, which is also Python's float("nan").
+  private val SourceNaNBits = 0x7ff8000000000000L
+
+  /** Whether a Float64 literal with these bits has exactly these bits in
+    * every backend, so that converting between the literal and its bits
+    * here gives what the runtime would.
+    *
+    * That holds for every number, both zeros, both infinities and the NaN
+    * that `.NaN` writes. Any other NaN has no source literal, and the
+    * Python backend writes every NaN literal as `float("nan")`. A
+    * conversion to or from such a NaN is left to the runtime, which the
+    * library allows to answer with a different NaN than the bits describe.
+    */
+  private def literalKeepsBits(bits: Long): Boolean =
+    // A NaN has an exponent of all ones and a fraction that is not zero.
+    ((bits & Long.MaxValue) <= 0x7ff0000000000000L) || (bits == SourceNaNBits)
+
   def global[A](g: Global[A]): StaticAtom[A] =
     g match {
       case Global(_, Int64Intrinsics.packageName, Intrinsic.MinValue.name) =>
@@ -60,8 +77,29 @@ private[matchless] object FoldConstants {
         case Literal(Lit.Int64(value)) => Some(Literal(Lit(value)))
         case _                         => None
       }
+    // The conversions below also fold in lowering and in ordinary local
+    // cleanup. A conversion of a source literal is then a literal where it
+    // is written: as an operand of a comparison it is compared directly,
+    // and is not first bound to a local.
+    else if (
+      pack == Int64Intrinsics.packageName &&
+      name == Intrinsic.Float64BitsToInt64.name
+    )
+      arg match {
+        case Literal(f: Lit.Float64) if literalKeepsBits(f.toRawLongBits) =>
+          Some(Literal(Lit.Int64(f.toRawLongBits)))
+        case _ => None
+      }
+    else if (
+      pack == Int64Intrinsics.packageName &&
+      name == Intrinsic.Int64BitsToFloat64.name
+    )
+      arg match {
+        case Literal(Lit.Int64(bits)) if literalKeepsBits(bits) =>
+          Some(Literal(Lit.Float64.fromRawLongBits(bits)))
+        case _ => None
+      }
     else
-      // These two conversions also fold during ordinary local cleanup.
       Int64Intrinsics.literalConversion(pack, name) match {
         case Some(convert) =>
           arg match {
@@ -112,6 +150,7 @@ private[matchless] object FoldConstants {
     Intrinsic.Mul.name -> (_ * _),
     Intrinsic.Div.name -> PredefImpl.floorDivInt64,
     Intrinsic.Mod.name -> PredefImpl.floorModInt64,
+    Intrinsic.And.name -> (_ & _),
     Intrinsic.ShiftLeft.name -> PredefImpl.shiftLeftInt64,
     Intrinsic.ShiftRight.name -> PredefImpl.shiftRightInt64,
     Intrinsic.ShiftRightUnsigned.name -> PredefImpl.shiftRightUnsignedInt64

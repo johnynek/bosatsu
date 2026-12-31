@@ -363,11 +363,28 @@ class Int64IntrinsicsTest extends munit.FunSuite {
       letMin.message.contains("min_value_Int64 must be declared `external` with type Int64"),
       letMin.message
     )
+    // The conversions between an Int64 and the bits of a Float64 are folded.
+    assertEquals(
+      violations(
+        header + "export Int64, float64_bits_to_Int64, int64_bits_to_Float64\n" +
+          "external type Int64\n" +
+          "external def float64_bits_to_Int64(f: Int) -> Int64\n" +
+          "def int64_bits_to_Float64(bits: Int64) -> Float64: 0.0\n"
+      ).map {
+        case Violation.WrongType(i, _)   => (i, "type")
+        case Violation.NotExternalDef(i) => (i, "def")
+        case other                       => fail(s"unexpected: $other")
+      }.toSet,
+      Set[(Intrinsic, String)](
+        (Intrinsic.Float64BitsToInt64, "type"),
+        (Intrinsic.Int64BitsToFloat64, "def")
+      )
+    )
     // Names that are not intrinsics are unconstrained.
     assertEquals(
       violations(
-        header + "export Int64, and_Int64\nexternal type Int64\n" +
-          "external def and_Int64(a: Int64, b: Int) -> Int\n"
+        header + "export Int64, popcount_Int64\nexternal type Int64\n" +
+          "external def popcount_Int64(a: Int64, b: Int) -> Int\n"
       ),
       Nil
     )

@@ -3580,7 +3580,21 @@ object PythonGen {
                   case lhs :: rhs :: Nil =>
                     domain match {
                       case BuiltinCompareDomain.Int64Domain =>
-                        (unboxInt64(lhs), unboxInt64(rhs)).mapN(compareRelExpr(_, rel, _))
+                        // An Int64 is compared as the Python int inside
+                        // it. For a literal that is the number written:
+                        // boxing it only to read it back costs two calls
+                        // each time the comparison runs.
+                        def unboxed(
+                            operand: Expr[K],
+                            boxed: Code.Expression
+                        ): Env[Code.Expression] =
+                          operand match {
+                            case Literal(lit: Lit.Int64) =>
+                              Env.pure(Code.litToExpr(lit))
+                            case _ => unboxInt64(boxed)
+                          }
+                        (unboxed(left, lhs), unboxed(right, rhs))
+                          .mapN(compareRelExpr(_, rel, _))
                       case BuiltinCompareDomain.Float64Domain =>
                         compareFloatExpr(lhs, rel, rhs)
                       case BuiltinCompareDomain.StringDomain | BuiltinCompareDomain.CharDomain =>

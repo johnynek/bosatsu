@@ -287,7 +287,7 @@ main = has_two
         int64Pack,
         """package Test
           |
-          |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64
+          |from Bosatsu/Num/Int64 import eq_Int64, cmp_Int64, float64_bits_to_Int64
           |
           |def lte_zero(x):
           |  cmp_Int(x, 0) matches LT | EQ
@@ -316,6 +316,9 @@ main = has_two
           |def gte_i64(x, y):
           |  cmp_Int64(x, y) matches GT | EQ
           |
+          |def has_bits_of_inf(x):
+          |  eq_Int64(x, float64_bits_to_Int64(∞))
+          |
           |main = (
           |  lte_zero,
           |  gte,
@@ -325,6 +328,7 @@ main = has_two
           |  match_i64,
           |  same_i64,
           |  gte_i64,
+          |  has_bits_of_inf,
           |)
           |""".stripMargin
       )
@@ -369,9 +373,10 @@ main = has_two
       assert(!neqFloat.contains("cmp_Float64"), neqFloat)
 
       val matchI64 = normalizeGeneratedTemps(extractPythonDef(code, "match_i64"))
-      assert(matchI64.contains("-9223372036854775808"), matchI64)
-      assert(matchI64.contains("int64_to_Int"), matchI64)
-      assert(matchI64.contains("=="), matchI64)
+      // The value is unboxed and the literal is the number itself.
+      assert(matchI64.contains("== -9223372036854775808"), matchI64)
+      assertEquals("int64_to_Int".r.findAllIn(matchI64).length, 1, matchI64)
+      assert(!matchI64.contains("int_low_bits_to_Int64"), matchI64)
 
       val sameI64 = normalizeGeneratedTemps(extractPythonDef(code, "same_i64"))
       assert(sameI64.contains("int64_to_Int"), sameI64)
@@ -385,6 +390,14 @@ main = has_two
         gteI64
       )
       assert(!gteI64.contains("cmp_Int64"), gteI64)
+
+      // The bits of a Float64 literal are an Int64 literal when the
+      // comparison is lowered, so they are compared as that number.
+      val bitsOfInf =
+        normalizeGeneratedTemps(extractPythonDef(code, "has_bits_of_inf"))
+      assert(bitsOfInf.contains("== 9218868437227405312"), bitsOfInf)
+      assert(!bitsOfInf.contains("float64_bits_to_Int64"), bitsOfInf)
+      assert(!bitsOfInf.contains("int_low_bits_to_Int64"), bitsOfInf)
     }
   }
 
