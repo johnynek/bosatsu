@@ -2023,6 +2023,10 @@ object TypedExprRecursionCheck {
             case Intrinsic.Int64ToInt => Some(BuiltinOp.Int64ToInt)
             case Intrinsic.IntLowBitsToInt64 => Some(BuiltinOp.IntLowBitsToInt64)
             case Intrinsic.IntToInt64 | Intrinsic.MinValue | Intrinsic.MaxValue => None
+            // The obligations have no bitwise operation and no Float64.
+            case Intrinsic.And | Intrinsic.Int64BitsToFloat64 |
+                Intrinsic.Float64BitsToInt64 =>
+              None
           }
         case _ => None
       }

@@ -122,10 +122,6 @@ static void bsts_array_stable_sort(BValue* data, size_t len, BSTS_Call compare) 
   }
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_empty__Array(void) {
-  return bsts_array_empty();
-}
-
 BValue bsts_glob_Bosatsu_l_Array_l_oversized__range(BValue n) {
   BValue length = bsts_integer_to_string(n);
   BSTS_String_View view = bsts_string_view_ref(&length);

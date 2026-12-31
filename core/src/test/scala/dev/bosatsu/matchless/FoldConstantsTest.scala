@@ -3,7 +3,7 @@ package dev.bosatsu.matchless
 import cats.Eval
 import dev.bosatsu.EqCompare.given
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, Par, Value}
+import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, Par, PredefImpl, Value}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 import java.math.BigInteger
@@ -1486,6 +1486,127 @@ class FoldConstantsTest extends FunSuite {
       optimize(ml"(Bosatsu.Num.Int64/shift_left_Int64 (i64 -4) (i64 -9223372036854775808))"),
       ml"(i64 -1)"
     )
+  }
+
+  private def float64(bits: Long): Expr[Unit] =
+    Literal(Lit.Float64.fromRawLongBits(bits))
+  private def int64(bits: Long): Expr[Unit] =
+    Literal(Lit.Int64(bits))
+
+  // Every kind of value but the NaNs that no source literal writes.
+  private val literalFloat64Bits: List[Long] =
+    List(
+      0.0, -0.0, 1.0, -1.5, 0.1, Double.MinPositiveValue, -Double.MinPositiveValue,
+      2.2250738585072014e-308, Double.MaxValue, Double.MinValue,
+      Double.PositiveInfinity, Double.NegativeInfinity, Double.NaN
+    ).map(java.lang.Double.doubleToRawLongBits)
+
+  // A negative NaN, a NaN with a payload and a signalling NaN.
+  private val otherNaNBits: List[Long] =
+    List(0xfff8000000000000L, 0x7ff80000000000abL, 0x7ff0000000000001L, -1L)
+
+  test("the bits of a Float64 literal fold to an Int64 literal, and back") {
+    literalFloat64Bits.foreach { bits =>
+      val asFloat = float64(bits)
+      val asInt64 = int64(bits)
+      assertEquals(
+        optimize(ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 $asFloat)"),
+        asInt64
+      )
+      assertEquals(
+        optimize(ml"(Bosatsu.Num.Int64/int64_bits_to_Float64 $asInt64)"),
+        asFloat
+      )
+      // The evaluator's externals give the same answers at runtime.
+      assertEquals(
+        PredefImpl.float64_bits_to_Int64(evaluateClosed(asFloat)),
+        evaluateClosed(asInt64)
+      )
+      assertEquals(
+        PredefImpl.float64_bits_to_Int64(
+          PredefImpl.int64_bits_to_Float64(evaluateClosed(asInt64))
+        ),
+        evaluateClosed(asInt64)
+      )
+    }
+    // The one NaN that is folded is the one that `.NaN` writes.
+    assertEquals(
+      Lit.float64Parser.parseAll(".NaN"),
+      Right(Lit.Float64.fromRawLongBits(0x7ff8000000000000L))
+    )
+  }
+
+  test("a NaN that no source literal writes is left to the runtime") {
+    otherNaNBits.foreach { bits =>
+      assert(java.lang.Double.isNaN(java.lang.Double.longBitsToDouble(bits)))
+      val toFloat = ml"(Bosatsu.Num.Int64/int64_bits_to_Float64 ${int64(bits)})"
+      assertEquals(optimize(toFloat), toFloat)
+      val toBits = ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 ${float64(bits)})"
+      assertEquals(optimize(toBits), toBits)
+    }
+  }
+
+  test("and_Int64 folds, and with it the definition of copysign on literals") {
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/and_Int64 (i64 -256) (i64 4095))"),
+      ml"(i64 3840)"
+    )
+    assertEquals(
+      optimize(ml"(Bosatsu.Num.Int64/and_Int64 (i64 -1) Bosatsu.Num.Int64/min_value_Int64)"),
+      ml"(i64 -9223372036854775808)"
+    )
+    def bitsOf(d: Double): Long = java.lang.Double.doubleToRawLongBits(d)
+    def copysign(x: Double, sign: Double): Expr[Unit] = {
+      val xLit = float64(bitsOf(x))
+      val signLit = float64(bitsOf(sign))
+      optimize(ml"""
+        (Bosatsu.Num.Int64/int64_bits_to_Float64
+          (Bosatsu.Num.Int64/add_Int64
+            (Bosatsu.Num.Int64/and_Int64
+              (Bosatsu.Num.Int64/float64_bits_to_Int64 $xLit)
+              Bosatsu.Num.Int64/max_value_Int64)
+            (Bosatsu.Num.Int64/and_Int64
+              (Bosatsu.Num.Int64/float64_bits_to_Int64 $signLit)
+              Bosatsu.Num.Int64/min_value_Int64)))
+      """)
+    }
+    for {
+      x <- List(1.5, -1.5, 0.0, -0.0, Double.PositiveInfinity, Double.NegativeInfinity)
+      sign <- List(2.0, -2.0, 0.0, -0.0, Double.NegativeInfinity, Double.NaN)
+    } assertEquals(
+      copysign(x, sign),
+      // every bit of x but the sign, which is that of sign
+      float64((bitsOf(x) & Long.MaxValue) | (bitsOf(sign) & Long.MinValue)),
+      s"copysign($x, $sign)"
+    )
+  }
+
+  test("the bit conversions fold in local cleanup too, and need the right literal") {
+    val one = float64(java.lang.Double.doubleToRawLongBits(1.0))
+    def local(e: Expr[Unit]): Expr[Unit] =
+      PostLoweringCleanup.postLoweringCleanup(e, LocalPassOptions.Default, CleanupPhase.Local)
+    assertEquals(
+      local(ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 $one)"),
+      ml"(i64 4607182418800017408)"
+    )
+    assertEquals(
+      local(ml"(Bosatsu.Num.Int64/int64_bits_to_Float64 (i64 4607182418800017408))"),
+      one
+    )
+    // and_Int64 waits for global inlining, like the other arithmetic.
+    val and = ml"(Bosatsu.Num.Int64/and_Int64 (i64 3) (i64 5))"
+    assertEquals(local(and), and)
+    List(
+      ml"(Other/float64_bits_to_Int64 $one)",
+      ml"(Other/int64_bits_to_Float64 (i64 1))",
+      ml"(Other/and_Int64 (i64 3) (i64 5))",
+      ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 (i64 1))",
+      ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 1)",
+      ml"(Bosatsu.Num.Int64/int64_bits_to_Float64 $one)",
+      ml"(Bosatsu.Num.Int64/int64_bits_to_Float64 1)",
+      ml"(Bosatsu.Num.Int64/float64_bits_to_Int64 x)",
+      ml"(Bosatsu.Num.Int64/and_Int64 x (i64 0))"
+    ).foreach(e => assertEquals(optimize(e), e))
   }
 
   test("unknown, mutable, effectful and unrelated operands stay at runtime") {

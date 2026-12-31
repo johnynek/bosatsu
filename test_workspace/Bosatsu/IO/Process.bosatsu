@@ -243,13 +243,6 @@ external def terminate(p: Process) -> Prog[IOError, StopResult]
 # protocol recognizes EOF.
 external def kill(p: Process) -> Prog[IOError, StopResult]
 
-# Succeeds at once with `Some` of the exit status of `p` if it has ended, as
-# `wait` gives it, or `None` if it is still running.
-#
-# Where polling is unsupported, `wait` suffices if blocking is acceptable
-# and a child was started.
-external def poll(p: Process) -> Prog[IOError, Option[Int]]
-
 # Waits for the child `p` to exit, but no longer than `d`. Succeeds with
 # `Some` of its exit status, as `wait` gives it, or `None` if it is still
 # running. The child is not stopped. A zero or negative `d` does not wait,
@@ -258,6 +251,15 @@ external def poll(p: Process) -> Prog[IOError, Option[Int]]
 # If a bounded wait is unsupported, use `wait` only if an unbounded wait is
 # acceptable.
 external def wait_timeout(p: Process, d: Duration) -> Prog[IOError, Option[Int]]
+
+# Succeeds at once with `Some` of the exit status of `p` if it has ended, as
+# `wait` gives it, or `None` if it is still running. It is `wait_timeout`
+# with a duration of zero.
+#
+# Where polling is unsupported, `wait` suffices if blocking is acceptable
+# and a child was started.
+def poll(p: Process) -> Prog[IOError, Option[Int]]:
+  wait_timeout(p, nanos_to_Duration(0))
 
 def has_nul(value: String) -> Bool:
   value.partition_String("\u0000") matches Some(_)

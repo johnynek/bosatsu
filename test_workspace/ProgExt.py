@@ -688,12 +688,6 @@ def mod_Int64(left, right):
 def and_Int64(left, right):
     return _box_int64(_expect_int64(left) & _expect_int64(right))
 
-def or_Int64(left, right):
-    return _box_int64(_expect_int64(left) | _expect_int64(right))
-
-def xor_Int64(left, right):
-    return _box_int64(_expect_int64(left) ^ _expect_int64(right))
-
 def shift_left_Int64(value, count):
     return _box_int64(_shift_left_int64(_expect_int64(value), _expect_int64(count)))
 
@@ -2200,18 +2194,6 @@ def kill_process(proc_value):
             return pure(_STOP_SENT if _stop_core_process(proc_value, True) else _ALREADY_EXITED)
         except OSError as exc:
             return raise_error(_ioerror_from_errno(exc.errno, "killing process"))
-
-    return effect(fn)
-
-def poll_process(proc_value):
-    def fn():
-        if not isinstance(proc_value, _CoreProcess):
-            return raise_error(_invalid_argument("poll expects a process handle"))
-        try:
-            code = _poll_core_process(proc_value)
-            return pure(_none if code is None else _some(code))
-        except OSError as exc:
-            return raise_error(_ioerror_from_errno(exc.errno, "polling process"))
 
     return effect(fn)
 

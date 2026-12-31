@@ -125,14 +125,21 @@ external def and_Int64(a: Int64, b: Int64) -> Int64
 
 # Returns the bitwise OR of `a` and `b`: a bit of the result is 1 if it is 1
 # in at least one of them.
-external def or_Int64(a: Int64, b: Int64) -> Int64
+def or_Int64(a: Int64, b: Int64) -> Int64:
+  # a + b equals (a OR b) + (a AND b), also when the sum wraps: a bit that
+  # both have set is counted twice. The C compiler emits one OR for this.
+  sub_Int64(add_Int64(a, b), and_Int64(a, b))
 
 # Returns the bitwise XOR of `a` and `b`: a bit of the result is 1 if it is
 # 1 in exactly one of them.
-external def xor_Int64(a: Int64, b: Int64) -> Int64
+def xor_Int64(a: Int64, b: Int64) -> Int64:
+  # As in or_Int64, and taking `both` away a second time removes the bits
+  # that both have set. The C compiler emits one XOR for this.
+  both = and_Int64(a, b)
+  sub_Int64(sub_Int64(add_Int64(a, b), both), both)
 
 # Returns `a` with every bit flipped, which equals -1 - `a`.
-def not_Int64(a: Int64) -> Int64: xor_Int64(a, -1i64)
+def not_Int64(a: Int64) -> Int64: sub_Int64(-1i64, a)
 
 # Returns `a` shifted left by `n` bits. Bits shifted past bit 63 are lost
 # and zeros come in on the right. A shift by 64 or more gives zero. A

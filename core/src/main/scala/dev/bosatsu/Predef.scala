@@ -193,10 +193,8 @@ object Predef {
       )
       .add(PredefName.external("divf"), FfiCall.Fn2(PredefImpl.divf(_, _)))
       .add(PredefName.external("sub"), FfiCall.Fn2(PredefImpl.sub(_, _)))
-      .add(PredefName.external("subf"), FfiCall.Fn2(PredefImpl.subf(_, _)))
       .add(PredefName.external("mul"), FfiCall.Fn2(PredefImpl.mul(_, _)))
       .add(PredefName.external("mulf"), FfiCall.Fn2(PredefImpl.mulf(_, _)))
-      .add(PredefName.external("eq_Int"), FfiCall.Fn2(PredefImpl.eq_Int(_, _)))
       .add(
         PredefName.external("cmp_Int"),
         FfiCall.Fn2(PredefImpl.cmp_Int(_, _))
@@ -204,10 +202,6 @@ object Predef {
       .add(
         PredefName.external("cmp_Float64"),
         FfiCall.Fn2(PredefImpl.cmp_Float64(_, _))
-      )
-      .add(
-        PredefName.external("eq_Float64"),
-        FfiCall.Fn2(PredefImpl.eq_Float64(_, _))
       )
       .add(
         PredefName.external("mod_Int"),
@@ -259,14 +253,6 @@ object Predef {
         FfiCall.Fn1(PredefImpl.char_to_Int(_))
       )
       .add(
-        PredefName.external("cmp_Char"),
-        FfiCall.Fn2(PredefImpl.cmp_Char(_, _))
-      )
-      .add(
-        PredefName.external("eq_Char"),
-        FfiCall.Fn2(PredefImpl.eq_Char(_, _))
-      )
-      .add(
         PredefName.external("char_List_to_String"),
         FfiCall.Fn1(PredefImpl.char_List_to_String(_))
       )
@@ -281,10 +267,6 @@ object Predef {
       .add(
         PredefName.external("rpartition_String"),
         FfiCall.Fn2(PredefImpl.rightPartitionString(_, _))
-      )
-      .add(
-        ArrayPackage.external("empty_Array"),
-        FfiCall.Const(PredefImpl.emptyArray)
       )
       .add(
         ArrayPackage.external("oversized_range"),
@@ -451,10 +433,6 @@ object Predef {
         FfiCall.Fn1(PredefImpl.tanh_Float64(_))
       )
       .add(
-        Float64Package.external("copysign"),
-        FfiCall.Fn2(PredefImpl.copySign_Float64(_, _))
-      )
-      .add(
         Float64Package.external("float64_to_String"),
         FfiCall.Fn1(PredefImpl.float64_to_String(_))
       )
@@ -535,14 +513,6 @@ object Predef {
       .add(
         Int64Package.external("and_Int64"),
         FfiCall.Fn2(PredefImpl.and_Int64(_, _))
-      )
-      .add(
-        Int64Package.external("or_Int64"),
-        FfiCall.Fn2(PredefImpl.or_Int64(_, _))
-      )
-      .add(
-        Int64Package.external("xor_Int64"),
-        FfiCall.Fn2(PredefImpl.xor_Int64(_, _))
       )
       .add(
         Int64Package.external("shift_left_Int64"),
@@ -761,14 +731,6 @@ object PredefImpl {
     } else {
       0
     }
-  }
-
-  private def copySignDouble(magnitude: Double, sign: Double): Double = {
-    val magnitudeBits =
-      java.lang.Double.doubleToRawLongBits(magnitude) & 0x7fffffffffffffffL
-    val signBits =
-      java.lang.Double.doubleToRawLongBits(sign) & 0x8000000000000000L
-    java.lang.Double.longBitsToDouble(magnitudeBits | signBits)
   }
 
   private def unsignedLongToBigInteger(bits: Long): BigInteger =
@@ -1112,29 +1074,17 @@ object PredefImpl {
   def sub(a: Value, b: Value): Value =
     ExternalValue(subInt(intRaw(a), intRaw(b)))
 
-  def subf(a: Value, b: Value): Value =
-    vf(d(a) - d(b))
-
   def mul(a: Value, b: Value): Value =
     ExternalValue(mulInt(intRaw(a), intRaw(b)))
 
   def mulf(a: Value, b: Value): Value =
     vf(d(a) * d(b))
 
-  def eq_Int(a: Value, b: Value): Value =
-    bool(intRaw(a).compare(intRaw(b)) == 0)
-
   def cmp_Int(a: Value, b: Value): Value =
     Comparison.fromInt(intRaw(a).compare(intRaw(b)))
 
   def cmp_Float64(a: Value, b: Value): Value =
     Comparison.fromInt(compareFloat64Total(d(a), d(b)))
-
-  def eq_Float64(a: Value, b: Value): Value = {
-    val da = d(a)
-    val db = d(b)
-    bool((da == db) || (java.lang.Double.isNaN(da) && java.lang.Double.isNaN(db)))
-  }
 
   def acos_Float64(a: Value): Value = vf(java.lang.Math.acos(d(a)))
   def asin_Float64(a: Value): Value = vf(java.lang.Math.asin(d(a)))
@@ -1167,8 +1117,6 @@ object PredefImpl {
   def sqrt_Float64(a: Value): Value = vf(java.lang.Math.sqrt(d(a)))
   def tan_Float64(a: Value): Value = vf(java.lang.Math.tan(d(a)))
   def tanh_Float64(a: Value): Value = vf(java.lang.Math.tanh(d(a)))
-  def copySign_Float64(a: Value, b: Value): Value =
-    vf(copySignDouble(d(a), d(b)))
   def float64_to_String(a: Value): Value = {
     val bits = java.lang.Double.doubleToRawLongBits(d(a))
     val value = java.lang.Double.longBitsToDouble(bits)
@@ -1266,12 +1214,6 @@ object PredefImpl {
 
   def and_Int64(a: Value, b: Value): Value =
     vi64(asInt64(a) & asInt64(b))
-
-  def or_Int64(a: Value, b: Value): Value =
-    vi64(asInt64(a) | asInt64(b))
-
-  def xor_Int64(a: Value, b: Value): Value =
-    vi64(asInt64(a) ^ asInt64(b))
 
   def shift_left_Int64(a: Value, b: Value): Value =
     vi64(shiftLeftInt64(asInt64(a), asInt64(b)))
@@ -3807,23 +3749,6 @@ object PredefImpl {
   def prog_core_kill(process: Value): Value =
     progStopProcess(process, force = true)
 
-  def prog_core_poll(process: Value): Value =
-    prog_effect(
-      process,
-      p => {
-        val result = for {
-          procValue <- asProcessValue(p)
-          code <- collecting(procValue)(procValue.pollExitCode())
-        } yield code
-
-        result match {
-          case Right(Some(code)) => prog_pure(VOption.some(VInt(code)))
-          case Right(None)       => prog_pure(VOption.none)
-          case Left(err)         => prog_raise_error(err)
-        }
-      }
-    )
-
   def prog_core_wait_timeout(process: Value, duration: Value): Value =
     prog_effect2(
       process,
@@ -4815,14 +4740,6 @@ object PredefImpl {
 
   def char_to_Int(item: Value): Value =
     VInt(Str.get(item).codePointAt(0))
-
-  def cmp_Char(a: Value, b: Value): Value =
-    Comparison.fromInt(
-      Integer.compare(Str.get(a).codePointAt(0), Str.get(b).codePointAt(0))
-    )
-
-  def eq_Char(a: Value, b: Value): Value =
-    bool(Str.get(a) == Str.get(b))
 
   def int_to_Char(item: Value): Value = {
     val codePoint = i(item)

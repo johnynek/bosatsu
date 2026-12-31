@@ -476,12 +476,13 @@ external def div(a: Int, b: Int) -> Int
 # equals `b * q + r`.
 external def divmod(a: Int, b: Int) -> (Int, Int)
 
-# Returns `True` if `a` and `b` are the same integer.
-external def eq_Int(a: Int, b: Int) -> Bool
-
 # Compares `a` with `b` as integers. Returns `LT` if `a < b`, `EQ` if they
 # are equal and `GT` if `a > b`.
 external def cmp_Int(a: Int, b: Int) -> Comparison
+
+# Returns `True` if `a` and `b` are the same integer.
+def eq_Int(a: Int, b: Int) -> Bool:
+  cmp_Int(a, b) matches EQ
 
 # Returns the remainder that goes with `div(a, mod)`. If `mod` is not 0, the
 # result is either 0 or has the sign of `mod`, and it is closer to 0 than
@@ -543,12 +544,13 @@ external def popcount_Int(a: Int) -> Int
 # `Float64`.
 external def addf(a: Float64, b: Float64) -> Float64
 
-# Returns `a` minus `b` in floating point, rounded to the nearest `Float64`.
-external def subf(a: Float64, b: Float64) -> Float64
-
 # Returns the floating-point product of `a` and `b`, rounded to the nearest
 # `Float64`.
 external def mulf(a: Float64, b: Float64) -> Float64
+
+# Returns `a` minus `b` in floating point, rounded to the nearest `Float64`.
+def subf(a: Float64, b: Float64) -> Float64:
+  addf(a, mulf(b, -1.0))
 
 # Returns `a` divided by `b` in floating point, following IEEE 754. Unlike
 # `div`, dividing by `0.0` yields `∞`, `-∞`, or `.NaN`.
@@ -561,7 +563,8 @@ external def cmp_Float64(a: Float64, b: Float64) -> Comparison
 
 # Returns `True` if `a` and `b` are equal in the order of `cmp_Float64`. So
 # `-0.0 == 0.0`, and unlike in IEEE 754 all `.NaN` values are equal.
-external def eq_Float64(a: Float64, b: Float64) -> Bool
+def eq_Float64(a: Float64, b: Float64) -> Bool:
+  cmp_Float64(a, b) matches EQ
 
 # Returns a list of `cnt` copies of `item`, or `[]` if `cnt` is zero or
 # negative.
@@ -617,10 +620,12 @@ external def char_to_String(c: Char) -> String
 external def char_to_Int(c: Char) -> Int
 
 # Compares `c0` with `c1` by Unicode code point.
-external def cmp_Char(c0: Char, c1: Char) -> Comparison
+def cmp_Char(c0: Char, c1: Char) -> Comparison:
+  cmp_Int(char_to_Int(c0), char_to_Int(c1))
 
 # Returns `True` if `c0` and `c1` are the same character.
-external def eq_Char(c0: Char, c1: Char) -> Bool
+def eq_Char(c0: Char, c1: Char) -> Bool:
+  cmp_Char(c0, c1) matches EQ
 
 # Returns the string made of the characters in `chars`, in order. An empty
 # list gives `""`.

@@ -2366,8 +2366,6 @@ main = (arith, 0)
       "div",
       "mod",
       "and",
-      "or",
-      "xor",
       "shift__left",
       "shift__right",
       "shift__right__unsigned",
@@ -2379,7 +2377,25 @@ main = (arith, 0)
     val called = "bsts_glob_[A-Za-z0-9_]+(?=\\()".r
       .findAllIn(arith)
       .toSet - "bsts_glob_Test_l_arith"
-    assertEquals(called, expected.toSet, arith)
+    // `|` and `^` are Bosatsu definitions over add, sub and and. Each uses
+    // its arguments more than once, so the call of the wrapper stays. The
+    // wrapper is a static function of the same file that calls only those
+    // externals, so the C compiler still sees the operations.
+    val (wrappers, externals) =
+      called.partition(_.startsWith(s"${int64Prefix}operator_"))
+    assertEquals(externals, expected.toSet, arith)
+    assertEquals(wrappers.size, 2, arith)
+    wrappers.foreach { wrapper =>
+      assert(rendered.contains(s"static BValue $wrapper(BValue "), wrapper)
+      // a call passes a value, so only the definition has `(BValue `
+      val body = extractCFunction(rendered, s"$wrapper(BValue ")
+      val inWrapper = "bsts_glob_[A-Za-z0-9_]+(?=\\()".r.findAllIn(body).toSet - wrapper
+      assertEquals(
+        inWrapper,
+        Set("add", "sub", "and").map(op => s"$int64Prefix${op}__Int64"),
+        body
+      )
+    }
     // Nothing is called through a function value.
     assert(!arith.contains("call_fn"), arith)
     // A literal shift count is a constant, not a conversion at run time.

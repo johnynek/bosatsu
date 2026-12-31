@@ -22,8 +22,6 @@ static inline size_t bsts_min_len(size_t left, size_t right) {
   return left < right ? left : right;
 }
 
-BValue bsts_glob_Bosatsu_l_Array_l_empty__Array(void);
-
 BValue bsts_glob_Bosatsu_l_Array_l_oversized__range(BValue n);
 
 BSTS_ARRAY_INLINE BValue bsts_glob_Bosatsu_l_Array_l_tabulate__Array(BValue n, BValue fn) {

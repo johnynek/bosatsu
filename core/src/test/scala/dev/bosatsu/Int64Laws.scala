@@ -200,27 +200,29 @@ class Int64Laws extends munit.ScalaCheckSuite {
 
   test("bitwise Int64 functions match Int bitwise operations followed by truncation") {
     forAll(Arbitrary.arbitrary[Long], Arbitrary.arbitrary[Long]) { (left, right) =>
+      val l = valueInt64(left)
+      val r = valueInt64(right)
+      val both = PredefImpl.and_Int64(l, r)
+      assertEquals(int64Value(both), left & right)
+      // or_Int64 and xor_Int64 are defined in Bosatsu by these two steps.
+      // In left + right a bit that both have set is counted twice, so
+      // taking `both` away once leaves the bits set in either, and taking
+      // it away again leaves the bits set in exactly one.
+      val either = PredefImpl.sub_Int64(PredefImpl.add_Int64(l, r), both)
+      assertEquals(int64Value(either), left | right)
       assertEquals(
-        int64Value(PredefImpl.and_Int64(valueInt64(left), valueInt64(right))),
-        left & right
-      )
-      assertEquals(
-        int64Value(PredefImpl.or_Int64(valueInt64(left), valueInt64(right))),
-        left | right
-      )
-      assertEquals(
-        int64Value(PredefImpl.xor_Int64(valueInt64(left), valueInt64(right))),
+        int64Value(PredefImpl.sub_Int64(either, both)),
         left ^ right
       )
     }
   }
 
-  // not_Int64 is this xor
-  test("xor_Int64 with -1 matches Int bitwise not followed by truncation") {
+  // not_Int64 is this subtraction
+  test("-1 minus a value matches Int bitwise not followed by truncation") {
     forAll(Arbitrary.arbitrary[Long]) { value =>
       val expected = BigInteger.valueOf(value).not().longValue()
       val actual =
-        int64Value(PredefImpl.xor_Int64(valueInt64(value), valueInt64(-1L)))
+        int64Value(PredefImpl.sub_Int64(valueInt64(-1L), valueInt64(value)))
       assertEquals(actual, expected)
     }
   }

@@ -48,7 +48,6 @@
     wait: ProgExt.wait_process,
     terminate: ProgExt.terminate_process,
     kill: ProgExt.kill_process,
-    poll: ProgExt.poll_process,
     wait_timeout: ProgExt.wait_timeout_process
   },
   Bosatsu/IO/System: {
@@ -160,8 +159,6 @@
     div_Int64: ProgExt.div_Int64,
     mod_Int64: ProgExt.mod_Int64,
     and_Int64: ProgExt.and_Int64,
-    or_Int64: ProgExt.or_Int64,
-    xor_Int64: ProgExt.xor_Int64,
     shift_left_Int64: ProgExt.shift_left_Int64,
     shift_right_Int64: ProgExt.shift_right_Int64,
     shift_right_unsigned_Int64: ProgExt.shift_right_unsigned_Int64,
