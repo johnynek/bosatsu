@@ -9,6 +9,7 @@ import dev.bosatsu.{
   CompileOptions,
   Generators,
   Identifier,
+  InlineBenefitModel,
   Lit,
   LocationMap,
   OrderingLaws,
@@ -470,6 +471,20 @@ class MatchlessTest extends munit.ScalaCheckSuite {
     }
   }
 
+  private def typeCheckSources(sources: NonEmptyList[String]) = {
+    val packs = sources.zipWithIndex.map { case (source, idx) =>
+      val pack = Parser.unsafeParse(Package.parser, source)
+      ((s"test-$idx", LocationMap(source)), pack)
+    }
+
+    Par.noParallelism {
+      PackageMap
+        .typeCheckParsed(packs, Nil, "<predef>", CompileOptions.Default)
+        .strictToValidated
+        .fold(errs => fail(errs.toList.mkString("\n")), identity)
+    }
+  }
+
   private def checkOptimizedMatchlessPackages[A](
       sources: NonEmptyList[String]
   )(
@@ -478,21 +493,36 @@ class MatchlessTest extends munit.ScalaCheckSuite {
         List[(Identifier.Bindable, Matchless.Expr[Unit])]
       ] => A
   ): A = {
-    val packs = sources.zipWithIndex.map { case (source, idx) =>
-      val pack = Parser.unsafeParse(Package.parser, source)
-      ((s"test-$idx", LocationMap(source)), pack)
-    }
-
-    val pm = Par.noParallelism {
-      PackageMap
-        .typeCheckParsed(packs, Nil, "<predef>", CompileOptions.Default)
-        .strictToValidated
-        .fold(errs => fail(errs.toList.mkString("\n")), identity)
-    }
+    val pm = typeCheckSources(sources)
 
     Par.withEC {
       val compiled = CompilationSource.namespace(pm).compiled(())
       fn(compiled)
+    }
+  }
+
+  /** The packages after the local passes alone, then after global inlining
+    * as well. The first has each definition as GlobalInlining finds it, so
+    * its weight there is the one its inline budget is made from.
+    */
+  private def checkMatchlessAroundGlobalInlining[A](
+      sources: NonEmptyList[String]
+  )(
+      fn: (
+          Map[PackageName, List[(Identifier.Bindable, Matchless.Expr[Unit])]],
+          Map[PackageName, List[(Identifier.Bindable, Matchless.Expr[Unit])]]
+      ) => A
+  ): A = {
+    val pm = typeCheckSources(sources)
+
+    Par.withEC {
+      val namespace = CompilationSource.namespace(pm)
+      def compiled(enableGlobalInlining: Boolean) =
+        namespace.compiledWithMatchlessOptions(
+          Matchless.LocalPassOptions.Default,
+          enableGlobalInlining
+        )(())
+      fn(compiled(false), compiled(true))
     }
   }
 
@@ -6410,6 +6440,139 @@ ${tmpLines}
         val weight = ExprAnalysis.exprWeight(defs(Identifier.Name(name)))
         assert(weight < 100 * steps, s"$name weighs $weight")
       }
+    }
+  }
+
+  test("optimized Matchless inlines every call that makes a closure static while the definition pays for the copies by its own weight") {
+    val helperPack = PackageName.parts("Helper", "Props")
+    val callerPack = PackageName.parts("Caller", "Props")
+    val forallName = Identifier.Name("forall")
+    val calls = 30
+    // Each law is a function of its own, written at the call. In dense
+    // the calls are all there is.
+    val laws = (1 to calls).map { i =>
+      s"""  forall(ints, "law $i", x -> x.add($i).mul(x).sub($i).mul(x).add($i).mul(x).sub($i).eq_Int(x))"""
+    }
+    val dense = (1 to calls).map(i => s"""  forall(ints, "law $i", holds)""")
+
+    checkMatchlessAroundGlobalInlining(
+      NonEmptyList.of(
+        // The shape of forall_Prop in Bosatsu/Testing/Properties: a
+        // closure that captures the three parameters and nothing else.
+        // The primitives are external so that nothing but the closures
+        // is at stake, and so that a copy brings no call that could be
+        // inlined in its turn and charged to the same budget.
+        """package Helper/Props
+          |
+          |export Gen, Named(), Prop(), ints, holds, sample, map_gen, check_all, forall
+          |
+          |external type Gen[a: +*]
+          |external ints: Gen[Int]
+          |external def holds(i: Int) -> Bool
+          |external def sample[a](gen: Gen[a], count: Int) -> Gen[List[a]]
+          |external def map_gen[a, b](gen: Gen[a], fn: a -> b) -> Gen[b]
+          |external def check_all[a](items: List[a], fn: a -> Bool) -> List[Bool]
+          |
+          |struct Named(name: String, results: List[Bool])
+          |struct Prop(run: Int -> Gen[Named])
+          |
+          |def forall[a](gen: Gen[a], name: String, fn: a -> Bool) -> Prop:
+          |  Prop(count -> sample(gen, count.add(count)).map_gen(items -> Named(name, items.check_all(fn))))
+          |""".stripMargin,
+        s"""package Caller/Props
+           |
+           |from Helper/Props import Prop, ints, holds, forall
+           |
+           |export laws, dense
+           |exposes Helper/Props
+           |
+           |laws = [
+           |${laws.mkString(",\n")}
+           |]
+           |
+           |dense = [
+           |${dense.mkString(",\n")}
+           |]
+           |""".stripMargin
+      )
+    ) { (before, after) =>
+      def weight(expr: Matchless.Expr[Unit]): Int = ExprAnalysis.exprWeight(expr)
+      def callsOfForall(expr: Matchless.Expr[Unit]): Int =
+        ExprTraversal.foldNodes(expr, 0) {
+          case (count, Matchless.Global(_, `helperPack`, `forallName`)) => count + 1
+          case (count, _)                                               => count
+        }
+      // A closure that is still allocated where it is created.
+      def closuresWithCaptures(expr: Matchless.Expr[Unit]): Int =
+        ExprTraversal.foldNodes(expr, 0) {
+          case (count, Matchless.Lambda(captures, _, _, _)) if captures.nonEmpty => count + 1
+          case (count, _)                                                        => count
+        }
+      def definition(
+          compiled: Map[PackageName, List[(Identifier.Bindable, Matchless.Expr[Unit])]],
+          name: String
+      ): Matchless.Expr[Unit] =
+        compiled(callerPack).toMap.apply(Identifier.Name(name))
+
+      val forallWeight = weight(after(helperPack).toMap.apply(forallName))
+      // What the ordinary budget pays for weighs at most this much.
+      val ordinaryLimit =
+        InlineBenefitModel.TinyCallWeightBudget * InlineBenefitModel.MaxDefinitionInlineBudget
+      // The call is one the budget charges and shouldInlineCall accepts,
+      // and the ordinary budget of no definition pays for thirty.
+      assert(forallWeight > InlineBenefitModel.TinyCallWeightBudget, forallWeight)
+      assert(forallWeight < InlineBenefitModel.MaxCallWeightBudget, forallWeight)
+      assert(calls * forallWeight > ordinaryLimit, forallWeight)
+
+      // laws weighs more than thirty copies of forall, so its allowance
+      // pays for every call, and each closure of each copy is static.
+      val lawsBefore = definition(before, "laws")
+      val lawsAfter = definition(after, "laws")
+      assertEquals(callsOfForall(lawsBefore), calls)
+      assert(weight(lawsBefore) >= calls * forallWeight, weight(lawsBefore))
+      assertEquals(callsOfForall(lawsAfter), 0, lawsAfter.toString)
+      assertEquals(closuresWithCaptures(lawsAfter), 0, lawsAfter.toString)
+
+      // dense weighs much less than that. Its allowance pays for as many
+      // copies as fit in its weight, the ordinary budget pays for some
+      // more, and the rest stay calls.
+      val denseBefore = definition(before, "dense")
+      val denseAfter = definition(after, "dense")
+      val denseWeight = weight(denseBefore)
+      assertEquals(callsOfForall(denseBefore), calls)
+      val inlined = calls - callsOfForall(denseAfter)
+      // forall is a closure and nothing else: no loop, and no branch to
+      // expose.
+      val call = InlineBenefitModel.CallSiteSummary(
+        calleeWeight = forallWeight,
+        containsLoopLike = false,
+        exposesBranching = false,
+        exposesFollowOnReduction = false,
+        makesClosureStatic = true,
+        args = Vector.empty
+      )
+      val paidFor =
+        Iterator
+          .iterate(Option(InlineBenefitModel.InlineBudget.forDefinition(denseWeight)))(
+            _.flatMap(_.pay(call))
+          )
+          .drop(1)
+          .takeWhile(_.nonEmpty)
+          .length
+      assertEquals(inlined, paidFor, s"dense weighs $denseWeight and forall $forallWeight")
+      assert(inlined < calls, s"dense of weight $denseWeight has no call of forall left")
+      assert(inlined > denseWeight / forallWeight, s"$inlined inlined at weight $denseWeight")
+      // The limit that InlineBenefitModel.InlineBudget states, and what
+      // it means for the definition.
+      assert(
+        inlined * forallWeight <= denseWeight + ordinaryLimit,
+        s"$inlined copies of weight $forallWeight in a definition of weight $denseWeight"
+      )
+      assert(
+        weight(denseAfter) <= denseWeight + (inlined * forallWeight),
+        s"dense went from $denseWeight to ${weight(denseAfter)} with $inlined copies of weight $forallWeight"
+      )
+      assertEquals(closuresWithCaptures(denseAfter), 0, denseAfter.toString)
     }
   }
 

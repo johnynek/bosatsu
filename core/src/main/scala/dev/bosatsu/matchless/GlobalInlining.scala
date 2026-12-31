@@ -232,8 +232,14 @@ object GlobalInlining {
       summaries: Map[SummaryKey[K], InlineSummary[K]],
       depFor: (K, PackageName) => K
   ): Expr[K] = {
+    // One budget for the whole definition, spent in the order that loop
+    // reaches the calls: the arguments of a call before the call, and
+    // the calls in an inlined body after the call that brought them in.
+    // Those are charged here as well, so the limit that
+    // InlineBenefitModel.InlineBudget states holds for everything copied
+    // into this definition, however deep.
     var remainingInlineBudget =
-      InlineBenefitModel.definitionInlineBudget(exprWeight(expr))
+      InlineBenefitModel.InlineBudget.forDefinition(exprWeight(expr))
 
     def summaryKey(from: K, pack: PackageName, name: Bindable): SummaryKey[K] =
       SummaryKey(depFor(from, pack), pack, name)
@@ -478,8 +484,8 @@ object GlobalInlining {
                     if (args.tail.isEmpty && isIdentity(summary.lambda))
                       Some(args.head)
                     else
-                      shouldInline(summary, args, remainingInlineBudget).map { cost =>
-                        remainingInlineBudget = (remainingInlineBudget - cost).max(0)
+                      shouldInline(summary, args, remainingInlineBudget).map { paid =>
+                        remainingInlineBudget = paid
                         loop(inlineApplyArgs(summary.lambda, args))
                       }
                   }
@@ -492,11 +498,19 @@ object GlobalInlining {
     loop(expr)
   }
 
+  /** Whether to inline this call of the summarized function.
+    *
+    * @param remainingBudget
+    *   what the definition around the call can still spend
+    * @return
+    *   the budget that is left after paying for the call if it should be
+    *   inlined, and None if it should stay a call
+    */
   private def shouldInline[K](
       summary: LambdaSummary[K],
       args: NonEmptyList[Expr[K]],
-      remainingBudget: Int
-  ): Option[Int] = {
+      remainingBudget: InlineBenefitModel.InlineBudget
+  ): Option[InlineBenefitModel.InlineBudget] = {
     if (summary.exposesFreeMutableAnon) None
     else if (summary.arity != args.length) None
     else {
@@ -571,12 +585,8 @@ object GlobalInlining {
               .toVector
           )
 
-        val inlineCost = InlineBenefitModel.callInlineBudgetCost(callSummary)
-
-        if (
-          InlineBenefitModel.shouldInlineCall(callSummary) &&
-          (inlineCost <= remainingBudget)
-        ) Some(inlineCost)
+        if (InlineBenefitModel.shouldInlineCall(callSummary))
+          remainingBudget.pay(callSummary)
         else None
       }
     }
