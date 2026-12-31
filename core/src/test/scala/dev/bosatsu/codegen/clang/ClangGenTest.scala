@@ -842,6 +842,18 @@ main = set_in_range_ok
     assert(code.contains("->slots[0] = bsts_c_b_right0;"), code)
   }
 
+  test("the lifted key retains the number of slots even when they are unused") {
+    val main = ml"""
+      (fn [a b]
+        [(fn [x] x)
+         (fn [y] {:captures [a]} y)
+         (fn [z] {:captures [a b]} z)])
+    """
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 1, code)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_closure")), 2, code)
+  }
+
   test("a nested closure's capture selection distinguishes its enclosing functions") {
     val main = ml"""
       [(fn [a b] (fn [x] {:captures [a]} [slot-0 x]))
@@ -858,7 +870,15 @@ main = set_in_range_ok
     val main = ml"[(fn f [f] f) (fn g [x] x) (fn h [y] h)]"
     val code = renderMatchlessMain(main, Map.empty)
     assertEquals(staticUnaryFunctions(code).values.toSet.size, 2, code)
-    assert(code.contains("return bsts_c_b_f0;"), code)
+    assert(code.contains("return bsts_c_b_f1;"), code)
+  }
+
+  test("a repeated argument binds the last parameter when its code is shared") {
+    val main = ml"[(fn [x x] x) (fn [a b] b) (fn [a b] a)]"
+    val code = renderMatchlessMain(main, Map.empty)
+    assertEquals(code.linesIterator.count(_.startsWith("static BValue bsts_c_t_lambda")), 2, code)
+    assert(code.contains("(BValue bsts_c_b_x0, BValue bsts_c_b_x1)"), code)
+    assert(code.contains("return bsts_c_b_x1;"), code)
   }
 
   test("lifted lambdas keep distinct accessors for different enum families") {
