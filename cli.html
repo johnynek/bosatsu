@@ -279,6 +279,7 @@ Try
   <li><code>tool validate-graph</code> checks package groups and imported library scopes.</li>
   <li><code>tool compile-packages</code> compiles a group and writes its interface.</li>
   <li><code>tool emit-c</code> emits C from compiled packages.</li>
+  <li><code>tool emit-bundle</code> (**main**) writes a <a href="#write-a-matchless-bundle">Matchless bundle</a>  from a declared implementation graph. Pass <code>--manifest</code>, one or more  <code>--root-bundle FILE</code> or <code>--root-library NAME@VERSION</code> options and <code>--out FILE</code>.  Use <code>--main Package::binding</code> for named mains. Library roots supply exports  only. Group roots support discovery with <code>--main-type</code>, <code>--test-type</code> and  <code>--no-tests</code>. Add <code>--json</code> for the JSON projection.</li>
   <li><code>tool render-json</code> (**main**) renders JSON from compiled packages.</li>
   <li><code>tool assemble</code> builds a library from compiled packages and explicit dependencies.</li>
   <li><code>tool extract-iface</code> extracts an interface-only <code>.bosatsu_ifacelib</code>.</li>
