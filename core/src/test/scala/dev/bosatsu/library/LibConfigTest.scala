@@ -6,6 +6,7 @@ import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.{
   Bytes,
   CompileOptions,
+  EntryPoints,
   Identifier,
   Json,
   Kind,
@@ -48,6 +49,21 @@ class LibConfigTest extends munit.FunSuite {
       exports.map(iface),
       PackageMap.empty
     )
+  }
+
+  test("a configured or CLI selector alone can use a private type provider") {
+    val v = Version(1, 0, 0)
+    val api = typeCheckOne("package Host\nexport Check\ntype Check = Test\n")
+      .toMap(PackageName.parts("Host")).toIface
+    val dep = lib("host", v, Nil, Nil).copy(interfaces = List(api))
+    val selector = EntryPoints.parse("Host::Check").fold(msg => fail(msg), identity)
+    val conf = LibConfig.init(Name("app"), "repo", v)
+      .copy(private_deps = List(Library.dep("host", v)))
+    def check(config: LibConfig, extra: List[dev.bosatsu.rankn.Type]) =
+      config.validatePacks(None, Nil, List(dep), List(dep), Nil, extra)
+    assert(check(conf, Nil).isInvalid)
+    assert(check(conf.copy(test_types = Some(List(selector))), Nil).isValid)
+    assert(check(conf, List(selector)).isValid)
   }
 
   test("a major release preserves history without decoding obsolete packages") {
@@ -216,7 +232,7 @@ class LibConfigTest extends munit.FunSuite {
 
     def errors(next: Version, previous: Option[PreviousLibrary[Algo.Blake3]]) =
       LibConfig.init(old.name, "repo", next)
-        .validatePacks(previous, Nil, Nil, Nil, Nil)
+        .validatePacks(previous, Nil, Nil, Nil, Nil, Nil)
         .fold(_.toList, _ => fail(s"expected validation to reject $next"))
 
     val skipped = Version(1, 2, 5)
@@ -297,6 +313,8 @@ class LibConfigTest extends munit.FunSuite {
       all_packages = Nil,
       public_deps = depA :: Nil,
       private_deps = depB :: Nil,
+      test_types = None,
+      main_types = None,
       default_main = None
     )
 
@@ -305,7 +323,8 @@ class LibConfigTest extends munit.FunSuite {
       packs = Nil,
       deps = Nil,
       publicDepClosureLibs = List(libA, libB, libC, libD),
-      prevPublicDepLibs = Nil
+      prevPublicDepLibs = Nil,
+      extraEntryTypes = Nil
     )
 
     val dup = res match {
@@ -354,6 +373,8 @@ class LibConfigTest extends munit.FunSuite {
       all_packages = Nil,
       public_deps = Nil,
       private_deps = Nil,
+      test_types = None,
+      main_types = None,
       default_main = None
     )
 
@@ -362,7 +383,8 @@ class LibConfigTest extends munit.FunSuite {
       packs = List(predefPack, helloPack),
       deps = Nil,
       publicDepClosureLibs = Nil,
-      prevPublicDepLibs = Nil
+      prevPublicDepLibs = Nil,
+      extraEntryTypes = Nil
     )
 
     val extra = res match {
@@ -400,6 +422,16 @@ class LibConfigTest extends munit.FunSuite {
     assert(encoded.contains("doc_base_url"), encoded)
     val decoded = decodeConfig(encoded)
     assertEquals(decoded.docBaseUrl, conf.docBaseUrl)
+  }
+
+  test("entry types round-trip in priority order and retain explicit empty lists") {
+    val types = List("exists a. MyLib::Work[a]", "MyLib::Work[Bosatsu/Predef::Int]")
+      .map(input => EntryPoints.parse(input).fold(msg => fail(msg), identity))
+    val conf = LibConfig.init(Name("root"), "repo", Version(0, 0, 1))
+    assertEquals(decodeConfig(Json.Writer.write(conf).render).entryPoints, EntryPoints.default)
+    val configured = conf.copy(main_types = Some(types), test_types = Some(Nil))
+    val decoded = decodeConfig(Json.Writer.write(configured).render)
+    assertEquals(decoded.entryPoints, configured.entryPoints)
   }
 
   test("lib config default_main json round-trips via PackageName companion codecs") {
@@ -459,6 +491,8 @@ class LibConfigTest extends munit.FunSuite {
       all_packages = List(LibConfig.PackageFilter.Name(pack.name)),
       public_deps = Nil,
       private_deps = Nil,
+      test_types = None,
+      main_types = None,
       default_main = None,
       doc_base_url = Some("https://docs.example.com/root")
     )
@@ -510,6 +544,8 @@ class LibConfigTest extends munit.FunSuite {
       ),
       public_deps = Nil,
       private_deps = Nil,
+      test_types = None,
+      main_types = None,
       default_main = None
     )
 
@@ -518,7 +554,8 @@ class LibConfigTest extends munit.FunSuite {
       packs = List(basePack, userPack),
       deps = Nil,
       publicDepClosureLibs = Nil,
-      prevPublicDepLibs = Nil
+      prevPublicDepLibs = Nil,
+      extraEntryTypes = Nil
     )
 
     val err =

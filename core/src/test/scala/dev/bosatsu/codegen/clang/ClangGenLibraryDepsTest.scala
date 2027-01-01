@@ -441,7 +441,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(MixedCompilationSource.typeEnvForMember(mixed, one, exposureOnly).isDefined)
       assertEquals(ns.depFor(twoKey, api), secondKey)
       assertEquals(ns.depFor(crossKey, one), oneKey)
-      assertEquals(ns.mainValues(_.sameAs(Type.IntType)).keySet, Set(one, two, cross))
+      assertEquals(ns.mainValues(List(Type.IntType)).keySet, Set(one, two, cross))
       assertEquals(ns.testEntries.keySet, Set(one, two))
       assertEquals(ns.rootPackages.toList, List(one, two, cross).sorted)
       assertNotEquals(ns.identOf(firstKey, api), ns.identOf(secondKey, api))

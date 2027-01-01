@@ -3,7 +3,7 @@ package dev.bosatsu.codegen
 import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, MatchlessEdn, TreeShake}
 import cats.Show
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Package, PackageMap, PackageName}
+import dev.bosatsu.{EntryPoints, Identifier, Package, PackageMap, PackageName}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -60,30 +60,33 @@ trait CompilationNamespace[K] {
     }
   }
 
+  def entryPackages: PackageMap.Typed[Any]
+  protected def entryDependencies: List[Package.Interface] = Nil
+
+  lazy val entryScope: EntryPoints.Scope =
+    EntryPoints.forRoot(entryPackages, entryDependencies)
+
   def exportedValues(
       packageName: PackageName
-  ): Option[Map[Identifier.Bindable, Type]]
+  ): Option[Map[Identifier.Bindable, Type]] =
+    entryPackages.toMap.get(packageName).map(p => Package.exportedValues(p.exports))
   def exportedValueType(
       packageName: PackageName,
       bindable: Identifier.Bindable
   ): Option[Type] =
     exportedValues(packageName).flatMap(_.get(bindable))
-  def exportedTestEntry(
-      packageName: PackageName,
-      bindable: Identifier.Bindable
-  ): Option[Package.TestEntry[Any]]
-  def testEntries
-      : Map[PackageName, Either[Package.TestDiscoveryError, Package.TestEntry[
-        Any
-      ]]]
+  lazy val testEntries = entryPackages.testEntries
   def testValues: Map[PackageName, Identifier.Bindable] =
     testEntries.collect {
       case (pn, Right(Package.TestEntry.PlainTest(bindable, _, _))) =>
         (pn, bindable)
     }
-  def mainValues(
-      mainTypeFn: Type => Boolean
-  ): Map[PackageName, (Identifier.Bindable, Type)]
+  def mainValues(entries: List[Type]): Map[PackageName, (Identifier.Bindable, Type)] =
+    if (entries.isEmpty) Map.empty
+    else entryPackages.toMap.iterator.flatMap { case (pn, pack) =>
+      if (pn.isPredef) None else entryScope.main(pack, entries).map(pn -> _)
+    }.toMap
+
   def externals
       : SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]]
   def treeShake(roots: Set[(PackageName, Identifier)]): CompilationNamespace[K]

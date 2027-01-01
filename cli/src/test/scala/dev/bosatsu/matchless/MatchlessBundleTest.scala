@@ -3,7 +3,7 @@ package dev.bosatsu.matchless
 import _root_.bosatsu.{TypedAst => proto}
 import cats.data.{Chain, NonEmptyList}
 import dev.bosatsu.{
-  CompileOptions, EdnInterop, Externals, FfiCall, Identifier, Json, LocationMap,
+  CompileOptions, EdnInterop, EntryPoints, Externals, FfiCall, Identifier, Json, LocationMap,
   MemoryMain, Package, PackageMap, PackageName, Par, Parser, Predef,
   Test, Value
 }
@@ -218,6 +218,101 @@ class MatchlessBundleTest extends munit.FunSuite {
     assertEquals(program.mains.map(m => Value.VInt.unapply(m._2.value).get.intValue), List(3, 3))
   }
 
+  private val jobs =
+    """package Demo
+      |export Work(), first
+      |struct Work[a](item: a)
+      |first = Work(1)
+      |nightly = Work(42)
+      |last = "other"
+      |""".stripMargin
+  private val anyWork = "exists a. Demo::Work[a]"
+  private val intWork = "Demo::Work[Bosatsu/Predef::Int]"
+
+  test("subsumption keeps a private main and test and records the first matching entry") {
+    val options = List("--test-type", anyWork, "--main-type", anyWork, "--main-type", intWork)
+    val text = emit(jobs, options*).render(64)
+    EdnInterop.checkOneForm(text)
+    val data = parse(text)
+    val entry = read(EntryPoints.parse(anyWork))
+    val missing = intercept[munit.FailException](BundleReader.link[Unit](data, Externals.empty))
+    assert(missing.getMessage.contains("no test runner"))
+    val app = BundleReader.linkWith[Unit](data, Externals.empty, Map(
+      ShowEdn.encodeType(entry) -> { v =>
+        Test.Assertion(Value.VInt.unapply(v).exists(_.intValue == 42), "nightly")
+      }
+    ))
+    assertEquals(app.tests(PackageName.parts("Demo")).value, Test.Assertion(true, "nightly"))
+    assertEquals(app.mains.map(_._1.name.asString), List("nightly"))
+    assertEquals(app.mainTypes, List(Some(entry)))
+    assertEquals(app.definitions.size, 1)
+    val json = Json.parserFile.parseAll(emit(jobs, ("--json" :: options)*).render(80))
+      .fold(err => fail(err.toString), identity)
+    exact(read(ShowEdn.jsonToEdn(json)), data)
+    val named = emit(jobs, ("--main" :: "Demo::nightly" :: options)*)
+    exact(parse(named.render(64)), data)
+    val reversed = emit(jobs, "--main-type", intWork, "--main-type", anyWork)
+    val program = BundleReader.link[Unit](parse(reversed.render(80)), Externals.empty)
+    assertEquals(program.mainTypes, List(Some(read(EntryPoints.parse(intWork)))))
+  }
+
+  test("a sibling's alias selects a private value without a source import") {
+    val alias = "package Alias\nexport Count\ntype Count = Int\n"
+    def compile(src: String) = main.runWith(
+      List(Chain("Demo.bosatsu") -> src, Chain("Alias.bosatsu") -> alias), Nil, Nil
+    )(List("tool", "transpile", "--input", "Demo.bosatsu", "--input", "Alias.bosatsu",
+      "matchless", "-o", "out.edn", "--main-type", "Alias::Count"))
+    val source = "package Demo\nmain = 42\nlast = \"other\"\n"
+    compile(source).fold(throw _, identity) match {
+      case Output.TranspileOut(List((_, doc))) =>
+        val app = BundleReader.link[Unit](parse(doc.render(80)), Externals.empty)
+        assertEquals(app.mains.map(_._1.name.asString), List("main"))
+        assertEquals(app.mainTypes, List(Some(read(EntryPoints.parse("Alias::Count")))))
+      case _ => fail("expected one bundle")
+    }
+    val unused = compile(source.replace("main =", "unrelated = 3\nmain ="))
+    assert(unused.left.exists(_.getMessage.contains("unrelated")), unused)
+  }
+
+  test("Python dispatches a concrete value to the first subsuming evaluator") {
+    val descriptors = s"{$anyWork: Generic.run, $intWork: Specific.run}"
+    val result = main.runWith(
+      List(Chain("Demo.bosatsu") -> jobs, Chain("hosts") -> descriptors), Nil, Nil
+    )(List("tool", "transpile", "--input", "Demo.bosatsu", "python",
+      "--outdir", "out", "--evaluators", "hosts"))
+    result.fold(throw _, identity) match {
+      case Output.TranspileOut(files) =>
+        val code = files.map(_._2.render(100)).mkString("\n")
+        assert(code.contains("Generic") && !code.contains("Specific"), code.takeRight(600))
+      case _ => fail("expected python")
+    }
+  }
+
+  test("entry types must be visible, closed and well-kinded and a named main must fit") {
+    def rejected(why: String, args: String*): Unit = {
+      val result = command(demo, "transpile", (List("matchless", "-o", "app.edn") ++ args)*)
+      assert(result.left.exists(_.getMessage.contains(why)), result)
+    }
+    rejected("unknown type", "--main-type", "Missing::Work")
+    rejected("unbound variable", "--test-type", "Bosatsu/Predef::List[a]")
+    rejected("closed type", "--main-type", "?0")
+    rejected("closed type", "--test-type", "Bosatsu/Predef::List[$x$1]")
+    rejected("closed type", "--main-type", "Bosatsu/Predef::List[?e1]")
+    val typo = command(jobs, "transpile", "matchless", "--main-type", "Demo::Wrok", "-o", "app.edn")
+    assert(typo.left.exists(_.getMessage.contains("unknown type Demo::Wrok")), typo)
+    rejected("expected kind", "--main-type", "Bosatsu/Predef::List")
+    rejected("invalid type application", "--main-type", "Bosatsu/Predef::Int[Bosatsu/Predef::Int]")
+    rejected("Demo::answer", "--main", "Demo::answer", "--main-type", "Bosatsu/Predef::String")
+    rejected("excluded", "--test-type", "Bosatsu/Predef::String")
+  }
+
+  test("a plain test after a custom runner is an error") {
+    val src = jobs.replace("last = \"other\"", "last = Assertion(True, \"after\")")
+    val result = command(src, "transpile", "matchless", "--test-type", anyWork,
+      "--test-type", "Bosatsu/Predef::Test", "-o", "app.edn")
+    assert(result.left.exists(_.getMessage.contains("after")), result)
+  }
+
   test("invalid mains fail before writing a bundle") {
     List("Missing", "Demo::missing").foreach { arg =>
       val result = command(demo, "transpile", "matchless", "--main", arg, "-o", "app.edn")
@@ -248,7 +343,8 @@ class MatchlessBundleTest extends munit.FunSuite {
     def wrapper(name: String, v: Int): Lib = {
       val api = library("shared", v,
         s"""package Shared/Api
-           |export pick
+           |export pick, Check
+           |type Check = Test
            |def pick(xs: List[Int]) -> Int:
            |  loop xs:
            |    case []: $v
@@ -257,7 +353,8 @@ class MatchlessBundleTest extends munit.FunSuite {
       library(name, 1,
         s"""package $name
            |from Shared/Api import pick
-           |export callback
+           |export callback, Check
+           |type Check = Test
            |callback = pick
            |test = Assertion(False, "dependency test")
            |""".stripMargin, api)
@@ -269,18 +366,18 @@ class MatchlessBundleTest extends munit.FunSuite {
         |test = Assertion((left([]), right([])) matches (1, 2), "versions")
         |""".stripMargin, wrapper("Left", 1), wrapper("Right", 2))
 
-    def render(lib: Lib, json: Boolean) = Par.withEC {
+    def render(lib: Lib, entries: EntryPoints, json: Boolean) = Par.withEC {
       val args = MatchlessTranspiler.Arguments(
-        Nil, false, json, Chain("bundle.edn"), main.platformIO
+        Nil, entries, json, Chain("bundle.edn"), main.platformIO
       )
       MatchlessTranspiler.renderAll(lib, args).runA(MemoryMain.State.empty)
     }
-    val incomplete = render(root.copy(deps = root.deps.empty), json = false)
+    val incomplete = render(root.copy(deps = root.deps.empty), EntryPoints.default, json = false)
     assert(incomplete.left.exists(_.getMessage.contains("Left::callback")), incomplete)
-    val text = render(root, json = false).fold(throw _, identity).head._2.render(100)
+    val text = render(root, EntryPoints.default, json = false).fold(throw _, identity).head._2.render(100)
     EdnInterop.checkOneForm(text)
     val data = parse(text)
-    val jsonText = render(root, json = true).fold(throw _, identity).head._2.render(80)
+    val jsonText = render(root, EntryPoints.default, json = true).fold(throw _, identity).head._2.render(80)
     val json = Json.parserFile.parseAll(jsonText).fold(err => fail(err.toString), identity)
     exact(read(ShowEdn.jsonToEdn(json)), data)
     val program = BundleReader.link[LibraryIdentity](data, Predef.evalExternals)
@@ -289,5 +386,19 @@ class MatchlessBundleTest extends munit.FunSuite {
     assertEquals(program.definitions.keys.count(_.pack.asString == "Shared/Api"), 2)
     assert(!program.definitions.keys.exists(_.name.asString == "callback"), text)
     assert(text.contains("with-origins"), text)
+
+    // Both private versions export Check, but the root can name only a
+    // direct dependency's alias. The last call through Left was inlined,
+    // so the entry is the only reason to record this edge from the root.
+    def select(alias: String) =
+      render(root, EntryPoints(Some(List(read(EntryPoints.parse(alias)))), Nil), json = false)
+    val hidden = select("Shared/Api::Check")
+    assert(hidden.left.exists(_.getMessage.contains("unknown type Shared/Api::Check")), hidden)
+    val alias = select("Left::Check").fold(throw _, identity).head._2.render(100)
+    EdnInterop.checkOneForm(alias)
+    assert(alias.contains(""":deps {"Left" ["Left" "1.0.0"]}"""), alias)
+    val resolved = BundleReader.linkWith[LibraryIdentity](parse(alias), Predef.evalExternals,
+      Map(ShowEdn.encodeType(read(EntryPoints.parse("Left::Check"))) -> Test.fromValue))
+    assertEquals(resolved.tests(PackageName.parts("App")).value, Test.Assertion(true, "versions"))
   }
 }

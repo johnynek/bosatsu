@@ -12,7 +12,7 @@ import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.graph.{Dag, Toposort}
 import dev.bosatsu.library.{LibraryEvaluation, LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.{
-  ExportedName,
+  EntryPoints,
   Identifier,
   Kind,
   Package,
@@ -20,7 +20,6 @@ import dev.bosatsu.{
   PackageName,
   Par,
   Predef,
-  Referant,
   TypedExpr,
   Value,
   ValueToJson
@@ -559,34 +558,12 @@ private[bosatsu] object MixedCompilationSource {
 
     lazy val compiled = compileForEmission(emissionRoots)
 
-    private def loosePack(packageName: PackageName): Option[Package.Compiled] =
-      mixed.localImplementations.get(packageName)
+    lazy val entryPackages = PackageMap.fromIterable(mixed.localImplementations.valuesIterator.toList)
 
-    def exportedValues(
-        packageName: PackageName
-    ): Option[Map[Identifier.Bindable, Type]] =
-      loosePack(packageName).map { pack =>
-        pack.exports.iterator.collect {
-          case ExportedName.Binding(name, Referant.Value(tpe)) => name -> tpe
-        }.toMap
-      }
-
-    def exportedTestEntry(
-        packageName: PackageName,
-        bindable: Identifier.Bindable
-    ): Option[Package.TestEntry[Any]] =
-      loosePack(packageName).flatMap(Package.testEntryForBindable(_, bindable))
-
-    lazy val testEntries: Map[
-      PackageName,
-      Either[Package.TestDiscoveryError, Package.TestEntry[Any]]
-    ] =
-      PackageMap.fromIterable(mixed.localImplementations.valuesIterator.toList).testEntries
-
-    def mainValues(mainTypeFn: Type => Boolean): Map[PackageName, (Identifier.Bindable, Type)] =
-      mixed.localImplementations.iterator.flatMap { case (packageName, pack) =>
-        pack.lets.findLast { case (_, _, expression) => mainTypeFn(expression.getType) }
-          .map { case (name, _, expression) => packageName -> (name -> expression.getType) }
+    // Each loose member can see its own version of a library.
+    override def mainValues(entries: List[Type]): Map[PackageName, (Identifier.Bindable, Type)] =
+      mixed.localImplementations.iterator.flatMap { case (pn, pack) =>
+        EntryPoints.forPackage(pack).main(pack, entries).map(pn -> _)
       }.toMap
 
     lazy val externals: SortedMap[

@@ -9,6 +9,7 @@ import dev.bosatsu.{
   CollectionUtils,
   CompileOptions,
   Declaration,
+  EntryPoints,
   Expr,
   Identifier,
   Package,
@@ -428,76 +429,40 @@ object CompilerApi {
   private def replaySourceLintDiagnostics(
       pack: Package.Compiled,
       parsed: Package.Parsed,
+      roots: List[Identifier.Bindable],
+      onlyUnused: Boolean,
       includeTodoUsageWarnings: Boolean
   ): List[PackageError] = {
     // Cached compiled packages can drop the source-level statement/region
     // detail needed for unused-let replay, so reusing the parsed source here
     // keeps warm-cache warnings aligned with cold compiles.
     val sourceImports = pack.imports
-    val roots =
-      Package.testRootBindables(pack).toList ::: Package
-        .mainValue(pack)
-        .map(_._1)
-        .toList
     val resolvedImports =
       sourceImports.map(imp => imp.copy(pack = imp.pack.name))
 
-    SourceConverter
-      .toProgram(
-        parsed.name,
-        resolvedImports,
-        parsed.program
-      ) match {
-      case Ior.Left(_)         =>
-        Nil
-      case Ior.Right(program0) =>
-        (
-          PackageCustoms
-            .exposesDiagnostics(
-              pack,
-              parsed.exports,
-              parsed.exposes
-            ) :::
-          PackageCustoms.lintDiagnosticsFromSource(
-            pack.name,
-            roots,
-            sourceImports,
-            parsed.exports,
-            program0
-          ) :::
-            (if (includeTodoUsageWarnings)
-               PackageCustoms.todoUsageLintFromSource(pack.name, program0)
-             else Nil) :::
-            replayUnusedLets(parsed.name, program0.lets)
-        ).filter(PackageError.isPostponable)
-      case Ior.Both(_, program0) =>
-        (
-          PackageCustoms
-            .exposesDiagnostics(
-              pack,
-              parsed.exports,
-              parsed.exposes
-            ) :::
-          PackageCustoms.lintDiagnosticsFromSource(
-            pack.name,
-            roots,
-            sourceImports,
-            parsed.exports,
-            program0
-          ) :::
-            (if (includeTodoUsageWarnings)
-               PackageCustoms.todoUsageLintFromSource(pack.name, program0)
-             else Nil) :::
-            replayUnusedLets(parsed.name, program0.lets)
-        ).filter(PackageError.isPostponable)
-    }
+    SourceConverter.toProgram(parsed.name, resolvedImports, parsed.program)
+      .toOption.toList.flatMap { program =>
+        if (onlyUnused)
+          PackageCustoms.unusedLetsFromSource(pack.name, roots, parsed.exports, program)
+        else {
+          val todo =
+            if (includeTodoUsageWarnings) PackageCustoms.todoUsageLintFromSource(pack.name, program)
+            else Nil
+          (PackageCustoms.exposesDiagnostics(pack, parsed.exports, parsed.exposes) :::
+            PackageCustoms.lintDiagnosticsFromSource(
+              pack.name, roots, sourceImports, parsed.exports, program
+            ) ::: todo ::: replayUnusedLets(parsed.name, program.lets))
+            .filter(PackageError.isPostponable)
+        }
+      }
   }
 
   private def replayLintDiagnostics[IO[_], Path](
       platformIO: PlatformIO[IO, Path],
       sourceFiles: NonEmptyList[PackageResolver.SourceFile[IO, Path]],
       packs: PackageMap.Compiled,
-      allowedPackages: Set[PackageName],
+      roots: Map[PackageName, List[Identifier.Bindable]],
+      onlyUnused: Boolean,
       includeTodoUsageWarnings: Boolean,
       errColor: Colorize
   ): IO[List[PackageError]] = {
@@ -506,7 +471,6 @@ object CompilerApi {
     val packMap = packs.toMap
 
     sourceFiles.toList
-      .filter(sf => allowedPackages(sf.packageName))
       .traverse { sourceFile =>
         packMap.get(sourceFile.packageName) match {
           case None       =>
@@ -514,10 +478,13 @@ object CompilerApi {
           case Some(pack) =>
             sourceFile.loadParsed
               .flatMap(parsed0 => fromParse(platformIO, parsed0, errColor))
-              .map(parsed =>
-                  replaySourceLintDiagnostics(pack, parsed, includeTodoUsageWarnings) :::
-                  replayTypedLintDiagnostics(pack)
-              )
+              .map { parsed =>
+                val lint = replaySourceLintDiagnostics(
+                  pack, parsed, roots(pack.name), onlyUnused, includeTodoUsageWarnings
+                )
+                if (onlyUnused) lint
+                else lint ::: replayTypedLintDiagnostics(pack)
+              }
         }
       }
       .map(_.flatten)
@@ -654,7 +621,6 @@ object CompilerApi {
       _ <- cache.statsSnapshot.traverse_(platformIO.println)
       sourceMap = PackageMap.buildSourceMapFromSources(sources)
       pathToName = sourceFiles.map(source => (source.path, source.packageName))
-      sourcePackageNames = pathToName.iterator.map(_._2).toSet
       // Only the built-in type-check predef should trigger the warn-only todo
       // lint. An explicit `Bosatsu/Predef` interface can define its own `todo`.
       includeTodoUsageWarnings =
@@ -672,22 +638,41 @@ object CompilerApi {
       partitionedDiagnostics = partitionDiagnostics(compileDiagnostics)
       hardDiagnostics0 = partitionedDiagnostics.errors
       compileLintDiagnostics = partitionedDiagnostics.postponable
-      replayedLintDiagnostics <-
-        compiled match {
-          case Some(_) if !replaySuccessfulLint =>
-            moduleIOMonad.pure(Nil)
-          case Some(packs) =>
-            replayLintDiagnostics(
-              platformIO,
-              sourceFiles,
-              packs,
-              sourcePackageNames,
-              includeTodoUsageWarnings,
-              errColor
-            )
-          case _ =>
-            moduleIOMonad.pure(Nil)
-        }
+      // Configured entries may mention an alias in an unrelated package.
+      // Select against the whole root, then use the same bindings for lint
+      // and pruning. Cache the package before this build-specific step.
+      scopedPacks = compiled.map(packs => (packs, EntryPoints.forRoot(packs, ifs)))
+      // Don't feed an open or ill-kinded type to proof search, and don't
+      // hide a misspelled entry behind an unused-binding diagnostic.
+      _ <- scopedPacks.traverse_ { case (_, scope) =>
+        if (hardDiagnostics0.nonEmpty) moduleIOMonad.unit
+        else moduleIOMonad.fromEither(
+          scope.validate(compileOptions.retainedEntries.flatMap(_.configured))
+            .leftMap(CliException.Basic(_))
+        )
+      }
+      (replayedLintDiagnostics, finished) <- scopedPacks match {
+        case Some((packs, scope)) if replaySuccessfulLint || compileOptions.deferUnused =>
+          val roots = packs.toMap.map { case (pn, pack) =>
+            val extra =
+              if (hardDiagnostics0.nonEmpty || pn.isPredef) Nil
+              else compileOptions.retainedEntries.flatMap(_.extraRoots(pack, scope))
+            pn -> (extra ::: Package.defaultRoots(pack))
+          }
+          replayLintDiagnostics(
+            platformIO, sourceFiles, packs, roots, !replaySuccessfulLint,
+            includeTodoUsageWarnings, errColor
+          ).map { diagnostics =>
+            val pruned =
+              if (compileOptions.deferUnused && compileOptions.enables(CompileOptions.TypedPass.DiscardUnused))
+                PackageMap(packs.toMap.map { case (pn, pack) =>
+                  pn -> Package.discardUnused(pack, roots(pn))
+                })
+              else packs
+            (diagnostics, Option(pruned))
+          }
+        case _ => moduleIOMonad.pure((List.empty[PackageError], compiled))
+      }
       lintDiagnostics =
         dedupeDiagnostics(
           sourceMap,
@@ -699,7 +684,7 @@ object CompilerApi {
           dedupeDiagnostics(sourceMap, compileDiagnostics)
         else lintDiagnostics
     } yield TypeCheckDiagnostics(
-      packages = compiled,
+      packages = finished,
       scopedDependencies = scopedDependencies,
       sourcePaths = pathToName,
       sourceMap = sourceMap,

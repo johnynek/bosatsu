@@ -1013,20 +1013,7 @@ main = before_astral
         Unit
       ]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, dev.bosatsu.rankn.Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[dev.bosatsu.Package.TestEntry[Any]] =
-        None
-      val testEntries = Map.empty
-      def mainValues(
-          mainTypeFn: dev.bosatsu.rankn.Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, dev.bosatsu.rankn.Type)] =
-        Map.empty
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
       val externals = scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)
@@ -1125,20 +1112,7 @@ main = classify_char
         Unit
       ]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, dev.bosatsu.rankn.Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[dev.bosatsu.Package.TestEntry[Any]] =
-        None
-      val testEntries = Map.empty
-      def mainValues(
-          mainTypeFn: dev.bosatsu.rankn.Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, dev.bosatsu.rankn.Type)] =
-        Map.empty
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
       val externals = scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)

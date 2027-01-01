@@ -117,18 +117,41 @@ explicit source files.
 ./bosatsu tool transpile --input_dir src/MyLib matchless --main MyLib/Delivery::quote -o delivery.edn
 ```
 
-Both commands discover `Test` and `ProgTest` values. The library command
+By default both commands discover `Test` and `ProgTest` values. The library command
 selects tests from the root library. The file command selects tests from
 the source inputs, as `tool test` does. Packages supplied by `--include`
 and library dependencies can provide code without adding tests.
 Use `--no-tests` to omit all tests.
 
-Repeat `--main` to select several values of any type. As with
+Repeat `--main` to select several values. As with
 `eval`, a package selects its final value and `Pkg::name` selects an
-export, the selected test or the final value. Without `--main`, `bundle`
+export, the selected test or the final value. Without `--main` or main types, `bundle`
 uses the library's `default_main` if set. The file command has no default
 main. Use `--output` (or `-o`) to name the file and `--json` for the same
 JSON projection as `show`.
+
+Use `--main-type` and `--test-type` to select values by type. Each option
+takes a closed type with fully qualified names. A value qualifies if its
+type is a subtype of the entry type. For example, a runner that accepts
+any `Work` can take a `Work[String, Int]`.
+
+```sh
+./bosatsu bundle --main-type 'exists e, a. MyLib/Work::Work[e, a]' \
+  --test-type Bosatsu/Predef::Test --test-type MyLib/Work::Check -o work.edn
+```
+
+Repeat an option in order of preference. The bundle records the first
+matching entry for each selected value. Each list replaces the corresponding
+[library setting](project_configuration.html#entry-point-and-documentation).
+
+- With main types, each source package contributes its last matching
+  binding, if any. Automatic discovery skips the compiler's embedded
+  Predef. Explicit mains must also match. Without main types, a named
+  main can have any type.
+- A test list replaces both defaults. Include the standard tests you use
+  or discovery reports an excluded test. The last matching test other
+  than a plain `Test` takes precedence. A plain `Test` after it is an error.
+  With only plain tests, the last one wins. Use `--no-tests` to skip discovery.
 
 The file is a single `(bundle …)` form. Its `:tests` and `:mains` name
 entry points. Each origin in `:origins` holds the same

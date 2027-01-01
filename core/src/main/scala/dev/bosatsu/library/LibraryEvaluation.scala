@@ -16,6 +16,7 @@ import dev.bosatsu.hashing.Algo
 import dev.bosatsu.rankn.{DefinedType, Type}
 import dev.bosatsu.tool.CliException
 import dev.bosatsu.{
+  EntryPoints,
   Externals,
   FfiCall,
   Identifier,
@@ -209,6 +210,11 @@ case class LibraryEvaluation[K] private (
   ): Either[Throwable, K] =
     selectScopeForEither(pn).leftMap(_.toException)
 
+  def isProgMain(scope: K, pn: PackageName, tpe: Type): Boolean =
+    packageInScope(scope, pn).exists(pack =>
+      EntryPoints.forPackage(pack).accepts(tpe, Type.ProgMainType)
+    )
+
   def evaluateMainEither(
       pn: PackageName
   ): Either[LookupError, (K, Eval[Value], Type)] =
@@ -266,7 +272,9 @@ case class LibraryEvaluation[K] private (
             if (pack.externalDefs.contains(name)) LookupError.Unavailable.External
             else
               pack.lets.findLast(_._1 == name) match {
-                case Some((_, _, expr)) => LookupError.Unavailable.Private(expr.getType)
+                case Some((_, _, expr)) =>
+                  val test = EntryPoints.forPackage(pack).first(expr.getType, EntryPoints.standardTests)
+                  LookupError.Unavailable.Private(test)
                 case None               => LookupError.Unavailable.Missing
               },
             // The file renderer reports the lookup error directly. The
@@ -490,7 +498,7 @@ object LibraryEvaluation {
     }
     enum Unavailable derives CanEqual {
       case Missing, External
-      case Private(tpe: Type)
+      case Private(test: Option[Type])
     }
     final case class ValueNotFound(
         pn: PackageName,
@@ -510,11 +518,11 @@ object LibraryEvaluation {
               s"Check the spelling. If $local is a private helper, optimization may have removed it.\n$hint"
           case Unavailable.External =>
             s"external $target is private. Export $local to select it with $command."
-          case Unavailable.Private(tpe) =>
+          case Unavailable.Private(test) =>
             val guidance =
-              if (tpe.sameAs(Type.ProgTestType))
+              if (test.contains(Type.ProgTestType))
                 s"$hint\nTo select $local as the package test, place it after all other Test and ProgTest values."
-              else if (tpe.sameAs(Type.TestType))
+              else if (test.contains(Type.TestType))
                 // Moving a plain Test to the end would break discovery if
                 // the package also defines a ProgTest.
                 s"Export $local to select it directly. The last Test is also selectable when the package has no ProgTest."

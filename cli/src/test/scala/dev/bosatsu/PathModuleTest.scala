@@ -3,6 +3,7 @@ package dev.bosatsu
 import java.nio.file.{Files, Path}
 import java.util.Comparator
 import dev.bosatsu.library.LibraryIdentity
+import dev.bosatsu.rankn.Type
 import dev.bosatsu.matchless.{BundleReader, MatchlessEdnLaws}
 import dev.bosatsu.tool.{ExitCode => ToolExitCode, Output, ShowEdn}
 import scala.concurrent.duration._
@@ -254,6 +255,102 @@ class PathModuleTest extends munit.FunSuite {
       val program = bundle("--main", "MyLib/Foo::main")
       assertEquals(program.mains.map(_._1.name.asString), List("main"))
       assertEquals(Value.VInt.unapply(program.mains.head._2.value).map(_.intValue), Some(42))
+    }
+  }
+
+  test("bundle entry type flags override library configuration") {
+    withLibraryRepo { repo =>
+      val conf = repo.resolve("src/core_alpha_conf.json")
+      val config = Json.parserFile.parseAll(Files.readString(conf)) match {
+        case Right(Json.JObject(items)) =>
+          Json.JObject(List(
+            "main_types" -> Json.JArray(Vector(Json.JString("Bosatsu/Predef::Int"))),
+            "test_types" -> Json.JArray(Vector(Json.JString("Bosatsu/Prog::Main")))
+          ) ::: items)
+        case _ => fail("expected a library configuration")
+      }
+      writeFile(conf, config.render)
+      val out = repo.resolve("app.edn")
+      def bundle(args: String*): String = {
+        val cmd = List("bundle", "--repo_root", repo.toString, "-o", out.toString)
+        assertEquals(runAndReport((cmd ++ args)*), ToolExitCode.Success)
+        Files.readString(out)
+      }
+      val text = bundle()
+      EdnInterop.checkOneForm(text)
+      val configured = BundleReader.linkWith[LibraryIdentity](
+        MatchlessEdnLaws.parse(text), Predef.evalExternals,
+        Map(ShowEdn.encodeType(Type.ProgMainType) -> (_ => Test.Assertion(true, "custom runner")))
+      )
+      assertEquals(configured.tests(PackageName.parts("MyLib", "Foo")).value,
+        Test.Assertion(true, "custom runner"))
+      assertEquals(configured.mainTypes, List(Some(Type.IntType)))
+      val overridden = bundle("--no-tests", "--main-type", "Bosatsu/Prog::Main")
+      val app = BundleReader.link[LibraryIdentity](MatchlessEdnLaws.parse(overridden), Predef.evalExternals)
+      assertEquals(app.mainTypes, List(Some(Type.ProgMainType)))
+      assertEquals(app.mains.map(_._1.name.asString), List("runner"))
+      assert(app.tests.isEmpty)
+
+      val broad = bundle("--no-tests", "--main-type", "exists a. a")
+      val all = BundleReader.link[LibraryIdentity](MatchlessEdnLaws.parse(broad), Predef.evalExternals)
+      assertEquals(all.mains.map(_._1.pack.asString).sorted, List("Bosatsu/Prog", "MyLib/Foo"))
+    }
+  }
+
+  test("--no-tests leaves configured private tests valid on a warm and a cold cache") {
+    withLibraryRepo { repo =>
+      val src = repo.resolve("src")
+      writeFile(src.resolve("MyLib/Foo.bosatsu"),
+        """package MyLib/Foo
+          |struct Check[a](item: a)
+          |nightly = Check(42)
+          |last = "other"
+          |""".stripMargin)
+      val conf = src.resolve("core_alpha_conf.json")
+      val config = Json.parserFile.parseAll(Files.readString(conf)) match {
+        case Right(Json.JObject(items)) =>
+          Json.JObject(("test_types" -> Json.JArray(Vector(
+            Json.JString("exists a. MyLib/Foo::Check[a]")))) :: items)
+        case _ => fail("expected a library configuration")
+      }
+      writeFile(conf, config.render)
+      val out = repo.resolve("app.edn")
+      def bundle(flags: String*): String = {
+        val cmd = List("bundle", "--repo_root", repo.toString, "-o", out.toString)
+        assertEquals(runAndReport((cmd ++ flags)*), ToolExitCode.Success)
+        Files.readString(out)
+      }
+      assert(!bundle("--no-tests").contains("nightly"))
+      assert(bundle().contains("nightly"))
+      assert(!bundle("--no-tests").contains("nightly"))
+    }
+  }
+
+  test("eval and native generation accept aliases for Main and exported Test") {
+    withLibraryRepo { repo =>
+      writeFile(repo.resolve("src/MyLib/Foo.bosatsu"),
+        """package MyLib/Foo
+          |from Bosatsu/Prog import Main, pure
+          |export check, Check, Command, runner
+          |exposes Bosatsu/Prog
+          |type Command = Main
+          |type Check = Test
+          |runner: Command = Main(_ -> pure(0))
+          |check: Check = Assertion(True, "ok")
+          |""".stripMargin)
+      val inputs = List("--input_all_subdir", repo.resolve("src").toString)
+      val runner = List("--run", "--main", "MyLib/Foo::runner")
+      assertEquals(runAndReport((List("tool", "eval") ::: inputs ::: runner)*), ToolExitCode.Success)
+      assertEquals(runAndReport((List("eval", "--repo_root", repo.toString) ::: runner)*), ToolExitCode.Success)
+      def generate(mode: String*): String = {
+        val out = repo.resolve("out.c")
+        val args = List("tool", "transpile") ::: inputs ::: List("c", "--outdir", repo.toString,
+          "--output", out.toString) ::: mode.toList
+        assertEquals(runAndReport(args*), ToolExitCode.Success)
+        Files.readString(out)
+      }
+      assert(generate("--main", "MyLib/Foo").contains("bsts_Bosatsu_Prog_run_main"))
+      assert(generate("--test", "--value", "MyLib/Foo::check").contains("bsts_test_run("))
     }
   }
 

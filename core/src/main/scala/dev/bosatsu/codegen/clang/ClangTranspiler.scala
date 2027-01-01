@@ -6,14 +6,14 @@ import com.monovore.decline.{Argument, Opts}
 import java.util.regex.{Pattern => RegexPat}
 import dev.bosatsu.codegen.{Transpiler, CompilationNamespace}
 import dev.bosatsu.{
+  EntryPoints,
   Identifier,
   Json,
   NameSuggestion,
   Package,
   PackageName,
   Par,
-  PlatformIO,
-  ReservedPackage
+  PlatformIO
 }
 import dev.bosatsu.tool.{CliException, ExitCode}
 import dev.bosatsu.rankn.Type
@@ -102,20 +102,19 @@ case object ClangTranspiler extends Transpiler {
       def filterRegexes: NonEmptyList[String] = selection.filterRegexes
 
       def values[K](
-          ns: CompilationNamespace[K]
+          ns: CompilationNamespace[K],
+          entries: List[Type]
       ): Either[Exception & CliException, List[(
         PackageName,
         Package.TestEntry[Any]
       )]] =
         selection match {
           case Test.SelectionMode.ByFilter(_, filter) =>
-            val filtered = (filter match {
-              case None =>
-                ns.testEntries.toList
-              case Some(k) =>
-                ns.testEntries.iterator.filter { case (p, _) => k(p) }.toList
-            }).sortBy(_._1)
-
+            val filtered = ns.entryPackages.toMap.iterator.flatMap { case (pn, pack) =>
+              if (!pn.isPredef && filter.forall(_(pn)))
+                ns.entryScope.builtinTest(pack, entries).sequence.map(pn -> _)
+              else None
+            }.toList
             discoveredTests(filtered)
           case Test.SelectionMode.ByValue(packageName, bindable) =>
             val knownPacks = ns.rootPackages.toList.sorted
@@ -129,7 +128,9 @@ case object ClangTranspiler extends Transpiler {
               )
             } else {
               val exported = ns.exportedValues(packageName).getOrElse(Map.empty)
-              val exportedTestValues = exported.iterator.collect {
+              def isTestValueType(tpe: Type): Boolean =
+                ns.entryScope.first(tpe, entries).nonEmpty
+              lazy val exportedTestValues = exported.iterator.collect {
                 case (name, tpe) if isTestValueType(tpe) => name
               }.toList
               exported.get(bindable) match {
@@ -139,7 +140,7 @@ case object ClangTranspiler extends Transpiler {
                       InvalidTestValueSelection(
                         packageName,
                         bindable,
-                        noExportedTestValuesMsg(packageName, bindable)
+                        noExportedTestValuesMsg(packageName, bindable, entries)
                       )
                     )
                   } else {
@@ -161,13 +162,19 @@ case object ClangTranspiler extends Transpiler {
                     InvalidTestValueSelection(
                       packageName,
                       bindable,
-                      exportedValueNotTestMsg(packageName, bindable, tpe)
+                      exportedValueNotTestMsg(packageName, bindable, tpe, entries)
                     )
                   )
                 case Some(_) =>
-                  ns.exportedTestEntry(packageName, bindable) match {
-                    case Some(entry) =>
-                      Right((packageName, entry) :: Nil)
+                  val scope = ns.entryScope
+                  val selected = ns.entryPackages.toMap.get(packageName)
+                    .flatMap(scope.namedTest(_, bindable, entries))
+                  selected match {
+                    case Some(value) =>
+                      scope.builtin(value).map(entry => (packageName, entry) :: Nil).toRight(
+                        InvalidTestValueSelection(packageName, bindable,
+                          s"no built-in test runner for ${EntryPoints.render(value.entry)}")
+                      )
                     case None        =>
                       Left(
                         InvalidTestValueSelection(
@@ -447,6 +454,7 @@ case object ClangTranspiler extends Transpiler {
 
   case class Arguments[F[_], P](
       mode: Mode[F],
+      entries: EntryPoints,
       emit: EmitMode,
       generateExternals: GenExternalsMode,
       specializeIntLoops: Boolean,
@@ -455,6 +463,13 @@ case object ClangTranspiler extends Transpiler {
       platformIO: PlatformIO[F, P]
   )
   type Args[F[_], P] = Arguments[F, P]
+
+  def entryPoints[F[_], P](args: Arguments[F, P]): EntryPoints =
+    args.mode match {
+      case Mode.Main(_) if args.entries.mainTypes.isEmpty =>
+        args.entries.copy(configuredMains = None)
+      case _ => args.entries
+    }
 
   def justOptsGivenModeOutput[F[_], M, P](
       modeOutOpts: Opts[M],
@@ -473,7 +488,7 @@ case object ClangTranspiler extends Transpiler {
         mOut,
         Transpiler.optioned(this) {
           val (m, out) = extract(mOut)
-          Arguments(m, e, g, intLoops, out, outDir, platformIO)
+          Arguments(m, EntryPoints.default, e, g, intLoops, out, outDir, platformIO)
         }
       )
     }
@@ -490,12 +505,12 @@ case object ClangTranspiler extends Transpiler {
 
   def opts[F[_], P](
       platformIO: PlatformIO[F, P]
-  ): Opts[Transpiler.Optioned[F, P]] =
+  ): Opts[F[Transpiler.Optioned[F, P]]] =
     Opts.subcommand("c", "generate c code") {
       justOptsGivenMode(
         Mode.opts[F](using platformIO.moduleIOMonad),
         platformIO
-      )(m => m).map(_._2)
+      )(m => m).map(pair => platformIO.moduleIOMonad.pure(pair._2))
     }
 
   private def spacePackList(ps: Iterable[PackageName]): Doc =
@@ -612,14 +627,19 @@ case object ClangTranspiler extends Transpiler {
     )
   }
 
+  private def expectedTests(entries: List[Type]): String =
+    if (entries.isEmpty) "Test discovery is disabled."
+    else s"Expected ${entries.map(EntryPoints.render).mkString(" or ")}."
+
   private def noExportedTestValuesMsg(
       packageName: PackageName,
-      bindable: Identifier.Bindable
+      bindable: Identifier.Bindable,
+      entries: List[Type]
   ): String =
     invalidTestValueMsg(
       packageName,
       bindable,
-      s"${packageName.asString} has no exported test values. Export a value with type Bosatsu/Predef::Test or Bosatsu/Prog::ProgTest."
+      s"${packageName.asString} has no exported test values. ${expectedTests(entries)}"
     )
 
   private def testValueNotExportedMsg(
@@ -640,13 +660,14 @@ case object ClangTranspiler extends Transpiler {
   private def exportedValueNotTestMsg(
       packageName: PackageName,
       bindable: Identifier.Bindable,
-      tpe: Type
+      tpe: Type,
+      entries: List[Type]
   ): String = {
-    val actualType = Type.fullyResolvedDocument.document(tpe).render(80)
+    val actualType = EntryPoints.render(tpe)
     invalidTestValueMsg(
       packageName,
       bindable,
-      s"exported value is not a test value. Expected Bosatsu/Predef::Test or Bosatsu/Prog::ProgTest, found: $actualType"
+      s"exported value is not a test value. ${expectedTests(entries)} Found $actualType."
     )
   }
 
@@ -659,9 +680,6 @@ case object ClangTranspiler extends Transpiler {
       bindable,
       "exported value is not a top-level test value in this package."
     )
-
-  private def isTestValueType(tpe: Type): Boolean =
-    tpe.sameAs(Type.TestType) || tpe.sameAs(Type.ProgTestType)
 
   // The message is the error text: a caller with no error stream, such as
   // the memory platform, shows the message.
@@ -751,27 +769,7 @@ case object ClangTranspiler extends Transpiler {
     def exitCode: ExitCode = ExitCode.Error
   }
 
-  /** given the type (and possible the value) we return a C function name that
-    * takes this value and the C args and returns an exit code which the main
-    * function can return:
-    *
-    * int run_main(BValue main_value, int argc, char** args)
-    */
-  def validMain(tpe: Type): Either[String, Code.Ident] = {
-    val ProgMain =
-      Type.Const.Defined(
-        ReservedPackage.Prog.name,
-        ReservedPackage.Prog.typeName("Main")
-      )
-    tpe match {
-      case Type.TyConst(ProgMain) =>
-        Right(RuntimeIdent("bsts_Bosatsu_Prog_run_main"))
-      case notMain =>
-        Left(
-          s"unknown type for main: ${Type.fullyResolvedDocument.document(notMain).render(80)}"
-        )
-    }
-  }
+  val mainRunner: Code.Ident = RuntimeIdent("bsts_Bosatsu_Prog_run_main")
 
   def renderAll[F[_], P, S](
       ns: CompilationNamespace[S],
@@ -779,7 +777,18 @@ case object ClangTranspiler extends Transpiler {
   )(implicit ec: Par.EC): F[List[(P, Doc)]] = {
     import args.platformIO._
 
-    // we have to render the code in sorted order
+    val entries = args.entries
+    val configured = args.mode match {
+      case Mode.Main(_)       => entries.mainTypes
+      case Mode.Test(_, _, _) => entries.testTypes.toList.flatten
+    }
+    // A user-defined entry selects a binding, but the native runtime can
+    // only execute entries compatible with its own runners.
+    ns.entryScope.validate(configured) match {
+      case Left(message) => return moduleIOMonad.raiseError(CliException.Basic(message))
+      case Right(())     => ()
+    }
+
     NonEmptyList.fromList(ns.topoSort.loopNodes) match {
       case Some(loop) => moduleIOMonad.raiseError(CircularPackagesFound(loop))
       case None       =>
@@ -787,36 +796,28 @@ case object ClangTranspiler extends Transpiler {
           args.mode match {
             case Mode.Main(fp) =>
               fp.flatMap { p =>
-                val mains = ns.mainValues(validMain(_).isRight)
+                val mainTypes = entryPoints(args).mainTypes
+                val mains = ns.mainValues(mainTypes)
                 (mains.get(p) match {
-                  case Some((b, t)) =>
-                    validMain(t) match {
-                      case Right(mainRun) =>
-                        val ns1 = args.emit(ns, Set((p, b)))
-                        val clangGen = new ClangGen(ns1, args.specializeIntLoops)
-                        moduleIOMonad.pure(
-                          clangGen
-                            .renderMain(p, b, mainRun)
-                            .map((_, moduleIOMonad.unit))
-                        )
-                      case Left(invalid) =>
-                        moduleIOMonad
-                          .raiseError[Either[ClangGen.Error, (Doc, F[Unit])]](
-                            InvalidMainValue(
-                              p,
-                              invalidMainPackMsg(p, invalid)
-                            )
-                          )
-                    }
+                  case Some((_, entry)) if !ns.entryScope.accepts(entry, Type.ProgMainType) =>
+                    moduleIOMonad.raiseError(InvalidMainValue(p, invalidMainPackMsg(p,
+                      s"no native runner for ${EntryPoints.render(entry)}, expected Bosatsu/Prog::Main")))
+                  case Some((b, _)) =>
+                    val ns1 = args.emit(ns, Set((p, b)))
+                    val clangGen = new ClangGen(ns1, args.specializeIntLoops)
+                    moduleIOMonad.pure(
+                      clangGen.renderMain(p, b, mainRunner).map((_, moduleIOMonad.unit))
+                    )
                   case None =>
                     val knownPacks = ns.rootPackages.toList.sorted
 
+                    val expected = mainTypes.map(EntryPoints.render).mkString(" or ")
                     val mainPacks = mains.keys.toList.sorted
                     val mainMsg =
                       if (mainPacks.nonEmpty) {
                         s"packages with valid main: ${mainPacks.map(_.asString).mkString(", ")}"
                       } else {
-                        "no packages contain a value of type Bosatsu/Prog::Main"
+                        s"no packages contain a value of type $expected"
                       }
 
                     val message =
@@ -825,7 +826,7 @@ case object ClangTranspiler extends Transpiler {
                       } else {
                         invalidMainPackMsg(
                           p,
-                          s"no value of type Bosatsu/Prog::Main in ${p.asString}. $mainMsg"
+                          s"no value of type $expected in ${p.asString}. $mainMsg"
                         )
                       }
                     moduleIOMonad
@@ -835,7 +836,7 @@ case object ClangTranspiler extends Transpiler {
                 })
               }
             case test @ Mode.Test(_, execute, quiet) =>
-              test.values(ns) match {
+              test.values(ns, entries.tests) match {
                 case Left(err) =>
                   moduleIOMonad.raiseError(err)
                 case Right(tvs)   =>

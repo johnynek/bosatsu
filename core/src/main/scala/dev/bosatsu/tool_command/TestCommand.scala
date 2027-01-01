@@ -2,7 +2,7 @@ package dev.bosatsu.tool_command
 
 import cats.syntax.all._
 import com.monovore.decline.Opts
-import dev.bosatsu.{LocationMap, PackageName, PlatformIO, Predef}
+import dev.bosatsu.{CompileOptions, LocationMap, PackageName, PlatformIO, Predef}
 import dev.bosatsu.library.LibraryEvaluation
 import dev.bosatsu.tool.{CliException, CommonOpts, Output}
 
@@ -51,6 +51,7 @@ object TestCommand {
               publicDependencies,
               privateDependencies,
               compileCacheDirOpt,
+              CompileOptions.Default,
               "test",
               testPacks,
               errColor

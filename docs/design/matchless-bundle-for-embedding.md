@@ -1,9 +1,9 @@
 # A Matchless bundle for embedding Bosatsu
 
 **Status** The [bundle commands](../src/main/paradox/cli.md#write-a-matchless-bundle)
-and the JVM reader in the compiler tests implement the first step.
-The remaining steps, including configurable entry types and selection by
-subsumption, are proposals. The format builds on the
+and the JVM reader in the compiler tests implement the first two steps,
+including configurable entry types and selection by subsumption.
+The remaining steps are proposals. The format builds on the
 [Matchless EDN codec](matchless-edn.md).
 
 Emit the tests and chosen values of a whole build as one EDN file of
@@ -94,7 +94,7 @@ written in `my_app` and is defined in `my_lib`.
 
 The bundle groups those forms by library. It records where each library
 finds packages defined elsewhere and which values are entry points.
-The example uses the proposed `--main-type` option. With today's
+The example uses the `--main-type` option. With just
 `--main App/Jobs::nightly`, the main form ends at `nightly`.
 `...` marks text left out.
 
@@ -252,9 +252,7 @@ Predef definition appears once in every origin that reaches it.
 
 Which values a build may run depends on the host. The standard runtimes run
 `Test`, `ProgTest` and `Main`. A library with its own effect type wants its
-own test type, and may want no `Prog` at all. The bundle commands currently
-support `--main` and `--no-tests`. The rest of this section describes the
-proposed type options and their defaults.
+own test type, and may want no `Prog` at all. Both bundle commands support these options.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -271,10 +269,8 @@ proposed type options and their defaults.
 - **A value qualifies when its type is a subtype of an entry.** The check is
   the type checker's `<:<`, run in the type environment of the value's
   package. The first entry that fits, in list order, selects the value.
-  Today's checks compare for equality. With the packages above,
-  `tool transpile … python` accepts the `exists` entry and selects nothing,
-  and it selects `nightly` only for the exact type
-  `MyLib/Work::Work[Bosatsu/Predef::String, Bosatsu/Predef::List[App/Jobs::Report]]`.
+  For example, the Python evaluator for `exists e, a. MyLib/Work::Work[e, a]`
+  can run `nightly` with its concrete error and result types.
 - **An entry is read in the scope of the value it is tested against.** A
   type name is a package and a name, and one build can hold two versions of
   the package. Tests and mains come from the root library, so an entry
@@ -296,7 +292,8 @@ proposed type options and their defaults.
 - **Mains.** With no `--main-type`, any value can be a main and each one is
   named. `--main Package` takes the package's last value, as `eval` does.
   With `--main-type`, the last value that fits an entry in each package of
-  the root library is a main. That is the rule `tool transpile … python`
+  the root library is a main. Discovery skips the compiler's embedded
+  Predef. That is the rule `tool transpile … python`
   applies through `--evaluators`. A named main that fits no entry is an
   error.
 - **The bundle records the entry that selected each test and main.** It is
@@ -334,13 +331,11 @@ package's `:externals` then says so.
    globals written in that origin, including references inlined into
    other origins. Record `depFor(origin, pack)` when it differs from the
    origin. `TreeShake` makes this walk.
-5. **Test and main types.** `Package.testEntry` compares against two fixed
-   types. `mainValues` takes a predicate, and its callers compare for
-   equality. A note in `mainValues` already asks for `<:<`. Both take the
-   entries instead. Subsumption exists inside the type checker as
-   `subsCheck`. Selection needs it as a function of two closed types and a
-   type environment. `TestEntry` has one case for each standard type and
-   needs a case that carries the entry.
+5. **Test and main types.** [EntryPoints](../../core/src/main/scala/dev/bosatsu/EntryPoints.scala)
+   checks the value type against each closed entry using the compiler's
+   subtype proof search and checker. It keeps the entry that selected
+   the binding for the host. Lint and dead code elimination preserve
+   selected private bindings.
 6. **Arity of externals.** Both commands print each external as
    `[name arity]`, using the same `Type.Fun.arity` as the C generator.
    A host can check the number of parameters at link time.
@@ -891,10 +886,7 @@ and the two generators. It belongs in one Matchless semantics note.
    would remove a renaming pass from every generated backend.
 5. **What do hosts promise about deep recursion?** A large stack, a limit
    with a clear error, or an explicit stack in the interpreter.
-6. **Is one test for each package still the rule** for a host's own test
-   type, and should a `Test` after it be an error as it is after a
-   `ProgTest`?
-7. **Should a build be able to forbid a package,** so that reaching
+6. **Should a build be able to forbid a package,** so that reaching
    `Bosatsu/Prog` fails in the compiler and not at link?
 
 ## What was checked for this document
@@ -915,10 +907,9 @@ and the two generators. It belongs in one Matchless semantics note.
 - A use before its definition is a type error.
 - The JavaScript and Lua translations ran with stub externals, including the
   string-order and 2^53 observations.
-- `tool transpile … python` with an `--evaluators` entry of
-  `exists e, a. MyLib/Work::Work[e, a]` parses the entry and selects no
-  main. With the exact type of `nightly` it emits a call of the evaluator
-  on `nightly`.
+- JVM tests check that a Python evaluator for an existential entry
+  selects a concrete application and that the bundle records the same
+  entry for the host.
 - The Bazel section follows the rule sources and `MixedCompilationSource`.
   No Bazel build was run for it.
 - The Rust, Python, Java and Starlark blocks are sketches. They were not

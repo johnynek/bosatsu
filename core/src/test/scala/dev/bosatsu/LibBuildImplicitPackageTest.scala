@@ -58,10 +58,12 @@ main = Main(0)
 """
 
   // The library supplies Bosatsu/Prog, which only the core library may do.
-  private def baseFiles: List[(Chain[String], String)] = {
+  private val baseConfig =
+    LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
+  private def baseFiles: List[(Chain[String], String)] = filesFor(baseConfig)
+
+  private def filesFor(conf: LibConfig): List[(Chain[String], String)] = {
     val libs = Libraries(SortedMap(Name("core_alpha") -> "src"))
-    val conf =
-      LibConfig.init(Name("core_alpha"), "https://example.com", Version(0, 0, 1))
     List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
       Chain("repo", "src", "core_alpha_conf.json") -> renderJson(conf),
@@ -87,6 +89,25 @@ main = Main(0)
       case Right(other)              => fail(s"unexpected output: $other")
       case Left(err)                 => fail(errMsg(err))
     }
+  }
+
+  test("check validates configured types even when every binding is used") {
+    val unknown = EntryPoints.parse("MyLib/Fib::Missing").fold(msg => fail(msg), identity)
+    val files = filesFor(baseConfig.copy(test_types = Some(List(unknown))))
+    val res = module.runWith(files, Nil, Nil)(List("check", "--repo_root", "repo"))
+    assert(res.left.exists(err => errMsg(err).contains("unknown type MyLib/Fib::Missing")), res)
+  }
+
+  test("build diagnoses the configured main type and rejects an unsupported runner") {
+    def rejected(entry: String, expected: String): Unit = {
+      val tpe = EntryPoints.parse(entry).fold(msg => fail(msg), identity)
+      val files = filesFor(baseConfig.copy(main_types = Some(List(tpe))))
+      val args = List("build", "--repo_root", "repo", "--outdir", "out", "-m", "MyLib/Fib")
+      val result = module.runWith(files, Nil, Nil)(args)
+      assert(result.left.exists(err => errMsg(err).contains(expected)), result)
+    }
+    rejected("Bosatsu/Predef::String", "no value of type Bosatsu/Predef::String in MyLib/Fib")
+    rejected("exists a. a", "no native runner for")
   }
 
   test("invalid main package suggests nearest package name") {

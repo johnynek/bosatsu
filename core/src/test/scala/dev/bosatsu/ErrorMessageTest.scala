@@ -3253,7 +3253,8 @@ struct Module(a: Missing)
       ImportMap.empty,
       parsed.exports,
       program,
-      Nil
+      Nil,
+      CompileOptions.Default
     )
 
     assembled match {
@@ -3478,7 +3479,8 @@ export ImportedType
       ImportMap.empty,
       nested.exports,
       program,
-      Nil
+      Nil,
+      CompileOptions.Default
     ) match {
       case Ior.Left(errors) =>
         assertEquals(
@@ -3514,7 +3516,8 @@ export ImportedType
       ImportMap.empty,
       external.exports,
       externalProgram,
-      Nil
+      Nil,
+      CompileOptions.Default
     ) match {
       case Ior.Left(errors) =>
         assertEquals(

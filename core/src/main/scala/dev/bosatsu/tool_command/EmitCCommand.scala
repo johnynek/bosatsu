@@ -288,23 +288,18 @@ object EmitCCommand {
         show"main package $mainPackage is not a member of the selected program bundle"
       ))
     else {
-      namespace.mainValues(ClangTranspiler.validMain(_).isRight).get(mainPackage) match {
+      namespace.mainValues(List(Type.ProgMainType)).get(mainPackage) match {
         case None =>
           Left(CliException.Basic(show"no valid Bosatsu/Prog::Main value found in $mainPackage"))
-        case Some((bindable, tpe)) =>
-          ClangTranspiler.validMain(tpe) match {
-            case Left(invalid) =>
-              Left(CliException.Basic(show"invalid main value in $mainPackage: $invalid"))
-            case Right(_) if !supportsNativeProgMain(progTypesForMember(scope, mainPackage)) =>
-              Left(CliException.Basic(
-                "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
-                  "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
-              ))
-            case Right(runner) =>
-              val roots = Set((mainPackage, bindable: Identifier))
-              renderOutput(scope, namespace, roots, target) { gen =>
-                render(gen, bindable, runner)
-              }
+        case Some(_) if !supportsNativeProgMain(progTypesForMember(scope, mainPackage)) =>
+          Left(CliException.Basic(
+            "incompatible Bosatsu/Prog::Main for the native program runner: expected a single " +
+              "List[String] -> Prog[err, Int] field and the external Bosatsu/Prog::Prog type"
+          ))
+        case Some((bindable, _)) =>
+          val roots = Set((mainPackage, bindable: Identifier))
+          renderOutput(scope, namespace, roots, target) { gen =>
+            render(gen, bindable, ClangTranspiler.mainRunner)
           }
       }
     }

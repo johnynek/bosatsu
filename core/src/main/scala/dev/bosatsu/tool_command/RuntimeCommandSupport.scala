@@ -28,6 +28,7 @@ object RuntimeCommandSupport {
       publicDependencies: List[Path],
       privateDependencies: List[Path],
       compileCacheDirOpt: Option[Path],
+      compileOptions: CompileOptions,
       commandName: String,
       mainIdentifiers: List[MainIdentifier[Path]],
       errColor: Colorize
@@ -73,7 +74,7 @@ object RuntimeCommandSupport {
                   baseIfaces,
                   errColor,
                   packageResolver,
-                  CompileOptions.Default,
+                  compileOptions,
                   compileCacheDirOpt
                 )
                 .map { case (pm, names) =>

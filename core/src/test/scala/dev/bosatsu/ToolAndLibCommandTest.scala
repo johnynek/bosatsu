@@ -5547,6 +5547,8 @@ main = 1
           Nil,
       public_deps = Nil,
       private_deps = Nil,
+      test_types = None,
+      main_types = None,
       default_main = None
     )
 
@@ -10739,33 +10741,36 @@ main = 0
     val libs = Libraries(SortedMap(Name("mylib") -> "src"))
     val conf =
       LibConfig.init(Name("mylib"), "https://example.com", Version(0, 0, 1))
-    val files = List(
+    def files(config: LibConfig) = List(
       Chain("repo", "bosatsu_libs.json") -> renderJson(libs),
-      Chain("repo", "src", "mylib_conf.json") -> renderJson(conf),
+      Chain("repo", "src", "mylib_conf.json") -> renderJson(config),
       Chain("repo", "src", "MyLib", "Euler", "One.bosatsu") -> targetSrc,
       Chain("repo", "src", "MyLib", "ReproMin8.bosatsu") -> unrelatedBrokenSrc,
       Chain("repo", "cc_conf.json") -> ccConfJson
     )
 
-    runWithFiles(files)(
-      List(
-        "test",
-        "--repo_root",
-        "repo",
-        "--value",
-        "MyLib/Euler/One::test_one",
-        "--cc_conf",
-        "repo/cc_conf.json"
-      )
-    ) match {
-      case Right(out) =>
-        fail(s"expected failure in memory mode, got: $out")
-      case Left(err) =>
-        val msg = Option(err.getMessage).getOrElse(err.toString)
-        assert(msg.contains("system not supported in memory mode"), msg)
-        assert(!msg.contains("ReproMin8"), msg)
-        assert(!msg.contains("invalid test value"), msg)
-    }
+    val entry = EntryPoints.parse("MyLib/Runner::Check").fold(msg => fail(msg), identity)
+    val configured = conf.copy(test_types = Some(List(entry)))
+    val aliasFiles = files(configured) :+
+      (Chain("repo", "src", "MyLib", "Runner.bosatsu") -> "export Check\ntype Check = Test\n")
+
+    def reachesCompiler(inputs: List[(Chain[String], String)], selector: List[String]): Unit =
+      runWithFiles(inputs)(
+        List("test", "--repo_root", "repo") ::: selector ::: List("--cc_conf", "repo/cc_conf.json")
+      ) match {
+        case Right(out) =>
+          fail(s"expected failure in memory mode, got: $out")
+        case Left(err) =>
+          val msg = Option(err.getMessage).getOrElse(err.toString)
+          assert(msg.contains("system not supported in memory mode"), msg)
+          assert(!msg.contains("ReproMin8"), msg)
+          assert(!msg.contains("invalid test value"), msg)
+      }
+
+    val named = List("--value", "MyLib/Euler/One::test_one")
+    reachesCompiler(files(conf), named)
+    reachesCompiler(aliasFiles, named)
+    reachesCompiler(aliasFiles, List("--filter", "MyLib/Euler/.*"))
   }
 
   test("test --value accepts exported ProgTest values") {
@@ -11367,6 +11372,26 @@ main = 0
       "--input",
       "App/BadOrder.bosatsu"
     )
+
+    val python = List("tool", "transpile") ::: cmd.drop(2) ::: List("python", "--outdir", "out")
+    val prog =
+      """package Bosatsu/Prog
+        |export ProgTest()
+        |struct ProgTest(test: Test)
+        |""".stripMargin
+    val aliased =
+      """package App/BadOrder
+        |from Bosatsu/Prog import ProgTest
+        |type Runner = ProgTest
+        |prog_tests: Runner = ProgTest(Assertion(True, "prog"))
+        |tests = Assertion(True, "after")
+        |""".stripMargin
+    val pythonFiles = List(
+      Chain("Bosatsu", "Prog.bosatsu") -> prog,
+      Chain("App", "BadOrder.bosatsu") -> aliased
+    )
+    val pythonResult = runWithFiles(pythonFiles)(python)
+    assert(pythonResult.left.exists(_.getMessage.contains("after ProgTest prog_tests: tests")), pythonResult)
 
     val summary = List("tool", "show", "--summary", "--json") ::: cmd.drop(2)
     runWithFiles(files)(summary) match {
