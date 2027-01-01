@@ -7103,6 +7103,43 @@ ${tmpLines}
     }
   }
 
+  test("sibling closures can both eliminate a known Some after global inlining") {
+    // Reduced from applicative_Option. Both calls used to bind opt_1 and
+    // a_1, preventing SplitEnumProjections from eliminating either Some.
+    checkMatchlessAroundGlobalInlining(
+      NonEmptyList.of(
+        """package Helper
+          |export create
+          |
+          |def create(f: Option[Int] -> (Int, Int)):
+          |  (f, x -> f(Some(x)), y -> f(Some(y)))
+          |""".stripMargin,
+        """package Test
+          |from Helper import create
+          |export example
+          |
+          |example = create(opt -> match opt:
+          |    case Some(a): (a, a)
+          |    case None: (0, 0))
+          |""".stripMargin
+      )
+    ) { (before, after) =>
+      def example(compiled: FromTypedExpr.Compiled[Unit]): Matchless.Expr[Unit] =
+        compiled(TestUtils.testPackage).toMap.apply(Identifier.Name("example"))
+
+      assertEquals(Binders.validate(example(before)), Right(()))
+      val result = example(after)
+      assertEquals(Binders.validate(result), Right(()))
+      assertEquals(countLambdasWithCaptures(result), 0)
+      assert(!ExprTraversal.existsValue(result, enterBodies = true) {
+        case App(_: MakeEnum, _) => true
+        case _                   => false
+      })
+      val calls = ml"(let [fs $result] [((get-struct fs 1 3) 4) ((get-struct fs 2 3) 5)])"
+      assertEquals(evalExpr(calls), evalExpr(ml"[[4 4] [5 5]]"))
+    }
+  }
+
   test("optimized Matchless inlines every call that makes a closure static while the definition pays for the copies by its own weight") {
     val helperPack = PackageName.parts("Helper", "Props")
     val callerPack = PackageName.parts("Caller", "Props")

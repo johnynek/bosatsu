@@ -55,7 +55,19 @@ private[matchless] object ClosureSlots {
       args: NonEmptyList[Bindable],
       body: Expr[A]
   ): Lambda[A] =
-    buildWithStaticSubstitution(captures, recursiveName, args, body).value
+    buildWithStaticSubstitution(captures, recursiveName, args, body, None).value
+
+  /** Rebuild a closure inside a definition. Any new local must also
+    * avoid binders outside this closure, including later siblings.
+    */
+  def fromSlotValues[A](
+      captures: List[SlotValue[A]],
+      fn: Lambda[A],
+      snapshot: () => LocalAnon
+  ): Lambda[A] =
+    buildWithStaticSubstitution(
+      captures, fn.recursiveName, fn.args, fn.body, Some(snapshot)
+    ).value
 
   /** Remove unused or duplicate dynamic captures after simplifying the body.
     * `buildWithStaticSubstitution` has already replaced static atoms in the
@@ -89,22 +101,17 @@ private[matchless] object ClosureSlots {
       captures: List[SlotValue[A]],
       recursiveName: Option[Bindable],
       args: NonEmptyList[Bindable],
-      body: Expr[A]
+      body: Expr[A],
+      allocate: Option[() => LocalAnon]
   ): Eval[Lambda[A]] = {
     val dynamicCaptures = captures.collect { case c: Capture => c }
     if (dynamicCaptures.length == captures.length)
       Eval.now(Lambda(dynamicCaptures, recursiveName, args, body))
     else {
-      // A closed value is read through a local bound around the whole body.
-      // No binder in the body may shadow that local before a read of the
-      // slot, so its id is above every anonymous id in the body. Mutable
-      // ids count too: C declares both kinds in one namespace. Only a body
-      // that receives a value to bind pays for these traversals.
-      lazy val freshId = RefreshAnonBinders.freshIds(
-        body,
-        (RefreshAnonBinders.maxLocalAnonId(body) max
-          RefreshAnonBinders.maxLocalAnonMutId(body)) + 1L
-      )
+      // Only standalone construction lacks a destination supply. A local
+      // in the body must avoid both immutable and mutable anonymous ids.
+      // Nested substitutions receive only atoms and never allocate.
+      lazy val snapshot = allocate.getOrElse[() => LocalAnon](new Binders.Inlining(body).snapshot)
       val boundValues = List.newBuilder[(LocalAnon, Expr[A])]
       // What the lambdas that move in captured, in the order they are met.
       // The closure stores these after the captures that stay.
@@ -119,7 +126,7 @@ private[matchless] object ClosureSlots {
           next += 1
           slot
         case ClosedValue(value) =>
-          val local = LocalAnon(freshId())
+          val local = snapshot()
           boundValues += ((local, value))
           local
         case CalledLambda(lam) =>
@@ -130,7 +137,7 @@ private[matchless] object ClosureSlots {
           // A slot means the same everywhere in the body outside nested
           // closure bodies, so the lambda means the same wherever the body
           // calls the local.
-          val local = LocalAnon(freshId())
+          val local = snapshot()
           val slots = lam.captures.map { capture =>
             movedCaptures += capture
             val slot = ClosureSlot(nextMoved)
@@ -179,7 +186,7 @@ private[matchless] object ClosureSlots {
         if (fn.captures.isEmpty) Eval.now(fn)
         else
           buildWithStaticSubstitution(
-            fn.captures.map(capture), fn.recursiveName, fn.args, fn.body
+            fn.captures.map(capture), fn.recursiveName, fn.args, fn.body, None
           )
     }
 
