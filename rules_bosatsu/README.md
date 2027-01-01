@@ -8,8 +8,8 @@ compiler toolchain (stage 1), package compilation with `bosatsu_packages`
 (stage 6a) are in place. Gazelle can write the BUILD files for local groups
 (stage 2c) with the separate
 [rules_bosatsu_gazelle](../rules_bosatsu_gazelle/README.md) module. Graph-wide
-checks, such as one package supplied by two groups, happen when a test or
-binary composes its groups, not per group.
+checks, such as one package supplied by two groups, happen when a test,
+binary, JSON target or Matchless bundle composes its inputs.
 
 ## Selecting the compiler
 
@@ -260,9 +260,54 @@ bosatsu_json(
 `json_args` supplies one file per argument, in order. For a batch, use
 `traverse_input` with an array or object of argument arrays. Select
 `--strategy=Bosatsu=worker,sandboxed` to reuse the compiler JVM across package
-compilation, library inspection, JSON rendering, and C emission with
+compilation, library inspection, JSON rendering, Matchless bundling and C emission with
 compatible launch configurations. Use `--worker_max_instances=Bosatsu=1`
 to cap each compatible worker pool at one JVM.
+
+## Building a Matchless bundle
+
+Use `bosatsu_bundle` to give a host program or test one file containing the
+selected Bosatsu entry points and the implementations they reach. Register
+the compiler toolchain with a jar that supports `tool emit-bundle`. Only
+graphs that use the toolchain core need its release manifest. The host
+supplies the external functions and test runners. The rule needs no C
+toolchain or runtime.
+
+```starlark
+load("@rules_bosatsu//:defs.bzl", "bosatsu_bundle")
+
+bosatsu_bundle(
+    name = "jobs_bundle",
+    deps = [":jobs", ":checks", "@settings//:lib"],
+    mains = ["Demo/Jobs::nightly", "Settings::defaults"],
+)
+```
+
+Build `//:jobs_bundle` to get `bazel-bin/jobs_bundle.bundle.edn`, or put
+`:jobs_bundle` in the host's `data`. Set `json = True` for
+`jobs_bundle.bundle.json`, the same JSON projection as `tool show --json`.
+
+- Each group in `deps` contributes its own tests and mains. Transitive
+  groups supply implementations only. A library in `deps` contributes
+  only exports explicitly named in `mains`.
+- Use `Package::binding` in `mains`. In a group, choose an export, the
+  final value or a selected test. Export a custom entry if it might
+  otherwise be discarded during separate compilation.
+- By default the rule discovers `Test` and `ProgTest`. Set `test_types = []`
+  to omit tests, or list all of the runner types the host accepts.
+- Set `main_types`, for example `["exists a. Demo/Jobs::Work[a]"]`, to
+  discover the last matching value of each root package and require
+  named mains to match too. The default empty list leaves named mains
+  unrestricted and disables main discovery.
+
+Both type lists use fully qualified types in priority order. A value
+qualifies when its type is a subtype of the runner type. Each configured
+type must resolve in at least one root. A group member sees types exposed
+by its imports, including the return types of imported functions. Private
+dependencies of those imports stay hidden.
+The [bundle format](../docs/design/matchless-bundle-for-embedding.md#a-bazel-rule)
+records the package or library origin of each entry, so two groups can
+use distinct releases of the same dependency.
 
 ## The C runtime
 

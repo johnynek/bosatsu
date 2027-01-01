@@ -194,6 +194,12 @@ compilation sequence. Entries marked **main** are newer than 0.0.71.
 - `tool validate-graph` checks package groups and imported library scopes.
 - `tool compile-packages` compiles a group and writes its interface.
 - `tool emit-c` emits C from compiled packages.
+- `tool emit-bundle` (**main**) writes a [Matchless bundle](#write-a-matchless-bundle)
+  from a declared implementation graph. Pass `--manifest`, one or more
+  `--root-bundle FILE` or `--root-library NAME@VERSION` options and `--out FILE`.
+  Use `--main Package::binding` for named mains. Library roots supply exports
+  only. Group roots support discovery with `--main-type`, `--test-type` and
+  `--no-tests`. Add `--json` for the JSON projection.
 - `tool render-json` (**main**) renders JSON from compiled packages.
 - `tool assemble` builds a library from compiled packages and explicit dependencies.
 - `tool extract-iface` extracts an interface-only `.bosatsu_ifacelib`.
