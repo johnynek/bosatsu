@@ -178,6 +178,7 @@ Try
     <li><a href="cli.html#check-test-and-inspect" class="header">Check, test and inspect</a></li>
     <li><a href="cli.html#set-up-a-project" class="header">Set up a project</a></li>
     <li><a href="cli.html#generate-files-and-publish" class="header">Generate files and publish</a></li>
+    <li><a href="cli.html#write-a-matchless-bundle" class="header">Write a Matchless bundle</a></li>
     <li><a href="cli.html#explicit-file-inputs" class="header">Explicit file inputs</a>
     <ul>
       <li><a href="cli.html#work-with-sources" class="header">Work with sources</a></li>
@@ -229,6 +230,7 @@ Try
   <li><code>json</code> converts Bosatsu values to <a href="generating_json.html#write-json">JSON</a>  or <a href="generating_json.html#write-yaml">YAML</a>. Use <code>json write</code> for a  value, <code>json apply</code> to call a function with a JSON array of arguments  or <code>json traverse</code> for an array of argument arrays. Supply JSON  inline with <code>--json_string</code> or from a file with <code>--json_input</code>.  <code>--yaml</code> changes only the output. Use <code>--output</code> to write a file.  For binary messages, see <a href="generating_protobuf.html#encode-a-message">Protobuf</a>.</li>
   <li><code>doc</code> generates Markdown API pages in <code>--outdir</code>. Include only public  packages with <code>--exclude_private_packages</code>. Add <code>--include_predef</code>  for the built-ins.</li>
   <li><code>build</code> takes a <strong>package</strong> with <code>--main_pack</code> or uses <code>default_main</code>.  For the <a href="platforms.html#run-the-same-program-two-ways">command-line program</a>,  <code>build --main_pack App/Main --outdir dist</code> writes <code>dist/output.c</code>.  Add <code>--exe_out app</code> to compile <code>dist/app</code>. An explicit <code>--output app.c</code>  writes C to <code>app.c</code> relative to the working directory, even with <code>--outdir</code>.</li>
+  <li><code>bundle</code> writes a <a href="#write-a-matchless-bundle">Matchless bundle</a> containing  the library&rsquo;s tests, selected mains and the code they need.</li>
   <li><code>c-runtime</code> provides <code>c-runtime install</code> to install the C runtime  matching the compiler. Both <code>test</code> and <code>build --exe_out</code> accept  <code>--cc_conf</code> to select a different <code>cc_conf.json</code>.</li>
   <li><code>publish</code> validates <strong>all libraries</strong> in the repository and writes  <code>.bosatsu_lib</code> files locally. Start with <code>--dry-run</code> to leave release  metadata unchanged. <a href="publishing.html">Publish on GitHub</a> covers  <code>--git_sha</code>, <code>--uri-base</code> and uploading the files.</li>
   <li><code>assemble</code> builds one <code>.bosatsu_lib</code> from project configuration and  compiled <code>--packages</code> files. Use <code>--dep</code> for dependency libraries  and <code>--output</code> for the result.</li>
@@ -237,6 +239,14 @@ Try
 <pre class="prettyprint"><code class="language-sh">./bosatsu doc --exclude_private_packages --outdir dist/api
 ./bosatsu publish --dry-run --outdir dist/check
 </code></pre>
+<h2><a href="#write-a-matchless-bundle" name="write-a-matchless-bundle" class="anchor"><span class="anchor-link"></span></a>Write a Matchless bundle</h2>
+<p>Use a bundle to run Bosatsu in a host that supplies its own externals. The first command reads the library configuration. The second compiles explicit source files.</p>
+<pre class="prettyprint"><code class="language-sh">./bosatsu bundle --main MyLib/Delivery::quote -o delivery.edn
+./bosatsu tool transpile --input_dir src/MyLib matchless --main MyLib/Delivery::quote -o delivery.edn
+</code></pre>
+<p>Both commands discover <code>Test</code> and <code>ProgTest</code> values. The library command selects tests from the root library. The file command selects tests from the source inputs, as <code>tool test</code> does. Packages supplied by <code>--include</code> and library dependencies can provide code without adding tests. Use <code>--no-tests</code> to omit all tests.</p>
+<p>Repeat <code>--main</code> to select several values of any type. As with <code>eval</code>, a package selects its final value and <code>Pkg::name</code> selects an export, the selected test or the final value. Without <code>--main</code>, <code>bundle</code> uses the library&rsquo;s <code>default_main</code> if set. The file command has no default main. Use <code>--output</code> (or <code>-o</code>) to name the file and <code>--json</code> for the same JSON projection as <code>show</code>.</p>
+<p>The file is a single <code>(bundle …)</code> form. Its <code>:tests</code> and <code>:mains</code> name entry points. Each origin in <code>:origins</code> holds the same <a href="debugging_with_show.html#show-matchless-ir-instead-of-typedexpr">package forms as Matchless show</a>. Only reachable definitions and externals remain. A host supplies the externals and runs the tests or evaluates the mains. Writing the file does neither.</p>
 <h2><a href="#explicit-file-inputs" name="explicit-file-inputs" class="anchor"><span class="anchor-link"></span></a>Explicit file inputs</h2>
 <p><code>tool</code> groups commands for build systems. With <code>tool eval</code> and <code>tool test</code>, pass files with <code>--input</code>, a single directory with <code>--input_dir</code> or a whole source tree with <code>--input_all_subdir</code>. These examples work without a registered library or a C compiler.</p>
 <pre class="prettyprint"><code class="language-sh">./bosatsu tool eval --input_dir src/MyLib --main MyLib/Delivery::quote
@@ -252,7 +262,7 @@ Try
   <li><code>tool deps</code> emits a package dependency graph.</li>
   <li><code>tool doc</code> generates Markdown API pages.</li>
   <li><code>tool json</code> supports <code>write</code>, <code>apply</code> and <code>traverse</code> on explicit inputs.</li>
-  <li><code>tool transpile</code> translates sources to <a href="transpile_python.html">Python</a>  or C. Put input options before <code>python</code> or <code>c</code> and output options after it.</li>
+  <li><code>tool transpile</code> translates sources to <a href="transpile_python.html">Python</a>  or C, or <a href="#write-a-matchless-bundle">writes a Matchless bundle</a>. Put  input options before <code>python</code>, <code>c</code> or <code>matchless</code> and output options after it.</li>
 </ul>
 <h3><a href="#compile-a-build-graph" name="compile-a-build-graph" class="anchor"><span class="anchor-link"></span></a>Compile a build graph</h3>
 <ul>

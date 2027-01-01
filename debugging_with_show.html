@@ -262,6 +262,8 @@ Try
 <pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --package Bosatsu/Char --ir matchless --color none
 </code></pre>
 <p>The top-level <code>show</code> form reports <code>:ir matchless</code> and <code>:matchless-passes</code>. Matchless output omits typed sections such as <code>:interfaces</code> and package <code>:types</code>. Each entry in <code>:defs</code> has the form <code>(def name body)</code>. The body is the exact expression after the selected passes. A recursive function keeps its name in <code>fn</code>. A branch that returns functions stays a branch.</p>
+<p>Matchless imports, exports, externals and definitions all use the same spelling for value names. For example, the Bosatsu name <code>nil</code> appears as <code>(name &quot;nil&quot;)</code> so an EDN reader can distinguish it from the value <code>nil</code>.</p>
+<p>Each entry in <code>:externals</code> is a pair such as <code>[add 2]</code>. The number is the arity, with zero for a value. <a href="cli.html#write-a-matchless-bundle">Matchless bundles</a> use the same package forms and include the reachable externals so a host can check its implementations when it loads the file.</p>
 <h3><a href="#copy-a-matchless-body-into-a-scala-test" name="copy-a-matchless-body-into-a-scala-test" class="anchor"><span class="anchor-link"></span></a>Copy a Matchless body into a Scala test</h3>
 <p>Run the following command to inspect a single definition.</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha --value Bosatsu/Char::char_to_Int --ir matchless

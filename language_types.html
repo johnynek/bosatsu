@@ -257,13 +257,14 @@ def run[a](fa: FreeF[a]) -&gt; a:
   <p>To return or store values that must remain opaque to callers while keeping  internal consistency inside a match branch.</p></li>
 </ul>
 <h2><a href="#external-types-functions-and-values" name="external-types-functions-and-values" class="anchor"><span class="anchor-link"></span></a>External types, functions, and values</h2>
-<p>Only trusted libraries in the compiler repository can declare external types, values and functions. The runtime supplies their implementations. You can import and use them like other definitions.</p>
+<p>The standard runtimes supply implementations for the external types, values and functions in the compiler&rsquo;s trusted libraries. You can import and use them like other definitions.</p>
+<p>A <a href="cli.html#write-a-matchless-bundle">Matchless bundle</a> may also contain external declarations from your own packages. Your host must supply their implementations. Declaring an external does not install an implementation in the built-in evaluator.</p>
 <p>An opaque type whose representation is owned by the runtime is declared with <code>external type</code>.</p>
 <pre class="prettyprint"><code class="language-bosatsu">external type Bytes
 external type Array[a: +*]
 </code></pre>
 <p>External types have no Bosatsu constructors or fields. Unannotated type parameters are invariant. Explicit variance and kind annotations use the same syntax as other type declarations. Unlike a transparent alias such as <code>type IntList = List[Int]</code>, an external type defines a distinct opaque type.</p>
-<p>External implementations, including those in the C runtime, must uphold Bosatsu&rsquo;s typing and termination guarantees. Ordinary library code cannot introduce new external implementations.</p>
+<p>External implementations, including those in the C runtime, must uphold Bosatsu&rsquo;s typing and termination guarantees. A host that supplies its own implementations takes responsibility for both guarantees.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/language_types.md">Page source</a>
