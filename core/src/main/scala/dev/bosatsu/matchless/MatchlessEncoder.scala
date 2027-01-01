@@ -55,15 +55,9 @@ private[matchless] object MatchlessEncoder {
   )
 
   def bare(s: String): Option[Bindable] =
-    if (s == "nil" || s == "true" || s == "false" || s == "_" || s.isEmpty) None
-    else if (
-      s.forall(c =>
-        c == '_' || (c >= 'a' && c <= 'z') ||
-          (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-      )
-    )
+    if (LocalNames.bare(s))
       Identifier.bindableWithSynthetic.parseAll(s).toOption
-    else if (s.forall(c => "+-*!?$%&=<>".contains(c)))
+    else if (s.nonEmpty && s.forall(c => "+-*!?$%&=<>".contains(c)))
       Identifier.rawOperator.parseAll(s).toOption
     else None
 

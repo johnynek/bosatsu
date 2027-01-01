@@ -790,8 +790,9 @@ and the two generators. It belongs in one Matchless semantics note.
   loop's variable. The explicit capture list exists for this. It also lets
   a Lua closure take its captures as one table, which avoids Lua's limits of
   200 locals in a function and 60 upvalues in Lua 5.1 and LuaJIT.
-- **Local names can shadow.** The syntax preserves shadowing. A tool that
-  hoists declarations must rename first.
+- **Named locals use directly comparable keys.** Lowering gives each local
+  and its references the same [symbol spelling](matchless-edn.md#references-and-binders)
+  within a definition. Standalone Matchless syntax still permits shadowing.
 - **Cells start uninitialized.** `assert` states a fact and inserts no
   check. `set!` in a condition yields true.
 - **`Int` has no bound.** JavaScript has `BigInt`. Lua has nothing, and a

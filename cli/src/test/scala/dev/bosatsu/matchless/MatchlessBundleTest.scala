@@ -8,6 +8,8 @@ import dev.bosatsu.{
   Test, Value
 }
 import dev.bosatsu.codegen.MatchlessTranspiler
+import dev.bosatsu.edn.Edn
+import dev.bosatsu.edn.Edn.*
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.library.{
   DecodedLibrary, DecodedLibraryWithDeps, LibraryIdentity, Name, Version,
@@ -86,6 +88,50 @@ class MatchlessBundleTest extends munit.FunSuite {
     }
     assert(shown.contains("[unused 1]"), shown)
     app.checkToolShow(parse(shown))
+  }
+
+  test("EDN and JSON readers can look up locals by the emitted symbol alone") {
+    val source =
+      """package Demo
+        |export foo, bar, capture
+        |def foo(x: Int) -> (Int, Int): (`x`, x)
+        |def bar(`y`: Int) -> (Int, Int): (y, `y`)
+        |def capture(`two words`: Int) -> (Int -> Int):
+        |  two_words -> sub(`two words`, two_words)
+        |""".stripMargin
+    val options = List("foo", "bar", "capture").flatMap(n => List("--main", s"Demo::$n"))
+    val edn = parse(emit(source, options*).render(100))
+    val json = Json.parserFile.parseAll(emit(source, ("--json" :: options)*).render(100))
+      .fold(err => fail(err.toString), identity)
+
+    // Decoding a body through Identifier would hide mismatched spellings.
+    def definitions(data: Edn): List[(String, Edn)] = data match {
+      case EList(ESymbol("def") :: ESymbol(n) :: body :: Nil) => List(n -> body)
+      case EList(items)   => items.flatMap(definitions)
+      case EVector(items) => items.flatMap(definitions)
+      case _              => Nil
+    }
+    List(edn, read(ShowEdn.jsonToEdn(json))).foreach { data =>
+      val defs = definitions(data).toMap
+      List("foo" -> "x", "bar" -> "y").foreach { case (fn, expected) =>
+        defs(fn) match {
+          case EList(List(
+                ESymbol("fn"), EVector(List(ESymbol(param))),
+                EVector(List(ESymbol(first), ESymbol(second)))
+              )) =>
+            assertEquals(param, expected)
+            val frame = Map(param -> 42)
+            assertEquals(frame.get(first), Some(42))
+            assertEquals(frame.get(second), Some(42))
+          case other => fail(s"expected a direct parameter reference in $other")
+        }
+      }
+      exact(defs("capture"), parse(
+        """(fn [two_words_1]
+          |  (fn [two_words] {:captures [two_words_1]}
+          |    (Bosatsu.Predef/sub slot-0 two_words)))""".stripMargin
+      ))
+    }
   }
 
   test("file bundles discover only source tests and use the declared main spelling") {

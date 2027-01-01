@@ -184,6 +184,17 @@ A let binder is a bindable (`Right`) or `%n` (`Left`). Only `!n` binds a mutable
 cell. IDs are signed `Long` values and slots are `Int` values. Preserve IDs,
 gaps, free references and shadowing, even in fragments.
 
+**Compiler-produced locals.** Within each lowered definition, every named
+local and all its references use one bare symbol. A bundle reader can use
+the symbol text directly as a key, or the corresponding JSON string.
+For example, a parameter `x` referenced with backticks still prints as `x`
+at both sites. Lowering keeps ordinary names and gives operators readable
+names such as `op_plus`. It replaces spaces and punctuation in quoted names
+with underscores and reserves original names before adding suffixes. If
+`two_words` already exists, a quoted `two words` can become `two_words_1`.
+The exact choice of suffix is local to that definition. Globals, exports
+and external declarations retain their original identifiers.
+
 ### Literals and constructors
 
 | Spelling | Meaning |

@@ -888,6 +888,6 @@ object Lowering {
     // A definition is the unit of uniqueness. Wait until pattern lowering
     // has introduced all its binders and copied any shared continuations.
     loopLetVal(name, te, rec, LambdaState(None, Map.empty, None))
-      .map(Binders.uniquify(_))
+      .map(Binders.forLowering(_))
   }
 }

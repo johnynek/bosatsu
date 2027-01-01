@@ -29,6 +29,15 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
     assertExpr(rewrite(input, ml"(fn [x] x)"), expected)
   }
 
+  test("copied operator parameters still use the same bare names as their references") {
+    val helper = Binders.forLowering(ml"""(fn [+] (backtick "+"))""")
+    val input = ml"(fn [op_plus] [Test/helper Test/helper op_plus])"
+    val expected = ml"""
+      (fn [op_plus] [(fn [op_plus_1] op_plus_1) (fn [op_plus_2] op_plus_2) op_plus])
+    """
+    assertExpr(rewrite(input, helper), expected)
+  }
+
   test("global references resolve scopes by the supplied Order") {
     // Distinct instances represent the same scope. Reference equality
     // would miss the summary and leave the global unresolved.
