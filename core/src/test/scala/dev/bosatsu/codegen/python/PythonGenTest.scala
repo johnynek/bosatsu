@@ -1014,11 +1014,11 @@ main = before_astral
       ]] =
         compiled
       val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
-      val externals = scala.collection.immutable.SortedMap(
+      val externals = Right(scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)
         ]]
-      )
+      ))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
@@ -1113,11 +1113,11 @@ main = classify_char
       ]] =
         compiled
       val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
-      val externals = scala.collection.immutable.SortedMap(
+      val externals = Right(scala.collection.immutable.SortedMap(
         () -> Map.empty[PackageName, List[
           (Identifier.Bindable, dev.bosatsu.rankn.Type)
         ]]
-      )
+      ))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this

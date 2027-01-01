@@ -52,10 +52,7 @@ object CursorSpike {
       ToValue.traverse(List(byName(Identifier.Name(name)))) { (_, p, n) =>
         n match {
           case b: Identifier.Bindable =>
-            val tpe = PackageMap.predefCompiled.types.getValue(p, b).getOrElse(
-              sys.error(s"missing Predef type for $b")
-            )
-            Eval.now(Predef.pureExternals.toMap((p, b)).call(tpe))
+            Eval.now(Predef.pureExternals.toMap((p, b)).value)
           case _ => sys.error(n.toString)
         }
       }.head.value.asFn

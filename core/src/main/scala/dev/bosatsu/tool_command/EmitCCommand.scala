@@ -76,8 +76,9 @@ object EmitCCommand {
   private def declaredExternals[P](
       gen: ClangGen[Unit],
       scope: LocalRuntime[P]
-  ) =
-    gen.ExternalResolver.stdExternals.filter((_, pack, name) => scope.hasBinding(pack, name))
+  ): Either[ClangGen.Error, gen.ExternalResolver] =
+    gen.ExternalResolver.stdExternals
+      .map(_.filter((_, pack, name) => scope.hasBinding(pack, name)))
 
   private def checkedNativeExternals[P](
       gen: ClangGen[MixedScopeKey],
@@ -106,8 +107,8 @@ object EmitCCommand {
     // same source, so the runtime implements its externals too. An explicit
     // provider for one of these symbols still wins.
     val explicit = bindings.iterator.map(_._1).toSet
-    def runtimeBindings(selected: MixedScopeKey => Boolean) =
-      gen.ExternalResolver.stdExternals.names.iterator
+    def runtimeBindings(standard: gen.ExternalResolver, selected: MixedScopeKey => Boolean) =
+      standard.names.iterator
         .filter { case (scope, _, _) => selected(scope) }
         .flatMap { case (scope, packageName, names) =>
           names.iterator.map(name => (scope, packageName, name)).filterNot(explicit).map { external =>
@@ -121,16 +122,18 @@ object EmitCCommand {
           }
         }
         .toList
-    val coreBindings = mixed.core.toList.flatMap { core =>
-      runtimeBindings(_ == MixedScopeKey.Library(core.identity))
+    gen.ExternalResolver.stdExternals.flatMap { standard =>
+      val coreBindings = mixed.core.toList.flatMap { core =>
+        runtimeBindings(standard, _ == MixedScopeKey.Library(core.identity))
+      }
+      val replacementBindings = runtimeBindings(standard, {
+        case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
+        case _ => false
+      })
+      val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
+      checkReplacementImports(namespace, mixed, bound) *>
+        gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
     }
-    val replacementBindings = runtimeBindings {
-      case MixedScopeKey.LooseMember(packageName) => mixed.sourceOrigins.contains(packageName)
-      case _ => false
-    }
-    val bound = SortedSet.from(replacementBindings.iterator.map { case ((_, packageName, _), _) => packageName })
-    checkReplacementImports(namespace, mixed, bound) *>
-      gen.ExternalResolver.nativeBindings(bindings ::: coreBindings ::: replacementBindings)
   }
 
   /** The runtime's C for a replacement's externals was compiled with the
@@ -258,8 +261,9 @@ object EmitCCommand {
             // Resolve standard native names only when the runtime manifest declares
             // the implementation, after tree shaking and inlining have removed dead
             // references.
-            val bindings = declaredExternals(gen, scope)
-            gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+            declaredExternals(gen, scope).flatMap { bindings =>
+              gen.renderTests(tests, bindings).map(doc => doc -> bindings.generateExternalsStub)
+            }
           }
         case Some(mixed) =>
           import MixedCompilationSource.compilationSource
@@ -316,9 +320,10 @@ object EmitCCommand {
         val namespace = CompilationSource.packageMapSrc[Region].namespace(scope.packages)
         renderMainInNamespace(scope, namespace, members, mainPackage, target) {
           (gen, bindable, runner) =>
-            val bindings = declaredExternals(gen, scope)
-            gen.renderMain(mainPackage, bindable, runner, bindings)
-              .map(doc => doc -> bindings.generateExternalsStub)
+            declaredExternals(gen, scope).flatMap { bindings =>
+              gen.renderMain(mainPackage, bindable, runner, bindings)
+                .map(doc => doc -> bindings.generateExternalsStub)
+            }
         }
       case Some(mixed) =>
         import MixedCompilationSource.compilationSource

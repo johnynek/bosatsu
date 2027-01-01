@@ -539,13 +539,10 @@ private[bosatsu] object PackageBindings {
         .flatMap(name => checked.bindings.get(BindingKey(owner.scope, name)).map(_.owner))
         .toList
     }
-    Toposort.sort(owners)(dependencies)(using packageOwnerOrdering) match {
-      case _: Toposort.Success[PackageOwner] => Right(())
-      case failure: Toposort.Failure[PackageOwner] =>
-        val cycle = failure.cycleWitness(dependencies)(using packageOwnerOrdering)
-        Left("circular package dependency: " +
-          (cycle.toList :+ cycle.head).map(packageOwnerShow.show).mkString(" -> "))
-    }
+    Toposort.sort(owners)(dependencies)(using packageOwnerOrdering).toEither.bimap(
+      failure => "circular package dependency: " + failure.showCycle(using packageOwnerShow),
+      _ => ()
+    )
   }
 
   private final case class RawImportedScope(

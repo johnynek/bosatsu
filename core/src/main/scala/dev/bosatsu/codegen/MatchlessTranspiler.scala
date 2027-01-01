@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen
 
-import cats.Eq
+import cats.{Eq, Show}
 import cats.syntax.all.*
 import com.monovore.decline.{Argument, Opts}
 import dev.bosatsu.{CompileOptions, EntryPoints, Package, PackageMap, PackageName, Par, Parser, PlatformIO}
@@ -9,7 +9,7 @@ import dev.bosatsu.edn.Edn
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.matchless.{MatchlessDoc, MatchlessEdn, PassOptions, TreeShake}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.tool.{CliException, MainIdentifier, ShowEdn, ShowSupport}
+import dev.bosatsu.tool.{CliException, ExitCode, MainIdentifier, ShowEdn, ShowSupport}
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.SortedMap
 import scala.collection.mutable
@@ -64,17 +64,18 @@ object MatchlessTranspiler extends Transpiler {
     ).mapN(Arguments(_, _, _, _, platformIO))
   }
 
-  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[F[Transpiler.Optioned[F, P]]] =
+  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[Arguments[F, P]] =
     Opts.subcommand("matchless", "write a self-contained Matchless bundle")(
-      arguments(plat).map(args => plat.moduleIOMonad.pure(Transpiler.optioned(this)(args)))
+      arguments(plat)
     )
 
-  override private[codegen] def renderFiles[F[_], P, A](
+  // A flat file namespace includes dependencies. `sources` names the explicit
+  // inputs, the only packages searched for tests and mains, as tool test does.
+  def renderFiles[F[_], P, A](
       packs: PackageMap.Typed[A],
-      inputs: List[(P, PackageName)],
+      sources: List[PackageName],
       args: Arguments[F, P]
   )(implicit ec: Par.EC): F[List[(P, Doc)]] = {
-    val sources = inputs.map(_._2)
     val entries = args.entries
     val types = Type.allConsts(entries.configured)
     val discover = entries.testTypes.nonEmpty || entries.mainTypes.nonEmpty
@@ -156,9 +157,12 @@ object MatchlessTranspiler extends Transpiler {
         }
       }
       scopes <- Toposort.sort(source.packages.keys)(source.dependencies)(using ns.keyOrder)
-        .toSuccess.toRight("cyclic library dependencies in Matchless bundle")
-      packages <- ns.topoSort.toSuccess
-        .toRight("cyclic package dependencies in Matchless bundle")
+        .toEither.leftMap(failure =>
+          s"cyclic library dependencies in Matchless bundle: ${failure.showCycle(using ns.keyShow)}"
+        )
+      packages <- ns.topoSort.toEither.leftMap(failure =>
+        s"cyclic package dependencies in Matchless bundle: ${failure.showCycle(using packageShow(ns))}"
+      )
       selected = (named ::: discovered).distinct
       roots = tests.map((pn, test) => (ns.rootKey, pn, test.name)) :::
         selected.map((pn, name, _) => (ns.rootKey, pn, name))
@@ -181,8 +185,15 @@ object MatchlessTranspiler extends Transpiler {
       val doc = if (args.json) ShowEdn.ednToJson(data).toDoc else MatchlessDoc(data)
       List(args.output -> doc)
     }
-    args.platformIO.moduleIOMonad.fromEither(result.leftMap(CliException.Basic(_)))
+    args.platformIO.moduleIOMonad.fromEither(result.leftMap(CliException.Basic(_, ExitCode.Error)))
   }
+
+  // Only a package outside the root needs its scope to identify it.
+  private def packageShow[K](ns: CompilationNamespace[K]): Show[(K, PackageName)] =
+    Show.show { case (key, pn) =>
+      if (ns.isRoot(key)) pn.asString
+      else s"${pn.asString} in ${ns.keyShow.show(key)}"
+    }
 
   private def encodeOrigins[K](
       ns: CompilationNamespace[K],
@@ -216,45 +227,46 @@ object MatchlessTranspiler extends Transpiler {
       resolve(ns.rootKey, tc.tpe.toDefined.packageName)
     )
     val needed = keep.map((key, pn, _) => (key, pn))
-    val byScope = mutable.TreeMap.empty[K, List[Edn]]
-    typeOrigins.foreach(key => byScope.update(key, Nil))
-    // Standalone inputs can refer to an implementation that wasn't supplied.
-    // Every reachable name needs a definition or an external declaration.
-    var missing = keep
-    packages.reverseIterator.foreach { case (key, pn) =>
-      if (needed((key, pn))) {
-        val pack = ShowSupport.matchlessPackage(
-          source.packages(key).toMap(pn),
-          compiled(key).getOrElse(pn, Nil),
-          name => keep((key, pn, name))
-        )
-        val names = pack.defs.iterator.map(_._1) ++ pack.externals.iterator.map(_._1)
-        missing = missing -- names.map(name => (key, pn, name))
-        val form = ShowEdn.encodeMatchlessPackage(pack)
-        byScope.update(key, form :: byScope.getOrElse(key, Nil))
+    packages.filter(needed).traverse { case (key, pn) =>
+      ShowSupport.matchlessPackage(
+        source.packages(key).toMap(pn),
+        compiled(key).getOrElse(pn, Nil),
+        name => keep((key, pn, name))
+      ).bimap(_.message, pack => (key, pack))
+    }.flatMap { shown =>
+      // Standalone inputs can refer to an implementation that wasn't supplied.
+      // Every reachable name needs a definition or an external declaration.
+      val missing = shown.foldLeft(keep) { case (names, (key, pack)) =>
+        val found = pack.defs.iterator.map(_._1) ++ pack.externals.iterator.map(_._1)
+        names -- found.map(name => (key, pack.name, name))
       }
-    }
-
-    missing.headOption match {
-      case Some((key, pn, name)) =>
-        Left(
-          s"missing implementation of ${pn.asString}::${name.sourceCodeRepr} " +
-            s"in ${ns.keyShow.show(key)}"
-        )
-      case None =>
-        Right(scopes.collect {
-          case key if ns.isRoot(key) || byScope.contains(key) || deps.contains(key) =>
-            val imports = deps.get(key).toList.flatMap { mapping =>
-              val entries = mapping.iterator.map { case (pn, target) =>
-                EString(pn.asString) -> origin.encode(target)
+      missing.headOption match {
+        case Some((key, pn, name)) =>
+          Left(
+            s"missing implementation of ${pn.asString}::${name.sourceCodeRepr} " +
+              s"in ${ns.keyShow.show(key)}"
+          )
+        case None =>
+          val typeScopes = SortedMap.from(typeOrigins.map(_ -> List.empty[Edn]))
+          val byScope = shown.foldRight(typeScopes) {
+            case ((key, pack), forms) =>
+              val form = ShowEdn.encodeMatchlessPackage(pack)
+              forms.updated(key, form :: forms.getOrElse(key, Nil))
+          }
+          Right(scopes.collect {
+            case key if ns.isRoot(key) || byScope.contains(key) || deps.contains(key) =>
+              val imports = deps.get(key).toList.flatMap { mapping =>
+                val entries = mapping.iterator.map { case (pn, target) =>
+                  EString(pn.asString) -> origin.encode(target)
+                }
+                List(EKeyword("deps"), EMap(entries.toList))
               }
-              List(EKeyword("deps"), EMap(entries.toList))
-            }
-            EList(
-              ESymbol("origin") :: origin.encode(key) :: imports :::
-                List(EKeyword("packages"), EVector(byScope.getOrElse(key, Nil)))
-            )
-        })
+              EList(
+                ESymbol("origin") :: origin.encode(key) :: imports :::
+                  List(EKeyword("packages"), EVector(byScope.getOrElse(key, Nil)))
+              )
+          })
+      }
     }
   }
 

@@ -18,16 +18,8 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
   private def externalEnv(p: Package.Typed[T]): Map[Identifier, Eval[Value]] = {
     val externalNames = p.externalDefs
     externalNames.iterator.map { n =>
-      val tpe = p.types.getValue(p.name, n) match {
-        case Some(t) => t
-        case None    =>
-          // $COVERAGE-OFF$
-          // should never happen due to typechecking
-          sys.error(s"from ${p.name} import unknown external def: $n")
-        // $COVERAGE-ON$
-      }
       externals.toMap.get((p.name, n)) match {
-        case Some(ext) => (n, Eval.later(ext.call(tpe)))
+        case Some(ext) => (n, Eval.now(ext.value))
         case None      =>
           // $COVERAGE-OFF$
           // should never happen due to typechecking

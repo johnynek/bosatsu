@@ -6174,9 +6174,8 @@ ${tmpLines}
                 n
               })
             case (_, b: Bindable) =>
-              // No external that this resolves reads the type.
               Predef.jvmExternals.toMap.get((p, b)) match {
-                case Some(ext) => Eval.now(ext.call(rankn.Type.IntType))
+                case Some(ext) => Eval.now(ext.value)
                 case None      => Eval.now(fail(s"unexpected global: $p.$ident"))
               }
             case _ =>
