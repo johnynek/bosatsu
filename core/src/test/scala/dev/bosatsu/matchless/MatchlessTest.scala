@@ -2135,6 +2135,110 @@ main = (cmp_guard, enum_guard)
     }
   }
 
+  test("a Nat successor pattern binds its predecessor with a let in the matched branch") {
+    TestUtils.checkPackageMap("""
+      |enum Nat: Z, S(prev: Nat)
+      |
+      |def last(n: Nat):
+      |  match n:
+      |    case Z: (n, n)
+      |    case S(p): (p, p)
+      |def tested(n: Nat):
+      |  match n:
+      |    case S(p): (p, p)
+      |    case Z: (n, n)
+      |def nested(n: Nat):
+      |  match n:
+      |    case S(S(p)): (p, p)
+      |    case _: (n, n)
+      |def guarded(n: Nat):
+      |  match n:
+      |    case S(p) if p matches Z: (n, p)
+      |    case S(q): (q, q)
+      |    case Z: (n, n)
+      |def minus(a: Nat, b: Nat) -> Nat:
+      |  loop b:
+      |    case Z: a
+      |    case S(pb):
+      |      match a:
+      |        case S(pa): minus(pa, pb)
+      |        case Z: Z
+      |def captured(n: Nat) -> (Nat, Nat):
+      |  def go(n: Nat, fns: List[Int -> Nat]) -> List[Int -> Nat]:
+      |    loop n:
+      |      case Z: fns
+      |      case S(p): go(p, [_ -> p, *fns])
+      |  match go(n, []):
+      |    case [f, g, *_]: (f(0), g(0))
+      |    case _: (Z, Z)
+      |""".stripMargin) { pm =>
+      Par.withEC {
+        val raw = FromTypedExpr.compileRaw((), pm)
+        val rawDefs = raw(TestUtils.testPackage).toMap
+        rawDefs.foreach { case (name, expr) =>
+          assertEquals(Binders.validate(expr), Right(()), name)
+        }
+
+        def same(name: String, expected: Matchless.Expr[Unit]): Unit = {
+          val expr = rawDefs(Identifier.Name(name))
+          assert(Alpha.eqv(expr, expected), MatchlessEdn.exprDoc(expr).render(80))
+        }
+        same("last", ml"(fn [n] (if (nat/zero? n) [n n] (let [%0 (nat/prev n) p %0] [p p])))")
+        same("tested", ml"(fn [n] (if (nat/succ? n) (let [%0 (nat/prev n) p %0] [p p]) [n n]))")
+        same("nested", ml"""
+          (fn [n]
+            (if (nat/succ? n)
+              (let [%0 (nat/prev n)]
+                (if (nat/succ? %0) (let [%1 (nat/prev %0) p %1] [p p]) [n n]))
+              [n n]))
+        """)
+        same("guarded", ml"""
+          (fn [n]
+            (if (nat/succ? n)
+              (let [%0 (nat/prev n)]
+                (if (let [p %0] (nat/zero? p)) (let [p %0] [n p]) (let [q %0] [q q])))
+              [n n]))
+        """)
+
+        // A loop needs a cell for its run flag, its result and each of its
+        // two arguments. The predecessors are new values in each iteration.
+        List("minus", "captured").foreach { name =>
+          val cells = ExprTraversal.foldNodes(rawDefs(Identifier.Name(name)), 0) {
+            case (n, Matchless.LetMut(_, _) | Matchless.LetMutBool(_, _)) => n + 1
+            case (n, _)                                                   => n
+          }
+          assertEquals(cells, 4, name)
+        }
+
+        val cleaned = FromTypedExpr.cleanup(raw, LocalPassOptions.Default)
+        List(rawDefs, cleaned(TestUtils.testPackage).toMap).foreach { defs =>
+          def run(name: String, args: Int*): Value = {
+            val fn = defs(Identifier.Name(name))
+            evalExpr(
+              Matchless.App(fn, NonEmptyList.fromListUnsafe(args.toList.map(matchlessNatOf)))
+            )
+          }
+          def pair(a: Int, b: Int): Value = Value.Tuple(Value.VInt(a), Value.VInt(b))
+
+          (0 to 3).foreach { n =>
+            val prev = if (n == 0) 0 else n - 1
+            assertEquals(run("last", n), pair(prev, prev))
+            assertEquals(run("tested", n), pair(prev, prev))
+            val prev2 = if (n < 2) n else n - 2
+            assertEquals(run("nested", n), pair(prev2, prev2))
+            // a failed guard falls through to a row that reads the same predecessor
+            assertEquals(run("guarded", n), if (n == 1) pair(1, 0) else pair(prev, prev))
+            (0 to 3).foreach { m =>
+              assertEquals(run("minus", n, m), Value.VInt((n - m).max(0)))
+            }
+          }
+          // each closure keeps the predecessor of its own iteration
+          assertEquals(run("captured", 3), pair(0, 1))
+        }
+      }
+    }
+  }
+
   test("eta reduction through existential opening and newtypes yields identity") {
     checkOptimizedMatchlessPackage("""package Test
       |

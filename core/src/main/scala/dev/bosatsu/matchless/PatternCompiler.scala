@@ -2560,13 +2560,15 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
               val defaultOccs = occs.patch(colIdx, Nil, 1)
 
               // Build the Matchless condition + specialized submatrix for one case.
+              // The bindings are only valid once the condition holds. Nothing
+              // but the submatrix reads them, so they go at the start of its code.
               def buildCase(
                   sig: HeadSig,
                   caseMustMatch: Boolean
               ): F[
                 (
                     BoolExpr[B],
-                    List[LocalAnonMut],
+                    List[(LocalAnon, Expr[B])],
                     List[MatchRow[Pat]],
                     List[CheapExpr[B]]
                 )
@@ -2620,22 +2622,18 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                   case SuccSig =>
                     val (newRows, keepOffsets) =
                       minimizeSpecializedRows(sig, rows, colIdx, 1)
+                    val cond =
+                      if (caseMustMatch) TrueConst
+                      else EqualsNat(occ, DataRepr.SuccNat)
                     if (keepOffsets.nonEmpty)
+                      // PrevNat is not a CheapExpr, so an occurrence has to name it
                       makeAnon.map { nm =>
-                        val mut = LocalAnonMut(nm)
-                        val setPrev = SetMut(mut, PrevNat(occ))
-                        val cond =
-                          if (caseMustMatch) setPrev
-                          else EqualsNat(occ, DataRepr.SuccNat) && setPrev
-                        val newOccs = occs.patch(colIdx, mut :: Nil, 1)
-                        (cond, mut :: Nil, newRows, newOccs)
+                        val prev = LocalAnon(nm)
+                        val newOccs = occs.patch(colIdx, prev :: Nil, 1)
+                        (cond, (prev, PrevNat(occ)) :: Nil, newRows, newOccs)
                       }
-                    else {
-                      val cond =
-                        if (caseMustMatch) TrueConst
-                        else EqualsNat(occ, DataRepr.SuccNat)
+                    else
                       Monad[F].pure((cond, Nil, newRows, occs.patch(colIdx, Nil, 1)))
-                    }
                 }
 
               // These domains have the same order for literal identity
@@ -2684,36 +2682,24 @@ private[matchless] final class PatternCompiler[F[_]: Monad: Defer, B: Order](
                         rest.isEmpty &&
                         defaultRows.isEmpty
                     buildCase(sig, caseMustMatch).flatMap {
-                      case (cond, preLets, newRows, newOccs) =>
+                      case (cond, binds, newRows, newOccs) =>
                         NonEmptyList.fromList(newRows) match {
                           case None => compileCases(rest, mustMatch)
                           case Some(newRowsNel) =>
                             val subMustMatch =
                               mustMatch
                             compileRows(newRowsNel, newOccs, subMustMatch).flatMap {
-                              thenExpr =>
+                              matched =>
+                                val thenExpr = Let.bindAnons(binds, matched)
                                 cond match {
                                   case TrueConst =>
-                                    Monad[F].pure(LetMut.bindAll(preLets, thenExpr))
+                                    Monad[F].pure(thenExpr)
                                   case _ =>
-                                    val hasElse =
-                                      rest.nonEmpty || defaultRows.nonEmpty
-
-                                    val branchF: F[Expr[B]] =
-                                      if (!hasElse)
-                                        if (mustMatch)
-                                          Monad[F].pure(always(cond, thenExpr))
-                                        else
-                                          Monad[F].pure(
-                                            If(cond, thenExpr, UnitExpr)
-                                          )
-                                      else
-                                        compileCases(rest, mustMatch).map {
-                                          elseExpr =>
-                                            If(cond, thenExpr, elseExpr)
-                                        }
-
-                                    branchF.map(LetMut.bindAll(preLets, _))
+                                    // A last case that must match has no
+                                    // condition, so this one needs a fallback.
+                                    compileCases(rest, mustMatch).map(
+                                      If(cond, thenExpr, _)
+                                    )
                                 }
                             }
                         }
