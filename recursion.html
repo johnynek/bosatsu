@@ -311,6 +311,7 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
 </code></pre>
 <p>The projection can be bound in a <code>let</code>, matched immediately, or destructured further before the recursive call.</p>
 <p><code>Lazy[T]</code> and <code>Eval[T]</code> values work the same way, through the callback rule below: <code>get_Lazy: forall a. Lazy[a] -&gt; a</code> can only return the value inside the <code>Lazy</code> it was given, so <code>get_Lazy(l)</code> is smaller when <code>l</code> is the target or a part of it. Any function with such a type does the same. A function written for one type, <code>Lazy[Tree] -&gt; Tree</code>, does not: its type does not say where the tree it returns came from.</p>
+<p><code>Lazy</code> and <code>Eval</code> here are the types of the core library&rsquo;s <code>Bosatsu/Lazy</code> and <code>Bosatsu/Eval</code>. Their declarations do not show the checker that a value taken out of one is a part of it, so it knows these two types by name. The compiler rejects a package with one of these names that declares the type differently from the core library.</p>
 <h3><a href="#function-fields" name="function-fields" class="anchor"><span class="anchor-link"></span></a>Function Fields</h3>
 <p>A field of type <code>Int -&gt; Tree</code> can compute a different child for each integer. The checker accepts any input to that field, including one computed during traversal.</p>
 <pre class="prettyprint"><code class="language-bosatsu">enum Tree:
