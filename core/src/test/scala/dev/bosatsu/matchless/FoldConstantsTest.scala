@@ -32,6 +32,38 @@ class FoldConstantsTest extends FunSuite {
     }.apply(())(pack).toMap.apply(result)
   }
 
+  test("stable anonymous ids survive cleanup and global publication until product splitting") {
+    val input = ml"""
+      (let-mut [!12]
+        (do (set! !12 7) (let [%3 [!12 2]] (get-struct %3 0 2))))
+    """
+    // The first round removes the guard. Later rounds have no work left.
+    CleanupPhase.values.foreach { phase =>
+      def clean(e: Expr[Unit]): Expr[Unit] =
+        PostLoweringCleanup.postLoweringCleanup(e, LocalPassOptions.Default, phase)
+
+      val once = clean(ml"(if true $input 0)")
+      assertEquals(once, input)
+      assertEquals(clean(once), once)
+    }
+    val published = optimize(input)
+    assertEquals(published, input)
+    val split = SplitProducts.plan(published).expr
+    assertEquals(Binders.validate(split), Right(()))
+    assertEquals(split, ml"(let-mut [!12] (do (set! !12 7) (let [%13 !12 %14 2] %13)))")
+    assertEquals(evaluateClosed(split), evaluateClosed(input))
+  }
+
+  test("constructor reuse skips occupied ids when allocation wraps") {
+    val input = ml"""
+      (let [%-9223372036854775808 42 %9223372036854775807 7]
+        [[%9223372036854775807 3] [%9223372036854775807 3] %-9223372036854775808])
+    """
+    val reused = ReuseConstructors.reuseConstructors(input)
+    assertEquals(Binders.validate(reused), Right(()))
+    assertEquals(evaluateClosed(reused), evaluateClosed(input))
+  }
+
   test("pruning an inlined selector can bring the caller back under the inline limit") {
     val limit = InlineBenefitModel.MaxCallWeightBudget
     val large = (0 until limit / 2).foldLeft[Expr[Unit]](ml"x") { (arg, _) =>
@@ -645,9 +677,13 @@ class FoldConstantsTest extends FunSuite {
     val simplified = SimplifyKnownConditions.simplifyKnownConditions(anon, CleanupPhase.Local)
     assertEquals(countLambdas(simplified), 3, simplified.toString)
     assertEquals(run(simplified), expected)
-    // The whole cleanup first gives each anonymous binder an id of its
-    // own. Then nothing shadows the capture, and the lambda moves.
-    val cleaned = optimize(anon)
+    // Cleanup respects shadowing in hand-written fragments. Lowering
+    // gives the two binders distinct ids, so the lambda can then move.
+    val shadowed = optimize(anon)
+    assertEquals(shadowed, anon)
+    assertEquals(run(shadowed), expected)
+    val cleaned = optimize(Binders.uniquify(anon))
+    assertEquals(Binders.validate(cleaned), Right(()))
     assertEquals(countLambdas(cleaned), 2, cleaned.toString)
     assertEquals(run(cleaned), expected)
   }

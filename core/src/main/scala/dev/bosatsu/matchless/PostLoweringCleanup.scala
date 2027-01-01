@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import ExprAnalysis.exprWeight
 import HoistInvariantLoopLets.hoistInvariantLoopLets
-import RefreshAnonBinders.refreshAnonBinders
 import ReuseConstructors.reuseConstructors
 import SimplifyKnownConditions.simplifyKnownConditions
 import SinkBranchOnlyLets.sinkBranchOnlyLets
@@ -61,9 +60,6 @@ object PostLoweringCleanup {
     val cleanupOrder: Order[Expr[A]] =
       Order.by((expr: Expr[A]) => (exprWeight(expr), expr))
 
-    def canonical(expr: Expr[A]): Expr[A] =
-      StackSafe.onStackOverflow(refreshAnonBinders(expr))(expr)
-
     def bestExpr(seen: NonEmptyList[Expr[A]]): Expr[A] =
       seen.tail.foldLeft(seen.head) { (best, next) =>
         if (cleanupOrder.lteqv(best, next)) best else next
@@ -80,9 +76,9 @@ object PostLoweringCleanup {
     ): Expr[A] =
       if (roundsLeft <= 0) current
       else {
-        val next = canonical(
-          postLoweringCleanupRound(current, localPassOptions, phase, topLevel)
-        )
+        // Passes allocate fresh ids for new binders. Keep the others stable
+        // so an unchanged round compares equal even when it contains cells.
+        val next = postLoweringCleanupRound(current, localPassOptions, phase, topLevel)
         if (structurallyEqual(next, current)) current
         else {
           if (seen.exists(prev => structurallyEqual(prev, next)))
@@ -91,7 +87,6 @@ object PostLoweringCleanup {
         }
       }
 
-    val start = canonical(expr)
-    loop(start, PostLoweringCleanupMaxRounds, start :: Nil)
+    loop(expr, PostLoweringCleanupMaxRounds, expr :: Nil)
   }
 }

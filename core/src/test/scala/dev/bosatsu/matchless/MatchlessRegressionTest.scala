@@ -1484,6 +1484,33 @@ main = three
     if (closed) assertEquals(valuesOverIntPairs(after), valuesOverIntPairs(before))
   }
 
+  test("comparison temporaries skip occupied ids when allocation wraps") {
+    val before = ml"""
+      (let [%-9223372036854775808 42
+            %9223372036854775807 (Bosatsu.Predef/cmp_Int $addOne (Bosatsu.Predef/add b 1))]
+        (if (variant? %9223372036854775807 0 [0 0 0]) %-9223372036854775808 0))
+    """
+    val expected = ml"""
+      (let [%-9223372036854775808 42
+            %9223372036854775807 $addOne
+            %-9223372036854775807 (Bosatsu.Predef/add b 1)]
+        (if (int/< %9223372036854775807 %-9223372036854775807) %-9223372036854775808 0))
+    """
+    assertTestsDirectly(before, expected, closed = true)
+  }
+
+  test("comparing branches cannot rename a binder onto an enclosing local") {
+    // Starting above Long.MaxValue would make both results read [min min],
+    // although the two branches put the enclosing value in different fields.
+    val input = ml"""
+      (let [%-9223372036854775808 42]
+        (cond (int/< a b) (let [%9223372036854775807 1] [%9223372036854775807 %-9223372036854775808])
+              (int/= a b) (let [%8 1] [%-9223372036854775808 %8])
+              :else [0 0]))
+    """
+    assertTestsDirectly(input, input, closed = true)
+  }
+
   test("a comparison that is only tested becomes relations of its operands") {
     // Operands that read the same value everywhere are read by each test.
     assertTestsDirectly(

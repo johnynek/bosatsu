@@ -12,8 +12,8 @@ import MatchlessEdnLaws.assertExpr
 import Syntax.ml
 
 class GlobalInliningTest extends munit.ScalaCheckSuite {
-  // Check the actual rewrite before cleanup or anonymous renumbering can
-  // erase a collision. Reuse the same summary at every site.
+  // Check the rewrite before cleanup can erase a collision. Reuse the
+  // same summary at every site.
   private def rewrite(input: Expr[Unit], helper: Expr[Unit]): Expr[Unit] = {
     val key = GlobalInlining.SummaryKey((), TestUtils.testPackage, Identifier.Name("helper"))
     val summary = GlobalInlining.summarize(helper).getOrElse(fail("expected an inline summary"))

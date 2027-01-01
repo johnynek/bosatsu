@@ -5,7 +5,6 @@ import Expr.isIdentity
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
 import ParamDemand.lambdaDemand
 import PostLoweringCleanup.postLoweringCleanup
-import RefreshAnonBinders.refreshAnonBinders
 import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import cats.implicits._
@@ -165,13 +164,11 @@ object GlobalInlining {
           // Fold with the local known-value environment after inlining, so
           // cleanup can decide branches and callers see the folded summary.
           val rewrittenExpr =
-            refreshAnonBinders(
-              postLoweringCleanup(
-                rewriteExpr(expr0, available, depFor),
-                localPassOptions,
-                CleanupPhase.AfterGlobalInlining,
-                Some(Global(scope, pack, name))
-              )
+            postLoweringCleanup(
+              rewriteExpr(expr0, available, depFor),
+              localPassOptions,
+              CleanupPhase.AfterGlobalInlining,
+              Some(Global(scope, pack, name))
             )
           val available1 =
             summarize(rewrittenExpr).fold(available) { summary =>

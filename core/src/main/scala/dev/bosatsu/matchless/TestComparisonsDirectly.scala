@@ -3,11 +3,7 @@ package dev.bosatsu.matchless
 import BuiltinCompareDomain.cmpBuiltinArgs
 import CompareRel.{comparisonObservation, comparisonTrueVariants}
 import ExprTraversal.{foldNodes, foldNodesWhile}
-import RefreshAnonBinders.{
-  maxLocalAnonId,
-  maxLocalAnonMutId,
-  refreshAnonBindersFrom
-}
+import RefreshAnonBinders.{freshIds, maxAnonId, refreshAnonBindersFrom}
 import cats.Order
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
@@ -119,17 +115,9 @@ object TestComparisonsDirectly {
           None
       }
 
-    // Passes over one expression never give two binders the same id, so an
-    // id past every one in it is new wherever it is bound. Most expressions
-    // need none, so the search for the largest waits for the first request.
-    lazy val firstFreshId: Long =
-      (maxLocalAnonId(expr) max maxLocalAnonMutId(expr)) + 1L
-    var freshIds: Long = 0L
-    def freshAnon(): LocalAnon = {
-      val anon = LocalAnon(firstFreshId + freshIds)
-      freshIds = freshIds + 1L
-      anon
-    }
+    // Only a comparison with two computed operands needs an extra binding.
+    // Reserve both kinds of anonymous id, even if the counter wraps.
+    lazy val fresh = freshIds(expr, maxAnonId(expr) + 1L)
 
     def isVariant(variant: Int): Boolean = comparisonTrueVariants(variant)
 
@@ -179,18 +167,18 @@ object TestComparisonsDirectly {
       from(comparisonTrueVariants, root).sortBy { case (variants, _) => variants.min }
     }
 
-    // True when both hold as many nodes, as two expressions that differ
-    // only in the ids of their binders do. The count stops just past the
-    // smaller of the two, so the answer costs the size of the smaller.
-    def sameNodeCount(left: Expr[A], right: Expr[A]): Boolean = {
+    // The shared size, if equal. Stop just past the smaller expression,
+    // so a mismatch only costs the size of the smaller one.
+    def commonNodeCount(left: Expr[A], right: Expr[A]): Option[Long] = {
       def countTo(ex: Expr[A], limit: Long): Long =
         foldNodesWhile(ex, 0L)(_ <= limit)((count, _) => count + 1L)
 
       @annotation.tailrec
-      def loop(limit: Long): Boolean = {
+      def loop(limit: Long): Option[Long] = {
         val leftCount = countTo(left, limit)
-        if (leftCount <= limit) countTo(right, leftCount) == leftCount
-        else if (countTo(right, limit) <= limit) false
+        if (leftCount <= limit)
+          Option.when(countTo(right, leftCount) == leftCount)(leftCount)
+        else if (countTo(right, limit) <= limit) None
         else loop(limit * 2L)
       }
 
@@ -204,15 +192,16 @@ object TestComparisonsDirectly {
     // beside a large one, as each step of a long chain of tests has, is
     // told apart for the size of the small one.
     def sameResult(left: Expr[A], right: Expr[A]): Boolean =
-      exprOrder.eqv(left, right) || (sameNodeCount(left, right) && {
-        val firstId =
-          (maxLocalAnonId(left) max maxLocalAnonMutId(left) max
-            maxLocalAnonId(right) max maxLocalAnonMutId(right)) + 1L
-        exprOrder.eqv(
-          refreshAnonBindersFrom(left, firstId),
-          refreshAnonBindersFrom(right, firstId)
-        )
-      })
+      exprOrder.eqv(left, right) || commonNodeCount(left, right).exists { size =>
+        // Each node binds at most one anonymous id. If the shared range
+        // could wrap onto a free reference, leave the branches separate.
+        val largest = maxAnonId(left) max maxAnonId(right)
+        largest <= Long.MaxValue - size &&
+          exprOrder.eqv(
+            refreshAnonBindersFrom(left, largest + 1L),
+            refreshAnonBindersFrom(right, largest + 1L)
+          )
+      }
 
     // Results that are the same become one, with the variants of each.
     def merged(results: List[(Set[Int], Expr[A])]): List[(Set[Int], Expr[A])] =
@@ -393,7 +382,7 @@ object TestComparisonsDirectly {
               case (Some(leftRead), None) =>
                 Let(arg, right, rewritten(leftRead, bound))
               case (None, None) =>
-                val rightBound = freshAnon()
+                val rightBound = LocalAnon(fresh())
                 Let(arg, left, Let(rightBound, right, rewritten(bound, rightBound)))
             }
           case _ =>
