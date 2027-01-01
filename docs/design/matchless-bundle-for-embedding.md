@@ -1,7 +1,10 @@
 # A Matchless bundle for embedding Bosatsu
 
-**Status** Proposed. Nothing here is implemented. It builds on the
-[Matchless EDN codec](matchless-edn.md), which is.
+**Status** The [bundle commands](../src/main/paradox/cli.md#write-a-matchless-bundle)
+and the JVM reader in the compiler tests implement the first step.
+The remaining steps, including configurable entry types and selection by
+subsumption, are proposals. The format builds on the
+[Matchless EDN codec](matchless-edn.md).
 
 Emit the tests and chosen values of a whole build as one EDN file of
 Matchless, in the package form `show --ir matchless` already prints. A host
@@ -89,9 +92,11 @@ here.
 Each global carries the library it was written in. `MyLib.Work/flat_map` was
 written in `my_app` and is defined in `my_lib`.
 
-The proposed bundle holds that form unchanged, grouped by library. It adds
-what `show` does not say: where a library finds a package it does not
-define, and which values are the entry points. `...` marks text left out.
+The bundle groups those forms by library. It records where each library
+finds packages defined elsewhere and which values are entry points.
+The example uses the proposed `--main-type` option. With today's
+`--main App/Jobs::nightly`, the main form ends at `nightly`.
+`...` marks text left out.
 
 ```clojure
 (bundle
@@ -109,7 +114,7 @@ define, and which values are the entry points. `...` marks text left out.
          [(package :name "MyLib/Work"
             :imports [(import "Bosatsu/Predef" {})]
             :exported-values [pure fail flat_map fetch]
-            :externals [pure flat_map fetch])])
+            :externals [[pure 1] [flat_map 2] [fetch 1]])])
      (origin ["my_app" "1.0.0"]
        :deps {"MyLib/Work" ["my_lib" "1.0.0"]}
        :packages
@@ -143,7 +148,7 @@ let reports = run(&work)?;   // downcast::<Work>() and f.call(&[x]) for Bind
   reuses it for every body and adds no second spelling.
 - **`show --ir matchless`.** It prints one `(package …)` form for each
   selected package, as EDN or `--json`. The form holds the imports, the
-  exported values, the external names and a `(def name body)` list. In a
+  exported values, external names and arities, and a `(def name body)` list. In a
   library build every body with a global carries a `with-origins` table of
   the libraries its globals were written in. The bundle reuses this form
   unchanged. `show` alone is not the bundle. It prints the packages asked
@@ -155,8 +160,8 @@ let reports = run(&work)?;   // downcast::<Work>() and f.call(&[x]) for Bind
   the externals with their types, `topoSort` and `depFor`. The C and Python
   generators receive this and nothing else from the compiler.
 - **An evaluator that reads no types.** [ToValue](../../core/src/main/scala/dev/bosatsu/matchless/ToValue.scala)
-  evaluates Matchless and matches no global by name. `FfiCall.call` takes a
-  type, and every implementation ignores it.
+  evaluates Matchless and matches no global by name. `FfiCall.value` supplies an
+  external implementation without requiring its Bosatsu type.
 - **Layered externals.** [Predef](../../core/src/main/scala/dev/bosatsu/Predef.scala)
   builds `pureExternals`, then `evalExternals` on top with `Prog` and IO.
 - **Host-supplied externals.** `tool transpile … python` takes `--externals`
@@ -205,7 +210,7 @@ Each origin has three parts.
 | Part | Content |
 | --- | --- |
 | The key | The value that names the origin in a `with-origins` table. A library is `["name" "version"]`. |
-| `:deps` | A map from a package name to the key of the origin that defines it. It lists the packages this origin uses and does not define. |
+| `:deps` | A map from a package name to the key of the origin that defines it. It lists the packages this origin uses and does not define. Omitted when empty. |
 | `:packages` | `(package …)` forms as `show --ir matchless` prints them, in dependency order. |
 
 Origins are a vector and not a map, because the order carries meaning.
@@ -247,8 +252,9 @@ Predef definition appears once in every origin that reaches it.
 
 Which values a build may run depends on the host. The standard runtimes run
 `Test`, `ProgTest` and `Main`. A library with its own effect type wants its
-own test type, and may want no `Prog` at all. So the types are options, with
-today's behavior as the default.
+own test type, and may want no `Prog` at all. The bundle commands currently
+support `--main` and `--no-tests`. The rest of this section describes the
+proposed type options and their defaults.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -315,20 +321,19 @@ package's `:externals` then says so.
 ### Compiler work
 
 1. **A third `Transpiler`.** `tool transpile` chooses among transpilers, so
-   `tool transpile … matchless` follows from adding one. Top-level `build`
-   and `test` construct `ClangTranspiler.Arguments` directly and need their
-   own option.
-2. **Share the package encoder.** `encodeMatchlessPackageForShow` in
-   [ShowEdn](../../core/src/main/scala/dev/bosatsu/tool/ShowEdn.scala) is
-   private. Give the bundle the same function and the same
-   `MatchlessPackage` value that `show` builds. The body encoder needs no
-   change, since each body keeps its own table.
+   `tool transpile … matchless` uses the new one. The top-level `bundle`
+   command uses it for libraries and leaves `build` and `test` unchanged.
+2. **Share the package encoder.** `encodeMatchlessPackage` in
+   [ShowEdn](../../core/src/main/scala/dev/bosatsu/tool/ShowEdn.scala)
+   writes the same `MatchlessPackage` value for both commands. Each body
+   keeps its own table.
 3. **Every origin in the output.** `show` prints the packages asked for, and
    `tool show` leaves Predef out. The emitter walks every scope of the
    compiled namespace, in `topoSort` order.
 4. **The `:deps` maps.** For each origin, take the package names in the
-   globals of its reachable definitions and record `depFor(origin, pack)`
-   when it differs from the origin. `TreeShake` already makes this walk.
+   globals written in that origin, including references inlined into
+   other origins. Record `depFor(origin, pack)` when it differs from the
+   origin. `TreeShake` makes this walk.
 5. **Test and main types.** `Package.testEntry` compares against two fixed
    types. `mainValues` takes a predicate, and its callers compare for
    equality. A note in `mainValues` already asks for `<:<`. Both take the
@@ -336,17 +341,12 @@ package's `:externals` then says so.
    `subsCheck`. Selection needs it as a function of two closed types and a
    type environment. `TestEntry` has one case for each standard type and
    needs a case that carries the entry.
-6. **Arity of externals.** `show` prints external names. A host that
-   registers `flat_map` with the wrong number of parameters should fail at
-   link, and a generated backend for a language with fixed arities needs the
-   number. Print each external as `[name arity]`, in `show` and so in the
-   bundle. The C generator takes the same number from `Type.Fun.arity`. The
-   example at the top keeps today's spelling.
-7. **A policy for user externals.** The [language guide](../src/main/paradox/language_types.md)
-   says only trusted libraries may declare externals. The compiler accepts
-   them, and the evaluator refuses to bind them. Say that a bundle may
-   contain them and that the host then owns the typing and termination
-   guarantees.
+6. **Arity of externals.** Both commands print each external as
+   `[name arity]`, using the same `Type.Fun.arity` as the C generator.
+   A host can check the number of parameters at link time.
+7. **User externals.** The [language guide](../src/main/paradox/language_types.md)
+   describes the host's responsibility for typing and termination when
+   a bundle uses its own externals.
 
 ## Types are optional
 
@@ -896,12 +896,12 @@ and the two generators. It belongs in one Matchless semantics note.
    `ProgTest`?
 7. **Should a build be able to forbid a package,** so that reaching
    `Bosatsu/Prog` fails in the compiler and not at link?
-8. **Does arity belong in the `:externals` of `show`?** The alternative
-   leaves it to `:types`, and a link then cannot check it without them.
-9. **Which spelling do the top-level commands use** for the output file?
 
 ## What was checked for this document
 
+- The JVM tests read the rendered bundle of `test_workspace` and compare
+  every test result with direct evaluation. They also compare each body
+  visible in `tool show --ir matchless` with the corresponding bundle body.
 - The three Bosatsu packages compile with a development build at commit
   `7c0d8ce0`. The type forms are that build's output, trimmed.
 - With that build, `MyLib/Work` was published as `my_lib` 1.0.0 to a local

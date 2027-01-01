@@ -100,7 +100,7 @@ final private[matchless] class MatchlessDecoder[A] private (
     case _ => fail("an enum family, optionally preceded by a size", form)
   }
 
-  private def bindable(e: Edn): Bindable = e match {
+  private[matchless] def bindable(e: Edn): Bindable = e match {
     case ESymbol(s) => MatchlessEncoder.bare(s).getOrElse(fail("a bindable", e))
     case EList(ESymbol("name") :: EString(s) :: Nil)     => Identifier.Name(s)
     case EList(ESymbol("operator") :: EString(s) :: Nil) =>

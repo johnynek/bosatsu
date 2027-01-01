@@ -120,6 +120,15 @@ Matchless output omits typed sections such as `:interfaces` and package
 the exact expression after the selected passes. A recursive function keeps
 its name in `fn`. A branch that returns functions stays a branch.
 
+Matchless imports, exports, externals and definitions all use the same
+spelling for value names. For example, the Bosatsu name `nil` appears
+as `(name "nil")` so an EDN reader can distinguish it from the value `nil`.
+
+Each entry in `:externals` is a pair such as `[add 2]`. The number is
+the arity, with zero for a value. [Matchless bundles](cli.html#write-a-matchless-bundle)
+use the same package forms and include the reachable externals so a
+host can check its implementations when it loads the file.
+
 ### Copy a Matchless body into a Scala test
 
 Run the following command to inspect a single definition.

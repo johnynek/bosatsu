@@ -1230,6 +1230,13 @@ object Package {
     def externalDefs: List[Identifier.Bindable] =
       pack.program._1.externalDefs
 
+    def typedExternals: List[(Identifier.Bindable, Type)] =
+      externalDefs.map { n =>
+        n -> types.getExternalValue(pack.name, n).getOrElse(
+          sys.error(s"invariant violation, unknown type: ${pack.name} $n")
+        )
+      }
+
     def localImport(n: Identifier): Option[
       (Package.Interface, ImportedName[NonEmptyList[Referant[Kind.Arg]]])
     ] =

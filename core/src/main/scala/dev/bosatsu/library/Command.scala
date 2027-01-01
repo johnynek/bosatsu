@@ -1,6 +1,6 @@
 package dev.bosatsu.library
 
-import dev.bosatsu.matchless.{FromTypedExpr, Pass}
+import dev.bosatsu.matchless.Pass
 import cats.{Monad, MonoidK}
 import cats.arrow.FunctionK
 import cats.data.{
@@ -26,7 +26,7 @@ import dev.bosatsu.tool.{
   ShowSupport,
   ShowSelection
 }
-import dev.bosatsu.codegen.Transpiler
+import dev.bosatsu.codegen.{MatchlessTranspiler, Transpiler}
 import dev.bosatsu.codegen.clang.ClangTranspiler
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.Parser
@@ -42,7 +42,6 @@ import dev.bosatsu.{
   LocationMap,
   PackageName,
   PackageMap,
-  Par,
   PlatformIO,
   ReservedPackage,
   TypeValidator,
@@ -1872,59 +1871,6 @@ object Command {
             .orEmpty
             .map(_.toSet)
 
-        def defsInOriginalOrder[A](
-            pack: dev.bosatsu.Package.Typed[Any],
-            lets: List[(dev.bosatsu.Identifier.Bindable, A)]
-        ): List[(dev.bosatsu.Identifier.Bindable, A)] = {
-          val byName = lets.toMap
-          pack.lets.flatMap { case (name, _, _) =>
-            byName.get(name).map(name -> _)
-          }
-        }
-
-        def matchlessShowValue(
-            request: ShowSupport.Request,
-            dec: DecodedLibraryWithDeps[Algo.Blake3],
-            selectedPacks: List[dev.bosatsu.Package.Typed[Any]]
-        )(implicit ec: Par.EC): Output.ShowValue.Matchless = {
-          val localPassOptions = request.matchlessPassOptions.localPassOptions
-
-          if (request.matchlessPassOptions.enableGlobalInlining) {
-            val namespace =
-              CompilationSource
-                .namespace[DecodedLibraryWithDeps[Algo.Blake3], (Name, Version)](
-                  dec
-                )
-                .treeShake(ShowSupport.matchlessRoots(selectedPacks))
-            val compiled =
-              namespace.compiledWithMatchlessOptions(
-                localPassOptions,
-                enableGlobalInlining = true
-              )
-
-            ShowSupport.matchlessShowValue(selectedPacks, request, pack => {
-              val scope = namespace.depFor(namespace.rootKey, pack.name)
-              val lets =
-                compiled
-                  .get(scope)
-                  .flatMap(_.get(pack.name))
-                  .getOrElse(Nil)
-              defsInOriginalOrder(pack, lets)
-            })
-          } else {
-            val compiled =
-              FromTypedExpr.compile(
-                (),
-                PackageMap.fromIterable(selectedPacks),
-                localPassOptions
-              )
-
-            ShowSupport.matchlessShowValue(selectedPacks, request, pack =>
-              defsInOriginalOrder(pack, compiled.getOrElse(pack.name, Nil))
-            )
-          }
-        }
-
         (
           ConfigConf.opts,
           Opts
@@ -2092,7 +2038,14 @@ object Command {
                   else moduleIOMonad.unit
                 result <- moduleIOMonad.fromEither(
                   request.output(packs, Nil, jsonOut, output)(
-                    matchlessShowValue(request, dec, packs)
+                    ShowSupport.matchlessForShow[(Name, Version)](
+                      packs,
+                      request,
+                      CompilationSource.namespace[
+                        DecodedLibraryWithDeps[Algo.Blake3],
+                        (Name, Version)
+                      ](dec)
+                    )
                   )
                 )
               } yield result
@@ -2460,6 +2413,30 @@ object Command {
           )
       }
     }
+
+    val bundleCommand =
+      Opts.subcommand("bundle", "write a Matchless bundle for a library") {
+        (
+          ConfigConf.opts,
+          MatchlessTranspiler.arguments(platformIO),
+          compileCacheDirOpt,
+          Colorize.optsConsoleDefault
+        ).mapN { (fcc, args, cacheDirFn, colorize) =>
+          for {
+            cc <- fcc
+            trans = Transpiler.optioned(MatchlessTranspiler)(
+              args.withDefaultMain(cc.conf.defaultMain)
+            )
+            msg <- cc.build(
+              colorize,
+              trans,
+              sourcePackageFilter = None,
+              lintMode = LintMode.Strict,
+              compileCacheDirOpt = cacheDirFn(cc.gitRoot)
+            )
+          } yield (Output.Basic(msg, None): Output[P])
+        }
+      }
 
     val buildCommand =
       Opts.subcommand(
@@ -2882,6 +2859,7 @@ object Command {
       checkCommand ::
         testCommand ::
         buildCommand ::
+        bundleCommand ::
         jsonCommand ::
         docCommand ::
         publishCommand ::

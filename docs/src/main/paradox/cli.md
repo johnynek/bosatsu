@@ -85,6 +85,8 @@ for a reader and `json write` prints `5` for another program.
   `build --main_pack App/Main --outdir dist` writes `dist/output.c`.
   Add `--exe_out app` to compile `dist/app`. An explicit `--output app.c`
   writes C to `app.c` relative to the working directory, even with `--outdir`.
+- `bundle` writes a [Matchless bundle](#write-a-matchless-bundle) containing
+  the library's tests, selected mains and the code they need.
 - `c-runtime` provides `c-runtime install` to install the C runtime
   matching the compiler. Both `test` and `build --exe_out` accept
   `--cc_conf` to select a different `cc_conf.json`.
@@ -103,6 +105,37 @@ release artifact after committing the source.
 ./bosatsu doc --exclude_private_packages --outdir dist/api
 ./bosatsu publish --dry-run --outdir dist/check
 ```
+
+## Write a Matchless bundle
+
+Use a bundle to run Bosatsu in a host that supplies its own externals.
+The first command reads the library configuration. The second compiles
+explicit source files.
+
+```sh
+./bosatsu bundle --main MyLib/Delivery::quote -o delivery.edn
+./bosatsu tool transpile --input_dir src/MyLib matchless --main MyLib/Delivery::quote -o delivery.edn
+```
+
+Both commands discover `Test` and `ProgTest` values. The library command
+selects tests from the root library. The file command selects tests from
+the source inputs, as `tool test` does. Packages supplied by `--include`
+and library dependencies can provide code without adding tests.
+Use `--no-tests` to omit all tests.
+
+Repeat `--main` to select several values of any type. As with
+`eval`, a package selects its final value and `Pkg::name` selects an
+export, the selected test or the final value. Without `--main`, `bundle`
+uses the library's `default_main` if set. The file command has no default
+main. Use `--output` (or `-o`) to name the file and `--json` for the same
+JSON projection as `show`.
+
+The file is a single `(bundle …)` form. Its `:tests` and `:mains` name
+entry points. Each origin in `:origins` holds the same
+[package forms as Matchless show](debugging_with_show.html#show-matchless-ir-instead-of-typedexpr).
+Only reachable definitions and externals remain. A host supplies the
+externals and runs the tests or evaluates the mains. Writing the file
+does neither.
 
 ## Explicit file inputs
 
@@ -129,7 +162,8 @@ compilation sequence. Entries marked **main** are newer than 0.0.71.
 - `tool doc` generates Markdown API pages.
 - `tool json` supports `write`, `apply` and `traverse` on explicit inputs.
 - `tool transpile` translates sources to [Python](transpile_python.html)
-  or C. Put input options before `python` or `c` and output options after it.
+  or C, or [writes a Matchless bundle](#write-a-matchless-bundle). Put
+  input options before `python`, `c` or `matchless` and output options after it.
 
 ### Compile a build graph
 

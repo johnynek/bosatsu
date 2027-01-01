@@ -1,6 +1,6 @@
 package dev.bosatsu.tool_command
 
-import dev.bosatsu.matchless.{FromTypedExpr, Pass}
+import dev.bosatsu.matchless.Pass
 import cats.data.NonEmptyList
 import cats.syntax.all._
 import com.monovore.decline.Opts
@@ -132,57 +132,6 @@ object ShowCommand {
         )
         .orEmpty
         .map(_.toSet)
-
-    def defsInOriginalOrder[A](
-        pack: Package.Typed[Any],
-        lets: List[(dev.bosatsu.Identifier.Bindable, A)]
-    ): List[(dev.bosatsu.Identifier.Bindable, A)] = {
-      val byName = lets.toMap
-      pack.lets.flatMap { case (name, _, _) =>
-        byName.get(name).map(name -> _)
-      }
-    }
-
-    def matchlessShowValue(
-        request: ShowSupport.Request,
-        allPacks: List[Package.Typed[Any]],
-        selectedPacks: List[Package.Typed[Any]]
-    )(implicit ec: Par.EC): Output.ShowValue.Matchless = {
-      val localPassOptions = request.matchlessPassOptions.localPassOptions
-
-      if (request.matchlessPassOptions.enableGlobalInlining) {
-        val namespace =
-          CompilationSource
-            .namespace(PackageMap.fromIterable(allPacks))
-            .treeShake(ShowSupport.matchlessRoots(selectedPacks))
-        val compiled =
-          namespace.compiledWithMatchlessOptions(
-            localPassOptions,
-            enableGlobalInlining = true
-          )
-
-        ShowSupport.matchlessShowValue(selectedPacks, request, pack => {
-          val scope = namespace.depFor(namespace.rootKey, pack.name)
-          val lets =
-            compiled
-              .get(scope)
-              .flatMap(_.get(pack.name))
-              .getOrElse(Nil)
-          defsInOriginalOrder(pack, lets)
-        })
-      } else {
-        val compiled =
-          FromTypedExpr.compile(
-            (),
-            PackageMap.fromIterable(selectedPacks),
-            localPassOptions
-          )
-
-        ShowSupport.matchlessShowValue(selectedPacks, request, pack =>
-          defsInOriginalOrder(pack, compiled.getOrElse(pack.name, Nil))
-        )
-      }
-    }
 
     val showOpt = (
       commonOpts.sourcePathOpts,
@@ -327,7 +276,15 @@ object ShowCommand {
               else moduleIOMonad.unit
             result <- moduleIOMonad.fromEither(
               request.output(packs, selectedInterfaces, jsonOut, output)(
-                matchlessShowValue(request, packs0, packs)
+                ShowSupport.matchlessForShow[Unit](
+                  packs,
+                  request,
+                  CompilationSource.matchlessFiles(
+                    PackageMap.fromIterable(packs0),
+                    interfaces,
+                    packs.map(_.name)
+                  )
+                )
               )
             )
           } yield result

@@ -56,10 +56,12 @@ private[bosatsu] object MatchlessDoc {
       case _ if depth >= Edn.MaxPrettyDepth => Edn.compact(edn)
       case EList(
             (op @ ESymbol(
-              "show" | "package"
+              "show" | "package" | "bundle"
             )) :: (key: EKeyword) :: value :: fields
           ) =>
         form(header(op, key) + Doc.space + child(value), pairs(fields))
+      case EList((op @ ESymbol("origin")) :: key :: fields) =>
+        form(header(op, key), pairs(fields))
       case EList((op @ ESymbol("let")) :: EVector(bindings) :: body) =>
         form(child(op) + Doc.space + vector(pairs(bindings)), body.map(child))
       case EList((op @ ESymbol("fn")) :: (params: EVector) :: rest) =>
