@@ -6112,6 +6112,79 @@ ${tmpLines}
     }
   }
 
+  test("the evaluator runs an argument once when an inlined loop reads it") {
+    val pack = PackageName.parts("Matchless", "Eval", "Arg")
+    val tick = Identifier.Name("tick")
+
+    checkOptimizedMatchlessPackage(
+      """package Matchless/Eval/Arg
+        |
+        |export caller, repeated
+        |
+        |# The test counts its calls.
+        |external def tick(x: Int) -> Int
+        |
+        |def add_each(items: List[Int], extra: Int) -> Int:
+        |  items.foldl_List(0, (acc, item) -> acc.add(item).add(extra))
+        |
+        |def caller(tail: List[Int], n: Int) -> Int:
+        |  add_each(tail, tick(n))
+        |
+        |# replicate_List reads its item on every pass of its loop.
+        |def repeated(n: Int, count: Int) -> List[Int]:
+        |  replicate_List(tick(n), count)
+        |""".stripMargin
+    ) { compiled =>
+      val byName = compiled(pack).toMap
+      val names = List("caller", "repeated").map(Identifier.Name(_))
+
+      // This is the Matchless that C and Python are generated from, with
+      // both callees inlined. The evaluator is run on it directly, so the
+      // test does not depend on how much LibraryEvaluation inlines.
+      names.foreach { name =>
+        assert(Expr.containsWhileExpr(byName(name)), name.asString)
+        assertEquals(countGlobalCalls(byName(name), pack, tick), 1)
+      }
+
+      var ticks = 0
+      val fns = ToValue
+        .traverse(names.map(byName(_))) { (_, p, ident) =>
+          (p, ident) match {
+            case (`pack`, `tick`) =>
+              Eval.now(Value.FnValue.fn1 { n =>
+                ticks += 1
+                n
+              })
+            case (_, b: Bindable) =>
+              // No external that this resolves reads the type.
+              Predef.jvmExternals.toMap.get((p, b)) match {
+                case Some(ext) => Eval.now(ext.call(rankn.Type.IntType))
+                case None      => Eval.now(fail(s"unexpected global: $p.$ident"))
+              }
+            case _ =>
+              Eval.now(fail(s"unexpected global: $p.$ident"))
+          }
+        }
+        .map(_.value.asFn)
+      val caller = fns(0)
+      val repeated = fns(1)
+      def ints(items: Int*): Value = Value.VList(items.toList.map(Value.VInt(_)))
+
+      // One evaluation for each call, whatever the number of passes: the
+      // call evaluates the argument before a loop that makes no pass too.
+      List(
+        (() => caller(ints(1, 2, 3), Value.VInt(5)), Value.VInt(21)),
+        (() => caller(ints(), Value.VInt(5)), Value.VInt(0)),
+        (() => repeated(Value.VInt(5), Value.VInt(3)), ints(5, 5, 5)),
+        (() => repeated(Value.VInt(5), Value.VInt(0)), ints())
+      ).foreach { case (run, expected) =>
+        ticks = 0
+        assertEquals(run(), expected)
+        assertEquals(ticks, 1)
+      }
+    }
+  }
+
   test("an inlined call computes once an argument that one path reads twice") {
     val lib = PackageName.parts("Matchless", "Twice", "Lib")
     val use = PackageName.parts("Matchless", "Twice", "Use")
