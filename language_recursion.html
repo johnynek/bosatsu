@@ -304,6 +304,7 @@ def consume(s: Stream[a]) -&gt; Stream[a]:
       next = th()
       consume(next)
 </code></pre>
+<p>A <a href="recursion.html#function-fields">function field</a> can also compute a child from an input. For example, when a <code>Tree</code> branch has a field <code>child: Int -&gt; Tree</code>, both <code>child(0)</code> and <code>child(1)</code> are smaller trees.</p>
 <h3><a href="#callbacks" name="callbacks" class="anchor"><span class="anchor-link"></span></a>Callbacks</h3>
 <p>A recursive call can also be made from a callback. A function that is polymorphic in its element type, such as <code>foldl_List</code> or a fold you write yourself, can only hand its callback the elements it was given, so <code>children.foldl_List(0, (n, c) -&gt; n.add(size(c)))</code> is accepted when <code>children</code> is a part of the value being recurred on. See <a href="recursion.html#recursion-through-callbacks">Recursion in Bosatsu</a> for the rule, and for local defs and same-package helpers.</p>
 <h3><a href="#multiple-arguments" name="multiple-arguments" class="anchor"><span class="anchor-link"></span></a>Multiple arguments</h3>
