@@ -1,0 +1,7 @@
+package Demo/Other
+
+export Work(), nightly
+
+struct Work[a](item: a)
+nightly = Work(42)
+checks = Assertion(True, "other group")
