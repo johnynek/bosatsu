@@ -18,6 +18,7 @@ object BazelWorker {
     case VerifyToolchain extends Operation("verify-toolchain")
     case InspectLibrary extends Operation("inspect-library")
     case EmitC extends Operation("emit-c")
+    case EmitBundle extends Operation("emit-bundle")
     case RenderJson extends Operation("render-json")
   }
 
@@ -30,6 +31,7 @@ object BazelWorker {
       VerifyToolchain,
       InspectLibrary,
       EmitC,
+      EmitBundle,
       RenderJson
     )
 

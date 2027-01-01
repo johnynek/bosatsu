@@ -4685,6 +4685,46 @@ def test_render_json(java: str, jar: Path, work: Path) -> None:
     print("ok: direct, @params and warm render-json agree and preserve outputs on failure")
 
 
+def test_emit_bundle(java: str, jar: Path, work: Path) -> None:
+    """Compare direct, parameter file and warm JVM emission from compiled files alone."""
+    cwd = work / "Matchless 雪"
+    cwd.mkdir()
+    source = "Task 雪.bosatsu"
+    package = "Task 雪.bosatsu_package"
+    output = "Task 雪.bundle.edn"
+    (cwd / source).write_text(
+        'package Demo/Task\nexport answer\nexternal def host(i: Int) -> Int\n'
+        'answer = host(42)\ntest = Assertion(True, "task")\n', encoding="utf-8",
+    )
+    (cwd / "deps.json").write_text('{"schema_version":1,"libraries":[]}', encoding="utf-8")
+    (cwd / "graph.json").write_text(json.dumps({
+        "schema_version": 2, "kind": "mixed", "packages": [package],
+        "dependency_context": "deps.json", "scope_maps": [], "externals": [],
+    }), encoding="utf-8")
+    emit = ["emit-bundle", "--manifest", "graph.json", "--root-bundle", package,
+            "--out", output, "--main", "Demo/Task::answer"]
+    with PersistentWorker(java, jar, cwd) as persistent:
+        compare_command(java, jar, cwd, persistent, "bundle-compile", [
+            "compile-packages", "--src", source, "--packages-out", package, "--sig-out", "task.bosatsig",
+        ], [package, "task.bosatsig"])
+        (cwd / source).unlink()
+        compare_command(java, jar, cwd, persistent, "bundle-edn", emit, [output])
+        written = (cwd / output).read_bytes()
+        if b"[host 1]" not in written or b'(test "Demo/Task"' not in written:
+            raise AssertionError(f"missing host external or test in {written!r}")
+        compare_command(java, jar, cwd, persistent, "bundle-invalid",
+                        emit + ["--main-type", "Missing::Task"], [output], expect_success=False)
+        if (cwd / output).read_bytes() != written:
+            raise AssertionError("failed bundle emission replaced a previous output")
+        compare_command(java, jar, cwd, persistent, "bundle-json", emit + ["--no-tests", "--json"], [output])
+        data = json.loads((cwd / output).read_bytes())
+        if data["tests"]["$vec"] or data["mains"]["$vec"] != [
+            ["main", {"$str": "Demo/Task"}, {"$str": "Demo/Task"}, "answer"]
+        ]:
+            raise AssertionError("warm bundle emission ignored the updated selectors")
+    print("ok: direct, @params and warm emit-bundle agree and recover after failure")
+
+
 def test_worker(java: str, jar: Path, work: Path) -> None:
     cwd = work / "candidate workspace"
     cwd.mkdir()
@@ -5163,6 +5203,7 @@ def main() -> None:
         test_worker(java, jar, work)
         test_jvm_output(java, jar, work)
         test_render_json(java, jar, work)
+        test_emit_bundle(java, jar, work)
         test_bosatsuj(java, jar, work)
         test_library_inspection(java, jar, work, inspection_fixtures)
         test_scoped_worker(java, jar, work, inspection_fixtures)

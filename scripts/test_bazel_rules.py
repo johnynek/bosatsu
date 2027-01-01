@@ -193,12 +193,13 @@ CORE = "core.bosatsu_lib"
 C_RUNTIME = "bosatsu-c-runtime.tar.gz"
 CPP_COMPILE = "CppCompile"
 EMIT = "emit-c"
+BUNDLE = "emit-bundle"
 RENDER = "render-json"
 # The compiler shares one mnemonic across all file commands. Distinguish
 # their actions by the declared outputs, including on disk-cache hits.
 BOSATSU_OUTPUT_KINDS = (
     (".bosatsu", GENERATE_PROTOBUF), (".bosatsu_package", COMPILE), (".exposures.json", INSPECT),
-    (".c", EMIT), (".json", RENDER),
+    (".c", EMIT), (".bundle.edn", BUNDLE), (".bundle.json", BUNDLE), (".json", RENDER),
 )
 # The shorter of the two chains whose emission inputs are compared.
 CHAIN = 5
@@ -1730,6 +1731,49 @@ def replaced(libraries: list[dict], name: str, **changes: object) -> list[dict]:
     return [{**attrs, **changes} if attrs["name"] == name else attrs for attrs in libraries]
 
 
+def bundle_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
+    """Compose groups and an imported library with only the compiler and execution JDK."""
+    bazel.online = True
+    mirror = import_mirror(bazel)
+    tags = tag(compiler_jar_path=str(candidate), compiler_sha256=candidate_sha256)
+    tags += import_tags([import_library(mirror, *entry) for entry in IMPORT_GRAPH])
+    results = {}
+    for strategy in ("worker", "sandboxed"):
+        ws = bazel.workspace(f"bundle-{strategy}", tags, layout=IMPORTS_LAYOUT)
+        flags = [f"--strategy={BOSATSU}={strategy}", "--experimental_output_paths=strip"]
+        if strategy == "worker":
+            flags += [f"--worker_max_instances={BOSATSU}=1", "--worker_sandboxing"]
+        log = ws.root.parent / "execution.json"
+        ws.build("//imports:app_bundle", "//imports:mains_only", *flags, f"--execution_log_json_file={log}")
+        spawns = [s for s in json_objects(log.read_text()) if action_kind(s) == BUNDLE]
+        check(len(spawns) == 2 and all(("worker" in s.get("runner", "")) == (strategy == "worker") for s in spawns),
+              f"expected two {strategy} bundle actions, got {[s.get('runner') for s in spawns]}")
+        check(not list(ws.output_base.glob("external/*+local_config_cc")), "a bundle configured a C toolchain")
+        out = ws.root / "bazel-bin" / "imports"
+        edn = (out / "app_bundle.bundle.edn").read_bytes()
+        projected = (out / "mains_only.bundle.json").read_bytes()
+        results[strategy] = (edn, projected)
+        text = " ".join(edn.decode().split())
+        for form in ('(test "Demo/Jobs" "Demo/Jobs" checks', '(test "Demo/Other" "Demo/Other" checks',
+                     '(main "Demo/Jobs" "Demo/Jobs" job)', '(main ["parser" "1.0.0"] "Parser" parse_score)',
+                     '[host 1]'):
+            check(form in text, f"missing {form} in {text}")
+        check(text.count("(origin :predef ") == 1 and "//imports:" not in text and "bazel-out/" not in text,
+              "the bundle should use one compiler Predef and no Bazel labels or paths")
+        data = json.loads(projected)
+        check(data["tests"]["$vec"] == [] and [m[3] for m in data["mains"]["$vec"]] == ["job", "nightly"],
+              "empty test_types or per-group main type discovery failed")
+        if strategy == "worker":
+            inputs = ws.action_inputs("//imports:app_bundle", BUNDLE)
+            for suffix in ("jobs.bosatsu_package", "other.bosatsu_package", ".bosatsu_lib"):
+                check(any(path.endswith(suffix) for path in inputs), f"missing {suffix} input: {inputs}")
+            ws.build("//imports:unknown_runner", *flags, ok=False, expect=("unknown type Missing::Runner",))
+            ws.build("//imports:private_main", *flags, ok=False, expect=("Parser::private_helper is not exported",))
+    bazel.online = False
+    check(results["worker"] == results["sandboxed"], "bundle bytes differed between output bases")
+    print("ok: Matchless bundles preserve group and library roots and match across output bases")
+
+
 def json_import_cases(bazel: Bazel, tags: str, *, with_core: bool = False) -> None:
     """Builds mixed and direct imported JSON targets without a native toolchain."""
     ws = bazel.workspace("json-imports", tags, layout=IMPORTS_LAYOUT)
@@ -2590,6 +2634,8 @@ def main() -> None:
         noisy_jvm_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         json_cases(bazel, candidate, candidate_sha256)
+        bazel.shutdown()
+        bundle_cases(bazel, candidate, candidate_sha256)
         bazel.shutdown()
         local_manifest_cases(bazel, release, args.version, manifest_sha256, candidate, candidate_sha256)
         bazel.shutdown()

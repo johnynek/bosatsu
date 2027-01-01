@@ -176,6 +176,7 @@ class PathModuleTest extends munit.FunSuite {
         "inspect-library",
         "lock",
         "emit-c",
+        "emit-bundle",
         "render-json",
         "test",
         "transpile",

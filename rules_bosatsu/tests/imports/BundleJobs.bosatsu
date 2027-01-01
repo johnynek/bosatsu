@@ -1,0 +1,10 @@
+package Demo/Jobs
+
+from Public/Child import public_value
+
+export job
+
+external def host(n: Int) -> Int
+
+job = host(public_value)
+checks = Assertion(public_value matches 40, "from the library")
