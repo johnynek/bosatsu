@@ -351,6 +351,7 @@ val ready = matchlessBool(&quot;fixture&quot;)(&quot;Demo/ready&quot;)
   --disable-matchless-pass reuse-constructors \
   --color none
 </code></pre>
+<p><code>hoist-invariant-loop-lets</code> names both steps that move work in front of a loop: the lets at the head of a loop body that no pass changes, and the closures in a loop that no pass changes, which are then created once.</p>
 <p>To inspect Matchless before and after namespace-level inlining, toggle <code>global-inlining</code>:</p>
 <pre class="prettyprint"><code class="language-bash">./bosatsuj show --name core_alpha \
   --value Bosatsu/FibBench::fib \
