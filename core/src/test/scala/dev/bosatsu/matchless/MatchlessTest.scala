@@ -2080,6 +2080,21 @@ main = (cmp_guard, enum_guard)
     )
   }
 
+  test("raw lowering keeps the first parameter and renames a shadowing identity") {
+    val count = Identifier.Name("count")
+    val arg = NonEmptyList.one((count, rankn.Type.IntType))
+    val local = TypedExpr.Local(count, rankn.Type.IntType, ())
+    val typed = TypedExpr.AnnotatedLambda(arg, TypedExpr.AnnotatedLambda(arg, local, ()), ())
+    val raw = Lowering.fromLetRaw((), Identifier.Name("f"), RecursionKind.NonRecursive, typed)(
+      (_, _) => None
+    )
+    val expected = ml"(fn [count] (fn [count_1] count_1))"
+    assertExpr(raw, expected)
+    assertEquals(Binders.validate(raw), Right(()))
+    assertExpr(postLoweringCleanup(raw, LocalPassOptions.None, CleanupPhase.Local), expected)
+    assertEquals(evalExpr(ml"(($raw 1) 2)"), Value.VInt(2))
+  }
+
   test("raw Matchless erases newtype constructors and nested patterns") {
     TestUtils.checkPackageMap("""
       |struct Box[a](value: a)
@@ -2100,8 +2115,11 @@ main = (cmp_guard, enum_guard)
       Par.withEC {
         val raw = FromTypedExpr.compileRaw((), pm)
         val defs = raw(TestUtils.testPackage).toMap
-        assert(defs(Identifier.Name("wrap")) eq Expr.Identity)
-        assert(defs(Identifier.Name("nested")) eq Expr.Identity)
+        raw.valuesIterator.flatten.foreach { case (name, expr) =>
+          assertEquals(Binders.validate(expr), Right(()), name)
+        }
+        assert(Expr.isIdentity(defs(Identifier.Name("wrap"))))
+        assertExpr(defs(Identifier.Name("nested")), ml"(fn [x] x)")
 
         def run(name: String, arg: Matchless.Expr[Unit]): Value =
           evalExpr(ml"(${defs(Identifier.Name(name))} $arg)")
@@ -2117,7 +2135,7 @@ main = (cmp_guard, enum_guard)
     }
   }
 
-  test("eta reduction through existential opening and newtypes shares identity") {
+  test("eta reduction through existential opening and newtypes yields identity") {
     checkOptimizedMatchlessPackage("""package Test
       |
       |export Box, from_poly, pack, pack_result, both, wrapped, reverse, repeated
@@ -2136,7 +2154,7 @@ main = (cmp_guard, enum_guard)
       val defs = compiled(TestUtils.testPackage).toMap
       List("from_poly", "pack", "pack_result", "both", "wrapped").foreach { name =>
         val expr = defs(Identifier.Name(name))
-        assert(expr eq Expr.Identity, s"$name produced $expr")
+        assert(Expr.isIdentity(expr), s"$name produced $expr")
         assertEquals(evalExpr(expr), Value.FnValue.identity)
       }
       List("reverse", "repeated").foreach { name =>
@@ -2145,11 +2163,11 @@ main = (cmp_guard, enum_guard)
     }
   }
 
-  test("identity applications preserve their argument once and canonicalize parameter names") {
+  test("identity applications preserve their argument once and retain parameter names") {
     val arg = ml"(Test/y nil)"
     val args = NonEmptyList.one(arg)
     List(ml"(fn [x] x)", ml"(fn [y] y)").foreach { fn =>
-      assert(postLoweringCleanup(fn, LocalPassOptions.None, CleanupPhase.Local) eq Identity)
+      assertExpr(postLoweringCleanup(fn, LocalPassOptions.None, CleanupPhase.Local), fn)
       assertEquals(evalExpr(fn), Value.FnValue.identity)
       assertEquals(applyArgs(fn, args), arg)
       assertEquals(inlineApplyArgs(fn, args), arg)
@@ -2179,7 +2197,7 @@ main = (cmp_guard, enum_guard)
     val optimized = Par.withEC {
       GlobalInlining.optimize(raw, order, (_, _) => (), LocalPassOptions.None)
     }
-    assert(optimized(())(pack).toMap.apply(use) eq Identity)
+    assertExpr(optimized(())(pack).toMap.apply(use), ml"(fn [k] k)")
   }
 
   test("eta reduction only forwards exact arguments to a stable callee") {

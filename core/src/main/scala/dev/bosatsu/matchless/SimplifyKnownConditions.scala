@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
-import Expr.{canonicalLambda, hasSideEffect, isIdentity}
+import Expr.{hasSideEffect, isIdentity}
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
@@ -516,7 +516,7 @@ object SimplifyKnownConditions {
             case (value :: Nil, ClosureSlot(0)) => value
             case _                              => fn
           }
-        case _ => canonicalLambda(fn)
+        case _ => fn
       }
 
     // Only known literals can replace the operands. In particular, never

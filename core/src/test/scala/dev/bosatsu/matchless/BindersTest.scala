@@ -83,12 +83,11 @@ class BindersTest extends munit.ScalaCheckSuite {
           (fn [a] {:captures [%8 x]} [slot-0 slot-1 a])
           (fn [y] y)))
     """
-    val identity = Expr.Identity
     val expected = ml"""
       (let [x 0 %1 (let [%0 x] %0)]
         (if (let [%3 (let-mut [!2] (do (set! !2 %1) !2))] (= %3 0))
           (fn [a] {:captures [%1 x]} [slot-0 slot-1 a])
-          $identity))
+          (fn [y] y)))
     """
     val once = RefreshAnonBinders.refreshAnonBindersFrom(input, 0L)
     MatchlessEdnLaws.assertExpr(once, expected)
@@ -157,13 +156,81 @@ class BindersTest extends munit.ScalaCheckSuite {
     assert(Alpha.eqv[Unit](pred, copy))
   }
 
+  property("uniquify changes the minimum number of names in a closed let chain") {
+    val names = Gen.oneOf("count", "count_1", "total", "total_1", "total_2")
+    forAll(Gen.nonEmptyListOf(names)) { ns =>
+      val input = ns.foldLeft[Expr[Unit]](Expr.UnitExpr) { (body, n) =>
+        Let(Right(Identifier.Name(n)), Expr.UnitExpr, body)
+      }
+      val result = uniquify(input)
+      val kept = binders(input).zip(binders(result)).count {
+        case (a: Bindable, b: Bindable) => a == b
+        case _                         => false
+      }
+      assertEquals(kept, ns.distinct.size)
+      assertEquals(validate(result), Right(()))
+    }
+  }
+
+  test("uniquify keeps original names and skips suffixes reserved anywhere in the tree") {
+    val input = ml"""
+      (fn [count total]
+        [(let [count count total total] [count total])
+         (fn [count] count)
+         (fn [count_1] count_1)])
+    """
+    val expected = ml"""
+      (fn [count total]
+        [(let [count_2 count total_1 total] [count_2 total_1])
+         (fn [count_3] count_3)
+         (fn [count_1] count_1)])
+    """
+    val result = uniquify(input)
+    MatchlessEdnLaws.assertExpr(result, expected)
+    assertEquals(validate(result), Right(()))
+    assert(Alpha.eqv[Unit](input, result))
+  }
+
+  test("successive copies keep independent suffixes for each original name") {
+    val input = ml"(fn [x y] [x y])"
+    val (one, next) = freshen(input, Supply.empty.reserve(ml"x_1"))
+    val (two, _) = freshen(input, next)
+    MatchlessEdnLaws.assertExpr(one, ml"(fn [x_2 y_1] [x_2 y_1])")
+    MatchlessEdnLaws.assertExpr(two, ml"(fn [x_3 y_2] [x_3 y_2])")
+    val (third, _) = freshen(two, Supply.empty)
+    MatchlessEdnLaws.assertExpr(third, ml"(fn [x_4 y_3] [x_4 y_3])")
+  }
+
+  test("only a canonical positive numeric suffix advances when a rename is needed") {
+    val input = ml"(fn [x_8 x_9 v_0 v_01 v_999999999999] [x_8 x_9 v_0 v_01 v_999999999999])"
+    MatchlessEdnLaws.assertExpr(uniquify(input), input)
+    val (copy, _) = freshen(input, Supply.empty)
+    MatchlessEdnLaws.assertExpr(
+      copy,
+      ml"(fn [x_10 x_11 v_0_1 v_01_1 v_999999999999_1] [x_10 x_11 v_0_1 v_01_1 v_999999999999_1])"
+    )
+  }
+
+  test("suffixes preserve quoted and synthetic names and quote operators") {
+    val names = List(
+      Identifier.Backticked("two words") -> Identifier.Backticked("two words_1"),
+      Identifier.Synthetic("_tmp") -> Identifier.Synthetic("_tmp_1"),
+      Identifier.Operator("+") -> Identifier.Backticked("+_1")
+    )
+    names.foreach { case (original, expected) =>
+      val input = Let(Right(original), Expr.UnitExpr, Local(original))
+      val (copy, _) = freshen(input, Supply.empty)
+      MatchlessEdnLaws.assertExpr[Unit](copy, Let(Right(expected), Expr.UnitExpr, Local(expected)))
+    }
+  }
+
   test("free references and destination identities are reserved before allocation") {
     val open = ml"(let [x x %0 %0] (let-mut [!1] (do (set! !1 %0) [x !1])))"
     val result = uniquify(open)
     assert(Alpha.eqv[Unit](open, result))
     assert(!binders(result).contains(Identifier.Name("x")))
     assert(!binders(result).contains(0L))
-    val reserved = Identifier.synthetic("bsts_unique_0")
+    val reserved = Identifier.Name("x_1")
     val destination = ml"[%2 !3]"
     val supply = Supply.empty.reserve(destination).reserve(Local(reserved))
     val (copy, next) = freshen(open, supply)

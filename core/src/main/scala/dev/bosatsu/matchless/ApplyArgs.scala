@@ -1,12 +1,10 @@
 package dev.bosatsu.matchless
 
-import Binders.Site
 import Expr.isIdentity
 import ExprAnalysis.{allNames, freshSyntheticNames}
 import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import ParamDemand.parameterDemandSummary
-import RefreshAnonBinders.{freshIds, maxLocalAnonId, maxLocalAnonMutId}
-import SplitProducts.Binding
+import cats.Eval
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 
@@ -43,116 +41,94 @@ object ApplyArgs {
       case Left(_) => aliases
     }
 
-  private def substituteBindables[A](
-      expr: Expr[A],
-      subst: Map[Bindable, Expr[A]]
+  // Freshening makes all parameter names distinct from body binders and
+  // caller references. Replace parameters and slots in one pass, without
+  // rewriting the arguments or captures that come from the caller.
+  private def substitute[A](
+      body: Expr[A],
+      slots: Vector[Capture],
+      params: Map[Bindable, Expr[A]]
   ): Expr[A] =
-    if (subst.isEmpty) expr
+    if (params.isEmpty) ClosureSlots.substitute(slots, body)
     else {
-      def loopExpr(ex: Expr[A], env: Map[Bindable, Expr[A]]): Expr[A] = {
-        ex match {
-          case Local(name) =>
-            env.getOrElse(name, ex)
-          case Lambda(captures, recName, args, body) =>
-            val bodyEnv = env -- recName.toSet -- args.toList
-            Lambda.withCaptures(
-              captures.map(loopExpr(_, env)),
-              recName,
-              args,
-              loopExpr(body, bodyEnv)
-            )
-          case WhileExpr(cond, effectExpr, result) =>
-            WhileExpr(loopBool(cond, env), loopExpr(effectExpr, env), result)
-          case App(fn, appArgs) =>
-            App(loopExpr(fn, env), appArgs.map(loopExpr(_, env)))
-          case Let(arg, value, in) =>
-            val value1 = loopExpr(value, env)
-            val env1 =
-              arg match {
-                case Right(name) => env - name
-                case Left(_)     => env
-              }
-            val in1 =
-              if (env1.isEmpty) in
-              else loopExpr(in, env1)
-            Let(arg, value1, in1)
-          case LetMut(name, in) =>
-            LetMut(name, loopExpr(in, env))
-          case If(cond, thenExpr, elseExpr) =>
-            If(
-              loopBool(cond, env),
-              loopExpr(thenExpr, env),
-              loopExpr(elseExpr, env)
-            )
-          case SwitchVariant(on, famArities, cases, default) =>
-            SwitchVariant(
-              loopCheap(on, env),
-              famArities,
-              cases.map { case (variant, branch) =>
-                (variant, loopExpr(branch, env))
-              },
-              default.map(loopExpr(_, env))
-            )
-          case Always(cond, thenExpr) =>
-            Always(loopBool(cond, env), loopExpr(thenExpr, env))
-          case v: StringSlice[A] => v.mapInputs(loopCheap(_, env))
-          case PrevNat(of) =>
-            PrevNat(loopExpr(of, env))
-          case ge: GetEnumElement[?] =>
-            ge.copy(arg = loopCheap(ge.arg, env))
-          case gs: GetStructElement[?] =>
-            gs.copy(arg = loopCheap(gs.arg, env))
-          case Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) |
-              Literal(_) | CursorZero | MakeEnum(_, _, _) | MakeStruct(_) | SuccNat |
-              ZeroNat =>
-            ex
-        }
+      def replace(c: Capture): Expr[A] = c match {
+        case Local(name)                      => params.getOrElse(name, c)
+        case ClosureSlot(i) if slots.nonEmpty => slots(i)
+        case _                                => c
       }
 
-      def loopCheap(ex: CheapExpr[A], env: Map[Bindable, Expr[A]]): CheapExpr[A] =
-        loopExpr(ex, env) match {
-          case ch: CheapExpr[A] => ch
-          case notCheap         =>
-            // $COVERAGE-OFF$
-            sys.error(
-              s"invariant violation: expected cheap expression during substitution, got: $notCheap"
-            )
-          // $COVERAGE-ON$
+      val rewrite = new ExprTraversal.Rewrite[A] {
+        override protected def exprStep(e: Expr[A]): Eval[Expr[A]] = e match {
+          case c: Capture => Eval.now(replace(c))
+          // Only the capture list refers to this frame. A non-atomic
+          // argument needs a snapshot before the new closure is built.
+          case fn: Lambda[A] =>
+            if (fn.captures.isEmpty) Eval.now(fn)
+            else
+              Eval.now(
+                Lambda.withCaptures(
+                  fn.captures.map(replace), fn.recursiveName, fn.args, fn.body
+                )
+              )
+          case _ => super.exprStep(e)
         }
 
-      def loopBool(ex: BoolExpr[A], env: Map[Bindable, Expr[A]]): BoolExpr[A] = {
-        ex match {
-          case Compare(domain, left, rel, right) =>
-            Compare(domain, loopCheap(left, env), rel, loopCheap(right, env))
-          case EqualsNat(arg, nat) =>
-            EqualsNat(loopCheap(arg, env), nat)
-          case And(left, right) =>
-            And(loopBool(left, env), loopBool(right, env))
-          case CheckVariantSet(arg, expect, size, famArities) =>
-            CheckVariantSet(loopCheap(arg, env), expect, size, famArities)
-          case v: StringTest[A] => v.mapInputs(loopCheap(_, env))
-          case SetMut(target, value) =>
-            SetMut(target, loopExpr(value, env))
-          case LetBool(arg, value, in) =>
-            val value1 = loopExpr(value, env)
-            val env1 =
-              arg match {
-                case Right(name) => env - name
-                case Left(_)     => env
-              }
-            val in1 =
-              if (env1.isEmpty) in
-              else loopBool(in, env1)
-            LetBool(arg, value1, in1)
-          case LetMutBool(name, in) =>
-            LetMutBool(name, loopBool(in, env))
-          case TrueConst =>
-            TrueConst
+        override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = e match {
+          case c: Capture =>
+            replace(c) match {
+              case value: CheapExpr[A] => Eval.now(value)
+              case _ =>
+                // $COVERAGE-OFF$
+                sys.error("inlining must memoize non-cheap arguments in cheap positions")
+                // $COVERAGE-ON$
+            }
+          case _ => super.cheap(e)
         }
       }
-
-      loopExpr(expr, subst)
+      rewrite.expr(body).value
     }
+
+  // Both reductions push through the same control flow. Stop at any
+  // binder that might capture a reference in an argument.
+  private def pushArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]])(
+      reduce: Lambda[A] => Expr[A]
+  ): Expr[A] = {
+    lazy val argNames = allNamesMany(args.iterator)
+    lazy val argAnonIds = args.foldMap(allLocalAnonIds)
+    lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
+
+    def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Eval[Expr[A]] =
+      Eval.defer {
+        resolveAlias(ex, aliases) match {
+          case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
+            Eval.now(args.head)
+          case lam: Lambda[A] if lam.arity == args.length =>
+            Eval.now(reduce(lam))
+          case If(cond, yes, no) =>
+            (loop(yes, aliases), loop(no, aliases)).mapN(If(cond, _, _))
+          case SwitchVariant(on, fam, cases, default) =>
+            val arms = cases.traverse { case (tag, branch) =>
+              loop(branch, aliases).map(tag -> _)
+            }
+            (arms, default.traverse(loop(_, aliases))).mapN(SwitchVariant(on, fam, _, _))
+          case Always(cond, next) =>
+            loop(next, aliases).map(Always(cond, _))
+          case let @ Let(arg, value, in) =>
+            val capturesArg = arg match {
+              case Left(anon)  => argAnonIds(anon.ident)
+              case Right(name) => argNames(name)
+            }
+            if (capturesArg) Eval.now(App(let, args))
+            else loop(in, bindAlias(arg, value, aliases)).map(Let(arg, value, _))
+          case LetMut(name, in) if !argMutIds(name.ident) =>
+            // topLevelFunctionArity looks through LetMut, so we must too.
+            loop(in, aliases).map(LetMut(name, _))
+          case other => Eval.now(App(other, args))
+        }
+      }
+
+    loop(fn, Map.empty).value
+  }
 
   /** Apply args to an expression while pushing through branch structure and
     * reducing immediate lambda application into lets.
@@ -211,52 +187,7 @@ object ApplyArgs {
       Let.bindNamed(captureTmpNames.zip(captures), withArgTmps)
     }
 
-    lazy val argAnonIds: Set[Long] = args.foldMap(allLocalAnonIds)
-    lazy val argMutIds: Set[Long] = args.foldMap(allLocalAnonMutIds)
-
-    def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases) match {
-        case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
-          args.head
-        case lam: Lambda[A] if lam.arity == args.length =>
-          betaReduce(lam)
-        case If(cond, thenExpr, elseExpr) =>
-          If(cond, loop(thenExpr, aliases), loop(elseExpr, aliases))
-        case SwitchVariant(on, famArities, cases, default) =>
-          SwitchVariant(
-            on,
-            famArities,
-            cases.map { case (variant, branch) =>
-              (variant, loop(branch, aliases))
-            },
-            default.map(loop(_, aliases))
-          )
-        case Always(cond, thenExpr) =>
-          Always(cond, loop(thenExpr, aliases))
-        case let @ Let(arg, expr, in) =>
-          val canPushPastLet = arg match {
-            case Left(anon) =>
-              !argAnonIds(anon.ident)
-            case Right(name) =>
-              !args.exists(a => allNames(a)(name))
-          }
-          if (canPushPastLet) {
-            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
-          }
-          // We stop when the let-bound name appears in any argument. Pushing would
-          // risk changing which binder those argument references resolve to.
-          else App(let, args)
-        case letMut @ LetMut(name, in) =>
-          // topLevelFunctionArity looks through LetMut, so we must push through
-          // it too, or recoverTopLevelLambda builds x => letMut(x).
-          if (!argMutIds(name.ident)) LetMut(name, loop(in, aliases))
-          else App(letMut, args)
-        case other =>
-          // No additional structure to push through; keep this as a regular call.
-          App(other, args)
-      }
-
-    loop(fn, Map.empty)
+    pushArgs(fn, args)(betaReduce)
   }
 
   /** Whether evaluating this argument again runs no call and allocates
@@ -296,58 +227,10 @@ object ApplyArgs {
     * actual arguments.
     */
   def inlineApplyArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]]): Expr[A] = {
-    lazy val argNames = allNamesMany(args.iterator)
-    lazy val argAnonIds = args.foldMap(allLocalAnonIds)
-    lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
-
-    // Freshen the callee before substituting the actual arguments.
-    def renameBinders(lam0: Lambda[A]): Lambda[A] = {
-      val usedNames = allNames(lam0) | argNames
-      val firstId =
-        List(
-          maxLocalAnonId(lam0),
-          maxLocalAnonMutId(lam0),
-          argAnonIds.foldLeft(-1L)(_ max _),
-          argMutIds.foldLeft(-1L)(_ max _)
-        ).max + 1L
-      val rename = new Binders.Rename[A] {
-        // The four prefixes are disjoint. Keep one cursor per prefix so
-        // later binders never have to search past earlier allocations.
-        private def names(prefix: String) =
-          Bindable.freshPrefixedSyntheticIterator(prefix, usedNames)
-
-        private lazy val recursive = names("bsts_inline_rec")
-        private lazy val arguments = names("bsts_inline_arg")
-        private lazy val lets = names("bsts_inline_let")
-        private lazy val predicates = names("bsts_inline_bool")
-        private val nextId = freshIds(App(lam0, args), firstId)
-
-        protected def name(n: Bindable, site: Site): Bindable = site match {
-          case Site.Recursive => recursive.next()
-          case Site.Argument  => arguments.next()
-          case Site.Let       => lets.next()
-          case Site.LetBool   => predicates.next()
-        }
-
-        protected def id(i: Long): Long = nextId()
-
-        override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
-          n.fold(Let(_, value, in), Let(_, value, in))
-      }
-      rename(lam0)
-    }
-
     def betaInline(lam0: Lambda[A]): Expr[A] = {
-      val lam @ Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
+      val lam @ Lambda(captures, recName, lamArgs, body) =
+        Binders.freshenForInlining(lam0, args)
       val paramDemand = parameterDemandSummary(lam)
-      val baseUsedNames =
-        allNames(body) |
-          allNamesMany(captures.iterator ++ args.iterator) |
-          recName.toSet ++
-          lamArgs.iterator
-      // The callee's binders are fresh, so immutable captures can replace
-      // their slots directly, even inside another closure's capture list.
-      val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
 
       def needsMemo(arg: Expr[A], demand: ParamDemand): Boolean =
         // Arguments run left to right before the body. Preserve even unused
@@ -390,87 +273,27 @@ object ApplyArgs {
                 ((demand.totalUses > 1) || (demand.loopUses > 0)))
         }
 
-      val argMemos = lamArgs.toList
-        .zip(args.toList)
-        .zip(paramDemand)
-        .collect {
-          case ((argName, argExpr), demand) if needsMemo(argExpr, demand) =>
-            (argName, argExpr)
-        }
-      val argMemoNames =
-        freshSyntheticNames(
-          prefix = "bsts_inline_arg",
-          count = argMemos.length,
-          usedNames = baseUsedNames
-        )
-      val argMemoSubst =
-        argMemos.iterator
-          .map(_._1)
-          .zip(argMemoNames.iterator.map(Local(_): Expr[A]))
-          .toMap
-      val directArgSubst =
-        lamArgs.toList
-          .zip(args.toList)
-          .collect {
-            case (argName, argExpr) if !argMemoSubst.contains(argName) =>
-              (argName, argExpr)
-          }
-          .toMap
+      // A fresh parameter already avoids every argument and capture, so
+      // memoized arguments can be bound directly under their parameter names.
+      val (memoized, direct) = lamArgs.toList.zip(args.toList).zip(paramDemand)
+        .partition { case ((_, arg), demand) => needsMemo(arg, demand) }
       val bodyWithArgs =
-        substituteBindables(bodyWithCaptures, directArgSubst ++ argMemoSubst)
+        substitute(body, captures.toVector, direct.iterator.map(_._1).toMap)
 
       val bodyWithRec =
         recName match {
           case Some(name) =>
-            // Recursive calls still target a single lambda bound at the call
-            // site; this keeps recursion intact while the non-recursive
-            // arguments can still benefit from direct substitution.
-            Let(name, lam, bodyWithArgs)
+            // Retain the original lambda. Its self, parameters and body
+            // binders are disjoint from the fresh copy at the call site.
+            Let(name, lam0, bodyWithArgs)
           case None =>
             bodyWithArgs
         }
 
-      Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
+      Let.bindNamed(memoized.map(_._1), bodyWithRec)
     }
 
-    def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =
-      resolveAlias(ex, aliases) match {
-        case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
-          args.head
-        case lam: Lambda[A] if lam.arity == args.length =>
-          betaInline(lam)
-        case If(cond, thenExpr, elseExpr) =>
-          If(cond, loop(thenExpr, aliases), loop(elseExpr, aliases))
-        case SwitchVariant(on, famArities, cases, default) =>
-          SwitchVariant(
-            on,
-            famArities,
-            cases.map { case (variant, branch) =>
-              (variant, loop(branch, aliases))
-            },
-            default.map(loop(_, aliases))
-          )
-        case Always(cond, thenExpr) =>
-          Always(cond, loop(thenExpr, aliases))
-        case let @ Let(arg, expr, in) =>
-          val canPushPastLet =
-            arg match {
-              case Right(name) =>
-                !argNames(name)
-              case Left(anon)  =>
-                !argAnonIds(anon.ident)
-            }
-          if (canPushPastLet) {
-            Let(arg, expr, loop(in, bindAlias(arg, expr, aliases)))
-          } else App(let, args)
-        case letMut @ LetMut(name, in) =>
-          if (!argMutIds(name.ident)) LetMut(name, loop(in, aliases))
-          else App(letMut, args)
-        case other =>
-          App(other, args)
-      }
-
-    loop(fn, Map.empty)
+    pushArgs(fn, args)(betaInline)
   }
 
   private def topLevelFunctionArity[A](expr: Expr[A]): Option[Int] = {

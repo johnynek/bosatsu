@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import Binders.Site
 import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import dev.bosatsu.Identifier.Bindable
 
@@ -40,11 +39,8 @@ object RefreshAnonBinders {
 
   private def renumber[A](expr: Expr[A], nextId: () => Long): Expr[A] = {
     val rename = new Binders.Rename[A] {
-      protected def name(n: Bindable, site: Site): Bindable = n
+      protected def name(n: Bindable): Bindable = n
       protected def id(i: Long): Long = nextId()
-
-      override protected def finishLambda(fn: Lambda[A]): Lambda[A] =
-        Expr.canonicalLambda(fn)
     }
     rename(expr)
   }

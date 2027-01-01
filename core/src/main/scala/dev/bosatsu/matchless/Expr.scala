@@ -436,7 +436,8 @@ object Expr {
         referencesLocalAnon(expr, id)
     }
 
-  // Newtype constructors and all closed unary identities share this value.
+  // Use this for erased newtype constructors. Recognize existing identities
+  // by shape so their distinct parameter names survive simplification.
   val Identity: Lambda[Nothing] = {
     val arg = Identifier.Synthetic("_identity")
     Lambda(Nil, None, NonEmptyList.one(arg), Local(arg))
@@ -447,9 +448,6 @@ object Expr {
       case Lambda(Nil, None, NonEmptyList(x, Nil), Local(y)) => x == y
       case _                                                => false
     }
-
-  def canonicalLambda[A](fn: Lambda[A]): Lambda[A] =
-    if (isIdentity(fn)) Identity else fn
 
   // Matchless retains the right-deep binary application shape of TypedExpr.
   def foldApp2[A, B](root: Expr[A], initial: B)(
