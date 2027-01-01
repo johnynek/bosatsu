@@ -436,7 +436,6 @@ object Expr {
         referencesLocalAnon(expr, id)
     }
 
-  // Newtype constructors and all closed unary identities share this value.
   // Use this for erased newtype constructors. Recognize existing identities
   // by shape so their distinct parameter names survive simplification.
   val Identity: Lambda[Nothing] = {

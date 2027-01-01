@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, Lit, matchless as Matchless, rankn}
+import dev.bosatsu.{Identifier, Lit, Value, matchless as Matchless, rankn}
+import dev.bosatsu.EqCompare.given
 
 import cats.data.NonEmptyList
 
@@ -47,6 +48,44 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
       ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(arg)),
       ml"(let [count_2 $arg total_2 [total_1 count_2]] [total_2 count_2])"
     )
+  }
+
+  test("a recursive lambda and its inlined copy keep distinct binders") {
+    val fn = ml"""
+      (fn again [count]
+        (let [next 0] (if (= count 0) count (again next))))
+    """
+    val arg = ml"((fn [value] value) 1)"
+    val call = ml"($fn $arg)"
+    val result = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(arg))
+    assertEquals(Binders.validate(call), Right(()))
+    assertEquals(Binders.validate(result), Right(()))
+    assertExpr(
+      result,
+      ml"""(let [count_1 $arg again_1 $fn next_1 0]
+              (if (= count_1 0) count_1 (again_1 next_1)))"""
+    )
+    val values = ToValue.traverse(List(call, result)) { (_, _, _) =>
+      fail("unexpected global")
+    }
+    assertEquals(values.map(_.value), List.fill(2)(Value.VInt(0)))
+  }
+
+  private def deep(leaf: Expr[Unit]): Expr[Unit] =
+    (0 until 20000).foldLeft(leaf)((tail, _) => Always(TrueConst, tail))
+
+  test("inlining substitutes a parameter through a deep expression") {
+    val x = Identifier.Name("x")
+    val fn = Lambda(Nil, None, NonEmptyList.one(x), deep(Local(x)))
+    assertExpr(ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"1")), deep(ml"1"))
+  }
+
+  test("both application paths reach a lambda under deep control flow") {
+    val fn = deep(ml"(fn [x] x)")
+    val args = NonEmptyList.one(ml"1")
+    val expected = deep(args.head)
+    assertExpr(ApplyArgs.inlineApplyArgs(fn, args), expected)
+    assertExpr(ApplyArgs.applyArgs(fn, args), expected)
   }
 
   test("inlining and anonymous refresh skip free IDs when the counter wraps") {
