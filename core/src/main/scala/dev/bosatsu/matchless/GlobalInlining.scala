@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
 import Expr.isIdentity
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
+import HoistLoopClosures.hoistLoopClosures
 import ParamDemand.lambdaDemand
 import PostLoweringCleanup.postLoweringCleanup
 import RefreshAnonBinders.refreshAnonBinders
@@ -187,15 +188,22 @@ object GlobalInlining {
     val producers = rewrittenByName.flatMap { case (name, expr) =>
       InlineProducts.candidate(expr).map(name -> _)
     }
+    val hoistClosures =
+      localPassOptions.enables(LocalPass.HoistInvariantLoopLets)
     val finalLets = cleanedLets.map { case (name, expr) =>
       val body = rewrittenByName.getOrElse(name, expr)
-      val result =
+      val expanded =
         if (producers.isEmpty) body
         else InlineProducts(body) { (from, pn, target) =>
           if (pn == pack && target != name && Order[K].eqv(depFor(from, pn), scope))
             producers.get(target)
           else None
         }
+      // The summaries above are of the bodies before this step: a caller
+      // that copies one can still reduce the calls of a lambda that is
+      // written in a loop, which a local bound in front of the loop would
+      // hide from it (see HoistLoopClosures).
+      val result = if (hoistClosures) hoistLoopClosures(expanded) else expanded
       (name, result)
     }
 

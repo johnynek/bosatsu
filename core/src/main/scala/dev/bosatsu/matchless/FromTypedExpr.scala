@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import Lowering.fromLetRaw
+import HoistLoopClosures.hoistLoopClosures
 import PostLoweringCleanup.postLoweringCleanup
 import dev.bosatsu.{ExportedName, Kind, PackageMap, PackageName, Par}
 import dev.bosatsu.Identifier.{Bindable, Constructor}
@@ -87,10 +88,18 @@ object FromTypedExpr {
   )(implicit ec: Par.EC): Compiled[K] =
     cleanup(compileRaw(from, pm), localPassOptions)
 
-  def cleanup[K: Order](raw: Compiled[K], localPassOptions: LocalPassOptions): Compiled[K] =
+  /** The final form of each definition when there is no global inlining.
+    * GlobalInlining.optimize starts from the raw definitions instead.
+    */
+  def cleanup[K: Order](raw: Compiled[K], localPassOptions: LocalPassOptions): Compiled[K] = {
+    val hoistClosures =
+      localPassOptions.enables(LocalPass.HoistInvariantLoopLets)
     raw.view.mapValues { lets =>
       lets.map { case (name, expr) =>
-        (name, postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local))
+        val cleaned =
+          postLoweringCleanup(expr, localPassOptions, CleanupPhase.Local)
+        (name, if (hoistClosures) hoistLoopClosures(cleaned) else cleaned)
       }
     }.toMap
+  }
 }
