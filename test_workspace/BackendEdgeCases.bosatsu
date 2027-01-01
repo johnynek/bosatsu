@@ -402,7 +402,125 @@ test_once = TestSuite("Arguments evaluated once", [
   Assertion(int_to_Char(sum_list([minus_one])) matches None, "a negative code point that is a call"),
 ])
 
+# A lambda that no pass of a loop changes is one closure, created in front
+# of the loop, wherever the source or the inliner wrote it. One that reads
+# a value of the pass is a closure for each pass, and each keeps its own
+# value. Creating a closure early changes no result, so these only check
+# the values.
+def apply_each(fns: List[Int -> Int], x: Int) -> List[Int]:
+  fns.map_List(fn -> fn(x))
+
+# Not a tail call, so it stays a call, and `fn` stays a value in it.
+def apply_sum(fn: Int -> Int, xs: List[Int]) -> Int:
+  recur xs:
+    case []: 0
+    case [h, *t]: apply_sum(fn, t).add(fn(h))
+
+# `fn` is used once, in the loop.
+def stored_fns(items: List[Int], y: Int) -> List[Int -> Int]:
+  fn = x -> x.add(y)
+  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+    loop items:
+      case []: acc
+      case [_, *t]: go(t, [fn, *acc])
+  go(items, [])
+
+# Each pass stores a closure of its own item.
+def stored_items(items: List[Int], y: Int) -> List[Int -> Int]:
+  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+    loop items:
+      case []: acc
+      case [h, *t]: go(t, [x -> x.add(y).add(h), *acc])
+  go(items, [])
+
+def passed_fn(rows: List[List[Int]], y: Int) -> Int:
+  fn = x -> x.mul(y)
+  def go(rows: List[List[Int]], acc: Int) -> Int:
+    loop rows:
+      case []: acc
+      case [h, *t]: go(t, acc.add(apply_sum(fn, h)))
+  go(rows, 0)
+
+# The loop is the one of map_List.
+def mapped_fn(rows: List[List[Int]], y: Int) -> List[Int]:
+  rows.map_List(h -> apply_sum(x -> x.mul(y), h))
+
+# Two loops. The first lambda of `each` changes in neither, and the second
+# one in the outer loop, which binds `base`.
+def nested_fns(rows: List[List[Int]], y: Int) -> Int:
+  def go(rows: List[List[Int]], acc: Int) -> Int:
+    loop rows:
+      case []: acc
+      case [row, *t]:
+        base = apply_sum(x -> x, row)
+        def each(items: List[Int], acc: Int) -> Int:
+          loop items:
+            case []: acc
+            case [h, *rest]:
+              each(rest, acc.add(apply_sum(x -> x.add(y), [h])).add(apply_sum(x -> x.add(base), [h])))
+        go(t, each(row, acc))
+  go(rows, 0)
+
+# The pass that ends the loop creates the closure.
+def exit_fn(items: List[Int], y: Int) -> Int -> Int:
+  def go(items: List[Int], acc: Int) -> Int -> Int:
+    loop items:
+      case []: x -> x.add(acc).add(y)
+      case [h, *t]: go(t, acc.add(h))
+  go(items, 0)
+
+# A name that the pass binds again: the first lambda reads the `y` of the
+# pass, and the second one the parameter.
+def shadowed_fns(items: List[Int], y: Int) -> Int:
+  def go(items: List[Int], acc: Int) -> Int:
+    loop items:
+      case []: acc
+      case [h, *t]:
+        inner = match h.mul(10):
+          case y: apply_sum(x -> x.add(y), [h])
+        go(t, acc.add(inner).add(apply_sum(x -> x.add(y), [h])))
+  go(items, 0)
+
+# `k` is the same on every pass, so it is computed in front of the loop,
+# and the closure that reads it is created after it.
+def head_let_fn(items: List[Int], y: Int) -> Int:
+  def go(items: List[Int], acc: Int) -> Int:
+    k = sum_list([y, two])
+    loop items:
+      case []: acc.add(k)
+      case [h, *t]: go(t, acc.add(apply_sum(x -> x.add(k), [h])))
+  go(items, 0)
+
+test_loop_closures = TestSuite("Closures in loops", [
+  Assertion(apply_each(stored_fns([1, two, 3], sum_list([two])), 5) matches [7, 7, 7], "one closure stored on every pass"),
+  Assertion(apply_each(stored_fns([], sum_list([two])), 5) matches [], "one closure stored by a loop that makes no pass"),
+  Assertion(
+    apply_each(stored_items([1, two, 3], sum_list([two])), 5) matches [10, 9, 8],
+    "a closure of each pass keeps its item"
+  ),
+  Assertion(passed_fn([[1, two], [], [3]], sum_list([two])) matches 12, "one closure passed on by every pass"),
+  Assertion(passed_fn([], sum_list([two])) matches 0, "one closure passed on by no pass"),
+  Assertion(mapped_fn([[1, two], [], [3]], sum_list([two])) matches [6, 0, 6], "one closure in the function of a map"),
+  Assertion(nested_fns([[1, two], [], [3]], sum_list([two])) matches 27, "closures in two loops"),
+  Assertion(
+    apply_each([exit_fn([1, two, 3], sum_list([two]))], 10) matches [18],
+    "a closure created where the loop ends"
+  ),
+  Assertion(
+    apply_each([exit_fn([], sum_list([two]))], 10) matches [12],
+    "a closure created by a loop that makes no pass"
+  ),
+  Assertion(
+    shadowed_fns([1, two], sum_list([minus_one])) matches 34,
+    "a closure of a name that the pass binds again"
+  ),
+  Assertion(
+    head_let_fn([1, two, 3], sum_list([two])) matches 22,
+    "a closure of a value computed in front of the loop"
+  ),
+])
+
 tests = TestSuite("Backend edge cases", [
   test_float, test_int, test_names, test_boxed, test_counters, test_known_step,
-  test_once,
+  test_once, test_loop_closures,
 ])

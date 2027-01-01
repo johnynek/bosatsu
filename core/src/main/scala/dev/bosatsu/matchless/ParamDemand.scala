@@ -82,7 +82,7 @@ object ParamDemand {
     * true on entry, and the branch that produces the result sets it to
     * false.
     */
-  private def runCell[A](loop: WhileExpr[A]): Option[LocalAnonMut] =
+  private[matchless] def runCell[A](loop: WhileExpr[A]): Option[LocalAnonMut] =
     loop.cond match {
       case CheckVariantSet(cell: LocalAnonMut, _, _, _)
           if loop.cond == Expr.isTrueExpr(cell) =>
@@ -97,7 +97,7 @@ object ParamDemand {
     * not looked for, and neither is a later assignment that would set the
     * cell again, which no loop of Lowering has.
     */
-  private def alwaysClears[A](expr: Expr[A], cell: LocalAnonMut): Boolean = {
+  private[matchless] def alwaysClears[A](expr: Expr[A], cell: LocalAnonMut): Boolean = {
     @annotation.tailrec
     def loop(todo: List[Expr[A]]): Boolean =
       todo match {

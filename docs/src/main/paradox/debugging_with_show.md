@@ -285,6 +285,10 @@ Matchless output supports three named stages:
   --color none
 ```
 
+`hoist-invariant-loop-lets` names both steps that move work in front of a
+loop: the lets at the head of a loop body that no pass changes, and the
+closures in a loop that no pass changes, which are then created once.
+
 To inspect Matchless before and after namespace-level inlining, toggle
 `global-inlining`:
 
