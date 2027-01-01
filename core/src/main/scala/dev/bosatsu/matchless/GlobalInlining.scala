@@ -16,7 +16,7 @@ import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.SortedMap
 
 object GlobalInlining {
-  private final case class SummaryKey[K](
+  private[matchless] final case class SummaryKey[K](
       scope: K,
       pack: PackageName,
       name: Bindable
@@ -228,7 +228,7 @@ object GlobalInlining {
     ordered ::: missing
   }
 
-  private def rewriteExpr[K](
+  private[matchless] def rewriteExpr[K](
       expr: Expr[K],
       summaries: Map[SummaryKey[K], InlineSummary[K]],
       depFor: (K, PackageName) => K
@@ -241,6 +241,10 @@ object GlobalInlining {
     // into this definition, however deep.
     var remainingInlineBudget =
       InlineBenefitModel.InlineBudget.forDefinition(exprWeight(expr))
+
+    // Reserve the entire destination once, including binders in branches
+    // we have not reached. Calls, references and nested copies all share it.
+    lazy val copies = new Binders.Inlining(expr)
 
     def summaryKey(from: K, pack: PackageName, name: Bindable): SummaryKey[K] =
       SummaryKey(depFor(from, pack), pack, name)
@@ -346,7 +350,7 @@ object GlobalInlining {
         case Some(inlined) =>
           inlined
         case None =>
-          inlineApplyArgs(fn, args) match {
+          inlineApplyArgs(fn, args, copies) match {
             case app @ App(_, _) => app
             case reduced                   => loop(reduced)
           }
@@ -392,7 +396,11 @@ object GlobalInlining {
           PrevNat(loop(of))
         case global @ Global(from, pack, name) =>
           inlineReferenceExpr(from, pack, name)
-            .fold(FoldConstants.global(global): Expr[K])(loop)
+            .fold(FoldConstants.global(global): Expr[K]) {
+              case fn: Lambda[K] => loop(copies.copyExpr(fn))
+              // Value summaries contain only constructors, globals and literals.
+              case value => loop(value)
+            }
         case GetEnumElement(arg, variant, index, size, famArities) =>
           val rewritten =
             GetEnumElement(loopCheap(arg), variant, index, size, famArities)
@@ -487,7 +495,7 @@ object GlobalInlining {
                     else
                       shouldInline(summary, args, remainingInlineBudget).map { budgetLeft =>
                         remainingInlineBudget = budgetLeft
-                        loop(inlineApplyArgs(summary.lambda, args))
+                        loop(inlineApplyArgs(summary.lambda, args, copies))
                       }
                   }
             }
@@ -817,7 +825,7 @@ object GlobalInlining {
         false
     }
 
-  private def summarize[K](
+  private[matchless] def summarize[K](
       expr: Expr[K]
   ): Option[InlineSummary[K]] =
     recoverTopLevelLambda(expr) match {

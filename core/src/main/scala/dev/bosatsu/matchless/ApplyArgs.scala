@@ -47,12 +47,23 @@ object ApplyArgs {
   private def substitute[A](
       body: Expr[A],
       slots: Vector[Capture],
-      params: Map[Bindable, Expr[A]]
+      params: Map[Bindable, Expr[A]],
+      copies: Binders.Inlining[A]
   ): Expr[A] =
     if (params.isEmpty) ClosureSlots.substitute(slots, body)
     else {
+      // Only lambdas among the arguments that are free to repeat can
+      // contain binders. Move the first occurrence and copy later ones.
+      var moved = Set.empty[Bindable]
       def replace(c: Capture): Expr[A] = c match {
-        case Local(name)                      => params.getOrElse(name, c)
+        case Local(name) =>
+          params.getOrElse(name, c) match {
+            case fn: Lambda[A] if moved(name) => copies.copyExpr(fn)
+            case fn: Lambda[A] =>
+              moved += name
+              fn
+            case other => other
+          }
         case ClosureSlot(i) if slots.nonEmpty => slots(i)
         case _                                => c
       }
@@ -67,7 +78,11 @@ object ApplyArgs {
             else
               Eval.now(
                 Lambda.withCaptures(
-                  fn.captures.map(replace), fn.recursiveName, fn.args, fn.body
+                  fn.captures.map(replace),
+                  fn.recursiveName,
+                  fn.args,
+                  fn.body,
+                  copies.snapshot
                 )
               )
           case _ => super.exprStep(e)
@@ -91,7 +106,8 @@ object ApplyArgs {
   // Both reductions push through the same control flow. Stop at any
   // binder that might capture a reference in an argument.
   private def pushArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]])(
-      reduce: Lambda[A] => Expr[A]
+      reduce: (Lambda[A], Expr[A], NonEmptyList[Expr[A]]) => Expr[A],
+      branchArgs: () => NonEmptyList[Expr[A]]
   ): Expr[A] = {
     lazy val argNames = allNamesMany(args.iterator)
     lazy val argAnonIds = args.foldMap(allLocalAnonIds)
@@ -101,9 +117,9 @@ object ApplyArgs {
       Eval.defer {
         resolveAlias(ex, aliases) match {
           case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
-            Eval.now(args.head)
+            Eval.now(branchArgs().head)
           case lam: Lambda[A] if lam.arity == args.length =>
-            Eval.now(reduce(lam))
+            Eval.now(reduce(lam, ex, branchArgs()))
           case If(cond, yes, no) =>
             (loop(yes, aliases), loop(no, aliases)).mapN(If(cond, _, _))
           case SwitchVariant(on, fam, cases, default) =>
@@ -118,12 +134,12 @@ object ApplyArgs {
               case Left(anon)  => argAnonIds(anon.ident)
               case Right(name) => argNames(name)
             }
-            if (capturesArg) Eval.now(App(let, args))
+            if (capturesArg) Eval.now(App(let, branchArgs()))
             else loop(in, bindAlias(arg, value, aliases)).map(Let(arg, value, _))
           case LetMut(name, in) if !argMutIds(name.ident) =>
             // topLevelFunctionArity looks through LetMut, so we must too.
             loop(in, aliases).map(LetMut(name, _))
-          case other => Eval.now(App(other, args))
+          case other => Eval.now(App(other, branchArgs()))
         }
       }
 
@@ -187,7 +203,7 @@ object ApplyArgs {
       Let.bindNamed(captureTmpNames.zip(captures), withArgTmps)
     }
 
-    pushArgs(fn, args)(betaReduce)
+    pushArgs(fn, args)((lam, _, _) => betaReduce(lam), () => args)
   }
 
   /** Whether evaluating this argument again runs no call and allocates
@@ -226,10 +242,34 @@ object ApplyArgs {
   /** Apply args for inlining without introducing eager outer lets for the
     * actual arguments.
     */
-  def inlineApplyArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]]): Expr[A] = {
-    def betaInline(lam0: Lambda[A]): Expr[A] = {
+  def inlineApplyArgs[A](fn: Expr[A], args: NonEmptyList[Expr[A]]): Expr[A] =
+    inlineApplyArgs(fn, args, new Binders.Inlining(App(fn, args)))
+
+  private[matchless] def inlineApplyArgs[A](
+      fn: Expr[A],
+      args: NonEmptyList[Expr[A]],
+      destination: => Binders.Inlining[A]
+  ): Expr[A] = {
+    // Most calls cannot reduce. Only reserve names if a copy is needed.
+    lazy val copies = destination
+
+    // Pushing a call into alternative branches duplicates its arguments.
+    // Keep the original arguments in the first branch.
+    var moved = false
+    def branchArgs(): NonEmptyList[Expr[A]] =
+      if (moved) args.map(copies.copyExpr)
+      else {
+        moved = true
+        args
+      }
+
+    def betaInline(
+        lam0: Lambda[A],
+        original: Expr[A],
+        actuals: NonEmptyList[Expr[A]]
+    ): Expr[A] = {
       val lam @ Lambda(captures, recName, lamArgs, body) =
-        Binders.freshenForInlining(lam0, args)
+        copies.callee(lam0)
       val paramDemand = parameterDemandSummary(lam)
 
       def needsMemo(arg: Expr[A], demand: ParamDemand): Boolean =
@@ -275,17 +315,17 @@ object ApplyArgs {
 
       // A fresh parameter already avoids every argument and capture, so
       // memoized arguments can be bound directly under their parameter names.
-      val (memoized, direct) = lamArgs.toList.zip(args.toList).zip(paramDemand)
+      val (memoized, direct) = lamArgs.toList.zip(actuals.toList).zip(paramDemand)
         .partition { case ((_, arg), demand) => needsMemo(arg, demand) }
       val bodyWithArgs =
-        substitute(body, captures.toVector, direct.iterator.map(_._1).toMap)
+        substitute(body, captures.toVector, direct.iterator.map(_._1).toMap, copies)
 
       val bodyWithRec =
         recName match {
           case Some(name) =>
-            // Retain the original lambda. Its self, parameters and body
-            // binders are disjoint from the fresh copy at the call site.
-            Let(name, lam0, bodyWithArgs)
+            // Keep a recursive alias as a reference. Expanding it here
+            // would copy a lambda that is still bound in the enclosing let.
+            Let(name, original, bodyWithArgs)
           case None =>
             bodyWithArgs
         }
@@ -293,7 +333,7 @@ object ApplyArgs {
       Let.bindNamed(memoized.map(_._1), bodyWithRec)
     }
 
-    pushArgs(fn, args)(betaInline)
+    pushArgs(fn, args)(betaInline, branchArgs)
   }
 
   private def topLevelFunctionArity[A](expr: Expr[A]): Option[Int] = {

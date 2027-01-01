@@ -290,14 +290,34 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     List[Expr[Unit]](
       ml"x",
       ml"Test/key",
-      MakeStruct(2),
-      ml"(fn [y] (Test/add y 1))"
+      MakeStruct(2)
     ).foreach { arg =>
       assertEquals(
         ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(arg)),
         ml"(if (variant? flag 0 [0 2]) (pair $arg $arg) 0)"
       )
     }
+    val fn = ml"(fn [y] (Test/add y 1))"
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(fn)),
+      ml"(if (variant? flag 0 [0 2]) (pair $fn (fn [y_1] (Test/add y_1 1))) 0)"
+    )
+  }
+
+  test("pushing an argument through a branch copies only its internal binders") {
+    val choose = ml"(if true (fn [a] a) (fn [b] b))"
+    val arg = ml"(fn [x] {:captures [outer]} [x slot-0])"
+    val result = ApplyArgs.inlineApplyArgs(choose, NonEmptyList.one(arg))
+    assertExpr(result, ml"(if true $arg (fn [x_1] {:captures [outer]} [x_1 slot-0]))")
+    assertEquals(Binders.validate(ml"(let [outer 1] $result)"), Right(()))
+  }
+
+  test("inlining a recursive alias retains the reference to the original lambda") {
+    val fn = ml"(fn again [n] (if (= n 0) n (again 0)))"
+    val alias = ml"(let [f $fn] f)"
+    val result = ApplyArgs.inlineApplyArgs(alias, NonEmptyList.one(ml"1"))
+    assertExpr(result, ml"(let [f $fn again_1 f] (if (= 1 0) 1 (again_1 0)))")
+    assertEquals(Binders.validate(result), Right(()))
   }
 
   test("inlineApplyArgs leaves a lambda with captures in a loop only where the loop calls it") {
