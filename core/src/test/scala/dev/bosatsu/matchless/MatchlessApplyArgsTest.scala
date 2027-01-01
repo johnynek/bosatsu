@@ -25,6 +25,29 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     assertExpr(ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"1")), ml"[x 1]")
   }
 
+  test("inlining avoids argument IDs and still simplifies redundant lets") {
+    val fn = ml"""
+      (fn [a]
+        (let [%9 (let [x (let [%0 a] %0)] x)]
+          (let-mut [!0] (do (set! !0 %9) [a !0 %9]))))
+    """
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"%10")),
+      ml"(let [%12 %10] (let-mut [!13] (do (set! !13 %12) [%10 !13 %12])))"
+    )
+  }
+
+  test("inlining and anonymous refresh skip free IDs when the counter wraps") {
+    val high = LocalAnon(Long.MaxValue)
+    val low = LocalAnon(Long.MinValue)
+    val fn = ml"(fn [a b] (let [%0 a] [%0 b]))"
+    val input = ml"(let [%0 $high] [%0 $low])"
+    val next = LocalAnon(Long.MinValue + 1L)
+    val expected = Let(Left(next), high, ml"[$next $low]")
+    assertExpr(ApplyArgs.inlineApplyArgs(fn, NonEmptyList.of(high, low)), expected)
+    assertExpr(RefreshAnonBinders.refreshAnonBinders(input), expected)
+  }
+
   test("nested captures distinguish outer slots from inner slots") {
     val fn = ml"""
       (fn [a] {:captures [outer]}

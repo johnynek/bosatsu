@@ -29,8 +29,17 @@ object ExprTraversal {
   // visits reads, including the result of a while. When checking effects of
   // evaluation, closure creation evaluates captures and defers the body.
   private enum Walk derives CanEqual {
-    case Structure, Values, Evaluation
+    case Structure, Values, Evaluation, Scope
   }
+
+  /** Visit binders and everything in their enclosing scope, including
+    * right-hand sides, captures and write targets. The caller visits the
+    * bodies separately with the corresponding bindings in scope.
+    */
+  private[matchless] def foreachInScope[A](root: ExprOrBool[A])(
+      visit: ExprOrBool[A] => Unit
+  ): Unit =
+    walk(root, (), Walk.Scope)(_ => true)((_, node) => visit(node))
 
   /** Search for a value read, skipping mutable binders and destinations.
     * Always visit captures. Enter nested lambda bodies only when requested.
@@ -100,6 +109,8 @@ object ExprTraversal {
   )(
       step: (B, ExprOrBool[A]) => B
   ): B = {
+    val scoped = mode == Walk.Scope
+    val targets = scoped || mode == Walk.Structure
     @annotation.tailrec
     def loop(todo: List[ExprOrBool[A]], previous: B): B =
       todo match {
@@ -108,15 +119,16 @@ object ExprTraversal {
           head match {
             case Lambda(captures, _, _, body) =>
               val rest = captures ::: tail
-              loop(if (mode == Walk.Evaluation) rest else body :: rest, acc)
+              loop(if (scoped || mode == Walk.Evaluation) rest else body :: rest, acc)
             case WhileExpr(cond, effectExpr, result) =>
               loop(cond :: effectExpr :: result :: tail, acc)
             case App(fn, args) =>
               loop(fn :: args.toList ::: tail, acc)
             case Let(_, value, in) =>
-              loop(value :: in :: tail, acc)
+              loop(if (scoped) value :: tail else value :: in :: tail, acc)
             case LetMut(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              if (scoped) loop(tail, acc)
+              else loop(if (targets) name :: in :: tail else in :: tail, acc)
             case If(cond, thenExpr, elseExpr) =>
               loop(cond :: thenExpr :: elseExpr :: tail, acc)
             case SwitchVariant(on, _, cases, default) =>
@@ -125,7 +137,7 @@ object ExprTraversal {
               loop(cond :: thenExpr :: tail, acc)
             case s: StringSlice[A] => loop(s.inputs ::: tail, acc)
             case s: StringTest[A] =>
-              val rest = if (mode == Walk.Structure) s.outputs ::: tail else tail
+              val rest = if (targets) s.outputs ::: tail else tail
               loop(s.inputs ::: rest, acc)
             case PrevNat(of) =>
               loop(of :: tail, acc)
@@ -142,11 +154,12 @@ object ExprTraversal {
             case CheckVariantSet(arg, _, _, _) =>
               loop(arg :: tail, acc)
             case SetMut(target, value) =>
-              loop(if (mode == Walk.Structure) target :: value :: tail else value :: tail, acc)
+              loop(if (targets) target :: value :: tail else value :: tail, acc)
             case LetBool(_, value, in) =>
-              loop(value :: in :: tail, acc)
+              loop(if (scoped) value :: tail else value :: in :: tail, acc)
             case LetMutBool(name, in) =>
-              loop(if (mode == Walk.Structure) name :: in :: tail else in :: tail, acc)
+              if (scoped) loop(tail, acc)
+              else loop(if (targets) name :: in :: tail else in :: tail, acc)
             case Local(_) | Global(_, _, _) | ClosureSlot(_) | LocalAnon(_) |
                 LocalAnonMut(_) | Literal(_) | _: CursorZero.type | MakeEnum(_, _, _) |
                 MakeStruct(_) | _: SuccNat.type | _: ZeroNat.type |
@@ -203,7 +216,9 @@ object ExprTraversal {
         case _: Atom[A] | LocalAnonMut(_) => Eval.now(e)
       }
 
-    final def expr(e: Expr[A]): Eval[Expr[A]] = Eval.defer {
+    final def expr(e: Expr[A]): Eval[Expr[A]] = Eval.defer(exprStep(e))
+
+    protected def exprStep(e: Expr[A]): Eval[Expr[A]] =
       e match {
         case value: CheapExpr[A] => cheap(value)
         case fn: Lambda[A] => lambda(fn)
@@ -226,9 +241,10 @@ object ExprTraversal {
         case PrevNat(of) => expr(of).map(PrevNat(_))
         case _: ConsExpr => Eval.now(e)
       }
-    }
 
-    private def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer {
+    final def bool(b: BoolExpr[A]): Eval[BoolExpr[A]] = Eval.defer(boolStep(b))
+
+    protected def boolStep(b: BoolExpr[A]): Eval[BoolExpr[A]] =
       b match {
         case Compare(domain, left, rel, right) =>
           (cheap(left), cheap(right)).mapN(Compare(domain, _, rel, _))
@@ -243,6 +259,5 @@ object ExprTraversal {
         case LetMutBool(name, in) => bool(in).map(LetMutBool(name, _))
         case TrueConst            => Eval.now(TrueConst)
       }
-    }
   }
 }
