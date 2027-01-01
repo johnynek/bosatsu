@@ -2,13 +2,9 @@ package dev.bosatsu.matchless
 
 import BuiltinCompareDomain.cmpBuiltinArgs
 import CompareRel.{comparisonObservation, comparisonTrueVariants}
-import ExprTraversal.{foldNodes, foldNodesWhile}
-import RefreshAnonBinders.{
-  maxLocalAnonId,
-  maxLocalAnonMutId,
-  refreshAnonBindersFrom
-}
-import cats.Order
+import ExprTraversal.foldNodes
+import RefreshAnonBinders.{freshIds, maxAnonId}
+import cats.Eq
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
@@ -34,9 +30,7 @@ object TestComparisonsDirectly {
     * The pass walks the expression twice, however many comparisons it
     * holds: once to count what it meets, and once to rewrite.
     */
-  def testComparisonsDirectly[A: Order](expr: Expr[A]): Expr[A] = {
-    val exprOrder = summon[Order[Expr[A]]]
-
+  def testComparisonsDirectly[A: Eq](expr: Expr[A]): Expr[A] = {
     type Binder = Either[LocalAnon, Bindable]
 
     // The comparison a binding held. Both operands read the same values
@@ -56,8 +50,8 @@ object TestComparisonsDirectly {
 
       def same(that: Compared): Boolean =
         (domain == that.domain) &&
-          exprOrder.eqv(left, that.left) &&
-          exprOrder.eqv(right, that.right)
+          Alpha.eqv(left, that.left) &&
+          Alpha.eqv(right, that.right)
     }
 
     // The bindings in scope whose comparison is tested directly.
@@ -119,17 +113,9 @@ object TestComparisonsDirectly {
           None
       }
 
-    // Passes over one expression never give two binders the same id, so an
-    // id past every one in it is new wherever it is bound. Most expressions
-    // need none, so the search for the largest waits for the first request.
-    lazy val firstFreshId: Long =
-      (maxLocalAnonId(expr) max maxLocalAnonMutId(expr)) + 1L
-    var freshIds: Long = 0L
-    def freshAnon(): LocalAnon = {
-      val anon = LocalAnon(firstFreshId + freshIds)
-      freshIds = freshIds + 1L
-      anon
-    }
+    // Only a comparison with two computed operands needs an extra binding.
+    // Reserve both kinds of anonymous id, even if the counter wraps.
+    lazy val fresh = freshIds(expr, maxAnonId(expr) + 1L)
 
     def isVariant(variant: Int): Boolean = comparisonTrueVariants(variant)
 
@@ -179,46 +165,13 @@ object TestComparisonsDirectly {
       from(comparisonTrueVariants, root).sortBy { case (variants, _) => variants.min }
     }
 
-    // True when both hold as many nodes, as two expressions that differ
-    // only in the ids of their binders do. The count stops just past the
-    // smaller of the two, so the answer costs the size of the smaller.
-    def sameNodeCount(left: Expr[A], right: Expr[A]): Boolean = {
-      def countTo(ex: Expr[A], limit: Long): Long =
-        foldNodesWhile(ex, 0L)(_ <= limit)((count, _) => count + 1L)
-
-      @annotation.tailrec
-      def loop(limit: Long): Boolean = {
-        val leftCount = countTo(left, limit)
-        if (leftCount <= limit) countTo(right, leftCount) == leftCount
-        else if (countTo(right, limit) <= limit) false
-        else loop(limit * 2L)
-      }
-
-      loop(64L)
-    }
-
-    // Lowering an or-pattern such as `LT | EQ` copies its branch, and each
-    // copy numbers its own binders. Results are the same when they are equal
-    // once those binders are numbered alike. Numbering them costs the size
-    // of both results, so it waits until their sizes agree: a small result
-    // beside a large one, as each step of a long chain of tests has, is
-    // told apart for the size of the small one.
-    def sameResult(left: Expr[A], right: Expr[A]): Boolean =
-      exprOrder.eqv(left, right) || (sameNodeCount(left, right) && {
-        val firstId =
-          (maxLocalAnonId(left) max maxLocalAnonMutId(left) max
-            maxLocalAnonId(right) max maxLocalAnonMutId(right)) + 1L
-        exprOrder.eqv(
-          refreshAnonBindersFrom(left, firstId),
-          refreshAnonBindersFrom(right, firstId)
-        )
-      })
-
-    // Results that are the same become one, with the variants of each.
+    // Lowering an or-pattern can give each copy of a branch different
+    // binders. The branches share an enclosing scope, so free references
+    // must still match. Alpha.eqv stops at the first difference.
     def merged(results: List[(Set[Int], Expr[A])]): List[(Set[Int], Expr[A])] =
       results.foldLeft(List.empty[(Set[Int], Expr[A])]) {
         case (seen, (variants, result)) =>
-          val at = seen.indexWhere { case (_, earlier) => sameResult(earlier, result) }
+          val at = seen.indexWhere { case (_, earlier) => Alpha.eqv(earlier, result) }
           if (at < 0) seen :+ ((variants, result))
           else {
             val (earlierVariants, earlier) = seen(at)
@@ -393,7 +346,7 @@ object TestComparisonsDirectly {
               case (Some(leftRead), None) =>
                 Let(arg, right, rewritten(leftRead, bound))
               case (None, None) =>
-                val rightBound = freshAnon()
+                val rightBound = LocalAnon(fresh())
                 Let(arg, left, Let(rightBound, right, rewritten(bound, rightBound)))
             }
           case _ =>

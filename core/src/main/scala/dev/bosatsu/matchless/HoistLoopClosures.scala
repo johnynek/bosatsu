@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import ParamDemand.{alwaysClears, runCell}
-import RefreshAnonBinders.{freshIds, maxLocalAnonId, maxLocalAnonMutId}
+import RefreshAnonBinders.{freshIds, maxAnonId}
 import cats.Eval
 import cats.syntax.all.*
 import dev.bosatsu.Identifier.Bindable
@@ -186,8 +186,7 @@ object HoistLoopClosures {
     else {
       // An id above every anonymous local and every cell of the
       // definition: the C backend gives both one namespace.
-      lazy val fresh: () => Long =
-        freshIds(root, maxLocalAnonId(root).max(maxLocalAnonMutId(root)) + 1L)
+      lazy val fresh = freshIds(root, maxAnonId(root) + 1L)
       var movedAny = false
 
       // The leading cell binders and writes of `expr`, in order, and what

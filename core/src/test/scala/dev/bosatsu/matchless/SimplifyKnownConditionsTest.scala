@@ -10,8 +10,7 @@ import SimplifyKnownConditions.simplifyKnownConditions
 import Syntax.ml
 
 class SimplifyKnownConditionsTest extends munit.ScalaCheckSuite {
-  // Inspect the pass itself. Cleanup can hide an anonymous collision by
-  // renumbering the definition before the next round.
+  // Inspect the pass itself before later rounds can eliminate bindings.
   private def check(input: Expr[Unit])(verify: Expr[Unit] => Unit): Unit = {
     assertEquals(Binders.validate(input), Right(()))
     CleanupPhase.values.foreach { phase =>

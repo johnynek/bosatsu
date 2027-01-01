@@ -4,11 +4,16 @@ import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import dev.bosatsu.Identifier.Bindable
 
 object RefreshAnonBinders {
-  private[matchless] def maxLocalAnonId[A](expr: Expr[A]): Long =
-    allLocalAnonIds(expr).foldLeft(-1L)(_ max _)
-
-  private[matchless] def maxLocalAnonMutId[A](expr: Expr[A]): Long =
-    allLocalAnonMutIds(expr).foldLeft(-1L)(_ max _)
+  // The structural walk visits mutable declarations and write targets.
+  // Immutable declarations occur on the enclosing let, even if unread.
+  private[matchless] def maxAnonId[A](expr: Expr[A]): Long =
+    ExprTraversal.foldNodes(expr, -1L) {
+      case (n, LocalAnon(i))            => n max i
+      case (n, LocalAnonMut(i))         => n max i
+      case (n, Let(Left(id), _, _))     => n max id.ident
+      case (n, LetBool(Left(id), _, _)) => n max id.ident
+      case (n, _)                       => n
+    }
 
   // C uses one namespace for immutable locals and mutable slots. Normally
   // first is above every ID in the tree. Only look for occupied negative IDs
@@ -25,10 +30,8 @@ object RefreshAnonBinders {
     }
   }
 
-  def refreshAnonBinders[A](expr: Expr[A]): Expr[A] = {
-    val first = (maxLocalAnonId(expr) max maxLocalAnonMutId(expr)) + 1L
-    renumber(expr, freshIds(expr, first))
-  }
+  def refreshAnonBinders[A](expr: Expr[A]): Expr[A] =
+    renumber(expr, freshIds(expr, maxAnonId(expr) + 1L))
 
   // Renumber the anonymous binders of `expr` in the order they are met,
   // starting from `firstId`, which no id that is free in `expr` may reach.
