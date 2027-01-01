@@ -5,11 +5,8 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
 import us.bpsm.edn.parser.{Parser => EdnParser, Parsers}
 
-class ShowEdnInteropTest extends munit.ScalaCheckSuite {
-  override def scalaCheckTestParameters =
-    super.scalaCheckTestParameters.withMinSuccessfulTests(40)
-
-  private def checkOneForm(rendered: String): Unit = {
+private[bosatsu] object EdnInterop extends munit.Assertions {
+  def checkOneForm(rendered: String): Unit = {
     val parser = Parsers.newParser(Parsers.defaultConfiguration())
     val parseable = Parsers.newParseable(rendered)
     val parsed: Object = parser.nextValue(parseable)
@@ -17,6 +14,13 @@ class ShowEdnInteropTest extends munit.ScalaCheckSuite {
     assert(!(parsed eq EdnParser.END_OF_INPUT), rendered)
     assert(tail eq EdnParser.END_OF_INPUT, rendered)
   }
+}
+
+class ShowEdnInteropTest extends munit.ScalaCheckSuite {
+  import EdnInterop.checkOneForm
+
+  override def scalaCheckTestParameters =
+    super.scalaCheckTestParameters.withMinSuccessfulTests(40)
 
   property("edn-java accepts Matchless expressions and predicates") {
     val gen = new matchless.MatchlessEdnGen(Gen.chooseNum(-2, 2))

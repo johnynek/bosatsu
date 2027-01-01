@@ -1,0 +1,173 @@
+package dev.bosatsu.matchless
+
+import cats.{Eq, Eval, Id}
+import dev.bosatsu.{Externals, Identifier, PackageName, PredefImpl, Test, Value}
+import dev.bosatsu.edn.Edn
+import dev.bosatsu.Identifier.Bindable
+import scala.collection.mutable
+
+/** A host for the format tests. It sees only serialized data and a table of
+  * external implementations, never the compiler's packages or resolver.
+  */
+private[bosatsu] object BundleReader extends munit.Assertions {
+  import Edn.*
+  import MatchlessEdnLaws.read
+
+  case class Address(origin: Edn, pack: PackageName, name: Identifier)
+  object Address {
+    given Eq[Address] = Eq.by(a => (a.origin, a.pack, a.name))
+  }
+  case class Program(
+      tests: Map[PackageName, Eval[Test]],
+      mains: List[(Address, Eval[Value])],
+      definitions: Map[Address, Edn]
+  ) {
+    def checkToolShow(shown: Edn): Unit =
+      checkShow(shown, ENil, includePredef = false)
+
+    // Show can include unused lets. Compare every bundled definition in the
+    // selected origin, skipping Predef only when tool show omits it.
+    def checkShow(shown: Edn, key: Edn, includePredef: Boolean): Unit = {
+      val packages = shown match {
+        case EList(ESymbol("show") :: rest) => vector(fields(rest)("packages"))
+        case _ => fail("expected (show ...)")
+      }
+      val printed = packages.flatMap { pack =>
+        val meta = packageFields(pack)
+        readDefinitions(key, packName(meta("name")), meta)
+      }.toMap
+      definitions.foreach { case (address, body) =>
+        if (Eq[Edn].eqv(address.origin, key) && (includePredef || !address.pack.isPredef)) {
+          val expected = printed.getOrElse(address, fail(s"missing $address in show"))
+          assert(Eq[Edn].eqv(body, expected), s"body differs for $address")
+        }
+      }
+    }
+  }
+
+  private def fields(items: List[Edn]): Map[String, Edn] =
+    items.grouped(2).map {
+      case EKeyword(key) :: value :: Nil => key -> value
+      case other => fail(s"invalid fields: $other")
+    }.toMap
+
+  private def vector(data: Edn): List[Edn] = data match {
+    case EVector(items) => items
+    case other          => fail(s"expected a vector: $other")
+  }
+
+  private def name(data: Edn): Bindable =
+    read(MatchlessDecoder.run[Unit, Bindable](Vector.empty, false, data)(
+      (decoder, e) => Eval.now(decoder.bindable(e))
+    ))
+
+  private def packName(data: Edn): PackageName = data match {
+    case EString(s) => PackageName.parse(s).getOrElse(fail(s"invalid package name: $s"))
+    case other      => fail(s"invalid package name: $other")
+  }
+
+  private def packageFields(pack: Edn): Map[String, Edn] =
+    pack match {
+      case EList(ESymbol("package") :: rest) => fields(rest)
+      case _ => fail("expected a package")
+    }
+
+  private def readDefinitions(
+      key: Edn,
+      pn: PackageName,
+      meta: Map[String, Edn]
+  ): List[(Address, Edn)] =
+    meta.get("defs").toList.flatMap(vector).map {
+      case EList(ESymbol("def") :: n :: body :: Nil) =>
+        Address(key, pn, name(n)) -> body
+      case _ => fail("expected (def name body)")
+    }
+
+  def link[K: MatchlessEdn.Origin](data: Edn, host: Externals): Program = {
+    val attrs = data match {
+      case EList(ESymbol("bundle") :: rest) => fields(rest)
+      case _ => fail("expected a bundle")
+    }
+    assertEquals(attrs("format"), ESymbol("1"))
+    val origin = summon[MatchlessEdn.Origin[K]].codec
+    val codec = MatchlessEdn.exprCodec[K]
+    val deps = mutable.Map.empty[Edn, Map[PackageName, Edn]]
+    val env = mutable.Map.empty[Address, Eval[Value]]
+    val defs = Map.newBuilder[Address, Edn]
+
+    def resolve(from: K, pn: PackageName, id: Identifier): Address = {
+      val key = origin.encode(from)
+      Address(deps(key).getOrElse(pn, key), pn, id)
+    }
+
+    def load(key: Edn, pack: Edn): Unit = {
+      val meta = packageFields(pack)
+      val pn = packName(meta("name"))
+      meta.get("externals").toList.flatMap(vector).foreach {
+        case EVector(n :: ESymbol(arity) :: Nil) =>
+          val id = name(n)
+          val ffi = host.toMap.getOrElse((pn, id), fail(s"missing external $pn::$id"))
+          assertEquals(ffi.arity, arity.toInt, s"$pn::$id")
+          env.update(Address(key, pn, id), Eval.now(ffi.value))
+        case _ => fail("expected [name arity]")
+      }
+      readDefinitions(key, pn, meta).foreach { case (address, body) =>
+        val expr = read(codec.decode(body))
+        // Check dependency order even on branches that won't execute.
+        ExprTraversal.foldNodes(expr, ()) {
+          case (_, Global(from, pack, id)) =>
+            val ref = resolve(from, pack, id)
+            assert(env.contains(ref) || Eq[Address].eqv(ref, address), s"$address refers forward to $ref")
+          case _ => ()
+        }
+        val value = ToValue.traverse[Id, K](expr) { (from, pack, id) =>
+          env(resolve(from, pack, id))
+        }
+        assert(!env.contains(address), s"duplicate $address")
+        env.update(address, value)
+        defs += address -> body
+      }
+    }
+
+    vector(attrs("origins")).foreach {
+      case EList(ESymbol("origin") :: key :: rest) =>
+        val meta = fields(rest)
+        val _ = read(origin.decode(key))
+        val mapping = meta.get("deps") match {
+          case None => Map.empty[PackageName, Edn]
+          case Some(EMap(pairs)) => pairs.map { case (p, target) =>
+            assert(deps.contains(target), s"unknown or later origin $target")
+            packName(p) -> target
+          }.toMap
+          case _ => fail("invalid :deps")
+        }
+        assert(!deps.contains(key), s"duplicate origin $key")
+        deps.update(key, mapping)
+        vector(meta("packages")).foreach(load(key, _))
+      case _ => fail("expected an origin")
+    }
+
+    val tests = vector(attrs("tests")).map {
+      case EList(ESymbol("test") :: key :: p :: n :: EString(entry) :: Nil) =>
+        val pn = packName(p)
+        val test = env(Address(key, pn, name(n))).map { v =>
+          entry match {
+            case "Bosatsu/Predef::Test" => Test.fromValue(v)
+            case "Bosatsu/Prog::ProgTest" =>
+              Test.fromValue(PredefImpl.runProgTest(v, Nil).fold(_ => fail("ProgTest raised"), identity))
+            case _ => fail(s"no test runner for $entry")
+          }
+        }
+        pn -> test
+      case _ => fail("expected (test origin package name entry)")
+    }
+    assertEquals(tests.map(_._1).distinct.size, tests.size)
+    val mains = vector(attrs("mains")).map {
+      case EList(ESymbol("main") :: key :: p :: n :: Nil) =>
+        val address = Address(key, packName(p), name(n))
+        address -> env(address)
+      case _ => fail("expected (main origin package name)")
+    }
+    Program(tests.toMap, mains, defs.result())
+  }
+}

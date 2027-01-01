@@ -1,10 +1,12 @@
 package dev.bosatsu.tool
 
-import dev.bosatsu.matchless.{Expr, MatchlessEdn, Pass, PassOptions}
+import dev.bosatsu.codegen.CompilationNamespace
+import dev.bosatsu.matchless.{Expr, FromTypedExpr, MatchlessEdn, Pass, PassOptions}
+import dev.bosatsu.rankn.Type
 import cats.data.{Validated, ValidatedNec, ValidatedNel}
 import cats.syntax.all._
 import com.monovore.decline.{Argument, Opts}
-import dev.bosatsu.{CompileOptions, ExportedName, Identifier, Package}
+import dev.bosatsu.{CompileOptions, ExportedName, Identifier, Package, PackageMap, Par}
 
 object ShowSupport {
   enum Mode derives CanEqual {
@@ -161,17 +163,6 @@ object ShowSupport {
     }
   }
 
-  def matchlessRoots(
-      packs: List[Package.Typed[Any]]
-  ): Set[(dev.bosatsu.PackageName, Identifier)] =
-    packs.iterator
-      .flatMap(pack =>
-        pack.lets.iterator.map { case (name, _, _) =>
-          (pack.name, name: Identifier)
-        }
-      )
-      .toSet
-
   def typedShowValue(
       packs: List[Package.Typed[Any]],
       ifaces: List[Package.Interface],
@@ -184,27 +175,69 @@ object ShowSupport {
       packageNamesOnly = request.packageNamesOnly
     )
 
+  // Both show and bundle print definitions in source order, even when a
+  // selection or the lowering pass supplied them in a different order.
+  def matchlessPackage[A: MatchlessEdn.Origin: cats.Eq, T](
+      pack: Package.Typed[T],
+      defs: List[(Identifier.Bindable, Expr[A])],
+      keep: Identifier.Bindable => Boolean
+  ): Output.ShowValue.MatchlessPackage[A] = {
+    val byName = defs.toMap
+    Output.ShowValue.MatchlessPackage(
+      name = pack.name,
+      imports = pack.imports,
+      exportedValues = pack.exports.collect {
+        case ExportedName.Binding(name, _)     => name
+        case ExportedName.Constructor(name, _) => name
+      },
+      externals = pack.typedExternals.collect {
+        case (name, tpe) if keep(name) => name -> Type.Fun.arity(tpe)
+      },
+      defs = pack.lets.flatMap { case (name, _, _) =>
+        if (keep(name)) byName.get(name).map(name -> _) else None
+      }
+    )
+  }
+
+  def matchlessForShow[K: MatchlessEdn.Origin: cats.Eq](
+      packs: List[Package.Typed[Any]],
+      request: Request,
+      namespace: => CompilationNamespace[K]
+  )(implicit ec: Par.EC): Output.ShowValue.Matchless = {
+    val localPassOptions = request.matchlessPassOptions.localPassOptions
+    if (request.packageNamesOnly || packs.forall(_.lets.isEmpty))
+      matchlessShowValue[K](packs, request, _ => Nil)
+    else if (request.matchlessPassOptions.enableGlobalInlining) {
+      // Lower the same packages as the bundle before selecting definitions.
+      // Dropping earlier lets can renumber locals in a later or inlined body.
+      val ns = namespace
+      val compiled = ns.compiledWithMatchlessOptions(
+        localPassOptions,
+        enableGlobalInlining = true
+      )
+      matchlessShowValue(packs, request, pack => {
+        val scope = ns.depFor(ns.rootKey, pack.name)
+        compiled.get(scope).flatMap(_.get(pack.name)).getOrElse(Nil)
+      })
+    } else {
+      val compiled = FromTypedExpr.compile(
+        (),
+        PackageMap.fromIterable(packs),
+        localPassOptions
+      )
+      matchlessShowValue(packs, request, pack =>
+        compiled.getOrElse(pack.name, Nil)
+      )
+    }
+  }
+
   def matchlessShowValue[A: MatchlessEdn.Origin: cats.Eq](
       packs: List[Package.Typed[Any]],
       request: Request,
       defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Expr[A])]
   ): Output.ShowValue.Matchless =
     Output.ShowValue.Matchless(
-      packages = packs.map { pack =>
-        val exportedValues =
-          pack.exports.collect {
-            case ExportedName.Binding(name, _)     => name
-            case ExportedName.Constructor(name, _) => name
-          }
-
-        Output.ShowValue.MatchlessPackage(
-          name = pack.name,
-          imports = pack.imports,
-          exportedValues = exportedValues,
-          externals = pack.externalDefs,
-          defs = defsFor(pack)
-        )
-      },
+      packages = packs.map(pack => matchlessPackage(pack, defsFor(pack), _ => true)),
       typedPasses = request.typedPasses,
       matchlessPasses = request.matchlessPassOptions.enabledPasses,
       packageNamesOnly = request.packageNamesOnly

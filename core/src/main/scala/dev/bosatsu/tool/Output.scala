@@ -314,7 +314,7 @@ object Output {
           NonEmptyList[Referant[Kind.Arg]]
         ]],
         exportedValues: List[Identifier],
-        externals: List[Identifier.Bindable],
+        externals: List[(Identifier.Bindable, Int)],
         defs: List[(Identifier.Bindable, Expr[A])]
     )(using origin: MatchlessEdn.Origin[A], val originEq: cats.Eq[A]) {
       val exprCodec = MatchlessEdn.exprCodec[A]

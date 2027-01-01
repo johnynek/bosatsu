@@ -154,9 +154,14 @@ chains, see [how to defer pure recursion](recursion.html#defer-pure-recursion).
 
 ## External types, functions, and values
 
-Only trusted libraries in the compiler repository can declare external
-types, values and functions. The runtime supplies their implementations.
-You can import and use them like other definitions.
+The standard runtimes supply implementations for the external types,
+values and functions in the compiler's trusted libraries. You can import
+and use them like other definitions.
+
+A [Matchless bundle](cli.html#write-a-matchless-bundle) may also contain
+external declarations from your own packages. Your host must supply
+their implementations. Declaring an external does not install an
+implementation in the built-in evaluator.
 
 An opaque type whose representation is owned by the runtime is declared with
 `external type`.
@@ -172,5 +177,5 @@ syntax as other type declarations. Unlike a transparent alias such as
 `type IntList = List[Int]`, an external type defines a distinct opaque type.
 
 External implementations, including those in the C runtime, must
-uphold Bosatsu's typing and termination guarantees. Ordinary library code
-cannot introduce new external implementations.
+uphold Bosatsu's typing and termination guarantees. A host that supplies
+its own implementations takes responsibility for both guarantees.

@@ -52,19 +52,7 @@ case class PackageMap[A, B, C, +D](
   ): Map[PackageName, List[(Identifier.Bindable, rankn.Type)]] =
     toMap.iterator.map { case (name, pack) =>
       val tpack = ev(pack)
-      (
-        name,
-        tpack.externalDefs.map { n =>
-          (
-            n,
-            tpack.types
-              .getExternalValue(name, n)
-              .getOrElse(
-                sys.error(s"invariant violation, unknown type: $name $n")
-              )
-          )
-        }
-      )
+      (name, tpack.typedExternals)
     }.toMap
 
   def testValues(implicit
@@ -99,7 +87,9 @@ case class PackageMap[A, B, C, +D](
         case None       => Nil
         case Some(pack) =>
           val tpack = ev(pack)
-          tpack.imports.map(_.pack.name).sorted
+          // An interface-only import has no implementation to schedule.
+          // Counting it would leave an empty layer below its first user.
+          tpack.imports.iterator.map(_.pack.name).filter(toMap.contains).toList.sorted
       }
 
     Toposort.sort(packNames)(nfn)

@@ -17,9 +17,19 @@ object MatchlessEdn {
   /** Unit needs no table. All other self-contained encodings preserve each
     * Global.from with a codec for the origin type.
     */
-  sealed trait Origin[A]
+  sealed trait Origin[A] {
+    def codec: EdnCodec[A]
+  }
   object Origin {
-    private[matchless] case object Unscoped extends Origin[Unit]
+    private[matchless] case object Unscoped extends Origin[Unit] {
+      val codec: EdnCodec[Unit] = new EdnCodec[Unit] {
+        def encode(a: Unit): Edn = ENil
+        def decode(edn: Edn): Either[String, Unit] = edn match {
+          case _: ENil.type => Right(())
+          case _            => Left("expected nil for an unscoped origin")
+        }
+      }
+    }
     final private[matchless] case class Table[A](codec: EdnCodec[A]) extends Origin[A]
 
     given unit: Origin[Unit] = Unscoped

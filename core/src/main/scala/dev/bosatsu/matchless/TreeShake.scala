@@ -6,11 +6,12 @@ import dev.bosatsu.graph.Dag
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 private[bosatsu] object TreeShake {
-  def apply[K](
+  // Keep the leaves as well as definitions for consumers that link externals.
+  def reachable[K](
       compiled: SortedMap[K, FromTypedExpr.Compiled[K]],
       roots: List[(K, PackageName, Bindable)],
       depFor: (K, PackageName) => K
-  ): SortedMap[K, FromTypedExpr.Compiled[K]] = {
+  ): SortedSet[(K, PackageName, Bindable)] = {
     given Ordering[K] = compiled.ordering
     type Ref = (K, PackageName, Bindable)
     val byName = compiled.transform { (_, packages) =>
@@ -18,7 +19,7 @@ private[bosatsu] object TreeShake {
     }
 
     // Only inspect reachable bodies. Externals are leaves without a body.
-    val keep = Dag.transitiveSet(roots) { case (scope, pack, name) =>
+    Dag.transitiveSet(roots) { case (scope, pack, name) =>
       byName.get(scope).flatMap(_.get(pack)).flatMap(_.get(name)) match {
         case None => Nil
         case Some(expr) =>
@@ -31,7 +32,14 @@ private[bosatsu] object TreeShake {
           }
       }
     }
+  }
 
+  def apply[K](
+      compiled: SortedMap[K, FromTypedExpr.Compiled[K]],
+      roots: List[(K, PackageName, Bindable)],
+      depFor: (K, PackageName) => K
+  ): SortedMap[K, FromTypedExpr.Compiled[K]] = {
+    val keep = reachable(compiled, roots, depFor)
     compiled.transform { (scope, packages) =>
       packages.transform { (pack, lets) =>
         lets.filter { case (name, _) => keep((scope, pack, name)) }

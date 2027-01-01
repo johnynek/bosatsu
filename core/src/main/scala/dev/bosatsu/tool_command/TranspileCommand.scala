@@ -19,6 +19,7 @@ object TranspileCommand {
       codegen.python.PythonTranspiler
         .opts(platformIO)
         .orElse(codegen.clang.ClangTranspiler.opts(platformIO))
+        .orElse(codegen.MatchlessTranspiler.opts(platformIO))
 
     val transpileOpt = (
       commonOpts.sourcePathOpts,
@@ -42,7 +43,7 @@ object TranspileCommand {
       ) =>
         platformIO.withEC {
           for {
-            (packs, _) <- RuntimeCommandSupport.packMap(
+            (packs, inputs) <- RuntimeCommandSupport.packMap(
               platformIO,
               srcs,
               includes,
@@ -54,7 +55,7 @@ object TranspileCommand {
               Nil,
               errColor
             )
-            data <- generator.renderAll(packs)
+            data <- generator.renderFiles(packs, inputs)
           } yield (Output.TranspileOut(data): Output[Path])
         }
     }

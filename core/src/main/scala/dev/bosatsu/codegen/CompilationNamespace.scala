@@ -1,14 +1,25 @@
 package dev.bosatsu.codegen
 
-import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, TreeShake}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, MatchlessEdn, TreeShake}
 import cats.Show
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Package, PackageName}
+import dev.bosatsu.{Identifier, Package, PackageMap, PackageName}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.graph.Toposort
 import scala.collection.immutable.{SortedMap, SortedSet}
 
+object CompilationNamespace {
+  // Only namespaces with a portable encoding for their scope keys can
+  // produce a self-contained bundle. Keep the original metadata for show.
+  final case class BundleSource[K](
+      packages: SortedMap[K, PackageMap.Typed[Any]],
+      dependencies: K => List[K]
+  )(using val origin: MatchlessEdn.Origin[K])
+}
+
 trait CompilationNamespace[K] {
+  def bundleSource: Option[CompilationNamespace.BundleSource[K]] = None
+
   implicit def keyOrder: Ordering[K]
   def keyShow: Show[K]
 

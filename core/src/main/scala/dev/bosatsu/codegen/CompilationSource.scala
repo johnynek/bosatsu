@@ -16,6 +16,7 @@ import dev.bosatsu.{
   Par,
   Referant
 }
+import dev.bosatsu.graph.Dag
 import dev.bosatsu.rankn.Type
 import scala.collection.immutable.{SortedMap, SortedSet}
 
@@ -36,6 +37,27 @@ object CompilationSource {
       cs: CompilationSource[A] { type ScopeKey = S }
   ): CompilationNamespace[S] =
     cs.namespace(a)
+
+  // tool check omits the built-in Predef. With only --include there is no
+  // source type check to restore it. Respect explicit Predef providers, even
+  // an interface without an implementation when inspecting IR.
+  def matchlessFiles[A](
+      packs: PackageMap.Typed[A],
+      interfaces: List[Package.Interface],
+      roots: List[PackageName]
+  )(implicit ec: Par.EC): CompilationNamespace[Unit] = {
+    val available =
+      if (packs.toMap.contains(PackageName.PredefName) || interfaces.exists(_.name.isPredef))
+        PackageMap.toAnyTyped(packs)
+      else PackageMap.toAnyTyped(packs) + PackageMap.predefCompiled
+
+    // Matchless assigns fresh locals per package. Keep all lets in each
+    // selected package, but skip lowering unrelated packages altogether.
+    val needed = Dag.transitiveSet(roots.distinct) { pn =>
+      available.toMap.get(pn).toList.flatMap(_.allImportPacks)
+    }
+    namespace(PackageMap(available.toMap.filter { case (pn, _) => needed(pn) }))
+  }
 
   implicit def packageMapSrc[A](implicit
       ec: Par.EC
@@ -60,6 +82,10 @@ object CompilationSource {
           def identOf(k: Unit, pn: PackageName): NonEmptyList[String] = pn.parts
           def depFor(src: Unit, pn: PackageName): Unit = ()
           def rootKey: Unit = ()
+
+          override lazy val bundleSource = Some(
+            CompilationNamespace.BundleSource[Unit](SortedMap(() -> pm), _ => Nil)
+          )
 
           lazy val topoSort = pm.topoSort.map(p => ((), p))
 

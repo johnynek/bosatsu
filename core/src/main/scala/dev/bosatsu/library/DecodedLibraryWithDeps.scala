@@ -399,6 +399,13 @@ object DecodedLibraryWithDeps {
               depForKey(key)
             }
 
+          override lazy val bundleSource = Some(
+            CompilationNamespace.BundleSource[ScopeKey](
+              SortedMap.from(allDeps.map(dep => dep.nameVersion -> dep.lib.implementations)),
+              key => depForKey(key).toList.flatMap(_.deps.keysIterator)
+            )
+          )
+
           def compiledWithMatchlessOptions(
               localPassOptions: LocalPassOptions,
               enableGlobalInlining: Boolean
