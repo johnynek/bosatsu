@@ -3,17 +3,19 @@
 **Status** Proposed. Nothing here is implemented. It builds on the
 [Matchless EDN codec](matchless-edn.md), which is.
 
-Emit the tests and chosen values of a whole build as one EDN file of linked
-Matchless. A host library reads the file, supplies the externals and
-evaluates. The host decides which effects exist. An application can define
-its own `Work[e, a]`, implement its externals, and never link `Prog`.
+Emit the tests and chosen values of a whole build as one EDN file of
+Matchless, in the package form `show --ir matchless` already prints. A host
+library reads the file, supplies the externals and evaluates. The host
+decides which effects exist. An application can define its own `Work[e, a]`,
+implement its externals, and never link `Prog`.
 
 The first readers are a JVM library, a Rust crate and a Python package over
 the crate. The same file should be enough for a tool outside this repository
 to write a new backend.
 
 [Example](#a-host-that-runs-work) · [What exists](#what-the-compiler-has-today) ·
-[The bundle](#the-bundle) · [Types](#types-are-optional) ·
+[The bundle](#the-bundle) · [Tests and mains](#tests-and-mains) ·
+[Types](#types-are-optional) · [Bazel](#a-bazel-rule) ·
 [Host libraries](#host-libraries) · [Versions](#one-repository-one-version) ·
 [Outside backend](#exercise-a-javascript-or-lua-backend-outside-the-compiler) ·
 [Order of work](#order-of-work) · [Open questions](#open-questions)
@@ -59,46 +61,61 @@ nightly: Work[String, List[Report]] = (
 test = Assertion(Report("u", 1) matches Report(_, 1), "report keeps its size")
 ```
 
-Both packages compile today. `tool show --ir matchless` prints these two
-definitions, among others.
+Both packages compile today. Put `MyLib/Work` in a library `my_lib`, and
+`App/Jobs` in a library `my_app` that depends on it. In `my_app`,
+`show --ir matchless` prints this form. The `nightly` definition is left out
+here.
 
 ```clojure
-(def report
-  (fn [url]
-    (MyLib.Work/flat_map
-      (MyLib.Work/fetch url)
-      (fn [body] {:captures [url]}
-        (MyLib.Work/pure
-          [slot-0 (Bosatsu.Predef/length_String body)])))))
-(def test (enum 0 [2 2] true "report keeps its size"))
+(package :name "App/Jobs"
+  :imports
+    [(import "Bosatsu/Predef"
+       {:values [length_String]
+        :ctors [Assertion EmptyList False NonEmptyList True]})
+     (import "MyLib/Work" {:values [fetch flat_map pure]})]
+  :exported-values [Report nightly]
+  :defs
+    [(def report
+       (with-origins [["my_app" "1.0.0"]]
+         (fn [url]
+           (MyLib.Work/flat_map
+             (MyLib.Work/fetch url)
+             (fn [body] {:captures [url]}
+               (MyLib.Work/pure
+                 [slot-0 (Bosatsu.Predef/length_String body)]))))))
+     (def test (enum 0 [2 2] true "report keeps its size"))])
 ```
 
-The proposed bundle wraps the same bodies. It names every external the
-program can reach and marks the entry points.
+Each global carries the library it was written in. `MyLib.Work/flat_map` was
+written in `my_app` and is defined in `my_lib`.
+
+The proposed bundle holds that form unchanged, grouped by library. It adds
+what `show` does not say: where a library finds a package it does not
+define, and which values are the entry points. `...` marks text left out.
 
 ```clojure
 (bundle
   :format 1
   :compiler "0.0.72"
+  :typed-passes [loop-recur-lowering normalize discard-unused]
   :matchless-passes [hoist-invariant-loop-lets reuse-constructors global-inlining]
-  :origins ["my_app 1.0.0" "core_alpha 10.0.0"]
-  :externals
-    [(external 0 "MyLib/Work" fetch 1)
-     (external 0 "MyLib/Work" flat_map 2)
-     (external 0 "MyLib/Work" pure 1)
-     (external 1 "Bosatsu/Predef" length_String 1)]
-  :roots
-    [(root 0 "App/Jobs" nightly [value])
-     (root 0 "App/Jobs" test [test])]
-  :defs
-    [(def 0 "App/Jobs" report
-       (fn [url]
-         (MyLib.Work/flat_map
-           (MyLib.Work/fetch url)
-           (fn [body] {:captures [url]}
-             (MyLib.Work/pure
-               [slot-0 ((at 1 Bosatsu.Predef/length_String) body)])))))
-     (def 0 "App/Jobs" test (enum 0 [2 2] true "report keeps its size"))])
+  :tests [(test ["my_app" "1.0.0"] "App/Jobs" test "Bosatsu/Predef::Test")]
+  :mains
+    [(main ["my_app" "1.0.0"] "App/Jobs" nightly
+       (exists [e a] ("MyLib/Work::Work" e a)))]
+  :origins
+    [(origin ["my_lib" "1.0.0"]
+       :packages
+         [(package :name "MyLib/Work"
+            :imports [(import "Bosatsu/Predef" {})]
+            :exported-values [pure fail flat_map fetch]
+            :externals [pure flat_map fetch])])
+     (origin ["my_app" "1.0.0"]
+       :deps {"MyLib/Work" ["my_lib" "1.0.0"]}
+       :packages
+         [(package :name "Bosatsu/Predef" ...
+            :defs [(def length_String ...)])
+          (package :name "App/Jobs" ...)])])
 ```
 
 A Rust host supplies `Work` and runs the result with its own loop.
@@ -124,10 +141,14 @@ let reports = run(&work)?;   // downcast::<Work>() and f.call(&[x]) for Bind
 - **The syntax.** [MatchlessEdn](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessEdn.scala)
   round-trips every `Expr` and `BoolExpr`, with ScalaCheck laws. The bundle
   reuses it for every body and adds no second spelling.
-- **`show --ir matchless`.** It prints `(def name body)` for each selected
-  package, as EDN or `--json`. It is not the bundle. It prints only the
-  selected packages, so the bodies of dependencies and of Predef are
-  missing. Each body carries its own `with-origins` table.
+- **`show --ir matchless`.** It prints one `(package …)` form for each
+  selected package, as EDN or `--json`. The form holds the imports, the
+  exported values, the external names and a `(def name body)` list. In a
+  library build every body with a global carries a `with-origins` table of
+  the libraries its globals were written in. The bundle reuses this form
+  unchanged. `show` alone is not the bundle. It prints the packages asked
+  for, not the whole build. It names no entry point. It does not say where
+  a library finds a package that a dependency defines.
 - **The whole-build view.** A [CompilationNamespace](../../core/src/main/scala/dev/bosatsu/codegen/CompilationNamespace.scala)
   gives a [Transpiler](../../core/src/main/scala/dev/bosatsu/codegen/Transpiler.scala)
   the compiled definitions, `treeShake(roots)`, `testEntries`, `mainValues`,
@@ -149,37 +170,147 @@ let reports = run(&work)?;   // downcast::<Work>() and f.call(&[x]) for Bind
 
 ## The bundle
 
+### One file for the whole build
+
+A bundle holds every library the program needs. That is the root library,
+each library it depends on directly or through another, `core_alpha` when the
+program uses it, and the Predef each library embeds. A host reads one file.
+It needs no library files, no package cache and no resolver at run time.
+
+An **origin** is one scope of the build, the value a `with-origins` table
+already names. In a library build it is one library at one version. Inside
+an origin the bundle holds the `(package …)` forms that
+`show --ir matchless` prints for that library, and nothing else of its own.
+Each origin also records where it finds the packages it uses from other
+origins. A Bazel build has two more kinds of scope, described under
+[the Bazel rule](#a-bazel-rule).
+
+`./bosatsu tool` works on files and has one flat set of packages. Its bundle
+has one origin, written `(origin nil …)`, and its bodies have no tables,
+as in `tool show`.
+
 ### Contents
 
 | Key | Content |
 | --- | --- |
 | `:format` | An integer. A reader rejects a number it does not know. |
 | `:compiler` | The compiler version, for error messages. |
-| `:matchless-passes` | The passes that ran, as `show` prints them. |
-| `:origins` | One label per scope, such as a library name and version. An origin is an index into this vector. |
-| `:externals` | `(external origin package name arity)` for each external a root can reach. |
-| `:roots` | `(root origin package name roles)`. Roles are `test`, `prog-test`, `main` and `value`. |
-| `:defs` | `(def origin package name body)` in dependency order. |
-| `:types` | Optional. See [types](#types-are-optional). |
+| `:typed-passes`, `:matchless-passes` | The passes that ran, as `show` prints them. |
+| `:tests` | `(test origin package name entry)`. The entry is the type that selected the value. See [tests and mains](#tests-and-mains). |
+| `:mains` | `(main origin package name entry)`. The entry is absent when any type is accepted. |
+| `:origins` | `(origin key …)` forms, dependencies first. |
+
+Each origin has three parts.
+
+| Part | Content |
+| --- | --- |
+| The key | The value that names the origin in a `with-origins` table. A library is `["name" "version"]`. |
+| `:deps` | A map from a package name to the key of the origin that defines it. It lists the packages this origin uses and does not define. |
+| `:packages` | `(package …)` forms as `show --ir matchless` prints them, in dependency order. |
+
+Origins are a vector and not a map, because the order carries meaning.
+`--json` writes the same value through the projection `show --json` uses.
 
 ### Rules
 
-1. **Globals are linked.** In the compiler `Global(from, pack, name)` records
-   the scope where the reference was written, and `depFor` resolves it. The
-   bundle stores the scope that defines the name. A bare global means origin
-   zero, and `(at i g)` selects another. One table serves the whole file.
-2. **Definitions come in dependency order.** A body refers only to
-   externals, to earlier definitions and to its own name. The compiler
-   already rejects a use before the definition inside a package, and
-   packages have a topological order. A reader can evaluate or emit the list
-   front to back.
-3. **Only reachable code is present.** The emitter tree-shakes from the
-   roots. `:externals` therefore lists exactly what a host must supply.
-4. **Readers skip keys they do not know.** This lets `:types` and later
+1. **A package form is the form `show` prints.** One encoder writes both.
+   The bundle changes no body and adds no key inside a package. If a reader
+   needs more in a package, `show` gains it too. The arity of an external is
+   the one case so far.
+2. **A global keeps the origin it was written in.** `Global(from, pack, name)`
+   records where the reference was written. The body's table gives `from`,
+   exactly as in `show`. A reader finds the definition in the origin that
+   `:deps` of `from` gives for `pack`, and in `from` itself when the map has
+   no entry. This is `depFor` written down. A library uses its own package
+   when it has one, and otherwise the first direct dependency that exports
+   it. After inlining, one body can hold globals written in several
+   libraries. Each resolves through the map of its own origin.
+3. **Everything comes in dependency order.** Origins, the packages in an
+   origin and the definitions in a package. A body refers only to externals,
+   to earlier definitions and to its own name. The compiler already rejects
+   a use before the definition inside a package, and packages and libraries
+   have a topological order. A reader can evaluate or emit front to back.
+4. **Only reachable code is present.** The emitter tree-shakes from the
+   tests and mains. `:defs` and `:externals` then hold what the program
+   needs, so the `:externals` of all packages together list what a host must
+   supply. The other keys of a package are printed as `show` prints them.
+5. **Readers skip keys they do not know.** This lets `:types` and later
    sections arrive without a new format number.
-5. **Origin labels are for messages.** A host looks an external up by
-   package and name. Two versions of one package share an implementation
-   unless the host chooses to look at the origin.
+6. **A host looks an external up by package and name.** Two versions of one
+   package share an implementation unless the host chooses to look at the
+   origin key.
+
+In a library build each library embeds the Predef its compiler built, so a
+Predef definition appears once in every origin that reaches it.
+
+### Tests and mains
+
+Which values a build may run depends on the host. The standard runtimes run
+`Test`, `ProgTest` and `Main`. A library with its own effect type wants its
+own test type, and may want no `Prog` at all. So the types are options, with
+today's behavior as the default.
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--test-type Type`, repeatable | The types that mark a test | `Bosatsu/Predef::Test` and `Bosatsu/Prog::ProgTest` |
+| `--no-tests` | No test types, so the bundle has no tests | |
+| `--main-type Type`, repeatable | The types a main may have | Any type |
+| `--main Package` or `--main Package::name`, repeatable | The mains | `default_main` of the library |
+
+- **An entry is a type.** It is written fully resolved, in the syntax the
+  Python `--evaluators` file already reads. It may quantify.
+  `exists e, a. MyLib/Work::Work[e, a]` accepts every `Work`, and
+  `MyLib/Work::Work[Bosatsu/Predef::String, Bosatsu/Predef::Unit]` accepts
+  one.
+- **A value qualifies when its type is a subtype of an entry.** The check is
+  the type checker's `<:<`, run in the type environment of the value's
+  package. The first entry that fits, in list order, selects the value.
+  Today's checks compare for equality. With the packages above,
+  `tool transpile … python` accepts the `exists` entry and selects nothing,
+  and it selects `nightly` only for the exact type
+  `MyLib/Work::Work[Bosatsu/Predef::String, Bosatsu/Predef::List[App/Jobs::Report]]`.
+- **An entry is read in the scope of the value it is tested against.** A
+  type name is a package and a name, and one build can hold two versions of
+  the package. Tests and mains come from the root library, so an entry
+  means what the root library sees: its own package of that name, or else
+  the one its direct dependency exports. That is the same lookup as for a
+  global, and the type names inside the value's own type were resolved the
+  same way. An entry that names a type the scope cannot see is an error,
+  so a misspelled entry does not select nothing in silence. The two default
+  entries are exempt, since a build need not depend on `Bosatsu/Prog`.
+- **A list replaces the default.** A library that runs `Work` passes
+  `Bosatsu/Predef::Test` and its own test type. `ProgTest` is then not a
+  test. A value of a standard test type that the list leaves out is an
+  error. A test that silently never runs is worse.
+- **Discovery keeps its rule.** Tests come from the root library, and a
+  package has at most one. Today that is the last `ProgTest` if there is one
+  and the last `Test` otherwise, and a `Test` after the chosen `ProgTest` is
+  an error. Every entry other than `Test` takes the place of `ProgTest` in
+  that rule.
+- **Mains.** With no `--main-type`, any value can be a main and each one is
+  named. `--main Package` takes the package's last value, as `eval` does.
+  With `--main-type`, the last value that fits an entry in each package of
+  the root library is a main. That is the rule `tool transpile … python`
+  applies through `--evaluators`. A named main that fits no entry is an
+  error.
+- **The bundle records the entry that selected each test and main.** It is
+  written as typed `show` writes a type, so `Test` is
+  `"Bosatsu/Predef::Test"` and the entry above is
+  `(exists [e a] ("MyLib/Work::Work" e a))`. Its type names resolve through
+  the `:deps` of the entry's origin, as globals do. A host keeps one test
+  runner for each entry and finds it by EDN equality. `Test` is built in.
+  `ProgTest` comes with the `Prog` layer. The application registers the
+  rest. Linking fails on a test whose entry has no runner, as it does on a
+  missing external. A main needs no runner. The host evaluates it and runs
+  the value itself, and the entry tells it which of its own loops applies.
+- **Where the lists live.** As options on the command that writes the bundle,
+  and as `test_types` and `main_types` in the library configuration beside
+  `default_main`, so `test`, `build` and the bundle agree. An option
+  overrides the configuration.
+
+With `ProgTest` and `Main` left out, nothing selects a `Prog` value. The
+bundle still reaches `Bosatsu/Prog` if some definition calls it, and the
+package's `:externals` then says so.
 
 ### Compiler work
 
@@ -187,17 +318,31 @@ let reports = run(&work)?;   // downcast::<Work>() and f.call(&[x]) for Bind
    `tool transpile … matchless` follows from adding one. Top-level `build`
    and `test` construct `ClangTranspiler.Arguments` directly and need their
    own option.
-2. **Root selection.** `mainValues` filters by type, and the C generator
-   asks for `Bosatsu/Prog::Main`. Add a repeatable `--root Package::name`,
-   a way to take every value of one type, and a flag for all tests.
-3. **Linking.** Rewrite each global's origin to `depFor(from, pack)`, map
-   scopes to indices, and encode bodies against one shared table. The
-   encoder is private and builds a table per call, so it needs an entry
-   point that takes the shared index function. `decodeIndexedExpr` already
-   reads a body against a supplied table.
-4. **The manifest.** Take the arity of each external from its type, as the
-   C generator does with `Type.Fun.arity`.
-5. **A policy for user externals.** The [language guide](../src/main/paradox/language_types.md)
+2. **Share the package encoder.** `encodeMatchlessPackageForShow` in
+   [ShowEdn](../../core/src/main/scala/dev/bosatsu/tool/ShowEdn.scala) is
+   private. Give the bundle the same function and the same
+   `MatchlessPackage` value that `show` builds. The body encoder needs no
+   change, since each body keeps its own table.
+3. **Every origin in the output.** `show` prints the packages asked for, and
+   `tool show` leaves Predef out. The emitter walks every scope of the
+   compiled namespace, in `topoSort` order.
+4. **The `:deps` maps.** For each origin, take the package names in the
+   globals of its reachable definitions and record `depFor(origin, pack)`
+   when it differs from the origin. `TreeShake` already makes this walk.
+5. **Test and main types.** `Package.testEntry` compares against two fixed
+   types. `mainValues` takes a predicate, and its callers compare for
+   equality. A note in `mainValues` already asks for `<:<`. Both take the
+   entries instead. Subsumption exists inside the type checker as
+   `subsCheck`. Selection needs it as a function of two closed types and a
+   type environment. `TestEntry` has one case for each standard type and
+   needs a case that carries the entry.
+6. **Arity of externals.** `show` prints external names. A host that
+   registers `flat_map` with the wrong number of parameters should fail at
+   link, and a generated backend for a language with fixed arities needs the
+   number. Print each external as `[name arity]`, in `show` and so in the
+   bundle. The C generator takes the same number from `Type.Fun.arity`. The
+   example at the top keeps today's spelling.
+7. **A policy for user externals.** The [language guide](../src/main/paradox/language_types.md)
    says only trusted libraries may declare externals. The compiler accepts
    them, and the evaluator refuses to bind them. Say that a bundle may
    contain them and that the host then owns the typing and termination
@@ -253,7 +398,7 @@ three purposes there.
   objects, a generic printer and a JSON writer all need the type to tell
   them apart. `ValueToJson` takes defined types for this reason.
 - **Generated declarations.** TypeScript declarations, Rust structs or
-  Python stubs for the roots.
+  Python stubs for the mains.
 
 ### Emitting them is cheap
 
@@ -272,15 +417,18 @@ Typed `show` already prints every form needed. An external type is a
     ("MyLib/Work::Work" "Bosatsu/Predef::String" "Bosatsu/Predef::String"))]
 ```
 
-The bundle would add a type to each root and external, and a `:types`
-vector with the definitions those types reach. Two pieces are new in the
-compiler.
+The bundle would add a type to each test, main and external, and give each
+origin a `:types` vector with the definitions those types reach. The forms
+are the ones typed `show` prints, by the same rule as for packages. Two
+pieces are new in the compiler.
 
-- **The reachable set.** Walk the types of roots and externals, then the
-  fields of each definition found.
+- **The reachable set.** Walk the types of tests, mains and externals, then
+  the fields of each definition found.
 - **Scoped type names.** `"MyLib/Work::Work"` is ambiguous when a build holds
-  two versions of a package. Each definition needs its origin, and so does
-  each type constant. `ScopedJsonTypes` in [MixedCompilationSource](../../core/src/main/scala/dev/bosatsu/tool/MixedCompilationSource.scala)
+  two versions of a package. Origins give the scope. A definition sits in
+  the `:types` of its origin, and a constant written in an origin can
+  resolve through that origin's `:deps`, as a global does. `ScopedJsonTypes`
+  in [MixedCompilationSource](../../core/src/main/scala/dev/bosatsu/tool/MixedCompilationSource.scala)
   solves the same problem for JSON.
 
 Consider emitting each definition's representation as well (newtype, struct,
@@ -300,11 +448,148 @@ the interpreter. Adoption can be gradual.
 3. **Typed views.** Checked derives in Rust, native values in Python,
    `ValueToJson` and `ValueToDoc` on the JVM.
 
+## A Bazel rule
+
+`bosatsu_bundle` writes one bundle from compiled groups and libraries. It
+would be the fourth composition root in [rules_bosatsu](../../rules_bosatsu/README.md),
+after `bosatsu_test`, `bosatsu_binary` and `bosatsu_json`. Each of those
+runs one action that reads every implementation and library the root
+reaches and resolves the whole graph. The bundle rule runs the same kind of
+action with a different output. This `BUILD` text is a sketch.
+
+```starlark
+bosatsu_packages(
+    name = "jobs",
+    srcs = ["Jobs.bosatsu"],
+    deps = ["@my_lib//:lib"],
+    exports = ["@my_lib//:lib"],
+)
+
+bosatsu_bundle(
+    name = "jobs_bundle",
+    deps = [":jobs"],
+    main_types = ["exists e, a. MyLib/Work::Work[e, a]"],
+)
+
+rust_test(
+    name = "jobs_test",
+    srcs = ["jobs_test.rs"],
+    data = [":jobs_bundle"],
+    deps = ["@crates//:bosatsu"],
+)
+```
+
+### Attributes
+
+| Attribute | Value | Meaning |
+| --- | --- | --- |
+| `deps` | `bosatsu_packages` groups and libraries | The roots. A group gives its tests and mains. A library gives the mains named in `mains`, from its exported values. |
+| `test_types` | Strings. Default: the two standard entries | The test entries. `[]` writes a bundle with no tests. |
+| `main_types` | Strings. Default `[]` | The main entries. `[]` selects no main by type and lets a named main have any type. |
+| `mains` | Strings of the form `Package::name`. Default `[]` | The named mains. |
+| `json` | Boolean. Default `False` | Write the JSON projection. |
+
+The output is one file, `<name>.bundle.edn` or `<name>.bundle.json`.
+
+A Starlark string list cannot tell an attribute that was left out from an
+empty one. So `test_types` carries its default in the rule, and `[]` means
+none. `main_types` needs no such default, because an empty list and no
+restriction are the same thing. `deps` takes several roots, where a test or
+a binary takes one group, so one bundle can serve a whole application.
+
+### Origins in a Bazel build
+
+The rules already keep each library's dependencies in its own scope, so that
+two releases of one library can link into one program. The compiler's build
+of such a graph has a scope for each library, one for each package of a
+group, and one for the compiler's Predef. Origins follow these scopes one
+for one.
+
+| Scope | Origin key |
+| --- | --- |
+| A library, the toolchain core included | `["name" "version"]`, as in a library build |
+| One package of a `bosatsu_packages` group | The package name, such as `"App/Jobs"` |
+| The compiler's Predef | `:predef` |
+
+For the target above, the origins would be these.
+
+```clojure
+:tests [(test "App/Jobs" "App/Jobs" test "Bosatsu/Predef::Test")]
+:origins
+  [(origin :predef
+     :packages [(package :name "Bosatsu/Predef" ...)])
+   (origin ["my_lib" "1.0.0"]
+     :packages [(package :name "MyLib/Work" ...)])
+   (origin "App/Jobs"
+     :deps {"Bosatsu/Predef" :predef "MyLib/Work" ["my_lib" "1.0.0"]}
+     :packages [(package :name "App/Jobs" ...)])]
+```
+
+- **A package of a group is its own origin.** Each group declares its own
+  `deps`, so two groups can bind one package name to different libraries.
+  The compiler already resolves the imports of each such package
+  separately. The packages of the groups one root reaches have distinct
+  names, since emission fails otherwise, so the name is a key.
+- **One Predef.** This build drops the Predef each library embeds and uses
+  the toolchain compiler's for every scope. A Predef definition appears
+  once, in the `:predef` origin.
+- **No labels.** Labels reach the compiler for its error messages. They stay
+  out of the bundle, so its bytes do not change when a target moves.
+- **Type entries.** An entry is read in the scope of each root package, where
+  the value's own type was resolved. Two root packages can then resolve one
+  entry to different libraries, and the origin on each test and main keeps
+  them apart. An entry that no root can see is an error.
+
+### What the rule needs
+
+In the compiler:
+
+1. **A worker operation.** Add `emit-bundle` beside `emit-c` and
+   `render-json` in `BazelWorker.Operation`. Its options follow
+   `render-json`: `--manifest`, `--implementation-labels`, `--root-bundle`
+   and `--root-library`, here repeatable, then the options under
+   [tests and mains](#tests-and-mains) and `--out`.
+2. **An origin spelling for these scopes.** `show` never reads such a graph,
+   so `MixedScopeKey` has no `MatchlessEdn.Origin`. Add the three spellings
+   above.
+3. **Roots across several groups.** `emit-c` takes the tests of one
+   implementation file, or one main package. The bundle takes the tests and
+   mains of every root file. A library root gives named mains, checked
+   against its exports as `render-json` checks `--main`.
+4. **No runtime binding.** `emit-c` binds each external to the C runtime and
+   checks a group that compiles a core source against the release manifest.
+   The bundle binds nothing. It lists externals for the host. A group may
+   then declare externals of its own, under the policy the bundle needs
+   anyway.
+
+In Starlark:
+
+5. **The rule.** Merge the providers of `deps` as `bosatsu_packages` does,
+   write the implementation graph with the helper the other roots share,
+   and run the operation. It needs the compiler toolchain alone. There is
+   no C toolchain and no runtime, and a release manifest is needed only
+   when the graph reaches the toolchain core, as for `bosatsu_json`.
+6. **Bytes that depend on the inputs alone.** The action is cached and can
+   run remotely. The bundle holds no path, no label and no time. Dependency
+   order leaves ties, so the emitter breaks them by key and by name.
+7. **Tests and documentation.** A README section and cases in the harness:
+   a bundle from two groups and an import, an empty `test_types`, an entry
+   that no root can see, and equal bytes from two output bases. Gazelle
+   writes test and binary targets only from directives, so it needs nothing.
+
+### Running a host's tests
+
+`bosatsu_test` links the C runner, which knows `Test` and `ProgTest`. A
+group whose test has another type runs under the host's own test rule with
+the bundle as `data`, as `jobs_test` does above. The toolchain pins the
+compiler and the workspace's own lock pins the host library, so `:format`
+is the check that the two agree.
+
 ## Host libraries
 
 Every host offers the same four steps: parse a bundle, link it against
-externals, evaluate a root, run the tests. Linking fails with the list of
-missing externals.
+externals, evaluate a main, run the tests. Linking fails with the list of
+missing externals and of test types that have no runner.
 
 ### Rust
 
@@ -330,6 +615,9 @@ pub trait Externals {
   `Bytes` and `Lazy`. A `prog` layer is optional. `a.or(b)` composes them.
   Today these packages declare 37, 22, 30, 28, 24 and 2 external functions.
   `Prog`, its concurrency package and IO declare 69 more.
+- **Runners.** A runner turns a value of one test type into a `Test`. `Test`
+  needs none. The `prog` layer registers one for `Bosatsu/Prog::ProgTest`,
+  and a `Work` host registers one for its own test type.
 - **Decoding.** A `FromValue` trait with a derive follows the representation
   rules from the Rust type alone. With `:types` present the derive also
   checks itself at link time.
@@ -453,15 +741,15 @@ something the design must provide.
 | Step | What the tool does | What it relies on |
 | --- | --- | --- |
 | Read | Parses EDN and ports the decoder | The [syntax](matchless-edn.md), which is written down |
-| Name | Makes one identifier for each origin, package and name | Linked globals |
-| Order | Emits `:defs` front to back as constants | The dependency-order rule |
+| Name | Resolves each global through `:deps`, then makes one identifier for each origin, package and name | The per-origin maps |
+| Order | Emits origins, packages and definitions front to back as constants | The dependency-order rule |
 | Functions | Emits a function per `fn` and copies captures when it creates one | A statement of what a capture is |
 | Control | Turns `let-mut`, `set!`, `while` and `do` into variables and loops | Their meaning as statements |
 | Data | Picks a representation from the family on each node | Nothing else. No type is needed |
 | Scalars | Supplies big integers, 64-bit integers, strings and cursors | The semantics below |
-| Externals | Ships the core externals in the target language and takes the rest from the user | `:externals` with arities |
+| Externals | Ships the core externals in the target language and takes the rest from the user | Each package's `:externals`, with arities |
 | Tests | Emits a short runner over the `Test` layout | The fixed layout |
-| Exports | Exports the roots | `:roots` |
+| Exports | Exports the tests and mains | `:tests` and `:mains` |
 
 These are hand translations of real `show` output. They ran in Node and
 LuaJIT with stub externals. A self tail call arrives as a loop, so no tail
@@ -531,10 +819,11 @@ and the two generators. It belongs in one Matchless semantics note.
 ### What the exercise shows
 
 - **The bundle is enough.** It is a `CompilationNamespace` written to a file.
-  The in-tree generators read nothing more, and from an external's type the
-  C generator takes only the arity.
-- **Two rules came from this exercise.** Dependency order in `:defs`, and an
-  arity on every external. An interpreter that evaluates lazily and looks
+  Origins are its scopes, `:deps` is `depFor`, and `:tests` and `:mains` are
+  `testEntries` and `mainValues`. The in-tree generators read nothing more,
+  and from an external's type the C generator takes only the arity.
+- **Two rules came from this exercise.** Dependency order at every level, and
+  an arity on every external. An interpreter that evaluates lazily and looks
   externals up by name needs neither.
 - **Two artifacts belong beside the bundle.** The semantics note above, and
   a conformance bundle of the `test_workspace` tests attached to each
@@ -551,14 +840,20 @@ and the two generators. It belongs in one Matchless semantics note.
 ## Order of work
 
 1. **Bundle emitter without types, and the JVM reader in the compiler's
-   tests.** The equivalence check against direct evaluation is the
-   acceptance test.
-2. **The semantics note and the conformance bundle.** Attach the bundle to
+   tests.** Two checks are the acceptance test. Evaluation through a bundle
+   gives the results of direct evaluation. Each definition in a bundle is
+   the definition `show` prints for that value with the same passes.
+2. **Test and main types.** The options, the configuration fields and
+   discovery by subsumption. This is useful without the bundle.
+3. **The Bazel rule.** The worker operation, the origin spelling for a
+   graph of groups and libraries, and `bosatsu_bundle` with its harness
+   cases.
+4. **The semantics note and the conformance bundle.** Attach the bundle to
    releases.
-3. **The Rust crate in `rust/`.** Reader, interpreter and core externals
+5. **The Rust crate in `rust/`.** Reader, interpreter and core externals
    that pass the conformance bundle. Publish it with the next release.
-4. **`:types` in the bundle.** Compiler work only. Readers ignore it.
-5. **Typed views.** Pinned forms first, then the Rust derive check, the
+6. **`:types` in the bundle.** Compiler work only. Readers ignore it.
+7. **Typed views.** Pinned forms first, then the Rust derive check, the
    Python package and the JVM facade over `ValueToJson`.
 
 ## Open questions
@@ -587,24 +882,44 @@ and the two generators. It belongs in one Matchless semantics note.
    ```
 
 2. **Which commands declare user externals legal?** A package with them
-   cannot run under `eval` or the C `test` without an implementation.
-3. **How are type constants scoped** when two versions of a package are in
-   one build?
+   cannot run under `eval` or the C `test` without an implementation. The
+   same holds for a test type that only a host can run.
+3. **Does `:deps` scope every type constant** when two versions of a package
+   are in one build? A type can reach a library through the signature of a
+   dependency without that library importing the type's package.
 4. **Should the bundle promise unique local names** in each definition? It
    would remove a renaming pass from every generated backend.
 5. **What do hosts promise about deep recursion?** A large stack, a limit
    with a clear error, or an explicit stack in the interpreter.
-6. **Which spelling do the top-level commands use** for roots and for the
-   output file?
+6. **Is one test for each package still the rule** for a host's own test
+   type, and should a `Test` after it be an error as it is after a
+   `ProgTest`?
+7. **Should a build be able to forbid a package,** so that reaching
+   `Bosatsu/Prog` fails in the compiler and not at link?
+8. **Does arity belong in the `:externals` of `show`?** The alternative
+   leaves it to `:types`, and a link then cannot check it without them.
+9. **Which spelling do the top-level commands use** for the output file?
 
 ## What was checked for this document
 
 - The three Bosatsu packages compile with a development build at commit
-  `7c0d8ce0`. The EDN under "A host that runs `Work`" and the type forms are
-  that build's output, trimmed.
+  `7c0d8ce0`. The type forms are that build's output, trimmed.
+- With that build, `MyLib/Work` was published as `my_lib` 1.0.0 to a local
+  store and `App/Jobs` compiled as `my_app` 1.0.0 with `my_lib` as a
+  dependency. The `(package …)` form under "A host that runs `Work`" is the
+  `show --ir matchless` output of `my_app`, with `nightly` removed. The same
+  run prints Predef as a package of `my_app`, with `length_String` defined
+  in Bosatsu. The bundle around these forms is proposed, not output.
 - With the external `Work`, `tool test` passes the test in `App/Jobs`, and
   `tool eval` of `nightly` reports the missing external.
 - A use before its definition is a type error.
 - The JavaScript and Lua translations ran with stub externals, including the
   string-order and 2^53 observations.
-- The Rust, Python and Java blocks are sketches. They were not compiled.
+- `tool transpile … python` with an `--evaluators` entry of
+  `exists e, a. MyLib/Work::Work[e, a]` parses the entry and selects no
+  main. With the exact type of `nightly` it emits a call of the evaluator
+  on `nightly`.
+- The Bazel section follows the rule sources and `MixedCompilationSource`.
+  No Bazel build was run for it.
+- The Rust, Python, Java and Starlark blocks are sketches. They were not
+  compiled.
