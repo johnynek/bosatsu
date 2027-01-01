@@ -467,7 +467,7 @@ case object ClangTranspiler extends Transpiler {
   def entryPoints[F[_], P](args: Arguments[F, P]): EntryPoints =
     args.mode match {
       case Mode.Main(_) if args.entries.mainTypes.isEmpty =>
-        args.entries.copy(configuredMains = None)
+        args.entries.copy(configuredMainTypes = None)
       case _ => args.entries
     }
 
@@ -779,8 +779,8 @@ case object ClangTranspiler extends Transpiler {
 
     val entries = args.entries
     val configured = args.mode match {
-      case Mode.Main(_)       => entries.mainTypes
-      case Mode.Test(_, _, _) => entries.testTypes.toList.flatten
+      case Mode.Main(_)       => entries.configuredMainTypes.toList.flatten
+      case Mode.Test(_, _, _) => entries.configuredTestTypes.toList.flatten
     }
     // A user-defined entry selects a binding, but the native runtime can
     // only execute entries compatible with its own runners.
@@ -836,7 +836,7 @@ case object ClangTranspiler extends Transpiler {
                 })
               }
             case test @ Mode.Test(_, execute, quiet) =>
-              test.values(ns, entries.tests) match {
+              test.values(ns, entries.testTypes) match {
                 case Left(err) =>
                   moduleIOMonad.raiseError(err)
                 case Right(tvs)   =>

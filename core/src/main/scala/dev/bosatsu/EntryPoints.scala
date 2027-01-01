@@ -10,17 +10,18 @@ import dev.bosatsu.rankn.{ProofSearch, SubtypeProof, Type, TypeEnv}
   * builds request the implicit Prog main runner.
   */
 final case class EntryPoints(
-    testTypes: Option[List[Type]],
-    configuredMains: Option[List[Type]]
+    configuredTestTypes: Option[List[Type]],
+    configuredMainTypes: Option[List[Type]]
 ) derives CanEqual {
-  def tests: List[Type] = testTypes.getOrElse(EntryPoints.standardTests)
-  def mainTypes: List[Type] = configuredMains.getOrElse(List(Type.ProgMainType))
-  def configured: List[Type] = testTypes.toList.flatten ::: configuredMains.toList.flatten
+  def testTypes: List[Type] = configuredTestTypes.getOrElse(EntryPoints.standardTests)
+  def mainTypes: List[Type] = configuredMainTypes.getOrElse(List(Type.ProgMainType))
+  def configured: List[Type] =
+    configuredTestTypes.toList.flatten ::: configuredMainTypes.toList.flatten
 
   // Keep the selected private lets through source lint and typed dead code
   // elimination. The ordinary roots remain available to eval and show.
   def extraRoots[A](pack: Package.Typed[A], scope: EntryPoints.Scope): List[Bindable] = {
-    val test = testTypes match {
+    val test = configuredTestTypes match {
       case Some(entries) if entries.nonEmpty =>
         scope.test(pack, entries) match {
           case Right(value) => value.map(_.name).toList
@@ -34,8 +35,8 @@ final case class EntryPoints(
 }
 
 object EntryPoints {
-  def apply(testTypes: Option[List[Type]], mainTypes: List[Type]): EntryPoints =
-    new EntryPoints(testTypes, Some(mainTypes))
+  def apply(configuredTestTypes: Option[List[Type]], mainTypes: List[Type]): EntryPoints =
+    new EntryPoints(configuredTestTypes, Some(mainTypes))
 
   val standardTests: List[Type] = List(Type.TestType, Type.ProgTestType)
   val default: EntryPoints = EntryPoints(None, Nil)

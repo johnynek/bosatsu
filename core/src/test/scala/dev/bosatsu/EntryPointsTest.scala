@@ -7,6 +7,17 @@ class EntryPointsTest extends munit.FunSuite {
   private def entry(s: String): Type =
     EntryPoints.parse(s).fold(msg => fail(msg), identity)
 
+  test("only absent entry lists use the built-in runners") {
+    val implicitRunners = EntryPoints(configuredTestTypes = None, configuredMainTypes = None)
+    assertEquals(implicitRunners.testTypes, EntryPoints.standardTests)
+    assertEquals(implicitRunners.mainTypes, List(Type.ProgMainType))
+    assertEquals(implicitRunners.configured, Nil)
+
+    val empty = EntryPoints(configuredTestTypes = Some(Nil), configuredMainTypes = Some(Nil))
+    assertEquals(empty.testTypes, Nil)
+    assertEquals(empty.mainTypes, Nil)
+  }
+
   test("subsumption instantiates the value and packs the entry, never the reverse") {
     val scope = EntryPoints.forPackage(PackageMap.predefCompiled)
     val poly = entry("forall a. a -> a")

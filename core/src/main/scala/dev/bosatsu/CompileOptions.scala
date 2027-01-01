@@ -8,7 +8,8 @@ final case class CompileOptions(
   // A CLI override changes what we emit. A library's declared entry points
   // are still uses for lint and dead code elimination, even with --no-tests.
   def retaining(entries: EntryPoints): CompileOptions =
-    if ((entries.mainTypes.isEmpty && entries.testTypes.forall(_.isEmpty)) || retainedEntries.contains(entries)) this
+    if (entries.mainTypes.isEmpty && entries.configuredTestTypes.forall(_.isEmpty)) this
+    else if (retainedEntries.contains(entries)) this
     else copy(retainedEntries = entries :: retainedEntries)
 
   // An entry may name an alias outside the import graph of a candidate

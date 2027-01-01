@@ -26,7 +26,7 @@ object MatchlessTranspiler extends Transpiler {
   ) {
     def withDefaults(default: Option[PackageName], config: EntryPoints): Arguments[F, P] = {
       val effective = EntryPoints(
-        entries.testTypes.orElse(config.testTypes),
+        entries.configuredTestTypes.orElse(config.configuredTestTypes),
         if (entries.mainTypes.isEmpty) config.mainTypes else entries.mainTypes
       )
       val named =
@@ -77,7 +77,7 @@ object MatchlessTranspiler extends Transpiler {
     val sources = inputs.map(_._2)
     val entries = args.entries
     val types = Type.allConsts(entries.configured)
-    val discover = entries.tests.nonEmpty || entries.mainTypes.nonEmpty
+    val discover = entries.testTypes.nonEmpty || entries.mainTypes.nonEmpty
     val roots = args.mains.map(_._1) ::: types.map(_.tpe.toDefined.packageName) :::
       (if (discover) sources else Nil)
     render(
@@ -121,7 +121,7 @@ object MatchlessTranspiler extends Transpiler {
         scope.main(pack, types.mainTypes).map { case (b, entry) => (pn, b, Some(entry)) }
       }
       tests <- candidates.traverseFilter { case (pn, pack) =>
-        scope.test(pack, types.tests).leftMap(_.message).map(_.map(t => pn -> t))
+        scope.test(pack, types.testTypes).leftMap(_.message).map(_.map(t => pn -> t))
       }
       // An explicit selector may also name a private binding already
       // selected by type. Preserve its declaration spelling and deduplicate
