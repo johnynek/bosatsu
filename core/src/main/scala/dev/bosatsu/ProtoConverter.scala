@@ -8,7 +8,7 @@ import cats.parse.{Parser => P}
 import dev.bosatsu.graph.{Memoize, Toposort}
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.{ConstructorParam, DefinedType, Type, TypeAlias, TypeEnv}
-import dev.bosatsu.tool.{CliException, PackageBindings}
+import dev.bosatsu.tool.{CliException, ExitCode, PackageBindings}
 import scala.util.{Failure, Success, Try}
 import scala.reflect.ClassTag
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -1888,15 +1888,19 @@ object ProtoConverter {
 
   // Every interface and package decoded from an artifact passes through
   // interfaceFromProto0 or packagesFromProto. Lowering rewrites the
-  // Bosatsu/Num/Int64 intrinsics by name, so reject a decoded package or
-  // interface with that name that differs from the core declarations.
-  private def checkInt64Intrinsics[A](
+  // Bosatsu/Num/Int64 intrinsics by name, and the recursion check trusts
+  // the Bosatsu/Lazy and Bosatsu/Eval types by name. So reject a decoded
+  // package or interface with one of those names that differs from the
+  // core declarations. A name is checked by one of the two at most.
+  private def checkCoreDeclarations[A](
       decoded: A,
-      mismatch: Option[Int64Intrinsics.Mismatch]
+      int64: Option[Int64Intrinsics.Mismatch],
+      trusted: Option[RecursionTrustedTypes.Mismatch]
   ): Try[A] =
-    mismatch match {
-      case None    => Success(decoded)
-      case Some(m) => Failure(CliException.Basic(m.message))
+    int64.map(_.message).orElse(trusted.map(_.message)) match {
+      case None          => Success(decoded)
+      case Some(message) =>
+        Failure(CliException.Basic(message, ExitCode.Error))
     }
 
   private[bosatsu] def interfaceFromProto0(
@@ -1912,7 +1916,11 @@ object ProtoConverter {
         iface = Package(pn, Nil, exports, ())
         view <- ReaderT.liftF(PackageSignatures.checkedView(protoIface, iface))
         checked <- ReaderT.liftF(
-          checkInt64Intrinsics(view, Int64Intrinsics.checkInterface(view))
+          checkCoreDeclarations(
+            view,
+            Int64Intrinsics.checkInterface(view),
+            RecursionTrustedTypes.checkInterface(view.name, view.exports)
+          )
         )
       } yield checked
 
@@ -2458,7 +2466,11 @@ object ProtoConverter {
             tab1
               .run(DecodeState.init(pack.strings))
               .flatMap(decoded =>
-                checkInt64Intrinsics(decoded, Int64Intrinsics.checkPackage(decoded))
+                checkCoreDeclarations(
+                  decoded,
+                  Int64Intrinsics.checkPackage(decoded),
+                  RecursionTrustedTypes.checkPackage(decoded.name, decoded.types)
+                )
               )
           }
 

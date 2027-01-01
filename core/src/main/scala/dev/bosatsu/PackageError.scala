@@ -1936,6 +1936,20 @@ object PackageError {
         Doc.hardLine + Doc.text(mismatch.message)).render(80)
   }
 
+  // The recursion check trusts the Bosatsu/Lazy and Bosatsu/Eval types by
+  // name, so a source package with one of those names must match the core
+  // declarations.
+  case class RecursionTrustedTypeMismatch(
+      mismatch: RecursionTrustedTypes.Mismatch
+  ) extends PackageError {
+    def message(
+        sourceMap: Map[PackageName, (LocationMap, String)],
+        errColor: Colorize
+    ) =
+      (sourceMap.headLine(mismatch.packageName, None) +
+        Doc.hardLine + Doc.text(mismatch.message)).render(80)
+  }
+
   case class TodoUsage(
       pack: PackageName,
       regions: NonEmptyList[Region]

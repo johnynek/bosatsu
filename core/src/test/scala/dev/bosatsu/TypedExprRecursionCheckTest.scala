@@ -277,6 +277,34 @@ class TypedExprRecursionCheckTest extends munit.FunSuite with ParTest {
       case Left(_)  => ()
     }
 
+  private val coreLazySrc =
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Lazy.bosatsu")
+  private val coreEvalSrc =
+    Predef.loadFileInCompile("test_workspace/Bosatsu/Eval.bosatsu")
+
+  // The recursion check trusts `Eval` only with its core declaration, so
+  // these tests check a package that imports the core Bosatsu/Eval.
+  private def evalClient(imports: String, body: String): NonEmptyList[String] =
+    NonEmptyList.of(
+      coreLazySrc,
+      coreEvalSrc,
+      s"package EvalClient\n\nfrom Bosatsu/Eval import $imports\n$body"
+    )
+
+  private def allowedWithEval(imports: String, body: String): Unit =
+    recursionErrorsOfPackages(evalClient(imports, body)) match {
+      case Right(_)   => ()
+      case Left(errs) => fail(s"expected success, got errors:\n$errs")
+    }
+
+  private def disallowedWithEval(imports: String, body: String)(
+      assertMessage: String => Unit
+  ): Unit =
+    recursionErrorsOfPackages(evalClient(imports, body)) match {
+      case Right(_)   => fail("expected recursion-check failure")
+      case Left(errs) => assertMessage(errs)
+    }
+
   private def typedLetsOf(
       source: String
   ): (
@@ -3133,12 +3161,9 @@ def bad(s: Stream) -> Stream:
   }
 
   test("loop allows trusted Bosatsu/Eval.eval force on smaller local") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, eval",
       """#
-external type Eval[a: +*]
-external def eval[a](e: Eval[a]) -> a
-
 enum Stream:
   End
   More(next: Eval[Stream])
@@ -3149,18 +3174,60 @@ def consume(s: Stream) -> Stream:
       End
     case More(ev):
       consume(eval(ev))
+"""
+    )
+  }
+
+  // StreamClient gets its Lazy and Eval values from fields of types it
+  // imports. It sees the two declarations through what Streams exposes.
+  test("Lazy and Eval are trusted in a package that imports neither") {
+    allowedPackages(
+      coreLazySrc,
+      coreEvalSrc,
+      """package Streams
+
+from Bosatsu/Lazy import Lazy, get_Lazy
+from Bosatsu/Eval import Eval, eval
+
+export Stream(), Later(), force, run
+exposes Bosatsu/Eval, Bosatsu/Lazy
+
+enum Stream:
+  End
+  More(next: Lazy[Stream])
+
+enum Later:
+  Stop
+  Go(next: Eval[Later])
+
+def force[a](l: Lazy[a]) -> a: get_Lazy(l)
+
+def run[a](e: Eval[a]) -> a: eval(e)
 """,
-      evalPack
+      """package StreamClient
+
+from Streams import Stream, End, More, Later, Stop, Go, force, run
+
+export consume, finish
+exposes Streams
+
+def consume(s: Stream) -> Stream:
+  loop s:
+    case End: End
+    case More(next): consume(force(next))
+
+def finish(l: Later) -> Later:
+  loop l:
+    case Stop: Stop
+    case Go(next): finish(run(next))
+"""
     )
   }
 
   test("loop allows nested match after trusted Eval.eval force") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, eval",
       """#
-external type Eval[a: +*]
-external def eval[a](e: Eval[a]) -> a
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
@@ -3175,19 +3242,14 @@ def step(t: Tree) -> Tree:
           Leaf
         case Node(next):
           step(eval(next))
-""",
-      evalPack
+"""
     )
   }
 
   test("recur allows pattern matching on trusted Eval.flat_map binder args") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, done, flat_map",
       """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
@@ -3204,35 +3266,31 @@ def step(t: Tree) -> Eval[Tree]:
           case Node(_):
             step(next)
       ))
-""",
-      evalPack
+"""
     )
   }
 
   test("Eval.flat_map's argument is read outside its lambda, even when the binder shadows it") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
+    val imports = "Eval, done, flat_map"
     val header = """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Node(next: Eval[Tree])
 """
-    allowed(
+    allowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
     case Leaf: done(0)
     case Node(x): flat_map(x, x -> walk(x))
-""",
-      evalPack
+"""
     )
 
     // walk(t) -> walk(t) -> ...: the outer x is not smaller, so neither is
     // the binder
-    disallowedWithMessage(
+    disallowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
@@ -3240,32 +3298,26 @@ def walk(t: Tree) -> Eval[Int]:
     case Node(_):
       x = done(t)
       flat_map(x, x -> walk(x))
-""",
-      evalPack
+"""
     )(msg => assert(msg.contains("not lexicographically smaller"), msg))
 
     // walk(t) -> walk(t) -> ...: the inner binder shadows the smaller x,
     // but is bound to t
-    disallowedWithMessage(
+    disallowedWithEval(
+      imports,
       header + """
 def walk(t: Tree) -> Eval[Int]:
   recur t:
     case Leaf: done(0)
     case Node(x): flat_map(x, _ -> flat_map(done(t), x -> walk(x)))
-""",
-      evalPack
+"""
     )(msg => assert(msg.contains("not lexicographically smaller"), msg))
   }
 
   test("foldl_List proves only source-list elements are strict children") {
-    val evalPack = PackageName.parts("Bosatsu", "Eval")
-    allowed(
+    allowedWithEval(
+      "Eval, done, defer, flat_map",
       """#
-external type Eval[a: +*]
-external def done[a](a: a) -> Eval[a]
-external def defer[a](fn: () -> Eval[a]) -> Eval[a]
-external def flat_map[a, b](e: Eval[a], fn: a -> Eval[b]) -> Eval[b]
-
 enum Tree:
   Leaf
   Arr(items: List[Tree])
@@ -3288,8 +3340,7 @@ def node_count(tree: Tree) -> Eval[Int]:
         child_n <- defer(_ -> node_count(child)).flat_map()
         done(n.add(child_n))
       ))
-""",
-      evalPack
+"""
     )
 
     // The list expression is read before the lambda binders enter scope. Its
