@@ -100,7 +100,7 @@ private[bosatsu] object LocalRuntime {
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
     manifest match {
       case mixed: LocalRuntimeManifest.Mixed[P] =>
-        loadMixed(platform, mixed, labels).map { loaded =>
+        loadMixed(platform, mixed, labels, verifyCoreSources = true).map { loaded =>
           new LocalRuntime(loaded.packages, loaded.members,
             SortedMap.empty[PackageName, SortedSet[Identifier.Bindable]], Some(loaded.checked))
         }
@@ -122,7 +122,8 @@ private[bosatsu] object LocalRuntime {
   def loadMixed[F[_], P](
       platform: PlatformIO[F, P],
       mixed: LocalRuntimeManifest.Mixed[P],
-      labels: SortedMap[P, String]
+      labels: SortedMap[P, String],
+      verifyCoreSources: Boolean
   ): F[LoadedMixed[P]] = {
     given Order[P] = Order.fromOrdering(using platform.pathOrdering)
     given Show[P] = labeledShow(platform.showPath, labels)
@@ -165,8 +166,10 @@ private[bosatsu] object LocalRuntime {
       matchedOrigins <- toolchain.fold(moduleIOMonad.pure(
         SortedMap.empty[PackageName, HashValue[Algo.Sha256]]
       ))(readMatchedSources(platform, mixed, _, indexed))
+      // Bundles declare externals for a host. Only consumers that bind
+      // them to the toolchain runtime need to recognize core replacements.
       replacementOrigins <- moduleIOMonad.fromEither(
-        toolchain.filter(_ => mixed.coreLibrary.isEmpty)
+        toolchain.filter(_ => verifyCoreSources && mixed.coreLibrary.isEmpty)
           .traverse(coreSourceReplacements(_, indexed))
           .map(_.getOrElse(SortedMap.empty[PackageName, HashValue[Algo.Sha256]]))
       )

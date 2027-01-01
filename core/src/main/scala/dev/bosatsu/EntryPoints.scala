@@ -167,44 +167,52 @@ object EntryPoints {
         pack: Package.Typed[A],
         entries: List[Type]
     ): Either[Package.TestDiscoveryError, Option[SelectedTest[A]]] = {
-      import Package.TestDiscoveryError.*
       if (entries.isEmpty) Right(None)
-      else {
-        val custom = entries != standardTests
-        var selected = Option.empty[SelectedTest[A]]
-        var after = List.empty[Bindable]
-        var excluded = Option.empty[InvalidEntry]
-        // Only plain tests following the last runner violate ordering. A
-        // later runner replaces the previous one and starts a fresh suffix.
-        pack.lets.foreach { case (name, rec, expr) =>
-          val actual = expr.getType
-          first(actual, entries) match {
-            case Some(Type.TestType) if selected.exists(_.entry != Type.TestType) =>
-              after = name :: after
-            case Some(tpe) =>
-              selected = Some(SelectedTest(name, rec, expr, tpe))
-              after = Nil
-            case None if custom && excluded.isEmpty =>
-              excluded = first(actual, standardTests).map { t =>
-                InvalidEntry(pack.name, name :: Nil,
-                  s"${name.sourceCodeRepr} is a ${render(t)} test excluded by the test types")
-              }
-            case None => ()
-          }
+      else discoverTest(pack, entries)
+    }
+
+    // When discovery is enabled across multiple roots, none of the
+    // configured runners may be visible in this one. Still diagnose a
+    // standard test that would otherwise be silently dropped.
+    private[bosatsu] def discoverTest[A](
+        pack: Package.Typed[A],
+        entries: List[Type]
+    ): Either[Package.TestDiscoveryError, Option[SelectedTest[A]]] = {
+      import Package.TestDiscoveryError.*
+      val custom = entries != standardTests
+      var selected = Option.empty[SelectedTest[A]]
+      var after = List.empty[Bindable]
+      var excluded = Option.empty[InvalidEntry]
+      // Only plain tests following the last runner violate ordering. A
+      // later runner replaces the previous one and starts a fresh suffix.
+      pack.lets.foreach { case (name, rec, expr) =>
+        val actual = expr.getType
+        first(actual, entries) match {
+          case Some(Type.TestType) if selected.exists(_.entry != Type.TestType) =>
+            after = name :: after
+          case Some(tpe) =>
+            selected = Some(SelectedTest(name, rec, expr, tpe))
+            after = Nil
+          case None if custom && excluded.isEmpty =>
+            excluded = first(actual, standardTests).map { t =>
+              InvalidEntry(pack.name, name :: Nil,
+                s"${name.sourceCodeRepr} is a ${render(t)} test excluded by the test types")
+            }
+          case None => ()
         }
-        val ordering = for {
-          test <- selected
-          late <- NonEmptyList.fromList(after.reverse)
-        } yield {
-          if (test.entry == Type.ProgTestType)
-            PlainTestAfterProgTest(pack.name, test.name, late)
-          else
-            InvalidEntry(pack.name, test.name :: late.toList,
-              s"found Test after ${render(test.entry)} ${test.name.sourceCodeRepr}: " +
-                late.toList.map(_.sourceCodeRepr).mkString(", "))
-        }
-        excluded.orElse(ordering).toLeft(selected)
       }
+      val ordering = for {
+        test <- selected
+        late <- NonEmptyList.fromList(after.reverse)
+      } yield {
+        if (test.entry == Type.ProgTestType)
+          PlainTestAfterProgTest(pack.name, test.name, late)
+        else
+          InvalidEntry(pack.name, test.name :: late.toList,
+            s"found Test after ${render(test.entry)} ${test.name.sourceCodeRepr}: " +
+              late.toList.map(_.sourceCodeRepr).mkString(", "))
+      }
+      excluded.orElse(ordering).toLeft(selected)
     }
   }
 }

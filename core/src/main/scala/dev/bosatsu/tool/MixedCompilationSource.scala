@@ -3,12 +3,14 @@ package dev.bosatsu.tool
 import dev.bosatsu.matchless.{
   LocalPassOptions,
   FromTypedExpr,
-  GlobalInlining
+  GlobalInlining,
+  MatchlessEdn
 }
 import cats.{Eval, Order, Show}
 import cats.data.NonEmptyList
 import cats.syntax.all._
-import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
+import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource, MatchlessTranspiler}
+import dev.bosatsu.edn.{Edn, EdnCodec}
 import dev.bosatsu.graph.{Dag, Toposort}
 import dev.bosatsu.library.{LibraryEvaluation, LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.{
@@ -40,6 +42,24 @@ private[bosatsu] enum MixedScopeKey derives CanEqual {
 }
 
 private[bosatsu] object MixedScopeKey {
+  given EdnCodec[MixedScopeKey] with {
+    import Edn.*
+    private val library = MatchlessEdn.Origin.scope.codec
+
+    def encode(key: MixedScopeKey): Edn = key match {
+      case LooseMember(pn) => EString(pn.asString)
+      case Library(id)     => library.encode(id)
+      case Predef          => EKeyword("predef")
+      case LooseRoot       => throw CliException.Basic("the loose root dispatcher has no bundle origin")
+    }
+
+    def decode(edn: Edn): Either[String, MixedScopeKey] = edn match {
+      case EString(name) => PackageName.parse(name).toRight(s"invalid package origin: $name").map(LooseMember(_))
+      case EKeyword("predef") => Right(Predef)
+      case other => library.decode(other).map(Library(_))
+    }
+  }
+
   val ordering: Ordering[MixedScopeKey] = new Ordering[MixedScopeKey] {
     def compare(left: MixedScopeKey, right: MixedScopeKey): Int =
       (left, right) match {
@@ -96,6 +116,98 @@ private[bosatsu] object MixedCompilationSource {
       }
     }
 
+  private def libraryDependencies[P](
+      mixed: LocalRuntime.CheckedMixed[P],
+      id: LibraryIdentity
+  ): List[LibraryIdentity] = {
+    val graph = mixed.graph.getOrElse(throw CliException.Basic(
+      show"missing authenticated library graph for ${id._1.name} ${id._2.render}"
+    ))
+    SortedSet.from(graph.dependencyEdges(id).iterator.map(_.targetIdentity))(
+      using libraryIdentityOrdering
+    ).toList
+  }
+
+  def bundleInputs[P: Show](
+      loaded: LocalRuntime.LoadedMixed[P],
+      bundles: List[P],
+      libraries: List[LibraryIdentity]
+  )(using Par.EC): Either[CliException.Basic, (
+      CompilationNamespace[ScopeKey],
+      NonEmptyList[MatchlessTranspiler.Root[ScopeKey]]
+  )] = {
+    import MatchlessTranspiler.{Access, Root}
+    val mixed = loaded.checked
+    val available = SortedSet.from(mixed.unscopedLibraries)(using libraryIdentityOrdering)
+    val packages = packageScopes(mixed)
+    var resolution = checkedResolution(mixed, packages)
+
+    def memberRoot(member: PackageName): Root[ScopeKey] = {
+      val key = LooseMember(member)
+      val pack = mixed.localImplementations(member)
+      // A factory can return a type its caller never imports directly.
+      // Follow only public exposures, keeping the type checker and the
+      // bundle's :deps on the same provider even after inlining.
+      val scoped = mixed.memberContexts.contains(member)
+      def exposed(pn: PackageName): Package.Interface = {
+        val ref = key -> pn
+        // A scope map already records the complete checked closure.
+        // Only unscoped members need to add type-only dependencies.
+        val provider = resolution.getOrElse(ref, {
+          val owner = if (scoped) None else unscopedOwner(mixed, pn)
+          val selected = owner.getOrElse(throw CliException.Basic(
+            show"missing exposed dependency $pn for loose member $member"
+          ))
+          resolution = resolution.updated(ref, selected)
+          selected
+        })
+        val interface = provider match {
+          case LooseMember(name) => mixed.localImplementations.get(name).map(Package.interfaceOf)
+          case LibraryKey(id) => mixed.decodedLibraries(id).interfaceMap.toMap.get(pn)
+          case PredefKey | LooseRoot => None
+        }
+        interface.getOrElse(throw CliException.Basic(
+          show"missing public interface for $pn exposed to loose member $member"
+        ))
+      }
+      val imports = pack.imports.collect { case imp if !imp.pack.name.isPredef => imp.pack }
+      // A checked member has exactly one provider per visible package name.
+      val visible = Dag.transitiveSet(imports)(_.exposedDepPackages.map(exposed))(
+        using Ordering.by(_.name)
+      )
+      // The compiler can omit an unused implicit Predef import. Its
+      // types are still visible to explicitly configured runners.
+      val scope = EntryPoints.forRoot(
+        PackageMap.fromIterable(List(pack, PackageMap.predefCompiled)),
+        visible.toList
+      )
+      Root(key, scope, SortedMap(member -> Access.Discover))
+    }
+
+    for {
+      groups <- bundles.traverse { path =>
+        loaded.members.get(path).toRight(CliException.Basic(show"unknown root bundle $path"))
+      }
+      imported <- libraries.traverse { id =>
+        val key = LibraryKey(id)
+        mixed.decodedLibraries.get(id).filter(_ => available(id))
+          .toRight(CliException.Basic(s"unknown root library ${MixedScopeKey.show.show(key)}"))
+          .map { lib =>
+            // Libraries may omit Predef or embed another copy. As in
+            // lowering, all runners see the compiler's single Predef.
+            val scope = EntryPoints.forRoot(
+              lib.implementations + PackageMap.predefCompiled,
+              libraryDependencies(mixed, id).flatMap(mixed.decodedLibraries(_).interfaces)
+            )
+            Root(key, scope, lib.interfaceMap.toMap.transform((_, iface) => Access.Exports(iface)))
+          }
+      }
+      members = groups.flatMap(_.toList).distinct.sorted.map(memberRoot)
+      roots <- NonEmptyList.fromList(members ::: imported)
+        .toRight(CliException.Basic("expected at least one --root-bundle or --root-library"))
+    } yield (new MixedCompilationNamespace(mixed, packages, resolution, None), roots)
+  }
+
   private def packageScopes[P](mixed: LocalRuntime.CheckedMixed[P]): Packages = {
     val loose = mixed.localImplementations.iterator.map { case (packageName, pack) =>
       val packageMap: PackageMap.Typed[Any] = PackageMap.fromIterable(List(pack))
@@ -127,18 +239,12 @@ private[bosatsu] object MixedCompilationSource {
       )
       if (library.implementations.toMap.contains(packageName)) LibraryKey(source)
       else {
-        val graph = mixed.graph.getOrElse(throw CliException.Basic(
-          show"missing authenticated library graph for ${source._1.name} ${source._2.render}"
-        ))
-        val directDependencies = graph.dependencyEdges(source).iterator
-          .map(_.targetIdentity)
-          .toList.distinct.sorted(using libraryIdentityOrdering)
-        val candidates = directDependencies.iterator.filter { identity =>
+        val candidates = libraryDependencies(mixed, source).filter { identity =>
           mixed.decodedLibraries.get(identity).exists { dependency =>
             dependency.publicPackageNames.contains(packageName) &&
               dependency.implementations.toMap.contains(packageName)
           }
-        }.toList.sorted(using libraryIdentityOrdering)
+        }
         candidates match {
           case identity :: Nil => LibraryKey(identity)
           case Nil =>
@@ -348,6 +454,14 @@ private[bosatsu] object MixedCompilationSource {
     SortedMap.from(entries)
   }
 
+  private def dependencies(resolution: Resolution): SortedMap[ScopeKey, SortedSet[ScopeKey]] =
+    resolution.iterator
+      .foldLeft(SortedMap.empty[ScopeKey, SortedSet[ScopeKey]]) {
+        case (edges, ((source, _), target)) if !MixedScopeKey.ordering.equiv(source, target) =>
+          edges.updated(source, edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target)
+        case (edges, _) => edges
+      }
+
   def jsonValue[P](
       mixed: LocalRuntime.CheckedMixed[P],
       scope: ScopeKey,
@@ -394,12 +508,7 @@ private[bosatsu] object MixedCompilationSource {
     private val references = TreeMap.empty[PackageName, PackageRef]
     private val qualifiedNames = TreeMap.empty[PackageRef, PackageName]
     private lazy val scopeIds = SortedMap.from(packages.keysIterator.zipWithIndex)
-    private lazy val scopeDependencies = resolution.iterator
-      .foldLeft(SortedMap.empty[ScopeKey, SortedSet[ScopeKey]]) {
-        case (edges, ((source, _), target)) if !MixedScopeKey.ordering.equiv(source, target) =>
-          edges.updated(source, edges.getOrElse(source, SortedSet.empty[ScopeKey]) + target)
-        case (edges, _) => edges
-      }
+    private lazy val scopeDependencies = dependencies(resolution)
 
     // A binding may infer a type exposed through another package's API.
     // Prefer its checked binding, then look through its import contexts.
@@ -505,13 +614,25 @@ private[bosatsu] object MixedCompilationSource {
       }
 
     def depFor(source: MixedScopeKey, packageName: PackageName): MixedScopeKey =
-      resolution.getOrElse(
-        source -> packageName,
-        throw CliException.Basic(
+      if (packageName.isPredef) PredefKey
+      else resolution.getOrElse(source -> packageName, source match {
+        // A runner may name an exported type of a direct dependency
+        // even when the library has no runtime imports from it.
+        case LibraryKey(id) => libraryProvider(mixed, id, packageName)
+        case _ => throw CliException.Basic(
           show"unresolved mixed package dependency " +
             s"${MixedScopeKey.show.show(source)} -> $packageName"
         )
-      )
+      })
+
+    override lazy val bundleSource = {
+      val edges = dependencies(resolution)
+      Some(CompilationNamespace.BundleSource[ScopeKey](scopedPackages, {
+        case PredefKey | LooseRoot => Nil
+        case LibraryKey(id) => PredefKey :: libraryDependencies(mixed, id).map(LibraryKey(_))
+        case key => (edges.getOrElse(key, SortedSet.empty[ScopeKey]) + PredefKey).toList
+      }))
+    }
 
     lazy val topoSort: Toposort.Result[(MixedScopeKey, PackageName)] = {
       val nodes = SortedSet.from(scopedPackages.iterator.flatMap { case (key, packageMap) =>

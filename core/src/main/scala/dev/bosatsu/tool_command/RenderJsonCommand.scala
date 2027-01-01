@@ -9,15 +9,12 @@ import dev.bosatsu.library.{LibraryIdentity, libraryIdentityOrdering}
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.{
   CliException,
-  InterfaceLabels,
   LocalRuntime,
-  LocalRuntimeManifest,
   MainIdentifier,
   MixedCompilationSource,
   MixedScopeKey,
   Output
 }
-import scala.collection.immutable.SortedMap
 
 private[bosatsu] object RenderJsonCommand {
   import InspectLibraryCommand.given
@@ -66,7 +63,7 @@ private[bosatsu] object RenderJsonCommand {
     }
 
   def opts[F[_], P](platform: PlatformIO[F, P]): Opts[F[Output[P]]] = {
-    import platform.{moduleIOMonad, pathArg, pathOrdering, showPath}
+    import platform.{moduleIOMonad, pathArg, showPath}
     import MainIdentifier.argument
 
     def readJson(path: P): F[JsonInput] =
@@ -115,27 +112,21 @@ private[bosatsu] object RenderJsonCommand {
 
     Opts.subcommand("render-json", "render JSON from declared compiled Bosatsu implementations") {
       (
-        Opts.option[P]("manifest", "declared implementation graph"),
-        Opts.option[P]("implementation-labels", "bundle label attribution JSON").orNone,
+        ImplementationGraph.opts(platform),
         selector,
         Opts.option[String]("root-label", "label of the selected group or library").orNone,
         main,
         mode,
         Opts.option[P]("out", "declared JSON output")
-      ).mapN { (file, labelsFile, root, rootLabel, entry, pathMode, out) =>
+      ).mapN { (graph, root, rootLabel, entry, pathMode, out) =>
         platform.withEC {
           val (pack, name) = entry
           val label = rootLabel.getOrElse(root.fold(showPath.show, {
             case (name, version) => s"${name.name}@${version.render}"
           }))
           for {
-            manifest <- LocalRuntimeManifest.readForEvaluation(platform, file)
-            labels <- labelsFile.traverse(
-              InterfaceLabels.readImplementations(platform, _, manifest.packages)
-            ).map(_.getOrElse(SortedMap.empty[P, String]))
-            loaded <- LocalRuntime.loadMixed(platform, manifest, labels)
-            inputs = (file :: labelsFile.toList) ::: pathMode.inputFiles ::: loaded.checked.declaredInputs.toList
-            _ <- OutputPathChecks.checkOutputFiles(platform, inputs, out :: Nil)
+            data <- graph.load(platform, pathMode.inputFiles, out, verifyCoreSources = true)
+            (loaded, labels) = data
             selected <- moduleIOMonad.fromEither(selectRoot(loaded, root, label, pack, name))
             inputMode <- loadInputs(pathMode)
             localLabels = loaded.members.iterator.flatMap { case (bundle, names) =>

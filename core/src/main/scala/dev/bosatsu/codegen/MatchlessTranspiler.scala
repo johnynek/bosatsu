@@ -1,6 +1,7 @@
 package dev.bosatsu.codegen
 
 import cats.{Eq, Show}
+import cats.data.NonEmptyList
 import cats.syntax.all.*
 import com.monovore.decline.{Argument, Opts}
 import dev.bosatsu.{CompileOptions, EntryPoints, Package, PackageMap, PackageName, Par, Parser, PlatformIO}
@@ -44,7 +45,7 @@ object MatchlessTranspiler extends Transpiler {
     Parser.argFromParser(Type.fullyResolvedParser, "type", "entry type",
       "Use a fully qualified type, such as Bosatsu/Predef::Test.")
 
-  private val types: Opts[EntryPoints] = {
+  private[bosatsu] val types: Opts[EntryPoints] = {
     val tests = Opts.options[Type]("test-type", "test runner input type, in priority order")
       .map(_.toList)
       .orElse(Opts.flag("no-tests", "omit package tests from the bundle").as(List.empty[Type]))
@@ -96,34 +97,89 @@ object MatchlessTranspiler extends Transpiler {
     // `exists a. a` must not turn its final helper into an application entry.
     render(ns, args, ns.rootPackages - PackageName.PredefName)
 
+  private[bosatsu] enum Access derives CanEqual {
+    case Discover, Named
+    case Exports(iface: Package.Interface)
+  }
+
+  private[bosatsu] final case class Root[K](
+      key: K,
+      scope: EntryPoints.Scope,
+      packages: SortedMap[PackageName, Access]
+  )
+
   private def render[F[_], P, K](
       ns: CompilationNamespace[K],
       args: Arguments[F, P],
       sourcePackages: Set[PackageName]
   )(implicit ec: Par.EC): F[List[(P, Doc)]] = {
+    val access = ns.entryPackages.toMap.transform { (pn, _) =>
+      if (sourcePackages(pn)) Access.Discover else Access.Named
+    }
+    renderRoots(ns, args, NonEmptyList.one(Root(ns.rootKey, ns.entryScope, access)))
+  }
+
+  // Default runners need no validation. Each configured runner must
+  // be visible somewhere and can select values only in those scopes
+  // where the entire type is visible and well-kinded.
+  private def visibleEntries[K: Ordering](
+      roots: NonEmptyList[Root[K]],
+      types: EntryPoints
+  ): Either[String, SortedMap[K, EntryPoints]] = {
+    val configured = types.configured.distinct
+    val seen = mutable.Set.empty[Type]
+    val visible = SortedMap.from(roots.toList.iterator.map { root =>
+      val valid = configured.filter(t => root.scope.validate(t :: Nil).isRight).toSet
+      seen ++= valid
+      root.key -> EntryPoints(
+        types.configuredTestTypes.map(_.filter(valid)),
+        types.mainTypes.filter(valid)
+      )
+    })
+    roots.head.scope.validate(configured.filterNot(seen)).as(visible)
+  }
+
+  private[bosatsu] def renderRoots[F[_], P, K](
+      ns: CompilationNamespace[K],
+      args: Arguments[F, P],
+      roots: NonEmptyList[Root[K]]
+  )(implicit ec: Par.EC): F[List[(P, Doc)]] = {
+    // A package name has a unique owner among the selected roots. Its
+    // dependencies, however, may resolve differently in every root.
+    val types = args.entries
+    val targets = SortedMap.from(roots.toList.iterator.flatMap { root =>
+      root.packages.iterator.map { case (pn, access) => pn -> (root, access) }
+    })
+    def owner(pn: PackageName): K = targets(pn)._1.key
+
     // A backticked name can compare equal to a plain name but encode
     // differently. Serialize the binder from the declaration, never the flag.
     val mainNames = mutable.Map.empty[PackageName, Map[Bindable, (Bindable, Type)]]
-    def names[A](pack: Package.Typed[A]): Map[Bindable, (Bindable, Type)] =
+    def names[A](pack: Package.Typed[A], access: Access): Map[Bindable, (Bindable, Type)] =
       mainNames.getOrElseUpdate(pack.name, {
-        val stable = Package.stableValues(pack)
+        val stable = access match {
+          case Access.Exports(iface) => Package.exportedValues(iface.exports)
+          case _                     => Package.stableValues(pack)
+        }
         val declared = pack.lets.iterator.map(_._1) ++ pack.externalDefs.iterator
         declared.flatMap(n => stable.get(n).map(t => n -> (n, t))).toMap
       })
 
     val result = for {
       source <- ns.bundleSource.toRight("this compilation has no Matchless origin encoding")
-      root = source.packages(ns.rootKey)
-      scope = ns.entryScope
-      types = args.entries
-      _ <- scope.validate(types.configured)
-      candidates = root.toMap.toList.filter(p => sourcePackages(p._1))
-      discovered = if (types.mainTypes.isEmpty) Nil else candidates.flatMap { case (pn, pack) =>
-        scope.main(pack, types.mainTypes).map { case (b, entry) => (pn, b, Some(entry)) }
+      visible <- visibleEntries(roots, types)(using ns.keyOrder)
+      candidates = targets.iterator.collect {
+        case (pn, (root, Access.Discover)) =>
+          (pn, source.packages(root.key).toMap(pn), root.scope, visible(root.key))
+      }.toList
+      discovered = if (types.mainTypes.isEmpty) Nil else candidates.flatMap {
+        case (pn, pack, scope, entries) =>
+          scope.main(pack, entries.mainTypes).map { case (b, entry) => (pn, b, Some(entry)) }
       }
-      tests <- candidates.traverseFilter { case (pn, pack) =>
-        scope.test(pack, types.testTypes).leftMap(_.message).map(_.map(t => pn -> t))
-      }
+      tests <- if (types.testTypes.isEmpty) Right(Nil)
+        else candidates.traverseFilter { case (pn, pack, scope, entries) =>
+          scope.discoverTest(pack, entries.testTypes).leftMap(_.message).map(_.map(t => pn -> t))
+        }
       // An explicit selector may also name a private binding already
       // selected by type. Preserve its declaration spelling and deduplicate
       // the two routes to the same main below.
@@ -131,7 +187,16 @@ object MatchlessTranspiler extends Transpiler {
         else (tests.map((pn, t) => (pn, t.name) -> t.name) :::
           discovered.map((pn, b, _) => (pn, b) -> b)).toMap
       named <- args.mains.traverse { case (pn, name) =>
-        root.toMap.get(pn).toRight(s"unknown main package ${pn.asString}").flatMap { pack =>
+        // A library's published interface can outlive a missing
+        // implementation. Report the broken input before looking up a let.
+        val target = for {
+          pair <- targets.get(pn).toRight(s"unknown main package ${pn.asString}")
+          (root, access) = pair
+          pack <- source.packages(root.key).toMap.get(pn).toRight(
+            s"missing implementation of ${pn.asString} in ${ns.keyShow.show(root.key)}"
+          )
+        } yield (root, access, pack)
+        target.flatMap { case (root, access, pack) =>
           val binding = name match {
             case None =>
               Package.mainValue(pack).map(t => t._1 -> t._3.getType)
@@ -140,15 +205,18 @@ object MatchlessTranspiler extends Transpiler {
               val selected = selectedNames.get((pn, b)).flatMap { n =>
                 pack.program._1.getLet(n).map(binding => n -> binding._2.getType)
               }
-              selected.orElse(names(pack).get(b)).toRight(
-                s"cannot select ${pn.asString}::${b.sourceCodeRepr} as a main. " +
-                  "Select an export, the package test or the final value."
-              )
+              selected.orElse(names(pack, access).get(b)).toRight {
+                val id = s"${pn.asString}::${b.sourceCodeRepr}"
+                access match {
+                  case Access.Exports(_) => s"$id is not exported by ${ns.keyShow.show(root.key)}"
+                  case _ => s"cannot select $id as a main. Select an export, the package test or the final value."
+                }
+              }
           }
           binding.flatMap { case (b, actual) =>
             if (types.mainTypes.isEmpty) Right((pn, b, Option.empty[Type]))
             else {
-              scope.first(actual, types.mainTypes)
+              root.scope.first(actual, visible(root.key).mainTypes)
                 .map(entry => (pn, b, Some(entry)))
                 .toRight(s"main ${pn.asString}::${b.sourceCodeRepr} has type ${EntryPoints.render(actual)}" +
                   s", expected one of ${types.mainTypes.map(EntryPoints.render).mkString(", ")}")
@@ -164,20 +232,21 @@ object MatchlessTranspiler extends Transpiler {
         s"cyclic package dependencies in Matchless bundle: ${failure.showCycle(using packageShow(ns))}"
       )
       selected = (named ::: discovered).distinct
-      roots = tests.map((pn, test) => (ns.rootKey, pn, test.name)) :::
-        selected.map((pn, name, _) => (ns.rootKey, pn, name))
+      bindings = tests.map((pn, test) => (owner(pn), pn, test.name)) :::
+        selected.map((pn, name, _) => (owner(pn), pn, name))
       origins <- encodeOrigins(
         ns,
         source,
         scopes.toList.flatMap(_.toList),
         packages.toList.flatMap(_.toList),
-        roots,
-        tests.map(_._2.entry) ::: selected.flatMap(_._3)
+        bindings,
+        tests.map((pn, test) => owner(pn) -> test.entry) :::
+          selected.flatMap((pn, _, tpe) => tpe.map(owner(pn) -> _))
       )
     } yield {
       val data = bundle(
         args.platformIO.buildInfo.version,
-        source.origin.codec.encode(ns.rootKey),
+        pn => source.origin.codec.encode(owner(pn)),
         tests,
         selected,
         origins
@@ -201,7 +270,7 @@ object MatchlessTranspiler extends Transpiler {
       scopes: List[K],
       packages: List[(K, PackageName)],
       roots: List[(K, PackageName, Bindable)],
-      entryTypes: List[Type]
+      entryTypes: List[(K, Type)]
   ): Either[String, List[Edn]] = {
     given Ordering[K] = ns.keyOrder
     given Eq[K] = Eq.instance(ns.keyOrder.equiv)
@@ -223,9 +292,9 @@ object MatchlessTranspiler extends Transpiler {
     val keep = TreeShake.reachable(compiled, roots, resolve)
     // A type can name a dependency even after inlining erased its last
     // runtime reference. Its origin is still needed to interpret the entry.
-    val typeOrigins = Type.allConsts(entryTypes).map(tc =>
-      resolve(ns.rootKey, tc.tpe.toDefined.packageName)
-    )
+    val typeOrigins = entryTypes.flatMap { case (from, entry) =>
+      Type.allConsts(entry :: Nil).map(tc => resolve(from, tc.tpe.toDefined.packageName))
+    }
     val needed = keep.map((key, pn, _) => (key, pn))
     packages.filter(needed).traverse { case (key, pn) =>
       ShowSupport.matchlessPackage(
@@ -272,14 +341,14 @@ object MatchlessTranspiler extends Transpiler {
 
   private def bundle(
       compiler: String,
-      root: Edn,
+      origin: PackageName => Edn,
       tests: List[(PackageName, EntryPoints.SelectedTest[Any])],
       mains: List[(PackageName, Bindable, Option[Type])],
       origins: List[Edn]
   ): Edn = {
     def entry(tag: String, pn: PackageName, name: Bindable, tpe: Option[Type]): Edn =
       EList(
-        ESymbol(tag) :: root :: EString(pn.asString) ::
+        ESymbol(tag) :: origin(pn) :: EString(pn.asString) ::
           MatchlessEdn.bindable(name) :: tpe.toList.map(ShowEdn.encodeType)
       )
 
