@@ -51,6 +51,11 @@ object SimplifyKnownConditions {
       phase: CleanupPhase,
       topLevel: Option[Global[A]]
   ): Expr[A] = {
+    // Each cleanup round starts with the whole destination as it is now.
+    // Siblings, nested closures and reductions exposed by an earlier call
+    // share its supply. A new lexical environment does not reset it.
+    lazy val copies = new Binders.Inlining(expr)
+
     // pinned holds every local that an OpenLambda entry captures, and may
     // hold more: nothing is taken out when an entry goes. It only makes
     // the common let cheap, which binds a local that no entry captures.
@@ -191,18 +196,21 @@ object SimplifyKnownConditions {
           Some(Known.Value(global, false))
         case (Local(name), _)   => env.bindables.get(name)
         case (LocalAnon(id), _) => env.anons.get(id)
+        case (lam: Lambda[A], _) if lam.recursiveName.isEmpty =>
+          // A lambda bound here has no other reference yet. Its captures,
+          // if any, still denote what they did at this binding.
+          if (lam.captures.isEmpty) Some(Known.Value(lam, false))
+          else Some(Known.OpenLambda(lam, false))
         case _ =>
-          // A value that is not a reference has no binder yet. The Let that
-          // binds it counts the references.
-          knownValue(value, env).map(Known.Value(_, false)).orElse {
+          knownValue(value, env).map {
+            // A projected lambda can still be stored in its constructor.
+            // Even a single read of this binding may copy its code.
+            case lam: Lambda[A] => Known.Value(lam, true)
+            case v              => Known.Value(v, false)
+          }.orElse {
             value match {
               case App(cons: MakeEnum, args) if args.length == cons.arity =>
                 Some(Known.TagOnly(cons))
-              // knownValue took the lambdas with no captures. The captures
-              // of this one are references of the scope we are in, so they
-              // denote here what they denote at the let that binds it.
-              case lam: Lambda[A] if lam.recursiveName.isEmpty =>
-                Some(Known.OpenLambda(lam, false))
               case _ => None
             }
           }
@@ -485,7 +493,12 @@ object SimplifyKnownConditions {
           case Known.Value(v, shared) if !forwardsToSlot =>
             ClosedValue.fromExpr(v).filter(
               _.movesCheaply(ExprTraversal.countReads(fn.body, ClosureSlot(slot), 1), shared)
-            )
+            ).flatMap { closed =>
+              // This binding can survive in the closure as a value, without
+              // ever going through the call inliner. A sole use just moves it.
+              if (shared) ClosedValue.fromExpr(copies.copyExpr(v))
+              else Some(closed)
+            }
           case Known.OpenLambda(lam, shared) if !forwardsToSlot =>
             CalledLambda.from(
               lam,
@@ -500,9 +513,8 @@ object SimplifyKnownConditions {
       else
         ClosureSlots.fromSlotValues(
           fn.captures.zip(resolved).map { case (c, r) => r.getOrElse(c) },
-          fn.recursiveName,
-          fn.args,
-          fn.body
+          fn,
+          () => copies.snapshot()
         )
     }
 
@@ -563,11 +575,12 @@ object SimplifyKnownConditions {
               // the constructor makes no such promise, so only a call with
               // the right number of arguments becomes a construction.
               case Some(cons: ConsExpr) if cons.arity != args1.length => fn1
-              // Reducing this call would copy the lambda, because another
-              // reference keeps the original. Above the limit the call
-              // stays a call of the local.
+              // With the wrong arity no reduction follows, so emitting the
+              // lambda here would duplicate its binders. A shared lambda
+              // also stays a reference above the copy limit.
               case Some(lam: Lambda[A])
-                  if isSharedLambda(fn1, env) && !ClosedValue.mayCopy(lam) =>
+                  if lam.arity != args1.length ||
+                    (isSharedLambda(fn1, env) && !ClosedValue.mayCopy(lam)) =>
                 fn1
               case Some(known) => known
               case None        =>
@@ -601,7 +614,7 @@ object SimplifyKnownConditions {
             case lam: Lambda[A] if args1.tail.isEmpty && isIdentity(lam) =>
               args1.head
             case lam: Lambda[A] if lam.arity == args1.length =>
-              val inlined = inlineApplyArgs(lam, args1)
+              val inlined = inlineApplyArgs(lam, args1, copies)
               // Whether a lambda that had one reference has more now, so
               // that reducing its calls in `inlined` would copy it.
               // `outside` is the number of references that are not in
