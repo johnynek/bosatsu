@@ -175,6 +175,10 @@ def consume(s: Stream[a]) -> Stream[a]:
       consume(next)
 ```
 
+A [function field](recursion.html#function-fields) can also compute a
+child from an input. For example, when a `Tree` branch has a field
+`child: Int -> Tree`, both `child(0)` and `child(1)` are smaller trees.
+
 ### Callbacks
 
 A recursive call can also be made from a callback. A function that is

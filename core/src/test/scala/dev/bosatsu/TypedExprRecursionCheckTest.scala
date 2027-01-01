@@ -2441,34 +2441,442 @@ def bad(s: Stream) -> Stream:
 """)
   }
 
-  test("recur rejects thunk-like calls when callee is not () -> target") {
-    disallowed("""#
+  test("function fields: any input in a fixed domain selects a child") {
+    allowed("""#
 enum Stream:
   End
   Step(next: Int -> Stream)
 
-def bad(s: Stream) -> Stream:
-  recur s:
+def consume(s: Stream) -> Stream:
+  loop s:
     case End:
       End
     case Step(step):
-      bad(step(0))
+      consume(step(0))
 """)
-  }
 
-  test("recur rejects thunk recursion for non-canonical unit argument shape") {
-    disallowed("""#
+    allowed("""#
 enum Stream:
   End
   More(next: () -> Stream)
 
-def bad(s: Stream) -> Stream:
-  recur s:
+def consume(s: Stream) -> Stream:
+  loop s:
     case End:
       End
     case More(th):
       unit = ()
-      bad(th(unit))
+      consume(th(unit))
+""")
+
+    allowed("""#
+type Key = (Int, Bool)
+enum Tree[a]:
+  Leaf(value: a)
+  Node[b](child: Key -> Tree[b], finish: b -> a)
+
+def read[a](t: Tree[a], i: Int) -> a:
+  recur t:
+    case Leaf(x): x
+    case Node(child, finish):
+      next = child((i.add(1), True))
+      finish(read(next, i))
+""")
+  }
+
+  test("function fields: use the paired input of the same target") {
+    allowed("""#
+enum Foo:
+  Done(result: Int)
+  More[x](foo: x, fn: x -> Foo)
+
+def run(t: Foo) -> Int:
+  loop t:
+    case Done(n): n
+    case More(x, fn):
+      arg = x
+      step = fn
+      run(step(arg))
+
+main = run(More(Done(42), x -> x))
+""")
+
+    allowed("""#
+enum Foo[a]:
+  Done
+  More(x: a, next: a -> Foo[a])
+
+def run[a](flag: Bool, t: Foo[a]) -> Int:
+  loop (flag, t):
+    case (b, whole):
+      match whole:
+        case Done: 0
+        case More(x, next): run(b, next(x))
+""")
+  }
+
+  test("function fields: constructor rank cannot smuggle the parent to identity") {
+    def rejectsRank(source: String): Unit = {
+      val (errors, _) = recursionDiagnosticsOf(source)
+      assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(More(t,")))
+    }
+
+    // Seed(id) -> More(Seed(id), id) -> Seed(id). Only the first call
+    // should fail. The second call is a valid paired projection.
+    rejectsRank("""#
+enum T:
+  Done
+  More[x](arg: x, fn: x -> T)
+  Seed(ident: forall b. b -> b)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): bad(fn(x))
+    case Seed(ident): bad(More(t, ident))
+
+main = bad(Seed(x -> x))
+""")
+
+    // Same cycle with a := T[a] at the first call. The input field is a
+    // parameter of T, and the existential is in the function's result.
+    rejectsRank("""#
+enum T[a]:
+  More[b](arg: a, fn: a -> T[b])
+  Seed(ident: forall b. b -> b)
+
+def bad[a](t: T[a]) -> Int:
+  loop t:
+    case More(x, fn): bad(fn(x))
+    case Seed(ident): bad(More(t, ident))
+
+main = bad(Seed(x -> x): T[Int])
+""")
+
+    allowed("""#
+enum T:
+  Done
+  More[x](arg: x, fn: x -> T)
+  Seed(child: T, ident: forall b. b -> b)
+
+def run(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): run(fn(x))
+    case Seed(child, ident): run(More(child, ident))
+""")
+  }
+
+  test("function fields: a caller-chosen instantiation cannot return the parent") {
+    disallowed("""#
+struct Relay(f: forall a. a -> a)
+
+def bad(t: Relay) -> Int:
+  loop t:
+    case Relay(f):
+      g: Relay -> Relay = f
+      bad(g(t))
+
+main = bad(Relay(x -> x))
+""")
+
+    // The rank step is valid. But at a := T[a] we could then supply
+    // the original parent as an unrelated argument of the new call.
+    val source = """#
+enum T[a]:
+  More[b](fn: a -> T[b], saved: b)
+  Seed(ident: forall z. z -> z, value: a)
+
+def bad[a](t: T[a], other: a) -> Int:
+  loop t:
+    case More(fn, saved): bad(fn(other), saved)
+    case Seed(ident, value): bad(More(ident, value), t)
+
+main = bad(Seed(x -> x, 1), 1)
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(fn(other)")))
+  }
+
+  test("function fields: rebinding either name drops its role") {
+    disallowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(fn):
+      fn = (i: Int) -> t
+      bad(fn(0))
+""")
+
+    disallowed("""#
+enum T[a]:
+  Done
+  More(arg: a, fn: a -> T[a])
+
+def bad[a](t: T[a], other: a) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn):
+      x = other
+      bad(fn(x), other)
+""")
+  }
+
+  test("function fields: matching types alone do not identify a paired input") {
+    disallowed("""#
+enum T[a, b]:
+  Done
+  More(x: a, fn: b -> T[a, b])
+
+def run(t: T[Int, Int]) -> Int:
+  loop t:
+    case Done: 0
+    case More(x, fn): run(fn(x))
+""")
+
+    // The outer recursive call decreases, but computing its input loops.
+    val source = """#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn): bad(fn(bad(t)))
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(t)")))
+  }
+
+  test("function fields: callbacks cannot inject the target or inherit a shadowed field") {
+    disallowed("""#
+enum T:
+  Done
+  More(step: Int -> T, send: forall a. (a, a -> Int) -> Int)
+
+def bad(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(step, send):
+      send((_: Int) -> t, step -> bad(step(0)))
+
+main = bad(More(_ -> Done, (a, k) -> k(a)))
+""")
+
+    // As with fn(x), the callback can recover t from the abstract a
+    // chosen by the rank step. send has type (a, T[b] -> Int) -> Int.
+    val source = """#
+enum T[a]:
+  More[b](arg: a, send: (a, T[b] -> Int) -> Int)
+  Seed(g: forall z. (z, z -> Int) -> Int)
+
+def bad[a](t: T[a]) -> Int:
+  recur t:
+    case More(x, send): send(x, y -> bad(y))
+    case Seed(g): bad(More(t, g))
+
+main = bad(Seed((z, k) -> k(z)): T[Int])
+"""
+    val (errors, _) = recursionDiagnosticsOf(source)
+    assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(More(t,")))
+
+    // Covariant but outside the fixed-domain rule.
+    disallowed("""#
+enum T:
+  Done
+  More(fn: (T -> Int) -> T)
+
+def bad(t: T) -> Int:
+  loop t:
+    case Done: 0
+    case More(fn): bad(fn(_ -> 1))
+""")
+
+    // A projection can also be the source of a parametric callback.
+    allowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def each[a](x: a, cb: a -> Int) -> Int: cb(x)
+
+def count(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn): each(fn(0), child -> count(child))
+""")
+
+    allowed("""#
+enum T:
+  Done
+  More(fn: Bool -> T, use: (T -> Int) -> Int)
+
+def count(t: T) -> Int:
+  recur t:
+    case Done: 0
+    case More(fn, use):
+      use(child -> count(child).add(count(fn(False))))
+""")
+  }
+
+  test("reachable callbacks: polymorphic recursion cannot supply the parent separately") {
+    // Starting at Seed((z, k) -> k(z), 1), a := T[Int] in the second
+    // call. The saved field is fine. It is other that holds the parent.
+    val data = """#
+enum T[a]:
+  More[b](send: (a, T[b] -> Int) -> Int, saved: b)
+  Seed(g: forall z. (z, z -> Int) -> Int, value: a)
+"""
+    def rejectCallback(types: String, body: String): Unit = {
+      val source = types + body
+      val (errors, _) = recursionDiagnosticsOf(source)
+      assertEquals(errors.map(_.err.region.start), List(source.indexOf("bad(y")))
+    }
+
+    rejectCallback(data, """
+def bad[a](t: T[a], other: a) -> Int:
+  recur t:
+    case More(send, saved): send(other, y -> bad(y, saved))
+    case Seed(g, value): bad(More(g, value), t)
+""")
+
+    rejectCallback(data, """
+def bad[a](t: T[a]) -> (a -> Int):
+  recur t:
+    case More(send, saved): other -> send(other, y -> bad(y)(saved))
+    case Seed(g, value): _ -> bad(More(g, value))(t)
+""")
+
+    // The parent need not reach send as an a. Here pack converts it to
+    // the existential c first. After the rank step pack is the identity
+    // and c is T[Int], so send still hands the parent to the callback.
+    val converted = """#
+enum T[a]:
+  More[b, c](send: (c, T[b] -> Int) -> Int, pack: a -> c, saved: b)
+  Seed(g: forall z. (z, z -> Int) -> Int, idf: forall z. z -> z, value: a)
+"""
+
+    rejectCallback(converted, """
+def bad[a](t: T[a], other: a) -> Int:
+  recur t:
+    case More(send, pack, saved): send(pack(other), y -> bad(y, saved))
+    case Seed(g, idf, value): bad(More(g, idf, value), t)
+
+main = bad(Seed((z, k) -> k(z), x -> x, 1), 1)
+""")
+
+    rejectCallback(converted, """
+def bad[a](t: T[a]) -> (a -> Int):
+  recur t:
+    case More(send, pack, saved): other -> send(pack(other), y -> bad(y)(saved))
+    case Seed(g, idf, value): _ -> bad(More(g, idf, value))(t)
+""")
+  }
+
+  test("reachable callbacks: with a separate input, only variables the target cannot know are passed in") {
+    // T is covariant in a, so nothing reachable from t can take default.
+    allowed("""#
+enum T[a]:
+  Leaf(value: a)
+  More(each: (T[a] -> Int) -> Int)
+
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(each): each(child -> count(child, default))
+""")
+
+    val rose = """#
+enum Rose[a]:
+  Leaf(value: a)
+  Node(each: forall r. (r, (r, Rose[a]) -> r) -> r)
+"""
+
+    // b is not in the target's type, so each is parametric in it.
+    allowed(rose + """
+def fold[a, b](t: Rose[a], default: a, init: b, fn: (b, a) -> b) -> b:
+  recur t:
+    case Leaf(_): fn(init, default)
+    case Node(each): each(init, (acc, kid) -> fold(kid, default, acc, fn))
+""")
+
+    // The same for a variable of a def around the recursive one.
+    allowed(rose + """
+def bump[b](pair: (b, Int), n: Int) -> (b, Int):
+  (acc, m) = pair
+  (acc, m.add(n))
+
+def count_all[a, b](root: Rose[a], init: b) -> Int:
+  def go[e](t: Rose[e], default: e) -> Int:
+    recur t:
+      case Leaf(_): 1
+      case Node(each):
+        (_, total) = each((init, 0), (pair, kid) -> bump(pair, go(kid, default)))
+        total
+  match root:
+    case Leaf(v): go(root, v)
+    case Node(_): 0
+""")
+
+    // At r := a the caller's default could be handed in.
+    disallowed(rose + """
+def last[a](t: Rose[a], default: a) -> a:
+  recur t:
+    case Leaf(v): v
+    case Node(each): each(default, (_, kid) -> last(kid, default))
+""")
+
+    val packed = """#
+enum T[a]:
+  Leaf(value: a)
+  More[c](seed: c, send: (c, T[a] -> Int) -> Int)
+"""
+
+    // The input is packed with send, and the caller supplies nothing else.
+    allowed(packed + """
+def count[a](t: T[a]) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child))
+""")
+
+    // Conservative: no field of T can make a c from default.
+    disallowed(packed + """
+def count[a](t: T[a], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(seed, send): send(seed, child -> count(child, default))
+""")
+
+    // A second variable of the target is as unsafe as the supplied one:
+    // pack makes an e from the caller's a.
+    disallowed("""#
+enum T[a, e]:
+  Leaf(value: a)
+  More(pack: a -> e, send: (e, T[a, e] -> Int) -> Int)
+
+def count[a, e](t: T[a, e], default: a) -> Int:
+  recur t:
+    case Leaf(_): 1
+    case More(pack, send): send(pack(default), child -> count(child, default))
+""")
+  }
+
+  test("function fields: other tuple components do not justify a decrease") {
+    disallowed("""#
+enum T:
+  Done
+  More(fn: Int -> T)
+
+def bad(a: T, b: T) -> Int:
+  loop (a, b):
+    case (_, Done): 0
+    case (_, More(fn)): bad(fn(0), b)
 """)
   }
 
