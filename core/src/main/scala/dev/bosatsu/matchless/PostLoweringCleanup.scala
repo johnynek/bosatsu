@@ -7,7 +7,6 @@ import SimplifyKnownConditions.simplifyKnownConditions
 import SinkBranchOnlyLets.sinkBranchOnlyLets
 import TestComparisonsDirectly.testComparisonsDirectly
 import cats.Order
-import cats.data.NonEmptyList
 import dev.bosatsu.StackSafe
 
 // Only the cleanup immediately before publishing a global summary folds
@@ -55,38 +54,39 @@ object PostLoweringCleanup {
       localPassOptions: LocalPassOptions,
       phase: CleanupPhase,
       topLevel: Option[Global[A]]
+  ): Expr[A] =
+    iterate(expr)(postLoweringCleanupRound(_, localPassOptions, phase, topLevel))
+
+  private[matchless] def iterate[A: Order](expr: Expr[A])(
+      round: Expr[A] => Expr[A]
   ): Expr[A] = {
-    val structuralOrder = summon[Order[Expr[A]]]
-    val cleanupOrder: Order[Expr[A]] =
-      Order.by((expr: Expr[A]) => (exprWeight(expr), expr))
-
-    def bestExpr(seen: NonEmptyList[Expr[A]]): Expr[A] =
-      seen.tail.foldLeft(seen.head) { (best, next) =>
-        if (cleanupOrder.lteqv(best, next)) best else next
+    def bestExpr(current: Expr[A], earlier: List[Expr[A]]): Expr[A] = {
+      // Structural ordering only breaks ties in a cycle. If comparing two
+      // equally light trees is too deep, keep the existing choice.
+      val order: Order[Expr[A]] = Order.by(e => (exprWeight(e), e))
+      earlier.foldLeft(current) { (best, candidate) =>
+        if (StackSafe.onStackOverflow(order.lt(candidate, best))(false)) candidate
+        else best
       }
+    }
 
-    def structurallyEqual(left: Expr[A], right: Expr[A]): Boolean =
-      StackSafe.onStackOverflow(structuralOrder.eqv(left, right))(false)
-
+    // With at most four rounds, the list holds at most three earlier
+    // expressions to check. Most rounds need only the current expression.
     @annotation.tailrec
     def loop(
         current: Expr[A],
         roundsLeft: Int,
-        seen: List[Expr[A]]
+        earlier: List[Expr[A]]
     ): Expr[A] =
       if (roundsLeft <= 0) current
       else {
-        // Passes allocate fresh ids for new binders. Keep the others stable
-        // so an unchanged round compares equal even when it contains cells.
-        val next = postLoweringCleanupRound(current, localPassOptions, phase, topLevel)
-        if (structurallyEqual(next, current)) current
-        else {
-          if (seen.exists(prev => structurallyEqual(prev, next)))
-            bestExpr(NonEmptyList(next, seen))
-          else loop(next, roundsLeft - 1, next :: seen)
-        }
+        val next = round(current)
+        // Keep the original binder names when a round only renames them.
+        if (Alpha.eqv(next, current)) current
+        else if (earlier.exists(Alpha.eqv(_, next))) bestExpr(current, earlier)
+        else loop(next, roundsLeft - 1, current :: earlier)
       }
 
-    loop(expr, PostLoweringCleanupMaxRounds, expr :: Nil)
+    loop(expr, PostLoweringCleanupMaxRounds, Nil)
   }
 }

@@ -271,6 +271,10 @@ object ReuseConstructors {
           // A cheap operand cannot contain a constructor application.
           override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = Eval.now(e)
 
+          // The shared traversal already rewrites children, including a
+          // loop's condition and body. Only App and PrevNat extend a linear
+          // scope. If branches can share work done on both paths, whereas
+          // a loop may run its body zero or many times.
           override protected def exprStep(e: Expr[A]): Eval[Expr[A]] =
             super.exprStep(e).map {
               case If(cond, yes, no)                 => ifBranchCse(cond, yes, no)

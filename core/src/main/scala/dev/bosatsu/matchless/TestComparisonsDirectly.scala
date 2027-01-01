@@ -2,9 +2,9 @@ package dev.bosatsu.matchless
 
 import BuiltinCompareDomain.cmpBuiltinArgs
 import CompareRel.{comparisonObservation, comparisonTrueVariants}
-import ExprTraversal.{foldNodes, foldNodesWhile}
-import RefreshAnonBinders.{freshIds, maxAnonId, refreshAnonBindersFrom}
-import cats.Order
+import ExprTraversal.foldNodes
+import RefreshAnonBinders.{freshIds, maxAnonId}
+import cats.Eq
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
@@ -30,9 +30,7 @@ object TestComparisonsDirectly {
     * The pass walks the expression twice, however many comparisons it
     * holds: once to count what it meets, and once to rewrite.
     */
-  def testComparisonsDirectly[A: Order](expr: Expr[A]): Expr[A] = {
-    val exprOrder = summon[Order[Expr[A]]]
-
+  def testComparisonsDirectly[A: Eq](expr: Expr[A]): Expr[A] = {
     type Binder = Either[LocalAnon, Bindable]
 
     // The comparison a binding held. Both operands read the same values
@@ -52,8 +50,8 @@ object TestComparisonsDirectly {
 
       def same(that: Compared): Boolean =
         (domain == that.domain) &&
-          exprOrder.eqv(left, that.left) &&
-          exprOrder.eqv(right, that.right)
+          Alpha.eqv(left, that.left) &&
+          Alpha.eqv(right, that.right)
     }
 
     // The bindings in scope whose comparison is tested directly.
@@ -167,47 +165,13 @@ object TestComparisonsDirectly {
       from(comparisonTrueVariants, root).sortBy { case (variants, _) => variants.min }
     }
 
-    // The shared size, if equal. Stop just past the smaller expression,
-    // so a mismatch only costs the size of the smaller one.
-    def commonNodeCount(left: Expr[A], right: Expr[A]): Option[Long] = {
-      def countTo(ex: Expr[A], limit: Long): Long =
-        foldNodesWhile(ex, 0L)(_ <= limit)((count, _) => count + 1L)
-
-      @annotation.tailrec
-      def loop(limit: Long): Option[Long] = {
-        val leftCount = countTo(left, limit)
-        if (leftCount <= limit)
-          Option.when(countTo(right, leftCount) == leftCount)(leftCount)
-        else if (countTo(right, limit) <= limit) None
-        else loop(limit * 2L)
-      }
-
-      loop(64L)
-    }
-
-    // Lowering an or-pattern such as `LT | EQ` copies its branch, and each
-    // copy numbers its own binders. Results are the same when they are equal
-    // once those binders are numbered alike. Numbering them costs the size
-    // of both results, so it waits until their sizes agree: a small result
-    // beside a large one, as each step of a long chain of tests has, is
-    // told apart for the size of the small one.
-    def sameResult(left: Expr[A], right: Expr[A]): Boolean =
-      exprOrder.eqv(left, right) || commonNodeCount(left, right).exists { size =>
-        // Each node binds at most one anonymous id. If the shared range
-        // could wrap onto a free reference, leave the branches separate.
-        val largest = maxAnonId(left) max maxAnonId(right)
-        largest <= Long.MaxValue - size &&
-          exprOrder.eqv(
-            refreshAnonBindersFrom(left, largest + 1L),
-            refreshAnonBindersFrom(right, largest + 1L)
-          )
-      }
-
-    // Results that are the same become one, with the variants of each.
+    // Lowering an or-pattern can give each copy of a branch different
+    // binders. The branches share an enclosing scope, so free references
+    // must still match. Alpha.eqv stops at the first difference.
     def merged(results: List[(Set[Int], Expr[A])]): List[(Set[Int], Expr[A])] =
       results.foldLeft(List.empty[(Set[Int], Expr[A])]) {
         case (seen, (variants, result)) =>
-          val at = seen.indexWhere { case (_, earlier) => sameResult(earlier, result) }
+          val at = seen.indexWhere { case (_, earlier) => Alpha.eqv(earlier, result) }
           if (at < 0) seen :+ ((variants, result))
           else {
             val (earlierVariants, earlier) = seen(at)

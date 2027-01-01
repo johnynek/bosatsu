@@ -54,6 +54,23 @@ class FoldConstantsTest extends FunSuite {
     assertEquals(evaluateClosed(split), evaluateClosed(input))
   }
 
+  test("cleanup keeps existing names at an alpha fixed point and in a cycle") {
+    val original = ml"(let [answer (f x)] (g answer))"
+    val renamed = ml"(let [%5 (f x)] (g %5))"
+    val expanded = ml"(if true $original 0)"
+    val reduced = ml"(g (f x))"
+
+    // The iterator runs out if cleanup asks for one more round.
+    def run(rounds: Expr[Unit]*): Expr[Unit] = {
+      val steps = rounds.iterator
+      PostLoweringCleanup.iterate(original)(_ => steps.next())
+    }
+
+    assertEquals(run(renamed), original)
+    assertEquals(run(expanded, renamed), original)
+    assertEquals(run(reduced, renamed), reduced)
+  }
+
   test("constructor reuse skips occupied ids when allocation wraps") {
     val input = ml"""
       (let [%-9223372036854775808 42 %9223372036854775807 7]
