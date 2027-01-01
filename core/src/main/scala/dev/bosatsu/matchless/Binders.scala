@@ -1,7 +1,6 @@
 package dev.bosatsu.matchless
 
 import cats.Eval
-import cats.data.NonEmptyList
 import cats.syntax.all.*
 import dev.bosatsu.Identifier
 import dev.bosatsu.Identifier.Bindable
@@ -80,25 +79,55 @@ object Binders {
   def freshen[A](expr: BoolExpr[A], supply: Supply): (BoolExpr[A], Supply) =
     fresh[A, BoolExpr[A]](expr, supply)(_(expr))
 
-  /** An inlined copy must avoid every reference in the arguments as well
-    * as the callee's own captures. Keep the inliner's numbering convention
-    * and eliminate lets whose body just returns the newly bound variable.
+  /** One per destination definition. Its original binders, including later
+    * siblings, and every copy already made take priority over incoming names.
+    * The input to each copy is either part of that destination or a closed
+    * global summary. In both cases all caller references are already reserved.
     */
-  private[matchless] def freshenForInlining[A](
-      fn: Lambda[A],
-      args: NonEmptyList[Expr[A]]
-  ): Lambda[A] = {
-    val reserved = Supply.empty.reserve(App(fn, args))
-    val largest = reserved.used.foldLeft(-1L) {
-      case (acc, id: Long) => acc max id
-      case (acc, _)       => acc
+  private[matchless] final class Inlining[A](destination: Expr[A]) {
+    private var supply = {
+      val reserved = Supply.empty.reserve(destination)
+      // Keep the inliner's numbering convention. Allocation still skips
+      // occupied ids when Long.MaxValue causes the counter to wrap.
+      val largest = reserved.used.foldLeft(-1L) {
+        case (acc, id: Long) => acc max id
+        case (acc, _)       => acc
+      }
+      reserved.copy(nextId = largest + 1L)
     }
-    val initial = reserved.copy(nextId = largest + 1L)
-    val rename = new Fresh[A](initial, initial.used) {
-      override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
-        n.fold(Let(_, value, in), Let(_, value, in))
+
+    // Reserve the whole source before allocating suffixes. A closed
+    // summary can keep its original names on the first copy.
+    def callee(fn: Lambda[A]): Lambda[A] = {
+      val rename = new Fresh[A](supply.reserve(fn), supply.used) {
+        override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
+          n.fold(Let(_, value, in), Let(_, value, in))
+      }
+      val result = rename(fn)
+      supply = rename.result
+      result
     }
-    rename(fn)
+
+    def copyExpr(e: Expr[A]): Expr[A] = e match {
+      case _: CheapExpr[A] | _: ConsExpr => e
+      case _ =>
+        val rename = new Fresh[A](supply.reserve(e), supply.used)
+        val result = rename(e)
+        supply = rename.result
+        result
+    }
+
+    def snapshot(): LocalAnon = {
+      val id = availableId(supply.used, supply.nextId)
+      supply = supply.copy(used = supply.used + id, nextId = id + 1L)
+      LocalAnon(id)
+    }
+  }
+
+  private def availableId(used: Set[Key], start: Long): Long = {
+    var next = start
+    while (used(next)) next += 1L
+    next
   }
 
   private def unique[A, E <: ExprOrBool[A]](root: E)(
@@ -246,9 +275,8 @@ object Binders {
     protected def id(i: Long): Long =
       if (keep(i)) i
       else {
-        while (used(nextId)) nextId += 1L
-        val fresh = nextId
-        nextId += 1L
+        val fresh = availableId(used, nextId)
+        nextId = fresh + 1L
         used += fresh
         fresh
       }

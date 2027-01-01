@@ -51,6 +51,14 @@ object ExprTraversal {
     walk(expr, false, mode)(found => !found)((_, node) => test(node))
   }
 
+  /** Fold over all value reads, including captures and deferred bodies.
+    * Mutable declarations and write targets do not count as reads.
+    */
+  private[matchless] def foldValues[A, B](expr: ExprOrBool[A], initial: B)(
+      step: (B, ExprOrBool[A]) => B
+  ): B =
+    walk(expr, initial, Walk.Values)(_ => true)(step)
+
   /** Indices of the enclosing lambda's first count slots read by body.
     * A nested lambda reads outer slots in its captures, then uses its own
     * slot numbering in its body.

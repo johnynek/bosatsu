@@ -1,7 +1,5 @@
 package dev.bosatsu.matchless
 
-import Expr.foldApp2
-import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Identifier
 
@@ -16,65 +14,15 @@ object ExprAnalysis {
       .take(count)
       .toList
 
-  def exprWeight[A](expr: Expr[A]): Int = {
-    def loopExpr(e: Expr[A]): Int =
-      e match {
-        case Lambda(captures, _, _, body) =>
-          1 + captures.length + loopExpr(body)
-        case WhileExpr(cond, effectExpr, _) =>
-          2 + loopBool(cond) + loopExpr(effectExpr)
-        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-          val (weight, last) = foldApp2(app, 0) { (weight, fn, arg) =>
-            weight + 2 + loopExpr(fn) + loopExpr(arg)
-          }
-          weight + loopExpr(last)
-        case App(fn, args) =>
-          2 + loopExpr(fn) + args.iterator.map(loopExpr).sum
-        case Let(_, value, in) =>
-          1 + loopExpr(value) + loopExpr(in)
-        case LetMut(_, in) =>
-          1 + loopExpr(in)
-        case If(cond, thenExpr, elseExpr) =>
-          1 + loopBool(cond) + loopExpr(thenExpr) + loopExpr(elseExpr)
-        case SwitchVariant(on, _, cases, default) =>
-          1 + loopExpr(on) + cases.iterator
-            .map { case (_, branch) =>
-              loopExpr(branch)
-            }
-            .sum + default.fold(0)(loopExpr)
-        case Always(cond, thenExpr) =>
-          1 + loopBool(cond) + loopExpr(thenExpr)
-        case s: StringSlice[A] => 1 + s.inputs.size
-        case PrevNat(of) =>
-          1 + loopExpr(of)
-        case _: CheapExpr[?] | MakeEnum(_, _, _) | MakeStruct(_) | ZeroNat |
-            SuccNat =>
-          1
-      }
-
-    def loopBool(b: BoolExpr[A]): Int =
-      b match {
-        case Compare(_, left, _, right) =>
-          1 + loopExpr(left) + loopExpr(right)
-        case EqualsNat(expr, _) =>
-          1 + loopExpr(expr)
-        case And(left, right) =>
-          1 + loopBool(left) + loopBool(right)
-        case CheckVariantSet(expr, _, _, _) =>
-          1 + loopExpr(expr)
-        case s: StringTest[A] => 1 + s.inputs.size
-        case SetMut(_, value) =>
-          1 + loopExpr(value)
-        case LetBool(_, value, in) =>
-          1 + loopExpr(value) + loopBool(in)
-        case LetMutBool(_, in) =>
-          1 + loopBool(in)
-        case TrueConst =>
-          1
-      }
-
-    loopExpr(expr)
-  }
+  // Applications cost two. A projection chain costs one in total,
+  // contributed by its base. The value walk counts the result read of a
+  // while loop, and skips mutable declarations and assignment targets.
+  def exprWeight[A](expr: Expr[A]): Int =
+    ExprTraversal.foldValues(expr, 0) {
+      case (n, _: App[A])                                       => n + 2
+      case (n, _: GetEnumElement[A] | _: GetStructElement[A])   => n
+      case (n, _)                                               => n + 1
+    }
 
   /** Cost estimate for inlining and loop hoisting. This includes some
     * computations outside CheapExpr, such as a single predecessor step.

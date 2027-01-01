@@ -750,13 +750,27 @@ object Lambda {
       (ids, value) => ids ++ ExprTraversal.allLocalAnonIds(value)
     }
     var next = 0L
+    def snapshot(): LocalAnon = {
+      while (used(next)) next += 1
+      val local = LocalAnon(next)
+      next += 1
+      local
+    }
+    withCaptures(captures, recursiveName, args, body, snapshot)
+  }
+
+  private[matchless] def withCaptures[A](
+      captures: List[Expr[A]],
+      recursiveName: Option[Bindable],
+      args: NonEmptyList[Bindable],
+      body: Expr[A],
+      snapshot: () => LocalAnon
+  ): Expr[A] = {
     val bindings = List.newBuilder[(LocalAnon, Expr[A])]
     val atoms = captures.map {
       case value: Atom[A] => value
       case value =>
-        while (used(next)) next += 1
-        val local = LocalAnon(next)
-        next += 1
+        val local = snapshot()
         bindings += ((local, value))
         local
     }
