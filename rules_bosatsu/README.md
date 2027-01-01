@@ -302,7 +302,10 @@ Build `//:jobs_bundle` to get `bazel-bin/jobs_bundle.bundle.edn`, or put
 
 Both type lists use fully qualified types in priority order. A value
 qualifies when its type is a subtype of the runner type. Each configured
-type must resolve in at least one root. The [bundle format](../docs/design/matchless-bundle-for-embedding.md#a-bazel-rule)
+type must resolve in at least one root. A group member sees types exposed
+by its imports, including the return types of imported functions. Private
+dependencies of those imports stay hidden.
+The [bundle format](../docs/design/matchless-bundle-for-embedding.md#a-bazel-rule)
 records the package or library origin of each entry, so two groups can
 use distinct releases of the same dependency.
 

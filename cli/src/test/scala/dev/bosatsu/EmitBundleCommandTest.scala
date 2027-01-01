@@ -19,9 +19,21 @@ class EmitBundleCommandTest extends FileCommandFixtures {
                    |export Work()
                    |struct Work[a](item: a)
                    |""".stripMargin,
+      "Hidden" -> """package Demo/Hidden
+                    |export Secret(), number
+                    |struct Secret(value: Int)
+                    |number = 42
+                    |""".stripMargin,
+      "Factory" -> """package Demo/Factory
+                     |from Demo/Hidden import number
+                     |from Demo/Types import Work
+                     |export make
+                     |exposes Demo/Types
+                     |make = Work(number)
+                     |""".stripMargin,
       "Jobs" -> """package Demo/Jobs
-                  |from Demo/Types import Work
-                  |nightly = Work(42)
+                  |from Demo/Factory import make
+                  |nightly = make
                   |""".stripMargin,
       "Other" -> """package Demo/Other
                    |checks = Assertion(True, "other")
@@ -29,20 +41,24 @@ class EmitBundleCommandTest extends FileCommandFixtures {
     )
     for {
       _ <- sources.traverse_ { case (name, source) => write(root, s"$name.bosatsu", source) }
-      _ <- List("jobs" -> List("Types", "Jobs"), "other" -> List("Other")).traverse_ {
-        case (name, files) =>
+      _ <- List(
+        ("helpers", List("Types", "Hidden", "Factory"), Nil),
+        ("jobs", List("Jobs"), List("--direct-interface", "helpers.sig")),
+        ("other", List("Other"), Nil)
+      ).traverse_ {
+        case (name, files, deps) =>
           runner.run(root, "compile-packages" ::
-            files.flatMap(file => List("--src", s"$file.bosatsu")) :::
+            files.flatMap(file => List("--src", s"$file.bosatsu")) ::: deps :::
             List("--packages-out", s"$name.pkg", "--sig-out", s"$name.sig")).map(success)
       }
       _ <- write(root, "deps.json", """{"schema_version":1,"libraries":[]}""")
       _ <- write(root, "graph.json",
-        """{"schema_version":2,"kind":"mixed","packages":["jobs.pkg","other.pkg"],
+        """{"schema_version":2,"kind":"mixed","packages":["helpers.pkg","jobs.pkg","other.pkg"],
           |"scope_maps":[],"dependency_context":"deps.json","externals":[]}""".stripMargin)
     } yield ()
   }
 
-  test("entry types retain their own origins after inlining and roots are order independent") {
+  test("entry types exposed by imports retain their origins after inlining regardless of root order") {
     withRunner { (root, runner) =>
       val options = List("--main-type", work, "--test-type", work, "--test-type", "Bosatsu/Predef::Test")
       val entry = MatchlessEdnLaws.read(EntryPoints.parse(work))
@@ -71,6 +87,46 @@ class EmitBundleCommandTest extends FileCommandFixtures {
     }
   }
 
+  test("default ProgTest selection resolves the type exposed by a helper") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- write(root, "Prog.bosatsu",
+          """package Bosatsu/Prog
+            |export Prog, ProgTest(), pure
+            |external type Prog[err: +*, res: +*]
+            |external def pure[err, res](value: res) -> Prog[err, res]
+            |struct ProgTest(check: List[String] -> forall err. Prog[err, Test])
+            |""".stripMargin)
+        _ <- write(root, "Harness.bosatsu",
+          """package Demo/Harness
+            |from Bosatsu/Prog import ProgTest, pure
+            |export suite
+            |exposes Bosatsu/Prog
+            |def suite(msg: String) -> ProgTest: ProgTest(_ -> pure(Assertion(True, msg)))
+            |""".stripMargin)
+        _ <- write(root, "Example.bosatsu",
+          """package Demo/Example
+            |from Demo/Harness import suite
+            |checks = suite("example")
+            |""".stripMargin)
+        compiled <- runner.run(root, List("compile-packages",
+          "--src", "Prog.bosatsu", "--src", "Harness.bosatsu", "--src", "Example.bosatsu",
+          "--packages-out", "jobs.pkg", "--sig-out", "jobs.sig"))
+        _ = success(compiled)
+        _ <- write(root, "deps.json", """{"schema_version":1,"libraries":[]}""")
+        _ <- write(root, "graph.json",
+          """{"schema_version":2,"kind":"mixed","packages":["jobs.pkg"],
+            |"scope_maps":[],"dependency_context":"deps.json","externals":[]}""".stripMargin)
+        emitted <- runner.run(root, command ::: jobs ::: out)
+        _ = success(emitted)
+        text <- read(root, "app.edn")
+        _ = EdnInterop.checkOneForm(text)
+        program = BundleReader.link[MixedScopeKey](MatchlessEdnLaws.parse(text), Predef.evalExternals)
+        _ = assertEquals(program.tests(PackageName.parts("Demo", "Example")).value, Test.Assertion(true, "example"))
+      } yield ()
+    }
+  }
+
   test("invalid roots, entry types, exclusions and aliases fail before publication") {
     withRunner { (root, runner) =>
       val cases = List(
@@ -80,6 +136,7 @@ class EmitBundleCommandTest extends FileCommandFixtures {
         (jobs ::: out ::: List("--main", "Demo/Jobs")) -> "expected --main Package::binding",
         (jobs ::: out ::: List("--main", "Demo/Other::checks")) -> "unknown main package",
         (other ::: out ::: List("--main-type", work)) -> "unknown type Demo/Types::Work",
+        (jobs ::: out ::: List("--main-type", "Demo/Hidden::Secret")) -> "unknown type Demo/Hidden::Secret",
         (jobs ::: other ::: out ::: List("--test-type", work)) -> "excluded by the test types",
         (jobs ::: List("--out", "jobs.pkg")) -> "refers to runtime input"
       )

@@ -163,7 +163,7 @@ bosatsu_bundle(
     json = True,
     main_types = [
         "exists a. Demo/Other::Work[a]",
-        "Bosatsu/Predef::Int",
+        "Common/Util::Box",
     ],
     test_types = [],
     deps = [

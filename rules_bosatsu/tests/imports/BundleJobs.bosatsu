@@ -1,6 +1,6 @@
 package Demo/Jobs
 
-from Public/Child import public_value
+from Public/Child import make_box, public_value
 
 export job
 
@@ -8,3 +8,6 @@ external def host(n: Int) -> Int
 
 job = host(public_value)
 checks = Assertion(public_value matches 40, "from the library")
+
+# This main's type comes from Common/Util via Public/Child's exported API.
+boxed = make_box(42)

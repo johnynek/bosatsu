@@ -128,14 +128,62 @@ private[bosatsu] object MixedCompilationSource {
     ).toList
   }
 
-  def bundleRoots[P: Show](
+  def bundleInputs[P: Show](
       loaded: LocalRuntime.LoadedMixed[P],
       bundles: List[P],
       libraries: List[LibraryIdentity]
-  ): Either[CliException.Basic, NonEmptyList[MatchlessTranspiler.Root[ScopeKey]]] = {
+  )(using Par.EC): Either[CliException.Basic, (
+      CompilationNamespace[ScopeKey],
+      NonEmptyList[MatchlessTranspiler.Root[ScopeKey]]
+  )] = {
     import MatchlessTranspiler.{Access, Root}
     val mixed = loaded.checked
     val available = SortedSet.from(mixed.unscopedLibraries)(using libraryIdentityOrdering)
+    val packages = packageScopes(mixed)
+    var resolution = checkedResolution(mixed, packages)
+
+    def memberRoot(member: PackageName): Root[ScopeKey] = {
+      val key = LooseMember(member)
+      val pack = mixed.localImplementations(member)
+      // A factory can return a type its caller never imports directly.
+      // Follow only public exposures, keeping the type checker and the
+      // bundle's :deps on the same provider even after inlining.
+      val scoped = mixed.memberContexts.contains(member)
+      def exposed(pn: PackageName): Package.Interface = {
+        val ref = key -> pn
+        // A scope map already records the complete checked closure.
+        // Only unscoped members need to add type-only dependencies.
+        val provider = resolution.getOrElse(ref, {
+          val owner = if (scoped) None else unscopedOwner(mixed, pn)
+          val selected = owner.getOrElse(throw CliException.Basic(
+            show"missing exposed dependency $pn for loose member $member"
+          ))
+          resolution = resolution.updated(ref, selected)
+          selected
+        })
+        val interface = provider match {
+          case LooseMember(name) => mixed.localImplementations.get(name).map(Package.interfaceOf)
+          case LibraryKey(id) => mixed.decodedLibraries(id).interfaceMap.toMap.get(pn)
+          case PredefKey | LooseRoot => None
+        }
+        interface.getOrElse(throw CliException.Basic(
+          show"missing public interface for $pn exposed to loose member $member"
+        ))
+      }
+      val imports = pack.imports.collect { case imp if !imp.pack.name.isPredef => imp.pack }
+      // A checked member has exactly one provider per visible package name.
+      val visible = Dag.transitiveSet(imports)(_.exposedDepPackages.map(exposed))(
+        using Ordering.by(_.name)
+      )
+      // The compiler can omit an unused implicit Predef import. Its
+      // types are still visible to explicitly configured runners.
+      val scope = EntryPoints.forRoot(
+        PackageMap.fromIterable(List(pack, PackageMap.predefCompiled)),
+        visible.toList
+      )
+      Root(key, scope, SortedMap(member -> Access.Discover))
+    }
+
     for {
       groups <- bundles.traverse { path =>
         loaded.members.get(path).toRight(CliException.Basic(show"unknown root bundle $path"))
@@ -154,19 +202,10 @@ private[bosatsu] object MixedCompilationSource {
             Root(key, scope, lib.interfaceMap.toMap.transform((_, iface) => Access.Exports(iface)))
           }
       }
-      members = groups.flatMap(_.toList).distinct.sorted.map { pn =>
-        val pack = mixed.localImplementations(pn)
-        // The compiler can omit an unused implicit Predef import. Its
-        // types are still visible to explicitly configured runners.
-        val scope = EntryPoints.forRoot(
-          PackageMap.fromIterable(List(pack, PackageMap.predefCompiled)),
-          pack.imports.collect { case imp if !imp.pack.name.isPredef => imp.pack }
-        )
-        Root[ScopeKey](LooseMember(pn), scope, SortedMap(pn -> Access.Discover))
-      }
+      members = groups.flatMap(_.toList).distinct.sorted.map(memberRoot)
       roots <- NonEmptyList.fromList(members ::: imported)
         .toRight(CliException.Basic("expected at least one --root-bundle or --root-library"))
-    } yield roots
+    } yield (new MixedCompilationNamespace(mixed, packages, resolution, None), roots)
   }
 
   private def packageScopes[P](mixed: LocalRuntime.CheckedMixed[P]): Packages = {

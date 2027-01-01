@@ -34,8 +34,8 @@ private[bosatsu] object EmitBundleCommand {
           for {
             data <- graph.load(platform, Nil, out, verifyCoreSources = false)
             (loaded, _) = data
-            roots <- moduleIOMonad.fromEither(MixedCompilationSource.bundleRoots(loaded, bundles, libraries))
-            ns = MixedCompilationSource.compilationSource[P].namespace(loaded.checked)
+            inputs <- moduleIOMonad.fromEither(MixedCompilationSource.bundleInputs(loaded, bundles, libraries))
+            (ns, roots) = inputs
             files <- MatchlessTranspiler.renderRoots(ns, args, roots)
           } yield Output.TranspileOut(files)
         }

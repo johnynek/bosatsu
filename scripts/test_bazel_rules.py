@@ -1761,8 +1761,12 @@ def bundle_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
         check(text.count("(origin :predef ") == 1 and "//imports:" not in text and "bazel-out/" not in text,
               "the bundle should use one compiler Predef and no Bazel labels or paths")
         data = json.loads(projected)
-        check(data["tests"]["$vec"] == [] and [m[3] for m in data["mains"]["$vec"]] == ["job", "nightly"],
+        check(data["tests"]["$vec"] == [] and [m[3] for m in data["mains"]["$vec"]] == ["boxed", "nightly"],
               "empty test_types or per-group main type discovery failed")
+        jobs = next(o for o in data["origins"]["$vec"] if o[1] == {"$str": "Demo/Jobs"})
+        common = {"$vec": [{"$str": "common"}, {"$str": "1.0.0"}]}
+        check([{"$str": "Common/Util"}, common] in jobs[jobs.index({"$kw": "deps"}) + 1]["$map"],
+              "the boxed main lost the type provider exposed by Public/Child")
         if strategy == "worker":
             inputs = ws.action_inputs("//imports:app_bundle", BUNDLE)
             for suffix in ("jobs.bosatsu_package", "other.bosatsu_package", ".bosatsu_lib"):
