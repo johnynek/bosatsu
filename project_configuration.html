@@ -258,6 +258,7 @@ Try
 <h3><a href="#entry-point-and-documentation" name="entry-point-and-documentation" class="anchor"><span class="anchor-link"></span></a>Entry point and documentation</h3>
 <ul>
   <li><code>default_main</code> optionally names a package, for example <code>&quot;App/Main&quot;</code>.  <code>build --main_pack</code> overrides it. <code>eval</code> still requires <code>--main</code>.</li>
+  <li><code>main_types</code> and <code>test_types</code> optionally list the input types of your  runners in priority order. Each is an array of fully qualified type  strings, for example <code>[&quot;exists e, a. MyLib/Work::Work[e, a]&quot;]</code>. The  <a href="cli.html#write-a-matchless-bundle">bundle options</a> override each list  independently. An empty test list disables discovery. An empty main list  leaves bundle mains unrestricted.  Native <code>build</code> and <code>test</code> require a compatible built-in runner for each  selected entry. Use a bundle to supply your own runner.</li>
   <li><code>doc_base_url</code> optionally gives the published API documentation root,  for example <code>&quot;https://example.com/api/&quot;</code>. This lets consumers generate  links to your package pages. They can use <code>doc --remote_doc_links_html</code>  to link to rendered HTML pages.</li>
 </ul>
 <h3><a href="#release-history" name="release-history" class="anchor"><span class="anchor-link"></span></a>Release history</h3>

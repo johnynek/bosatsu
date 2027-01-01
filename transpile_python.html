@@ -169,6 +169,17 @@ Try
 </ul>
 </details>
 </nav>
+<nav class="outline" aria-label="On this page">
+<details open>
+<summary>On this page</summary>
+<ul>
+  <li><a href="transpile_python.html#compiling-to-python" class="header">Compiling to Python</a>
+  <ul>
+    <li><a href="transpile_python.html#choose-an-evaluator" class="header">Choose an evaluator</a></li>
+  </ul></li>
+</ul>
+</details>
+</nav>
 <main id="docs" tabindex="-1">
 <nav class="breadcrumbs" aria-label="Breadcrumb"><ul>
   <li><a href="index.html">Bosatsu Documentation</a></li>
@@ -182,6 +193,14 @@ Try
 <pre class="prettyprint"><code class="language-sh">./bosatsu tool transpile --input_dir test_workspace/ python --outdir pyout
 </code></pre>
 <p>Then in the pyout directory we will find one Python file for each Bosatsu package.</p>
+<h2><a href="#choose-an-evaluator" name="choose-an-evaluator" class="anchor"><span class="anchor-link"></span></a>Choose an evaluator</h2>
+<p>Pass <code>--evaluators path</code> after <code>python</code> to specify how to run the main value of each package. The file maps fully qualified types to Python functions.</p>
+<pre class="prettyprint"><code class="nocode">{
+  MyLib/Work::Work[Bosatsu/Predef::String, Bosatsu/Predef::Int]: Host.run_int,
+  exists e, a. MyLib/Work::Work[e, a]: Host.run
+}
+</code></pre>
+<p>The compiler selects the last binding whose type is a subtype of any entry. The first matching evaluator in file and declaration order wins. Here the more specific runner comes first. Reversing the entries would send every <code>Work</code> value to <code>Host.run</code>.</p>
 </article>
 <footer>
 <a href="https://github.com/johnynek/bosatsu/tree/main/docs/src/main/paradox/transpile_python.md">Page source</a>
