@@ -1,11 +1,12 @@
 package dev.bosatsu.codegen.clang
 
 import dev.bosatsu.matchless.ApplyArgs.{applyArgs, recoverTopLevelLambda}
-import dev.bosatsu.matchless.Expr.{canonicalLambda, hasSideEffect, isIdentity}
+import dev.bosatsu.matchless.Expr.{hasSideEffect, isIdentity}
 import dev.bosatsu.matchless.{IntLoop, SplitProducts, StringLoop, StringWindow}
 import ProductValues.Worker
 import dev.bosatsu.matchless
-import cats.{Eval, Functor, Monad, Order, Show, Traverse}
+import cats.{Eval, Functor, Hash, Monad, Show, Traverse}
+import cats.collections.HashMap
 import cats.data.{StateT, EitherT, NonEmptyList, Chain}
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
@@ -621,7 +622,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       // use, and return the expression that reads it.
       def staticLiteral(lit: Lit)(build: T[Code.ValueLike]): T[Code.ValueLike]
 
-      def cachedIdent(key: Expr[K])(value: => T[Code.Ident]): T[Code.Ident]
+      def cachedIdent(fn: Lambda[K])(value: => T[Code.Ident]): T[Code.Ident]
 
       /////////////////////////////////////////
       // the below are independent of the environment implementation
@@ -630,13 +631,22 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       // This name has to be impossible to give out for any other purpose
       val slotsArgName: Code.Ident = Code.Ident("bsts_c_slots")
 
-      def bindAll[A](nel: NonEmptyList[Bindable])(in: T[A]): T[A] =
-        bind(nel.head, directFn = None) {
-          NonEmptyList.fromList(nel.tail) match {
-            case None       => in
-            case Some(rest) => bindAll(rest)(in)
+      // Save each parameter's C name before the next binding can shadow it.
+      def bindParams[A](args: NonEmptyList[Bindable])(
+          in: List[Code.Param] => T[A]
+      ): T[A] = {
+        def loop(rest: List[Bindable], rev: List[Code.Param]): T[A] =
+          rest match {
+            case Nil => in(rev.reverse)
+            case arg :: tail =>
+              bind(arg, directFn = None) {
+                getBinding(arg).flatMap { id =>
+                  loop(tail, Code.Param(Code.TypeIdent.BValue, id) :: rev)
+                }
+              }
           }
-        }
+        loop(args.toList, Nil)
+      }
 
       def equalsChar(expr: Code.Expression, codePoint: Int): Code.Expression =
         RuntimeIdent("bsts_char_code_point_from_value")(expr) =:=
@@ -1061,21 +1071,19 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
 
       def boxFn(ident: Code.Ident, arity: Int): T[Code.Expression]
 
-      def liftedFnName(lambda: Lambda[K]): T[Code.Ident] = {
-        val fn = canonicalLambda(lambda)
-        val nameSuffix = fn.recursiveName match {
-          case None    => ""
-          case Some(n) => Idents.escape("_", n.sourceCodeRepr)
-        }
-        val prefix = if (fn.captures.isEmpty) "lambda" else "closure"
+      def liftedFnName(fn: Lambda[K]): T[Code.Ident] =
         cachedIdent(fn) {
+          val nameSuffix = fn.recursiveName match {
+            case None    => ""
+            case Some(n) => Idents.escape("_", n.sourceCodeRepr)
+          }
+          val prefix = if (fn.captures.isEmpty) "lambda" else "closure"
           for {
             ident <- newTopName(prefix + nameSuffix)
             stmt <- fnStatement(ident, fn, None)
             _ <- appendStatement(stmt)
           } yield ident
         }
-      }
 
       // We have to lift functions to the top level and not
       // create any nesting
@@ -1924,7 +1932,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       ): T[Code.Statement] =
         inFnStatement(fn match {
           case Lambda(captures, name, args, expr) =>
-            // Both branches build a computation that runs inside bindAll
+            // Both branches build a computation that runs inside bindParams
             // below. The worker reuses this lambda's parameters, and each
             // handleLet can shadow them just as in the ordinary body.
             val value = worker match {
@@ -1937,48 +1945,37 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   handleLet(n, rhs, in)
                 }
             }
-            val body = value.map(Code.returnValue(_))
-            val body1 = name match {
-              case None      => body
-              case Some(rec) =>
-                recursiveName(
-                  fnName,
-                  rec,
-                  isClosure = captures.nonEmpty,
-                  arity = fn.arity
-                )(body)
-            }
-
-            bindAll(args) {
-              for {
-                argParams <- args.traverse { b =>
-                  getBinding(b).map(i => Code.Param(Code.TypeIdent.BValue, i))
-                }
-                fnBody <- body1
-                allArgs =
+            val statement = bindParams(args) { argParams =>
+              value.map { result =>
+                val allArgs =
                   if (captures.isEmpty) argParams
-                  else {
-                    Code.Param(
-                      Code.TypeIdent.BValue.ptr,
-                      slotsArgName
-                    ) :: argParams
-                  }
-              } yield {
+                  else Code.Param(Code.TypeIdent.BValue.ptr, slotsArgName) :: argParams
                 // Nothing outside this file calls generated functions.
                 def declare(id: Code.Ident, tpe: TypeIdent) =
                   Code.DeclareFn(
                     Code.Attr.Static :: Nil,
                     tpe,
                     id,
-                    allArgs.toList,
-                    Some(Code.block(fnBody))
+                    allArgs,
+                    Some(Code.block(Code.returnValue(result)))
                   )
                 worker match {
                   case None => declare(fnName, TypeIdent.BValue)
                   case Some(w) =>
-                    declare(w.name, w.layout.tpe) + w.wrapper(allArgs.toList)
+                    declare(w.name, w.layout.tpe) + w.wrapper(allArgs)
                 }
               }
+            }
+            // As in ToValue and Alpha, parameters shadow the recursive name.
+            name match {
+              case None => statement
+              case Some(rec) =>
+                recursiveName(
+                  fnName,
+                  rec,
+                  isClosure = captures.nonEmpty,
+                  arity = fn.arity
+                )(statement)
             }
         })
 
@@ -2126,6 +2123,37 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               calls: VectorMap[Code.Expression, Code.Ident]
           )
 
+          // Namespace equality comes from its ordering. Give equivalent
+          // origins the same hash even if their JVM hash codes differ.
+          private lazy val alpha = {
+            val origins =
+              SortedMap.from(ns.compiled.keysIterator.zipWithIndex)(using ns.keyOrder)
+            given Hash[K] with {
+              def eqv(x: K, y: K): Boolean = ns.keyOrder.equiv(x, y)
+              def hash(k: K): Int = origins.getOrElse(k, -1)
+            }
+            Alpha.exprHash[K]
+          }
+
+          // The lifted code reads slots. Each allocation in innerFn supplies
+          // its own values. Keep the count and abstract only this lambda's
+          // captures, since nested captures are part of the code being emitted.
+          final class LiftedKey(fn: Lambda[K]) {
+            val slots = fn.captures.length
+            val code = if (slots == 0) fn else fn.copy(captures = Nil)
+            // Lookup and insertion must not both walk the entire body.
+            val hash = 31 * alpha.hash(code) + slots
+          }
+
+          object LiftedKey {
+            val identity = new LiftedKey(Expr.Identity)
+            given Hash[LiftedKey] with {
+              def hash(key: LiftedKey): Int = key.hash
+              def eqv(a: LiftedKey, b: LiftedKey): Boolean =
+                a.slots == b.slots && alpha.eqv(a.code, b.code)
+            }
+          }
+
           case class State(
               allValues: AllValues,
               externals: ExternalResolver,
@@ -2140,7 +2168,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               nativeInts: Map[Code.Ident, T[Code.ValueLike]],
               proofsLeft: Int,
               counter: Long,
-              identCache: SortedMap[Expr[K], Code.Ident],
+              identCache: HashMap[LiftedKey, Code.Ident],
               staticFunctions: Map[Code.Ident, Code.Ident],
               staticStringCache: Map[List[Int], Code.Ident],
               // the function that reads each allocated literal
@@ -2175,7 +2203,6 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
               val defaultIncludes =
                 List(Code.Include.quote("bosatsu_runtime.h"))
 
-              val keyOrder = Order.fromOrdering(using ns.keyOrder)
               State(
                 allValues,
                 externals,
@@ -2190,7 +2217,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                 Map.empty,
                 if (specializeIntLoops) IntLoop.compilationBudget else 0,
                 0L,
-                SortedMap.empty(using Expr.exprOrder[K](using keyOrder).toOrdering),
+                HashMap.empty[LiftedKey, Code.Ident],
                 Map.empty,
                 Map.empty,
                 Map.empty
@@ -2415,7 +2442,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                         if fn.captures.isEmpty =>
                       // Identity aliases also share the same static closure.
                       val target =
-                        if (isIdentity(fn)) state.identCache.getOrElse(Expr.Identity, ident)
+                        if (isIdentity(fn)) state.identCache.getOrElse(LiftedKey.identity, ident)
                         else ident
                       // A lifted callback can call the enclosing definition
                       // by its global name before its body is emitted. Local
@@ -2814,9 +2841,10 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
             }
 
           def cachedIdent(
-              key: Expr[K]
+              fn: Lambda[K]
           )(value: => T[Code.Ident]): T[Code.Ident] =
             StateT { s =>
+              val key = new LiftedKey(fn)
               s.identCache.get(key) match {
                 case Some(ident) => result(s, ident)
                 case None        =>
