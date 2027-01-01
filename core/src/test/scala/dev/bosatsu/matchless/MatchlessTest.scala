@@ -6316,6 +6316,178 @@ ${tmpLines}
     assertEquals(countGlobalCallsInLoops(inLoop, helperPack, slowName), 0)
   }
 
+  test("a closure that no pass of a loop changes is created in front of the loop") {
+    val pack = PackageName.parts("Matchless", "Loop", "Closure")
+    val source =
+      """package Matchless/Loop/Closure
+        |
+        |export stored, stored_items, passed, mapped, nested, at_exit, folded, head_let
+        |
+        |# Not a tail call, so it is not inlined, and `fn` stays a value in it.
+        |def apply_sum(fn: Int -> Int, xs: List[Int]) -> Int:
+        |  recur xs:
+        |    case []: 0
+        |    case [h, *t]: apply_sum(fn, t).add(fn(h))
+        |
+        |# `fn` is used once, so the typed inliner writes the lambda at that
+        |# use, which is in the loop.
+        |def stored(items: List[Int], y: Int) -> List[Int -> Int]:
+        |  fn = x -> x.add(y)
+        |  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+        |    loop items:
+        |      case []: acc
+        |      case [_, *t]: go(t, [fn, *acc])
+        |  go(items, [])
+        |
+        |# A closure of each pass: it captures the item.
+        |def stored_items(items: List[Int], y: Int) -> List[Int -> Int]:
+        |  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+        |    loop items:
+        |      case []: acc
+        |      case [h, *t]: go(t, [x -> x.add(y).add(h), *acc])
+        |  go(items, [])
+        |
+        |def passed(rows: List[List[Int]], y: Int) -> Int:
+        |  fn = x -> x.mul(y)
+        |  def go(rows: List[List[Int]], acc: Int) -> Int:
+        |    loop rows:
+        |      case []: acc
+        |      case [h, *t]: go(t, acc.add(apply_sum(fn, h)))
+        |  go(rows, 0)
+        |
+        |# The loop is the one of map_List, and the source has the lambda in
+        |# the function that each pass calls.
+        |def mapped(rows: List[List[Int]], y: Int) -> List[Int]:
+        |  rows.map_List(h -> apply_sum(x -> x.mul(y), h))
+        |
+        |# The first lambda of `each` changes in neither loop, and the second
+        |# one in the outer loop, which binds `base`.
+        |def nested(rows: List[List[Int]], y: Int) -> Int:
+        |  def go(rows: List[List[Int]], acc: Int) -> Int:
+        |    loop rows:
+        |      case []: acc
+        |      case [row, *t]:
+        |        base = apply_sum(x -> x, row)
+        |        def each(items: List[Int], acc: Int) -> Int:
+        |          loop items:
+        |            case []: acc
+        |            case [h, *rest]:
+        |              each(rest, acc.add(apply_sum(x -> x.add(y), [h])).add(apply_sum(x -> x.add(base), [h])))
+        |        go(t, each(row, acc))
+        |  go(rows, 0)
+        |
+        |# The pass that ends the loop creates this one, so a run creates one.
+        |def at_exit(items: List[Int], y: Int) -> Int -> Int:
+        |  def go(items: List[Int], acc: Int) -> Int -> Int:
+        |    loop items:
+        |      case []: x -> x.add(acc).add(y)
+        |      case [h, *t]: go(t, acc.add(h))
+        |  go(items, 0)
+        |
+        |# `k` is the same on every pass, so HoistInvariantLoopLets computes it
+        |# in front of the loop, between the writes of the loop's cells. The
+        |# closure reads `k`, so it is created after it.
+        |def head_let(items: List[Int], y: Int) -> Int:
+        |  def go(items: List[Int], acc: Int) -> Int:
+        |    k = apply_sum(x -> x, [y, y])
+        |    loop items:
+        |      case []: acc.add(k)
+        |      case [h, *t]: go(t, acc.add(apply_sum(x -> x.add(k), [h])))
+        |  go(items, 0)
+        |
+        |# Global inlining copies foldl_List here and reduces each call of the
+        |# lambda, which it can do for a lambda written as the argument.
+        |def folded(rows: List[List[Int]], y: Int) -> Int:
+        |  fn = (acc, x) -> acc.add(x.mul(y))
+        |  def go(rows: List[List[Int]], acc: Int) -> Int:
+        |    loop rows:
+        |      case []: acc
+        |      case [h, *t]: go(t, h.foldl_List(acc, fn))
+        |  go(rows, 0)
+        |""".stripMargin
+
+    checkMatchlessAroundGlobalInlining(NonEmptyList.one(source)) { (local, inlined) =>
+      // The closures with captures of a definition, and those of them
+      // that are written where a loop creates one on each pass.
+      def closures(
+          compiled: Map[PackageName, List[(Bindable, Matchless.Expr[Unit])]],
+          name: String
+      ): (Int, Int) = {
+        val expr = compiled(pack).toMap.apply(Identifier.Name(name))
+        assert(Expr.containsWhileExpr(expr) || (name == "mapped"), name)
+        (countLambdasWithCaptures(expr), HoistLoopClosuresTest.closuresCreatedInLoops(expr))
+      }
+
+      List("stored", "passed", "mapped", "head_let").foreach { name =>
+        assertEquals(closures(inlined, name), (1, 0), name)
+      }
+      assertEquals(closures(inlined, "stored_items"), (1, 1))
+      // The one that reads `base` is in front of the inner loop, which is
+      // in the outer one.
+      assertEquals(closures(inlined, "nested"), (2, 1))
+      assertEquals(closures(inlined, "at_exit"), (1, 1))
+      // Nothing is left to create. Moving the lambda before inlining, or
+      // keeping it bound in the typed tree, would leave a closure here
+      // that foldl_List calls through a pointer.
+      assertEquals(closures(inlined, "folded"), (0, 0))
+      assertEquals(
+        containsGlobal(
+          inlined(pack).toMap.apply(Identifier.Name("folded")),
+          PackageName.PredefName,
+          Identifier.Name("foldl_List")
+        ),
+        false
+      )
+
+      // Without global inlining the final form is the one of the local
+      // passes, and the same holds of it. map_List and foldl_List stay
+      // calls there, so `mapped` has no loop and `folded` keeps a closure.
+      List("stored", "passed", "folded", "head_let").foreach { name =>
+        assertEquals(closures(local, name), (1, 0), name)
+      }
+      assertEquals(closures(local, "stored_items"), (1, 1))
+      assertEquals(closures(local, "nested"), (2, 1))
+      assertEquals(closures(local, "at_exit"), (1, 1))
+      assertEquals(closures(local, "mapped"), (2, 0))
+    }
+  }
+
+  test("hoist-invariant-loop-lets switches off the closures moved in front of loops") {
+    val pack = PackageName.parts("Matchless", "Loop", "Off")
+    val pm = typeCheckSources(
+      NonEmptyList.one(
+        """package Matchless/Loop/Off
+          |
+          |export stored
+          |
+          |def stored(items: List[Int], y: Int) -> List[Int -> Int]:
+          |  fn = x -> x.add(y)
+          |  def go(items: List[Int], acc: List[Int -> Int]) -> List[Int -> Int]:
+          |    loop items:
+          |      case []: acc
+          |      case [_, *t]: go(t, [fn, *acc])
+          |  go(items, [])
+          |""".stripMargin
+      )
+    )
+
+    Par.withEC {
+      val namespace = CompilationSource.namespace(pm)
+      def createdInLoops(options: LocalPassOptions, inlining: Boolean): Int = {
+        val compiled = namespace.compiledWithMatchlessOptions(options, inlining)(())
+        HoistLoopClosuresTest.closuresCreatedInLoops(
+          compiled(pack).toMap.apply(Identifier.Name("stored"))
+        )
+      }
+      val off = LocalPassOptions(Set(LocalPass.ReuseConstructors))
+
+      List(true, false).foreach { inlining =>
+        assertEquals(createdInLoops(LocalPassOptions.Default, inlining), 0)
+        assertEquals(createdInLoops(off, inlining), 1)
+      }
+    }
+  }
+
   test("optimized Matchless expands tiny capture-free helper references generically") {
     val helperPack = PackageName.parts("Helper", "Ref")
     val callerPack = PackageName.parts("Caller", "Ref")
