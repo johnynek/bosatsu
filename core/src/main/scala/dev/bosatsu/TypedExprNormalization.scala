@@ -2505,6 +2505,27 @@ object TypedExprNormalization {
                         }
                         // we don't want to inline a value that is itself a function call
                         // inside of lambdas
+                        //
+                        // A simple value goes through `substitute`, which
+                        // enters the bodies of loops and of lambdas. For a
+                        // lambda with free variables that can move the
+                        // creation of a closure into a loop: bound in
+                        // front of the loop and used once, inside it, the
+                        // lambda is written at that use, where every pass
+                        // creates the closure. That is left as it is here.
+                        // matchless.HoistLoopClosures moves the closure
+                        // back in front of the loop once inlining is done.
+                        //
+                        // Keeping such a lambda bound here instead was
+                        // tried, and it costs the inlining of the function
+                        // that the lambda is passed to: Matchless reduces
+                        // the calls of a lambda that is written as an
+                        // argument, and not those of a local bound to one.
+                        // digits_n of test_workspace/Parser.bosatsu is the
+                        // example. Its step function is used once, inside
+                        // a lambda, as an argument of recur_max. With the
+                        // binding kept, recur_max stays a call, which
+                        // calls the step through a pointer for each digit.
                         val inlined =
                           if (!shouldInline) None
                           else if (isSimp) Some(substitute(arg, ex2, in1))
