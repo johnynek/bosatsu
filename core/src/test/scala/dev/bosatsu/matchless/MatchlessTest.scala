@@ -6005,6 +6005,299 @@ ${tmpLines}
     }
   }
 
+  // How many calls of the global `name` of `pack` are inside a loop of
+  // `expr`. A call inside two nested loops counts twice.
+  private def countGlobalCallsInLoops(
+      expr: Matchless.Expr[Unit],
+      pack: PackageName,
+      name: Bindable
+  ): Int =
+    ExprTraversal.foldNodes(expr, 0) {
+      case (count, loop @ Matchless.WhileExpr(_, _, _)) =>
+        count + countGlobalCalls(loop, pack, name)
+      case (count, _) => count
+    }
+
+  test("a call computes its argument once when the callee's loop reads it") {
+    val pack = PackageName.parts("Matchless", "Loop", "Arg")
+    val slow = Identifier.Name("slow")
+    val addEach = Identifier.Name("add_each")
+
+    checkOptimizedMatchlessPackage(
+      """package Matchless/Loop/Arg
+        |
+        |export caller, repeated
+        |
+        |# Recursive, so it is not inlined: the call stays a call.
+        |def slow(cfgs: List[Int]) -> Int:
+        |  recur cfgs:
+        |    case []: 0
+        |    case [h, *t]: slow(t).add(h)
+        |
+        |def add_each(items: List[Int], extra: Int) -> Int:
+        |  items.foldl_List(0, (acc, item) -> acc.add(item).add(extra))
+        |
+        |def caller(tail: List[Int], cfgs: List[Int]) -> Int:
+        |  add_each(tail, slow(cfgs))
+        |
+        |# replicate_List reads its item on every pass of its loop.
+        |def repeated(cfgs: List[Int], count: Int) -> List[Int]:
+        |  replicate_List(slow(cfgs), count)
+        |""".stripMargin
+    ) { compiled =>
+      val byName = compiled(pack).toMap
+      val caller = byName(Identifier.Name("caller"))
+      val repeated = byName(Identifier.Name("repeated"))
+
+      // add_each reads `extra` on every pass that has an item.
+      assert(Expr.containsWhileExpr(byName(addEach)))
+
+      // Both callees are inlined, so each caller has the loop, with
+      // `slow(cfgs)` in front of it.
+      assertEquals(containsGlobal(caller, pack, addEach), false)
+      assert(Expr.containsWhileExpr(caller))
+      assertEquals(countGlobalCalls(caller, pack, slow), 1)
+      assertEquals(countGlobalCallsInLoops(caller, pack, slow), 0)
+
+      assert(Expr.containsWhileExpr(repeated))
+      assertEquals(countGlobalCalls(repeated, pack, slow), 1)
+      assertEquals(countGlobalCallsInLoops(repeated, pack, slow), 0)
+    }
+  }
+
+  test("an inlined call computes its argument once, before the callee's loop") {
+    val lib = PackageName.parts("Matchless", "Loop", "Lib")
+    val use = PackageName.parts("Matchless", "Loop", "Use")
+    val slow = Identifier.Name("slow")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        """package Matchless/Loop/Lib
+          |
+          |export each, slow
+          |
+          |# Recursive, so it is not inlined: the call stays a call.
+          |def slow(cfgs: List[Int]) -> Int:
+          |  recur cfgs:
+          |    case []: 0
+          |    case [h, *t]: slow(t).add(h)
+          |
+          |# Calls `fn` and reads `extra` on every pass of its loop.
+          |def each(xs: List[Int], fn: Int -> Int, extra: Int) -> Int:
+          |  def go(xs: List[Int], acc: Int) -> Int:
+          |    loop xs:
+          |      case []: acc
+          |      case [h, *t]: go(t, acc.add(fn(h).add(extra)))
+          |  go(xs, 0)
+          |""".stripMargin,
+        """package Matchless/Loop/Use
+          |
+          |from Matchless/Loop/Lib import each, slow
+          |
+          |export caller
+          |
+          |def caller(tail: List[Int], cfgs: List[Int]) -> Int:
+          |  each(tail, x -> x.mul(2), slow(cfgs))
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val caller = compiled(use).toMap.apply(Identifier.Name("caller"))
+
+      // The known function is worth the inlining: the loop is in the caller.
+      assertEquals(containsGlobal(caller, lib, Identifier.Name("each")), false)
+      assert(Expr.containsWhileExpr(caller))
+
+      assertEquals(countGlobalCalls(caller, lib, slow), 1)
+      assertEquals(countGlobalCallsInLoops(caller, lib, slow), 0)
+    }
+  }
+
+  test("the evaluator runs an argument once when an inlined loop reads it") {
+    val pack = PackageName.parts("Matchless", "Eval", "Arg")
+    val tick = Identifier.Name("tick")
+
+    checkOptimizedMatchlessPackage(
+      """package Matchless/Eval/Arg
+        |
+        |export caller, repeated
+        |
+        |# The test counts its calls.
+        |external def tick(x: Int) -> Int
+        |
+        |def add_each(items: List[Int], extra: Int) -> Int:
+        |  items.foldl_List(0, (acc, item) -> acc.add(item).add(extra))
+        |
+        |def caller(tail: List[Int], n: Int) -> Int:
+        |  add_each(tail, tick(n))
+        |
+        |# replicate_List reads its item on every pass of its loop.
+        |def repeated(n: Int, count: Int) -> List[Int]:
+        |  replicate_List(tick(n), count)
+        |""".stripMargin
+    ) { compiled =>
+      val byName = compiled(pack).toMap
+      val names = List("caller", "repeated").map(Identifier.Name(_))
+
+      // This is the Matchless that C and Python are generated from, with
+      // both callees inlined. The evaluator is run on it directly, so the
+      // test does not depend on how much LibraryEvaluation inlines.
+      names.foreach { name =>
+        assert(Expr.containsWhileExpr(byName(name)), name.asString)
+        assertEquals(countGlobalCalls(byName(name), pack, tick), 1)
+      }
+
+      var ticks = 0
+      val fns = ToValue
+        .traverse(names.map(byName(_))) { (_, p, ident) =>
+          (p, ident) match {
+            case (`pack`, `tick`) =>
+              Eval.now(Value.FnValue.fn1 { n =>
+                ticks += 1
+                n
+              })
+            case (_, b: Bindable) =>
+              // No external that this resolves reads the type.
+              Predef.jvmExternals.toMap.get((p, b)) match {
+                case Some(ext) => Eval.now(ext.call(rankn.Type.IntType))
+                case None      => Eval.now(fail(s"unexpected global: $p.$ident"))
+              }
+            case _ =>
+              Eval.now(fail(s"unexpected global: $p.$ident"))
+          }
+        }
+        .map(_.value.asFn)
+      val caller = fns(0)
+      val repeated = fns(1)
+      def ints(items: Int*): Value = Value.VList(items.toList.map(Value.VInt(_)))
+
+      // One evaluation for each call, whatever the number of passes: the
+      // call evaluates the argument before a loop that makes no pass too.
+      List(
+        (() => caller(ints(1, 2, 3), Value.VInt(5)), Value.VInt(21)),
+        (() => caller(ints(), Value.VInt(5)), Value.VInt(0)),
+        (() => repeated(Value.VInt(5), Value.VInt(3)), ints(5, 5, 5)),
+        (() => repeated(Value.VInt(5), Value.VInt(0)), ints())
+      ).foreach { case (run, expected) =>
+        ticks = 0
+        assertEquals(run(), expected)
+        assertEquals(ticks, 1)
+      }
+    }
+  }
+
+  test("an inlined call computes once an argument that one path reads twice") {
+    val lib = PackageName.parts("Matchless", "Twice", "Lib")
+    val use = PackageName.parts("Matchless", "Twice", "Use")
+    val slow = Identifier.Name("slow")
+
+    checkOptimizedMatchlessPackages(
+      NonEmptyList.of(
+        """package Matchless/Twice/Lib
+          |
+          |export twice, slow, Mode()
+          |
+          |enum Mode: Sum, Zero
+          |
+          |# Recursive, so it is not inlined: the call stays a call.
+          |def slow(cfgs: List[Int]) -> Int:
+          |  recur cfgs:
+          |    case []: 0
+          |    case [h, *t]: slow(t).add(h)
+          |
+          |def twice(mode: Mode, x: Int) -> Int:
+          |  match mode:
+          |    case Sum: x.add(x)
+          |    case Zero: 0
+          |""".stripMargin,
+        """package Matchless/Twice/Use
+          |
+          |from Matchless/Twice/Lib import twice, slow, Sum, Zero
+          |
+          |export both, neither
+          |
+          |def both(cfgs: List[Int]) -> Int:
+          |  twice(Sum, slow(cfgs))
+          |
+          |def neither(cfgs: List[Int]) -> Int:
+          |  twice(Zero, slow(cfgs))
+          |""".stripMargin
+      )
+    ) { compiled =>
+      val byName = compiled(use).toMap
+      val both = byName(Identifier.Name("both"))
+
+      // The known mode is worth the inlining, and leaves the one branch.
+      assertEquals(containsGlobal(both, lib, Identifier.Name("twice")), false)
+      assertEquals(countGlobalCalls(both, lib, slow), 1)
+
+      // A branch that does not read the argument still drops it.
+      assertEquals(byName(Identifier.Name("neither")), ml"(fn [cfgs] 0)")
+    }
+  }
+
+  test("GlobalInlining leaves a computed argument in a branch, and puts it in front of a loop") {
+    val helperPack = PackageName.parts("Helper", "Loop")
+    val callerPack = PackageName.parts("Caller", "Loop")
+    val branchName = Identifier.Name("in_branch")
+    val loopName = Identifier.Name("in_loop")
+    val slowName = Identifier.Name("slow")
+
+    // Both read `extra` in the one branch that needs it, and both are
+    // inlined for the argument that the other branch skips. The second has
+    // the branch in a loop, which would compute the argument on each pass.
+    val branchExpr =
+      ml"(fn [xs extra] (if (variant? xs 0 [0 2]) 0 (Helper.Loop/consume xs extra)))"
+    val loopExpr = ml"""
+      (fn [xs extra]
+        (let-mut [!0]
+          (do
+            (while true
+              (if (variant? xs 0 [0 2]) 0 (Helper.Loop/consume xs extra)))
+            !0)))
+    """
+    def callerOf(helper: Bindable): (Bindable, Matchless.Expr[Unit]) = {
+      val fn = Matchless.Global((), helperPack, helper)
+      (helper, ml"(fn [xs cfgs] ($fn xs (Helper.Loop/slow cfgs)))")
+    }
+
+    val rawCompiled =
+      SortedMap(
+        () -> Map(
+          helperPack -> List((branchName, branchExpr), (loopName, loopExpr)),
+          callerPack -> List(callerOf(branchName), callerOf(loopName))
+        )
+      )
+    val topoSort =
+      Toposort.sort(List(((), helperPack), ((), callerPack))) { case (_, pack) =>
+        if (pack == callerPack) List(((), helperPack)) else Nil
+      }
+
+    val optimized =
+      Par.withEC {
+        GlobalInlining.optimize(
+          rawCompiled,
+          topoSort,
+          (_, _) => (),
+          Matchless.LocalPassOptions.Default
+        )
+      }
+    val callers = optimized(())(callerPack).toMap
+
+    assertEquals(
+      callers(branchName),
+      ml"""
+        (fn [xs cfgs]
+          (if (variant? xs 0 [0 2]) 0 (Helper.Loop/consume xs (Helper.Loop/slow cfgs))))
+      """
+    )
+
+    val inLoop = callers(loopName)
+    assertEquals(containsGlobal(inLoop, helperPack, loopName), false)
+    assert(Expr.containsWhileExpr(inLoop))
+    assertEquals(countGlobalCalls(inLoop, helperPack, slowName), 1)
+    assertEquals(countGlobalCallsInLoops(inLoop, helperPack, slowName), 0)
+  }
+
   test("optimized Matchless expands tiny capture-free helper references generically") {
     val helperPack = PackageName.parts("Helper", "Ref")
     val callerPack = PackageName.parts("Caller", "Ref")
