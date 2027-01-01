@@ -224,6 +224,12 @@ part of it. Any function with such a type does the same. A function written
 for one type, `Lazy[Tree] -> Tree`, does not: its type does not say where the
 tree it returns came from.
 
+`Lazy` and `Eval` here are the types of the core library's `Bosatsu/Lazy` and
+`Bosatsu/Eval`. Their declarations do not show the checker that a value taken
+out of one is a part of it, so it knows these two types by name. The compiler
+rejects a package with one of these names that declares the type differently
+from the core library.
+
 ### Function Fields
 
 A field of type `Int -> Tree` can compute a different child for each

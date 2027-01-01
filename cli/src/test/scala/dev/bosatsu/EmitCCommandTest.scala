@@ -2289,6 +2289,51 @@ class EmitCCommandTest extends FileCommandFixtures {
     }
   }
 
+  // The recursion check trusts the type Bosatsu/Lazy::Lazy by name, so a
+  // struct with that name must be rejected.
+  private val fakeLazy =
+    "package Bosatsu/Lazy\nexport Lazy()\n" +
+      "struct Lazy[e, c](send: (c, e -> Int) -> Int)\n"
+  private val fakeLazyErrors = List(
+    "Bosatsu/Lazy must match the core library",
+    "Lazy must be declared `external type Lazy[a: +*]`"
+  )
+
+  test("compiling a Bosatsu/Lazy that differs from core fails") {
+    withRunner { (root, runner) =>
+      for {
+        _ <- write(root, "Native.bosatsu", fakeLazy)
+        result <- runner.run(root, List("compile-packages", "--packages-out", "native.pkg",
+          "--sig-out", "native.sig", "--src", "Native.bosatsu"))
+        _ = failure(result)
+        _ = fakeLazyErrors.foreach(msg => assert(result.stderr.contains(msg), result.stderr))
+      } yield ()
+    }
+  }
+
+  test("emitting from a bundle with a Bosatsu/Lazy that differs from core fails") {
+    withRunner { (root, runner) =>
+      // Today's compiler cannot produce this bundle, so rename a compiled one.
+      val renamed = fakeLazy.replace("package Bosatsu/Lazy", "package Fake/Lazy")
+      for {
+        _ <- compile(runner, root, "native", List("Native.bosatsu" -> renamed), Nil)
+        _ <- IO.blocking {
+          val path = root.resolve("native.pkg")
+          val packs = proto.Packages.parseFrom(Files.readAllBytes(path)).packages.map { p =>
+            p.withStrings(p.strings.map(str => if (str == "Fake/Lazy") "Bosatsu/Lazy" else str))
+          }
+          Files.write(path, proto.Packages(packs).toByteArray)
+        }
+        _ <- manifest(root, List("native.pkg"), Nil)
+        result <- emit(runner, root, "native.pkg", "out.c")
+        _ = failure(result)
+        _ = assert(result.stderr.contains("invalid local implementation graph"), result.stderr)
+        _ = fakeLazyErrors.foreach(msg => assert(result.stderr.contains(msg), result.stderr))
+        _ <- IO.blocking(assert(!Files.exists(root.resolve("out.c"))))
+      } yield ()
+    }
+  }
+
   test("literal Int64 conversions select a branch without runtime bindings") {
     withRunner { (root, runner) =>
       val use = """package Client

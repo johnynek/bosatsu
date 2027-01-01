@@ -30,6 +30,7 @@ object PackageCustoms {
   ): ValidatedNec[PackageError, Package.Typed[A]] =
     checkExportsHaveNoPrivateTypes(pack.name, pack.exports) *>
       checkInt64Intrinsics(pack) *>
+      checkRecursionTrustedTypes(pack) *>
       noUselessBinds(pack, None) *>
       allImportsAreUsed(pack)
 
@@ -42,6 +43,17 @@ object PackageCustoms {
       case None           => Validated.unit
       case Some(mismatch) =>
         Validated.invalidNec(PackageError.Int64IntrinsicMismatch(mismatch))
+    }
+
+  // Every package type-checked from source passes through here, in all
+  // compile modes. See RecursionTrustedTypes for the other entry points.
+  private def checkRecursionTrustedTypes[A](
+      pack: Package.Typed[A]
+  ): ValidatedNec[PackageError, Unit] =
+    RecursionTrustedTypes.checkPackage(pack.name, pack.types) match {
+      case None           => Validated.unit
+      case Some(mismatch) =>
+        Validated.invalidNec(PackageError.RecursionTrustedTypeMismatch(mismatch))
     }
 
   private def errorsOf[A](validated: ValidatedNec[PackageError, A]): List[PackageError] =

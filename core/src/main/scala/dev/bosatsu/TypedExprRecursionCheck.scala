@@ -302,12 +302,6 @@ object TypedExprRecursionCheck {
     private val nonEmptyListKnownCtor =
       KnownCtor(PackageName.PredefName, PredefNames.NonEmptyList)
     private val unitCtorName = PredefNames.Unit
-    private val lazyPackageName = ReservedPackage.Lazy.name
-    private val lazyTypeConst =
-      Type.Const.Defined(lazyPackageName, ReservedPackage.Lazy.typeName("Lazy"))
-    private val evalPackageName = ReservedPackage.Eval.name
-    private val evalTypeConst =
-      Type.Const.Defined(evalPackageName, ReservedPackage.Eval.typeName("Eval"))
 
     // As in TypedExprNormalization, source tags don't distinguish values.
     // The same expression can have different values in two scopes, though.
@@ -2037,8 +2031,14 @@ object TypedExprRecursionCheck {
     }
 
     // A trusted primitive that lowers to SMT, by the sort of its result.
+    //
+    // Int arithmetic is exact and Int64 arithmetic keeps the low 64 bits.
+    // Which one a call is comes from the primitive, never from the type of
+    // the call: after a generic helper is inlined that type is the helper's
+    // type variable, and the result of a forwarding def can be an alias.
     enum BuiltinOp derives CanEqual {
       case IntResult(op: IntOp)
+      case Int64Result(op: IntOp)
       case ShiftInt64(op: Shift)
       case Int64ToInt, IntLowBitsToInt64
       case BoolResult(op: BoolOp)
@@ -2090,11 +2090,11 @@ object TypedExprRecursionCheck {
           Int64Intrinsics.get(pack, name).flatMap {
             case Intrinsic.EqInt64  => Some(BuiltinOp.BoolResult(BoolOp.EqInt))
             case Intrinsic.CmpInt64 => Some(BuiltinOp.CmpInt)
-            case Intrinsic.Add => Some(BuiltinOp.IntResult(IntOp.Add))
-            case Intrinsic.Sub => Some(BuiltinOp.IntResult(IntOp.Sub))
-            case Intrinsic.Mul => Some(BuiltinOp.IntResult(IntOp.Mul))
-            case Intrinsic.Div => Some(BuiltinOp.IntResult(IntOp.Div))
-            case Intrinsic.Mod => Some(BuiltinOp.IntResult(IntOp.Mod))
+            case Intrinsic.Add => Some(BuiltinOp.Int64Result(IntOp.Add))
+            case Intrinsic.Sub => Some(BuiltinOp.Int64Result(IntOp.Sub))
+            case Intrinsic.Mul => Some(BuiltinOp.Int64Result(IntOp.Mul))
+            case Intrinsic.Div => Some(BuiltinOp.Int64Result(IntOp.Div))
+            case Intrinsic.Mod => Some(BuiltinOp.Int64Result(IntOp.Mod))
             case Intrinsic.ShiftLeft  => Some(BuiltinOp.ShiftInt64(Shift.Left))
             case Intrinsic.ShiftRight => Some(BuiltinOp.ShiftInt64(Shift.Right))
             case Intrinsic.ShiftRightUnsigned =>
@@ -2494,6 +2494,21 @@ object TypedExprRecursionCheck {
       }
     }
 
+    // The result of `op` on unbounded integers
+    private def exactArithmetic(
+        op: IntOp,
+        left: SmtExpr.IntExpr,
+        right: SmtExpr.IntExpr
+    ): SmtExpr.IntExpr =
+      op match {
+        case IntOp.Add => SmtExpr.Add(Vector(left, right))
+        case IntOp.Sub => SmtExpr.Sub(Vector(left, right))
+        case IntOp.Mul => SmtExpr.Mul(Vector(left, right))
+        // Bosatsu rounds down and defines division by zero.
+        case IntOp.Div => SmtExpr.bosatsuDiv(left, right)
+        case IntOp.Mod => SmtExpr.bosatsuMod(left, right)
+      }
+
     private def lowerIntExpr(
         expr: TypedExpr[Declaration],
         state: SmtBranchState
@@ -2510,20 +2525,13 @@ object TypedExprRecursionCheck {
         case TypedExpr.Local(name, tpe, _) if isIntegerType(tpe) =>
           val (intExpr, state1) = ensureIntLocal(name, tpe, state)
           (Some(intExpr), state1)
-        case TypedExpr.App(fn, args, result, _) =>
+        case TypedExpr.App(fn, args, _, _) =>
           resolvedBuiltinOp(fn, state) match {
             case Some(BuiltinOp.IntResult(op)) =>
+              lowerBinaryInt(args, state)(exactArithmetic(op, _, _))
+            case Some(BuiltinOp.Int64Result(op)) =>
               lowerBinaryInt(args, state) { (left, right) =>
-                val exact = op match {
-                  case IntOp.Add => SmtExpr.Add(Vector(left, right))
-                  case IntOp.Sub => SmtExpr.Sub(Vector(left, right))
-                  case IntOp.Mul => SmtExpr.Mul(Vector(left, right))
-                  // Bosatsu rounds down and defines division by zero.
-                  case IntOp.Div => SmtExpr.bosatsuDiv(left, right)
-                  case IntOp.Mod => SmtExpr.bosatsuMod(left, right)
-                }
-                if (result.sameAs(Type.Int64Type)) Int64Recursion.wrap(exact)
-                else exact
+                Int64Recursion.wrap(exactArithmetic(op, left, right))
               }
             case Some(BuiltinOp.ShiftInt64(shift)) =>
               val (term, st) = lowerBinaryInt(args, state) { (value, count) =>
@@ -3808,10 +3816,15 @@ object TypedExprRecursionCheck {
 
       // A parameter holds parts if all paths to its occurrences are through
       // content. Each field contributes the content parameters it depends on.
+      //
+      // The parameter of the core `Lazy` and of the core `Eval` is content
+      // by what those types do, which their fields do not show. That holds
+      // for the core declarations only. A type that just has one of the
+      // names is read from its fields like any other.
       private def contentRequirements(key: ContentParam): Option[Set[ContentParam]] =
         contentRequirementsCache.getOrElseUpdate(
           key,
-          if ((key.owner == lazyTypeConst) || (key.owner == evalTypeConst))
+          if (RecursionTrustedTypes.trustsContent(key.owner, typeEnv))
             Option.when(key.index == 0)(Set.empty)
           else
             typeEnv.getType(Type.TyConst(key.owner)).flatMap { dt =>

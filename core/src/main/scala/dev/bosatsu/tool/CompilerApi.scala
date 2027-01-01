@@ -221,6 +221,8 @@ object CompilerApi {
         renderedError(ErrorCategory.PackageError, 1, body)
       case e: PackageError.Int64IntrinsicMismatch =>
         renderedError(ErrorCategory.PackageError, e.mismatch.violations.length, body)
+      case e: PackageError.RecursionTrustedTypeMismatch =>
+        renderedError(ErrorCategory.PackageError, e.mismatch.types.length, body)
       case e: PackageError.TodoUsage =>
         renderedError(ErrorCategory.PackageError, e.regions.length, body)
     }
