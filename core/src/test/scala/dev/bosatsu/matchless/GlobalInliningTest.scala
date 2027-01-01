@@ -1,10 +1,13 @@
 package dev.bosatsu.matchless
 
+import cats.Order
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, TestUtils}
+import dev.bosatsu.{Identifier, Par, TestUtils}
 import dev.bosatsu.EqCompare.given
+import dev.bosatsu.graph.Toposort
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
+import scala.collection.immutable.SortedMap
 import MatchlessEdnLaws.assertExpr
 import Syntax.ml
 
@@ -14,7 +17,7 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
   private def rewrite(input: Expr[Unit], helper: Expr[Unit]): Expr[Unit] = {
     val key = GlobalInlining.SummaryKey((), TestUtils.testPackage, Identifier.Name("helper"))
     val summary = GlobalInlining.summarize(helper).getOrElse(fail("expected an inline summary"))
-    val result = GlobalInlining.rewriteExpr(input, Map(key -> summary), (_, _) => ())
+    val result = GlobalInlining.rewriteExpr(input, SortedMap(key -> summary), (_, _) => ())
     assertEquals(Binders.validate(input), Right(()))
     assertEquals(Binders.validate(result), Right(()))
     result
@@ -24,6 +27,53 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
     val input = ml"[Test/helper Test/helper (fn [x_1] x_1)]"
     val expected = ml"[(fn [x] x) (fn [x_2] x_2) (fn [x_1] x_1)]"
     assertExpr(rewrite(input, ml"(fn [x] x)"), expected)
+  }
+
+  test("global references resolve scopes by the supplied Order") {
+    // Distinct instances represent the same scope. Reference equality
+    // would miss the summary and leave the global unresolved.
+    final class Scope(val id: Int)
+    given Order[Scope] = Order.by(_.id)
+    given Ordering[Scope] = Order[Scope].toOrdering
+    val scope = new Scope(1)
+    val pack = TestUtils.testPackage
+    val helper = Identifier.Name("helper")
+    val use = Identifier.Name("use")
+    val ref = Global(new Scope(1), pack, helper)
+    val defs = List(helper -> Expr.Identity, use -> ref)
+    val raw = SortedMap(scope -> Map(pack -> defs))
+    val order = Toposort.sort(List((scope, pack)))(_ => Nil)
+    val result = Par.noParallelism {
+      GlobalInlining.optimize(raw, order, (from, _) => from, LocalPassOptions.None)
+    }
+    assert(Expr.isIdentity(result(scope)(pack).toMap.apply(use)))
+  }
+
+  test("deep control flow can inline sibling references without overflowing") {
+    val depth = 20000
+    def deep(leaf: Expr[Unit]): Expr[Unit] =
+      (0 until depth).foldLeft(leaf)((tail, _) => Always(TrueConst, tail))
+
+    val input = deep(ml"[Test/helper Test/helper]")
+    assertEquals(ExprAnalysis.exprWeight(input), depth * 2 + 5)
+    assertExpr(rewrite(input, ml"(fn [x] x)"), deep(ml"[(fn [x] x) (fn [x_1] x_1)]"))
+  }
+
+  test("a deep field read remains one cheap operand in the inline budget") {
+    val field = (0 until 20000).foldLeft[CheapExpr[Unit]](Local(Identifier.Name("p"))) {
+      (arg, _) => GetStructElement(arg, 0, 2)
+    }
+    val input = ml"(fn [p] (if (= $field 0) 1 2))"
+    assertEquals(ExprAnalysis.exprWeight(input), 7)
+    assertExpr(rewrite(input, ml"0"), input)
+  }
+
+  test("a known constructor can feed another projection without entering a cheap position") {
+    val helper = ml"(enum 1 [0 1] [1 2])"
+    val pair = ml"(get-enum Test/helper 1 0 [0 1])"
+    val read = ml"(get-struct $pair 0 2)"
+    val input = ml"(if (= $read 1) $pair [0 0])"
+    assertExpr(rewrite(input, helper), ml"(if (= 1 1) [1 2] [0 0])")
   }
 
   test("sibling calls avoid the caller and each other without changing evaluation") {

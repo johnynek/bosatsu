@@ -1,19 +1,19 @@
 package dev.bosatsu.matchless
 
 import ApplyArgs.{inlineApplyArgs, recoverTopLevelLambda}
-import Expr.{flattenApp2, isIdentity}
+import Expr.isIdentity
 import ExprAnalysis.{exprWeight, isTriviallyCheap}
 import ParamDemand.lambdaDemand
 import PostLoweringCleanup.postLoweringCleanup
 import RefreshAnonBinders.refreshAnonBinders
-import cats.Order
+import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import cats.implicits._
 import dev.bosatsu.{InlineBenefitModel, PackageName, Par}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 
-import scala.collection.immutable.SortedMap
+import scala.collection.immutable.{SortedMap, SortedSet}
 
 object GlobalInlining {
   private[matchless] final case class SummaryKey[K](
@@ -21,6 +21,15 @@ object GlobalInlining {
       pack: PackageName,
       name: Bindable
   )
+
+  private[matchless] object SummaryKey {
+    given [K: Order]: Ordering[SummaryKey[K]] =
+      Order.by[SummaryKey[K], (K, PackageName, Bindable)](k =>
+        (k.scope, k.pack, k.name)
+      ).toOrdering
+  }
+
+  private[matchless] type Summaries[K] = SortedMap[SummaryKey[K], InlineSummary[K]]
 
   sealed trait InlineSummary[A] {
     def bodyWeight: Int
@@ -86,7 +95,8 @@ object GlobalInlining {
         .sorted(using Order[(K, PackageName)].toOrdering)
         .map(NonEmptyList.one)
 
-    layers.foldLeft((cleanedBase, Map.empty[SummaryKey[K], InlineSummary[K]])) {
+    val empty = SortedMap.empty[SummaryKey[K], InlineSummary[K]]
+    layers.foldLeft((cleanedBase, empty)) {
       case ((compiledAcc, summaryAcc), layer) =>
         val tasks = layer.toList.map { case (scope, pack) =>
           Par.start {
@@ -96,7 +106,7 @@ object GlobalInlining {
                 .flatMap(_.get(pack))
                 .getOrElse(
                   sys.error(
-                    s"missing cleaned Matchless package $pack in scope $scope during global inlining"
+                    s"missing cleaned Matchless package $pack during global inlining"
                   )
                 )
             rewritePackage(
@@ -132,21 +142,24 @@ object GlobalInlining {
       scope: K,
       pack: PackageName,
       cleanedLets: List[(Bindable, Expr[K])],
-      priorSummaries: Map[SummaryKey[K], InlineSummary[K]],
+      priorSummaries: Summaries[K],
       depFor: (K, PackageName) => K,
       localPassOptions: LocalPassOptions
-  ): (K, PackageName, List[(Bindable, Expr[K])], Map[SummaryKey[K], InlineSummary[K]]) = {
+  ): (K, PackageName, List[(Bindable, Expr[K])], Summaries[K]) = {
     val byName = cleanedLets.toMap
     val localOrder = localDependencyOrder(scope, pack, cleanedLets, depFor)
 
-    val (rewrittenByName, published) =
+    // Publish only this package's additions. Subtracting every prior key
+    // from an ordered map would revisit every dependency for each package.
+    val published = SortedMap.newBuilder[SummaryKey[K], InlineSummary[K]]
+    val (rewrittenByName, _) =
       localOrder.foldLeft((Map.empty[Bindable, Expr[K]], priorSummaries)) {
         case ((rewritten, available), name) =>
           val expr0 =
             byName.getOrElse(
               name,
               sys.error(
-                s"missing let $name in cleaned Matchless package $pack for scope $scope"
+                s"missing let $name in cleaned Matchless package $pack"
               )
             )
           // Fold with the local known-value environment after inlining, so
@@ -162,12 +175,13 @@ object GlobalInlining {
             )
           val available1 =
             summarize(rewrittenExpr).fold(available) { summary =>
-              available.updated(SummaryKey(scope, pack, name), summary)
+              val key = SummaryKey(scope, pack, name)
+              published += ((key, summary))
+              available.updated(key, summary)
             }
           (rewritten.updated(name, rewrittenExpr), available1)
       }
 
-    val publishedHere = published -- priorSummaries.keySet
     // Use the completed local bodies, before any product expansion. This
     // keeps a large expansion out of the ordinary inlining summaries.
     val producers = rewrittenByName.flatMap { case (name, expr) =>
@@ -185,7 +199,7 @@ object GlobalInlining {
       (name, result)
     }
 
-    (scope, pack, finalLets, publishedHere)
+    (scope, pack, finalLets, published.result())
   }
 
   private def localDependencyOrder[K: Order](
@@ -208,7 +222,7 @@ object GlobalInlining {
       exprByName.getOrElse(
         name,
         sys.error(
-          s"missing let $name in Matchless dependency order for package $pack in scope $scope"
+          s"missing let $name in Matchless dependency order for package $pack"
         )
       )
 
@@ -230,10 +244,10 @@ object GlobalInlining {
 
   private[matchless] def rewriteExpr[K](
       expr: Expr[K],
-      summaries: Map[SummaryKey[K], InlineSummary[K]],
+      summaries: Summaries[K],
       depFor: (K, PackageName) => K
   ): Expr[K] = {
-    // One budget for the whole definition, spent in the order that loop
+    // One budget for the whole definition, spent in the order the rewrite
     // reaches the calls: the arguments of a call before the call, and
     // the calls in an inlined body after the call that brought them in.
     // Those are charged here as well, so the limit that
@@ -246,265 +260,137 @@ object GlobalInlining {
     // we have not reached. Calls, references and nested copies all share it.
     lazy val copies = new Binders.Inlining(expr)
 
-    def summaryKey(from: K, pack: PackageName, name: Bindable): SummaryKey[K] =
-      SummaryKey(depFor(from, pack), pack, name)
+    val unseen = SortedSet.empty[SummaryKey[K]](using summaries.ordering)
 
-    def inlineReferenceExpr(
-        from: K,
-        pack: PackageName,
-        name: Bindable
-    ): Option[Expr[K]] =
-      summaries
-        .get(summaryKey(from, pack, name))
-        .filter(shouldInlineReference)
-        .map {
-          case summary: LambdaSummary[K] => summary.lambda
-          case summary: ValueSummary[K]  => summary.value
+    // A global alias is itself a tiny value. Resolve it once for a call,
+    // reference or projection using the same scope order as publication.
+    @annotation.tailrec
+    def resolve(
+        global: Global[K],
+        seen: SortedSet[SummaryKey[K]]
+    ): (Global[K], Option[InlineSummary[K]]) = {
+      val key = SummaryKey(depFor(global.from, global.pack), global.pack, global.name)
+      if (seen(key)) (global, None)
+      else summaries.get(key) match {
+        case Some(ValueSummary(alias: Global[K], _, _, _)) =>
+          resolve(alias, seen + key)
+        case summary => (global, summary)
+      }
+    }
+
+    // A constructor is useful for selecting the next field, but cannot
+    // itself replace a cheap read. Resolve only the fields we actually
+    // project. Value summaries have no binders or effects.
+    def knownGlobal(g: Global[K]): (StaticAtom[K], Option[Expr[K]]) = {
+      val (target, summary) = resolve(g, unseen)
+      summary match {
+        case Some(value: ValueSummary[K]) if shouldInlineReference(value) =>
+          value.value match {
+            case atom: StaticAtom[K] => (atom, Some(atom))
+            case other               => (target, Some(other))
+          }
+        case _ => (FoldConstants.global(target), None)
+      }
+    }
+
+    // Carry both the cheap operand and its known value up the chain.
+    // Starting from the base again at every field would be quadratic.
+    def projection(e: CheapExpr[K]): Eval[(CheapExpr[K], Option[Expr[K]])] = {
+      def operand(arg: CheapExpr[K]): Eval[(CheapExpr[K], Option[Expr[K]])] =
+        Eval.defer(projection(arg)).map {
+          case (_, Some(g: Global[K]))      => knownGlobal(g)
+          case (_, Some(v: StaticAtom[K]))  => (v, Some(v))
+          case other                        => other
         }
 
-    def knownSummaryValue(
-        ex: Expr[K],
-        seen: Set[SummaryKey[K]]
-    ): Option[Expr[K]] =
-      ex match {
-        case Global(from, pack, name) =>
-          val key = summaryKey(from, pack, name)
-          if (seen(key)) None
-          else
-            summaries.get(key).flatMap {
-              case summary: ValueSummary[K] =>
-                knownSummaryValue(summary.value, seen + key).orElse(Some(summary.value))
-              case _ =>
-                None
+      e match {
+        case field: GetEnumElement[K] =>
+          operand(field.arg).map { case (arg, known) =>
+            val value = known.flatMap {
+              case App(MakeEnum(v, arity, _), args)
+                  if v == field.variant && arity == field.size =>
+                args.toList.lift(field.index)
+              case _ => None
             }
-        case lit @ (Literal(_) | CursorZero) =>
-          Some(lit)
-        case enumExpr @ MakeEnum(_, 0, _) =>
-          Some(enumExpr)
-        case structExpr @ MakeStruct(0) =>
-          Some(structExpr)
-        case ZeroNat =>
-          Some(ZeroNat)
-        case App(cons @ MakeEnum(_, arity, _), args)
-            if args.length == arity =>
-          args.toList
-            .traverse(knownSummaryValue(_, seen))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(cons @ MakeStruct(arity), args)
-            if args.length == arity =>
-          args.toList
-            .traverse(knownSummaryValue(_, seen))
-            .map(args1 => App(cons, NonEmptyList.fromListUnsafe(args1)))
-        case App(SuccNat, NonEmptyList(arg, Nil)) =>
-          knownSummaryValue(arg, seen)
-            .map(arg1 => App(SuccNat, NonEmptyList.one(arg1)))
-        case PrevNat(of) =>
-          knownSummaryValue(of, seen).collect {
-            case App(SuccNat, NonEmptyList(prev, Nil)) => prev
+            (field.copy(arg = arg), value)
           }
-        case GetEnumElement(arg, variant, index, size, _) =>
-          knownSummaryValue(arg, seen).flatMap {
-            case App(MakeEnum(v, arity, _), args)
-                if (v == variant) && (arity == size) =>
-              args.toList.lift(index)
-            case _ =>
-              None
+        case field: GetStructElement[K] =>
+          operand(field.arg).map { case (arg, known) =>
+            val value = known.flatMap {
+              case App(MakeStruct(arity), args) if arity == field.size =>
+                args.toList.lift(field.index)
+              case _ => None
+            }
+            (field.copy(arg = arg), value)
           }
-        case GetStructElement(arg, index, size) =>
-          knownSummaryValue(arg, seen).flatMap {
-            case App(MakeStruct(arity), args) if arity == size =>
-              args.toList.lift(index)
-            case _ =>
-              None
+        case g: Global[K] => Eval.now(knownGlobal(g))
+        case _            => Eval.now((e, None))
+      }
+    }
+
+    val rewrite = new ExprTraversal.Rewrite[K] {
+      override protected def cheap(e: CheapExpr[K]): Eval[CheapExpr[K]] = e match {
+        case g: Global[K] => Eval.now(knownGlobal(g)._1)
+        case _: GetEnumElement[K] | _: GetStructElement[K] =>
+          projection(e).map {
+            case (_, Some(g: Global[K]))     => knownGlobal(g)._1
+            case (_, Some(v: StaticAtom[K])) => v
+            case (read, _)                   => read
           }
-        case _ =>
-          None
+        case _ => Eval.now(e)
       }
 
-    def resolvedCalleeGlobal(
-        from: K,
-        pack: PackageName,
-        name: Bindable,
-        seen: Set[SummaryKey[K]]
-    ): Option[Global[K]] = {
-      val key = summaryKey(from, pack, name)
-      if (seen(key)) None
-      else
-        summaries.get(key) match {
-          case Some(ValueSummary(Global(nextFrom, nextPack, nextName), _, _, _)) =>
-            resolvedCalleeGlobal(nextFrom, nextPack, nextName, seen + key)
-              .orElse(Some(Global(nextFrom, nextPack, nextName)))
+      override protected def exprStep(e: Expr[K]): Eval[Expr[K]] = e match {
+        case App(fn, args) =>
+          // A direct global call uses the call budget, not the smaller
+          // reference budget. Spend it after visiting its arguments.
+          val callee = fn match {
+            case _: Global[K] => Eval.now(fn)
+            case _            => this.expr(fn)
+          }
+          (callee, args.traverse(this.expr)).flatMapN(rewriteApp)
+        case g: Global[K] =>
+          val (target, summary) = resolve(g, unseen)
+          summary.filter(shouldInlineReference) match {
+            case Some(fn: LambdaSummary[K]) => this.expr(copies.copyExpr(fn.lambda))
+            case Some(v: ValueSummary[K])   => this.expr(v.value)
+            case None                       => Eval.now(FoldConstants.global(target))
+          }
+        case p: GetEnumElement[K]   => fieldValue(p)
+        case p: GetStructElement[K] => fieldValue(p)
+        case _ => super.exprStep(e)
+      }
+
+      private def fieldValue(p: CheapExpr[K]): Eval[Expr[K]] =
+        projection(p).flatMap {
+          case (_, Some(value)) => this.expr(value)
+          case (read, None)     => Eval.now(read)
+        }
+
+      private def rewriteApp(fn: Expr[K], args: NonEmptyList[Expr[K]]): Eval[Expr[K]] =
+        fn match {
+          case g: Global[K] =>
+            val (target, summary) = resolve(g, unseen)
+            summary match {
+              case Some(s: LambdaSummary[K]) =>
+                if (args.tail.isEmpty && isIdentity(s.lambda)) Eval.now(args.head)
+                else shouldInline(s, args, remainingInlineBudget) match {
+                  case Some(left) =>
+                    remainingInlineBudget = left
+                    this.expr(inlineApplyArgs(s.lambda, args, copies))
+                  case None => Eval.now(App(target, args))
+                }
+              case _ => Eval.now(App(target, args))
+            }
           case _ =>
-            None
+            inlineApplyArgs(fn, args, copies) match {
+              case app: App[K] => Eval.now(app)
+              case reduced     => this.expr(reduced)
+            }
         }
     }
 
-    def rewriteCallee(fn: Expr[K]): Expr[K] =
-      fn match {
-        case global @ Global(_, _, _) => global
-        case other                             => loop(other)
-      }
-
-    def rewriteApp(fn: Expr[K], args: NonEmptyList[Expr[K]]): Expr[K] =
-      inlineGlobal(fn, args) match {
-        case Some(inlined) =>
-          inlined
-        case None =>
-          inlineApplyArgs(fn, args, copies) match {
-            case app @ App(_, _) => app
-            case reduced                   => loop(reduced)
-          }
-      }
-
-    def loop(ex: Expr[K]): Expr[K] =
-      ex match {
-        case Lambda(captures, recursiveName, args, body) =>
-          Lambda(captures, recursiveName, args, loop(body))
-        case WhileExpr(cond, effectExpr, result) =>
-          WhileExpr(loopBool(cond), loop(effectExpr), result)
-        case app @ App(fn, args) =>
-          flattenApp2(app) match {
-            case Some((steps, last)) =>
-              val steps1 = steps.map { case (fn, arg) =>
-                (rewriteCallee(fn), loop(arg))
-              }
-              steps1.toList.foldRight(loop(last)) { case ((fn, arg), tail) =>
-                rewriteApp(fn, NonEmptyList.of(arg, tail))
-              }
-            case None =>
-              rewriteApp(rewriteCallee(fn), args.map(loop))
-          }
-        case Let(arg, value, in) =>
-          Let(arg, loop(value), loop(in))
-        case LetMut(name, in) =>
-          LetMut(name, loop(in))
-        case If(cond, thenExpr, elseExpr) =>
-          If(loopBool(cond), loop(thenExpr), loop(elseExpr))
-        case SwitchVariant(on, famArities, cases, default) =>
-          SwitchVariant(
-            loopCheap(on),
-            famArities,
-            cases.map { case (variant, branch) =>
-              (variant, loop(branch))
-            },
-            default.map(loop)
-          )
-        case Always(cond, thenExpr) =>
-          Always(loopBool(cond), loop(thenExpr))
-        case v: StringSlice[K] => v.mapInputs(loopCheap)
-        case PrevNat(of) =>
-          PrevNat(loop(of))
-        case global @ Global(from, pack, name) =>
-          inlineReferenceExpr(from, pack, name)
-            .fold(FoldConstants.global(global): Expr[K]) {
-              case fn: Lambda[K] => loop(copies.copyExpr(fn))
-              // Value summaries contain only constructors, globals and literals.
-              case value => loop(value)
-            }
-        case GetEnumElement(arg, variant, index, size, famArities) =>
-          val rewritten =
-            GetEnumElement(loopCheap(arg), variant, index, size, famArities)
-          knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
-        case GetStructElement(arg, index, size) =>
-          val rewritten =
-            GetStructElement(loopCheap(arg), index, size)
-          knownSummaryValue(rewritten, Set.empty).fold(rewritten: Expr[K])(loop)
-        case Local(_) | ClosureSlot(_) |
-            LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | CursorZero | MakeEnum(_, _, _) |
-            MakeStruct(_) | SuccNat | ZeroNat =>
-          ex
-      }
-
-    def loopStatic(ex: StaticAtom[K]): StaticAtom[K] =
-      ex match {
-        case global @ Global(from, pack, name) =>
-          // A cheap position can only use the atomic summaries.
-          inlineReferenceExpr(from, pack, name)
-            .collect { case value: StaticAtom[K] => value }
-            .fold(FoldConstants.global(global))(loopStatic)
-        case _ => ex
-      }
-
-    def loopCheap(ex: CheapExpr[K]): CheapExpr[K] =
-      ex match {
-        case global: Global[K] => loopStatic(global)
-        case GetEnumElement(arg, variant, index, size, famArities) =>
-          foldKnownCheap(
-            GetEnumElement(loopCheap(arg), variant, index, size, famArities)
-          )
-        case GetStructElement(arg, index, size) =>
-          foldKnownCheap(GetStructElement(loopCheap(arg), index, size))
-        case Local(_) | ClosureSlot(_) |
-            LocalAnon(_) | LocalAnonMut(_) |
-            Literal(_) | CursorZero =>
-          ex
-      }
-
-    // A projection in a cheap position can only be replaced by a known value
-    // that is itself cheap. A known constructor application is a value, but
-    // it allocates, so the projection stays.
-    def foldKnownCheap(
-        rewritten: CheapExpr[K]
-    ): CheapExpr[K] =
-      knownSummaryValue(rewritten, Set.empty) match {
-        case Some(cheap: CheapExpr[K]) => loopCheap(cheap)
-        case _                                   => rewritten
-      }
-
-    def loopBool(ex: BoolExpr[K]): BoolExpr[K] =
-      ex match {
-        case Compare(domain, left, rel, right) =>
-          Compare(domain, loopCheap(left), rel, loopCheap(right))
-        case EqualsNat(arg, nat) =>
-          EqualsNat(loopCheap(arg), nat)
-        case And(left, right) =>
-          And(loopBool(left), loopBool(right))
-        case CheckVariantSet(arg, expect, size, famArities) =>
-          CheckVariantSet(loopCheap(arg), expect, size, famArities)
-        case v: StringTest[K] => v.mapInputs(loopCheap)
-        case SetMut(target, value) =>
-          SetMut(target, loop(value))
-        case LetBool(arg, value, in) =>
-          LetBool(arg, loop(value), loopBool(in))
-        case LetMutBool(name, in) =>
-          LetMutBool(name, loopBool(in))
-        case TrueConst =>
-          TrueConst
-      }
-
-    def inlineGlobal(
-        fn: Expr[K],
-        args: NonEmptyList[Expr[K]]
-    ): Option[Expr[K]] =
-      fn match {
-        case global @ Global(from, pack, name) =>
-          val resolvedOpt = resolvedCalleeGlobal(from, pack, name, Set.empty)
-          val resolved = resolvedOpt.getOrElse(global)
-          val maybeInlined =
-            resolved match {
-              case Global(resolvedFrom, resolvedPack, resolvedName) =>
-                summaries
-                  .get(summaryKey(resolvedFrom, resolvedPack, resolvedName))
-                  .collect { case summary: LambdaSummary[K] => summary }
-                  .flatMap { summary =>
-                    // Arguments are already rewritten. An identity call needs
-                    // neither another traversal nor any of the inline budget.
-                    if (args.tail.isEmpty && isIdentity(summary.lambda))
-                      Some(args.head)
-                    else
-                      shouldInline(summary, args, remainingInlineBudget).map { budgetLeft =>
-                        remainingInlineBudget = budgetLeft
-                        loop(inlineApplyArgs(summary.lambda, args, copies))
-                      }
-                  }
-            }
-          maybeInlined.orElse(resolvedOpt.map(_ => App(resolved, args)))
-        case _ =>
-          None
-      }
-
-    loop(expr)
+    rewrite.expr(expr).value
   }
 
   /** Whether to inline this call of the summarized function.
