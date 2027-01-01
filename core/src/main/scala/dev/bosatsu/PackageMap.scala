@@ -880,7 +880,8 @@ object PackageMap {
                                     impMap,
                                     exports,
                                     program,
-                                    exposes
+                                    exposes,
+                                    compileOptions
                                   )
                                 } yield asm
                               }
@@ -1240,7 +1241,8 @@ object PackageMap {
             ImportMap.empty,
             parsed.exports,
             program,
-            parsed.exposes
+            parsed.exposes,
+            CompileOptions.Default
           )
         } yield pack
       }

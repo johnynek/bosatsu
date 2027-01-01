@@ -25,13 +25,14 @@ import dev.bosatsu.graph.Dag
 object PackageCustoms {
   private val todoGlobalName: Identifier = Identifier.Name("todo")
 
-  def apply[A: HasRegion](
-      pack: Package.Typed[A]
+  private def check[A: HasRegion](
+      pack: Package.Typed[A],
+      options: CompileOptions
   ): ValidatedNec[PackageError, Package.Typed[A]] =
     checkExportsHaveNoPrivateTypes(pack.name, pack.exports) *>
       checkInt64Intrinsics(pack) *>
       checkRecursionTrustedTypes(pack) *>
-      noUselessBinds(pack, None) *>
+      (if (options.deferUnused) Validated.unit else noUselessBinds(pack)) *>
       allImportsAreUsed(pack)
 
   // Every package type-checked from source passes through here, in all
@@ -100,19 +101,27 @@ object PackageCustoms {
         sourceProgram.externalDefs
       )
     ) :::
-      errorsOf(
-        noUselessBindsFromLets(
-          packName,
-          sourceExports,
-          sourceProgram.lets,
-          sourceProgram.from,
-          roots,
-          expr =>
-            usedGlobalsExpr(expr).collect {
-              case (pn, i: Bindable) if pn == packName => i
-            }
-        )
+      unusedLetsFromSource(packName, roots, sourceExports, sourceProgram)
+
+  private[bosatsu] def unusedLetsFromSource[A](
+      packName: PackageName,
+      roots: List[Bindable],
+      sourceExports: List[ExportedName[Unit]],
+      sourceProgram: Program[A, Expr[Declaration], List[Statement]]
+  ): List[PackageError] =
+    errorsOf(
+      noUselessBindsFromLets(
+        packName,
+        sourceExports,
+        sourceProgram.lets,
+        sourceProgram.from,
+        roots,
+        expr =>
+          usedGlobalsExpr(expr).collect {
+            case (pn, i: Bindable) if pn == packName => i
+          }
       )
+    )
 
   private[bosatsu] def todoUsageLintFromSource(
       packName: PackageName,
@@ -144,7 +153,8 @@ object PackageCustoms {
       program: Program[TypeEnv[Kind.Arg], TypedExpr[Declaration], List[
         Statement
       ]],
-      exposesDecls: List[List[PackageName]]
+      exposesDecls: List[List[PackageName]],
+      options: CompileOptions
   ): Ior[NonEmptyList[PackageError], Package.Typed[Declaration]] = {
 
     val Program(types, lets, _, statements) = program
@@ -156,7 +166,7 @@ object PackageCustoms {
         val pack = Package(nm, ilist, builtExports, (program, imap), exposesDecls)
         // We have to check the "customs" before any normalization
         // or optimization
-        (PackageCustoms(pack), checkDeclaredExposes(
+        (check(pack, options), checkDeclaredExposes(
           nm,
           exports,
           types,
@@ -643,20 +653,16 @@ object PackageCustoms {
   private type Node = Bindable
 
   private def noUselessBinds[A: HasRegion](
-      pack: Package.Typed[A],
-      sourceStatements: Option[List[Statement]]
+      pack: Package.Typed[A]
   ): ValidatedNec[PackageError, Unit] =
-    sourceStatements.orElse(maybeStatements(pack)) match {
+    maybeStatements(pack) match {
       case Some(sourceStmts) =>
         noUselessBindsFromLets(
           pack.name,
           pack.exports,
           pack.lets,
           sourceStmts,
-          Package.testRootBindables(pack).toList ::: Package
-            .mainValue(pack)
-            .map(_._1)
-            .toList,
+          Package.defaultRoots(pack),
           te =>
             TypedExpr.usedGlobals(te).runS(Set.empty).value.collect {
               case (pn, i: Identifier.Bindable) if pn == pack.name => i

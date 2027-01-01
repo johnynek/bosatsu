@@ -10,13 +10,11 @@ import cats.{MonadError, Show}
 import cats.data.{NonEmptyList, StateT}
 import cats.syntax.all._
 import dev.bosatsu.{
-  ExportedName,
   Identifier,
   Package,
   PackageName,
   PackageMap,
   Par,
-  Referant,
   TypedExpr
 }
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
@@ -433,39 +431,13 @@ object DecodedLibraryWithDeps {
 
           lazy val compiled = compileForEmission(emissionRoots)
 
-          def exportedValues(
-              packageName: PackageName
-          ): Option[Map[Identifier.Bindable, Type]] =
-            a.lib.implementations.toMap.get(packageName).map { pack =>
-              pack.exports.iterator.collect {
-                case ExportedName.Binding(name, Referant.Value(tpe)) =>
-                  (name, tpe)
-              }.toMap
-            }
-
-          def exportedTestEntry(
-              packageName: PackageName,
-              bindable: Identifier.Bindable
-          ): Option[Package.TestEntry[Any]] =
-            a.lib.implementations.toMap
-              .get(packageName)
-              .flatMap(Package.testEntryForBindable(_, bindable))
-
-          lazy val testEntries = a.lib.implementations.testEntries
-
-          def mainValues(
-              mainTypeFn: Type => Boolean
-          ): Map[PackageName, (Identifier.Bindable, Type)] =
-            a.lib.implementations.toMap.iterator.flatMap { case (n, p) =>
-              val optEval = p.lets.findLast { case (_, _, te) =>
-                // TODO this should really e checking that te.getType <:< a key (https://github.com/johnynek/bosatsu/issues/430)
-                // in the map.
-                mainTypeFn(te.getType)
-              }
-              optEval.map { case (b, _, te) =>
-                (n, (b, te.getType))
-              }
-            }.toMap
+          val entryPackages = a.lib.implementations
+          override protected def entryDependencies: List[Package.Interface] =
+            // Match depFor's local-first lookup and direct dependency order
+            // without searching all dependencies again for every interface.
+            a.deps.valuesIterator.flatMap(_.lib.interfaces)
+              .filterNot(iface => entryPackages.toMap.contains(iface.name))
+              .distinctBy(_.name).toList
 
           lazy val externals: SortedMap[ScopeKey, Map[PackageName, List[
             (Identifier.Bindable, Type)

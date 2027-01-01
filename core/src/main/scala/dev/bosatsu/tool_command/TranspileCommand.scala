@@ -2,7 +2,7 @@ package dev.bosatsu.tool_command
 
 import cats.syntax.all._
 import com.monovore.decline.Opts
-import dev.bosatsu.LocationMap
+import dev.bosatsu.{CompileOptions, LocationMap}
 import dev.bosatsu.codegen
 import dev.bosatsu.tool.{CommonOpts, Output}
 import dev.bosatsu.PlatformIO
@@ -39,10 +39,11 @@ object TranspileCommand {
           privateDependencies,
           compileCacheDirOpt,
           errColor,
-          generator
+          loadGenerator
       ) =>
         platformIO.withEC {
           for {
+            generator <- loadGenerator
             (packs, inputs) <- RuntimeCommandSupport.packMap(
               platformIO,
               srcs,
@@ -51,6 +52,7 @@ object TranspileCommand {
               publicDependencies,
               privateDependencies,
               compileCacheDirOpt,
+              CompileOptions.Default.retaining(generator.entryPoints),
               "transpile",
               Nil,
               errColor

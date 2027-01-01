@@ -64,8 +64,8 @@ object InferPhases {
             lowered
           }
 
-        if (compileOptions.enables(CompileOptions.TypedPass.DiscardUnused))
-          Package.discardUnused(normalized)
+        if (!compileOptions.deferUnused && compileOptions.enables(CompileOptions.TypedPass.DiscardUnused))
+          Package.discardUnused(normalized, Package.defaultRoots(normalized))
         else
           normalized
       }

@@ -43,7 +43,6 @@ import dev.bosatsu.{
   PackageName,
   PackageMap,
   PlatformIO,
-  ReservedPackage,
   TypeValidator,
   ValueToJson,
   PredefImpl,
@@ -684,7 +683,12 @@ object Command {
                           case (_, pack, _) if keep(pack) => pack
                         }.distinct
 
-                      val selectedPackages = transitiveClosure(rootPackages, Set.empty)
+                      // A configured selector may refer to a sibling type
+                      // alias independently of the filtered sources' imports.
+                      // Load its declarations, keeping the test filter intact.
+                      val providers = Type.allConsts(conf.entryPoints.configured)
+                        .map(_.tpe.toDefined.packageName)
+                      val selectedPackages = transitiveClosure(rootPackages ::: providers, Set.empty)
 
                       selectedPackages.iterator.flatMap { pack =>
                         packageToPaths.getOrElse(pack, Nil)
@@ -707,7 +711,7 @@ object Command {
                                 _.interfaces
                               ),
                             colorize,
-                            compileOptions,
+                            compileOptions.retaining(conf.entryPoints),
                             lintMode,
                             compileCacheDirOpt
                           )
@@ -773,7 +777,7 @@ object Command {
               sources,
               interfaces,
               colorize,
-              CompileOptions.Default,
+              CompileOptions.Default.retaining(conf.entryPoints),
               compileCacheDirOpt
             )
           }
@@ -879,7 +883,8 @@ object Command {
                 allPacks.toMap.values.toList,
                 cs.pubDecodes ::: cs.privDecodes,
                 cs.publicDepClosureDecodes,
-                cs.prevPublicDepDecodes
+                cs.prevPublicDepDecodes,
+                Nil
               )
               moduleIOMonad.fromTry(LibConfig.Error.toTry(validated))
             case Some(_) =>
@@ -908,7 +913,8 @@ object Command {
             allPacks.toMap.values.toList,
             cs.pubDecodes ::: cs.privDecodes,
             cs.publicDepClosureDecodes,
-            cs.prevPublicDepDecodes
+            cs.prevPublicDepDecodes,
+            compileOptions.retainedEntries.flatMap(_.configured)
           )
           vr <- moduleIOMonad.fromTry(LibConfig.Error.toTry(validated))
           decWithLibs <- decodedWithDepsFromPackages(
@@ -993,20 +999,6 @@ object Command {
           decWithLibs <- DecodedLibraryWithDeps.decodeAll(decLib)(loadFn)
         } yield decWithLibs
 
-      def decodedWithDepsFilteredForTest(
-          colorize: Colorize,
-          sourcePackageFilter: PackageName => Boolean,
-          lintMode: LintMode,
-          compileCacheDirOpt: Option[P] = None
-      ): F[DecodedLibraryWithDeps[Algo.Blake3]] =
-        decodedWithDepsFiltered(
-          colorize,
-          sourcePackageFilter,
-          CompileOptions.Default,
-          lintMode,
-          compileCacheDirOpt
-        )
-
       def build(
           colorize: Colorize,
           trans: Transpiler.Optioned[F, P],
@@ -1019,14 +1011,15 @@ object Command {
             case None         =>
               decodedWithDeps(
                 colorize,
-                CompileOptions.Default,
+                CompileOptions.Default.retaining(trans.entryPoints),
                 lintMode,
                 compileCacheDirOpt
               )
             case Some(filter) =>
-              decodedWithDepsFilteredForTest(
+              decodedWithDepsFiltered(
                 colorize,
                 filter,
+                CompileOptions.Default.retaining(trans.entryPoints),
                 lintMode,
                 compileCacheDirOpt
               )
@@ -1741,14 +1734,6 @@ object Command {
           CliException.Basic(msg)
       }
 
-    val progMainType: Type =
-      Type.TyConst(
-        Type.Const.Defined(
-          ReservedPackage.Prog.name,
-          ReservedPackage.Prog.typeName("Main")
-        )
-      )
-
     val evalCommand =
       Opts.subcommand(
         "eval",
@@ -1800,7 +1785,7 @@ object Command {
                 }
                 memoE = value.memoize
                 out <- if (runMain) {
-                  if (tpe == progMainType) {
+                  if (ev.isProgMain(scope, target._1, tpe)) {
                     val run =
                       memoE.map(
                         PredefImpl.runProgMainWithSystemStdin(
@@ -2425,7 +2410,7 @@ object Command {
           for {
             cc <- fcc
             trans = Transpiler.optioned(MatchlessTranspiler)(
-              args.withDefaultMain(cc.conf.defaultMain)
+              args.withDefaults(cc.conf.defaultMain, cc.conf.entryPoints)
             )
             msg <- cc.build(
               colorize,
@@ -2576,6 +2561,7 @@ object Command {
                 trans = Transpiler.optioned(ClangTranspiler) {
                   ClangTranspiler.Arguments(
                     m,
+                    cc.conf.entryPoints,
                     emit,
                     gen,
                     intLoops,
@@ -2697,6 +2683,7 @@ object Command {
                 trans = Transpiler.optioned(ClangTranspiler) {
                   ClangTranspiler.Arguments(
                     test,
+                    cc.conf.entryPoints,
                     emit,
                     gen,
                     intLoops,

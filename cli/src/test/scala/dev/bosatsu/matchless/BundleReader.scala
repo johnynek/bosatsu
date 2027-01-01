@@ -3,6 +3,8 @@ package dev.bosatsu.matchless
 import cats.{Eq, Eval, Id}
 import dev.bosatsu.{Externals, Identifier, PackageName, PredefImpl, Test, Value}
 import dev.bosatsu.edn.Edn
+import dev.bosatsu.rankn.Type
+import dev.bosatsu.tool.ShowEdn
 import dev.bosatsu.Identifier.Bindable
 import scala.collection.mutable
 
@@ -20,6 +22,7 @@ private[bosatsu] object BundleReader extends munit.Assertions {
   case class Program(
       tests: Map[PackageName, Eval[Test]],
       mains: List[(Address, Eval[Value])],
+      mainTypes: List[Option[Type]],
       definitions: Map[Address, Edn]
   ) {
     def checkToolShow(shown: Edn): Unit =
@@ -83,7 +86,14 @@ private[bosatsu] object BundleReader extends munit.Assertions {
       case _ => fail("expected (def name body)")
     }
 
-  def link[K: MatchlessEdn.Origin](data: Edn, host: Externals): Program = {
+  def link[K: MatchlessEdn.Origin](data: Edn, host: Externals): Program =
+    linkWith[K](data, host, Map.empty)
+
+  def linkWith[K: MatchlessEdn.Origin](
+      data: Edn,
+      host: Externals,
+      runners: Map[Edn, Value => Test]
+  ): Program = {
     val attrs = data match {
       case EList(ESymbol("bundle") :: rest) => fields(rest)
       case _ => fail("expected a bundle")
@@ -148,26 +158,25 @@ private[bosatsu] object BundleReader extends munit.Assertions {
     }
 
     val tests = vector(attrs("tests")).map {
-      case EList(ESymbol("test") :: key :: p :: n :: EString(entry) :: Nil) =>
+      case EList(ESymbol("test") :: key :: p :: n :: entry :: Nil) =>
         val pn = packName(p)
-        val test = env(Address(key, pn, name(n))).map { v =>
-          entry match {
-            case "Bosatsu/Predef::Test" => Test.fromValue(v)
-            case "Bosatsu/Prog::ProgTest" =>
-              Test.fromValue(PredefImpl.runProgTest(v, Nil).fold(_ => fail("ProgTest raised"), identity))
-            case _ => fail(s"no test runner for $entry")
-          }
+        // Resolve every runner at link time, but evaluate only on demand.
+        val runner: Value => Test = entry match {
+          case EString("Bosatsu/Predef::Test") => Test.fromValue
+          case EString("Bosatsu/Prog::ProgTest") =>
+            v => Test.fromValue(PredefImpl.runProgTest(v, Nil).fold(_ => fail("ProgTest raised"), identity))
+          case _ => runners.getOrElse(entry, fail(s"no test runner for $entry"))
         }
-        pn -> test
+        pn -> env(Address(key, pn, name(n))).map(runner)
       case _ => fail("expected (test origin package name entry)")
     }
     assertEquals(tests.map(_._1).distinct.size, tests.size)
-    val mains = vector(attrs("mains")).map {
-      case EList(ESymbol("main") :: key :: p :: n :: Nil) =>
+    val (mains, types) = vector(attrs("mains")).map {
+      case EList(ESymbol("main") :: key :: p :: n :: rest) if rest.size <= 1 =>
         val address = Address(key, packName(p), name(n))
-        address -> env(address)
-      case _ => fail("expected (main origin package name)")
-    }
-    Program(tests.toMap, mains, defs.result())
+        (address -> env(address)) -> rest.headOption.map(t => read(ShowEdn.decodeType(t)))
+      case _ => fail("expected (main origin package name [type])")
+    }.unzip
+    Program(tests.toMap, mains, types, defs.result())
   }
 }

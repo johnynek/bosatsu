@@ -1,7 +1,7 @@
 package dev.bosatsu.codegen
 
 import com.monovore.decline.{Argument, Opts}
-import dev.bosatsu.{PackageMap, PackageName, Par, PlatformIO}
+import dev.bosatsu.{EntryPoints, PackageMap, PackageName, Par, PlatformIO}
 import org.typelevel.paiges.Doc
 import scala.annotation.unused
 
@@ -10,7 +10,9 @@ trait Transpiler {
 
   // this gives the argument for reading files into strings
   // this is a bit limited, but good enough for now
-  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[Transpiler.Optioned[F, P]]
+  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[F[Transpiler.Optioned[F, P]]]
+
+  def entryPoints[F[_], P](args: Args[F, P]): EntryPoints
 
   // return paths to be resolved against the base output path
   def renderAll[F[_], P, S](
@@ -50,6 +52,7 @@ object Transpiler {
   sealed abstract class Optioned[F[_], P] { self =>
     val transpiler: Transpiler
     def args: transpiler.Args[F, P]
+    final def entryPoints: EntryPoints = transpiler.entryPoints(args)
     final def renderFiles[A](
         packs: PackageMap.Typed[A],
         inputs: List[(P, PackageName)]

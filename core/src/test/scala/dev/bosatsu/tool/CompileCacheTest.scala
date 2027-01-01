@@ -8,6 +8,7 @@ import dev.bosatsu.graph.CanPromise
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.{
   CompileOptions,
+  EntryPoints,
   HasRegion,
   Identifier,
   LocationMap,
@@ -22,6 +23,7 @@ import dev.bosatsu.{
   TypedExpr
 }
 import dev.bosatsu.library.{Name, Version}
+import dev.bosatsu.rankn.Type
 import munit.FunSuite
 import scala.collection.mutable
 import scala.collection.immutable.SortedMap
@@ -231,6 +233,17 @@ class CompileCacheTest extends FunSuite {
       ),
       state = MemoryMain.State.empty
     )._2
+
+  test("entry selection shares the unpruned cache but never reuses a pruned package") {
+    val source = parsePackage(sourceFixture)
+    val entries = List(Type.IntType, Type.top)
+    def key(config: EntryPoints) =
+      CompileCache.keyHashHex(compileKey(source, SortedMap.empty,
+        CompileOptions.Default.retaining(config)))
+    val unpruned = key(EntryPoints(None, entries))
+    assertNotEquals(unpruned, key(EntryPoints.default))
+    assertEquals(unpruned, key(EntryPoints(Some(entries.reverse), Nil)))
+  }
 
   private def version(text: String): Version =
     Version.parser.parseAll(text).toOption.get

@@ -2499,6 +2499,8 @@ object Type {
     TyConst(Const.predef(PredefName.typeName("Char")))
   val TestType: Type.TyConst =
     TyConst(Const.predef(PredefName.typeName("Test")))
+  val ProgMainType: Type.TyConst =
+    TyConst(Const.Defined(ReservedPackage.Prog.name, ReservedPackage.Prog.typeName("Main")))
   val ProgTestType: Type.TyConst =
     TyConst(
       Const.Defined(

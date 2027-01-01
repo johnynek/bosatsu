@@ -115,6 +115,14 @@ Commit the updated configuration so a fresh clone can run `./bosatsu fetch`.
 
 - `default_main` optionally names a package, for example `"App/Main"`.
   `build --main_pack` overrides it. `eval` still requires `--main`.
+- `main_types` and `test_types` optionally list the input types of your
+  runners in priority order. Each is an array of fully qualified type
+  strings, for example `["exists e, a. MyLib/Work::Work[e, a]"]`. The
+  [bundle options](cli.html#write-a-matchless-bundle) override each list
+  independently. An empty test list disables discovery. An empty main list
+  leaves bundle mains unrestricted.
+  Native `build` and `test` require a compatible built-in runner for each
+  selected entry. Use a bundle to supply your own runner.
 - `doc_base_url` optionally gives the published API documentation root,
   for example `"https://example.com/api/"`. This lets consumers generate
   links to your package pages. They can use `doc --remote_doc_links_html`

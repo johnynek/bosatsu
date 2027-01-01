@@ -102,7 +102,7 @@ object JsonCommand {
                 mainPackage,
                 errColor
               )
-              .flatMap { case (ev, res) =>
+              .flatMap { case (ev, _, res) =>
                 val valueToJson = ev.valueToJson
 
                 def unsupported[A](

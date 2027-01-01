@@ -8,7 +8,7 @@ import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.{Identifier, Package, PackageName, TypeName}
+import dev.bosatsu.{Identifier, PackageMap, PackageName, TypeName}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ExternalNamespaceTest extends munit.FunSuite {
@@ -51,23 +51,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
           enableGlobalInlining: Boolean
       ): SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiled
-      def exportedValues(
-          packageName: PackageName
-      ): Option[Map[Identifier.Bindable, Type]] =
-        None
-      def exportedTestEntry(
-          packageName: PackageName,
-          bindable: Identifier.Bindable
-      ): Option[Package.TestEntry[Any]] =
-        None
-      def testEntries
-          : Map[PackageName, Either[Package.TestDiscoveryError, Package.TestEntry[
-            Any
-          ]]] =
-        Map.empty
-      def mainValues(
-          mainTypeFn: Type => Boolean
-      ): Map[PackageName, (Identifier.Bindable, Type)] = Map.empty
+      val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
       def externals
           : SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]] =
         externalsMap

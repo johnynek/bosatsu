@@ -212,14 +212,24 @@ object Package {
   sealed trait TestDiscoveryError {
     def packageName: PackageName
     def message: String
+    def roots: List[Identifier.Bindable]
   }
 
   object TestDiscoveryError {
+    final case class InvalidEntry(
+        packageName: PackageName,
+        roots: List[Identifier.Bindable],
+        reason: String
+    ) extends TestDiscoveryError {
+      def message: String = s"${packageName.asString}: $reason"
+    }
+
     final case class PlainTestAfterProgTest(
         packageName: PackageName,
         progTest: Identifier.Bindable,
         plainTestsAfter: NonEmptyList[Identifier.Bindable]
     ) extends TestDiscoveryError {
+      def roots: List[Identifier.Bindable] = progTest :: plainTestsAfter.toList
       def message: String = {
         val names = plainTestsAfter.toList.map(_.sourceCodeRepr).mkString(", ")
         s"${packageName.asString}: found top-level Test value(s) after ProgTest ${progTest.sourceCodeRepr}: $names"
@@ -227,65 +237,10 @@ object Package {
     }
   }
 
-  private def testEntryForLet[A](
-      bindable: Identifier.Bindable,
-      recursionKind: RecursionKind,
-      expr: TypedExpr[A]
-  ): Option[TestEntry[A]] =
-    if (expr.getType.sameAs(Type.TestType)) {
-      Some(TestEntry.PlainTest(bindable, recursionKind, expr))
-    } else if (expr.getType.sameAs(Type.ProgTestType)) {
-      Some(TestEntry.ProgTest(bindable, recursionKind, expr))
-    } else None
-
-  /** Return the selected test entry for a package.
-    *
-    * Discovery rules:
-    *   1. If there are no ProgTest values, select the last plain Test.
-    *   2. If there is at least one ProgTest, select the last ProgTest.
-    *   3. If a plain Test appears after the selected ProgTest, report an
-    *      ordering error.
-    */
   def testEntry[A](
       tp: Typed[A]
-  ): Either[TestDiscoveryError, Option[TestEntry[A]]] = {
-    val indexedLets = tp.lets.zipWithIndex
-    val plainTests = indexedLets.collect {
-      case ((name, rec, te), idx) =>
-        testEntryForLet(name, rec, te).collect {
-          case plainTest @ TestEntry.PlainTest(_, _, _) => (idx, plainTest)
-        }
-    }
-      .flatten
-    val progTests = indexedLets.collect {
-      case ((name, rec, te), idx) =>
-        testEntryForLet(name, rec, te).collect {
-          case progTest @ TestEntry.ProgTest(_, _, _) => (idx, progTest)
-        }
-    }
-      .flatten
-
-    progTests.lastOption match {
-      case None =>
-        Right(plainTests.lastOption.map(_._2))
-      case Some((progIdx, progTest)) =>
-        val plainAfter = plainTests.collect {
-          case (idx, plain) if idx > progIdx => plain.bindable
-        }
-        NonEmptyList.fromList(plainAfter) match {
-          case Some(plainTestsAfter) =>
-            Left(
-              TestDiscoveryError.PlainTestAfterProgTest(
-                tp.name,
-                progTest.bindable,
-                plainTestsAfter
-              )
-            )
-          case None =>
-            Right(Some(progTest))
-        }
-    }
-  }
+  ): Either[TestDiscoveryError, Option[TestEntry[A]]] =
+    EntryPoints.forPackage(tp).builtinTest(tp, EntryPoints.standardTests)
 
   /** Return the selected plain Test binding in the file.
     */
@@ -302,11 +257,10 @@ object Package {
   def testEntryForBindable[A](
       tp: Typed[A],
       bindable: Identifier.Bindable
-  ): Option[TestEntry[A]] =
-    tp.lets.collectFirstSome { case (name, recursionKind, expr) =>
-      if (name == bindable) testEntryForLet(name, recursionKind, expr)
-      else None
-    }
+  ): Option[TestEntry[A]] = {
+    val scope = EntryPoints.forPackage(tp)
+    scope.namedTest(tp, bindable, EntryPoints.standardTests).flatMap(scope.builtin)
+  }
 
   def testRootBindables[A](tp: Typed[A]): Set[Identifier.Bindable] =
     testEntry(tp) match {
@@ -314,8 +268,7 @@ object Package {
         Set(entry.bindable)
       case Right(None) =>
         Set.empty
-      case Left(TestDiscoveryError.PlainTestAfterProgTest(_, prog, plainAfter)) =>
-        plainAfter.toList.toSet + prog
+      case Left(error) => error.roots.toSet
     }
 
   def mainValue[A](
@@ -340,12 +293,15 @@ object Package {
     exportedValues(tp.exports) ++ main ++ test
   }
 
+  def defaultRoots[A](pack: Typed[A]): List[Identifier.Bindable] =
+    testRootBindables(pack).toList ::: mainValue(pack).map(_._1).toList
+
   /** Discard any top level values that are not referenced, exported, the final
     * test value, or the final expression
     *
     * This is used to remove private top levels that were inlined.
     */
-  def discardUnused[A](tp: Typed[A]): Typed[A] = {
+  def discardUnused[A](tp: Typed[A], roots: List[Identifier.Bindable]): Typed[A] = {
     val constructorDefaultHelpers: Set[Identifier.Bindable] =
       tp.exports.iterator
         .collect {
@@ -360,8 +316,7 @@ object Package {
 
     val pinned: Set[Identifier] =
       tp.exports.iterator.map(_.name).toSet ++
-        tp.lets.lastOption.map(_._1) ++
-        testRootBindables(tp) ++
+        roots ++
         constructorDefaultHelpers
 
     def topLevels(s: Set[(PackageName, Identifier)]): Set[Identifier] =
