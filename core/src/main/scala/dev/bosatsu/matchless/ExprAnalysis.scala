@@ -122,91 +122,13 @@ object ExprAnalysis {
     }
   }
 
-  def allNames[A](expr: Expr[A]): Set[Bindable] = {
-    def loopExpr(ex: Expr[A], acc: Set[Bindable]): Set[Bindable] =
-      ex match {
-        case Lambda(captures, recName, args, body) =>
-          val acc1 = recName.fold(acc)(acc + _)
-          val acc2 = args.toList.foldLeft(acc1)(_ + _)
-          val acc3 = captures.foldLeft(acc2) { case (accN, exN) =>
-            loopExpr(exN, accN)
-          }
-          loopExpr(body, acc3)
-        case WhileExpr(cond, effectExpr, _) =>
-          loopExpr(effectExpr, loopBool(cond, acc))
-        case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
-          val (acc1, last) = foldApp2(app, acc) { (names, fn, arg) =>
-            loopExpr(arg, loopExpr(fn, names))
-          }
-          loopExpr(last, acc1)
-        case App(fn, appArgs) =>
-          appArgs.toList.foldLeft(loopExpr(fn, acc)) { case (accN, exN) =>
-            loopExpr(exN, accN)
-          }
-        case Let(arg, value, in) =>
-          val acc1 = arg match {
-            case Right(name) => acc + name
-            case _           => acc
-          }
-          loopExpr(in, loopExpr(value, acc1))
-        case LetMut(_, span) =>
-          loopExpr(span, acc)
-        case If(cond, thenExpr, elseExpr) =>
-          loopExpr(elseExpr, loopExpr(thenExpr, loopBool(cond, acc)))
-        case SwitchVariant(on, _, cases, default) =>
-          val acc0 = loopCheap(on, acc)
-          val acc1 = default.fold(acc0)(loopExpr(_, acc0))
-          cases.foldLeft(acc1) {
-            case (accN, (_, branch)) =>
-              loopExpr(branch, accN)
-          }
-        case Always(cond, thenExpr) =>
-          loopExpr(thenExpr, loopBool(cond, acc))
-        case s: StringSlice[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
-        case PrevNat(of) =>
-          loopExpr(of, acc)
-        case Local(name) =>
-          acc + name
-        case Global(_, _, name) =>
-          acc + name
-        case ge: GetEnumElement[?] =>
-          loopCheap(ge.arg, acc)
-        case gs: GetStructElement[?] =>
-          loopCheap(gs.arg, acc)
-        case ClosureSlot(_) | LocalAnon(_) | LocalAnonMut(_) | Literal(_) |
-            CursorZero |
-            MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-          acc
-      }
-
-    def loopCheap(ex: CheapExpr[A], acc: Set[Bindable]): Set[Bindable] =
-      loopExpr(ex, acc)
-
-    def loopBool(ex: BoolExpr[A], acc: Set[Bindable]): Set[Bindable] =
-      ex match {
-        case Compare(_, left, _, right) =>
-          loopCheap(right, loopCheap(left, acc))
-        case EqualsNat(expr, _) =>
-          loopCheap(expr, acc)
-        case And(left, right) =>
-          loopBool(right, loopBool(left, acc))
-        case CheckVariantSet(expr, _, _, _) =>
-          loopCheap(expr, acc)
-        case s: StringTest[A] => s.inputs.foldLeft(acc)((a, x) => loopExpr(x, a))
-        case SetMut(_, value) =>
-          loopExpr(value, acc)
-        case TrueConst =>
-          acc
-        case LetBool(arg, value, in) =>
-          val acc1 = arg match {
-            case Right(name) => acc + name
-            case _           => acc
-          }
-          loopBool(in, loopExpr(value, acc1))
-        case LetMutBool(_, in) =>
-          loopBool(in, acc)
-      }
-
-    loopExpr(expr, Set.empty)
-  }
+  def allNames[A](expr: Expr[A]): Set[Bindable] =
+    ExprTraversal.foldNodes(expr, Set.empty[Bindable]) {
+      case (acc, Local(n))                => acc + n
+      case (acc, Global(_, _, n))         => acc + n
+      case (acc, Let(Right(n), _, _))     => acc + n
+      case (acc, LetBool(Right(n), _, _)) => acc + n
+      case (acc, Lambda(_, rec, args, _)) => acc ++ rec ++ args.toList
+      case (acc, _)                      => acc
+    }
 }

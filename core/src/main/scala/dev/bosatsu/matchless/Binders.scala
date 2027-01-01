@@ -65,37 +65,37 @@ object Binders {
     * free. A second call leaves the result structurally unchanged.
     */
   def uniquify[A](expr: Expr[A]): Expr[A] =
-    unique[A, Expr[A]](expr)(_.expr(expr))
+    unique[A, Expr[A]](expr)(_(expr))
 
   def uniquify[A](expr: BoolExpr[A]): BoolExpr[A] =
-    unique[A, BoolExpr[A]](expr)(_.bool(expr))
+    unique[A, BoolExpr[A]](expr)(_(expr))
 
   /** Rename every binder in a copy, avoiding both the source and anything
     * reserved by the caller. Free references still denote the same locals.
     */
   def freshen[A](expr: Expr[A], supply: Supply): (Expr[A], Supply) =
-    fresh[A, Expr[A]](expr, supply)(_.expr(expr))
+    fresh[A, Expr[A]](expr, supply)(_(expr))
 
   def freshen[A](expr: BoolExpr[A], supply: Supply): (BoolExpr[A], Supply) =
-    fresh[A, BoolExpr[A]](expr, supply)(_.bool(expr))
+    fresh[A, BoolExpr[A]](expr, supply)(_(expr))
 
   private def unique[A, E <: ExprOrBool[A]](root: E)(
-      run: Rewrite[A] => Eval[E]
+      run: Rename[A] => E
   ): E = {
     val info = inspect[A](root)
     if (!info.reused) root
     else {
       val supply = Supply(info.bound ++ info.free, 0L, 0L)
-      run(new Rename[A](supply, info.free).empty).value
+      run(new Fresh[A](supply, info.free))
     }
   }
 
   private def fresh[A, E <: ExprOrBool[A]](root: E, supply: Supply)(
-      run: Rewrite[A] => Eval[E]
+      run: Rename[A] => E
   ): (E, Supply) = {
     val reserved = supply.reserve[A](root)
-    val rename = new Rename[A](reserved, reserved.used)
-    val copy = run(rename.empty).value
+    val rename = new Fresh[A](reserved, reserved.used)
+    val copy = run(rename)
     (copy, rename.result)
   }
 
@@ -163,7 +163,7 @@ object Binders {
   // Allocation is local to a single rewrite. The cursors start at zero and
   // skip occupied keys, so extreme Long IDs in decoded trees need no special
   // treatment. Returning the cursors avoids rescanning earlier copies.
-  private final class Rename[A](initial: Supply, avoid: Set[Key]) {
+  private final class Fresh[A](initial: Supply, avoid: Set[Key]) extends Rename[A] {
     // Reserve every input key before choosing any replacement. For
     // uniquify, only free variables and earlier binders prevent reuse of
     // the original key. For freshen, every reserved key prevents reuse.
@@ -181,7 +181,7 @@ object Binders {
         true
       }
 
-    private def name(n: Bindable): Bindable =
+    protected def name(n: Bindable, site: Site): Bindable =
       if (keep(n)) n
       else {
         def candidate = Identifier.synthetic(s"bsts_unique_$nextName")
@@ -195,7 +195,7 @@ object Binders {
         fresh
       }
 
-    private def id(i: Long): Long =
+    protected def id(i: Long): Long =
       if (keep(i)) i
       else {
         while (used(nextId)) nextId += 1L
@@ -204,35 +204,56 @@ object Binders {
         used += fresh
         fresh
       }
+  }
 
-    val empty: Env = Env(Map.empty, Map.empty, Map.empty)
+  private[matchless] enum Site derives CanEqual {
+    case Recursive, Argument, Let, LetBool
+  }
 
-    final case class Env(
-        names: Map[Bindable, Bindable],
-        anons: Map[Long, Long],
-        cells: Map[Long, Long]
+  /** One instance per traversal. Callers choose the new identifiers and
+    * any constructor simplifications. Scope and references are handled here.
+    */
+  private[matchless] abstract class Rename[A] {
+    protected def name(n: Bindable, site: Site): Bindable
+    protected def id(i: Long): Long
+
+    protected def binding(n: Binding, site: Site): Binding =
+      n.bimap(a => LocalAnon(id(a.ident)), name(_, site))
+
+    protected def finishLambda(fn: Lambda[A]): Lambda[A] = fn
+
+    protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
+      Let(n, value, in)
+
+    final def apply(e: Expr[A]): Expr[A] = empty.expr(e).value
+    final def apply(b: BoolExpr[A]): BoolExpr[A] = empty.bool(b).value
+    final def apply(fn: Lambda[A]): Lambda[A] = empty.lambda(fn).value
+
+    private val empty = Env(Map.empty, Map.empty)
+
+    private final case class Env(
+        refs: Map[Capture, Capture],
+        cells: Map[LocalAnonMut, LocalAnonMut]
     ) extends Rewrite[A] {
-      private def capture(c: Capture): Capture = c match {
-        case Local(n)       => names.get(n).fold(c)(Local(_))
-        case LocalAnon(i)   => anons.get(i).fold(c)(LocalAnon(_))
-        case _: ClosureSlot => c
-      }
+      private def capture(c: Capture): Capture = refs.getOrElse(c, c)
+      private def cell(m: LocalAnonMut): LocalAnonMut = cells.getOrElse(m, m)
 
-      private def cell(m: LocalAnonMut): LocalAnonMut =
-        cells.get(m.ident).fold(m)(LocalAnonMut(_))
+      // An unchanged binder still shadows any earlier replacement. Leaving
+      // it out of the map also preserves the spelling of named references
+      // when only anonymous IDs are being refreshed.
+      private def bindRef(from: Capture, to: Capture): Env =
+        if (from != to) copy(refs = refs.updated(from, to))
+        else if (refs.contains(from)) copy(refs = refs - from)
+        else this
 
-      private def bind(n: Binding): (Binding, Env) = n match {
-        case Right(b) =>
-          val fresh = name(b)
-          (Right(fresh), copy(names = names.updated(b, fresh)))
-        case Left(LocalAnon(i)) =>
-          val fresh = id(i)
-          (Left(LocalAnon(fresh)), copy(anons = anons.updated(i, fresh)))
+      private def bind(n: Binding, site: Site): (Binding, Env) = {
+        val fresh = binding(n, site)
+        (fresh, bindRef(ref(n), ref(fresh)))
       }
 
       private def bindCell(m: LocalAnonMut): (LocalAnonMut, Env) = {
-        val fresh = id(m.ident)
-        (LocalAnonMut(fresh), copy(cells = cells.updated(m.ident, fresh)))
+        val fresh = LocalAnonMut(id(m.ident))
+        (fresh, copy(cells = cells.updated(m, fresh)))
       }
 
       override protected def cheap(e: CheapExpr[A]): Eval[CheapExpr[A]] = e match {
@@ -241,26 +262,29 @@ object Binders {
         case _               => super.cheap(e)
       }
 
-      override protected def lambda(fn: Lambda[A]): Eval[Lambda[A]] = {
+      override def lambda(fn: Lambda[A]): Eval[Lambda[A]] = {
         // Captures use this frame. In the new frame arguments shadow self
         // and earlier arguments, in the same order as ToValue.
-        var frame = Map.empty[Bindable, Bindable]
-        def param(n: Bindable): Bindable = {
-          val fresh = name(n)
-          frame = frame.updated(n, fresh)
+        var frame = empty
+        def param(n: Bindable, site: Site): Bindable = {
+          val fresh = name(n, site)
+          frame = frame.bindRef(Local(n), Local(fresh))
           fresh
         }
-        val rec = fn.recursiveName.map(param)
-        val args = fn.args.map(param)
-        empty.copy(names = frame).expr(fn.body).map { body =>
-          Lambda(fn.captures.map(capture), rec, args, body)
+        val rec = fn.recursiveName.map(param(_, Site.Recursive))
+        val args = fn.args.map(param(_, Site.Argument))
+        frame.expr(fn.body).map { body =>
+          finishLambda(Lambda(fn.captures.map(capture), rec, args, body))
         }
       }
 
       override protected def exprStep(e: Expr[A]): Eval[Expr[A]] = e match {
         case Let(n, value, in) =>
-          val (fresh, inner) = bind(n)
-          (expr(value), inner.expr(in)).mapN(Let(fresh, _, _))
+          // Allocate after the RHS to preserve anonymous numbering order.
+          expr(value).flatMap { rhs =>
+            val (fresh, inner) = bind(n, Site.Let)
+            inner.expr(in).map(finishLet(fresh, rhs, _))
+          }
         case LetMut(m, in) =>
           val (fresh, inner) = bindCell(m)
           inner.expr(in).map(LetMut(fresh, _))
@@ -271,8 +295,10 @@ object Binders {
 
       override protected def boolStep(b: BoolExpr[A]): Eval[BoolExpr[A]] = b match {
         case LetBool(n, value, in) =>
-          val (fresh, inner) = bind(n)
-          (expr(value), inner.bool(in)).mapN(LetBool(fresh, _, _))
+          expr(value).flatMap { rhs =>
+            val (fresh, inner) = bind(n, Site.LetBool)
+            inner.bool(in).map(LetBool(fresh, rhs, _))
+          }
         case LetMutBool(m, in) =>
           val (fresh, inner) = bindCell(m)
           inner.bool(in).map(LetMutBool(fresh, _))

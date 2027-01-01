@@ -33,7 +33,7 @@ class BindersTest extends munit.ScalaCheckSuite {
   ): Unit = {
     val once = unique(root)
     if (validate[Int](root).isRight) assert(MatchlessTreeDiff.eqv(root, once))
-    assert(MatchlessTreeDiff.eqv(once, unique(once)))
+    assertEquals(MatchlessTreeDiff(once, unique(once)), None)
     assert(MatchlessTreeDiff.eqv(once, unique(root)))
     val names = binders(once)
     assertEquals(names.distinct.size, names.size)
@@ -54,13 +54,13 @@ class BindersTest extends munit.ScalaCheckSuite {
   }
 
   raw.exprRoots(4).foreach { case (kind, gen) =>
-    property(s"unique binders and disjoint copies preserve $kind") {
+    property(s"uniquify is idempotent and fresh copies are disjoint for $kind") {
       forAll(gen)(e => laws[Expr[Int]](e, Alpha.exprHash[Int], uniquify, freshen))
     }
   }
 
   raw.boolRoots(4).foreach { case (kind, gen) =>
-    property(s"unique binders and disjoint copies preserve predicate $kind") {
+    property(s"uniquify is idempotent and fresh copies are disjoint for predicate $kind") {
       forAll(gen)(b => laws[BoolExpr[Int]](b, Alpha.boolHash[Int], uniquify, freshen))
     }
   }
@@ -74,6 +74,31 @@ class BindersTest extends munit.ScalaCheckSuite {
     assert(Alpha.eqv[Unit](repeated, unique))
     val unchanged = ml"(fn f [x y] (let [%4 x] (let-mut [!5] (do (set! !5 %4) [f !5 y]))))"
     MatchlessEdnLaws.assertExpr(uniquify(unchanged), unchanged)
+  }
+
+  test("anonymous renumbering visits initializers first and preserves named bindings") {
+    val input = ml"""
+      (let [x 0 %8 (let [%9 x] %9)]
+        (if (let [%7 (let-mut [!4] (do (set! !4 %8) !4))] (= %7 0))
+          (fn [a] {:captures [%8 x]} [slot-0 slot-1 a])
+          (fn [y] y)))
+    """
+    val identity = Expr.Identity
+    val expected = ml"""
+      (let [x 0 %1 (let [%0 x] %0)]
+        (if (let [%3 (let-mut [!2] (do (set! !2 %1) !2))] (= %3 0))
+          (fn [a] {:captures [%1 x]} [slot-0 slot-1 a])
+          $identity))
+    """
+    val once = RefreshAnonBinders.refreshAnonBindersFrom(input, 0L)
+    MatchlessEdnLaws.assertExpr(once, expected)
+    MatchlessEdnLaws.assertExpr(RefreshAnonBinders.refreshAnonBindersFrom(once, 0L), once)
+  }
+
+  test("an unchanged anonymous binder shadows an earlier replacement") {
+    val input = ml"(let [%1 10 %1 %1] %1)"
+    val expected = ml"(let [%0 10 %1 %0] %1)"
+    MatchlessEdnLaws.assertExpr(RefreshAnonBinders.refreshAnonBindersFrom(input, 0L), expected)
   }
 
   test("a binder is absent from its own value, sibling branches and predicate continuations") {
@@ -209,6 +234,6 @@ class BindersTest extends munit.ScalaCheckSuite {
     assertEquals(validate(copy), Right(()))
     assert(Alpha.eqv[Unit](deep, unique))
     assert(Alpha.eqv[Unit](deep, copy))
-    assert(MatchlessTreeDiff.eqv[Unit](unique, uniquify(unique)))
+    assertEquals(MatchlessTreeDiff[Unit](unique, uniquify(unique)), None)
   }
 }

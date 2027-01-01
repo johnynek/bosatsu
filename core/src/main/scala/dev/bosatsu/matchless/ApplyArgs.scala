@@ -1,13 +1,14 @@
 package dev.bosatsu.matchless
 
+import Binders.Site
 import Expr.isIdentity
 import ExprAnalysis.{allNames, freshSyntheticNames}
 import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import ParamDemand.parameterDemandSummary
-import RefreshAnonBinders.{AnonRenameEnv, maxLocalAnonId, maxLocalAnonMutId}
+import RefreshAnonBinders.{freshIds, maxLocalAnonId, maxLocalAnonMutId}
+import SplitProducts.Binding
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.Identifier
 
 import cats.implicits._
 
@@ -266,254 +267,41 @@ object ApplyArgs {
     lazy val argAnonIds = args.foldMap(allLocalAnonIds)
     lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
 
-    case class RenameEnv(
-        bindables: Map[Bindable, Bindable],
-        ids: AnonRenameEnv
-    )
-    val emptyRenameEnv = RenameEnv(Map.empty, AnonRenameEnv.empty)
-
-    case class RenameState(
-        usedNames: Set[Bindable],
-        nextId: Long
-    ) {
-      def freshName(prefix: String): (Bindable, RenameState) = {
-        val next =
-          Identifier.Bindable
-            .freshPrefixedSyntheticIterator(prefix, usedNames)
-            .next()
-        (next, copy(usedNames = usedNames + next))
-      }
-
-      def freshAnon: (LocalAnon, RenameState) = {
-        val next = LocalAnon(nextId)
-        (next, copy(nextId = nextId + 1L))
-      }
-
-      def freshMut: (LocalAnonMut, RenameState) = {
-        val next = LocalAnonMut(nextId)
-        (next, copy(nextId = nextId + 1L))
-      }
-    }
-
-    // This is the Matchless equivalent of an unshadow pass: once we copy the
-    // callee body into the caller, every binder that crosses the inline
-    // boundary must be fresh before we substitute the actual arguments.
+    // Freshen the callee before substituting the actual arguments.
     def renameBinders(lam0: Lambda[A]): Lambda[A] = {
-      def loopExpr(
-          ex: Expr[A],
-          env: RenameEnv,
-          st: RenameState
-      ): (Expr[A], RenameState) =
-        ex match {
-          case cheap: CheapExpr[A] =>
-            loopCheap(cheap, env, st)
-          case lam: Lambda[A] =>
-            loopLambda(lam, env, st)
-          case WhileExpr(cond, effectExpr, result) =>
-            val result1 =
-              env.ids.muts.get(result.ident).fold(result)(LocalAnonMut(_))
-            val (cond1, st1) = loopBool(cond, env, st)
-            val (effect1, st2) = loopExpr(effectExpr, env, st1)
-            (WhileExpr(cond1, effect1, result1), st2)
-          case App(appFn, appArgs) =>
-            val (fn1, st1) = loopExpr(appFn, env, st)
-            val (args1Rev, st2) =
-              appArgs.toList.foldLeft((List.empty[Expr[A]], st1)) {
-                case ((acc, stN), arg) =>
-                  val (arg1, stN1) = loopExpr(arg, env, stN)
-                  (arg1 :: acc, stN1)
-              }
-            (App(fn1, NonEmptyList.fromListUnsafe(args1Rev.reverse)), st2)
-          case Let(arg, value, in) =>
-            val (value1, st1) = loopExpr(value, env, st)
-            arg match {
-              case Right(name) =>
-                val (name1, st2) = st1.freshName("bsts_inline_let")
-                val env1 = env.copy(bindables = env.bindables.updated(name, name1))
-                val (in1, st3) = loopExpr(in, env1, st2)
-                (Let(name1, value1, in1), st3)
-              case Left(anon) =>
-                val (anon1, st2) = st1.freshAnon
-                val env1 =
-                  env.copy(ids = env.ids.copy(anons = env.ids.anons.updated(anon.ident, anon1.ident)))
-                val (in1, st3) = loopExpr(in, env1, st2)
-                (Let(anon1, value1, in1), st3)
-            }
-          case LetMut(name, in) =>
-            val (name1, st1) = st.freshMut
-            val env1 =
-              env.copy(ids = env.ids.copy(muts = env.ids.muts.updated(name.ident, name1.ident)))
-            val (in1, st2) = loopExpr(in, env1, st1)
-            (LetMut(name1, in1), st2)
-          case If(cond, thenExpr, elseExpr) =>
-            val (cond1, st1) = loopBool(cond, env, st)
-            val (then1, st2) = loopExpr(thenExpr, env, st1)
-            val (else1, st3) = loopExpr(elseExpr, env, st2)
-            (If(cond1, then1, else1), st3)
-          case SwitchVariant(on, famArities, cases, default) =>
-            val (on1, st1) = loopCheap(on, env, st)
-            val (cases1Rev, st2) =
-              cases.toList.foldLeft((List.empty[(Int, Expr[A])], st1)) {
-                case ((acc, stN), (variant, branch)) =>
-                  val (branch1, stN1) = loopExpr(branch, env, stN)
-                  ((variant, branch1) :: acc, stN1)
-              }
-            val (default1, st3) =
-              default match {
-                case Some(defaultExpr) =>
-                  val (defaultExpr1, stN) = loopExpr(defaultExpr, env, st2)
-                  (Some(defaultExpr1), stN)
-                case None =>
-                  (None, st2)
-              }
-            (
-              SwitchVariant(
-                on1,
-                famArities,
-                NonEmptyList.fromListUnsafe(cases1Rev.reverse),
-                default1
-              ),
-              st3
-            )
-          case Always(cond, thenExpr) =>
-            val (cond1, st1) = loopBool(cond, env, st)
-            val (then1, st2) = loopExpr(thenExpr, env, st1)
-            (Always(cond1, then1), st2)
-          case v: StringSlice[A] => (v.mapInputs(loopCheap(_, env, st)._1), st)
-          case PrevNat(of) =>
-            val (of1, st1) = loopExpr(of, env, st)
-            (PrevNat(of1), st1)
-          case MakeEnum(_, _, _) | MakeStruct(_) | SuccNat | ZeroNat =>
-            (ex, st)
-        }
-
-      def loopLambda(
-          lam: Lambda[A],
-          env: RenameEnv,
-          st: RenameState
-      ): (Lambda[A], RenameState) = {
-        val Lambda(captures, recName, lamArgs, body) = lam
-        val captures1 = captures.map {
-          case local @ Local(name)  => env.bindables.get(name).fold(local)(Local(_))
-          case anon @ LocalAnon(id) => env.ids.anons.get(id).fold(anon)(LocalAnon(_))
-          case other                => other
-        }
-        val (recName1, st2, env1) =
-          recName match {
-            case Some(name) =>
-              val (name1, stN) = st.freshName("bsts_inline_rec")
-              (Some(name1), stN, env.copy(bindables = env.bindables.updated(name, name1)))
-            case None =>
-              (None, st, env)
-          }
-        val (argsRev, st3, env2) =
-          lamArgs.toList.foldLeft((List.empty[Bindable], st2, env1)) {
-            case ((acc, stN, envN), arg) =>
-              val (arg1, stN1) = stN.freshName("bsts_inline_arg")
-              (
-                arg1 :: acc,
-                stN1,
-                envN.copy(bindables = envN.bindables.updated(arg, arg1))
-              )
-          }
-        val (body1, st4) = loopExpr(body, env2, st3)
-        (
-          Lambda(
-            captures1,
-            recName1,
-            NonEmptyList.fromListUnsafe(argsRev.reverse),
-            body1
-          ),
-          st4
-        )
-      }
-
-      def loopCheap(
-          ex: CheapExpr[A],
-          env: RenameEnv,
-          st: RenameState
-      ): (CheapExpr[A], RenameState) =
-        ex match {
-          case Local(name) =>
-            (env.bindables.get(name).fold(ex)(Local(_)), st)
-          case LocalAnon(id) =>
-            (env.ids.anons.get(id).fold(ex)(LocalAnon(_)), st)
-          case LocalAnonMut(id) =>
-            (env.ids.muts.get(id).fold(ex)(LocalAnonMut(_)), st)
-          case ge: GetEnumElement[?] =>
-            val (arg1, st1) = loopCheap(ge.arg, env, st)
-            (ge.copy(arg = arg1), st1)
-          case gs: GetStructElement[?] =>
-            val (arg1, st1) = loopCheap(gs.arg, env, st)
-            (gs.copy(arg = arg1), st1)
-          case Global(_, _, _) | ClosureSlot(_) | Literal(_) | CursorZero =>
-            (ex, st)
-        }
-
-      def loopBool(
-          ex: BoolExpr[A],
-          env: RenameEnv,
-          st: RenameState
-      ): (BoolExpr[A], RenameState) =
-        ex match {
-          case Compare(domain, left, rel, right) =>
-            val (left1, st1) = loopCheap(left, env, st)
-            val (right1, st2) = loopCheap(right, env, st1)
-            (Compare(domain, left1, rel, right1), st2)
-          case EqualsNat(arg, nat) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (EqualsNat(arg1, nat), st1)
-          case And(left, right) =>
-            val (left1, st1) = loopBool(left, env, st)
-            val (right1, st2) = loopBool(right, env, st1)
-            (And(left1, right1), st2)
-          case CheckVariantSet(arg, expect, size, famArities) =>
-            val (arg1, st1) = loopCheap(arg, env, st)
-            (CheckVariantSet(arg1, expect, size, famArities), st1)
-          case v: StringTest[A] => (v.mapInputs(loopCheap(_, env, st)._1, m => env.ids.muts.get(m.ident).fold(m)(LocalAnonMut(_))), st)
-          case SetMut(target, value) =>
-            val target1 =
-              env.ids.muts.get(target.ident).fold(target)(LocalAnonMut(_))
-            val (value1, st1) = loopExpr(value, env, st)
-            (SetMut(target1, value1), st1)
-          case LetBool(arg, value, in) =>
-            val (value1, st1) = loopExpr(value, env, st)
-            arg match {
-              case Right(name) =>
-                val (name1, st2) = st1.freshName("bsts_inline_bool")
-                val env1 = env.copy(bindables = env.bindables.updated(name, name1))
-                val (in1, st3) = loopBool(in, env1, st2)
-                (LetBool(Right(name1), value1, in1), st3)
-              case Left(anon) =>
-                val (anon1, st2) = st1.freshAnon
-                val env1 =
-                  env.copy(ids = env.ids.copy(anons = env.ids.anons.updated(anon.ident, anon1.ident)))
-                val (in1, st3) = loopBool(in, env1, st2)
-                (LetBool(Left(anon1), value1, in1), st3)
-            }
-          case LetMutBool(name, in) =>
-            val (name1, st1) = st.freshMut
-            val env1 =
-              env.copy(ids = env.ids.copy(muts = env.ids.muts.updated(name.ident, name1.ident)))
-            val (in1, st2) = loopBool(in, env1, st1)
-            (LetMutBool(name1, in1), st2)
-          case TrueConst =>
-            (TrueConst, st)
-        }
-
       val usedNames = allNames(lam0) | argNames
-      val nextId =
+      val firstId =
         List(
           maxLocalAnonId(lam0),
           maxLocalAnonMutId(lam0),
           argAnonIds.foldLeft(-1L)(_ max _),
           argMutIds.foldLeft(-1L)(_ max _)
         ).max + 1L
-      loopLambda(
-        lam0,
-        emptyRenameEnv,
-        RenameState(usedNames, nextId)
-      )._1
+      val rename = new Binders.Rename[A] {
+        // The four prefixes are disjoint. Keep one cursor per prefix so
+        // later binders never have to search past earlier allocations.
+        private def names(prefix: String) =
+          Bindable.freshPrefixedSyntheticIterator(prefix, usedNames)
+
+        private lazy val recursive = names("bsts_inline_rec")
+        private lazy val arguments = names("bsts_inline_arg")
+        private lazy val lets = names("bsts_inline_let")
+        private lazy val predicates = names("bsts_inline_bool")
+        private val nextId = freshIds(App(lam0, args), firstId)
+
+        protected def name(n: Bindable, site: Site): Bindable = site match {
+          case Site.Recursive => recursive.next()
+          case Site.Argument  => arguments.next()
+          case Site.Let       => lets.next()
+          case Site.LetBool   => predicates.next()
+        }
+
+        protected def id(i: Long): Long = nextId()
+
+        override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
+          n.fold(Let(_, value, in), Let(_, value, in))
+      }
+      rename(lam0)
     }
 
     def betaInline(lam0: Lambda[A]): Expr[A] = {
