@@ -1479,9 +1479,59 @@ main = three
       after: Matchless.Expr[Unit],
       closed: Boolean
   ): Unit = {
-    given Order[Unit] = Order.fromOrdering
-    assertEquals(TestComparisonsDirectly.testComparisonsDirectly(before), after)
-    if (closed) assertEquals(valuesOverIntPairs(after), valuesOverIntPairs(before))
+    val actual = TestComparisonsDirectly.testComparisonsDirectly(before)
+    assertEquals(actual, after)
+    if (closed) assertEquals(valuesOverIntPairs(actual), valuesOverIntPairs(before))
+  }
+
+  test("comparison temporaries skip occupied ids when allocation wraps") {
+    val before = ml"""
+      (let [%-9223372036854775808 42
+            %9223372036854775807 (Bosatsu.Predef/cmp_Int $addOne (Bosatsu.Predef/add b 1))]
+        (if (variant? %9223372036854775807 0 [0 0 0]) %-9223372036854775808 0))
+    """
+    val expected = ml"""
+      (let [%-9223372036854775808 42
+            %9223372036854775807 $addOne
+            %-9223372036854775807 (Bosatsu.Predef/add b 1)]
+        (if (int/< %9223372036854775807 %-9223372036854775807) %-9223372036854775808 0))
+    """
+    assertTestsDirectly(before, expected, closed = true)
+  }
+
+  test("comparison branches can share a result across named and anonymous lets") {
+    val named = ml"(let [n $addOne] (Bosatsu.Predef/add n b))"
+    val anon = ml"(let [%9223372036854775807 $addOne] (Bosatsu.Predef/add %9223372036854775807 b))"
+    val input = ml"""
+      (let [c $compareAB]
+        (cond (variant? c 0 [0 0 0]) $named
+              (variant? c 1 [0 0 0]) $anon
+              :else 0))
+    """
+    assertTestsDirectly(input, ml"(if (int/<= a b) $named 0)", closed = true)
+  }
+
+  test("comparison branches keep enclosing references distinct from bound ones") {
+    // Renumbering from Long.MaxValue + 1 would make both results read [min min],
+    // although the two branches put the enclosing value in different fields.
+    val input = ml"""
+      (let [%-9223372036854775808 42]
+        (cond (int/< a b) (let [%9223372036854775807 1] [%9223372036854775807 %-9223372036854775808])
+              (int/= a b) (let [%8 1] [%-9223372036854775808 %8])
+              :else [0 0]))
+    """
+    assertTestsDirectly(input, input, closed = true)
+  }
+
+  test("comparison branches that write different enclosing cells stay distinct") {
+    val input = ml"""
+      (let-mut [!0 !1]
+        (do (set! !0 0) (set! !1 0)
+          (cond (int/< a b) (do (set! !0 1) [!0 !1])
+                (int/= a b) (do (set! !1 1) [!0 !1])
+                :else [!0 !1])))
+    """
+    assertTestsDirectly(input, input, closed = true)
   }
 
   test("a comparison that is only tested becomes relations of its operands") {
@@ -1793,11 +1843,10 @@ main = three
     assertTestsDirectly(before, after, closed = true)
   }
 
-  test("results are told apart by size before their binders are renumbered") {
+  test("comparison branches agree only when the whole binding structure matches") {
     val intOne = ml"1"
     val intTwo = ml"2"
     val intThree = ml"3"
-    // `length` bindings, five nodes each, around `last`
     def chain(firstId: Long, length: Int, last: Matchless.Expr[Unit]): Matchless.Expr[Unit] =
       (0 until length).foldRight(last) { (i, in) =>
         Matchless.Let(Left(Matchless.LocalAnon(firstId + i)), addOne, in)
