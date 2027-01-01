@@ -7,7 +7,6 @@ import Expr.{
   Identity,
   TrueExpr,
   UnitExpr,
-  canonicalLambda,
   foldApp2,
   isTrueExpr
 }
@@ -490,7 +489,7 @@ object Lowering {
               val state = inner.shadow(prefix).copy(jump = Some((plan, target)))
               loop(body, state).flatMap(buildLoop(target, plan.args, initial, _))
             }
-          lowered.map(b => canonicalLambda(Lambda(captures, slots.name, args, b)))
+          lowered.map(b => Lambda(captures, slots.name, args, b))
         case _ =>
           sys.error(s"missing parameter group in checked loop ${plan.name}")
       })
@@ -701,7 +700,7 @@ object Lowering {
           val frees = TypedExpr.freeVars(te :: Nil)
           val (slots1, captures) = slots.lambdaFrees(frees)
           loop(res, slots1.nonTail).map { body =>
-            canonicalLambda(Lambda(captures, slots.name, args.map(_._1), body))
+            Lambda(captures, slots.name, args.map(_._1), body)
           }
         case TypedExpr.Global(pack, cons @ Constructor(_), _, _) =>
           Monad[F].pure(patterns.representation(pack, cons) match {
@@ -886,6 +885,9 @@ object Lowering {
           ).flatMapN { (a, b) => patterns.matchExpr(a, makeAnon, b) }
       })
 
+    // A definition is the unit of uniqueness. Wait until pattern lowering
+    // has introduced all its binders and copied any shared continuations.
     loopLetVal(name, te, rec, LambdaState(None, Map.empty, None))
+      .map(Binders.uniquify(_))
   }
 }

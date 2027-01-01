@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.Eval
+import cats.data.NonEmptyList
 import cats.syntax.all.*
 import dev.bosatsu.Identifier
 import dev.bosatsu.Identifier.Bindable
@@ -35,7 +36,7 @@ object Binders {
     */
   final case class Supply private[Binders] (
       private[Binders] val used: Set[Key],
-      private[Binders] val nextName: Long,
+      private[Binders] val nextSuffix: Map[Bindable, Long],
       private[Binders] val nextId: Long
   ) {
     def reserve[A](root: ExprOrBool[A]): Supply = {
@@ -52,7 +53,7 @@ object Binders {
   }
 
   object Supply {
-    val empty: Supply = Supply(Set.empty, 0L, 0L)
+    val empty: Supply = Supply(Set.empty, Map.empty, 0L)
   }
 
   /** Check a complete definition. Open fragments may be renamed but their
@@ -79,13 +80,34 @@ object Binders {
   def freshen[A](expr: BoolExpr[A], supply: Supply): (BoolExpr[A], Supply) =
     fresh[A, BoolExpr[A]](expr, supply)(_(expr))
 
+  /** An inlined copy must avoid every reference in the arguments as well
+    * as the callee's own captures. Keep the inliner's numbering convention
+    * and eliminate lets whose body just returns the newly bound variable.
+    */
+  private[matchless] def freshenForInlining[A](
+      fn: Lambda[A],
+      args: NonEmptyList[Expr[A]]
+  ): Lambda[A] = {
+    val reserved = Supply.empty.reserve(App(fn, args))
+    val largest = reserved.used.foldLeft(-1L) {
+      case (acc, id: Long) => acc max id
+      case (acc, _)       => acc
+    }
+    val initial = reserved.copy(nextId = largest + 1L)
+    val rename = new Fresh[A](initial, initial.used) {
+      override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
+        n.fold(Let(_, value, in), Let(_, value, in))
+    }
+    rename(fn)
+  }
+
   private def unique[A, E <: ExprOrBool[A]](root: E)(
       run: Rename[A] => E
   ): E = {
     val info = inspect[A](root)
     if (!info.reused) root
     else {
-      val supply = Supply(info.bound ++ info.free, 0L, 0L)
+      val supply = Supply(info.bound ++ info.free, Map.empty, 0L)
       run(new Fresh[A](supply, info.free))
     }
   }
@@ -160,19 +182,43 @@ object Binders {
     Analysis(bound, free, reused || free.exists(bound), error)
   }
 
-  // Allocation is local to a single rewrite. The cursors start at zero and
-  // skip occupied keys, so extreme Long IDs in decoded trees need no special
-  // treatment. Returning the cursors avoids rescanning earlier copies.
-  private final class Fresh[A](initial: Supply, avoid: Set[Key]) extends Rename[A] {
+  // Copying a copy should give tree_2, not tree_1_1. Only advance a
+  // positive decimal suffix in the form we generate. Keep padded numbers
+  // and numbers too large for an Int as part of the original spelling.
+  private def nextName(n: Bindable): (Bindable, Long) = {
+    val text = n.asString
+    val i = text.lastIndexOf('_')
+    if (i <= 0) (n, 1L)
+    else {
+      val digits = text.substring(i + 1)
+      digits.toIntOption match {
+        case Some(k) if k > 0 && digits == k.toString =>
+          val base = text.substring(0, i)
+          val stem = n match {
+            case Identifier.Name(_)       => Identifier.Name(base)
+            case Identifier.Synthetic(_)  => Identifier.Synthetic(base)
+            case Identifier.Backticked(_) => Identifier.Backticked(base)
+            case op: Identifier.Operator  => op
+          }
+          (stem, k.toLong + 1L)
+        case _ => (n, 1L)
+      }
+    }
+  }
+
+  // Remember a separate suffix for each stem, so repeated copies of x
+  // and y can both start at _1 without rescanning previous suffixes.
+  // Anonymous IDs start at zero and skip occupied keys, even at Long limits.
+  private sealed class Fresh[A](initial: Supply, avoid: Set[Key]) extends Rename[A] {
     // Reserve every input key before choosing any replacement. For
     // uniquify, only free variables and earlier binders prevent reuse of
     // the original key. For freshen, every reserved key prevents reuse.
     private var used = initial.used
-    private var nextName = initial.nextName
+    private var nextSuffix = initial.nextSuffix
     private var nextId = initial.nextId
     private var taken = avoid
 
-    def result: Supply = Supply(used, nextName, nextId)
+    def result: Supply = Supply(used, nextSuffix, nextId)
 
     private def keep(k: Key): Boolean =
       if (taken(k)) false
@@ -181,16 +227,18 @@ object Binders {
         true
       }
 
-    protected def name(n: Bindable, site: Site): Bindable =
+    protected def name(n: Bindable): Bindable =
       if (keep(n)) n
       else {
-        def candidate = Identifier.synthetic(s"bsts_unique_$nextName")
+        val (stem, first) = nextName(n)
+        var suffix = nextSuffix.getOrElse(stem, 1L) max first
+        def candidate = Identifier.appendToName(stem, s"_$suffix")
         var fresh = candidate
         while (used(fresh)) {
-          nextName += 1L
+          suffix += 1L
           fresh = candidate
         }
-        nextName += 1L
+        nextSuffix = nextSuffix.updated(stem, suffix + 1L)
         used += fresh
         fresh
       }
@@ -206,21 +254,15 @@ object Binders {
       }
   }
 
-  private[matchless] enum Site derives CanEqual {
-    case Recursive, Argument, Let, LetBool
-  }
-
   /** One instance per traversal. Callers choose the new identifiers and
     * any constructor simplifications. Scope and references are handled here.
     */
   private[matchless] abstract class Rename[A] {
-    protected def name(n: Bindable, site: Site): Bindable
+    protected def name(n: Bindable): Bindable
     protected def id(i: Long): Long
 
-    protected def binding(n: Binding, site: Site): Binding =
-      n.bimap(a => LocalAnon(id(a.ident)), name(_, site))
-
-    protected def finishLambda(fn: Lambda[A]): Lambda[A] = fn
+    protected def binding(n: Binding): Binding =
+      n.bimap(a => LocalAnon(id(a.ident)), name)
 
     protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
       Let(n, value, in)
@@ -246,8 +288,8 @@ object Binders {
         else if (refs.contains(from)) copy(refs = refs - from)
         else this
 
-      private def bind(n: Binding, site: Site): (Binding, Env) = {
-        val fresh = binding(n, site)
+      private def bind(n: Binding): (Binding, Env) = {
+        val fresh = binding(n)
         (fresh, bindRef(ref(n), ref(fresh)))
       }
 
@@ -266,15 +308,15 @@ object Binders {
         // Captures use this frame. In the new frame arguments shadow self
         // and earlier arguments, in the same order as ToValue.
         var frame = empty
-        def param(n: Bindable, site: Site): Bindable = {
-          val fresh = name(n, site)
+        def param(n: Bindable): Bindable = {
+          val fresh = name(n)
           frame = frame.bindRef(Local(n), Local(fresh))
           fresh
         }
-        val rec = fn.recursiveName.map(param(_, Site.Recursive))
-        val args = fn.args.map(param(_, Site.Argument))
+        val rec = fn.recursiveName.map(param)
+        val args = fn.args.map(param)
         frame.expr(fn.body).map { body =>
-          finishLambda(Lambda(fn.captures.map(capture), rec, args, body))
+          Lambda(fn.captures.map(capture), rec, args, body)
         }
       }
 
@@ -282,7 +324,7 @@ object Binders {
         case Let(n, value, in) =>
           // Allocate after the RHS to preserve anonymous numbering order.
           expr(value).flatMap { rhs =>
-            val (fresh, inner) = bind(n, Site.Let)
+            val (fresh, inner) = bind(n)
             inner.expr(in).map(finishLet(fresh, rhs, _))
           }
         case LetMut(m, in) =>
@@ -296,7 +338,7 @@ object Binders {
       override protected def boolStep(b: BoolExpr[A]): Eval[BoolExpr[A]] = b match {
         case LetBool(n, value, in) =>
           expr(value).flatMap { rhs =>
-            val (fresh, inner) = bind(n, Site.LetBool)
+            val (fresh, inner) = bind(n)
             inner.bool(in).map(LetBool(fresh, rhs, _))
           }
         case LetMutBool(m, in) =>

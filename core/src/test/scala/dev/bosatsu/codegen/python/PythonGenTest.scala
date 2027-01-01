@@ -592,8 +592,8 @@ main = has_two
   }
 
   test("a captured lambda reads the outer x before its let shadows x") {
-    // Typed normalization normally renames the inner x. Exercise Matchless
-    // directly on the typed source, where both binders still have that name.
+    // Leave shadowing in the typed source for Matchless to resolve. Return
+    // the closure too, so inlining the call cannot remove its factory.
     val pm = typeCheckPackage(
       """package Test
         |export (main)
@@ -603,7 +603,7 @@ main = has_two
         |    flag = 42
         |    y -> (x(9) if flag matches 42 else add(p, y))
         |  )
-        |  x(2)
+        |  (x(2), x)
         |""".stripMargin,
       Nil,
       CompileOptions.NoOptimize
@@ -638,12 +638,19 @@ main = mk
       val doc = rendered(())(TestUtils.testPackage)._2
       val code = doc.render(120)
       val mk = normalizeGeneratedTemps(extractPythonDef(code, "mk"))
-      val helperDefs = "def ___v\\d+\\(___v\\d+\\):".r.findAllMatchIn(mk).length
+      val factories = """def (___v\d+)\(___v\d+\):""".r.findAllMatchIn(mk)
+        .map(_.group(1).nn)
+        .toList
+      // The closure must capture the head read on this iteration, even
+      // when inlining chooses a different name for the loop variable.
+      val head = """(\w+) = ___v\d+\[1\]""".r.findFirstMatchIn(mk)
+        .map(_.group(1).nn)
+        .getOrElse(fail(mk))
 
       assert(mk.contains("while ___v"), mk)
-      assertEquals(helperDefs, 1, mk)
+      assertEquals(factories.size, 1, mk)
       assert(mk.contains("return lambda ___"), mk)
-      assert(mk.contains("___v6(___b__bsts__inline__let__00)"), mk)
+      assert(mk.contains(s"${factories.head}($head)"), mk)
     }
   }
 

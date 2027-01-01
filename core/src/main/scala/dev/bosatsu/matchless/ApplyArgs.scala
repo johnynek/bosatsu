@@ -1,12 +1,9 @@
 package dev.bosatsu.matchless
 
-import Binders.Site
 import Expr.isIdentity
 import ExprAnalysis.{allNames, freshSyntheticNames}
 import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import ParamDemand.parameterDemandSummary
-import RefreshAnonBinders.{freshIds, maxLocalAnonId, maxLocalAnonMutId}
-import SplitProducts.Binding
 import cats.data.NonEmptyList
 import dev.bosatsu.Identifier.Bindable
 
@@ -300,51 +297,10 @@ object ApplyArgs {
     lazy val argAnonIds = args.foldMap(allLocalAnonIds)
     lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
 
-    // Freshen the callee before substituting the actual arguments.
-    def renameBinders(lam0: Lambda[A]): Lambda[A] = {
-      val usedNames = allNames(lam0) | argNames
-      val firstId =
-        List(
-          maxLocalAnonId(lam0),
-          maxLocalAnonMutId(lam0),
-          argAnonIds.foldLeft(-1L)(_ max _),
-          argMutIds.foldLeft(-1L)(_ max _)
-        ).max + 1L
-      val rename = new Binders.Rename[A] {
-        // The four prefixes are disjoint. Keep one cursor per prefix so
-        // later binders never have to search past earlier allocations.
-        private def names(prefix: String) =
-          Bindable.freshPrefixedSyntheticIterator(prefix, usedNames)
-
-        private lazy val recursive = names("bsts_inline_rec")
-        private lazy val arguments = names("bsts_inline_arg")
-        private lazy val lets = names("bsts_inline_let")
-        private lazy val predicates = names("bsts_inline_bool")
-        private val nextId = freshIds(App(lam0, args), firstId)
-
-        protected def name(n: Bindable, site: Site): Bindable = site match {
-          case Site.Recursive => recursive.next()
-          case Site.Argument  => arguments.next()
-          case Site.Let       => lets.next()
-          case Site.LetBool   => predicates.next()
-        }
-
-        protected def id(i: Long): Long = nextId()
-
-        override protected def finishLet(n: Binding, value: Expr[A], in: Expr[A]): Expr[A] =
-          n.fold(Let(_, value, in), Let(_, value, in))
-      }
-      rename(lam0)
-    }
-
     def betaInline(lam0: Lambda[A]): Expr[A] = {
-      val lam @ Lambda(captures, recName, lamArgs, body) = renameBinders(lam0)
+      val lam @ Lambda(captures, recName, lamArgs, body) =
+        Binders.freshenForInlining(lam0, args)
       val paramDemand = parameterDemandSummary(lam)
-      val baseUsedNames =
-        allNames(body) |
-          allNamesMany(captures.iterator ++ args.iterator) |
-          recName.toSet ++
-          lamArgs.iterator
       // The callee's binders are fresh, so immutable captures can replace
       // their slots directly, even inside another closure's capture list.
       val bodyWithCaptures = ClosureSlots.substitute(captures.toVector, body)
@@ -390,34 +346,12 @@ object ApplyArgs {
                 ((demand.totalUses > 1) || (demand.loopUses > 0)))
         }
 
-      val argMemos = lamArgs.toList
-        .zip(args.toList)
-        .zip(paramDemand)
-        .collect {
-          case ((argName, argExpr), demand) if needsMemo(argExpr, demand) =>
-            (argName, argExpr)
-        }
-      val argMemoNames =
-        freshSyntheticNames(
-          prefix = "bsts_inline_arg",
-          count = argMemos.length,
-          usedNames = baseUsedNames
-        )
-      val argMemoSubst =
-        argMemos.iterator
-          .map(_._1)
-          .zip(argMemoNames.iterator.map(Local(_): Expr[A]))
-          .toMap
-      val directArgSubst =
-        lamArgs.toList
-          .zip(args.toList)
-          .collect {
-            case (argName, argExpr) if !argMemoSubst.contains(argName) =>
-              (argName, argExpr)
-          }
-          .toMap
+      // A fresh parameter already avoids every argument and capture, so
+      // memoized arguments can be bound directly under their parameter names.
+      val (memoized, direct) = lamArgs.toList.zip(args.toList).zip(paramDemand)
+        .partition { case ((_, arg), demand) => needsMemo(arg, demand) }
       val bodyWithArgs =
-        substituteBindables(bodyWithCaptures, directArgSubst ++ argMemoSubst)
+        substituteBindables(bodyWithCaptures, direct.iterator.map(_._1).toMap)
 
       val bodyWithRec =
         recName match {
@@ -430,7 +364,7 @@ object ApplyArgs {
             bodyWithArgs
         }
 
-      Let.bindNamed(argMemoNames.zip(argMemos.map(_._2)), bodyWithRec)
+      Let.bindNamed(memoized.map(_._1), bodyWithRec)
     }
 
     def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Expr[A] =

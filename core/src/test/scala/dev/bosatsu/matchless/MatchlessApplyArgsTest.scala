@@ -37,6 +37,18 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     )
   }
 
+  test("inlined lets and memoized arguments retain their names without capturing inputs") {
+    val fn = ml"""
+      (fn [count] {:captures [total_1]}
+        (let [total [slot-0 count]] [total count]))
+    """
+    val arg = ml"(compute count_1)"
+    assertExpr(
+      ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(arg)),
+      ml"(let [count_2 $arg total_2 [total_1 count_2]] [total_2 count_2])"
+    )
+  }
+
   test("inlining and anonymous refresh skip free IDs when the counter wraps") {
     val high = LocalAnon(Long.MaxValue)
     val low = LocalAnon(Long.MinValue)
