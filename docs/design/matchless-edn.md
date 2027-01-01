@@ -188,12 +188,22 @@ gaps, free references and shadowing, even in fragments.
 local and all its references use one bare symbol. A bundle reader can use
 the symbol text directly as a key, or the corresponding JSON string.
 For example, a parameter `x` referenced with backticks still prints as `x`
-at both sites. Lowering keeps ordinary names and gives operators readable
-names such as `op_plus`. It replaces spaces and punctuation in quoted names
-with underscores and reserves original names before adding suffixes. If
-`two_words` already exists, a quoted `two words` can become `two_words_1`.
-The exact choice of suffix is local to that definition. Globals, exports
-and external declarations retain their original identifiers.
+at both sites. Globals, exports and external declarations retain their
+original identifiers.
+
+Lowering encodes each source identity once. Ordinary names such as
+`two_words` and `op_plus` stay unchanged. Operators use `op__` and readable
+character names, so `+` becomes `op__plus`. Other names needing an escape use
+`q__` for user names or `__` for synthetics, with the compiler's reversible
+`Idents.escape` encoding. A quoted `two words` becomes `q__two_W_words`.
+Source names starting with a reserved prefix also escape, so a parameter
+literally named `op__plus` becomes `q__op____plus` and stays distinct from `+`.
+
+Decoding an encoded name recovers its Bosatsu identity, including the
+distinction between synthetic and user names. Equivalent source spellings
+share a key. Shadowing and inlining can still require fresh suffixes after
+encoding. Those suffixes are local to the definition and do not record
+source provenance. Readers can compare final keys directly without decoding.
 
 ### Literals and constructors
 

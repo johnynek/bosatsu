@@ -143,9 +143,14 @@ object Binders {
     if (!info.needsRewrite) root
     else {
       val supply = Supply(info.bound ++ info.free, Map.empty, 0L)
-      run(new Fresh[A](supply, info.free) {
-        override protected def canonicalNames: Boolean = directNames
-      })
+      val rename =
+        if (directNames) new Fresh[A](supply, info.free) {
+          override protected def canonicalNames: Boolean = true
+          override protected def name(n: Bindable): Bindable =
+            super.name(LocalNames.encode(n))
+        }
+        else new Fresh[A](supply, info.free)
+      run(rename)
     }
   }
 
@@ -174,14 +179,21 @@ object Binders {
     var error = Option.empty[Violation]
 
     def bind(v: Variable): Unit = {
-      val k = key(v)
+      // Reserve keys in the output namespace, including later siblings.
+      // Scope lookup below still uses the source identities.
+      val k = v match {
+        case Local(n) if directNames =>
+          LocalNames.replacement(n) match {
+            case None => n
+            case Some(encoded) =>
+              needsRewrite = true
+              encoded
+          }
+        case _ => key(v)
+      }
       if (bound(k)) {
         needsRewrite = true
         if (error.isEmpty) error = Some(Violation.Duplicate(v))
-      }
-      if (directNames && !needsRewrite) v match {
-        case Local(n) => needsRewrite = !LocalNames.direct(n)
-        case _        => ()
       }
       bound += k
     }
@@ -271,34 +283,21 @@ object Binders {
         true
       }
 
-    private def suffixed(n: Bindable): Bindable = {
-      val (stem, first) = nextName(n)
-      var suffix = nextSuffix.getOrElse(stem, 1L) max first
-      def candidate = Identifier.appendToName(stem, s"_$suffix")
-      var fresh = candidate
-      while (used(fresh)) {
-        suffix += 1L
-        fresh = candidate
-      }
-      nextSuffix = nextSuffix.updated(stem, suffix + 1L)
-      used += fresh
-      fresh
-    }
-
-    protected def name(n: Bindable): Bindable = {
-      val preferred =
-        if (canonicalNames && !LocalNames.direct(n)) LocalNames.preferred(n)
-        else n
-      // Equivalent spellings compete for the same original name. A new
-      // encoding must also yield to names in later siblings.
-      if (preferred == n) {
-        if (keep(n)) preferred else suffixed(preferred)
-      } else if (used(preferred)) suffixed(preferred)
+    protected def name(n: Bindable): Bindable =
+      if (keep(n)) n
       else {
-        used += preferred
-        preferred
+        val (stem, first) = nextName(n)
+        var suffix = nextSuffix.getOrElse(stem, 1L) max first
+        def candidate = Identifier.appendToName(stem, s"_$suffix")
+        var fresh = candidate
+        while (used(fresh)) {
+          suffix += 1L
+          fresh = candidate
+        }
+        nextSuffix = nextSuffix.updated(stem, suffix + 1L)
+        used += fresh
+        fresh
       }
-    }
 
     protected def id(i: Long): Long =
       if (keep(i)) i

@@ -31,9 +31,9 @@ class GlobalInliningTest extends munit.ScalaCheckSuite {
 
   test("copied operator parameters still use the same bare names as their references") {
     val helper = Binders.forLowering(ml"""(fn [+] (backtick "+"))""")
-    val input = ml"(fn [op_plus] [Test/helper Test/helper op_plus])"
+    val input = ml"(fn [op__plus] [Test/helper Test/helper op__plus])"
     val expected = ml"""
-      (fn [op_plus] [(fn [op_plus_1] op_plus_1) (fn [op_plus_2] op_plus_2) op_plus])
+      (fn [op__plus] [(fn [op__plus_1] op__plus_1) (fn [op__plus_2] op__plus_2) op__plus])
     """
     assertExpr(rewrite(input, helper), expected)
   }

@@ -127,8 +127,8 @@ class MatchlessBundleTest extends munit.FunSuite {
         }
       }
       exact(defs("capture"), parse(
-        """(fn [two_words_1]
-          |  (fn [two_words] {:captures [two_words_1]}
+        """(fn [q__two_W_words]
+          |  (fn [two_words] {:captures [q__two_W_words]}
           |    (Bosatsu.Predef/sub slot-0 two_words)))""".stripMargin
       ))
     }

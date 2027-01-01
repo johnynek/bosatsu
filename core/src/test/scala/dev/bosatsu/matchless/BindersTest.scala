@@ -5,7 +5,7 @@ import dev.bosatsu.{Identifier, Lit, Operators, Value}
 import dev.bosatsu.EqCompare.given
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.edn.Edn.ESymbol
-import org.scalacheck.Gen
+import org.scalacheck.{Arbitrary, Gen}
 import org.scalacheck.Prop.forAll
 
 class BindersTest extends munit.ScalaCheckSuite {
@@ -13,6 +13,54 @@ class BindersTest extends munit.ScalaCheckSuite {
   import Syntax.{ml, mlBool}
 
   private val raw = new MatchlessEdnGen(Gen.chooseNum(-2, 2))
+
+  private val localText = Gen.oneOf(
+    Arbitrary.arbitrary[String],
+    Gen.oneOf("", "x", "two words", "two_words", "_tmp", "__", "nil", "true", "λ👋", "op_plus"),
+    Gen.nonEmptyListOf(Gen.oneOf(Operators.multiToks)).map(_.mkString),
+    for {
+      prefix <- Gen.oneOf("op__", "q__", "__")
+      tail <- Gen.oneOf("plus", "x", "_", "op____plus", "two_W_words")
+    } yield prefix + tail
+  )
+
+  private val localName: Gen[Bindable] = localText.flatMap { s =>
+    Gen.oneOf(
+      Identifier.Name(s), Identifier.Operator(s), Identifier.Backticked(s), Identifier.Synthetic(s)
+    )
+  }
+
+  property("local keys round-trip every Bindable identity") {
+    forAll(localName) { name =>
+      val key = LocalNames.encode(name)
+      val decoded = LocalNames.decode(key)
+      assertEquals(decoded, Some(name))
+      assertEquals(decoded.map(LocalNames.encode), Some(key))
+      MatchlessEdnLaws.exact(MatchlessEdn.bindable(key), ESymbol(key.asString))
+    }
+  }
+
+  property("direct string equality agrees with source identity including aliases") {
+    forAll(localName, localName) { (left, right) =>
+      val key = LocalNames.encode(left).asString
+      List(
+        right,
+        Identifier.Backticked(left.asString),
+        Identifier.Synthetic(left.asString),
+        Identifier.Name(key)
+      ).foreach { other =>
+        assertEquals(key == LocalNames.encode(other).asString, left == other)
+      }
+    }
+  }
+
+  test("malformed and noncanonical keys do not decode") {
+    List("op__", "op__bad", "op__plus_", "q__x", "q___", "true").foreach { text =>
+      assertEquals(LocalNames.decode(Identifier.Name(text)), None)
+    }
+    assertEquals(LocalNames.decode(Identifier.Backticked("x")), None)
+    assertEquals(LocalNames.decode(Identifier.Synthetic("__x_")), None)
+  }
 
   // Count occurrences, including multiple appearances of a shared subtree.
   // The validator also checks scope, which raw generated trees need not obey.
@@ -65,7 +113,9 @@ class BindersTest extends munit.ScalaCheckSuite {
         val result = forLowering(e)
         assert(hash.eqv(e, result))
         assertEquals(hash.hash(e), hash.hash(result))
-        MatchlessEdnLaws.exact(forLowering(result), result)
+        // Encoding is a one-way stage boundary. A second uniqueness pass
+        // on the encoded tree must preserve every spelling.
+        MatchlessEdnLaws.exact(uniquify(result), result)
         MatchlessEdnLaws.exact(forLowering(e), result)
         val names = binders(result).collect { case n: Bindable =>
           MatchlessEdnLaws.exact(MatchlessEdn.bindable(n), ESymbol(n.asString))
@@ -260,22 +310,22 @@ class BindersTest extends munit.ScalaCheckSuite {
     assert(Alpha.eqv[Unit](input, result))
   }
 
-  test("operator encodings yield to later names and keep synthetics distinct") {
+  test("operator keys, literal prefix names and synthetics stay distinct") {
     val input = ml"""
-      (fn [+ op_plus op_plus_1 (backtick "_tmp") _tmp (operator ">>")]
-        [(backtick "+") op_plus op_plus_1 (backtick "_tmp") _tmp >>
+      (fn [+ op_plus op__plus (backtick "_tmp") _tmp (operator ">>")]
+        [(backtick "+") op_plus op__plus (backtick "_tmp") _tmp >>
          (global "Demo" (operator "/"))])
     """
     val expected = ml"""
-      (fn [op_plus_2 op_plus op_plus_1 v_tmp _tmp op_gt_gt]
-        [op_plus_2 op_plus op_plus_1 v_tmp _tmp op_gt_gt (global "Demo" (operator "/"))])
+      (fn [op__plus op_plus q__op____plus q____tmp _tmp op__gt_gt]
+        [op__plus op_plus q__op____plus q____tmp _tmp op__gt_gt (global "Demo" (operator "/"))])
     """
     MatchlessEdnLaws.assertExpr(forLowering(input), expected)
-    MatchlessEdnLaws.assertExpr(forLowering(expected), expected)
-    val open = ml"""(fn [+] [+ op_plus (backtick "free")])"""
+    MatchlessEdnLaws.assertExpr(uniquify(expected), expected)
+    val open = ml"""(fn [+] [+ op__plus (backtick "free")])"""
     MatchlessEdnLaws.assertExpr(
       forLowering(open),
-      ml"""(fn [op_plus_1] [op_plus_1 op_plus (backtick "free")])"""
+      ml"""(fn [op__plus_1] [op__plus_1 op__plus (backtick "free")])"""
     )
   }
 
@@ -286,7 +336,7 @@ class BindersTest extends munit.ScalaCheckSuite {
     """
     MatchlessEdnLaws.assertExpr(
       forLowering(input),
-      ml"(fn [true_ nil_ v_0 v_0_1 slot_0] [true_ nil_ v_0 v_0_1 slot_0])"
+      ml"(fn [q__true q__nil q___b_0 q___X_0 q__slot_j_0] [q__true q__nil q___b_0 q___X_0 q__slot_j_0])"
     )
   }
 
@@ -298,7 +348,7 @@ class BindersTest extends munit.ScalaCheckSuite {
       result match {
         case Let(Right(Identifier.Name(name)), _, Local(Identifier.Name(ref))) =>
           assertEquals(ref, name)
-          assert(name.startsWith("op_"))
+          assert(name.startsWith("op__"))
           MatchlessEdnLaws.expr(result, 80)
           name
         case _ => fail(s"expected a simple name for $token")

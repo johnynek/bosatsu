@@ -1,70 +1,72 @@
 package dev.bosatsu.matchless
 
 import dev.bosatsu.Identifier.{Bindable, Name, Synthetic, Backticked, Operator}
+import dev.bosatsu.codegen.Idents
 
-/** Local names survive as bare symbols in EDN and strings in JSON. User
-  * names start with a lower-case letter, synthetic names with an underscore.
-  * This also keeps both disjoint from %N, !N, slot-N and qualified globals.
+/** Reversible on Bindable identity. A backticked use of x and an ordinary
+  * x denote the same name. A synthetic with the same text is distinct.
+  * The three prefixes reserve space for operators, quoted names and
+  * synthetics without changing common names such as op_plus or _tmp.
   */
 private[matchless] object LocalNames {
+  private val op = "op__"
+  private val quoted = "q__"
+  private val synthetic = "__"
+
+  private val words = Map(
+    '+' -> "plus", '-' -> "minus", '*' -> "star", '/' -> "slash",
+    '%' -> "percent", '=' -> "eq", '<' -> "lt", '>' -> "gt",
+    '!' -> "bang", '&' -> "amp", '|' -> "bar", '^' -> "caret",
+    '?' -> "question", '~' -> "tilde", '.' -> "dot", '$' -> "dollar"
+  )
+  private val characters = words.map(_.swap)
+
   private def lower(c: Char): Boolean = 'a' <= c && c <= 'z'
 
-  private def simple(c: Char): Boolean =
-    lower(c) || c == '_' || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
-
-  private def literal(s: String): Boolean =
-    s == "nil" || s == "true" || s == "false"
-
   def bare(s: String): Boolean =
-    s.nonEmpty && !literal(s) && s != "_" && s.forall(simple)
+    s.nonEmpty && s != "nil" && s != "true" && s != "false" && s != "_" &&
+      s.forall(c => lower(c) || c == '_' || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9'))
 
-  def direct(n: Bindable): Boolean = n match {
-    case Name(s)      => bare(s) && lower(s.head)
-    case Synthetic(s) => bare(s) && s.head == '_'
-    case _            => false
-  }
+  private def plain(s: String): Boolean =
+    bare(s) && lower(s.head) && !s.startsWith(op) && !s.startsWith(quoted)
 
-  private def clean(s: String): String =
-    s.map(c => if (simple(c)) c else '_')
+  /** Encode exactly once, from source names to Matchless keys. A source
+    * name that looks like an encoded key must itself be escaped.
+    */
+  def encode(n: Bindable): Bindable = replacement(n).getOrElse(n)
 
-  // Only the preferred spelling. The binder supply reserves original names
-  // throughout the definition before assigning any of these suggestions.
-  def preferred(n: Bindable): Bindable = n match {
-    case Operator(s) =>
-      val parts = s.iterator.map {
-        case '+' => "plus"
-        case '-' => "minus"
-        case '*' => "star"
-        case '/' => "slash"
-        case '%' => "percent"
-        case '=' => "eq"
-        case '<' => "lt"
-        case '>' => "gt"
-        case '!' => "bang"
-        case '&' => "amp"
-        case '|' => "bar"
-        case '^' => "caret"
-        case '?' => "question"
-        case '~' => "tilde"
-        case '.' => "dot"
-        case '$' => "dollar"
-        case c   => c.toInt.toString
-      }
-      Name(parts.mkString("op_", "_", ""))
+  // None means even the spelling is unchanged. In particular, a backticked
+  // x needs a replacement although it compares equal to the plain name x.
+  def replacement(n: Bindable): Option[Bindable] = n match {
+    case Name(s) if plain(s) => None
     case Synthetic(s) =>
-      val text = clean(s)
-      if (text.length > 1 && text.head == '_') Synthetic(text)
-      else Synthetic("_" + (if (text.isEmpty) "v" else text))
-    case Name(s)       => userName(s)
-    case Backticked(s) => userName(s)
+      if (bare(s) && s.head == '_' && !s.startsWith(synthetic)) None
+      else Some(Synthetic(Idents.escape(synthetic, s)))
+    case _ =>
+      val s = n.asString
+      if (plain(s)) Some(Name(s))
+      else if (s.nonEmpty && s.forall(words.contains))
+        Some(Name(s.iterator.map(words).mkString(op, "_", "")))
+      else Some(Name(Idents.escape(quoted, s)))
   }
 
-  private def userName(s: String): Name = {
-    val text = clean(s)
-    if (text.isEmpty) Name("v")
-    else if (literal(text)) Name(text + "_")
-    else if (lower(text.head)) Name(text)
-    else if (text.head == '_') Name("v" + text)
-    else Name("v_" + text)
+  /** Recover the source identity before any suffixes for shadowing.
+    * Re-encoding rejects malformed escapes and noncanonical aliases.
+    */
+  def decode(key: Bindable): Option[Bindable] = {
+    val result = key match {
+      case Name(s) if s.startsWith(op) =>
+        val tokens = s.drop(op.length).split('_')
+        Option.when(tokens.forall(characters.contains)) {
+          Operator(tokens.iterator.map(characters).mkString)
+        }
+      case Name(s) if s.startsWith(quoted) =>
+        Idents.unescape(quoted, s).map(Backticked(_))
+      case Synthetic(s) if s.startsWith(synthetic) =>
+        Idents.unescape(synthetic, s).map(Synthetic(_))
+      case _: Name | _: Synthetic => Some(key)
+      case _ => None
+    }
+    result.filter(encode(_) == key)
   }
 }
