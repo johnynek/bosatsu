@@ -100,7 +100,7 @@ The example uses the `--main-type` option. With just
 
 ```clojure
 (bundle
-  :format 2
+  :format 1
   :compiler "0.0.72"
   :typed-passes [loop-recur-lowering normalize discard-unused]
   :matchless-passes [hoist-invariant-loop-lets reuse-constructors global-inlining]
@@ -204,11 +204,6 @@ as in `tool show`.
 | `:tests` | `(test origin package name entry)`. The entry is the type that selected the value. See [tests and mains](#tests-and-mains). |
 | `:mains` | `(main origin package name entry)`. The entry is absent when any type is accepted. |
 | `:origins` | `(origin key …)` forms, dependencies first. |
-
-Format 2 uses [Matchless name keys](matchless-edn.md#references-and-binders)
-for local and global values. A format 1 reader could silently link a call
-to `operator +` to a different external literally named `op__plus`. Regenerate
-older bundles with the new compiler and check the format before linking.
 
 Each origin has three parts.
 

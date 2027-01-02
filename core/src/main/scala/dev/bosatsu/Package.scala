@@ -1168,6 +1168,19 @@ object Package {
         }.nested(4)
     }
 
+  /** External definitions that have no type in their own package. The type
+    * checker and the decoder both record a type for each external, so a
+    * package with any of these was not built correctly.
+    */
+  final case class UnknownExternals(
+      pack: PackageName,
+      names: NonEmptyList[Identifier.Bindable]
+  ) {
+    def message: String =
+      s"no type for external definitions in ${pack.asString}: " +
+        names.map(_.sourceCodeRepr).toList.mkString(", ")
+  }
+
   implicit class TypedMethods[A](private val pack: Typed[A]) extends AnyVal {
     def lets: List[(Identifier.Bindable, RecursionKind, TypedExpr[A])] =
       pack.program._1.lets
@@ -1185,12 +1198,15 @@ object Package {
     def externalDefs: List[Identifier.Bindable] =
       pack.program._1.externalDefs
 
-    def typedExternals: List[(Identifier.Bindable, Type)] =
-      externalDefs.map { n =>
-        n -> types.getExternalValue(pack.name, n).getOrElse(
-          sys.error(s"invariant violation, unknown type: ${pack.name} $n")
-        )
+    /** The external definitions with their types, or the names of those that
+      * have none.
+      */
+    def typedExternals: Either[UnknownExternals, List[(Identifier.Bindable, Type)]] = {
+      val (unknown, known) = externalDefs.partitionMap { n =>
+        types.getExternalValue(pack.name, n).map(n -> _).toRight(n)
       }
+      NonEmptyList.fromList(unknown).map(UnknownExternals(pack.name, _)).toLeft(known)
+    }
 
     def localImport(n: Identifier): Option[
       (Package.Interface, ImportedName[NonEmptyList[Referant[Kind.Arg]]])

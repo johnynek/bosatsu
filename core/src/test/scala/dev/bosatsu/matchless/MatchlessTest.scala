@@ -6280,12 +6280,10 @@ ${tmpLines}
                 n
               })
             case (_, b) =>
-              // No external that this resolves reads the type.
               Name.decode(b).flatMap(n => Predef.jvmExternals.toMap.get((p, n))) match {
-                case Some(ext) => Eval.now(ext.call(rankn.Type.IntType))
+                case Some(ext) => Eval.now(ext.value)
                 case None      => Eval.now(fail(s"unexpected global: $p.$ident"))
               }
-
           }
         }
         .map(_.value.asFn)

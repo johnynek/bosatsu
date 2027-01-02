@@ -98,12 +98,11 @@ case class LibraryEvaluation[K] private (
   private def externalValue(
       scope: K,
       pn: PackageName,
-      name: Bindable,
-      tpe: Type
+      name: Bindable
   ): Option[Eval[Value]] =
     scopedExternals
       .fold(externals.toMap.get((pn, name)))(_(scope, pn, name))
-      .map(ext => Eval.later(ext.call(tpe)))
+      .map(ext => Eval.now(ext.value))
 
   private def externalEnv(
       scope: K,
@@ -111,14 +110,7 @@ case class LibraryEvaluation[K] private (
   ): Map[MatchlessName, Eval[Value]] = {
     val externalNames = pack.externalDefs
     externalNames.iterator.map { n =>
-      val tpe = pack.types.getValue(pack.name, n) match {
-        case Some(t) => t
-        case None    =>
-          // $COVERAGE-OFF$
-          sys.error(s"from ${pack.name} import unknown external def: $n")
-        // $COVERAGE-ON$
-      }
-      val value = externalValue(scope, pack.name, n, tpe).getOrElse {
+      val value = externalValue(scope, pack.name, n).getOrElse {
         Eval.later(throw CliException.Basic(
           s"no evaluator external for ${pack.name.asString}::${n.sourceCodeRepr} in ${renderScope(scope)}"
         ))
@@ -288,7 +280,7 @@ case class LibraryEvaluation[K] private (
       // missing support at lookup time, before the output forces the value.
       value <-
         if (pack.externalDefs.contains(name))
-          externalValue(scope, pn, name, tpe)
+          externalValue(scope, pn, name)
             .toRight(LookupError.MissingExternal(pn, name))
         else
           evaluate(scope, pn).get(MatchlessName.fromBindable(name))

@@ -883,7 +883,16 @@ case object ClangTranspiler extends Transpiler {
               }
           }
 
-        docAndEffect.flatMap {
+        def externalStubs: Either[ClangGen.Error, List[(P, Doc)]] =
+          if (args.generateExternals.generate)
+            (new ClangGen(ns, args.specializeIntLoops)).generateSuppliedExternalsStub.map {
+              _.iterator.map { case (n, d) => resolve(args.outDir, n) -> d }.toList
+            }
+          else Right(Nil)
+
+        docAndEffect.map(_.flatMap { case (doc, effect) =>
+          externalStubs.map((doc, effect, _))
+        }).flatMap {
           case Left(err) =>
             moduleIOMonad.raiseError(
               CliException(
@@ -892,18 +901,11 @@ case object ClangTranspiler extends Transpiler {
               )
             )
 
-          case Right((doc, effect)) =>
+          case Right((doc, effect, externalHeaders)) =>
             val outputName =
               if (args.output.cOutRelativeToOutDir)
                 resolve(args.outDir, args.output.cOut)
               else args.output.cOut
-            val externalHeaders =
-              if (args.generateExternals.generate) {
-                (new ClangGen(ns, args.specializeIntLoops)).generateSuppliedExternalsStub.iterator.map {
-                  case (n, d) =>
-                    resolve(args.outDir, n) -> d
-                }.toList
-              } else Nil
 
             args.output.exeOut match {
               case None =>

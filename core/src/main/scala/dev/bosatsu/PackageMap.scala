@@ -49,11 +49,12 @@ case class PackageMap[A, B, C, +D](
 
   def allExternals(implicit
       ev: Package[A, B, C, D] <:< Package.Typed[Any]
-  ): Map[PackageName, List[(Identifier.Bindable, rankn.Type)]] =
-    toMap.iterator.map { case (name, pack) =>
-      val tpack = ev(pack)
-      (name, tpack.typedExternals)
-    }.toMap
+  ): Either[Package.UnknownExternals, Map[PackageName, List[
+    (Identifier.Bindable, rankn.Type)
+  ]]] =
+    toMap.toList
+      .traverse { case (name, pack) => ev(pack).typedExternals.map(name -> _) }
+      .map(_.toMap)
 
   def testValues(implicit
       ev: Package[A, B, C, D] <:< Package.Typed[Any]
@@ -384,11 +385,8 @@ object PackageMap {
   ): ValidatedNel[PackageError, MapF3[A, B, C]] =
     resolvePackagesWithOwners(map, ifs, None)
 
-  private def sourceCycleError(
-      failure: Toposort.Failure[PackageName],
-      deps: PackageName => List[PackageName]
-  ): PackageError = {
-    val cycle = failure.cycleWitness(deps)
+  private def sourceCycleError(failure: Toposort.Failure[PackageName]): PackageError = {
+    val cycle = failure.cycle
     PackageError.CircularDependency(cycle.head, NonEmptyList.ofInitLast(cycle.tail, cycle.head))
   }
 
@@ -410,7 +408,7 @@ object PackageMap {
         map.toMap.contains(dep) && selectedImports.get(name).flatMap(_.get(dep)).contains(Right(dep))
       }.toList.sorted
     Toposort.sort(map.toMap.keys)(dependencies) match {
-      case failure: Toposort.Failure[PackageName] => sourceCycleError(failure, dependencies).invalidNel
+      case failure: Toposort.Failure[PackageName] => sourceCycleError(failure).invalidNel
       case _: Toposort.Success[PackageName] => resolvePackagesWithOwners(map, Nil, Some(selectedImports))
     }
   }
@@ -759,7 +757,7 @@ object PackageMap {
     val cycleErrors = sourceOrder match {
       case _: Toposort.Success[PackageName] => None
       case failure: Toposort.Failure[PackageName] =>
-        Some(NonEmptyList.one(sourceCycleError(failure, internalDeps)))
+        Some(NonEmptyList.one(sourceCycleError(failure)))
     }
 
     lazy val externalByName: Map[PackageName, InterfaceNode] =

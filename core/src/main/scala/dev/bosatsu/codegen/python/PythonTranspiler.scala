@@ -67,7 +67,10 @@ case object PythonTranspiler extends Transpiler {
 
     import args.platformIO._
 
-    args.externals.traverse(readUtf8).flatMap { externals =>
+    val declaredExternals = moduleIOMonad.fromEither(
+      ns.externals.leftMap(unknown => CliException.Basic(unknown.message, ExitCode.Error))
+    )
+    (args.externals.traverse(readUtf8), declaredExternals).flatMapN { (externals, allExternals) =>
       moduleIOMonad.fromTry(Try {
         val parsedExt =
           externals.map(Parser.unsafeParse(PythonGen.externalParser, _))
@@ -83,7 +86,6 @@ case object PythonTranspiler extends Transpiler {
         val exts = extMap.keySet
         val intrinsic = PythonGen.intrinsicValues
 
-        val allExternals = ns.externals
         val missingExternals =
           allExternals.iterator.flatMap { case (_, pmap) =>
             pmap.iterator.flatMap { case (p, names) =>

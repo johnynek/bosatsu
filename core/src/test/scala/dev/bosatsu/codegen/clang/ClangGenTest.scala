@@ -1260,7 +1260,7 @@ main = pick
           enableGlobalInlining: Boolean
       ): SortedMap[Unit, FromTypedExpr.Compiled[Unit]] = compiled
       val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
-      val externals = SortedMap(() -> externalFns)
+      val externals = Right(SortedMap(() -> externalFns))
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[Unit] = this
@@ -3614,18 +3614,19 @@ main = same
 
     def render(source: String, allowExternal: Boolean) = Par.withEC {
       val gen = ClangGen(typeCheckPackages(List(floatPkg, source)))
-      val std = gen.ExternalResolver.stdExternals
-      val resolver =
-        if (allowExternal) std
-        else std.filter((_, packageName, name) =>
-          packageName != extPackage || name != externalName
+      gen.ExternalResolver.stdExternals.flatMap { std =>
+        val resolver =
+          if (allowExternal) std
+          else std.filter((_, packageName, name) =>
+            packageName != extPackage || name != externalName
+          )
+        gen.renderMain(
+          PackageName.parts("Test"),
+          Identifier.Name("main"),
+          Code.Ident("run_main"),
+          resolver
         )
-      gen.renderMain(
-        PackageName.parts("Test"),
-        Identifier.Name("main"),
-        Code.Ident("run_main"),
-        resolver
-      )
+      }
     }
 
     val directAllowed = render(directSource, allowExternal = true)
@@ -3638,11 +3639,13 @@ main = same
     }
     val directExplicitStandard = Par.withEC {
       val gen = ClangGen(typeCheckPackages(List(floatPkg, directSource)))
-      gen.renderMain(
-        PackageName.parts("Test"),
-        Identifier.Name("main"),
-        Code.Ident("run_main"),
-        gen.ExternalResolver.stdExternals
+      gen.ExternalResolver.stdExternals.flatMap(
+        gen.renderMain(
+          PackageName.parts("Test"),
+          Identifier.Name("main"),
+          Code.Ident("run_main"),
+          _
+        )
       )
     }
     assertEquals(directExplicitStandard, directLegacy)
@@ -3705,12 +3708,8 @@ main = same
       val rendered = Par.withEC {
         val gen = ClangGen(typeCheckPackages(sources))
         if (explicitResolver)
-          gen.renderMain(
-            rootPackage,
-            mainName,
-            runner,
-            gen.ExternalResolver.stdExternals
-          )
+          gen.ExternalResolver.stdExternals
+            .flatMap(gen.renderMain(rootPackage, mainName, runner, _))
         else gen.renderMain(rootPackage, mainName, runner)
       }.fold(err => fail(err.toString), _.render(120))
 

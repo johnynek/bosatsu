@@ -6,7 +6,7 @@ import dev.bosatsu.rankn.Type
 import cats.data.{Validated, ValidatedNec, ValidatedNel}
 import cats.syntax.all._
 import com.monovore.decline.{Argument, Opts}
-import dev.bosatsu.{CompileOptions, ExportedName, Identifier, Package, PackageMap, Par}
+import dev.bosatsu.{CompileOptions, ExportedName, Package, PackageMap, Par}
 
 object ShowSupport {
   enum Mode derives CanEqual {
@@ -31,18 +31,20 @@ object ShowSupport {
         json: Boolean,
         path: Option[P]
     )(
-        matchless: => Output.ShowValue.Matchless
+        matchless: => Either[Package.UnknownExternals, Output.ShowValue.Matchless]
     ): Either[CliException.Basic, Output[P]] =
       mode match {
         case Mode.Summary => ShowSummary.output(packs, interfaces, json, path)
         case Mode.Ir(ir) =>
-          val value = ir match {
-            case Output.ShowIr.TypedExpr => typedShowValue(packs, interfaces, this)
+          val shown = ir match {
+            case Output.ShowIr.TypedExpr => Right(typedShowValue(packs, interfaces, this))
             case Output.ShowIr.Matchless => matchless
           }
-          Right(
-            if (json) Output.JsonOutput(ShowEdn.showJson(value), path)
-            else Output.ShowOutput(value, path)
+          shown.bimap(
+            unknown => CliException.Basic(unknown.message, ExitCode.Error),
+            value =>
+              if (json) Output.JsonOutput(ShowEdn.showJson(value), path)
+              else Output.ShowOutput(value, path)
           )
       }
   }
@@ -181,31 +183,32 @@ object ShowSupport {
       pack: Package.Typed[T],
       defs: List[(Name, Expr[A])],
       keep: Name => Boolean
-  ): Output.ShowValue.MatchlessPackage[A] = {
-    val byName = defs.toMap
-    Output.ShowValue.MatchlessPackage(
-      name = pack.name,
-      imports = pack.imports,
-      exportedValues = pack.exports.collect {
-        case ExportedName.Binding(name, _)     => name
-        case ExportedName.Constructor(name, _) => name
-      },
-      externals = pack.typedExternals.flatMap { case (n, tpe) =>
-        val name = Name.fromBindable(n)
-        Option.when(keep(name))(name -> Type.Fun.arity(tpe))
-      },
-      defs = pack.lets.flatMap { case (n, _, _) =>
-        val name = Name.fromBindable(n)
-        if (keep(name)) byName.get(name).map(name -> _) else None
-      }
-    )
-  }
+  ): Either[Package.UnknownExternals, Output.ShowValue.MatchlessPackage[A]] =
+    pack.typedExternals.map { externals =>
+      val byName = defs.toMap
+      Output.ShowValue.MatchlessPackage(
+        name = pack.name,
+        imports = pack.imports,
+        exportedValues = pack.exports.collect {
+          case ExportedName.Binding(name, _)     => name
+          case ExportedName.Constructor(name, _) => name
+        },
+        externals = externals.flatMap { case (n, tpe) =>
+          val name = Name.fromBindable(n)
+          Option.when(keep(name))(name -> Type.Fun.arity(tpe))
+        },
+        defs = pack.lets.flatMap { case (n, _, _) =>
+          val name = Name.fromBindable(n)
+          if (keep(name)) byName.get(name).map(name -> _) else None
+        }
+      )
+    }
 
   def matchlessForShow[K: MatchlessEdn.Origin: cats.Eq](
       packs: List[Package.Typed[Any]],
       request: Request,
       namespace: => CompilationNamespace[K]
-  )(implicit ec: Par.EC): Output.ShowValue.Matchless = {
+  )(implicit ec: Par.EC): Either[Package.UnknownExternals, Output.ShowValue.Matchless] = {
     val localPassOptions = request.matchlessPassOptions.localPassOptions
     if (request.packageNamesOnly || packs.forall(_.lets.isEmpty))
       matchlessShowValue[K](packs, request, _ => Nil)
@@ -237,11 +240,13 @@ object ShowSupport {
       packs: List[Package.Typed[Any]],
       request: Request,
       defsFor: Package.Typed[Any] => List[(Name, Expr[A])]
-  ): Output.ShowValue.Matchless =
-    Output.ShowValue.Matchless(
-      packages = packs.map(pack => matchlessPackage(pack, defsFor(pack), _ => true)),
-      typedPasses = request.typedPasses,
-      matchlessPasses = request.matchlessPassOptions.enabledPasses,
-      packageNamesOnly = request.packageNamesOnly
-    )
+  ): Either[Package.UnknownExternals, Output.ShowValue.Matchless] =
+    packs.traverse(pack => matchlessPackage(pack, defsFor(pack), _ => true)).map { packages =>
+      Output.ShowValue.Matchless(
+        packages = packages,
+        typedPasses = request.typedPasses,
+        matchlessPasses = request.matchlessPassOptions.enabledPasses,
+        packageNamesOnly = request.packageNamesOnly
+      )
+    }
 }

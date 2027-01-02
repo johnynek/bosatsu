@@ -97,7 +97,7 @@ private[bosatsu] object BundleReader extends munit.Assertions {
       case EList(ESymbol("bundle") :: rest) => fields(rest)
       case _ => fail("expected a bundle")
     }
-    assertEquals(attrs("format"), ESymbol("2"))
+    assertEquals(attrs("format"), ESymbol("1"))
     val origin = summon[MatchlessEdn.Origin[K]].codec
     val codec = MatchlessEdn.exprCodec[K]
     val deps = mutable.Map.empty[Edn, Map[PackageName, Edn]]

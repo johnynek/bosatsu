@@ -277,11 +277,8 @@ private[bosatsu] object LockResolver {
           visit.release.edges.iterator.map(LockKey.of).to(SortedSet)
         }
       kept = reach(wanted.keys ++ coreKey, edgesOf)
-      _ <- Toposort.sort(kept)(edgesOf(_).toList) match {
-        case Toposort.Success(_)              => Right(())
-        case failure @ Toposort.Failure(_, _) =>
-          Left(LockResolveError.Cycle(failure.cycleWitness(edgesOf(_).toList)))
-      }
+      _ <- Toposort.sort(kept)(edgesOf(_).toList).toEither
+        .leftMap(failure => LockResolveError.Cycle(failure.cycle))
       _ <- kept.toList.traverse_ { key =>
         // What this library can see: its own edges and everything those
         // libraries pass on through their public edges.

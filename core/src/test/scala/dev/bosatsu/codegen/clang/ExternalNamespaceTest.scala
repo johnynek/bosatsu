@@ -8,7 +8,7 @@ import dev.bosatsu.codegen.CompilationNamespace
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.{Identifier, PackageMap, PackageName, TypeName}
+import dev.bosatsu.{Identifier, Package, PackageMap, PackageName, TypeName}
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 class ExternalNamespaceTest extends munit.FunSuite {
@@ -52,9 +52,11 @@ class ExternalNamespaceTest extends munit.FunSuite {
       ): SortedMap[K, FromTypedExpr.Compiled[K]] =
         compiled
       val entryPackages: PackageMap.Typed[Any] = PackageMap.empty
-      def externals
-          : SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]] =
-        externalsMap
+      def externals: Either[
+        Package.UnknownExternals,
+        CompilationNamespace.TypedExternals[K]
+      ] =
+        Right(externalsMap)
       def treeShake(
           roots: Set[(PackageName, Identifier)]
       ): CompilationNamespace[K] =
@@ -64,6 +66,9 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
   private def sha(char: Char): HashValue[Algo.Sha256] =
     HashValue[Algo.Sha256](char.toString * 64)
+
+  private def rendered[A](result: Either[ClangGen.Error, A]): A =
+    result.fold(error => fail(error.display.render(80)), identity)
 
   test("global and external lookup respect the namespace ordering of origins") {
     given Ordering[K] = Ordering.by[String, String] {
@@ -83,8 +88,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
     val gen = new ClangGen(namespace(
       externals, compiled, Vector(NonEmptyList.one((root, pack)))
     ))
-    val code = gen.renderMain(pack, answer, Code.Ident("run_main"))
-      .fold(err => fail(err.toString), _.render(120))
+    val code = rendered(gen.renderMain(pack, answer, Code.Ident("run_main"))).render(120)
     assert(code.contains(gen.generatedName(root, pack, ext).name), code)
   }
 
@@ -97,15 +101,15 @@ class ExternalNamespaceTest extends munit.FunSuite {
       SortedMap(dep -> Map(packageName -> List((externalName, extType))))
 
     val ns = namespace(externalsMap)
-    val externalsStub = new ClangGen(ns).generateExternalsStub
+    val externalsStub = rendered(new ClangGen(ns).generateExternalsStub)
     assertEquals(
       externalsStub.keys.toList,
       List("bosatsu_ext_Bosatsu_l_Prog.h")
     )
 
-    val rendered = externalsStub("bosatsu_ext_Bosatsu_l_Prog.h").render(80)
-    assert(rendered.contains("bsts_glob_Bosatsu_l_Prog_l_print"))
-    assert(!rendered.contains(dep))
+    val header = externalsStub("bosatsu_ext_Bosatsu_l_Prog.h").render(80)
+    assert(header.contains("bsts_glob_Bosatsu_l_Prog_l_print"))
+    assert(!header.contains(dep))
   }
 
   test("supplied stubs leave out the packages the C runtime implements") {
@@ -123,14 +127,14 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // The runtime's own header defines add inline: a stub of prototypes
     // beside the generated C would hide it and leave add undefined.
     assertEquals(
-      gen.generateExternalsStub.keys.toList,
+      rendered(gen.generateExternalsStub).keys.toList,
       List(
         "bosatsu_ext_Bosatsu_l_Predef.h",
         "bosatsu_ext_Bosatsu_l_Prog.h",
         "bosatsu_ext_My_l_Native.h"
       )
     )
-    val supplied = gen.generateSuppliedExternalsStub
+    val supplied = rendered(gen.generateSuppliedExternalsStub)
     assertEquals(supplied.keys.toList, List("bosatsu_ext_My_l_Native.h"))
     assert(
       supplied("bosatsu_ext_My_l_Native.h")
@@ -409,12 +413,10 @@ class ExternalNamespaceTest extends munit.FunSuite {
       compiled,
       Vector(NonEmptyList.one((root, pack)))
     ))
-    val rendered = gen.renderMain(
-      pack,
-      name,
-      Code.Ident("run_main"),
+    val code = rendered(
       gen.ExternalResolver.stdExternals
-    ).fold(error => fail(error.display.render(80)), _.render(80))
+        .flatMap(gen.renderMain(pack, name, Code.Ident("run_main"), _))
+    ).render(80)
     val accessor = gen.generatedName(root, pack, name).name
     val emitted = List(
       accessor,
@@ -422,7 +424,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       accessor.replace("bsts_glob_", "bsts_init_")
     )
     emitted.foreach { symbol =>
-      assert(rendered.contains(symbol), s"missing $symbol in:\n$rendered")
+      assert(code.contains(symbol), s"missing $symbol in:\n$code")
       val rejected = gen.ExternalResolver.nativeBindings(List(
         (("native", externalPack, externalName),
           gen.ExternalResolver.NativeBinding(sha('a'), "native.h", Some(symbol)))

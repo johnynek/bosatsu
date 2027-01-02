@@ -297,7 +297,7 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
     Par.withEC {
       import MixedCompilationSource.compilationSource
       val ns = CompilationSource.namespace(mixed)
-      assertEquals(ns.externals.valuesIterator.count(_.contains(PackageName.PredefName)), 1)
+      assertEquals(ns.externals.map(_.valuesIterator.count(_.contains(PackageName.PredefName))), Right(1))
     }
   }
 
@@ -710,8 +710,9 @@ class ClangGenLibraryDepsTest extends munit.FunSuite {
       assert(compiled(firstKey)(api).exists(_._1 == MatchlessName.fromBindable(Identifier.Name("pick"))))
       assert(!compiled(secondKey)(api).exists(_._1 == MatchlessName.fromBindable(Identifier.Name("pick"))))
       assert(
-        shaken.externals(predefKey)(PackageName.PredefName)
-          .exists(_._1 == Identifier.Name("add"))
+        shaken.externals.exists(
+          _(predefKey)(PackageName.PredefName).exists(_._1 == Identifier.Name("add"))
+        )
       )
       assert(
         oracle(roots).contains((predefKey, PackageName.PredefName, Identifier.Name("add")))

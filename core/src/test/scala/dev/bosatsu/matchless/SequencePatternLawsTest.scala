@@ -475,9 +475,7 @@ class SequencePatternLawsTest extends munit.ScalaCheckSuite {
     Name.decode(id) match {
       case Some(n) if pack == PackageName.PredefName =>
         Predef.jvmExternals.toMap.get((pack, n)) match {
-          case Some(ext) =>
-            val tpe = PackageMap.predefCompiled.types.getValue(pack, n).get
-            Eval.later(ext.call(tpe))
+          case Some(ext) => Eval.now(ext.value)
           case None => predef.evaluateName(pack, n).get._1
         }
       case _ => fail(s"unexpected global $pack.$id")

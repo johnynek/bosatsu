@@ -51,12 +51,8 @@ object CursorSpike {
     def get(name: String): Value.FnValue =
       ToValue.traverse(List(byName(TestName(name)))) { (_, p, n) =>
         Name.decode(n) match {
-          case Some(b) =>
-            val tpe = PackageMap.predefCompiled.types.getValue(p, b).getOrElse(
-              sys.error(s"missing Predef type for $b")
-            )
-            Eval.now(Predef.pureExternals.toMap((p, b)).call(tpe))
-          case _ => sys.error(n.toString)
+          case Some(b) => Eval.now(Predef.pureExternals.toMap((p, b)).value)
+          case None    => sys.error(n.asString)
         }
       }.head.value.asFn
     val cases = List("prefix", "suffix", "contains", "segment", "overlap").map(n => n -> get(n))

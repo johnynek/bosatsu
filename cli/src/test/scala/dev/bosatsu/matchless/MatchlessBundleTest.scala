@@ -15,7 +15,7 @@ import dev.bosatsu.library.{
   DecodedLibrary, DecodedLibraryWithDeps, LibraryIdentity, Name, Version,
   libraryIdentityOrdering
 }
-import dev.bosatsu.tool.{Output, ShowEdn}
+import dev.bosatsu.tool.{CliException, ExitCode, Output, ShowEdn}
 import scala.collection.immutable.SortedMap
 
 class MatchlessBundleTest extends munit.FunSuite {
@@ -151,7 +151,7 @@ class MatchlessBundleTest extends munit.FunSuite {
     val json = Json.parserFile.parseAll(emit(source, ("--json" :: options)*).render(100))
       .fold(err => fail(err.toString), identity)
     exact(read(ShowEdn.jsonToEdn(json)), data)
-    assert(text.contains(":format 2"), text)
+    assert(text.contains(":format 1"), text)
     assert(text.contains(":exported-values [answer op__plus q____a q__op____plus]"), text)
     assert(text.contains(":externals [[q____a 0] [pair 1] [op__plus 2] [q__op____plus 0]]"), text)
 
@@ -416,26 +416,34 @@ class MatchlessBundleTest extends munit.FunSuite {
     }
   }
 
-  test("inlined library globals use the writing origin's private dependency version") {
-    type Lib = DecodedLibraryWithDeps[Algo.Blake3]
-    def library(name: String, major: Int, source: String, deps: Lib*): Lib = {
-      val version = Version(major, 0, 0)
-      val parsed = Parser.unsafeParse(Package.parser, source)
-      val interfaces = Package.interfaceOf(PackageMap.predefCompiled) :: deps.toList.flatMap(_.lib.interfaces)
-      val result = Par.noParallelism {
-        PackageMap.typeCheckParsed(
-          NonEmptyList.one((("test", LocationMap(source)), parsed)),
-          interfaces, "<predef>", CompileOptions.Default
-        )
-      }
-      val pack = result.toOption.getOrElse(fail(s"typecheck failed: $result")).toMap(parsed.name)
-      val lib = DecodedLibrary[Algo.Blake3](
-        Name(name), version, HashValue[Algo.Blake3]("00"), proto.Library(name = name),
-        List(Package.interfaceOf(pack)), PackageMap.fromIterable(List(pack, PackageMap.predefCompiled))
-      )
-      DecodedLibraryWithDeps(lib, SortedMap.from(deps.map(dep => dep.nameVersion -> dep))(using libraryIdentityOrdering))
-    }
+  private type Lib = DecodedLibraryWithDeps[Algo.Blake3]
 
+  private def library(name: String, major: Int, source: String, deps: Lib*): Lib = {
+    val version = Version(major, 0, 0)
+    val parsed = Parser.unsafeParse(Package.parser, source)
+    val interfaces = Package.interfaceOf(PackageMap.predefCompiled) :: deps.toList.flatMap(_.lib.interfaces)
+    val result = Par.noParallelism {
+      PackageMap.typeCheckParsed(
+        NonEmptyList.one((("test", LocationMap(source)), parsed)),
+        interfaces, "<predef>", CompileOptions.Default
+      )
+    }
+    val pack = result.toOption.getOrElse(fail(s"typecheck failed: $result")).toMap(parsed.name)
+    val lib = DecodedLibrary[Algo.Blake3](
+      Name(name), version, HashValue[Algo.Blake3]("00"), proto.Library(name = name),
+      List(Package.interfaceOf(pack)), PackageMap.fromIterable(List(pack, PackageMap.predefCompiled))
+    )
+    DecodedLibraryWithDeps(lib, SortedMap.from(deps.map(dep => dep.nameVersion -> dep))(using libraryIdentityOrdering))
+  }
+
+  private def render(lib: Lib, entries: EntryPoints, json: Boolean) = Par.withEC {
+    val args = MatchlessTranspiler.Arguments(
+      Nil, entries, json, Chain("bundle.edn"), main.platformIO
+    )
+    MatchlessTranspiler.renderAll(lib, args).runA(MemoryMain.State.empty)
+  }
+
+  test("inlined library globals use the writing origin's private dependency version") {
     def wrapper(name: String, v: Int): Lib = {
       val api = library("shared", v,
         s"""package Shared/Api
@@ -462,12 +470,6 @@ class MatchlessBundleTest extends munit.FunSuite {
         |test = Assertion((left([]), right([])) matches (1, 2), "versions")
         |""".stripMargin, wrapper("Left", 1), wrapper("Right", 2))
 
-    def render(lib: Lib, entries: EntryPoints, json: Boolean) = Par.withEC {
-      val args = MatchlessTranspiler.Arguments(
-        Nil, entries, json, Chain("bundle.edn"), main.platformIO
-      )
-      MatchlessTranspiler.renderAll(lib, args).runA(MemoryMain.State.empty)
-    }
     val incomplete = render(root.copy(deps = root.deps.empty), EntryPoints.default, json = false)
     assert(incomplete.left.exists(_.getMessage.contains("Left::callback")), incomplete)
     val text = render(root, EntryPoints.default, json = false).fold(throw _, identity).head._2.render(100)
@@ -496,5 +498,66 @@ class MatchlessBundleTest extends munit.FunSuite {
     val resolved = BundleReader.linkWith[LibraryIdentity](parse(alias), Predef.evalExternals,
       Map(ShowEdn.encodeType(read(EntryPoints.parse("Left::Check"))) -> Test.fromValue))
     assertEquals(resolved.tests(PackageName.parts("App")).value, Test.Assertion(true, "versions"))
+  }
+
+  // Each package imports the one before it, and the first also imports the
+  // second. Neither the type checker nor the decoder makes such a cycle.
+  private val cyclicPackages: List[Package.Compiled] = {
+    val files = List(
+      "First" -> "export one\none = 1",
+      "Second" -> "from First import one\nexport two\ntwo = one",
+      "Third" -> "from Second import two\nexport three\nthree = two"
+    ).map { case (name, body) => Chain(s"$name.bosatsu") -> s"package $name\n$body\n" }
+    val inputs = files.flatMap { case (path, _) => List("--input", path.toList.mkString) }
+    main.runWith(files, Nil, Nil)("tool" :: "check" :: inputs).fold(throw _, identity) match {
+      case Output.CompileOut(packages, _, _) =>
+        val byName = packages.map(pack => pack.name.asString -> pack).toMap
+        val second = byName("Second")
+        val backEdge = second.imports.map(_.copy(pack = Package.interfaceOf(second)))
+        List(byName("First").copy(imports = backEdge), second, byName("Third"))
+      case _ => fail("expected compiled packages")
+    }
+  }
+
+  test("a package cycle is an error that names the packages on it") {
+    val third = PackageName.parts("Third")
+    val args = MatchlessTranspiler.Arguments(
+      List(third -> None), EntryPoints.default, false, Chain("bundle.edn"), main.platformIO
+    )
+    val result = Par.withEC {
+      MatchlessTranspiler
+        .renderFiles(PackageMap.fromIterable(cyclicPackages), List(third), args)
+        .runA(MemoryMain.State.empty)
+    }
+    assertEquals(result, Left(CliException.Basic(
+      "cyclic package dependencies in Matchless bundle: First -> Second -> First",
+      ExitCode.Error
+    )))
+  }
+
+  test("a cycle outside the root library names the library of its packages") {
+    val dep = library("dep", 1, "package Dep\nexport x\nx = 1\n")
+    val cyclic = dep.copy(lib = dep.lib.copy(
+      implementations = PackageMap.fromIterable(cyclicPackages)
+    ))
+    val app = library("app", 1, "package App\nexport y\ny = 2\n", cyclic)
+    assertEquals(render(app, EntryPoints.default, json = false), Left(CliException.Basic(
+      "cyclic package dependencies in Matchless bundle: " +
+        "First in dep:1.0.0 -> Second in dep:1.0.0 -> First in dep:1.0.0",
+      ExitCode.Error
+    )))
+  }
+
+  test("a library cycle is an error that names the libraries on it") {
+    val dep = library("dep", 1, "package Dep\nexport x\nx = 1\n")
+    val app = library("app", 1, "package App\nexport y\ny = 2\n", dep)
+    val cyclic = app.copy(deps = app.deps.updated(
+      dep.nameVersion,
+      dep.copy(deps = dep.deps.updated(app.nameVersion, app))
+    ))
+    assertEquals(render(cyclic, EntryPoints.default, json = false), Left(CliException.Basic(
+      "cyclic library dependencies in Matchless bundle: app:1.0.0 -> dep:1.0.0 -> app:1.0.0",
+      ExitCode.Error
+    )))
   }
 }

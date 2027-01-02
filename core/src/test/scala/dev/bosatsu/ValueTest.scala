@@ -7,7 +7,6 @@ import org.scalacheck.Prop
 import org.scalacheck.Prop.forAll
 import BosatsuInt.toBigInteger
 import EqCompare.given
-import rankn.Type
 import Value._
 
 class ValueTest extends munit.ScalaCheckSuite {
@@ -130,10 +129,10 @@ class ValueTest extends munit.ScalaCheckSuite {
       FnValue.fn3((a, _, _) => a)(two)
     }: Unit
     interceptMessage[RuntimeException]("expected 4 arguments, found: 3") {
-      FfiCall.Fn4((a, _, _, _) => a).call(Type.IntType).applyAll(three)
+      FfiCall.Fn4((a, _, _, _) => a).value.applyAll(three)
     }: Unit
     interceptMessage[RuntimeException]("expected 5 arguments, found: 3") {
-      FfiCall.Fn5((a, _, _, _, _) => a).call(Type.IntType).applyAll(three)
+      FfiCall.Fn5((a, _, _, _, _) => a).value.applyAll(three)
     }: Unit
   }
 
