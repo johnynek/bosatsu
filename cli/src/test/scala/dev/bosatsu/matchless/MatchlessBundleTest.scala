@@ -9,6 +9,8 @@ import dev.bosatsu.{
   Test, Value
 }
 import dev.bosatsu.codegen.MatchlessTranspiler
+import dev.bosatsu.edn.Edn
+import dev.bosatsu.edn.Edn.*
 import dev.bosatsu.hashing.{Algo, HashValue}
 import dev.bosatsu.library.{
   DecodedLibrary, DecodedLibraryWithDeps, LibraryIdentity, Name, Version,
@@ -89,6 +91,100 @@ class MatchlessBundleTest extends munit.FunSuite {
     app.checkToolShow(parse(shown))
   }
 
+  test("EDN and JSON readers can look up locals by the emitted symbol alone") {
+    val source =
+      """package Demo
+        |export foo, bar, capture
+        |def foo(x: Int) -> (Int, Int): (`x`, x)
+        |def bar(`y`: Int) -> (Int, Int): (y, `y`)
+        |def capture(`two words`: Int) -> (Int -> Int):
+        |  two_words -> sub(`two words`, two_words)
+        |""".stripMargin
+    val options = List("foo", "bar", "capture").flatMap(n => List("--main", s"Demo::$n"))
+    val edn = parse(emit(source, options*).render(100))
+    val json = Json.parserFile.parseAll(emit(source, ("--json" :: options)*).render(100))
+      .fold(err => fail(err.toString), identity)
+
+    // Decoding a body through Identifier would hide mismatched spellings.
+    def definitions(data: Edn): List[(String, Edn)] = data match {
+      case EList(ESymbol("def") :: ESymbol(n) :: body :: Nil) => List(n -> body)
+      case EList(items)   => items.flatMap(definitions)
+      case EVector(items) => items.flatMap(definitions)
+      case _              => Nil
+    }
+    List(edn, read(ShowEdn.jsonToEdn(json))).foreach { data =>
+      val defs = definitions(data).toMap
+      List("foo" -> "x", "bar" -> "y").foreach { case (fn, expected) =>
+        defs(fn) match {
+          case EList(List(
+                ESymbol("fn"), EVector(List(ESymbol(param))),
+                EVector(List(ESymbol(first), ESymbol(second)))
+              )) =>
+            assertEquals(param, expected)
+            val frame = Map(param -> 42)
+            assertEquals(frame.get(first), Some(42))
+            assertEquals(frame.get(second), Some(42))
+          case other => fail(s"expected a direct parameter reference in $other")
+        }
+      }
+      exact(defs("capture"), parse(
+        """(fn [q__two_W_words]
+          |  (fn [two_words] {:captures [q__two_W_words]}
+          |    (Bosatsu.Predef/sub slot-0 two_words)))""".stripMargin
+      ))
+    }
+  }
+
+  test("global keys agree across show, bundle and host lookup without source spelling rules") {
+    val source =
+      """package Demo
+        |export answer, operator +, `_a`, op__plus
+        |external `_a`: Int
+        |external def pair(x: Int) -> (Int, Int)
+        |external def operator +(x: Int, y: Int) -> Int
+        |external op__plus: Int
+        |(a, b) = pair(`_a`)
+        |answer = (`+`(a, b), b + `_a`, op__plus)
+        |""".stripMargin
+    val options = List("--main", "Demo::`answer`", "--main", "Demo::op__plus")
+    val text = emit(source, options*).render(100)
+    val data = parse(text)
+    val json = Json.parserFile.parseAll(emit(source, ("--json" :: options)*).render(100))
+      .fold(err => fail(err.toString), identity)
+    exact(read(ShowEdn.jsonToEdn(json)), data)
+    assert(text.contains(":format 1"), text)
+    assert(text.contains(":exported-values [answer op__plus q____a q__op____plus]"), text)
+    assert(text.contains(":externals [[q____a 0] [pair 1] [op__plus 2] [q__op____plus 0]]"), text)
+
+    val pn = PackageName.parts("Demo")
+    val host = Externals.empty
+      .add(pn, Identifier.Backticked("_a"), FfiCall.Const(Value.VInt(3)))
+      .add(pn, Identifier.Name("pair"), FfiCall.Fn1(x => Value.ProductValue(x, Value.VInt(7))))
+      .add(pn, Identifier.Operator("+"), FfiCall.Fn2((x, _) => x))
+      .add(pn, Identifier.Name("op__plus"), FfiCall.Const(Value.VInt(11)))
+    val program = BundleReader.link[Unit](data, host)
+    assertEquals(program.mains.map(_._1.name.asString), List("answer", "q__op____plus"))
+    val fields = program.mains.head._2.value.asProduct.fields
+    assertEquals(fields.iterator.map(v => Value.VInt.unapply(v).get.intValue).toList, List(3, 7, 11))
+
+    // Inspect the serialized bodies directly. A source-aware decoder would
+    // also accept unequal spellings of the same global.
+    val defs = program.definitions.map { case (address, body) => address.name.asString -> body }
+    exact(defs("_a"), parse("(Demo/pair Demo/q____a)"))
+    exact(defs("answer"), parse(
+      """[(Demo/op__plus (get-struct Demo/_a 0 2) (get-struct Demo/_a 1 2))
+        | (Demo/op__plus (get-struct Demo/_a 1 2) Demo/q____a)
+        | Demo/q__op____plus]""".stripMargin
+    ))
+    command(source, "show", "--ir", "matchless").fold(throw _, identity) match {
+      case Output.ShowOutput(report, _) =>
+        val shown = parse(ShowEdn.showDoc(report).render(100))
+        exact(read(ShowEdn.jsonToEdn(ShowEdn.showJson(report))), shown)
+        program.checkToolShow(shown)
+      case _ => fail("expected show")
+    }
+  }
+
   test("file bundles discover only source tests and use the declared main spelling") {
     val dep =
       """package Dep
@@ -117,7 +213,7 @@ class MatchlessBundleTest extends munit.FunSuite {
     }
     // Identifier equality alone would accept the wrong EDN key.
     assert(text.contains("""(main nil "App" answer)"""), text)
-    assert(text.contains("""{:name (backtick "plus/one") :as plus}"""), text)
+    assert(text.contains("""{:name q__plus_l_one :as plus}"""), text)
     EdnInterop.checkOneForm(text)
     val host = Externals.empty.add(
       PackageName.parts("Dep"),
@@ -211,11 +307,11 @@ class MatchlessBundleTest extends munit.FunSuite {
       case _ => fail("expected one bundle")
     }
     EdnInterop.checkOneForm(text)
-    assert(text.contains("""(backtick "a/b") (name "nil")"""), text)
+    assert(text.contains("""[q__a_l_b q__nil]"""), text)
     val host = Externals.empty.add(PackageName.parts("Demo"), Identifier.Backticked("a/b"),
       FfiCall.Const(Value.VInt(3)))
     val program = BundleReader.link[Unit](parse(text), host)
-    assertEquals(program.mains.map(_._1.name.asString), List("nil", "a/b"))
+    assertEquals(program.mains.map(_._1.name.asString), List("q__nil", "q__a_l_b"))
     assertEquals(program.mains.map(m => Value.VInt.unapply(m._2.value).get.intValue), List(3, 3))
   }
 

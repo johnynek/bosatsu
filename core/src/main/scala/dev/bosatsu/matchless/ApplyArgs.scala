@@ -6,19 +6,18 @@ import ExprTraversal.{allLocalAnonIds, allLocalAnonMutIds}
 import ParamDemand.parameterDemandSummary
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
 
 import cats.implicits._
 
 object ApplyArgs {
-  private def allNamesMany[A](exprs: IterableOnce[Expr[A]]): Set[Bindable] =
-    exprs.iterator.foldLeft(Set.empty[Bindable]) { case (acc, ex) =>
+  private def allNamesMany[A](exprs: IterableOnce[Expr[A]]): Set[Name] =
+    exprs.iterator.foldLeft(Set.empty[Name]) { case (acc, ex) =>
       acc ++ allNames(ex)
     }
 
   private def resolveAlias[A](
       expr: Expr[A],
-      aliases: Map[Bindable, Lambda[A]]
+      aliases: Map[Name, Lambda[A]]
   ): Expr[A] =
     expr match {
       case Local(name) => aliases.getOrElse(name, expr)
@@ -28,10 +27,10 @@ object ApplyArgs {
   // A later let may shadow one of the closure's captures. Leave such
   // closures bound until the known-value pass resolves them at creation.
   private def bindAlias[A](
-      arg: Either[LocalAnon, Bindable],
+      arg: Either[LocalAnon, Name],
       expr: Expr[A],
-      aliases: Map[Bindable, Lambda[A]]
-  ): Map[Bindable, Lambda[A]] =
+      aliases: Map[Name, Lambda[A]]
+  ): Map[Name, Lambda[A]] =
     arg match {
       case Right(name) =>
         resolveAlias(expr, aliases) match {
@@ -47,14 +46,14 @@ object ApplyArgs {
   private def substitute[A](
       body: Expr[A],
       slots: Vector[Capture],
-      params: Map[Bindable, Expr[A]],
+      params: Map[Name, Expr[A]],
       copies: Binders.Inlining[A]
   ): Expr[A] =
     if (params.isEmpty) ClosureSlots.substitute(slots, body)
     else {
       // Only lambdas among the arguments that are free to repeat can
       // contain binders. Move the first occurrence and copy later ones.
-      var moved = Set.empty[Bindable]
+      var moved = Set.empty[Name]
       def replace(c: Capture): Expr[A] = c match {
         case Local(name) =>
           params.getOrElse(name, c) match {
@@ -113,7 +112,7 @@ object ApplyArgs {
     lazy val argAnonIds = args.foldMap(allLocalAnonIds)
     lazy val argMutIds = args.foldMap(allLocalAnonMutIds)
 
-    def loop(ex: Expr[A], aliases: Map[Bindable, Lambda[A]]): Eval[Expr[A]] =
+    def loop(ex: Expr[A], aliases: Map[Name, Lambda[A]]): Eval[Expr[A]] =
       Eval.defer {
         resolveAlias(ex, aliases) match {
           case lam: Lambda[A] if args.tail.isEmpty && isIdentity(lam) =>
@@ -345,7 +344,7 @@ object ApplyArgs {
 
     def loop(
         ex: Expr[A],
-        bindableArities: Map[Bindable, Int],
+        bindableArities: Map[Name, Int],
         anonArities: Map[Long, Int]
     ): Option[Int] =
       ex match {
@@ -406,7 +405,7 @@ object ApplyArgs {
           case None        => other
           case Some(arity) =>
             val usedNames = allNames(other)
-            val args: NonEmptyList[Bindable] =
+            val args: NonEmptyList[Name] =
               NonEmptyList.fromListUnsafe(
                 freshSyntheticNames(
                   prefix = s"bsts_top$arity",

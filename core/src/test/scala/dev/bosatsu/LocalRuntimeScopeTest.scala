@@ -852,7 +852,7 @@ class LocalRuntimeScopeTest extends munit.FunSuite {
         LocalPassOptions.None,
         enableGlobalInlining = false
       )
-      val pick = Identifier.Name("pick")
+      val pick = matchless.Name.parse("pick").get
       val sharedApi = PackageName.parts("Shared/Api")
       assert(compiled(firstKey)(sharedApi).exists(_._1 == pick))
       assert(!compiled(secondKey)(sharedApi).exists(_._1 == pick))

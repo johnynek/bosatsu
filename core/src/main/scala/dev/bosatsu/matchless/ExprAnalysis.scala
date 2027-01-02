@@ -1,16 +1,17 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Identifier
 
 object ExprAnalysis {
   private[matchless] def freshSyntheticNames(
       prefix: String,
       count: Int,
-      usedNames: Set[Bindable]
-  ): List[Bindable] =
+      usedNames: Set[Name]
+  ): List[Name] =
     Identifier.Bindable
-      .freshPrefixedSyntheticIterator(prefix, usedNames)
+      .prefixedSyntheticIterator(prefix)
+      .map(Name.fromBindable)
+      .filterNot(usedNames)
       .take(count)
       .toList
 
@@ -70,8 +71,8 @@ object ExprAnalysis {
     }
   }
 
-  def allNames[A](expr: Expr[A]): Set[Bindable] =
-    ExprTraversal.foldNodes(expr, Set.empty[Bindable]) {
+  def allNames[A](expr: Expr[A]): Set[Name] =
+    ExprTraversal.foldNodes(expr, Set.empty[Name]) {
       case (acc, Local(n))                => acc + n
       case (acc, Global(_, _, n))         => acc + n
       case (acc, Let(Right(n), _, _))     => acc + n

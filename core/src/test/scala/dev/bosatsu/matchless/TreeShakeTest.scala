@@ -1,7 +1,6 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, PackageName}
-import dev.bosatsu.Identifier.Name
+import dev.bosatsu.PackageName
 import munit.FunSuite
 import scala.collection.immutable.SortedMap
 import Syntax.ml
@@ -10,27 +9,27 @@ class TreeShakeTest extends FunSuite {
   private val pack = PackageName.parts("Test")
 
   test("keep globals used only by a closure or a condition in declaration order") {
-    val entry = Name("entry")
+    val entry = TestName("entry")
     val body = ml"""
       (fn [x] {:captures [Test/captured]}
         (if (int/= Test/guard x) slot-0 x))
     """
     val lets = List(
-      Name("guard") -> ml"1",
-      Name("dead") -> ml"Test/dead",
-      Name("captured") -> ml"2",
+      TestName("guard") -> ml"1",
+      TestName("dead") -> ml"Test/dead",
+      TestName("captured") -> ml"2",
       entry -> body
     )
     val compiled = SortedMap(() -> Map(pack -> lets))
     val result = TreeShake(compiled, List(((), pack, entry)), (_, _) => ())
-    assertEquals(result(())(pack).map(_._1), List(Name("guard"), Name("captured"), entry))
+    assertEquals(result(())(pack).map(_._1), List(TestName("guard"), TestName("captured"), entry))
   }
 
   test("reachability uses the compiled map's scope ordering") {
     type Scope = (Int, String)
     val scope = (1, "definition")
-    val entry = Name("entry")
-    val value = Name("value")
+    val entry = TestName("entry")
+    val value = TestName("value")
     val lets = List(
       value -> ZeroNat,
       entry -> Global((1, "reference"), pack, value)
@@ -44,7 +43,7 @@ class TreeShakeTest extends FunSuite {
 
   test("deep dependency chains, bodies and cycles are stack safe") {
     val depth = 20000
-    def name(i: Int): Identifier.Bindable = Name(s"v$i")
+    def name(i: Int): Name = TestName(s"v$i")
     val start = (0 until depth).foldLeft[Expr[Unit]](Global((), pack, name(1))) {
       (body, _) => PrevNat(body)
     }

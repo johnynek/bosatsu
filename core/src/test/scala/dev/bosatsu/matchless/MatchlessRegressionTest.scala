@@ -36,7 +36,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
     (0 until depth).foldLeft[Matchless.Expr[Unit]](ml"nil") {
       case (acc, idx) =>
         Matchless.Let(
-          Identifier.synthetic(s"issue1652_$idx"),
+          Name.fromBindable(Identifier.synthetic(s"issue1652_$idx")),
           ml"nil",
           acc
         )
@@ -189,7 +189,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
   private def countSelfRecursiveCalls(expr: Matchless.Expr[Unit]): Int = {
     def loopBool(
         b: Matchless.BoolExpr[Unit],
-        activeRecNames: Set[Identifier.Bindable]
+        activeRecNames: Set[Name]
     ): Int =
       b match {
         case Matchless.Compare(_, left, _, right) =>
@@ -213,7 +213,7 @@ class MatchlessRegressionTest extends munit.FunSuite {
 
     def loopExpr(
         e: Matchless.Expr[Unit],
-        activeRecNames: Set[Identifier.Bindable]
+        activeRecNames: Set[Name]
     ): Int =
       e match {
         case Matchless.Lambda(captures, recursiveName, args, body) =>
@@ -356,7 +356,7 @@ def box_more[a](n: Nat, b: Box[a]) -> Nat:
     case S(n): box_more(n, Box(b))
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
-      val expr = byName(Identifier.Name("box_more"))
+      val expr = byName(TestName("box_more"))
       val whileCount = countWhileExprs(expr)
       assertEquals(whileCount, 1, expr.toString)
       val selfCallCount = countSelfRecursiveCalls(expr)
@@ -405,11 +405,11 @@ main = (poly, earlier, forward, local, captured)
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
       List("poly", "earlier", "forward", "local", "captured").foreach { name =>
-        val fn = Identifier.Name(name)
+        val fn = TestName(name)
         val expr = byName(fn)
         assertEquals(countWhileExprs(expr), 1, expr.toString)
         assertEquals(countSelfRecursiveCalls(expr), 0, expr.toString)
-        assert(!Matchless.Expr.referencesBindable(expr, fn), expr.toString)
+        assert(!Matchless.Expr.referencesName(expr, fn), expr.toString)
       }
     }
   }
@@ -427,7 +427,7 @@ def wide(bias: Int, items: List[Int]) -> Int:
 
 main = wide
 """) { binds =>
-      val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("wide"))
+      val expr = binds(TestUtils.testPackage).toMap.apply(TestName("wide"))
       assertEquals(countWhileExprs(expr), 1, expr.toString)
       assertEquals(countSelfRecursiveCalls(expr), 0, expr.toString)
     }
@@ -449,7 +449,7 @@ main = (count, keep)
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
       def isFold(name: String): Boolean =
-        byName(Identifier.Name(name)) match {
+        byName(TestName(name)) match {
           case Matchless.Lambda(_, _, _, body) =>
             StringLoop.unapply(body).isDefined
           case other => fail(s"expected a lambda for $name, found $other")
@@ -522,7 +522,7 @@ def branch_blowup(args: L) -> Nat:
       )
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
-      val expr = byName(Identifier.Name("branch_blowup"))
+      val expr = byName(TestName("branch_blowup"))
       val whileCount = countWhileExprs(expr)
       assertEquals(whileCount, 1, expr.toString)
     }
@@ -581,14 +581,14 @@ def branch_blowup(args: L) -> Nat:
       """
       assertEquals(evaluateClosed(program), Value.Tuple(Value.Str("👋"), Value.Str("a👋")))
     }
-    val name = Identifier.Name("stop")
+    val name = TestName("stop")
     val slice = ml"(str/slice s %7 stop)"
     val find = mlBool"""(str/find? :anywhere s %7 stop "a" nil nil)"""
-    assert(Expr.referencesBindable(slice, name))
+    assert(Expr.referencesName(slice, name))
     assert(Expr.referencesLocalAnon(slice, 7L))
-    assert(BoolExpr.referencesBindable(find, name))
+    assert(BoolExpr.referencesName(find, name))
     assert(BoolExpr.referencesLocalAnon(find, 7L))
-    assertEquals(ExprAnalysis.allNames(ml"(if $find $slice nil)"), Set[Identifier.Bindable](Identifier.Name("s"), name))
+    assertEquals(ExprAnalysis.allNames(ml"(if $find $slice nil)"), Set[Name](TestName("s"), name))
   }
 
   test("private cursor programs compile and execute long conjunctions without recursion") {
@@ -1276,7 +1276,7 @@ def observe(i, j):
 main = observe
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
-      val expr = byName(Identifier.Name("observe"))
+      val expr = byName(TestName("observe"))
       val bools = collectBoolExprs(expr)
       val comparisonFamArities = 0 :: 0 :: 0 :: Nil
 
@@ -1311,7 +1311,7 @@ def observe(i, j):
 main = observe
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
-      val expr = byName(Identifier.Name("observe"))
+      val expr = byName(TestName("observe"))
       val compare =
         collectBoolExprs(expr).collectFirst {
           case c @ Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Ne, _) => c
@@ -1377,7 +1377,7 @@ main = (go, pick, same_twice, all_same)
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
 
-      val go = byName(Identifier.Name("go"))
+      val go = byName(TestName("go"))
       val goBools = collectBoolExprs(go)
       assert(
         goBools.exists {
@@ -1395,7 +1395,7 @@ main = (go, pick, same_twice, all_same)
       )
       assert(!readsComparisonVariant(go), go.toString)
 
-      val pick = byName(Identifier.Name("pick"))
+      val pick = byName(TestName("pick"))
       assert(
         collectBoolExprs(pick).exists {
           case Compare(BuiltinCompareDomain.Float64Domain, _, CompareRel.Gt, _) => true
@@ -1405,7 +1405,7 @@ main = (go, pick, same_twice, all_same)
       )
       assert(!readsComparisonVariant(pick), pick.toString)
 
-      val sameTwice = byName(Identifier.Name("same_twice"))
+      val sameTwice = byName(TestName("same_twice"))
       assert(
         collectBoolExprs(sameTwice).exists {
           case Compare(BuiltinCompareDomain.IntDomain, _, CompareRel.Lte, _) => true
@@ -1416,7 +1416,7 @@ main = (go, pick, same_twice, all_same)
       assert(!readsComparisonVariant(sameTwice), sameTwice.toString)
 
       // no variant changes the result, so nothing is compared
-      val allSame = byName(Identifier.Name("all_same"))
+      val allSame = byName(TestName("all_same"))
       assertEquals(collectBoolExprs(allSame), Nil, allSame.toString)
     }
   }
@@ -1432,7 +1432,7 @@ def three(a: Int, b: Int, x: Int, y: Int, z: Int) -> Int:
 main = three
 """) { binds =>
       val byName = binds(TestUtils.testPackage).toMap
-      val three = byName(Identifier.Name("three"))
+      val three = byName(TestName("three"))
       assert(readsComparisonVariant(three), three.toString)
       assert(
         !collectBoolExprs(three).exists {
@@ -1458,12 +1458,12 @@ main = three
 
     ToValue
       .traverse[Vector, Unit](calls) {
-        case (_, PackageName.PredefName, Identifier.Name("cmp_Int")) =>
+        case (_, PackageName.PredefName, TestName("cmp_Int")) =>
           Eval.now(Value.FnValue {
             case NonEmptyList(left, right :: Nil) => PredefImpl.cmp_Int(left, right)
             case other                            => fail(s"cmp_Int takes two arguments: $other")
           })
-        case (_, PackageName.PredefName, Identifier.Name("add")) =>
+        case (_, PackageName.PredefName, TestName("add")) =>
           Eval.now(Value.FnValue {
             case NonEmptyList(left, right :: Nil) => PredefImpl.add(left, right)
             case other                            => fail(s"add takes two arguments: $other")
@@ -1657,7 +1657,7 @@ main = three
     )
     inputs.foreach { case (domain, low, high) =>
       CompareRel.values.foreach { rel =>
-        val cond = Compare(domain, Local(Identifier.Name("a")), rel, Local(Identifier.Name("b")))
+        val cond = Compare(domain, Local(TestName("a")), rel, Local(TestName("b")))
         val fn = ml"(fn [a b] (if $cond 1 0))"
         def check(left: Expr[Unit], right: Expr[Unit], cmp: Int): Unit =
           assertEquals(
@@ -1815,7 +1815,7 @@ main = three
   test("many comparisons in one expression are each tested directly") {
     val count = 200
     def total(i: Int): Matchless.CheapExpr[Unit] =
-      if (i == 0) ml"b" else Matchless.Local(Identifier.Name(s"total$i"))
+      if (i == 0) ml"b" else Matchless.Local(TestName(s"total$i"))
     def step(i: Int, cond: Matchless.BoolExpr[Unit]): Matchless.Expr[Unit] = {
       val previous = total(i - 1)
       ml"(if $cond (Bosatsu.Predef/add $previous 1) $previous)"
@@ -1825,7 +1825,7 @@ main = three
     val (before, after) =
       (count to 1 by -1).foldLeft((total(count): Matchless.Expr[Unit], total(count): Matchless.Expr[Unit])) {
         case ((before, after), i) =>
-          val result = Identifier.Name(s"total$i")
+          val result = TestName(s"total$i")
           val comparison = Matchless.LocalAnon(i.toLong)
           val limit = Matchless.Literal(Lit.fromInt(i - 100))
           val byTag = mlBool"(variant? $comparison 2 [0 0 0])"
@@ -1901,8 +1901,8 @@ main = three
     given Order[Unit] = Order.fromOrdering
     val helperPack = PackageName.parts("Compare", "Alias", "Helper")
     val callerPack = PackageName.parts("Compare", "Alias", "Caller")
-    val aliasName = Identifier.Name("cmp_alias")
-    val escapedName = Identifier.Name("escaped")
+    val aliasName = TestName("cmp_alias")
+    val escapedName = TestName("escaped")
     val limit = ml"4.0"
     val caller = ml"""
       (fn [a b]
@@ -1956,7 +1956,7 @@ main = three
     val selector = LocalAnon(0L)
     val family = List.fill(4)(0)
     def arm(id: Int): Expr[Scope] = {
-      val ref = Global(new Scope(id), PackageName.PredefName, Identifier.Name("f"))
+      val ref = Global(new Scope(id), PackageName.PredefName, TestName("f"))
       val local = LocalAnon(1L)
       Let(Left(local), ref, local)
     }

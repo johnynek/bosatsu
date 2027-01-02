@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.syntax.all.*
-import dev.bosatsu.Identifier.Bindable
 
 object ExprTraversal {
   /** Stack-safe pre-order fold over expressions and boolean expressions.
@@ -204,13 +203,13 @@ object ExprTraversal {
       expr(fn.body).map(body => fn.copy(body = body))
 
     protected def let(
-        name: Either[LocalAnon, Bindable],
+        name: Either[LocalAnon, Name],
         value: Expr[A],
         in: Expr[A]
     ): Expr[A] = Let(name, value, in)
 
     protected def letBool(
-        name: Either[LocalAnon, Bindable],
+        name: Either[LocalAnon, Name],
         value: Expr[A],
         in: BoolExpr[A]
     ): BoolExpr[A] = LetBool(name, value, in)

@@ -1001,7 +1001,7 @@ class ToolAndLibCommandTest extends FunSuite {
     }
 
     pack.defs.collectFirst {
-      case (name, expr) if name.sourceCodeRepr == bindableName => expr
+      case (name, expr) if name.asString == bindableName => expr
     }.getOrElse(fail(s"missing Matchless def $packName::$bindableName"))
   }
 
@@ -1011,7 +1011,7 @@ class ToolAndLibCommandTest extends FunSuite {
       bindableName: String
   ): Boolean = {
     val targetPack = packageName(packName)
-    val targetName = Identifier.Name(bindableName)
+    val targetName = matchless.Name.fromBindable(Identifier.Name(bindableName))
 
     matchless.ExprTraversal.foldNodesWhile(expr, false)(found => !found) {
       case (_, matchless.Global(_, `targetPack`, `targetName`)) => true

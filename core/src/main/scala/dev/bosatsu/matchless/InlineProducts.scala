@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.PackageName
 
 /** Inline a direct call when its result is destructured and at least one
@@ -37,7 +36,7 @@ private[matchless] object InlineProducts {
   }
 
   def apply[A](expr: Expr[A])(
-      resolve: (A, PackageName, Bindable) => Option[Lambda[A]]
+      resolve: (A, PackageName, Name) => Option[Lambda[A]]
   ): Expr[A] = {
     @annotation.tailrec
     def hasCall(e: Expr[A]): Boolean = e match {
@@ -56,7 +55,7 @@ private[matchless] object InlineProducts {
 
   private def rewrite[A](
       lam: Lambda[A],
-      resolve: (A, PackageName, Bindable) => Option[Lambda[A]]
+      resolve: (A, PackageName, Name) => Option[Lambda[A]]
   ): Option[Expr[A]] = {
     // In let p = Pair(existing, Body(x, y)), p.0.x is still a projection
     // from existing, while p.1.x resolves to x. Passing p.1 to an unknown
@@ -94,7 +93,7 @@ private[matchless] object InlineProducts {
       value
     }
 
-    def parameters(args: List[Bindable], values: List[Value]): Env =
+    def parameters(args: List[Name], values: List[Value]): Env =
       args.iterator.map(Right(_)).zip(values).toMap
 
     def loop(

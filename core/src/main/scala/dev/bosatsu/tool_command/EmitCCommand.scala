@@ -7,6 +7,7 @@ import com.monovore.decline.Opts
 import dev.bosatsu.{Identifier, Kind, Package, PackageName, Par, PlatformIO, Region, ReservedPackage, TypeName}
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.codegen.clang.{ClangGen, ClangTranspiler, Code}
+import dev.bosatsu.matchless.Name
 import dev.bosatsu.rankn.{Type, TypeEnv}
 import dev.bosatsu.tool.{CliException, InterfaceLabels, LocalRuntime, LocalRuntimeManifest, MixedCompilationSource, MixedScopeKey, Output, PackageBindings}
 import org.typelevel.paiges.Doc
@@ -215,9 +216,13 @@ object EmitCCommand {
     val gen = new ClangGen(ns, target.specializeIntLoops)
     for {
       rendered <- render(gen).leftMap {
-        case err @ ClangGen.Error.UnknownValue(_, pack, name, _)
-            if hasDeclaredExternal(scope, pack, name) =>
-          CliException.Basic(show"missing native binding for $pack::${name.sourceCodeRepr}\n${err.display.render(80)}")
+        case err @ ClangGen.Error.UnknownValue(_, pack, key, _) =>
+          val detail = err.display.render(80)
+          Name.decode(key) match {
+            case Some(name) if hasDeclaredExternal(scope, pack, name) =>
+              CliException.Basic(show"missing native binding for $pack::${name.sourceCodeRepr}\n$detail")
+            case _ => CliException.Basic(detail)
+          }
         case err => CliException.Basic(err.display.render(80))
       }
       (program, stubs) = rendered

@@ -1,11 +1,10 @@
 package dev.bosatsu.matchless
 
 import cats.Eq
-import dev.bosatsu.{Identifier, Lit}
-import dev.bosatsu.Identifier.Bindable
+import dev.bosatsu.Lit
 
 /** Compare the fields at each node and queue its children. Only the exact
-  * comparison for round trips needs spelling differences and diagnostic paths.
+  * comparison for round trips needs diagnostic paths.
   */
 private[matchless] object MatchlessTreeDiff {
   type Node[A] = ExprOrBool[A]
@@ -20,33 +19,11 @@ private[matchless] object MatchlessTreeDiff {
       s"different constructors or fields at $location"
     }
 
-  // Identifier equality intentionally equates some distinct spellings.
-  private def sameSpelling(a: Bindable, b: Bindable): Boolean =
-    (a, b) match {
-      case (Identifier.Name(x), Identifier.Name(y))             => x == y
-      case (Identifier.Operator(x), Identifier.Operator(y))     => x == y
-      case (Identifier.Synthetic(x), Identifier.Synthetic(y))   => x == y
-      case (Identifier.Backticked(x), Identifier.Backticked(y)) => x == y
-      case _ => false
-    }
-
   private def mismatch[A: Eq](
       left: Node[A],
       right: Node[A],
       exact: Boolean
   ): Option[Path] = {
-    def name(a: Bindable, b: Bindable): Boolean =
-      if (exact) sameSpelling(a, b) else a == b
-
-    def binder(
-        a: Either[LocalAnon, Bindable],
-        b: Either[LocalAnon, Bindable]
-    ): Boolean = (a, b) match {
-      case (Left(x), Left(y))   => x.ident == y.ident
-      case (Right(x), Right(y)) => name(x, y)
-      case _                    => false
-    }
-
     var pending: List[(Node[A], Node[A], Path)] = (left, right, Nil) :: Nil
 
     def compare(x: Node[A], y: Node[A], path: Path): Boolean = {
@@ -68,10 +45,10 @@ private[matchless] object MatchlessTreeDiff {
       // children. The right node must have the same constructor.
       x match {
         case Global(a, p, n) => matches { case Global(b, q, m) =>
-          Eq[A].eqv(a, b) && name(n, m) &&
+          Eq[A].eqv(a, b) && n == m &&
             (if (exact) p.parts.toList == q.parts.toList else p == q)
         }
-        case Local(a) => matches { case Local(b) => name(a, b) }
+        case Local(a) => matches { case Local(b) => a == b }
         case LocalAnon(a) => matches { case LocalAnon(b) => a == b }
         case LocalAnonMut(a) => matches { case LocalAnonMut(b) => a == b }
         case ClosureSlot(a) => matches { case ClosureSlot(b) => a == b }
@@ -113,13 +90,12 @@ private[matchless] object MatchlessTreeDiff {
         }
         case Lambda(cs, rec, as, a) => matches { case Lambda(ds, self, bs, b) =>
           child("lambda.body", a, b)
-          rec.toList.corresponds(self.toList)(name) &&
-          as.toList.corresponds(bs.toList)(name) && children("capture", cs, ds)
+          rec == self && as.toList == bs.toList && children("capture", cs, ds)
         }
         case Let(n, v, a) => matches { case Let(m, w, b) =>
           child("let.body", a, b)
           child("let.value", v, w)
-          binder(n, m)
+          n == m
         }
         case LetMut(n, a) => matches { case LetMut(m, b) =>
           child("let-mut.body", a, b)
@@ -176,7 +152,7 @@ private[matchless] object MatchlessTreeDiff {
         case LetBool(n, v, a) => matches { case LetBool(m, w, b) =>
           child("let-bool.body", a, b)
           child("let-bool.value", v, w)
-          binder(n, m)
+          n == m
         }
         case LetMutBool(n, a) => matches { case LetMutBool(m, b) =>
           child("let-mut-bool.body", a, b)

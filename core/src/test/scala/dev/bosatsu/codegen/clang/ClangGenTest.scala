@@ -192,6 +192,27 @@ x = 1
     digest.map("%02x".format(_)).mkString
   }
 
+  test("global keys preserve the declared C symbols for operators and literal names") {
+    val pm = typeCheckPackage(
+      """package Demo
+        |external def operator +(x: Int, y: Int) -> Int
+        |external def op__plus(x: Int, y: Int) -> Int
+        |answer = op__plus(`+`(1, 2), 3)
+        |""".stripMargin
+    )
+    Par.withEC {
+      val gen = ClangGen(pm)
+      val pack = PackageName.parts("Demo")
+      val op = gen.generatedName((), pack, Identifier.Operator("+")).name
+      val literal = gen.generatedName((), pack, Identifier.Name("op__plus")).name
+      val code = gen.renderMain(pack, Identifier.Name("answer"), Code.Ident("run_main"))
+        .fold(err => fail(err.toString), _.render(120))
+      assertNotEquals(op, literal)
+      assert(code.contains(s"$op("), code)
+      assert(code.contains(s"$literal("), code)
+    }
+  }
+
   test("check build_List") {
     assertPredefFns("build_List")("""#include "bosatsu_runtime.h"
 #include <stdlib.h>
@@ -1231,7 +1252,9 @@ main = pick
       def rootKey: Unit = ()
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
-      val compiled = SortedMap(() -> Map(pn -> definitions))
+      val compiled = SortedMap(() -> Map(pn -> definitions.map { case (n, e) =>
+        matchless.Name.fromBindable(n) -> e
+      }))
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
           enableGlobalInlining: Boolean

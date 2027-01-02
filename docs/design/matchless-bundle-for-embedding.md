@@ -793,8 +793,12 @@ invariants for compiler output apply to complete definitions in bundles.
   loop's variable. The explicit capture list exists for this. It also lets
   a Lua closure take its captures as one table, which avoids Lua's limits of
   200 locals in a function and 60 upvalues in Lua 5.1 and LuaJIT.
-- **Local names can shadow.** The syntax preserves shadowing. A tool that
-  hoists declarations must rename first.
+- **Compare value names directly.** A named local and its references share
+  a key within a definition. Look up a global by resolved origin, package
+  and key. Match external registrations, definitions, imports, exports and
+  entry points by the same keys. For example, a host registers `operator +`
+  under `op__plus` and the literal source name `op__plus` under
+  `q__op____plus`. Standalone Matchless syntax still permits shadowing.
 - **Cells start uninitialized.** `assert` states a fact and inserts no
   additional branch. Evaluate the predicate for its writes. `set!` in a
   condition writes the cell and yields true.

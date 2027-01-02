@@ -106,13 +106,13 @@ class Int64IntrinsicsTest
   }
 
   private def assertBuiltinCompares[K](
-      lets: List[(Identifier.Bindable, matchless.Expr[K])]
+      lets: List[(matchless.Name, matchless.Expr[K])]
   ): Unit = {
     val byName = lets.toMap
     List("same" -> Intrinsic.EqInt64, "before" -> Intrinsic.CmpInt64).foreach {
       case (fn, intrinsic) =>
         val expr = byName.getOrElse(
-          Identifier.Name(fn),
+          matchless.Name.parse(fn).get,
           fail(s"missing $fn in ${lets.map(_._1)}")
         )
         assert(
@@ -129,7 +129,7 @@ class Int64IntrinsicsTest
           !exists(expr)(
             {
               case matchless.Global(_, pack, name) =>
-                (pack == Int64Intrinsics.packageName) && (name == intrinsic.name)
+                (pack == Int64Intrinsics.packageName) && (name == matchless.Name.fromBindable(intrinsic.name))
               case _ => false
             },
             _ => false

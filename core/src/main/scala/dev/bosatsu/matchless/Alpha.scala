@@ -1,7 +1,6 @@
 package dev.bosatsu.matchless
 
 import cats.{Eq, Hash}
-import dev.bosatsu.Identifier.Bindable
 import scala.util.hashing.MurmurHash3
 
 /** Equality up to renaming bound variables, including the choice between
@@ -30,7 +29,7 @@ object Alpha {
       preorder[A](root).foreach { node =>
         val field = node match {
           case Global(a, p, n) =>
-            MurmurHash3.mix(MurmurHash3.mix(Hash[A].hash(a), p.hashCode), n.hashCode)
+            MurmurHash3.mix(MurmurHash3.mix(Hash[A].hash(a), p.hashCode), Hash[Name].hash(n))
           case header: Header => header.hashCode
         }
         h = MurmurHash3.mix(h, field)
@@ -47,7 +46,7 @@ object Alpha {
   // shadowing. Free references have a separate representation.
   private case class Scope(depth: Int, levels: Map[Variable, Int]) {
     def bind(v: Variable): Scope = Scope(depth + 1, levels.updated(v, depth))
-    def bindLet(name: Either[LocalAnon, Bindable]): Scope =
+    def bindLet(name: Either[LocalAnon, Name]): Scope =
       bind(name.fold(identity, Local(_)))
 
     def ref(v: Variable): Header =

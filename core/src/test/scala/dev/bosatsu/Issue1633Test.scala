@@ -146,7 +146,7 @@ main = parse_value(" null")
           reproPackage,
           fail(s"missing compiled package: ${reproPackage.asString}")
         )
-        .find(_._1 == parseValueName) match {
+        .find(_._1 == matchless.Name.fromBindable(parseValueName)) match {
         case Some((_, expr)) => expr
         case None            =>
           fail(s"missing ${parseValueName.sourceCodeRepr} in matchless lets")

@@ -2,6 +2,7 @@ package dev.bosatsu
 
 import dev.bosatsu.matchless.{
   Expr as MatchlessExpr,
+  Name as MatchlessName,
   LocalPassOptions,
   FromTypedExpr
 }
@@ -311,7 +312,7 @@ object TestUtils {
   )(
       fn: Map[
         PackageName,
-        List[(Identifier.Bindable, MatchlessExpr[Unit])]
+        List[(MatchlessName, MatchlessExpr[Unit])]
       ] => A
   ): A =
     checkPackageMap(statement) { pm =>

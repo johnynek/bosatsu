@@ -2,7 +2,7 @@ package dev.bosatsu
 
 import cats.Order
 import dev.bosatsu.Identifier.Bindable
-import dev.bosatsu.matchless.{Expr, ExprTraversal, FromTypedExpr, Lambda}
+import dev.bosatsu.matchless.{Expr, ExprTraversal, FromTypedExpr, Lambda, Name}
 
 /** Evidence that a `loop` is a loop in the code we run.
   *
@@ -95,10 +95,10 @@ object LoopLoweringEvidence {
     * such lambda. Matchless names every recursive lambda, including one it
     * made a loop, so the name alone does not tell: its body has to use it.
     */
-  def selfCalling[A](expr: Expr[A]): List[Bindable] =
-    ExprTraversal.foldNodes(expr, List.empty[Bindable]) {
+  def selfCalling[A](expr: Expr[A]): List[Name] =
+    ExprTraversal.foldNodes(expr, List.empty[Name]) {
       case (acc, Lambda(_, Some(name), _, body))
-          if Expr.referencesBindable(body, name) =>
+          if Expr.referencesName(body, name) =>
         name :: acc
       case (acc, _) => acc
     }
@@ -135,7 +135,7 @@ object LoopLoweringEvidence {
   final case class Report(
       loops: Int,
       shared: Int,
-      notLoops: List[(PackageName, Bindable, Bindable)]
+      notLoops: List[(PackageName, Bindable, Name)]
   )
 
   def report[A](pm: PackageMap.Typed[A])(using Par.EC): Report = {
@@ -144,14 +144,14 @@ object LoopLoweringEvidence {
       val exprs = compiled.getOrElse(pack, Nil)
       val lets = typed.lets
       require(
-        lets.map(_._1) == exprs.map(_._1),
+        lets.map(l => Name.fromBindable(l._1)) == exprs.map(_._1),
         s"Matchless of $pack does not have the lets of the package"
       )
       lets.zip(exprs).foldLeft(res) { case (res, ((top, rec, te), (_, expr))) =>
         val nested = recursiveLets(te)
         val defs = if (rec.isRecursive) (top, isLoop(te)) :: nested else nested
-        val recurs = defs.collect { case (name, false) => name }
-        val loops = defs.collect { case (name, true) => name }
+        val recurs = defs.collect { case (name, false) => Name.fromBindable(name) }
+        val loops = defs.collect { case (name, true) => Name.fromBindable(name) }
         val still = selfCalling(expr)
         val notLoops =
           still.distinct.collect {

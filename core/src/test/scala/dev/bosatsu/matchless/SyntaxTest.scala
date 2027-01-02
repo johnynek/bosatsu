@@ -1,7 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
-import dev.bosatsu.library.{Name, Version}
+import dev.bosatsu.library.{Name as LibraryName, Version}
 import dev.bosatsu.{Identifier, Lit, PackageName}
 
 class SyntaxTest extends munit.FunSuite {
@@ -109,7 +109,7 @@ class SyntaxTest extends munit.FunSuite {
     exact(mlBool"slot-1", cond)
     val arg = ml"x"
     exact(ml"(slot-1 $arg)", App(slot, NonEmptyList.one(arg)))
-    exact(ml"""(name "slot-1")""", Local(Identifier.Name("slot-1")))
+    exact(ml"""(name "slot-1")""", Local(Name.fromBindable(Identifier.Name("slot-1"))))
     exact(ml("slot$1"), slot)
     exact(mlBool"slot$$1", cond)
     exact(tryMl("slot$1").get, slot)
@@ -140,8 +140,8 @@ class SyntaxTest extends munit.FunSuite {
   }
 
   test("the root determines every let, including the terminal true") {
-    val x = Identifier.Name("x")
-    val y = Identifier.Name("y")
+    val x = TestName("x")
+    val y = TestName("y")
     val init = Literal(Lit(1))
     inline val text = "(let [x 1 y x] true)"
     exact(ml(text), Let(Right(x), init, Let(Right(y), Local(x), TrueExpr)))
@@ -247,7 +247,7 @@ class SyntaxTest extends munit.FunSuite {
       token
     }
     val pack = PackageName.parts("A", "B")
-    val global = Global(token, pack, Identifier.Name("x"))
+    val global = Global(token, pack, TestName("x"))
     exact(matchless(next())("nil"), UnitExpr)
     assertEquals(calls, 1)
     exact(matchless(next())("A.B/x"), global)
@@ -305,9 +305,9 @@ class SyntaxTest extends munit.FunSuite {
         Bosatsu.Predef/char_to_Int)
     """)
     val expected = Global(
-      (Name("core_alpha"), Version(9, 1, 0)),
+      (LibraryName("core_alpha"), Version(9, 1, 0)),
       PackageName.PredefName,
-      Identifier.Name("char_to_Int")
+      TestName("char_to_Int")
     )
     exact(tree, expected)
     assertEquals(

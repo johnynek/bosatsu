@@ -105,11 +105,11 @@ class MatchlessOrderTest extends munit.ScalaCheckSuite {
     assert(!order.eqv(tagless, tagged))
   }
 
-  test("branch equality uses binding identity while round trips preserve spelling") {
+  test("equivalent source spellings give identical global keys") {
     val plain = ml"Test/x"
     val quoted = ml"""(global "Test" (backtick "x"))"""
     assert(MatchlessTreeDiff.eqv(plain, quoted))
-    assert(MatchlessTreeDiff(plain, quoted).nonEmpty)
+    assertEquals(MatchlessTreeDiff(plain, quoted), None)
     assert(!MatchlessTreeDiff.eqv(plain, ml"Other/x"))
     assert(!MatchlessTreeDiff.eqv(plain, ml"Test/y"))
   }

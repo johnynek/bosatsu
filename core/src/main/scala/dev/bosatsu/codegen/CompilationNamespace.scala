@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen
 
-import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, MatchlessEdn, TreeShake}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, MatchlessEdn, Name, TreeShake}
 import cats.Show
 import cats.data.NonEmptyList
 import dev.bosatsu.{EntryPoints, Identifier, Package, PackageMap, PackageName}
@@ -58,7 +58,7 @@ trait CompilationNamespace[K] {
       case Some(entries) =>
         val scoped = entries.iterator.collect {
           case (pack, name: Identifier.Bindable) =>
-            (depFor(rootKey, pack), pack, name)
+            (depFor(rootKey, pack), pack, Name.fromBindable(name))
         }.toList
         TreeShake(optimized, scoped, depFor)
     }

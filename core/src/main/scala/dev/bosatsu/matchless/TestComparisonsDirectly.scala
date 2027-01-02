@@ -5,7 +5,6 @@ import CompareRel.{comparisonObservation, comparisonTrueVariants}
 import ExprTraversal.foldNodes
 import RefreshAnonBinders.{freshIds, maxAnonId}
 import cats.Eq
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
 import cats.implicits._
@@ -31,7 +30,7 @@ object TestComparisonsDirectly {
     * holds: once to count what it meets, and once to rewrite.
     */
   def testComparisonsDirectly[A: Eq](expr: Expr[A]): Expr[A] = {
-    type Binder = Either[LocalAnon, Bindable]
+    type Binder = Either[LocalAnon, Name]
 
     // The comparison a binding held. Both operands read the same values
     // wherever that binding is in scope.
