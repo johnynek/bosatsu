@@ -20,7 +20,6 @@ import dev.bosatsu.{
 import dev.bosatsu.codegen.{CompilationNamespace, CompilationSource}
 import dev.bosatsu.hashing.{Algo, Hashed}
 import dev.bosatsu.graph.{CanPromise, Dag, Memoize, Toposort}
-import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.CliException
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -439,14 +438,15 @@ object DecodedLibraryWithDeps {
               .filterNot(iface => entryPackages.toMap.contains(iface.name))
               .distinctBy(_.name).toList
 
-          lazy val externals: SortedMap[ScopeKey, Map[PackageName, List[
-            (Identifier.Bindable, Type)
-          ]]] =
-            allDeps
-              .map { dep =>
-                (dep.nameVersion, dep.lib.implementations.allExternals)
+          lazy val externals: Either[
+            Package.UnknownExternals,
+            CompilationNamespace.TypedExternals[ScopeKey]
+          ] =
+            allDeps.toList
+              .traverse { dep =>
+                dep.lib.implementations.allExternals.map(dep.nameVersion -> _)
               }
-              .to(SortedMap)
+              .map(_.to(SortedMap))
 
           def treeShake(
               roots: Set[(PackageName, Identifier)]

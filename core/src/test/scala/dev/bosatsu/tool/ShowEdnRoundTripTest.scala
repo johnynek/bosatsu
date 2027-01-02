@@ -293,7 +293,7 @@ class ShowEdnRoundTripTest extends munit.ScalaCheckSuite {
 
     ShowSupport.matchlessShowValue(packs, request, pack =>
       compiled.getOrElse(pack.name, Nil)
-    )
+    ).fold(unknown => fail(unknown.message), identity)
   }
 
   private def collectPatternConstructorAtoms(edn: Edn): List[Edn] =

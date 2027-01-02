@@ -1,12 +1,9 @@
 package dev.bosatsu
 
 import cats.data.NonEmptyList
-import scala.annotation.unused
 
 sealed abstract class FfiCall(val arity: Int) {
   def value: Value
-  // Preserve the typed evaluator API. A Matchless host has only the arity.
-  final def call(@unused t: rankn.Type): Value = value
 }
 
 object FfiCall {

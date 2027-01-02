@@ -1,8 +1,9 @@
 package dev.bosatsu.graph
 
-import cats.{Eval, Functor}
+import cats.{Eval, Functor, Show}
 import cats.data.NonEmptyList
-import scala.collection.immutable.{SortedMap, SortedSet}
+import cats.syntax.show.*
+import scala.collection.immutable.SortedMap
 import scala.collection.mutable
 
 object Toposort {
@@ -17,9 +18,13 @@ object Toposort {
     def layers: Vector[NonEmptyList[A]]
     // if this is success, return Some with the layers
     def toSuccess: Option[Vector[NonEmptyList[A]]] =
+      toEither.toOption
+
+    // the layers of a complete sort, or the failure and its cycle
+    def toEither: Either[Failure[A], Vector[NonEmptyList[A]]] =
       this match {
-        case Success(res)  => Some(res)
-        case Failure(_, _) => None
+        case Success(res)        => Right(res)
+        case failure: Failure[A] => Left(failure)
       }
 
     // true if each layer has exactly one item in it
@@ -28,8 +33,8 @@ object Toposort {
 
     def isSuccess: Boolean =
       this match {
-        case Success(_)    => true
-        case Failure(_, _) => false
+        case Success(_)       => true
+        case Failure(_, _, _) => false
       }
 
     def isFailure: Boolean = !isSuccess
@@ -42,10 +47,11 @@ object Toposort {
           fa match {
             case Success(layers) =>
               Success(Functor[Vector].compose[NonEmptyList].map(layers)(f))
-            case Failure(blocked, layers) =>
+            case Failure(blocked, layers, cycle) =>
               Failure(
                 blocked.map(f),
-                Functor[Vector].compose[NonEmptyList].map(layers)(f)
+                Functor[Vector].compose[NonEmptyList].map(layers)(f),
+                cycle.map(f)
               )
           }
       }
@@ -57,28 +63,39 @@ object Toposort {
     def loopNodes = List.empty[A]
   }
 
+  /** `blocked` holds the nodes on a cycle and the nodes that depend on one.
+    * `cycle` is one cycle that blocks them: each node depends on the next, and
+    * the last depends on the first. It leaves out the dependents.
+    */
   final case class Failure[A](
       blocked: NonEmptyList[A],
-      layers: Vector[NonEmptyList[A]]
+      layers: Vector[NonEmptyList[A]],
+      cycle: NonEmptyList[A]
   ) extends Result[A] {
     def loopNodes: List[A] = blocked.toList
 
-    /** For a closed scheduling graph, every blocked node depends on another
-      * blocked node. Following one such edge until it repeats yields an actual
-      * cycle without enumerating paths or including dependents in the error.
-      */
-    def cycleWitness(deps: A => List[A])(using Ordering[A]): NonEmptyList[A] = {
-      val blockedSet = SortedSet.from(blocked.toList)
-      val positions = mutable.TreeMap.empty[A, Int]
-      val path = mutable.ArrayBuffer.empty[A]
-      var node = blocked.head
-      while (!positions.contains(node)) {
-        positions.update(node, path.size)
-        path += node
-        node = deps(node).find(blockedSet.contains).get
-      }
-      NonEmptyList(node, path.iterator.drop(positions(node) + 1).toList)
+    // the cycle as a closed path, such as a -> b -> a
+    def showCycle(using Show[A]): String =
+      (cycle.toList :+ cycle.head).map(_.show).mkString(" -> ")
+  }
+
+  /** Every node that a cycle blocks has an edge in `blockedOn` to another such
+    * node, so following those edges from any of them must repeat a node. The
+    * path between the repeats is a cycle.
+    */
+  private def findCycle[A: Ordering](
+      start: A,
+      blockedOn: SortedMap[A, A]
+  ): NonEmptyList[A] = {
+    val positions = mutable.TreeMap.empty[A, Int]
+    val path = mutable.ArrayBuffer.empty[A]
+    var node = start
+    while (!positions.contains(node)) {
+      positions.update(node, path.size)
+      path += node
+      node = blockedOn(node)
     }
+    NonEmptyList(node, path.iterator.drop(positions(node) + 1).toList)
   }
 
   /** Build a deterministic topological sort of a graph. The items in the
@@ -93,6 +110,8 @@ object Toposort {
       // A pending node has no depth. Encountering it again marks the cycle
       // and its dependents. Eval trampolines arbitrarily long dependency paths.
       var depths = SortedMap.empty[A, Option[Int]]
+      // For each node without a depth, the dependency that had none.
+      var blockedOn = SortedMap.empty[A, A]
       def depth(node: A): Eval[Option[Int]] = Eval.defer {
         depths.get(node) match {
           case Some(cached) => Eval.now(cached)
@@ -103,7 +122,9 @@ object Toposort {
                 case Nil => Eval.now(Some(level))
                 case child :: rest =>
                   depth(child).flatMap {
-                    case None    => Eval.now(None)
+                    case None =>
+                      blockedOn = blockedOn.updated(node, child)
+                      Eval.now(None)
                     case Some(d) => children(rest, level.max(d + 1))
                   }
               }
@@ -133,7 +154,7 @@ object Toposort {
       // Each layer and the blocked list retain the sorted input order.
       val good = layers.iterator.map(b => NonEmptyList.fromListUnsafe(b.result())).toVector
       NonEmptyList.fromList(blocked.result()) match {
-        case Some(nodes) => Failure(nodes, good)
+        case Some(nodes) => Failure(nodes, good, findCycle(nodes.head, blockedOn))
         case None        => Success(good)
       }
     }

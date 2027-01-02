@@ -15,7 +15,6 @@ import dev.bosatsu.{
   Par
 }
 import dev.bosatsu.graph.Dag
-import dev.bosatsu.rankn.Type
 import scala.collection.immutable.{SortedMap, SortedSet}
 
 import cats.syntax.all._
@@ -107,10 +106,11 @@ object CompilationSource {
 
           val entryPackages = PackageMap.toAnyTyped(pm)
 
-          lazy val externals: SortedMap[ScopeKey, Map[PackageName, List[
-            (Identifier.Bindable, Type)
-          ]]] =
-            SortedMap(() -> pm.allExternals)
+          lazy val externals: Either[
+            Package.UnknownExternals,
+            CompilationNamespace.TypedExternals[ScopeKey]
+          ] =
+            pm.allExternals.map(typed => SortedMap(() -> typed))
 
           def treeShake(
               roots: Set[(PackageName, Identifier)]

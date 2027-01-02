@@ -15,6 +15,10 @@ object CompilationNamespace {
       packages: SortedMap[K, PackageMap.Typed[Any]],
       dependencies: K => List[K]
   )(using val origin: MatchlessEdn.Origin[K])
+
+  // the external definitions of each package, by the scope it is in
+  type TypedExternals[K] =
+    SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]]
 }
 
 trait CompilationNamespace[K] {
@@ -88,7 +92,7 @@ trait CompilationNamespace[K] {
     }.toMap
 
   def externals
-      : SortedMap[K, Map[PackageName, List[(Identifier.Bindable, Type)]]]
+      : Either[Package.UnknownExternals, CompilationNamespace.TypedExternals[K]]
   def treeShake(roots: Set[(PackageName, Identifier)]): CompilationNamespace[K]
 
   def rootPackages: SortedSet[PackageName]

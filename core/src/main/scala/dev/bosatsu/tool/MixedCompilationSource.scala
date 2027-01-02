@@ -687,13 +687,13 @@ private[bosatsu] object MixedCompilationSource {
         EntryPoints.forPackage(pack).main(pack, entries).map(pn -> _)
       }.toMap
 
-    lazy val externals: SortedMap[
-      MixedScopeKey,
-      Map[PackageName, List[(Identifier.Bindable, Type)]]
+    lazy val externals: Either[
+      Package.UnknownExternals,
+      CompilationNamespace.TypedExternals[MixedScopeKey]
     ] =
-      SortedMap.from(scopedPackages.iterator.map { case (key, packageMap) =>
-        key -> packageMap.allExternals
-      })
+      scopedPackages.toList
+        .traverse { case (key, packageMap) => packageMap.allExternals.map(key -> _) }
+        .map(_.to(SortedMap))
 
     def treeShake(roots: Set[(PackageName, Identifier)]): CompilationNamespace[MixedScopeKey] = {
       val rootRefs = roots.iterator.map { case (packageName, identifier) =>

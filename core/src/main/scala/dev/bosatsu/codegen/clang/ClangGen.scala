@@ -38,8 +38,8 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
   given Show[K] = ns.keyShow
   // (function ident, isClosure, arity)
   type DirectFnRef = (Code.Ident, Boolean, Int)
-  def generateExternalsStub: SortedMap[String, Doc] =
-    ExternalResolver.stdExternals.generateExternalsStub
+  def generateExternalsStub: Either[Error, SortedMap[String, Doc]] =
+    ExternalResolver.stdExternals.map(_.generateExternalsStub)
 
   /** The stub headers for the externals a program has to supply itself.
     *
@@ -48,11 +48,11 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
     * those packages, written next to the generated C, would be found first
     * and declare functions that the runtime's library does not export.
     */
-  def generateSuppliedExternalsStub: SortedMap[String, Doc] = {
+  def generateSuppliedExternalsStub: Either[Error, SortedMap[String, Doc]] = {
     val shipped = ExternalResolver.FromJvmExternals.names.iterator.map {
       case (_, pack, _) => ExternalResolver.stdExtFileName(pack)
     }.toSet
-    generateExternalsStub.filterNot { case (header, _) => shipped(header) }
+    generateExternalsStub.map(_.filterNot { case (header, _) => shipped(header) })
   }
 
   trait ExternalResolver {
@@ -128,9 +128,15 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
     def stdExtFileName(pn: PackageName): String =
       s"${Idents.escape("bosatsu_ext_", ns.identOf(ns.rootKey, pn).mkString_("/"))}.h"
 
-    def stdExternals: ExternalResolver = {
+    private def declaredExternals: Either[Error, CompilationNamespace.TypedExternals[K]] =
+      ns.externals.leftMap(Error.UnknownExternals(_))
 
-      val keyedExt = ns.externals
+    def stdExternals: Either[Error, ExternalResolver] =
+      declaredExternals.map(stdResolver(_))
+
+    private def stdResolver(
+        keyedExt: CompilationNamespace.TypedExternals[K]
+    ): ExternalResolver = {
       val extMap = keyedExt.iterator.flatMap { case (k, allExt) =>
         allExt.iterator.map { case (p, vs) =>
           val fileName = ExternalResolver.stdExtFileName(p)
@@ -187,9 +193,9 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
         Left(Error.NativeBindingConflict("Predef externals use the existing runtime contract"))
       else if (bindingMap.size != bindings.size)
         Left(Error.NativeBindingConflict("duplicate scoped native external mapping"))
-      else {
+      else declaredExternals.flatMap { keyedExt =>
         val declarations = (for {
-          (key, packages) <- ns.externals.iterator
+          (key, packages) <- keyedExt.iterator
           packageName <- packages.keysIterator.toList.sorted
           (name, tpe) <- packages(packageName).sortBy(_._1)(using Identifier.Bindable.bindableOrdering)
         } yield ((key, packageName, name), tpe)).toList
@@ -206,7 +212,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
                   "has no external declaration in that scope"
               ))
             case None =>
-              val predef = stdExternals.filter((_, packageName, _) => packageName.isPredef)
+              val predef = stdResolver(keyedExt).filter((_, packageName, _) => packageName.isPredef)
               val predefSymbols = predef.names.iterator.flatMap { case (key, packageName, names) =>
                 names.iterator.flatMap(name => predef(key, packageName, name).map(_._2.name))
               }.toSet
@@ -455,7 +461,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
       value: Bindable,
       runner: Code.Ident
   ): Either[Error, Doc] =
-    renderMain(pn, value, runner, ExternalResolver.stdExternals)
+    ExternalResolver.stdExternals.flatMap(renderMain(pn, value, runner, _))
 
   def renderMain(
       pn: PackageName,
@@ -468,7 +474,7 @@ class ClangGen[K](ns: CompilationNamespace[K], specializeIntLoops: Boolean) {
   def renderTests(
       values: List[(PackageName, Package.TestEntry[Any])]
   ): Either[Error, Doc] =
-    renderTests(values, ExternalResolver.stdExternals)
+    ExternalResolver.stdExternals.flatMap(renderTests(values, _))
 
   def renderTests(
       values: List[(PackageName, Package.TestEntry[Any])],
@@ -2900,6 +2906,8 @@ object ClangGen {
           Doc.text(s"invariant violation: $message in $expr")
         case Error.NativeBindingConflict(message) =>
           Doc.text(s"native external binding conflict: $message")
+        case Error.UnknownExternals(unknown) =>
+          Doc.text(unknown.message)
         case Error.Unbound(bn, inside) =>
           val base = Doc.text(show"unbound local value: $bn")
           inside match {
@@ -2921,6 +2929,7 @@ object ClangGen {
     case class InvariantViolation(message: String, expr: Expr[Any])
         extends Error
     case class NativeBindingConflict(message: String) extends Error
+    case class UnknownExternals(unknown: Package.UnknownExternals) extends Error
     case class Unbound(
         bn: Bindable,
         inside: Option[(Any, PackageName, Bindable)]
