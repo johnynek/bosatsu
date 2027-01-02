@@ -1,6 +1,7 @@
 package example.backend
 
 import dev.bosatsu.{FfiCall, Identifier, PackageName, Predef, Test, Value}
+import dev.bosatsu.edn.Edn.{EString, EVector}
 import dev.bosatsu.matchless.Bundle
 import dev.bosatsu.tool.{BundleFile, ExitCode, Output, ShowEdn}
 import dev.bosatsu.tool.BundleFile.FileType
@@ -32,6 +33,8 @@ class BundlePublicApiTest extends munit.FunSuite {
     )
     entries.foreach { bundle =>
       assertEquals(bundle.mains.map(_.address.selector), List("Demo::launch", "Demo::number"))
+      val required = bundle.externals.map { case (address, arity) => address.selector -> arity }
+      assertEquals(required, List("Bosatsu/Prog::pure" -> 1, "Demo::number" -> 0))
       assert(bundle.link(Predef.pureExternals).isLeft)
       val raw = read(bundle.selectMain(Some(demo -> Some(Identifier.Name("number")))))
       val value = read(bundle.link(host))(raw.address).value
@@ -41,5 +44,21 @@ class BundlePublicApiTest extends munit.FunSuite {
       val tests = read(bundle.runTests(host, List(demo -> None)))
       assertEquals(tests.map(_._2.value), List(Test.Assertion(true, "ok")))
     }
+  }
+
+  test("a custom runner can resolve a type-only dependency in the entry's own origin") {
+    val text =
+      """(bundle :format 1 :tests [] :mains [(main "Demo" "Demo" value "Jobs::Work")]
+        | :origins [(origin ["jobs" "1.0.0"] :packages [])
+        |           (origin ["jobs" "2.0.0"] :packages [])
+        |           (origin "Demo" :deps {"Jobs" ["jobs" "1.0.0"]}
+        |             :packages [(package :name "Demo" :defs [(def value 7)])])])""".stripMargin
+    val bundle = read(BundleFile.read(FileType.Edn, text))
+    val from = read(bundle.selectMain(None)).address.origin
+    val jobs = PackageName.parts("Jobs")
+    val provider = EVector(List(EString("jobs"), EString("1.0.0")))
+    assertEquals(bundle.originFor(from, jobs), Some(provider))
+    assertEquals(bundle.originFor(from, PackageName.parts("Demo")), Some(from))
+    assertEquals(bundle.originFor(EString("Missing"), jobs), None)
   }
 }

@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.{Eq, Eval, Id}
+import cats.collections.HashMap
 import cats.syntax.all.*
 import dev.bosatsu.{EntryPoints, Externals, PackageName, PredefImpl, Test, Value}
 import dev.bosatsu.Identifier.Bindable
@@ -16,9 +17,18 @@ import scala.util.control.NoStackTrace
 final class Bundle private (
     val tests: List[Bundle.Entry[Type]],
     val mains: List[Bundle.Entry[Option[Type]]],
+    val externals: List[(Bundle.Address, Int)],
+    private val origins: Bundle.Dependencies,
     private val load: Externals => Map[Bundle.Address, Eval[Value]]
 ) {
   import Bundle.*
+
+  /** Resolve a package in one step, including type-only dependencies.
+    * For runner types, start at the entry's address.origin. A known origin
+    * provides its own unmapped packages. An unknown origin returns None.
+    */
+  def originFor(from: Edn, pack: PackageName): Option[Edn] =
+    provider(origins, from, pack)
 
   /** Check all external names and arities, then return lazy values keyed by
     * their complete addresses. Use this for custom runners. Only force values
@@ -108,6 +118,11 @@ object Bundle {
   /** A package and optional source-level value name, as used by the CLI. */
   type Selector = (PackageName, Option[Bindable])
 
+  private type Dependencies = HashMap[Edn, Map[PackageName, Edn]]
+
+  private def provider(deps: Dependencies, from: Edn, pack: PackageName): Option[Edn] =
+    deps.get(from).map(_.getOrElse(pack, from))
+
   private def matches(address: Address, selector: Selector): Boolean =
     address.pack == selector._1 && selector._2.forall(b => Name.fromBindable(b) == address.name)
 
@@ -190,7 +205,7 @@ object Bundle {
       origins: List[Edn]
   ): Bundle = {
     val origin = summon[MatchlessEdn.Origin[K]].codec
-    val deps = mutable.Map.empty[Edn, Map[PackageName, Edn]]
+    var deps = HashMap.empty[Edn, Map[PackageName, Edn]]
     val codec = MatchlessEdn.bundleExprCodec[K](k => deps.contains(origin.encode(k)))
     val addresses = mutable.Set.empty[Address]
     val externals = List.newBuilder[(Address, Int)]
@@ -198,8 +213,8 @@ object Bundle {
 
     def resolve(from: K, pn: PackageName, id: Name): Address = {
       val key = origin.encode(from)
-      val mapping = deps.getOrElse(key, fail(s"unknown origin ${Edn.toDoc(key).render(80)}"))
-      Address(mapping.getOrElse(pn, key), pn, id)
+      val owner = provider(deps, key, pn).getOrElse(fail(s"unknown origin ${Edn.toDoc(key).render(80)}"))
+      Address(owner, pn, id)
     }
 
     def load(key: Edn, pack: Edn): Unit = {
@@ -254,7 +269,7 @@ object Bundle {
             result
           case _ => fail("invalid :deps")
         }
-        deps.update(key, mapping)
+        deps = deps.updated(key, mapping)
         vector(required(meta, "packages")).foreach(load(key, _))
       case _ => fail("expected an origin")
     }
@@ -292,7 +307,7 @@ object Bundle {
 
     val imports = externals.result()
     val bodies = definitions.result()
-    new Bundle(tests, mains, host => {
+    new Bundle(tests, mains, imports, deps, host => {
       val table = host.toMap.iterator.map { case ((p, b), ffi) =>
         (p, Name.fromBindable(b)) -> ffi
       }.toMap

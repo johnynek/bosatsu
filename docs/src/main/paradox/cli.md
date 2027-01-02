@@ -227,7 +227,9 @@ and returns its result with captured stdout and stderr.
 
 For a custom runner, use `selectMain` or `selectTests`, then look up each
 entry's `address` in the map returned by `bundle.link(host)`. Each link
-shares lazy globals across entries. Choose the host explicitly. For example,
+shares lazy globals across entries. Use `bundle.originFor(entry.address.origin, packageName)`
+to resolve a package in the runner type. The `bundle.externals` list gives
+each required address and arity. Choose the host explicitly. For example,
 `Predef.pureExternals` omits the interpreter's I/O functions.
 
 ## Explicit file inputs
