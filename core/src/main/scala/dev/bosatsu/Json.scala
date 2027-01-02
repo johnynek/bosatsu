@@ -392,53 +392,46 @@ object Json {
   private val whitespace: P[Unit] = P.charIn(" \t\r\n").void
   private val whitespaces0: P0[Unit] = whitespace.rep0.void
 
-  /** This doesn't have to be super fast (but is fairly fast) since we use it in
-    * places where speed won't matter: feeding it into a program that will
-    * convert it to bosatsu structured data
-    */
+  // A bundle can have one nested array per application. Keep the unfinished
+  // containers on the heap. Each continuation returns its parent's next
+  // state without calling the parent, even when many containers close.
+  private enum ParseState {
+    case Value(done: Json => Either[ParseState, Json])
+    case Array(rev: List[Json], done: Json => Either[ParseState, Json])
+    case Object(rev: List[(String, Json)], done: Json => Either[ParseState, Json])
+  }
+
   private def makeParser(justStr: P[String]): P[Json] = {
-    lazy val parser: P[Json] = {
-      val recurse = P.defer(parser)
+    val constant: P[Json] = P.fromStringMap(
+      Map("null" -> JNull, "true" -> JBool.True, "false" -> JBool.False)
+    )
+    val atom = constant.orElse(justStr.map(JString(_)))
+      .orElse(Parser.JsonNumber.parser.map(JNumberStr(_)))
+    val start: P[Either[Json, Char]] = P.charIn("[{").map(Right(_)).orElse(atom.map(Left(_)))
+    val key = justStr <* whitespaces0 <* P.char(':') <* whitespaces0
+    val comma = P.char(',') <* whitespaces0
 
-      // cats-parse uses a radix tree for these so it only needs to check 1 character
-      // to see if it misses
-      val pconst = P.fromStringMap(
-        Map(
-          "null" -> JNull,
-          "true" -> JBool.True,
-          "false" -> JBool.False
-          /* you can imagine going nuts, but we should justify this with benchmarks
-      "0" -> JNumberStr("0"),
-      "1" -> JNumberStr("1"),
-      "\"\"" -> JString(""),
-      "[]" -> JArray(Vector.empty),
-      "{}" -> JObject(Nil)
-         */
-        )
-      )
+    type Step = Either[ParseState, Json]
+    def value(done: Json => Step): P[Step] =
+      start.map {
+        case Left(json) => done(json)
+        case Right('[') => Left(ParseState.Array(Nil, done))
+        case Right(_)   => Left(ParseState.Object(Nil, done))
+      }
 
-      val str = justStr.map(JString(_))
-      val num = Parser.JsonNumber.parser.map(JNumberStr(_))
-
-      val listSep: P[Unit] =
-        (whitespaces0.with1.soft ~ P.char(',') ~ whitespaces0).void
-
-      def rep[A](pa: P[A]): P0[List[A]] =
-        (whitespaces0 *> P.repSep0(pa, min = 0, sep = listSep) <* whitespaces0)
-
-      val list = (P.char('[') *> rep(recurse) <* P.char(']'))
-        .map(vs => JArray(vs.toVector))
-
-      val kv: P[(String, Json)] =
-        justStr ~ ((whitespaces0.with1 ~ P.char(':') ~ whitespaces0) *> recurse)
-
-      val obj = (P.char('{') *> rep(kv) <* P.char('}'))
-        .map(vs => JObject(vs))
-
-      P.oneOf(pconst :: str :: num :: list :: obj :: Nil)
+    P.tailRecM[ParseState, Json](ParseState.Value(Right(_))) {
+      case ParseState.Value(done) => value(done)
+      case ParseState.Array(rev, done) =>
+        val item = value(json => Left(ParseState.Array(json :: rev, done)))
+        val next = if (rev.isEmpty) item else comma *> item
+        whitespaces0.with1 *> P.char(']').map(_ => done(JArray(rev.reverse.toVector))).orElse(next)
+      case ParseState.Object(rev, done) =>
+        val field = if (rev.isEmpty) key else comma *> key
+        val next = field.map[Step] { name =>
+          Left(ParseState.Value(json => Left(ParseState.Object((name, json) :: rev, done))))
+        }
+        whitespaces0.with1 *> P.char('}').map(_ => done(JObject(rev.reverse))).orElse(next)
     }
-
-    parser
   }
 
   val parser: P[Json] = makeParser(JsonStringUtil.escapedString('"'))

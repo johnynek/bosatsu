@@ -1,7 +1,7 @@
 package dev.bosatsu.tool
 
 import cats.Eval
-import cats.data.NonEmptyList
+import cats.data.{EitherT, NonEmptyList}
 import cats.parse.{Parser => P}
 import cats.syntax.all._
 import dev.bosatsu.matchless
@@ -1792,77 +1792,86 @@ object ShowEdn {
     loop(edn).value
   }
 
-  private[bosatsu] def jsonToEdn(json: Json): ErrorOr[Edn] =
-    json match {
+  private[bosatsu] def jsonToEdn(json: Json): ErrorOr[Edn] = {
+    type Decode[A] = EitherT[Eval, String, A]
+    def ok(value: Edn): Decode[Edn] = EitherT.rightT(value)
+    def invalid[A](message: String): Decode[A] = EitherT.leftT(message)
+    def loop(node: Json): Decode[Edn] = EitherT(Eval.defer(decode(node).value))
+
+    def decode(node: Json): Decode[Edn] = node match {
       case Json.JNull =>
-        Right(ENil)
+        ok(ENil)
       case Json.JBool.True =>
-        Right(EBool(true))
+        ok(EBool(true))
       case Json.JBool.False =>
-        Right(EBool(false))
+        ok(EBool(false))
       case Json.JString(value) =>
-        Right(ESymbol(value))
+        ok(ESymbol(value))
       case Json.JNumberStr(value) =>
-        err(s"cannot decode JSON number into EDN atom: $value")
+        invalid(s"cannot decode JSON number into EDN atom: $value")
       case Json.JArray(items) =>
-        items.toList.traverse(jsonToEdn).map(EList(_))
+        items.toList.traverse(loop).map(EList(_))
       case Json.JObject((`vectorField`, Json.JArray(items)) :: Nil) =>
-        items.toList.traverse(jsonToEdn).map(EVector(_))
+        items.toList.traverse(loop).map(EVector(_))
       case Json.JObject((`vectorField`, other) :: Nil) =>
-        err(s"invalid $vectorField field in JSON object: ${other.render}")
+        invalid(s"invalid $vectorField field in JSON object: ${other.render}")
       case Json.JObject((`stringField`, Json.JString(value)) :: Nil) =>
-        Right(EString(value))
+        ok(EString(value))
       case Json.JObject((`stringField`, other) :: Nil) =>
-        err(s"invalid $stringField field in JSON object: ${other.render}")
+        invalid(s"invalid $stringField field in JSON object: ${other.render}")
       case Json.JObject((`symbolField`, Json.JString(value)) :: Nil) =>
-        Right(ESymbol(value))
+        ok(ESymbol(value))
       case Json.JObject((`symbolField`, other) :: Nil) =>
-        err(s"invalid $symbolField field in JSON object: ${other.render}")
+        invalid(s"invalid $symbolField field in JSON object: ${other.render}")
       case Json.JObject((`keywordField`, Json.JString(value)) :: Nil) =>
-        Right(EKeyword(value))
+        ok(EKeyword(value))
       case Json.JObject((`keywordField`, other) :: Nil) =>
-        err(s"invalid $keywordField field in JSON object: ${other.render}")
+        invalid(s"invalid $keywordField field in JSON object: ${other.render}")
       case Json.JObject((`listField`, Json.JArray(items)) :: Nil) =>
-        items.toList.traverse(jsonToEdn).map(EList(_))
+        items.toList.traverse(loop).map(EList(_))
       case Json.JObject((`listField`, other) :: Nil) =>
-        err(s"invalid $listField field in JSON object: ${other.render}")
+        invalid(s"invalid $listField field in JSON object: ${other.render}")
       case Json.JObject((`fallbackMapField`, Json.JArray(entries)) :: Nil) =>
         entries.toList
           .traverse {
             case Json.JArray(Vector(k, v)) =>
-              (jsonToEdn(k), jsonToEdn(v)).mapN((_, _))
+              (loop(k), loop(v)).mapN((_, _))
             case other =>
-              err[(Edn, Edn)](
+              invalid[(Edn, Edn)](
                 s"invalid entry in $fallbackMapField array: ${other.render}"
               )
           }
           .map(EMap(_))
       case Json.JObject((`fallbackMapField`, other) :: Nil) =>
-        err(
+        invalid(
           s"invalid $fallbackMapField field in JSON object: ${other.render}"
         )
-      case Json.JObject(items) =>
-        val byKey = items.toMap
-        byKey.get(showFormField) match {
+      case obj @ Json.JObject(items) =>
+        val byKey = obj.toMap
+        if (byKey.size != items.size) invalid("duplicate field in EDN JSON object")
+        else byKey.get(showFormField) match {
           case Some(Json.JString(form)) =>
             items
               .filterNot(_._1 == showFormField)
               .traverse { case (k, v) =>
-                jsonToEdn(v).map(List(EKeyword(k), _))
+                loop(v).map(List(EKeyword(k), _))
               }
               .map(parts => EList(ESymbol(form) :: parts.flatten))
           case Some(other) =>
-            err(
+            invalid(
               s"invalid $showFormField field in JSON object: ${other.render}"
             )
           case None =>
             items
               .traverse { case (k, v) =>
-                jsonToEdn(v).map((EKeyword(k), _))
+                loop(v).map((EKeyword(k), _))
               }
               .map(EMap(_))
         }
     }
+
+    loop(json).value.value
+  }
 
   private def encodeTypedPasses(
       passes: List[CompileOptions.TypedPass]
