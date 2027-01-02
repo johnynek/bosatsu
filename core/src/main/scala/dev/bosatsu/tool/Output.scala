@@ -388,7 +388,7 @@ object Output {
 
   case class Many[Path](outputs: Chain[Output[Path]]) extends Output[Path]
 
-  private[bosatsu] def mainRunResult(
+  def mainRunResult(
       run: PredefImpl.ProgRunResult
   ): (ExitCode, Option[Doc]) = {
     def asExitCode(value: Value): Either[String, ExitCode] =

@@ -204,6 +204,32 @@ Only recorded entries can be selected. The interpreter supports
 Other runner types and mains without a runner need an embedding host.
 The interpreter checks external functions and their arities before running.
 
+### Using bundles from Scala
+
+Use `BundleFile.read` for serialized text, or `matchless.Bundle.read` for
+an already parsed EDN value. Both return an `Either[String, Bundle]`.
+
+```scala
+import dev.bosatsu.Predef
+import dev.bosatsu.tool.BundleFile
+import dev.bosatsu.tool.BundleFile.FileType
+
+val loaded = BundleFile.read(FileType.Json, text)
+val mains = loaded.map(_.mains.map(_.address.selector))
+val run = loaded.flatMap(_.runMain(Predef.evalExternals, None, List("10"), ""))
+val results = loaded.flatMap(_.runTests(Predef.evalExternals, Nil))
+```
+
+`None` selects the sole main and `Nil` selects all tests. A selector is a
+package paired with an optional source name. Force the returned `Eval`
+values with `.value` to execute. The main receives the supplied stdin string
+and returns its result with captured stdout and stderr.
+
+For a custom runner, use `selectMain` or `selectTests`, then look up each
+entry's `address` in the map returned by `bundle.link(host)`. Each link
+shares lazy globals across entries. Choose the host explicitly. For example,
+`Predef.pureExternals` omits the interpreter's I/O functions.
+
 ## Explicit file inputs
 
 `tool` groups commands for build systems. With `tool eval` and

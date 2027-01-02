@@ -1750,7 +1750,7 @@ object ShowEdn {
   private def canUsePlainJsonObject(keys: List[String]): Boolean =
     uniqueKeys(keys) && !keys.exists(reservedJsonFields)
 
-  private[bosatsu] def ednToJson(edn: Edn): Json = {
+  def ednToJson(edn: Edn): Json = {
     def loop(value: Edn): Eval[Json] = Eval.defer {
       def array(items: List[Edn]): Eval[Json] =
         items.traverse(loop).map(values => Json.JArray(values.toVector))
@@ -1792,7 +1792,7 @@ object ShowEdn {
     loop(edn).value
   }
 
-  private[bosatsu] def jsonToEdn(json: Json): ErrorOr[Edn] = {
+  def jsonToEdn(json: Json): ErrorOr[Edn] = {
     type Decode[A] = EitherT[Eval, String, A]
     def ok(value: Edn): Decode[Edn] = EitherT.rightT(value)
     def invalid[A](message: String): Decode[A] = EitherT.leftT(message)

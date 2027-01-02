@@ -1,7 +1,9 @@
 package dev.bosatsu.matchless
 
 import cats.{Eval, Id}
-import dev.bosatsu.{Externals, PackageName, Value}
+import cats.syntax.all.*
+import dev.bosatsu.{EntryPoints, Externals, PackageName, PredefImpl, Test, Value}
+import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.edn.Edn
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.{MixedScopeKey, ShowEdn}
@@ -11,17 +13,106 @@ import scala.util.control.NoStackTrace
 /** A decoded format 1 bundle. Listing entries needs no host. Each link
   * creates a fresh set of lazy globals shared by all entries in that run.
   */
-private[bosatsu] final class Bundle private (
+final class Bundle private (
     val tests: List[Bundle.Entry[Type]],
     val mains: List[Bundle.Entry[Option[Type]]],
     private val load: Externals => Map[Bundle.Address, Eval[Value]]
 ) {
+  import Bundle.*
+
+  /** Check all external names and arities, then return lazy values keyed by
+    * their complete addresses. Use this for custom runners. Only force values
+    * from trusted bundles. Evaluation can throw or perform host effects.
+    */
   def link(host: Externals): Either[String, Map[Bundle.Address, Eval[Value]]] =
     Bundle.checked(load(host))
+
+  /** Omit the selector for the sole main, or the name for a package's
+    * sole main. This also works for custom and untyped entries.
+    */
+  def selectMain(selector: Option[Selector]): Either[String, Entry[Option[Type]]] =
+    mains.filter(m => selector.forall(matches(m.address, _))) match {
+      case Nil =>
+        Left(selector.fold("bundle has no mains")(s => s"unknown bundle main ${display(s)}"))
+      case entry :: Nil => Right(entry)
+      case choices =>
+        Left(s"multiple mains, select one with --main: ${choices.map(_.address.display).mkString(", ")}")
+    }
+
+  /** An empty selector list requests all tests. Preserve bundle order and
+    * return each entry once, even when selectors overlap.
+    */
+  def selectTests(selectors: List[Selector]): Either[String, List[Entry[Type]]] = {
+    lazy val byPackage = tests.iterator.map(t => t.address.pack -> t.address).toMap
+    for {
+      _ <- Either.cond(tests.nonEmpty, (), "bundle has no tests")
+      _ <- selectors.traverse_ { s =>
+        Either.cond(byPackage.get(s._1).exists(matches(_, s)), (), s"unknown bundle test ${display(s)}")
+      }
+      selected = selectors.iterator.map(_._1).toSet
+    } yield if (selected.isEmpty) tests else tests.filter(t => selected(t.address.pack))
+  }
+
+  /** Select and link a Bosatsu/Prog::Main without running it. */
+  def progMain(
+      host: Externals,
+      selector: Option[Selector]
+  ): Either[String, (Address, Eval[Value])] =
+    selectMain(selector).flatMap {
+      case Entry(address, Some(tpe)) if tpe.sameAs(Type.ProgMainType) =>
+        link(host).map(env => address -> env(address))
+      case Entry(address, Some(tpe)) =>
+        Left(s"unsupported main runner ${EntryPoints.render(tpe)} for ${address.display}, expected Bosatsu/Prog::Main")
+      case Entry(address, None) =>
+        Left(s"${address.display} has no runner type. Rebuild with --main-type Bosatsu/Prog::Main.")
+    }
+
+  /** Like tool bundle run with supplied stdin and captured output. Pass
+    * arguments after the program name. Force the result to execute once.
+    */
+  def runMain(
+      host: Externals,
+      selector: Option[Selector],
+      args: List[String],
+      stdin: String
+  ): Either[String, Eval[PredefImpl.ProgRunResult]] =
+    progMain(host, selector).map { case (_, main) =>
+      main.map(PredefImpl.runProgMain(_, PredefImpl.evalRunArgs(args), stdin)).memoize
+    }
+
+  /** Validate all selected runners before execution. Force results in order
+    * to run the standard Test and ProgTest entries with shared globals.
+    */
+  def runTests(
+      host: Externals,
+      selectors: List[Selector]
+  ): Either[String, List[(Address, Eval[Test])]] =
+    for {
+      selected <- selectTests(selectors)
+      runners <- selected.traverse { case Entry(address, tpe) =>
+        val runner: Either[String, Value => Test] =
+          if (tpe.sameAs(Type.TestType)) Right(Test.fromValue)
+          else if (tpe.sameAs(Type.ProgTestType)) Right(Test.fromProg(_, address.selector))
+          else Left(s"unsupported test runner ${EntryPoints.render(tpe)} for ${address.display}")
+        runner.map(address -> _)
+      }
+      env <- link(host)
+    } yield runners.map { case (address, runTest) =>
+      address -> env(address).map(runTest).memoize
+    }
 }
 
-private[bosatsu] object Bundle {
+object Bundle {
   import Edn.*
+
+  /** A package and optional source-level value name, as used by the CLI. */
+  type Selector = (PackageName, Option[Bindable])
+
+  private def matches(address: Address, selector: Selector): Boolean =
+    address.pack == selector._1 && selector._2.forall(b => Name.fromBindable(b) == address.name)
+
+  private def display(selector: Selector): String =
+    selector._1.asString + selector._2.fold("")(b => "::" + b.sourceCodeRepr)
 
   final case class Address(origin: Edn, pack: PackageName, name: Name) derives CanEqual {
     def selector: String =
@@ -72,6 +163,9 @@ private[bosatsu] object Bundle {
     case _          => fail("expected a package name")
   }
 
+  /** Decode the shared EDN form without linking or evaluating any code.
+    * For serialized EDN or JSON, use dev.bosatsu.tool.BundleFile.read.
+    */
   def read(data: Edn): Either[String, Bundle] = checked {
     val attrs = data match {
       case EList(ESymbol("bundle") :: rest) => fields(rest)

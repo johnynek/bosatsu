@@ -295,7 +295,7 @@ object Test {
     }
   }
 
-  private[bosatsu] def fromProg(value: Value, selector: => String): Test =
+  def fromProg(value: Value, selector: => String): Test =
     PredefImpl.runProgTest(value, Nil) match {
       case Right(result) => fromValue(result)
       case Left(error) =>

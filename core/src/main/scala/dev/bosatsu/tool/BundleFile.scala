@@ -4,11 +4,16 @@ import cats.syntax.all.*
 import com.monovore.decline.Opts
 import dev.bosatsu.{Json, PlatformIO}
 import dev.bosatsu.edn.Edn
+import dev.bosatsu.matchless.Bundle
 
 object BundleFile {
   enum FileType derives CanEqual {
     case Edn, Json
   }
+
+  /** Read a serialized bundle without requiring a filesystem or a host. */
+  def read(format: FileType, text: String): Either[String, Bundle] =
+    parse(format, text).flatMap(Bundle.read)
 
   def parse(format: FileType, text: String): Either[String, Edn] =
     format match {
