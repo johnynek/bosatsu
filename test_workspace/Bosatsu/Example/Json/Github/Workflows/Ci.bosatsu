@@ -73,6 +73,7 @@ stamped_assembly_step = Step {
     "jar_path=\"$(ls -1t target/out/jvm/scala-*/compiler-cli/bosatsu-cli-assembly-*.jar | head -n 1)\"",
     "cp \"$jar_path\" \"$staged/bosatsu.jar\"",
     "sha256sum \"$staged/bosatsu.jar\" | cut -d' ' -f1 > \"$staged/bosatsu.jar.sha256\"",
+    "sbt \"cli/Test/runMain dev.bosatsu.matchless.MatchlessConformance \\\"$staged/bosatsu.jar\\\" target/matchless\"",
     "",
   ])),
 }

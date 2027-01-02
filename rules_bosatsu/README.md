@@ -309,6 +309,9 @@ The [bundle format](../docs/design/matchless-bundle-for-embedding.md#a-bazel-rul
 records the package or library origin of each entry, so two groups can
 use distinct releases of the same dependency.
 
+See [Matchless execution semantics](../docs/design/matchless-semantics.md)
+for the linking rules and the conformance files to run in a new host.
+
 ## The C runtime
 
 `@bosatsu_toolchains//:runtime` is a `cc_library` holding the release

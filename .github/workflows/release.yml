@@ -144,6 +144,13 @@ jobs:
           done
           echo "Compiled cliJS output not found in ${target_dir}" >&2
           exit 1
+      - name: Generate and verify Matchless conformance bundles
+        run: sbt "cli/Test/runMain dev.bosatsu.matchless.MatchlessConformance bosatsu.jar target/matchless"
+      - name: Upload Matchless conformance bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: bosatsu-matchless
+          path: target/matchless
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
@@ -387,6 +394,9 @@ jobs:
           required_files=(
             "bosatsu.jar"
             "bosatsu.jar.sha256"
+            "matchless-smoke.edn"
+            "matchless-conformance.edn"
+            "matchless-expected.json"
             "bosatsu-toolchain.json"
             "bosatsu-toolchain.json.sha256"
             "bosatsu_node.js"

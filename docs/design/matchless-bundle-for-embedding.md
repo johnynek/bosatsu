@@ -1,10 +1,12 @@
 # A Matchless bundle for embedding Bosatsu
 
-**Status** The [bundle commands](../src/main/paradox/cli.md#write-a-matchless-bundle)
-and the JVM reader in the compiler tests implement the first two steps,
-including configurable entry types and selection by subsumption.
-The remaining steps are proposals. The format builds on the
-[Matchless EDN codec](matchless-edn.md).
+**Status** The [bundle commands](../src/main/paradox/cli.md#write-a-matchless-bundle),
+[Bazel rule](../../rules_bosatsu/README.md#building-a-matchless-bundle),
+JVM test reader and [conformance bundles](matchless-semantics.md#conformance)
+implement the first four steps. For the current reader contract, see
+[Matchless execution semantics](matchless-semantics.md) and the
+[EDN grammar](matchless-edn.md#syntax). The host libraries and typed
+views below are proposals.
 
 Emit the tests and chosen values of a whole build as one EDN file of
 Matchless, in the package form `show --ir matchless` already prints. A host
@@ -446,7 +448,7 @@ the interpreter. Adoption can be gradual.
 ## A Bazel rule
 
 `bosatsu_bundle` writes one bundle from compiled groups and libraries. It
-would be the fourth composition root in [rules_bosatsu](../../rules_bosatsu/README.md),
+is the fourth composition root in [rules_bosatsu](../../rules_bosatsu/README.md),
 after `bosatsu_test`, `bosatsu_binary` and `bosatsu_json`. Each of those
 runs one action that reads every implementation and library the root
 reaches and resolves the whole graph. The bundle rule runs the same kind of
@@ -783,8 +785,9 @@ end
 
 ### What the tool must be told
 
-None of this is in the bundle, and today it is written only in `ToValue`
-and the two generators. It belongs in one Matchless semantics note.
+The [execution contract](matchless-semantics.md) explains these rules.
+The syntax also supports standalone optimizer fixtures. The stronger
+invariants for compiler output apply to complete definitions in bundles.
 
 - **Captures are copies.** A closure made in a loop must not share the
   loop's variable. The explicit capture list exists for this. It also lets
@@ -797,7 +800,8 @@ and the two generators. It belongs in one Matchless semantics note.
   under `op__plus` and the literal source name `op__plus` under
   `q__op____plus`. Standalone Matchless syntax still permits shadowing.
 - **Cells start uninitialized.** `assert` states a fact and inserts no
-  check. `set!` in a condition yields true.
+  additional branch. Evaluate the predicate for its writes. `set!` in a
+  condition writes the cell and yields true.
 - **`Int` has no bound.** JavaScript has `BigInt`. Lua has nothing, and a
   double loses integers past 2^53, so a Lua backend ships a big integer.
 - **`Int64` wraps.** The compiler rewrites `eq_Int64` and `cmp_Int64` to the
@@ -827,7 +831,8 @@ and the two generators. It belongs in one Matchless semantics note.
 - **Two artifacts belong beside the bundle.** The semantics note above, and
   a conformance bundle of the `test_workspace` tests attached to each
   release. A backend that passes it agrees with the evaluator as far as the
-  tests reach. It needs only the `Test` layout to try.
+  tests reach. Start with the smoke test and the `Test` layout. The full
+  suite needs the workspace externals and a `ProgTest` runner.
 - **Types stay optional.** No step used one. Generated TypeScript
   declarations are the first thing an outside tool would want them for.
 - **The Scala analyses stay behind.** `IntLoop` and its relatives improve the

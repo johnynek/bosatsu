@@ -1,6 +1,12 @@
 # Release process
 
-This repo publishes releases when a `v*` tag is pushed. The GitHub Actions workflow builds and uploads all assets (jar, node JS, native images, c_runtime archive, bosatsu libs, `TypedAst.proto`, `SHA256SUMS`, `B3SUMS`), then commits updated `*_conf.json` files back to `main`.
+This repo publishes releases when a `v*` tag is pushed. The GitHub Actions workflow builds and uploads all assets (jar, node JS, native images, c_runtime archive, bosatsu libs, `TypedAst.proto`, Matchless conformance files, `SHA256SUMS`, `B3SUMS`), then commits updated `*_conf.json` files back to `main`.
+
+The release jar generates `matchless-smoke.edn` and
+`matchless-conformance.edn`. The JVM test host must reproduce the direct
+test results before the workflow uploads them and `matchless-expected.json`.
+See [Matchless conformance](docs/design/matchless-semantics.md#conformance)
+for the host requirements and local verification command.
 
 ## Create a release
 

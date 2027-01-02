@@ -2,6 +2,8 @@
 
 **Status** The EDN codec, round-trip laws, `show` integration and Scala 3 test
 macros are implemented. This extends [the Matchless show design](2274-add-matchless-support-to-show.md).
+For the stronger invariants on emitted definitions, linking and evaluation,
+see [Matchless execution semantics](matchless-semantics.md).
 
 Give Matchless one textual syntax for inspecting a compiler pass, writing a test,
 and reading a failed assertion. A developer should be able to copy the third
@@ -287,8 +289,9 @@ Omit it for an empty list. Require exactly one body. Never infer captures or
 rewrite calls to `recur`. Preserve the names of all arguments and slots.
 
 **Captures.** The reader accepts expressions in the capture vector. A
-`Lambda` stores only immutable locals, enclosing closure slots, globals and
-literals. For every other operand the reader inserts a fresh `let` binding
+`Lambda` stores only immutable locals and enclosing closure slots. Globals
+and literals can move directly into the body. For every other operand
+the reader inserts a fresh `let` binding
 at the point of closure creation, in vector order. For example, the printer
 renders `(fn [x] {:captures [!0]} slot-0)` as
 `(let [%0 !0] (fn [x] {:captures [%0]} slot-0))`. Later writes to `!0`
@@ -325,10 +328,11 @@ penultimate form is `(while b effect)`, consume it and the final cell together
 as a single `WhileExpr`. Each remaining prefix must be a `set!` or `assert`
 step. Fold those steps from right to left into nested `Always` nodes. Require
 at least one step or a loop. `assert` marks the IR's guarantee that the
-predicate succeeds. It never inserts a new runtime check. Use `set!` directly
-for a single write. Keep a compound predicate under one `assert` so an
-`And` of writes cannot become a chain of `Always` nodes. Print a maximal chain
-of `Always` nodes and any terminal loop in one `do`.
+predicate succeeds. Preserve its effects even if the host omits the
+check. Use `set!` directly for a single write. Keep a compound predicate
+under one `assert` so an `And` of writes cannot become a chain of `Always`
+nodes. Print a maximal chain of `Always` nodes and any terminal loop in
+one `do`.
 
 ```clojure
 (let-mut [!0 !1]
