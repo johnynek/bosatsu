@@ -313,10 +313,11 @@ penultimate form is `(while b effect)`, consume it and the final cell together
 as a single `WhileExpr`. Each remaining prefix must be a `set!` or `assert`
 step. Fold those steps from right to left into nested `Always` nodes. Require
 at least one step or a loop. `assert` marks the IR's guarantee that the
-predicate succeeds. It never inserts a new runtime check. Use `set!` directly
-for a single write. Keep a compound predicate under one `assert` so an
-`And` of writes cannot become a chain of `Always` nodes. Print a maximal chain
-of `Always` nodes and any terminal loop in one `do`.
+predicate succeeds. Preserve its effects even if the host omits the
+check. Use `set!` directly for a single write. Keep a compound predicate
+under one `assert` so an `And` of writes cannot become a chain of `Always`
+nodes. Print a maximal chain of `Always` nodes and any terminal loop in
+one `do`.
 
 ```clojure
 (let-mut [!0 !1]

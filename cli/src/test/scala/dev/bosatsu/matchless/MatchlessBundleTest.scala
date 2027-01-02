@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import _root_.bosatsu.{TypedAst => proto}
+import cats.Eval
 import cats.data.{Chain, NonEmptyList}
 import dev.bosatsu.{
   CompileOptions, EdnInterop, EntryPoints, Externals, FfiCall, Identifier, Json, LocationMap,
@@ -421,6 +422,30 @@ class MatchlessBundleTest extends munit.FunSuite {
         List(byName("First").copy(imports = backEdge), second, byName("Third"))
       case _ => fail("expected compiled packages")
     }
+  }
+
+  test("the conformance report forces a direct test once, including its assertion count") {
+    val text =
+      """(bundle :format 1
+        |  :tests [(test nil "Demo" checks "Bosatsu/Predef::Test")]
+        |  :mains []
+        |  :origins [(origin nil
+        |              :packages [(package :name "Demo"
+        |                           :defs [(def checks (enum 0 [2 2] true "ok"))])])])""".stripMargin
+    var calls = 0
+    val direct = Eval.always {
+      calls += 1
+      Test.Assertion(true, "ok")
+    }
+    val result = Output.TestOutput(
+      List(PackageName.parts("Demo") -> Some(direct)),
+      LocationMap.Colorize.None,
+      quiet = false
+    )
+    val corpus = MatchlessConformance.Corpus("demo.edn", Nil, Externals.empty)
+    val report = MatchlessConformance.verify(corpus, text, result)
+    assertEquals(report.counts, Json.JObject(List("Demo" -> Json.JNumberStr("1"))))
+    assertEquals(calls, 1)
   }
 
   test("conformance rejects invalid binders and layouts even in an untaken branch") {

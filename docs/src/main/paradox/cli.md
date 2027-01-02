@@ -158,7 +158,8 @@ entry points. Each origin in `:origins` holds the same
 [package forms as Matchless show](debugging_with_show.html#show-matchless-ir-instead-of-typedexpr).
 Only reachable definitions and externals remain. A host supplies the
 externals and runs the tests or evaluates the mains. Writing the file
-does neither.
+does neither. See [Matchless execution semantics](https://github.com/johnynek/bosatsu/blob/main/docs/design/matchless-semantics.md)
+for the linking rules, evaluation order and conformance tests.
 
 ## Explicit file inputs
 

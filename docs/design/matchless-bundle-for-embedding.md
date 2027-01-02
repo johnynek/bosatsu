@@ -796,7 +796,8 @@ invariants for compiler output apply to complete definitions in bundles.
 - **Local names can shadow.** The syntax preserves shadowing. A tool that
   hoists declarations must rename first.
 - **Cells start uninitialized.** `assert` states a fact and inserts no
-  check. `set!` in a condition yields true.
+  additional branch. Evaluate the predicate for its writes. `set!` in a
+  condition writes the cell and yields true.
 - **`Int` has no bound.** JavaScript has `BigInt`. Lua has nothing, and a
   double loses integers past 2^53, so a Lua backend ships a big integer.
 - **`Int64` wraps.** The compiler rewrites `eq_Int64` and `cmp_Int64` to the
@@ -826,7 +827,8 @@ invariants for compiler output apply to complete definitions in bundles.
 - **Two artifacts belong beside the bundle.** The semantics note above, and
   a conformance bundle of the `test_workspace` tests attached to each
   release. A backend that passes it agrees with the evaluator as far as the
-  tests reach. It needs only the `Test` layout to try.
+  tests reach. Start with the smoke test and the `Test` layout. The full
+  suite needs the workspace externals and a `ProgTest` runner.
 - **Types stay optional.** No step used one. Generated TypeScript
   declarations are the first thing an outside tool would want them for.
 - **The Scala analyses stay behind.** `IntLoop` and its relatives improve the

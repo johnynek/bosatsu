@@ -35,6 +35,7 @@ object MatchlessConformance extends munit.Assertions {
     assert(program.tests.nonEmpty, corpus.file)
     direct match {
       case Output.TestOutput(results, _, _) =>
+        assertEquals(program.tests.size, results.size)
         assertEquals(program.tests.keySet, results.map(_._1).toSet)
         // Count the reference tree at the point of comparison. Calling
         // .value again on a mapped Eval can run a ProgTest a second time.
