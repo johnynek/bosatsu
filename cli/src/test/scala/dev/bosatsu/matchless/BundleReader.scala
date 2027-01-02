@@ -1,11 +1,10 @@
 package dev.bosatsu.matchless
 
 import cats.{Eq, Eval, Id}
-import dev.bosatsu.{Externals, Identifier, PackageName, PredefImpl, Test, Value}
+import dev.bosatsu.{Externals, PackageName, PredefImpl, Test, Value}
 import dev.bosatsu.edn.Edn
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.tool.ShowEdn
-import dev.bosatsu.Identifier.Bindable
 import scala.collection.mutable
 
 /** A host for the format tests. It sees only serialized data and a table of
@@ -15,7 +14,7 @@ private[bosatsu] object BundleReader extends munit.Assertions {
   import Edn.*
   import MatchlessEdnLaws.read
 
-  case class Address(origin: Edn, pack: PackageName, name: Identifier)
+  case class Address(origin: Edn, pack: PackageName, name: Name)
   object Address {
     given Eq[Address] = Eq.by(a => (a.origin, a.pack, a.name))
   }
@@ -59,10 +58,10 @@ private[bosatsu] object BundleReader extends munit.Assertions {
     case other          => fail(s"expected a vector: $other")
   }
 
-  private def name(data: Edn): Bindable =
-    read(MatchlessDecoder.run[Unit, Bindable](Vector.empty, false, data)(
-      (decoder, e) => Eval.now(decoder.bindable(e))
-    ))
+  private def name(data: Edn): Name = data match {
+    case ESymbol(s) => Name.parse(s).getOrElse(fail(s"invalid name $s"))
+    case other      => fail(s"expected a name key, found $other")
+  }
 
   private def packName(data: Edn): PackageName = data match {
     case EString(s) => PackageName.parse(s).getOrElse(fail(s"invalid package name: $s"))
@@ -98,14 +97,17 @@ private[bosatsu] object BundleReader extends munit.Assertions {
       case EList(ESymbol("bundle") :: rest) => fields(rest)
       case _ => fail("expected a bundle")
     }
-    assertEquals(attrs("format"), ESymbol("1"))
+    assertEquals(attrs("format"), ESymbol("2"))
     val origin = summon[MatchlessEdn.Origin[K]].codec
     val codec = MatchlessEdn.exprCodec[K]
     val deps = mutable.Map.empty[Edn, Map[PackageName, Edn]]
+    val externals = host.toMap.iterator.map { case ((p, b), ffi) =>
+      (p, Name.fromBindable(b)) -> ffi
+    }.toMap
     val env = mutable.Map.empty[Address, Eval[Value]]
     val defs = Map.newBuilder[Address, Edn]
 
-    def resolve(from: K, pn: PackageName, id: Identifier): Address = {
+    def resolve(from: K, pn: PackageName, id: Name): Address = {
       val key = origin.encode(from)
       Address(deps(key).getOrElse(pn, key), pn, id)
     }
@@ -116,7 +118,7 @@ private[bosatsu] object BundleReader extends munit.Assertions {
       meta.get("externals").toList.flatMap(vector).foreach {
         case EVector(n :: ESymbol(arity) :: Nil) =>
           val id = name(n)
-          val ffi = host.toMap.getOrElse((pn, id), fail(s"missing external $pn::$id"))
+          val ffi = externals.getOrElse((pn, id), fail(s"missing external $pn::$id"))
           assertEquals(ffi.arity, arity.toInt, s"$pn::$id")
           env.update(Address(key, pn, id), Eval.now(ffi.value))
         case _ => fail("expected [name arity]")

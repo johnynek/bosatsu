@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
 
 /** Rewrites closure slots at a lambda boundary. Static substitution happens
   * before simplifying the body. Dynamic slot compaction happens afterwards.
@@ -51,8 +50,8 @@ private[matchless] object ClosureSlots {
     */
   def fromSlotValues[A](
       captures: List[SlotValue[A]],
-      recursiveName: Option[Bindable],
-      args: NonEmptyList[Bindable],
+      recursiveName: Option[Name],
+      args: NonEmptyList[Name],
       body: Expr[A]
   ): Lambda[A] =
     buildWithStaticSubstitution(captures, recursiveName, args, body, None).value
@@ -99,8 +98,8 @@ private[matchless] object ClosureSlots {
 
   private def buildWithStaticSubstitution[A](
       captures: List[SlotValue[A]],
-      recursiveName: Option[Bindable],
-      args: NonEmptyList[Bindable],
+      recursiveName: Option[Name],
+      args: NonEmptyList[Name],
       body: Expr[A],
       allocate: Option[() => LocalAnon]
   ): Eval[Lambda[A]] = {

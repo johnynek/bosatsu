@@ -1,6 +1,5 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
 object SinkBranchOnlyLets {
@@ -9,7 +8,7 @@ object SinkBranchOnlyLets {
   // TypedExpr let-to-match sinking rewrite.
   def sinkBranchOnlyLets[A](expr: Expr[A]): Expr[A] = {
     def sinkIntoUsedBranch(
-        arg: Either[LocalAnon, Bindable],
+        arg: Either[LocalAnon, Name],
         value: Expr[A],
         branch: Expr[A],
         uses: Boolean
@@ -18,7 +17,7 @@ object SinkBranchOnlyLets {
       else branch
 
     def sinkBinding(
-        arg: Either[LocalAnon, Bindable],
+        arg: Either[LocalAnon, Name],
         value: Expr[A],
         in: Expr[A]
     ): Option[Expr[A]] =

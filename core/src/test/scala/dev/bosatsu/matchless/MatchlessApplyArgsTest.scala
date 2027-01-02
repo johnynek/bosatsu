@@ -1,11 +1,10 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, Lit, Value, matchless as Matchless, rankn}
+import dev.bosatsu.{Lit, Value, matchless as Matchless, rankn}
 import dev.bosatsu.EqCompare.given
 
 import cats.data.NonEmptyList
 
-import Identifier.Bindable
 import Syntax.ml
 import MatchlessEdnLaws.assertExpr
 
@@ -75,7 +74,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     (0 until 20000).foldLeft(leaf)((tail, _) => Always(TrueConst, tail))
 
   test("inlining substitutes a parameter through a deep expression") {
-    val x = Identifier.Name("x")
+    val x = TestName("x")
     val fn = Lambda(Nil, None, NonEmptyList.one(x), deep(Local(x)))
     assertExpr(ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(ml"1")), deep(ml"1"))
   }
@@ -107,7 +106,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
     val result = ApplyArgs.inlineApplyArgs(fn, NonEmptyList.one(expensive))
     result match {
       case Let(Left(id), `expensive`, Lambda(List(Local(name), cap), _, _, body)) =>
-        assertEquals(name, Identifier.Name("outer"))
+        assertEquals(name, TestName("outer"))
         assertEquals(cap, id: Capture)
         body match {
           case App(MakeStruct(3), NonEmptyList(ClosureSlot(0), List(ClosureSlot(1), Local(_)))) => ()
@@ -362,7 +361,7 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   }
 
   test("ApplyArgs.inlineApplyArgs memoizes repeated eager non-cheap arguments once") {
-    val consume = Identifier.Name("consume")
+    val consume = TestName("consume")
     val lam = ml"(fn [arg] (consume arg arg))"
 
     ApplyArgs.inlineApplyArgs(lam, NonEmptyList.one(expensive)) match {
@@ -413,10 +412,10 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
   test(
     "ApplyArgs.recoverTopLevelLambda beta-reduces let-bound lambda aliases"
   ) {
-    val fnName1 = Identifier.Name("fn1")
-    val fnName2 = Identifier.Name("fn2")
-    val arg1 = Identifier.Name("arg1")
-    val arg2 = Identifier.Name("arg2")
+    val fnName1 = TestName("fn1")
+    val fnName2 = TestName("fn2")
+    val arg1 = TestName("arg1")
+    val arg2 = TestName("arg2")
 
     val lam1 = ml"(fn [arg1] 0)"
     val lam2 = ml"(fn [arg2] 0)"
@@ -431,9 +430,9 @@ class MatchlessApplyArgsTest extends munit.FunSuite {
         val topArg: Matchless.Expr[Unit] = Matchless.Local(args.head)
         def assertReducedAliasCall(
             branch: Matchless.Expr[Unit],
-            fnName: Bindable,
+            fnName: Name,
             lamExpr: Matchless.Expr[Unit],
-            lamArg: Bindable
+            lamArg: Name
         ): Unit =
           branch match {
             case Matchless.Let(

@@ -9,7 +9,6 @@ import dev.bosatsu.{
   PredefName,
   PredefNames
 }
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.Int64Intrinsics.{Intrinsic, LiteralConversion}
 import java.math.BigInteger
 
@@ -18,10 +17,19 @@ import java.math.BigInteger
   * for each argument of every global call.
   */
 private[matchless] object FoldConstants {
-  private val charToInt = PredefName.value("char_to_Int")
-  private val shiftLeft = PredefName.value("shift_left_Int")
-  private val mod = PredefName.value("mod_Int")
-  private val divMod = PredefName.value("divmod")
+  private val MinValue = Name.fromBindable(Intrinsic.MinValue.name)
+  private val MaxValue = Name.fromBindable(Intrinsic.MaxValue.name)
+  private val Int64ToInt = Name.fromBindable(Intrinsic.Int64ToInt.name)
+  private val Float64BitsToInt64 = Name.fromBindable(Intrinsic.Float64BitsToInt64.name)
+  private val Int64BitsToFloat64 = Name.fromBindable(Intrinsic.Int64BitsToFloat64.name)
+  private val conversions = Intrinsic.values.iterator.flatMap { i =>
+    Int64Intrinsics.literalConversion(Int64Intrinsics.packageName, i.name)
+      .map(Name.fromBindable(i.name) -> _)
+  }.toMap
+  private val charToInt = Name.fromBindable(PredefName.value("char_to_Int"))
+  private val shiftLeft = Name.fromBindable(PredefName.value("shift_left_Int"))
+  private val mod = Name.fromBindable(PredefName.value("mod_Int"))
+  private val divMod = Name.fromBindable(PredefName.value("divmod"))
 
   // Bound both compiler work and the size of constants propagated to
   // callers. Repeated squaring can grow exponentially even without shifts.
@@ -48,16 +56,16 @@ private[matchless] object FoldConstants {
 
   def global[A](g: Global[A]): StaticAtom[A] =
     g match {
-      case Global(_, Int64Intrinsics.packageName, Intrinsic.MinValue.name) =>
+      case Global(_, Int64Intrinsics.packageName, MinValue) =>
         Literal(Lit.Int64(Long.MinValue))
-      case Global(_, Int64Intrinsics.packageName, Intrinsic.MaxValue.name) =>
+      case Global(_, Int64Intrinsics.packageName, MaxValue) =>
         Literal(Lit.Int64(Long.MaxValue))
       case _ => g
     }
 
   inline def unary[A](
       pack: PackageName,
-      name: Bindable,
+      name: Name,
       inline arg: Expr[A],
       phase: CleanupPhase
   ): Option[Expr[Nothing]] =
@@ -71,7 +79,7 @@ private[matchless] object FoldConstants {
       }
     else if (
       phase == CleanupPhase.AfterGlobalInlining &&
-      pack == Int64Intrinsics.packageName && name == Intrinsic.Int64ToInt.name
+      pack == Int64Intrinsics.packageName && name == Int64ToInt
     )
       arg match {
         case Literal(Lit.Int64(value)) => Some(Literal(Lit(value)))
@@ -83,7 +91,7 @@ private[matchless] object FoldConstants {
     // and is not first bound to a local.
     else if (
       pack == Int64Intrinsics.packageName &&
-      name == Intrinsic.Float64BitsToInt64.name
+      name == Float64BitsToInt64
     )
       arg match {
         case Literal(f: Lit.Float64) if literalKeepsBits(f.toRawLongBits) =>
@@ -92,15 +100,16 @@ private[matchless] object FoldConstants {
       }
     else if (
       pack == Int64Intrinsics.packageName &&
-      name == Intrinsic.Int64BitsToFloat64.name
+      name == Int64BitsToFloat64
     )
       arg match {
         case Literal(Lit.Int64(bits)) if literalKeepsBits(bits) =>
           Some(Literal(Lit.Float64.fromRawLongBits(bits)))
         case _ => None
       }
+    else if (pack != Int64Intrinsics.packageName) None
     else
-      Int64Intrinsics.literalConversion(pack, name) match {
+      conversions.get(name) match {
         case Some(convert) =>
           arg match {
             case Literal(Lit.Integer(value)) =>
@@ -120,11 +129,11 @@ private[matchless] object FoldConstants {
 
   private type IntOp = (BigInteger, BigInteger) => Option[Expr[Nothing]]
 
-  private val intOps = Map[Bindable, IntOp](
-    PredefNames.add -> ((a, b) => bounded(a.add(b))),
-    PredefNames.sub -> ((a, b) => bounded(a.subtract(b))),
-    PredefNames.mul -> ((a, b) => bounded(a.multiply(b))),
-    PredefNames.div -> ((a, b) => bounded(PredefImpl.divBigInteger(a, b))),
+  private val intOps = Map[Name, IntOp](
+    Name.fromBindable(PredefNames.add) -> ((a, b) => bounded(a.add(b))),
+    Name.fromBindable(PredefNames.sub) -> ((a, b) => bounded(a.subtract(b))),
+    Name.fromBindable(PredefNames.mul) -> ((a, b) => bounded(a.multiply(b))),
+    Name.fromBindable(PredefNames.div) -> ((a, b) => bounded(PredefImpl.divBigInteger(a, b))),
     mod -> ((a, b) => bounded(PredefImpl.modBigInteger(a, b))),
     divMod -> { (a, b) =>
       val (q, r) = PredefImpl.divModBigInteger(a, b)
@@ -136,7 +145,7 @@ private[matchless] object FoldConstants {
       if (b.abs.bitLength > MaxShiftBits) None
       else bounded(PredefImpl.shiftLeft(a, b))
     },
-    PredefNames.shift_right_Int -> { (a, b) =>
+    Name.fromBindable(PredefNames.shift_right_Int) -> { (a, b) =>
       if (b.abs.bitLength > MaxShiftBits) None
       else bounded(PredefImpl.shiftRight(a, b))
     }
@@ -144,21 +153,21 @@ private[matchless] object FoldConstants {
 
   // Long arithmetic wraps. The shared helpers implement floor division,
   // division by zero and shifts outside the machine range (including -2^63).
-  private val int64Ops = Map[Bindable, (Long, Long) => Long](
-    Intrinsic.Add.name -> (_ + _),
-    Intrinsic.Sub.name -> (_ - _),
-    Intrinsic.Mul.name -> (_ * _),
-    Intrinsic.Div.name -> PredefImpl.floorDivInt64,
-    Intrinsic.Mod.name -> PredefImpl.floorModInt64,
-    Intrinsic.And.name -> (_ & _),
-    Intrinsic.ShiftLeft.name -> PredefImpl.shiftLeftInt64,
-    Intrinsic.ShiftRight.name -> PredefImpl.shiftRightInt64,
-    Intrinsic.ShiftRightUnsigned.name -> PredefImpl.shiftRightUnsignedInt64
+  private val int64Ops = Map[Name, (Long, Long) => Long](
+    Name.fromBindable(Intrinsic.Add.name) -> (_ + _),
+    Name.fromBindable(Intrinsic.Sub.name) -> (_ - _),
+    Name.fromBindable(Intrinsic.Mul.name) -> (_ * _),
+    Name.fromBindable(Intrinsic.Div.name) -> PredefImpl.floorDivInt64,
+    Name.fromBindable(Intrinsic.Mod.name) -> PredefImpl.floorModInt64,
+    Name.fromBindable(Intrinsic.And.name) -> (_ & _),
+    Name.fromBindable(Intrinsic.ShiftLeft.name) -> PredefImpl.shiftLeftInt64,
+    Name.fromBindable(Intrinsic.ShiftRight.name) -> PredefImpl.shiftRightInt64,
+    Name.fromBindable(Intrinsic.ShiftRightUnsigned.name) -> PredefImpl.shiftRightUnsignedInt64
   )
 
   inline def binary[A](
       pack: PackageName,
-      name: Bindable,
+      name: Name,
       inline left: Expr[A],
       inline right: Expr[A]
   ): Option[Expr[Nothing]] =

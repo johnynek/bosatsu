@@ -137,6 +137,31 @@ class PythonGenTest extends munit.ScalaCheckSuite {
     assertEquals(PythonGen.escape(Identifier.Name("integer")).name, "integer")
   }
 
+  test("external remapping resolves operator aliases separately from literal keys") {
+    val pm = typeCheckPackage(
+      """package Demo
+        |external def operator +(x: Int, y: Int) -> Int
+        |external def op__plus(x: Int, y: Int) -> Int
+        |answer = op__plus(`+`(1, 2), 3)
+        |""".stripMargin
+    )
+    val pack = PackageName.parts("Demo")
+    val host = NonEmptyList.one(Code.Ident("host"))
+    Par.withEC {
+      val rendered = PythonGen.renderSource(
+        pm,
+        Map(
+          (pack, Identifier.Operator("+")) -> (host, Code.Ident("add")),
+          (pack, Identifier.Name("op__plus")) -> (host, Code.Ident("literal"))
+        ),
+        Map.empty
+      )
+      val code = rendered(())(pack)._2.render(120)
+      assert(code.contains(".add("), code)
+      assert(code.contains(".literal("), code)
+    }
+  }
+
   test("we can parse an example externals file") {
     val extstr = """
       { IO: { foo: bar.baz, quux: quux.quux_impl }, Bop: { foo: collections.queue } }
@@ -1004,7 +1029,7 @@ main = before_astral
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
       val compiled = scala.collection.immutable.SortedMap(
-        () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
+        () -> Map(pn -> List((matchless.Name.parse("main").get, mainExpr)))
       )
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,
@@ -1103,7 +1128,7 @@ main = classify_char
       val topoSort: Toposort.Result[(Unit, PackageName)] =
         Toposort.Success(Vector(NonEmptyList.one(((), pn))))
       val compiled = scala.collection.immutable.SortedMap(
-        () -> Map(pn -> List((Identifier.Name("main"), mainExpr)))
+        () -> Map(pn -> List((matchless.Name.parse("main").get, mainExpr)))
       )
       def compiledWithMatchlessOptions(
           localPassOptions: matchless.LocalPassOptions,

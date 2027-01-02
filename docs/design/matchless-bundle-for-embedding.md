@@ -100,7 +100,7 @@ The example uses the `--main-type` option. With just
 
 ```clojure
 (bundle
-  :format 1
+  :format 2
   :compiler "0.0.72"
   :typed-passes [loop-recur-lowering normalize discard-unused]
   :matchless-passes [hoist-invariant-loop-lets reuse-constructors global-inlining]
@@ -204,6 +204,11 @@ as in `tool show`.
 | `:tests` | `(test origin package name entry)`. The entry is the type that selected the value. See [tests and mains](#tests-and-mains). |
 | `:mains` | `(main origin package name entry)`. The entry is absent when any type is accepted. |
 | `:origins` | `(origin key …)` forms, dependencies first. |
+
+Format 2 uses [Matchless name keys](matchless-edn.md#references-and-binders)
+for local and global values. A format 1 reader could silently link a call
+to `operator +` to a different external literally named `op__plus`. Regenerate
+older bundles with the new compiler and check the format before linking.
 
 Each origin has three parts.
 
@@ -790,9 +795,12 @@ and the two generators. It belongs in one Matchless semantics note.
   loop's variable. The explicit capture list exists for this. It also lets
   a Lua closure take its captures as one table, which avoids Lua's limits of
   200 locals in a function and 60 upvalues in Lua 5.1 and LuaJIT.
-- **Named locals use directly comparable keys.** Lowering gives each local
-  and its references the same [symbol spelling](matchless-edn.md#references-and-binders)
-  within a definition. Standalone Matchless syntax still permits shadowing.
+- **Compare value names directly.** A named local and its references share
+  a key within a definition. Look up a global by resolved origin, package
+  and key. Match external registrations, definitions, imports, exports and
+  entry points by the same keys. For example, a host registers `operator +`
+  under `op__plus` and the literal source name `op__plus` under
+  `q__op____plus`. Standalone Matchless syntax still permits shadowing.
 - **Cells start uninitialized.** `assert` states a fact and inserts no
   check. `set!` in a condition yields true.
 - **`Int` has no bound.** JavaScript has `BigInt`. Lua has nothing, and a

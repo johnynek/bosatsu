@@ -14,12 +14,14 @@ private[matchless] final case class AlphaRename(first: Int, anonymousLets: Boole
 
   private final class Rename[A](root: Expr[A]) extends Binders.Rename[A] {
     private val names =
-      Bindable.freshPrefixedSyntheticIterator(s"alpha_$first", ExprAnalysis.allNames(root))
+      Bindable.prefixedSyntheticIterator(s"alpha_$first")
+        .map(Name.fromBindable)
+        .filterNot(ExprAnalysis.allNames(root))
     private val used =
       ExprTraversal.allLocalAnonIds(root) ++ ExprTraversal.allLocalAnonMutIds(root)
     private val ids = Iterator.iterate(first.toLong)(_ + 1L).filterNot(used)
 
-    protected def name(n: Bindable): Bindable = names.next()
+    protected def name(n: Name): Name = names.next()
     protected def id(i: Long): Long = ids.next()
 
     override protected def binding(n: Binding): Binding =

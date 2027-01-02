@@ -2,8 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.syntax.all.*
-import dev.bosatsu.Identifier
-import dev.bosatsu.Identifier.Bindable
 import ExprTraversal.Rewrite
 import SplitProducts.{Binding, ref}
 
@@ -22,7 +20,7 @@ object Binders {
 
   // The two kinds of anonymous variable share a namespace for allocation.
   // Resolution still distinguishes a cell from an immutable local.
-  private type Key = Bindable | Long
+  private type Key = Name | Long
 
   private def key(v: Variable): Key = v match {
     case Local(name)      => name
@@ -35,7 +33,7 @@ object Binders {
     */
   final case class Supply private[Binders] (
       private[Binders] val used: Set[Key],
-      private[Binders] val nextSuffix: Map[Bindable, Long],
+      private[Binders] val nextSuffix: Map[Name, Long],
       private[Binders] val nextId: Long
   ) {
     def reserve[A](root: ExprOrBool[A]): Supply = {
@@ -59,22 +57,16 @@ object Binders {
     * free references require an enclosing scope before validation.
     */
   def validate[A](root: ExprOrBool[A]): Either[Violation, Unit] =
-    inspect(root, directNames = false).error.toLeft(())
+    inspect(root).error.toLeft(())
 
   /** Keep the first use of each binder unless the same name also occurs
     * free. A second call leaves the result structurally unchanged.
     */
   def uniquify[A](expr: Expr[A]): Expr[A] =
-    unique[A, Expr[A]](expr, directNames = false)(_(expr))
+    unique[A, Expr[A]](expr)(_(expr))
 
   def uniquify[A](expr: BoolExpr[A]): BoolExpr[A] =
-    unique[A, BoolExpr[A]](expr, directNames = false)(_(expr))
-
-  /** Establish both uniqueness and one spelling per local before any
-    * optimizer copies a definition. Standalone IR can retain its spelling.
-    */
-  private[matchless] def forLowering[A](expr: Expr[A]): Expr[A] =
-    unique[A, Expr[A]](expr, directNames = true)(_(expr))
+    unique[A, BoolExpr[A]](expr)(_(expr))
 
   /** Rename every binder in a copy, avoiding both the source and anything
     * reserved by the caller. Free references still denote the same locals.
@@ -136,21 +128,14 @@ object Binders {
     next
   }
 
-  private def unique[A, E <: ExprOrBool[A]](root: E, directNames: Boolean)(
+  private def unique[A, E <: ExprOrBool[A]](root: E)(
       run: Rename[A] => E
   ): E = {
-    val info = inspect[A](root, directNames)
-    if (!info.needsRewrite) root
+    val info = inspect[A](root)
+    if (!info.reused) root
     else {
       val supply = Supply(info.bound ++ info.free, Map.empty, 0L)
-      val rename =
-        if (directNames) new Fresh[A](supply, info.free) {
-          override protected def canonicalNames: Boolean = true
-          override protected def name(n: Bindable): Bindable =
-            super.name(LocalNames.encode(n))
-        }
-        else new Fresh[A](supply, info.free)
-      run(rename)
+      run(new Fresh[A](supply, info.free))
     }
   }
 
@@ -166,33 +151,22 @@ object Binders {
   private final case class Analysis(
       bound: Set[Key],
       free: Set[Key],
-      needsRewrite: Boolean,
+      reused: Boolean,
       error: Option[Violation]
   )
 
   // Check scope independently of the rewrite. All siblings share the set of
   // binder identities seen so far, but each body has its own lexical scope.
-  private def inspect[A](root: ExprOrBool[A], directNames: Boolean): Analysis = {
+  private def inspect[A](root: ExprOrBool[A]): Analysis = {
     var bound = Set.empty[Key]
     var free = Set.empty[Key]
-    var needsRewrite = false
+    var reused = false
     var error = Option.empty[Violation]
 
     def bind(v: Variable): Unit = {
-      // Reserve keys in the output namespace, including later siblings.
-      // Scope lookup below still uses the source identities.
-      val k = v match {
-        case Local(n) if directNames =>
-          LocalNames.replacement(n) match {
-            case None => n
-            case Some(encoded) =>
-              needsRewrite = true
-              encoded
-          }
-        case _ => key(v)
-      }
+      val k = key(v)
       if (bound(k)) {
-        needsRewrite = true
+        reused = true
         if (error.isEmpty) error = Some(Violation.Duplicate(v))
       }
       bound += k
@@ -216,7 +190,7 @@ object Binders {
         case LetMutBool(m, in) => body(m, in)
         case Lambda(captures, rec, args, in) =>
           var frame: Scope = Set.empty
-          def param(n: Bindable): Unit = {
+          def param(n: Name): Unit = {
             val v = Local(n)
             bind(v)
             frame += v
@@ -227,21 +201,18 @@ object Binders {
         case v: Variable if !scope(v) =>
           free += key(v)
           if (error.isEmpty) error = Some(Violation.Unbound(v))
-        // A plain binder can have a backticked use even without shadowing.
-        case Local(Identifier.Backticked(_) | Identifier.Operator(_)) if directNames =>
-          needsRewrite = true
         case ClosureSlot(i) if (i < 0 || i >= slots) && error.isEmpty =>
           error = Some(Violation.InvalidSlot(i, slots))
         case _ => ()
       }
     }
-    Analysis(bound, free, needsRewrite || free.exists(bound), error)
+    Analysis(bound, free, reused || free.exists(bound), error)
   }
 
   // Copying a copy should give tree_2, not tree_1_1. Only advance a
   // positive decimal suffix in the form we generate. Keep padded numbers
   // and numbers too large for an Int as part of the original spelling.
-  private def nextName(n: Bindable): (Bindable, Long) = {
+  private def nextName(n: Name): (Name, Long) = {
     val text = n.asString
     val i = text.lastIndexOf('_')
     if (i <= 0) (n, 1L)
@@ -250,13 +221,10 @@ object Binders {
       digits.toIntOption match {
         case Some(k) if k > 0 && digits == k.toString =>
           val base = text.substring(0, i)
-          val stem = n match {
-            case Identifier.Name(_)       => Identifier.Name(base)
-            case Identifier.Synthetic(_)  => Identifier.Synthetic(base)
-            case Identifier.Backticked(_) => Identifier.Backticked(base)
-            case op: Identifier.Operator  => op
+          Name.parse(base) match {
+            case Some(stem) => (stem, k.toLong + 1L)
+            case None       => (n, 1L)
           }
-          (stem, k.toLong + 1L)
         case _ => (n, 1L)
       }
     }
@@ -283,12 +251,12 @@ object Binders {
         true
       }
 
-    protected def name(n: Bindable): Bindable =
+    protected def name(n: Name): Name =
       if (keep(n)) n
       else {
         val (stem, first) = nextName(n)
         var suffix = nextSuffix.getOrElse(stem, 1L) max first
-        def candidate = Identifier.appendToName(stem, s"_$suffix")
+        def candidate = stem.withSuffix(suffix)
         var fresh = candidate
         while (used(fresh)) {
           suffix += 1L
@@ -313,9 +281,7 @@ object Binders {
     * any constructor simplifications. Scope and references are handled here.
     */
   private[matchless] abstract class Rename[A] {
-    protected def canonicalNames: Boolean = false
-
-    protected def name(n: Bindable): Bindable
+    protected def name(n: Name): Name
     protected def id(i: Long): Long
 
     protected def binding(n: Binding): Binding =
@@ -337,15 +303,13 @@ object Binders {
       private def capture(c: Capture): Capture = refs.getOrElse(c, c)
       private def cell(m: LocalAnonMut): LocalAnonMut = cells.getOrElse(m, m)
 
-      // During lowering record even unchanged named binders. Identifier
-      // equality can hide a different spelling at a use site. Other passes
-      // such as anonymous renumbering preserve those spellings.
-      private def bindRef(from: Capture, to: Capture): Env = from match {
-        case Local(_) if canonicalNames => copy(refs = refs.updated(from, to))
-        case _ if from != to            => copy(refs = refs.updated(from, to))
-        case _ if refs.contains(from)   => copy(refs = refs - from)
-        case _                          => this
-      }
+      // An unchanged binder still shadows any earlier replacement. Leaving
+      // it out of the map also preserves the spelling of named references
+      // when only anonymous IDs are being refreshed.
+      private def bindRef(from: Capture, to: Capture): Env =
+        if (from != to) copy(refs = refs.updated(from, to))
+        else if (refs.contains(from)) copy(refs = refs - from)
+        else this
 
       private def bind(n: Binding): (Binding, Env) = {
         val fresh = binding(n)
@@ -367,7 +331,7 @@ object Binders {
         // Captures use this frame. In the new frame arguments shadow self
         // and earlier arguments, in the same order as ToValue.
         var frame = empty
-        def param(n: Bindable): Bindable = {
+        def param(n: Name): Name = {
           val fresh = name(n)
           frame = frame.bindRef(Local(n), Local(fresh))
           fresh

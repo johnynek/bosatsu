@@ -1,6 +1,6 @@
 package dev.bosatsu
 
-import dev.bosatsu.matchless.{Expr as MatchlessExpr, Lowering, ToValue}
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, Lowering, Name, ToValue}
 import cats.Eval
 import dev.bosatsu.rankn.Type
 import scala.collection.mutable.HashMap
@@ -13,9 +13,9 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
 
   /** Holds the final value of the environment for each Package
     */
-  private val envCache = HashMap.empty[PackageName, Map[Identifier, Eval[Value]]]
+  private val envCache = HashMap.empty[PackageName, Map[Name, Eval[Value]]]
 
-  private def externalEnv(p: Package.Typed[T]): Map[Identifier, Eval[Value]] = {
+  private def externalEnv(p: Package.Typed[T]): Map[Name, Eval[Value]] = {
     val externalNames = p.externalDefs
     externalNames.iterator.map { n =>
       val tpe = p.types.getValue(p.name, n) match {
@@ -27,7 +27,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
         // $COVERAGE-ON$
       }
       externals.toMap.get((p.name, n)) match {
-        case Some(ext) => (n, Eval.later(ext.call(tpe)))
+        case Some(ext) => (Name.fromBindable(n), Eval.later(ext.call(tpe)))
         case None      =>
           // $COVERAGE-OFF$
           // should never happen due to typechecking
@@ -42,34 +42,34 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
   private def evalLets(
       thisPack: PackageName,
       lets: List[(Bindable, RecursionKind, TypedExpr[T])]
-  ): List[(Bindable, Eval[Value])] = {
-    val exprs: List[(Bindable, MatchlessExpr[Unit])] =
+  ): List[(Name, Eval[Value])] = {
+    val exprs: List[(Name, MatchlessExpr[Unit])] =
       rankn.RefSpace.allocCounter
         .flatMap { c =>
           lets
             .traverse { case (name, rec, te) =>
               Lowering.fromLet((), name, rec, te, gdr, c)
-                .map((name, _))
+                .map((Name.fromBindable(name), _))
             }
         }
         .run
         .value
 
-    val evalFn: (Unit, PackageName, Identifier) => Eval[Value] = { (_, p, i) =>
+    val evalFn: (Unit, PackageName, Name) => Eval[Value] = { (_, p, i) =>
       if (p == thisPack) Eval.defer(evaluate(p)(i))
       else evaluate(p)(i)
     }
 
-    type F[A] = List[(Bindable, A)]
-    type BindablePair[A] = (Bindable, A)
+    type F[A] = List[(Name, A)]
+    type NamedPair[A] = (Name, A)
     val ffunc: cats.Functor[F] =
-      cats.Functor[List].compose[BindablePair](using cats.Functor[BindablePair])
+      cats.Functor[List].compose[NamedPair](using cats.Functor[NamedPair])
     ToValue.traverse[F, Unit](exprs)(evalFn)(using ffunc)
   }
 
-  private def evaluate(packName: PackageName): Map[Identifier, Eval[Value]] = {
-    val cached = Nullable[Map[Identifier, Eval[Value]]](
-      envCache.getOrElse[Map[Identifier, Eval[Value]] | Null](packName, null)
+  private def evaluate(packName: PackageName): Map[Name, Eval[Value]] = {
+    val cached = Nullable[Map[Name, Eval[Value]]](
+      envCache.getOrElse[Map[Name, Eval[Value]] | Null](packName, null)
     )
     cached.fold {
       val pack = pm.toMap(packName)
@@ -89,7 +89,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
       (_, _, tpe) <- pack.lets.filter { case (n, _, _) =>
         n == name
       }.lastOption
-      value <- evaluate(p).get(name)
+      value <- evaluate(p).get(Name.fromBindable(name))
     } yield (value, tpe.getType)
 
   private def testEntryValue(
@@ -101,7 +101,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
       case None => Right(None)
       case Some(pack) =>
         Package.testEntry(pack).map(_.flatMap { entry =>
-          evaluate(p).get(entry.bindable).map((entry, _))
+          evaluate(p).get(Name.fromBindable(entry.bindable)).map((entry, _))
         })
     }
 
@@ -109,7 +109,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
     for {
       pack <- pm.toMap.get(p)
       (name, _, te) <- Package.mainValue(pack)
-      value <- evaluate(p).get(name)
+      value <- evaluate(p).get(Name.fromBindable(name))
     } yield (value, te.getType)
 
   /* TODO: this is useful for debugging, but we should probably test it and write a parser for the

@@ -4,7 +4,6 @@ import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
 import ExprTraversal.foldNodes
 import dev.bosatsu.Lit
 import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
 
 
 /** Recognize a fold over the code points of a string. The tail is only
@@ -22,7 +21,7 @@ object StringLoop {
       seed: Expr[A],
       inputFirst: Boolean,
       state: LocalAnonMut,
-      char: Option[Bindable],
+      char: Option[Name],
       update: Expr[A],
       finish: Expr[A]
   ) {
@@ -118,8 +117,8 @@ object StringLoop {
     }
 
   private case class Step[A](
-      char: Option[Bindable],
-      tail: Bindable,
+      char: Option[Name],
+      tail: Name,
       slots: Set[Long],
       body: Expr[A]
   )

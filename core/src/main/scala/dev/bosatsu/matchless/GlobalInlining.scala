@@ -10,7 +10,6 @@ import cats.{Eval, Order}
 import cats.data.NonEmptyList
 import cats.implicits._
 import dev.bosatsu.{InlineBenefitModel, PackageName, Par}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.graph.Toposort
 
 import scala.collection.immutable.{SortedMap, SortedSet}
@@ -19,12 +18,12 @@ object GlobalInlining {
   private[matchless] final case class SummaryKey[K](
       scope: K,
       pack: PackageName,
-      name: Bindable
+      name: Name
   )
 
   private[matchless] object SummaryKey {
     given [K: Order]: Ordering[SummaryKey[K]] =
-      Order.by[SummaryKey[K], (K, PackageName, Bindable)](k =>
+      Order.by[SummaryKey[K], (K, PackageName, Name)](k =>
         (k.scope, k.pack, k.name)
       ).toOrdering
   }
@@ -141,11 +140,11 @@ object GlobalInlining {
   private def rewritePackage[K: Order](
       scope: K,
       pack: PackageName,
-      cleanedLets: List[(Bindable, Expr[K])],
+      cleanedLets: List[(Name, Expr[K])],
       priorSummaries: Summaries[K],
       depFor: (K, PackageName) => K,
       localPassOptions: LocalPassOptions
-  ): (K, PackageName, List[(Bindable, Expr[K])], Summaries[K]) = {
+  ): (K, PackageName, List[(Name, Expr[K])], Summaries[K]) = {
     val byName = cleanedLets.toMap
     val localOrder = localDependencyOrder(scope, pack, cleanedLets, depFor)
 
@@ -153,7 +152,7 @@ object GlobalInlining {
     // from an ordered map would revisit every dependency for each package.
     val published = SortedMap.newBuilder[SummaryKey[K], InlineSummary[K]]
     val (rewrittenByName, _) =
-      localOrder.foldLeft((Map.empty[Bindable, Expr[K]], priorSummaries)) {
+      localOrder.foldLeft((Map.empty[Name, Expr[K]], priorSummaries)) {
         case ((rewritten, available), name) =>
           val expr0 =
             byName.getOrElse(
@@ -210,10 +209,10 @@ object GlobalInlining {
   private def localDependencyOrder[K: Order](
       scope: K,
       pack: PackageName,
-      lets: List[(Bindable, Expr[K])],
+      lets: List[(Name, Expr[K])],
       depFor: (K, PackageName) => K
-  ): List[Bindable] = {
-    case class LocalNode(index: Int, name: Bindable)
+  ): List[Name] = {
+    case class LocalNode(index: Int, name: Name)
     given Ordering[LocalNode] = Ordering.by((node: LocalNode) =>
       (node.index, node.name)
     )
@@ -223,7 +222,7 @@ object GlobalInlining {
     }.toMap
     val exprByName = lets.toMap
 
-    def exprFor(name: Bindable): Expr[K] =
+    def exprFor(name: Name): Expr[K] =
       exprByName.getOrElse(
         name,
         sys.error(

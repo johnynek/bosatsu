@@ -1,7 +1,7 @@
 package dev.bosatsu.tool
 
 import dev.bosatsu.codegen.CompilationNamespace
-import dev.bosatsu.matchless.{Expr, FromTypedExpr, MatchlessEdn, Pass, PassOptions}
+import dev.bosatsu.matchless.{Expr, FromTypedExpr, MatchlessEdn, Name, Pass, PassOptions}
 import dev.bosatsu.rankn.Type
 import cats.data.{Validated, ValidatedNec, ValidatedNel}
 import cats.syntax.all._
@@ -179,8 +179,8 @@ object ShowSupport {
   // selection or the lowering pass supplied them in a different order.
   def matchlessPackage[A: MatchlessEdn.Origin: cats.Eq, T](
       pack: Package.Typed[T],
-      defs: List[(Identifier.Bindable, Expr[A])],
-      keep: Identifier.Bindable => Boolean
+      defs: List[(Name, Expr[A])],
+      keep: Name => Boolean
   ): Output.ShowValue.MatchlessPackage[A] = {
     val byName = defs.toMap
     Output.ShowValue.MatchlessPackage(
@@ -190,10 +190,12 @@ object ShowSupport {
         case ExportedName.Binding(name, _)     => name
         case ExportedName.Constructor(name, _) => name
       },
-      externals = pack.typedExternals.collect {
-        case (name, tpe) if keep(name) => name -> Type.Fun.arity(tpe)
+      externals = pack.typedExternals.flatMap { case (n, tpe) =>
+        val name = Name.fromBindable(n)
+        Option.when(keep(name))(name -> Type.Fun.arity(tpe))
       },
-      defs = pack.lets.flatMap { case (name, _, _) =>
+      defs = pack.lets.flatMap { case (n, _, _) =>
+        val name = Name.fromBindable(n)
         if (keep(name)) byName.get(name).map(name -> _) else None
       }
     )
@@ -234,7 +236,7 @@ object ShowSupport {
   def matchlessShowValue[A: MatchlessEdn.Origin: cats.Eq](
       packs: List[Package.Typed[Any]],
       request: Request,
-      defsFor: Package.Typed[Any] => List[(Identifier.Bindable, Expr[A])]
+      defsFor: Package.Typed[Any] => List[(Name, Expr[A])]
   ): Output.ShowValue.Matchless =
     Output.ShowValue.Matchless(
       packages = packs.map(pack => matchlessPackage(pack, defsFor(pack), _ => true)),

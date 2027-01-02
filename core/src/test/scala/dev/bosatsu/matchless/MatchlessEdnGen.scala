@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 import dev.bosatsu.{Identifier, Lit, PackageName}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import org.scalacheck.{Arbitrary, Gen}
 
@@ -17,7 +16,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     4 -> Gen.chooseNum(-3L, 12L),
     1 -> Arbitrary.arbitrary[Long]
   )
-  private val name: Gen[Bindable] = Gen.oneOf(
+  private val name: Gen[Name] = Gen.oneOf(
     Identifier.Name("x"),
     Identifier.Name("fn"),
     Identifier.Name("true"),
@@ -31,7 +30,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     Identifier.Backticked("line\n\"\\λ"),
     Identifier.Synthetic("_x"),
     Identifier.Synthetic("_a/b")
-  )
+  ).map(Name.fromBindable)
   private val anon = id.map(LocalAnon(_))
   private val cell = id.map(LocalAnonMut(_))
   private val text = Gen.oneOf("", "x", "👋", "a\u0000b", "a\n\"")
@@ -39,7 +38,7 @@ final private[bosatsu] class MatchlessEdnGen[A](origin: Gen[A]) {
     a <- Gen.option(cell)
     b <- Gen.option(cell)
   } yield (a, b.filterNot(a.contains))
-  private val binder: Gen[Either[LocalAnon, Bindable]] =
+  private val binder: Gen[Either[LocalAnon, Name]] =
     Gen.oneOf(name.map(Right(_)), anon.map(Left(_)))
 
   private val lit: Gen[Lit] = Gen.oneOf(

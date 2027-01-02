@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import dev.bosatsu.{Identifier, PackageName, Value}
+import dev.bosatsu.{PackageName, Value}
 import dev.bosatsu.EqCompare.given
 import Syntax.{ml, mlBool}
 
@@ -637,7 +637,7 @@ class SplitProductsTest extends munit.FunSuite {
   test(
     "only saturated calls to known fresh producers with projected results qualify"
   ) {
-    val a = Identifier.Name("a")
+    val a = TestName("a")
     val fields = ml"[b 0]"
     val producer = ml"(fn [b] $fields)"
     val summary = SplitProducts.plan(producer).result

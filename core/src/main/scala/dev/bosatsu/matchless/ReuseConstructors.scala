@@ -3,7 +3,6 @@ package dev.bosatsu.matchless
 import ExprAnalysis.exprWeight
 import RefreshAnonBinders.{freshIds, maxAnonId}
 import cats.{Eval, Order}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.StackSafe
 
 object ReuseConstructors {
@@ -122,99 +121,99 @@ object ReuseConstructors {
     ): Expr[A] = {
       def readsBlocked(
           ex: Expr[A],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): Boolean =
         ex match {
           case Local(name) =>
-            blockedBindables(name)
+            blockedNames(name)
           case LocalAnon(id) =>
             blockedAnonIds(id)
           case App(fn, args) =>
-            readsBlocked(fn, blockedBindables, blockedAnonIds) ||
-            args.exists(readsBlocked(_, blockedBindables, blockedAnonIds))
+            readsBlocked(fn, blockedNames, blockedAnonIds) ||
+            args.exists(readsBlocked(_, blockedNames, blockedAnonIds))
           case PrevNat(of) =>
-            readsBlocked(of, blockedBindables, blockedAnonIds)
+            readsBlocked(of, blockedNames, blockedAnonIds)
           case ge: GetEnumElement[?] =>
-            readsBlocked(ge.arg, blockedBindables, blockedAnonIds)
+            readsBlocked(ge.arg, blockedNames, blockedAnonIds)
           case gs: GetStructElement[?] =>
-            readsBlocked(gs.arg, blockedBindables, blockedAnonIds)
+            readsBlocked(gs.arg, blockedNames, blockedAnonIds)
           case _ =>
             false
         }
 
       def collectBranchInOrder(
           ex: Expr[A],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): List[Expr[A]] = {
         val b = List.newBuilder[Expr[A]]
 
         def loop(
             e: Expr[A],
-            blockedBindables: Set[Bindable],
+            blockedNames: Set[Name],
             blockedAnonIds: Set[Long]
         ): Unit = {
           if (
             isShareableCtor(e) && !readsBlocked(
               e,
-              blockedBindables,
+              blockedNames,
               blockedAnonIds
             )
           )
             b += e
           e match {
             case App(fn, args) =>
-              loop(fn, blockedBindables, blockedAnonIds)
-              args.toList.foreach(loop(_, blockedBindables, blockedAnonIds))
+              loop(fn, blockedNames, blockedAnonIds)
+              args.toList.foreach(loop(_, blockedNames, blockedAnonIds))
             case PrevNat(of) =>
-              loop(of, blockedBindables, blockedAnonIds)
+              loop(of, blockedNames, blockedAnonIds)
             case Let(arg, value, in) =>
-              loop(value, blockedBindables, blockedAnonIds)
+              loop(value, blockedNames, blockedAnonIds)
               arg match {
                 case Right(name) =>
-                  loop(in, blockedBindables + name, blockedAnonIds)
+                  loop(in, blockedNames + name, blockedAnonIds)
                 case Left(LocalAnon(id)) =>
-                  loop(in, blockedBindables, blockedAnonIds + id)
+                  loop(in, blockedNames, blockedAnonIds + id)
               }
             case _ =>
               ()
           }
         }
 
-        loop(ex, blockedBindables, blockedAnonIds)
+        loop(ex, blockedNames, blockedAnonIds)
         b.result()
       }
 
       def replaceBranch(
           ex: Expr[A],
           replace: SortedMap[Expr[A], LocalAnon],
-          blockedBindables: Set[Bindable],
+          blockedNames: Set[Name],
           blockedAnonIds: Set[Long]
       ): Expr[A] =
         replace.get(ex) match {
           case Some(loc)
-              if !readsBlocked(ex, blockedBindables, blockedAnonIds) =>
+              if !readsBlocked(ex, blockedNames, blockedAnonIds) =>
             loc
           case _ =>
             ex match {
               case App(fn, args) =>
                 App(
-                  replaceBranch(fn, replace, blockedBindables, blockedAnonIds),
+                  replaceBranch(fn, replace, blockedNames, blockedAnonIds),
                   args.map(
-                    replaceBranch(_, replace, blockedBindables, blockedAnonIds)
+                    replaceBranch(_, replace, blockedNames, blockedAnonIds)
                   )
                 )
               case PrevNat(of) =>
                 PrevNat(
-                  replaceBranch(of, replace, blockedBindables, blockedAnonIds)
+                  replaceBranch(of, replace, blockedNames, blockedAnonIds)
                 )
               case Let(arg, value, in) =>
                 val value1 =
                   replaceBranch(
                     value,
                     replace,
-                    blockedBindables,
+                    blockedNames,
                     blockedAnonIds
                   )
                 arg match {
@@ -225,7 +224,7 @@ object ReuseConstructors {
                       replaceBranch(
                         in,
                         replace,
-                        blockedBindables + name,
+                        blockedNames + name,
                         blockedAnonIds
                       )
                     )
@@ -236,7 +235,7 @@ object ReuseConstructors {
                       replaceBranch(
                         in,
                         replace,
-                        blockedBindables,
+                        blockedNames,
                         blockedAnonIds + id
                       )
                     )

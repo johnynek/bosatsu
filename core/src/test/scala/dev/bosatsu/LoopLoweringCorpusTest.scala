@@ -4,7 +4,7 @@ import cats.data.{NonEmptyList, Validated}
 import dev.bosatsu.CompileOptions.{Mode, TypedPass}
 import dev.bosatsu.IorMethods.IorExtension
 import dev.bosatsu.Value.{VInt, VList}
-import dev.bosatsu.matchless.{Expr as MatchlessExpr, ExprTraversal, WhileExpr}
+import dev.bosatsu.matchless.{Expr as MatchlessExpr, ExprTraversal, Name, WhileExpr}
 import EqCompare.given
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAll
@@ -132,7 +132,7 @@ class LoopLoweringCorpusTest extends munit.ScalaCheckSuite with ParTest {
       .matchless(pm)(packageName)
       .collect {
         case (name, expr) if LoopLoweringEvidence.selfCalling(expr).nonEmpty =>
-          name.sourceCodeRepr
+          name.asString
       }
       .toSet
 
@@ -190,7 +190,7 @@ def local(items: List[Int], bias: Int) -> Int:
 main = local(range(20000), 7)
 """
       TestUtils.checkMatchless(program) { binds =>
-        val expr = binds(TestUtils.testPackage).toMap.apply(Identifier.Name("local"))
+        val expr = binds(TestUtils.testPackage).toMap.apply(Name.parse("local").get)
         assert(LoopLoweringEvidence.selfCalling(expr).nonEmpty, step)
         assert(hasWhile(expr), step)
       }
@@ -226,7 +226,7 @@ main = local(range(20000), 7)
     List(lowered, onlyLowered).foreach { build =>
       val defs = LoopLoweringEvidence.matchless(build.pm)(packageName).toMap
       all.foreach { d =>
-        val expr = defs(Identifier.Name(d.name))
+        val expr = defs(Name.parse(d.name).get)
         assertEquals(hasWhile(expr), d.calls != Calls.NonTail, d.name)
         assertEquals(LoopLoweringEvidence.selfCalling(expr).nonEmpty, !d.isLoop, d.name)
       }

@@ -42,16 +42,16 @@ object CursorSpike {
     val codec = MatchlessEdn.exprCodec[Unit]
     write("probe.edn", compiled.map { case (n, e) =>
       val rendered = codec.render(e)
-      require(codec.parse(rendered) == Right(e), n.sourceCodeRepr)
+      require(codec.parse(rendered) == Right(e), n.asString)
       val nodes = ExprTraversal.foldNodes(e, 0)((size, _) => size + 1)
-      println(s"Nodes ${n.sourceCodeRepr} $nodes")
-      n.sourceCodeRepr + "\n" + rendered
+      println(s"Nodes ${n.asString} $nodes")
+      n.asString + "\n" + rendered
     }.mkString("\n"))
     val byName = compiled.toMap
     def get(name: String): Value.FnValue =
-      ToValue.traverse(List(byName(Identifier.Name(name)))) { (_, p, n) =>
-        n match {
-          case b: Identifier.Bindable =>
+      ToValue.traverse(List(byName(TestName(name)))) { (_, p, n) =>
+        Name.decode(n) match {
+          case Some(b) =>
             val tpe = PackageMap.predefCompiled.types.getValue(p, b).getOrElse(
               sys.error(s"missing Predef type for $b")
             )

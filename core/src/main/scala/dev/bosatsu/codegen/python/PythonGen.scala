@@ -57,7 +57,7 @@ object PythonGen {
     private object Impl {
 
       case class BindState(
-          binding: Bindable,
+          binding: Name,
           count: Int,
           stack: List[Code.Ident]
       ) {
@@ -75,7 +75,7 @@ object PythonGen {
         def next: (BindState, Code.Ident) = {
           val pname =
             Code.Ident(
-              Idents.escape("___b", binding.sourceCodeRepr + count.toString)
+              Idents.escape("___b", binding.asString + count.toString)
             )
           (copy(count = count + 1, stack = pname :: stack), pname)
         }
@@ -93,19 +93,19 @@ object PythonGen {
           }
       }
       object BindState {
-        def empty(b: Bindable): BindState = BindState(b, 0, Nil)
+        def empty(b: Name): BindState = BindState(b, 0, Nil)
       }
 
       case class EnvState(
           imports: Map[Module, Code.Ident],
           helpers: Map[String, Code.Ident],
-          bindings: Map[Bindable, BindState],
-          tops: Set[Bindable],
+          bindings: Map[Name, BindState],
+          tops: Set[Name],
           nextTmp: Long,
           lifted: Vector[Statement]
       ) {
 
-        def bind(b: Bindable): (EnvState, Code.Ident) = {
+        def bind(b: Name): (EnvState, Code.Ident) = {
           val bs = bindings.getOrElse(b, BindState.empty(b))
           val (bs1, pname) = bs.next
 
@@ -117,12 +117,12 @@ object PythonGen {
           )
         }
 
-        def bindTo(b: Bindable, ident: Code.Ident): EnvState = {
+        def bindTo(b: Name, ident: Code.Ident): EnvState = {
           val bs = bindings.getOrElse(b, BindState.empty(b))
           copy(bindings = bindings.updated(b, bs.push(ident)))
         }
 
-        def deref(b: Bindable): Code.Ident =
+        def deref(b: Name): Code.Ident =
           // see if we are shadowing, or top level
           bindings.get(b).flatMap(_.currentOption) match {
             case Some(h)      => h
@@ -135,7 +135,7 @@ object PythonGen {
             // $COVERAGE-ON$
           }
 
-        def unbind(b: Bindable): EnvState =
+        def unbind(b: Name): EnvState =
           bindings.get(b) match {
             case Some(bs) =>
               copy(bindings = bindings.updated(b, bs.pop))
@@ -150,7 +150,7 @@ object PythonGen {
         def getNextTmp: (EnvState, Long) =
           (copy(nextTmp = nextTmp + 1L), nextTmp)
 
-        def topLevel(b: Bindable): (EnvState, Code.Ident) =
+        def topLevel(b: Name): (EnvState, Code.Ident) =
           (copy(tops = tops + b), escape(b))
 
         def addImport(mod: Module): (EnvState, Code.Ident) =
@@ -227,18 +227,18 @@ object PythonGen {
     }
 
     // allocate a unique identifier for b
-    def bind(b: Bindable): Env[Code.Ident] =
+    def bind(b: Name): Env[Code.Ident] =
       Impl.env(_.bind(b))
 
-    def bindTo(b: Bindable, ident: Code.Ident): Env[Unit] =
+    def bindTo(b: Name, ident: Code.Ident): Env[Unit] =
       Impl.update(_.bindTo(b, ident))
 
     // get the mapping for a name in scope
-    def deref(b: Bindable): Env[Code.Ident] =
+    def deref(b: Name): Env[Code.Ident] =
       Impl.read(_.deref(b))
 
     // release the current scope for b
-    def unbind(b: Bindable): Env[Unit] =
+    def unbind(b: Name): Env[Unit] =
       Impl.update(_.unbind(b))
 
     def nameForAnon(long: Long): Env[Code.Ident] =
@@ -285,7 +285,7 @@ object PythonGen {
 
     // top level names are imported across files so they have
     // to be consistently transformed
-    def topLevelName(n: Bindable): Env[Code.Ident] =
+    def topLevelName(n: Name): Env[Code.Ident] =
       Impl.env(_.topLevel(n))
 
     // Hands `fn` the value of `c` as an expression. A branch is assigned
@@ -562,8 +562,10 @@ object PythonGen {
   // ___m: modules
   // ___i: import alias
   // ___b: shadowable (internal) names
-  def escape(n: Bindable): Code.Ident = {
-    val str = n.sourceCodeRepr
+  def escape(n: Bindable): Code.Ident = escape(Name.fromBindable(n))
+
+  private def escape(n: Name): Code.Ident = {
+    val str = n.asString
     if (
       !str.startsWith("___") && Code.python2Name.matcher(str).matches && !Code
         .pyKeywordList(str) && !Code.pyBuiltinNames(str)
@@ -585,7 +587,7 @@ object PythonGen {
     }
 
   private def stmtOf[K](
-      name: Bindable,
+      name: Name,
       me: Expr[K],
       ops: Impl.Ops[K]
   ): Env[Statement] = {
@@ -667,7 +669,7 @@ object PythonGen {
     )
   }
 
-  private def addUnitTest(name: Bindable): Env[Statement] =
+  private def addUnitTest(name: Name): Env[Statement] =
     // we could inspect the Expr, but for now, we will just put
     // everything in a single test:
     // class BosatsuTests(unittest.TestCase):
@@ -681,7 +683,7 @@ object PythonGen {
     )
       .mapN(unitTestClass(_, _, _))
 
-  private def addProgUnitTest(name: Bindable): Env[Statement] =
+  private def addProgUnitTest(name: Name): Env[Statement] =
     (
       Env.importLiteral(NonEmptyList.one(Code.Ident("unittest"))),
       Env.importLiteral(NonEmptyList.one(Code.Ident("ProgExt"))),
@@ -695,7 +697,7 @@ object PythonGen {
       }
 
   private def addMainEval(
-      name: Bindable,
+      name: Name,
       mod: Module,
       ci: Code.Ident
   ): Env[Statement] =
@@ -771,9 +773,12 @@ object PythonGen {
   )(implicit ec: Par.EC): SortedMap[K, Map[PackageName, (Module, Doc)]] = {
 
     val pm = ns.compiled
-    val externalRemap: (PackageName, Bindable) => Env[Option[ValueLike]] = {
+    val byName = externals.iterator.map { case ((p, b), target) =>
+      (p, Name.fromBindable(b)) -> target
+    }.toMap
+    val externalRemap: (PackageName, Name) => Env[Option[ValueLike]] = {
       (p, b) =>
-        externals.get((p, b)) match {
+        byName.get((p, b)) match {
           case None         => Env.pure(None)
           case Some((m, i)) =>
             Env
@@ -821,15 +826,15 @@ object PythonGen {
 
               val evalStmt: Env[Option[Statement]] =
                 evaluatorsK.get(p).traverse { case (b, m, c) =>
-                  addMainEval(b, m, c)
+                  addMainEval(Name.fromBindable(b), m, c)
                 }
 
               val testStmt: Env[Option[Statement]] =
                 testsK.get(p) match {
                   case Some(Right(Package.TestEntry.PlainTest(bindable, _, _))) =>
-                    addUnitTest(bindable).map(Some(_))
+                    addUnitTest(Name.fromBindable(bindable)).map(Some(_))
                   case Some(Right(Package.TestEntry.ProgTest(bindable, _, _)))  =>
-                    addProgUnitTest(bindable).map(Some(_))
+                    addProgUnitTest(Name.fromBindable(bindable)).map(Some(_))
                   case _ =>
                     Env.pure(None)
                 }
@@ -3320,6 +3325,10 @@ object PythonGen {
           float64Package -> floatResults
         )
 
+      private val byName = resultsByPackage.transform { (_, results) =>
+        results.iterator.map { case (b, fn) => Name.fromBindable(b) -> fn }.toMap
+      }
+
       def bosatsuListToPython(
           pyList: Code.Ident,
           bList: Expression
@@ -3348,7 +3357,7 @@ object PythonGen {
       ): Option[(List[ValueLike] => Env[ValueLike], Int)] =
         expr match {
           case Global(_, p, name) =>
-            resultsByPackage.get(p).flatMap(_.get(name))
+            byName.get(p).flatMap(_.get(name))
           case _ => None
         }
 
@@ -3366,8 +3375,8 @@ object PythonGen {
         * right too, but it is not worth a second case here.
         */
       object MagnitudeOfFloat64 {
-        private val copysign: Bindable =
-          ReservedPackage.Float64.value("copysign")
+        private val copysign =
+          Name.fromBindable(ReservedPackage.Float64.value("copysign"))
 
         def unapply[A](expr: Expr[A]): Option[Expr[A]] =
           expr match {
@@ -3406,7 +3415,7 @@ object PythonGen {
 
     class Ops[K](
         packName: PackageName,
-        remap: (PackageName, Bindable) => Env[Option[ValueLike]],
+        remap: (PackageName, Name) => Env[Option[ValueLike]],
         ns: CompilationNamespace[K],
         identityFn: Env[Expression]
     ) {
@@ -3440,7 +3449,7 @@ object PythonGen {
       private def boxInt64(expr: Code.Expression): Env[Code.Expression] =
         remap(
           int64Package,
-          ReservedPackage.Int64.value("int_low_bits_to_Int64")
+          Name.fromBindable(ReservedPackage.Int64.value("int_low_bits_to_Int64"))
         ).flatMap {
           case Some(vl) =>
             applyExternalFn(vl, expr)
@@ -3451,7 +3460,7 @@ object PythonGen {
       private def unboxInt64(expr: Code.Expression): Env[Code.Expression] =
         remap(
           int64Package,
-          ReservedPackage.Int64.value("int64_to_Int")
+          Name.fromBindable(ReservedPackage.Int64.value("int64_to_Int"))
         ).flatMap {
           case Some(vl) =>
             applyExternalFn(vl, expr)
@@ -3887,7 +3896,7 @@ object PythonGen {
         }
 
       def doLet(
-          name: Either[LocalAnon, Bindable],
+          name: Either[LocalAnon, Name],
           value: Expr[K],
           inF: Env[ValueLike],
           slotName: Option[Code.Ident],

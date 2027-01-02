@@ -2,9 +2,8 @@ package dev.bosatsu.matchless
 
 import cats.Eval
 import cats.data.NonEmptyList
-import dev.bosatsu.{Identifier, Lit, PackageName, PredefImpl, Value}
+import dev.bosatsu.{Lit, PackageName, PredefImpl, Value}
 import dev.bosatsu.EqCompare.given
-import dev.bosatsu.Identifier.Bindable
 import org.scalacheck.Gen
 import org.scalacheck.Prop.forAllNoShrink
 import scala.util.Random
@@ -498,9 +497,9 @@ class HoistLoopClosuresTest extends munit.ScalaCheckSuite {
         cells: List[LocalAnonMut]
     )
 
-    private val intNames = List("a", "b", "c").map(Identifier.Name(_))
-    private val fnNames = List("f", "g").map(Identifier.Name(_))
-    private val add = Global((), PackageName.parts("Test"), Identifier.Name("add"))
+    private val intNames = List("a", "b", "c").map(TestName(_))
+    private val fnNames = List("f", "g").map(TestName(_))
+    private val add = Global((), PackageName.parts("Test"), TestName("add"))
 
     private def pick[T](items: List[T]): T = items(rng.nextInt(items.length))
 
@@ -511,7 +510,7 @@ class HoistLoopClosuresTest extends munit.ScalaCheckSuite {
 
     // A named binder is one of few, so that it is often bound again. An
     // anonymous one is new, as Lowering makes them.
-    private def binder(names: List[Bindable]): (Either[LocalAnon, Bindable], Capture) =
+    private def binder(names: List[Name]): (Either[LocalAnon, Name], Capture) =
       if (rng.nextBoolean()) {
         val name = pick(names)
         (Right(name), Local(name))
@@ -630,8 +629,8 @@ class HoistLoopClosuresTest extends munit.ScalaCheckSuite {
     }
 
     def program(depth: Int): Lambda[Unit] = {
-      val p = Identifier.Name("p")
-      val q = Identifier.Name("q")
+      val p = TestName("p")
+      val q = TestName("q")
       Lambda(
         Nil,
         None,
@@ -646,7 +645,7 @@ class HoistLoopClosuresTest extends munit.ScalaCheckSuite {
   private def run(program: Expr[Unit], p: Int, q: Int): Value =
     ToValue
       .traverse(List(program)) {
-        case (_, _, Identifier.Name("add")) =>
+        case (_, _, TestName("add")) =>
           Eval.now(Value.FnValue.fn2(PredefImpl.add(_, _)))
         case (_, pack, name) => fail(s"unexpected global $pack/$name")
       }

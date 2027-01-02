@@ -42,7 +42,7 @@ class CursorCodegenTest extends munit.FunSuite {
 
   test("a single code point is read directly into its capture") {
     val result = StringMatcher(
-      Local(Identifier.Name("s")),
+      Local(TestName("s")),
       List(StrPart.IndexChar),
       List(LocalAnonMut(7)),
       None,
@@ -57,7 +57,7 @@ class CursorCodegenTest extends munit.FunSuite {
   }
 
   test("empty literal runs compact away and cannot separate adjacent globs") {
-    val input = Local(Identifier.Name("s"))
+    val input = Local(TestName("s"))
     def compile(parts: List[StrPart]): BoolExpr[Unit] =
       StringMatcher[Eval, Unit](input, parts, Nil, None, Eval.now(0L)).value
 

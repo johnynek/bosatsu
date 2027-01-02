@@ -1,6 +1,6 @@
 package dev.bosatsu.codegen.clang
 
-import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions}
+import dev.bosatsu.matchless.{FromTypedExpr, LocalPassOptions, Name}
 import dev.bosatsu.matchless.Syntax.matchless
 import cats.Show
 import cats.data.NonEmptyList
@@ -32,7 +32,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       layers: Vector[NonEmptyList[(K, PackageName)]]
   ): CompilationNamespace[K] =
     new CompilationNamespace[K] {
-      implicit val keyOrder: Ordering[K] = Ordering.String
+      implicit val keyOrder: Ordering[K] = compiledValues.ordering
       val keyShow: Show[K] = Show.show(identity)
 
       def identOf(k: K, pn: PackageName): NonEmptyList[String] =
@@ -64,6 +64,29 @@ class ExternalNamespaceTest extends munit.FunSuite {
 
   private def sha(char: Char): HashValue[Algo.Sha256] =
     HashValue[Algo.Sha256](char.toString * 64)
+
+  test("global and external lookup respect the namespace ordering of origins") {
+    given Ordering[K] = Ordering.by[String, String] {
+      case "ROOT" => root
+      case key    => key
+    }(using Ordering.String)
+    val pack = PackageName.parts("Demo")
+    val ext = Identifier.Operator("+")
+    val tpe = Type.Fun(Type.IntType, Type.IntType)
+    val externals = SortedMap(root -> Map(pack -> List((ext: Identifier.Bindable) -> tpe)))
+    val answer = Identifier.Name("answer")
+    val value = Name.fromBindable(Identifier.Name("value"))
+    val compiled = SortedMap(root -> Map(pack -> List(
+      value -> matchless("ROOT")("(Demo/op__plus 1)"),
+      Name.fromBindable(answer) -> matchless("ROOT")("Demo/value")
+    )))
+    val gen = new ClangGen(namespace(
+      externals, compiled, Vector(NonEmptyList.one((root, pack)))
+    ))
+    val code = gen.renderMain(pack, answer, Code.Ident("run_main"))
+      .fold(err => fail(err.toString), _.render(120))
+    assert(code.contains(gen.generatedName(root, pack, ext).name), code)
+  }
 
   test("externals use non-versioned namespace") {
     val dep = "dep_v1"
@@ -286,7 +309,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
       "native_right" -> Map(nativePackage -> List(nativeName -> tpe))
     )
     val compiled = SortedMap("loose" -> Map(valuePackage -> List(
-      valueName -> matchless("loose")("1")
+      Name.fromBindable(valueName) -> matchless("loose")("1")
     )))
     val gen = new ClangGen(namespace(
       externals,
@@ -322,8 +345,8 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // version-qualified generated names.
     val library = "lib_v1"
     val compiled = SortedMap(
-      root -> Map(pack -> List((name: Identifier.Bindable) -> matchless(root)("1"))),
-      library -> Map(pack -> List((name: Identifier.Bindable) -> matchless(library)("2")))
+      root -> Map(pack -> List(Name.fromBindable(name) -> matchless(root)("1"))),
+      library -> Map(pack -> List(Name.fromBindable(name) -> matchless(library)("2")))
     )
     val gen = new ClangGen(namespace(
       externals,
@@ -379,7 +402,7 @@ class ExternalNamespaceTest extends munit.FunSuite {
     // A non-function top-level value is emitted with an accessor, a static
     // cache and an initializer.
     val compiled = SortedMap(root -> Map(pack -> List(
-      (name: Identifier.Bindable) -> matchless(root)("\"cached value\"")
+      Name.fromBindable(name) -> matchless(root)("\"cached value\"")
     )))
     val gen = new ClangGen(namespace(
       SortedMap("native" -> Map(externalPack -> List((externalName: Identifier.Bindable) -> tpe))),

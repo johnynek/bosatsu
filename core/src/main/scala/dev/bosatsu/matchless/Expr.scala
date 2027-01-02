@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.{Applicative, Eq, Id, Order}
 import cats.data.NonEmptyList
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.{Identifier, InlineBenefitModel, Lit, PackageName, RecursionKind, Require}
 
@@ -41,9 +40,8 @@ object Expr {
 
   private given Order[LocalAnon] = Order.by(_.ident)
   private given Order[LocalAnonMut] = Order.by(_.ident)
-  private given Order[Bindable] = Identifier.Bindable.bindableOrder
-  private given Order[Either[LocalAnon, Bindable]] =
-    Order[Either[LocalAnon, Bindable]]
+  private given Order[Either[LocalAnon, Name]] =
+    Order[Either[LocalAnon, Name]]
   private given Order[Lit] = Order.fromOrdering(using Lit.litOrdering)
 
   given exprOrder[A: Order]: Order[Expr[A]] with {
@@ -74,10 +72,10 @@ object Expr {
           val c1 = Order[List[Expr[A]]].compare(capturesL, capturesR)
           if (c1 != 0) c1
           else {
-            val c2 = Order[Option[Bindable]].compare(recNameL, recNameR)
+            val c2 = Order[Option[Name]].compare(recNameL, recNameR)
             if (c2 != 0) c2
             else {
-              val c3 = Order[NonEmptyList[Bindable]].compare(argsL, argsR)
+              val c3 = Order[NonEmptyList[Name]].compare(argsL, argsR)
               if (c3 != 0) c3
               else compareExpr(bodyL, bodyR)
             }
@@ -104,11 +102,11 @@ object Expr {
           else {
             val c2 = Order[PackageName].compare(packL, packR)
             if (c2 != 0) c2
-            else Order[Bindable].compare(nameL, nameR)
+            else Order[Name].compare(nameL, nameR)
           }
 
         case (Local(left), Local(right)) =>
-          Order[Bindable].compare(left, right)
+          Order[Name].compare(left, right)
 
         case (ClosureSlot(left), ClosureSlot(right)) =>
           java.lang.Integer.compare(left, right)
@@ -127,7 +125,7 @@ object Expr {
           else Order[NonEmptyList[Expr[A]]].compare(argsL, argsR)
 
         case (Let(argL, valueL, inL), Let(argR, valueR, inR)) =>
-          val c1 = Order[Either[LocalAnon, Bindable]].compare(argL, argR)
+          val c1 = Order[Either[LocalAnon, Name]].compare(argL, argR)
           if (c1 != 0) c1
           else {
             val c2 = compareExpr(valueL, valueR)
@@ -271,7 +269,7 @@ object Expr {
         }
     }
 
-  def referencesBindable[A](expr: Expr[A], target: Bindable): Boolean = {
+  def referencesName[A](expr: Expr[A], target: Name): Boolean = {
     def checkExpr(expr: Expr[A]): Boolean =
       loopExpr(expr)
 
@@ -305,7 +303,7 @@ object Expr {
           else if (recName.contains(target) || args.exists(_ == target)) false
           else loopExpr(body)
         case WhileExpr(cond, effectExpr, _) =>
-          if (BoolExpr.referencesBindable(cond, target)) true
+          if (BoolExpr.referencesName(cond, target)) true
           else loopExpr(effectExpr)
         case app @ App(_, NonEmptyList(_, _ :: Nil)) =>
           existsApp2(app)(checkExpr)
@@ -322,7 +320,7 @@ object Expr {
         case LetMut(_, in) =>
           loopExpr(in)
         case If(cond, thenExpr, elseExpr) =>
-          if (BoolExpr.referencesBindable(cond, target)) true
+          if (BoolExpr.referencesName(cond, target)) true
           else if (checkExpr(thenExpr)) true
           else loopExpr(elseExpr)
         case SwitchVariant(on, _, cases, default) =>
@@ -334,7 +332,7 @@ object Expr {
               case None              => false
             }
         case Always(cond, thenExpr) =>
-          if (BoolExpr.referencesBindable(cond, target)) true
+          if (BoolExpr.referencesName(cond, target)) true
           else loopExpr(thenExpr)
         case s: StringSlice[A] => loopExprList(s.inputs)
         case PrevNat(of) =>
@@ -428,10 +426,10 @@ object Expr {
     loopExpr(expr)
   }
 
-  def usesBinding[A](expr: Expr[A], arg: Either[LocalAnon, Bindable]): Boolean =
+  def usesBinding[A](expr: Expr[A], arg: Either[LocalAnon, Name]): Boolean =
     arg match {
       case Right(name) =>
-        referencesBindable(expr, name)
+        referencesName(expr, name)
       case Left(LocalAnon(id)) =>
         referencesLocalAnon(expr, id)
     }
@@ -439,7 +437,7 @@ object Expr {
   // Use this for erased newtype constructors. Recognize existing identities
   // by shape so their distinct parameter names survive simplification.
   val Identity: Lambda[Nothing] = {
-    val arg = Identifier.Synthetic("_identity")
+    val arg = Name.fromBindable(Identifier.Synthetic("_identity"))
     Lambda(Nil, None, NonEmptyList.one(arg), Local(arg))
   }
 
@@ -722,8 +720,8 @@ sealed trait StaticAtom[+A] extends Atom[A]
 // name is set for recursive (but not tail recursive) methods
 case class Lambda[+A](
     captures: List[Capture],
-    recursiveName: Option[Bindable],
-    args: NonEmptyList[Bindable],
+    recursiveName: Option[Name],
+    args: NonEmptyList[Name],
     body: Expr[A]
 ) extends Expr[A] {
   def recursionKind: RecursionKind =
@@ -740,8 +738,8 @@ object Lambda {
     */
   def withCaptures[A](
       captures: List[Expr[A]],
-      recursiveName: Option[Bindable],
-      args: NonEmptyList[Bindable],
+      recursiveName: Option[Name],
+      args: NonEmptyList[Name],
       body: Expr[A]
   ): Expr[A] = {
     // In an interpolated or decoded expression a later operand can already
@@ -761,8 +759,8 @@ object Lambda {
 
   private[matchless] def withCaptures[A](
       captures: List[Expr[A]],
-      recursiveName: Option[Bindable],
-      args: NonEmptyList[Bindable],
+      recursiveName: Option[Name],
+      args: NonEmptyList[Name],
       body: Expr[A],
       snapshot: () => LocalAnon
   ): Expr[A] = {
@@ -788,18 +786,18 @@ case class WhileExpr[+A](
 ) extends Expr[A]
 
 private[matchless] object PredefGlobal {
-  def unapply[A](expr: Expr[A]): Option[Bindable] =
+  def unapply[A](expr: Expr[A]): Option[Name] =
     expr match {
       case Global(_, PackageName.PredefName, name) => Some(name)
       case _                                      => None
     }
 }
 
-case class Global[+A](from: A, pack: PackageName, name: Bindable)
+case class Global[+A](from: A, pack: PackageName, name: Name)
     extends StaticAtom[A]
 
 // these are immutable (but can be shadowed)
-case class Local(arg: Bindable) extends Capture
+case class Local(arg: Name) extends Capture
 case class ClosureSlot(idx: Int) extends Capture
 // Anonymous locals have a separate namespace from named locals.
 case class LocalAnon(ident: Long) extends Capture
@@ -811,13 +809,13 @@ case class LocalAnonMut(ident: Long) extends CheapExpr[Nothing]
 case class App[+A](fn: Expr[A], arg: NonEmptyList[Expr[A]]) extends Expr[A]
 
 case class Let[+A](
-    arg: Either[LocalAnon, Bindable],
+    arg: Either[LocalAnon, Name],
     expr: Expr[A],
     in: Expr[A]
 ) extends Expr[A]
 
 object Let {
-  def apply[A](arg: Bindable, expr: Expr[A], in: Expr[A]): Expr[A] =
+  def apply[A](arg: Name, expr: Expr[A], in: Expr[A]): Expr[A] =
     // don't create let x = y in x, just return y
     in match {
       case Local(a) if a == arg => expr
@@ -832,14 +830,14 @@ object Let {
     }
 
   def bindAll[A](
-      binds: List[(Either[LocalAnon, Bindable], Expr[A])],
+      binds: List[(Either[LocalAnon, Name], Expr[A])],
       in: Expr[A]
   ): Expr[A] =
     binds.foldRight(in) { case ((arg, value), acc) =>
       Let(arg, value, acc)
     }
 
-  def bindNamed[A](binds: List[(Bindable, Expr[A])], in: Expr[A]): Expr[A] =
+  def bindNamed[A](binds: List[(Name, Expr[A])], in: Expr[A]): Expr[A] =
     binds.foldRight(in) { case ((arg, value), acc) =>
       Let(arg, value, acc)
     }
@@ -919,9 +917,8 @@ object BoolExpr {
 
   private given Order[LocalAnon] = Order.by(_.ident)
   private given Order[LocalAnonMut] = Order.by(_.ident)
-  private given Order[Bindable] = Identifier.Bindable.bindableOrder
-  private given Order[Either[LocalAnon, Bindable]] =
-    Order[Either[LocalAnon, Bindable]]
+  private given Order[Either[LocalAnon, Name]] =
+    Order[Either[LocalAnon, Name]]
   private given Order[CompareRel] = Order.by {
     case CompareRel.Eq  => 0
     case CompareRel.Ne  => 1
@@ -1005,7 +1002,7 @@ object BoolExpr {
           0
 
         case (LetBool(argL, exprL, inL), LetBool(argR, exprR, inR)) =>
-          val c1 = Order[Either[LocalAnon, Bindable]].compare(argL, argR)
+          val c1 = Order[Either[LocalAnon, Name]].compare(argL, argR)
           if (c1 != 0) c1
           else {
             val c2 = Order[Expr[A]].compare(exprL, exprR)
@@ -1023,7 +1020,7 @@ object BoolExpr {
       }
   }
 
-  def referencesBindable[A](boolExpr: BoolExpr[A], target: Bindable): Boolean = {
+  def referencesName[A](boolExpr: BoolExpr[A], target: Name): Boolean = {
     def checkBool(boolExpr: BoolExpr[A]): Boolean =
       loopBool(boolExpr)
 
@@ -1031,20 +1028,20 @@ object BoolExpr {
     def loopBool(boolExpr: BoolExpr[A]): Boolean =
       boolExpr match {
         case Compare(_, left, _, right) =>
-          Expr.referencesBindable(left, target) ||
-            Expr.referencesBindable(right, target)
+          Expr.referencesName(left, target) ||
+            Expr.referencesName(right, target)
         case EqualsNat(expr, _) =>
-          Expr.referencesBindable(expr, target)
+          Expr.referencesName(expr, target)
         case And(left, right) =>
           if (checkBool(left)) true
           else loopBool(right)
         case CheckVariantSet(expr, _, _, _) =>
-          Expr.referencesBindable(expr, target)
-        case s: StringTest[A] => s.inputs.exists(Expr.referencesBindable(_, target))
+          Expr.referencesName(expr, target)
+        case s: StringTest[A] => s.inputs.exists(Expr.referencesName(_, target))
         case SetMut(_, value) =>
-          Expr.referencesBindable(value, target)
+          Expr.referencesName(value, target)
         case LetBool(arg, value, in) =>
-          if (Expr.referencesBindable(value, target)) true
+          if (Expr.referencesName(value, target)) true
           else
             arg match {
               case Right(name) if name == target => false
@@ -1097,11 +1094,11 @@ object BoolExpr {
 
   def usesBinding[A](
       boolExpr: BoolExpr[A],
-      arg: Either[LocalAnon, Bindable]
+      arg: Either[LocalAnon, Name]
   ): Boolean =
     arg match {
       case Right(name) =>
-        referencesBindable(boolExpr, name)
+        referencesName(boolExpr, name)
       case Left(LocalAnon(id)) =>
         referencesLocalAnon(boolExpr, id)
     }
@@ -1178,7 +1175,7 @@ object CheckVariantSet {
 case class SetMut[+A](target: LocalAnonMut, expr: Expr[A]) extends BoolExpr[A]
 case object TrueConst extends BoolExpr[Nothing]
 case class LetBool[+A](
-    arg: Either[LocalAnon, Bindable],
+    arg: Either[LocalAnon, Name],
     expr: Expr[A],
     in: BoolExpr[A]
 ) extends BoolExpr[A]

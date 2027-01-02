@@ -125,8 +125,8 @@ object MatchlessEdn {
   def exprDoc[A: Origin](expr: Expr[A]): Doc = exprCodec[A].toDoc(expr)
   def boolDoc[A: Origin](expr: BoolExpr[A]): Doc = boolCodec[A].toDoc(expr)
 
-  private[bosatsu] def bindable(name: dev.bosatsu.Identifier.Bindable): Edn =
-    MatchlessEncoder.bindable(name)
+  private[bosatsu] def nameKey(name: Name): Edn =
+    MatchlessEncoder.nameKey(name)
 
   /** For opaque origins keep one slot per occurrence. No equality or
     * serialization of user values is required.

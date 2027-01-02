@@ -3,7 +3,6 @@ package dev.bosatsu.matchless
 import cats.Eval
 import cats.data.NonEmptyList
 import cats.syntax.all.*
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.{PackageName, StackSafe}
 import scala.collection.mutable
 
@@ -12,7 +11,7 @@ import scala.collection.mutable
   * also handles products, loops and the callee's return convention.
   */
 object SplitProducts {
-  type Binding = Either[LocalAnon, Bindable]
+  type Binding = Either[LocalAnon, Name]
   private type Ref = Local | LocalAnon | LocalAnonMut
 
   private[matchless] def ref(name: Binding): Local | LocalAnon =
@@ -137,7 +136,7 @@ object SplitProducts {
     conflicts.forall {
       // The continuation can bind the same name again. Only a free
       // reference to the outer name would be captured by the move.
-      case Local(n) => StackSafe.onStackOverflow(!Expr.referencesBindable(in, n))(false)
+      case Local(n) => StackSafe.onStackOverflow(!Expr.referencesName(in, n))(false)
       case _        => false
     }
   }
@@ -188,7 +187,7 @@ object SplitProducts {
     val result: Option[Result[A]] = SplitProducts.result(expr)
 
     def directCalls[B](
-        resolve: (A, PackageName, Bindable) => Option[(B, Result[A])]
+        resolve: (A, PackageName, Name) => Option[(B, Result[A])]
     ): Map[Binding, B] =
       calls.flatMap { case (id, Call(Global(k, p, b), arity, size)) =>
         resolve(k, p, b).collect {

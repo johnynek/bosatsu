@@ -1,7 +1,7 @@
 package example.backend
 
 import cats.data.NonEmptyList
-import dev.bosatsu.{CompileOptions, Identifier, LocationMap, Package, PackageMap, Par, Parser}
+import dev.bosatsu.{CompileOptions, LocationMap, Package, PackageMap, Par, Parser}
 import dev.bosatsu.IorMethods.*
 import dev.bosatsu.codegen.CompilationSource
 import dev.bosatsu.matchless.*
@@ -31,7 +31,7 @@ class MatchlessPlanningPublicApiTest extends munit.FunSuite {
     """
     assertEquals(
       StringWindow.unapply(window),
-      Some(StringWindow.Plan(Local(Identifier.Name("s")), "p", "a", "b", None, None))
+      Some(StringWindow.Plan(Local(Name.parse("s").get), "p", "a", "b", None, None))
     )
   }
 
@@ -192,7 +192,7 @@ def down(n: Int) -> Int:
         CompileOptions.Default
       ).strictToValidated.fold(errors => fail(errors.toList.mkString("\n")), identity)
       val definitions = CompilationSource.namespace(packages).compiled(())(pack.name).toMap
-      def plan(name: String) = SplitProducts.plan(definitions(Identifier.Name(name)))
+      def plan(name: String) = SplitProducts.plan(definitions(Name.parse(name).get))
       assertEquals(plan("pair").result.map(_.fields.length), Some(2))
       plan("count").expr match {
         case Lambda(_, _, _, StringLoop(fold)) =>

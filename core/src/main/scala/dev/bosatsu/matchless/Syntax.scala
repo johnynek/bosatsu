@@ -2,7 +2,6 @@ package dev.bosatsu.matchless
 
 import cats.data.NonEmptyList
 import dev.bosatsu.edn.{Edn, EdnCodec}
-import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.rankn.DataRepr
 import dev.bosatsu.{Identifier, Lit, PackageName, library}
 import scala.collection.mutable
@@ -184,7 +183,7 @@ object Syntax {
   }
 
   private def placeholder(slot: Slot): Global[Slot] =
-    Global(slot, PackageName.PredefName, Identifier.Name("splice"))
+    Global(slot, PackageName.PredefName, Name.fromBindable(Identifier.Name("splice")))
 
   private def interpolate[B, T: Type](sc: Q[StringContext], args: Q[Seq[Node]])(
       read: (MatchlessDecoder[Slot], Edn) => cats.Eval[B]
@@ -318,16 +317,12 @@ object Syntax {
     }
   }
 
-  private def name(b: Bindable)(using Quotes): Q[Bindable] = b match {
-    case Identifier.Name(s)       => '{ Identifier.Name(${ Q(s) }) }
-    case Identifier.Operator(s)   => '{ Identifier.Operator(${ Q(s) }) }
-    case Identifier.Backticked(s) => '{ Identifier.Backticked(${ Q(s) }) }
-    case Identifier.Synthetic(s)  => '{ Identifier.Synthetic(${ Q(s) }) }
-  }
+  private def name(b: Name)(using Quotes): Q[Name] =
+    '{ Name.parse(${ Q(b.asString) }).get }
 
   private def binder(
-      b: Either[LocalAnon, Bindable]
-  )(using Quotes): Q[Either[LocalAnon, Bindable]] =
+      b: Either[LocalAnon, Name]
+  )(using Quotes): Q[Either[LocalAnon, Name]] =
     b match {
       case Left(LocalAnon(id)) => '{ Left(LocalAnon(${ Q(id) })) }
       case Right(b)            => '{ Right(${ name(b) }) }
