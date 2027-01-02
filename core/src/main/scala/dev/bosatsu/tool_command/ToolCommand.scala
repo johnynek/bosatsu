@@ -24,8 +24,7 @@ object ToolCommand {
         InspectLibraryCommand.opts(platformIO) ::
         LockCommand.opts(platformIO) ::
         EmitCCommand.opts(platformIO) ::
-        EmitBundleCommand.opts(platformIO) ::
-        BundleCommand.opts(platformIO, evalPassthroughArgs) ::
+        BundleCommand.opts(platformIO, commonOpts, evalPassthroughArgs) ::
         RenderJsonCommand.opts(platformIO) ::
         TestCommand.opts(platformIO, commonOpts) ::
         TranspileCommand.opts(platformIO, commonOpts) ::

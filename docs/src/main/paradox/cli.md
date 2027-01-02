@@ -108,26 +108,38 @@ release artifact after committing the source.
 
 ## Write a Matchless bundle
 
-Use a bundle to run Bosatsu in a host that supplies its own externals.
-The first command reads the library configuration. The second compiles
-explicit source files.
+A Matchless bundle contains the code needed by its recorded mains and tests.
+You can run it with the interpreter or embed it in another host.
+Choose the writer that matches your inputs.
+
+| Command | Inputs |
+| --- | --- |
+| `bundle` | A library and its configuration |
+| `tool bundle build` | Explicit sources, optional compiled includes and dependencies |
+| `tool bundle emit` | A [graph of compiled groups and libraries](build_tools.html#emit-a-matchless-bundle-from-compiled-groups) |
+
+All three writers take `--output FILE` or `-o FILE`. Choose a path separate
+from the inputs, including through symlinks. The following commands
+select the same value from a library and from source files.
 
 ```sh
 ./bosatsu bundle --main MyLib/Delivery::quote -o delivery.edn
-./bosatsu tool transpile --input_dir src/MyLib matchless --main MyLib/Delivery::quote -o delivery.edn
+./bosatsu tool bundle build --input_dir src/MyLib --main MyLib/Delivery::quote -o delivery.edn
 ```
 
-By default both commands discover `Test` and `ProgTest` values. The library command
-selects tests from the root library. The file command selects tests from
-the source inputs, as `tool test` does. Packages supplied by `--include`
-and library dependencies can provide code without adding tests.
-Use `--no-tests` to omit all tests.
+By default the writers discover `Test` and `ProgTest` values. The library
+command searches the root library. `tool bundle build` searches the source
+inputs, as `tool test` does. Packages supplied by `--include` and library
+dependencies can provide code without adding tests. `tool bundle emit`
+searches the compiled groups named by `--root-bundle`. Use `--no-tests`
+to omit all tests.
 
-Repeat `--main` to select several values. As with
-`eval`, a package selects its final value and `Pkg::name` selects an
-export, the selected test or the final value. Without `--main` or main types, `bundle`
-uses the library's `default_main` if set. The file command has no default
-main. Use `--output` (or `-o`) to name the file.
+Repeat `--main` to select several values. With `bundle` and `tool bundle build`,
+a package selects its final value, as in `eval`. Use `Pkg::name` to select an
+export, a selected test or the final value. `tool bundle emit` requires
+`Pkg::name` for each named main and accepts only exports from library roots.
+Only the library command uses `default_main`, and only when no mains or
+main types are specified.
 
 All bundle commands use the same encoding rules for the bundle file.
 A `.json` suffix selects the JSON projection used by `show`. A `.edn`
@@ -180,9 +192,10 @@ once, then let the interpreter read the file.
 ./bosatsu tool bundle test --input delivery.edn --value MyLib/Delivery::test
 ```
 
-`tool bundle` reads one file from any of the bundle writers. The interpreter
-needs no source files, build graph, library configuration or cache. Outside a project you can invoke the
-compiler directly, for example `java -jar bosatsu.jar tool bundle list --input delivery.edn`.
+`list`, `run` and `test` each read one file from any bundle writer. The
+interpreter needs no source files, build graph, library configuration or
+cache. Outside a project you can invoke the compiler directly, for example
+`java -jar bosatsu.jar tool bundle list --input delivery.edn`.
 Only run trusted bundles. Their programs and tests have access to the
 interpreter's host functions, including files and processes.
 
@@ -256,9 +269,11 @@ compilation sequence. Entries marked **main** are newer than 0.0.71.
 - `tool deps` emits a package dependency graph.
 - `tool doc` generates Markdown API pages.
 - `tool json` supports `write`, `apply` and `traverse` on explicit inputs.
+- `tool bundle` (**main**) [writes a Matchless bundle](#write-a-matchless-bundle)
+  with `build` or `emit`. Use `list`, `run` and `test` to
+  [work with a written bundle](#run-a-matchless-bundle).
 - `tool transpile` translates sources to [Python](transpile_python.html)
-  or C, or [writes a Matchless bundle](#write-a-matchless-bundle). Put
-  input options before `python`, `c` or `matchless` and output options after it.
+  or C. Put input options before `python` or `c` and output options after it.
 
 ### Compile a build graph
 
@@ -266,13 +281,7 @@ compilation sequence. Entries marked **main** are newer than 0.0.71.
 - `tool validate-graph` checks package groups and imported library scopes.
 - `tool compile-packages` compiles a group and writes its interface.
 - `tool emit-c` emits C from compiled packages.
-- `tool emit-bundle` (**main**) writes a [Matchless bundle](#write-a-matchless-bundle)
-  from a declared implementation graph. Pass `--manifest`, one or more
-  `--root-bundle FILE` or `--root-library NAME@VERSION` options and `--out FILE`.
-  Each `--root-bundle` is a compiled implementation group from `tool compile-packages`.
-  Use `--main Package::binding` for named mains. Library roots supply exports
-  only. Group roots support discovery with `--main-type`, `--test-type` and
-  `--no-tests`. The [bundle encoding rules](#write-a-matchless-bundle) apply here too.
+- `tool bundle emit` (**main**) [writes a Matchless bundle from compiled groups](build_tools.html#emit-a-matchless-bundle-from-compiled-groups).
 - `tool render-json` (**main**) renders JSON from compiled packages.
 - `tool assemble` builds a library from compiled packages and explicit dependencies.
 - `tool extract-iface` extracts an interface-only `.bosatsu_ifacelib`.

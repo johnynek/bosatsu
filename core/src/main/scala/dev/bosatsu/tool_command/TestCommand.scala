@@ -54,6 +54,7 @@ object TestCommand {
               CompileOptions.Default,
               "test",
               testPacks,
+              outputs = Nil,
               errColor
             )
             testPackIdents <- testPacks.traverse(_.getMain(nameMap)(platformIO))

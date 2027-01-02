@@ -5,17 +5,22 @@ import cats.syntax.all.*
 import com.monovore.decline.Opts
 import dev.bosatsu.{EntryPoints, Json, PackageName, PlatformIO, Predef}
 import dev.bosatsu.LocationMap.Colorize
+import dev.bosatsu.codegen.MatchlessTranspiler
 import dev.bosatsu.matchless.Bundle
 import dev.bosatsu.matchless.Bundle.{Address, Entry, Selector}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.tool.{BundleFile, CliException, ExitCode, MainIdentifier, Output, ShowEdn, ShowSelection}
+import dev.bosatsu.tool.{BundleFile, CliException, CommonOpts, ExitCode, MainIdentifier, Output, ShowEdn, ShowSelection}
 import org.typelevel.paiges.Doc
 import scala.util.control.NonFatal
 
 private[bosatsu] object BundleCommand {
   private type Action = Bundle => Either[String, Output[Nothing]]
 
-  def opts[F[_], P](platform: PlatformIO[F, P], passthrough: List[String]): Opts[F[Output[P]]] = {
+  def opts[F[_], P](
+      platform: PlatformIO[F, P],
+      common: CommonOpts[F, P],
+      passthrough: List[String]
+  ): Opts[F[Output[P]]] = {
     import MainIdentifier.argument
     import ShowSelection.valueArgument
     import platform.{moduleIOMonad, pathArg, showPath}
@@ -37,6 +42,13 @@ private[bosatsu] object BundleCommand {
           }
         }
       }
+
+    val build = Opts.subcommand("build", "compile explicit sources into a Matchless bundle") {
+      val target = MatchlessTranspiler.arguments(platform).map(moduleIOMonad.pure(_))
+      TranspileCommand.fromSources(platform, common, "bundle build", target)(_.entries, _.output :: Nil) {
+        (args, packs, inputs) => MatchlessTranspiler.renderFiles(packs, inputs.map(_._2), args)
+      }
+    }
 
     val listOpts = Opts.flag("output-json", "print the entry list as JSON").orFalse.map { json =>
       (bundle: Bundle) => Right(list(bundle, json))
@@ -66,8 +78,9 @@ private[bosatsu] object BundleCommand {
         }, color, quiet)
       }
     }
-    Opts.subcommand("bundle", "inspect or execute a written Matchless bundle") {
-      command("list", "list mains and tests without running them", listOpts)
+    Opts.subcommand("bundle", "write, inspect or execute a Matchless bundle") {
+      build.orElse(EmitBundleCommand.opts(platform))
+        .orElse(command("list", "list mains and tests without running them", listOpts))
         .orElse(command("run", "run a Bosatsu/Prog::Main and return its exit code", runOpts))
         .orElse(command("test", "run all or selected bundle tests", testOpts))
     }

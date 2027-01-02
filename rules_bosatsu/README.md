@@ -268,10 +268,11 @@ to cap each compatible worker pool at one JVM.
 
 Use `bosatsu_bundle` to give a host program or test one file containing the
 selected Bosatsu entry points and the implementations they reach. Register
-the compiler toolchain with a jar that supports `tool emit-bundle`. Only
-graphs that use the toolchain core need its release manifest. The host
-supplies the external functions and test runners. The rule needs no C
-toolchain or runtime.
+the compiler toolchain with a jar that supports `tool bundle emit`.
+The rule supplies the graph, roots and output path through the worker's
+`emit-bundle` operation. Only graphs that use the toolchain core need
+its release manifest. The host supplies the external functions and test
+runners. The rule needs no C toolchain or runtime.
 
 ```starlark
 load("@rules_bosatsu//:defs.bzl", "bosatsu_bundle")

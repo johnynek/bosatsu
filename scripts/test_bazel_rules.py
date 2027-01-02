@@ -1744,15 +1744,30 @@ def bundle_cases(bazel: Bazel, candidate: Path, candidate_sha256: str) -> None:
         if strategy == "worker":
             flags += [f"--worker_max_instances={BOSATSU}=1", "--worker_sandboxing"]
         log = ws.root.parent / "execution.json"
-        ws.build("//imports:app_bundle", "//imports:mains_only", *flags, f"--execution_log_json_file={log}")
+        ws.build("//imports:app_bundle", "//imports:mains_only", "//imports:checks_only",
+                 *flags, f"--execution_log_json_file={log}")
         spawns = [s for s in json_objects(log.read_text()) if action_kind(s) == BUNDLE]
-        check(len(spawns) == 2 and all(("worker" in s.get("runner", "")) == (strategy == "worker") for s in spawns),
-              f"expected two {strategy} bundle actions, got {[s.get('runner') for s in spawns]}")
+        check(len(spawns) == 3 and all(("worker" in s.get("runner", "")) == (strategy == "worker") for s in spawns),
+              f"expected three {strategy} bundle actions, got {[s.get('runner') for s in spawns]}")
         check(not list(ws.output_base.glob("external/*+local_config_cc")), "a bundle configured a C toolchain")
         out = ws.root / "bazel-bin" / "imports"
         edn = (out / "app_bundle.bundle.edn").read_bytes()
         projected = (out / "mains_only.bundle.json").read_bytes()
-        results[strategy] = (edn, projected)
+        checks = out / "checks_only.bundle.edn"
+        results[strategy] = (edn, projected, checks.read_bytes())
+
+        # Consume the artifacts outside the Bazel workspace. Only the CLI
+        # reads these files, with no source, manifest or worker arguments.
+        cli = ["java", "-jar", str(candidate), "tool", "bundle"]
+        listed = subprocess.run([*cli, "list", "--input", str(out / "mains_only.bundle.json"), "--output-json"],
+                                cwd=bazel.work, capture_output=True, text=True)
+        check(listed.returncode == 0, f"could not list the {strategy} bundle: {listed.stderr}")
+        check([m["value"] for m in json.loads(listed.stdout)["mains"]] == ["Demo/Jobs::boxed", "Demo/Other::nightly"],
+              f"unexpected {strategy} bundle entries: {listed.stdout}")
+        ran = subprocess.run([*cli, "test", "--input", str(checks), "--quiet", "--color", "none"],
+                             cwd=bazel.work, capture_output=True, text=True)
+        check(ran.returncode == 0 and "1 test, 1 passed 0 failed" in ran.stdout,
+              f"failed to run the {strategy} bundle: {ran.stdout}{ran.stderr}")
         text = " ".join(edn.decode().split())
         for form in ('(test "Demo/Jobs" "Demo/Jobs" checks', '(test "Demo/Other" "Demo/Other" checks',
                      '(main "Demo/Jobs" "Demo/Jobs" job)', '(main ["parser" "1.0.0"] "Parser" parse_score)',

@@ -52,7 +52,7 @@ sbt "cli/Test/runMain dev.bosatsu.matchless.MatchlessConformance bosatsu.jar tar
 
 Replace `bosatsu.jar` with the path to the compiler jar. The
 [generator](../../cli/src/test/scala/dev/bosatsu/matchless/MatchlessConformance.scala)
-invokes that jar's `tool transpile … matchless`, parses the resulting
+invokes that jar's `tool bundle build`, parses the resulting
 file with an independent EDN reader and the compiler's decoder, and
 evaluates the serialized definitions with the [bundle reader](../../core/src/main/scala/dev/bosatsu/matchless/Bundle.scala)
 used by `tool bundle`.

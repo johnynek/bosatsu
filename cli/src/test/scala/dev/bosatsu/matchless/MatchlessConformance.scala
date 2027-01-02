@@ -84,8 +84,8 @@ object MatchlessConformance extends munit.Assertions {
     val out = Files.createTempFile("matchless-", ".edn")
     try {
       val java = Paths.get(sys.props("java.home"), "bin", "java")
-      val command = List(java.toString, "-jar", jar.toString, "tool", "transpile") :::
-        corpus.inputs ::: List("matchless", "-o", out.toString)
+      val command = List(java.toString, "-jar", jar.toString, "tool", "bundle", "build") :::
+        corpus.inputs ::: List("--output", out.toString)
       val status = new ProcessBuilder(command*).inheritIO().start().waitFor()
       assertEquals(status, 0, corpus.file)
 

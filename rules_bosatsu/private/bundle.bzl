@@ -38,10 +38,8 @@ def _bosatsu_bundle_impl(ctx):
         args.add("--no-tests")
     elif ctx.attr.test_types != _STANDARD_TESTS:
         args.add_all(ctx.attr.test_types, before_each = "--test-type")
-    if ctx.attr.json:
-        args.add("--json")
     out = ctx.actions.declare_file(ctx.label.name + (".bundle.json" if ctx.attr.json else ".bundle.edn"))
-    args.add("--out", out)
+    args.add("--output", out)
     run_bosatsu_tool(
         ctx,
         args = args,

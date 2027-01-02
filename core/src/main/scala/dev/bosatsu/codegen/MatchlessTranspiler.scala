@@ -46,7 +46,7 @@ object MatchlessTranspiler extends Transpiler {
     Parser.argFromParser(Type.fullyResolvedParser, "type", "entry type",
       "Use a fully qualified type, such as Bosatsu/Predef::Test.")
 
-  private[bosatsu] val types: Opts[EntryPoints] = {
+  private val types: Opts[EntryPoints] = {
     val tests = Opts.options[Type]("test-type", "test runner input type, in priority order")
       .map(_.toList)
       .orElse(Opts.flag("no-tests", "omit package tests from the bundle").as(List.empty[Type]))
@@ -59,19 +59,21 @@ object MatchlessTranspiler extends Transpiler {
 
   def arguments[F[_], P](platformIO: PlatformIO[F, P]): Opts[Arguments[F, P]] = {
     import MainIdentifier.argument
+    arguments(platformIO, Opts.options[(PackageName, Option[Bindable])]("main", MainIdentifier.help).orEmpty)
+  }
+
+  private[bosatsu] def arguments[F[_], P](
+      platformIO: PlatformIO[F, P],
+      mains: Opts[List[(PackageName, Option[Bindable])]]
+  ): Opts[Arguments[F, P]] = {
     import platformIO.pathArg
     (
-      Opts.options[(PackageName, Option[Bindable])]("main", MainIdentifier.help).orEmpty,
+      mains,
       types,
       BundleFile.fileType,
       Opts.option[P]("output", "file to write the Matchless bundle to", "o")
     ).mapN(Arguments(_, _, _, _, platformIO))
   }
-
-  def opts[F[_], P](plat: PlatformIO[F, P]): Opts[Arguments[F, P]] =
-    Opts.subcommand("matchless", "write a self-contained Matchless bundle")(
-      arguments(plat)
-    )
 
   // A flat file namespace includes dependencies. `sources` names the explicit
   // inputs, the only packages searched for tests and mains, as tool test does.

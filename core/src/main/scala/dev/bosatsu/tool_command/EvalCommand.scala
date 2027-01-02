@@ -63,6 +63,7 @@ object EvalCommand {
         CompileOptions.Default,
         commandName,
         mainPackage :: Nil,
+        outputs = Nil,
         errColor
       )
       (mainPackageName, value) <- mainPackage.getMain(names)(platformIO)

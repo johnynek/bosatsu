@@ -104,6 +104,43 @@ Pass dependency libraries with `--pub_dep` or `--priv_dep` and repeat
 Use the implementation bundle to discover private tests and main values.
 Omit `--json` for a compact text listing.
 
+## Emit a Matchless bundle from compiled groups
+
+Use `tool bundle emit` when a build system has already compiled the groups.
+For [explicit sources](cli.html#write-a-matchless-bundle), use `tool bundle build`.
+Both produce a self-contained file for the interpreter or an embedding host.
+
+For the two groups above, write the following version 2 implementation
+graph to `gen/graph.json`. Paths are relative to the working directory.
+
+```json
+{
+  "schema_version": 2,
+  "kind": "mixed",
+  "packages": ["gen/api.bosatsu_package", "gen/main.bosatsu_package"],
+  "dependency_context": "gen/deps.json",
+  "scope_maps": [],
+  "externals": []
+}
+```
+
+With no imported libraries, `gen/deps.json` contains
+`{"schema_version":1,"libraries":[]}`. Select the second group as the root.
+
+```sh
+./bosatsu tool bundle emit --manifest gen/graph.json \
+  --root-bundle gen/main.bosatsu_package --output gen/app.edn
+./bosatsu tool bundle list --input gen/app.edn
+```
+
+Repeat `--root-bundle FILE` to discover entries in more compiled groups.
+Other groups supply implementations only. Use `--main Package::binding`
+for each named main. A `--root-library NAME@VERSION` root supplies only
+explicitly named exports. The [runner and file encoding options](cli.html#write-a-matchless-bundle)
+apply to all writers. Bazel's
+[`bosatsu_bundle` rule](https://github.com/johnynek/bosatsu/blob/main/rules_bosatsu/README.md#building-a-matchless-bundle)
+prepares the graph and selects the roots for you.
+
 ## Emit C for tests from compiled groups
 
 To run tests defined inside a compiled group, list the group and its reachable

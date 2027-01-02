@@ -320,9 +320,9 @@ package's `:externals` then says so.
 
 ### Compiler work
 
-1. **A third `Transpiler`.** `tool transpile` chooses among transpilers, so
-   `tool transpile … matchless` uses the new one. The top-level `bundle`
-   command uses it for libraries and leaves `build` and `test` unchanged.
+1. **A shared Matchless `Transpiler`.** `tool bundle build` compiles explicit
+   sources and `tool bundle emit` reads compiled implementation graphs. The
+   top-level `bundle` command uses the same writer for libraries.
 2. **Share the package encoder.** `encodeMatchlessPackage` in
    [ShowEdn](../../core/src/main/scala/dev/bosatsu/tool/ShowEdn.scala)
    writes the same `MatchlessPackage` value for both commands. Each body
@@ -542,11 +542,10 @@ For the target above, the origins would be these.
 
 In the compiler:
 
-1. **A worker operation.** Add `emit-bundle` beside `emit-c` and
-   `render-json` in `BazelWorker.Operation`. Its options follow
-   `render-json`: `--manifest`, `--implementation-labels`, `--root-bundle`
-   and `--root-library`, here repeatable, then the options under
-   [tests and mains](#tests-and-mains) and `--out`.
+1. **A worker operation.** The worker dispatches `emit-bundle` to
+   `tool bundle emit`. It takes `--manifest`, optional `--implementation-labels`,
+   repeatable `--root-bundle` and `--root-library`, the options under
+   [tests and mains](#tests-and-mains) and `--output`.
 2. **An origin spelling for these scopes.** `show` never reads such a graph,
    so `MixedScopeKey` has no `MatchlessEdn.Origin`. Add the three spellings
    above.

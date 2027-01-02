@@ -10,7 +10,7 @@ import java.util.Base64
 
 /** The file operations available through Bazel's worker entry point. */
 object BazelWorker {
-  enum Operation(val commandName: String) {
+  enum Operation(val commandName: String) derives CanEqual {
     case GenerateProtobuf extends Operation("generate-protobuf")
     case Headers extends Operation("headers")
     case CompilePackages extends Operation("compile-packages")
@@ -20,6 +20,14 @@ object BazelWorker {
     case EmitC extends Operation("emit-c")
     case EmitBundle extends Operation("emit-bundle")
     case RenderJson extends Operation("render-json")
+
+    // The worker protocol names one operation per request, even when
+    // the corresponding tool command has a subcommand.
+    private[bosatsu] def toolArguments(args: List[String]): List[String] =
+      this match {
+        case EmitBundle => "bundle" :: "emit" :: args
+        case _          => commandName :: args
+      }
   }
 
   object Operation {

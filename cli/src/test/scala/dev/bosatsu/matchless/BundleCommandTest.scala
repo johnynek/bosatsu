@@ -37,7 +37,7 @@ class BundleCommandTest extends munit.FunSuite {
 
   private def emit(path: String, flags: String*): String = {
     val inputs = sources.flatMap((file, _) => List("--input", file.toList.head))
-    val cmd = List("tool", "transpile") ::: inputs ::: List("matchless", "-o", path) ::: flags.toList
+    val cmd = List("tool", "bundle", "build") ::: inputs ::: List("--output", path) ::: flags.toList
     main.runWith(sources, Nil, Nil)(cmd).fold(throw _, identity) match {
       case Output.TranspileOut(List((_, doc))) => doc.render(100)
       case _ => fail("expected a single bundle")
@@ -64,6 +64,19 @@ class BundleCommandTest extends munit.FunSuite {
     }
 
   private lazy val app = emit("app.edn", "--main", "Demo/App::launch")
+
+  test("build rejects output paths shared with sources, includes or dependencies") {
+    val file = "Demo.bosatsu"
+    val files = List(Chain(file) -> "package Demo\nmain = 1\n")
+    List("--input", "--include", "--pub_dep", "--priv_dep").foreach { flag =>
+      val args = List("tool", "bundle", "build", flag, file, "-o", file)
+      main.runWith(files, Nil, Nil)(args) match {
+        case Left(CliException.Basic(msg, ExitCode.Error)) =>
+          assert(msg.contains("refers to runtime input"), clues(flag, msg))
+        case _ => fail(s"expected a collision with $flag")
+      }
+    }
+  }
 
   test("a named alias of Main records the standard runner without discovering other mains") {
     assertEquals(exit("app.edn", app), ExitCode.Other(23))

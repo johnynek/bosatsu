@@ -41,7 +41,7 @@ class MatchlessBundleTest extends munit.FunSuite {
 
   private def command(source: String, cmd: String, options: String*) =
     main.runWith(List(Chain("Demo.bosatsu") -> source), Nil, Nil)(
-      List("tool", cmd, "--input", "Demo.bosatsu") ::: options.toList
+      List("tool", cmd) ::: options.toList ::: List("--input", "Demo.bosatsu")
     )
 
   private def checked(source: String): List[Package.Compiled] =
@@ -51,7 +51,7 @@ class MatchlessBundleTest extends munit.FunSuite {
     }
 
   private def emit(source: String, options: String*) =
-    command(source, "transpile", (List("matchless", "-o", "app.edn") ++ options)*)
+    command(source, "bundle", (List("build", "-o", "app.edn") ++ options)*)
       .fold(throw _, identity) match {
       case Output.TranspileOut(List((path, doc))) =>
         assertEquals(path, Chain("app.edn"))
@@ -205,8 +205,8 @@ class MatchlessBundleTest extends munit.FunSuite {
       List(Chain("dep.bosatsu_package") -> checked(dep)),
       Nil
     )(List(
-      "tool", "transpile", "--input", "App.bosatsu", "--include", "dep.bosatsu_package",
-      "matchless", "--main", "App::`answer`", "-o", "app.edn"
+      "tool", "bundle", "build", "--input", "App.bosatsu", "--include", "dep.bosatsu_package",
+      "--main", "App::`answer`", "-o", "app.edn"
     ))
     val text = output.fold(throw _, identity) match {
       case Output.TranspileOut(List((_, doc))) => doc.render(100)
@@ -239,10 +239,10 @@ class MatchlessBundleTest extends munit.FunSuite {
     assert(PackageMap.fromIterable(root).topoSort.isSuccess)
     def run(cmd: String, options: String*) =
       main.runWith(Nil, List(Chain("root.bosatsu_package") -> root), Nil)(
-        List("tool", cmd, "--include", "root.bosatsu_package") ::: options.toList
+        List("tool", cmd) ::: options.toList ::: List("--include", "root.bosatsu_package")
       ).fold(throw _, identity)
 
-    val data = run("transpile", "matchless", "--main", "Root", "-o", "root.edn") match {
+    val data = run("bundle", "build", "--main", "Root", "-o", "root.edn") match {
       case Output.TranspileOut(List((_, doc))) => parse(doc.render(80))
       case _ => fail("expected a bundle")
     }
@@ -301,7 +301,7 @@ class MatchlessBundleTest extends munit.FunSuite {
         |external `a/b`: Int
         |nil = `a/b`
         |""".stripMargin
-    val output = command(source, "transpile", "matchless", "--main", "Demo::nil",
+    val output = command(source, "bundle", "build", "--main", "Demo::nil",
       "--main", "Demo::`a/b`", "-o", "app.edn")
     val text = output.fold(throw _, identity) match {
       case Output.TranspileOut(List((_, doc))) => doc.render(60)
@@ -358,8 +358,8 @@ class MatchlessBundleTest extends munit.FunSuite {
     val alias = "package Alias\nexport Count\ntype Count = Int\n"
     def compile(src: String) = main.runWith(
       List(Chain("Demo.bosatsu") -> src, Chain("Alias.bosatsu") -> alias), Nil, Nil
-    )(List("tool", "transpile", "--input", "Demo.bosatsu", "--input", "Alias.bosatsu",
-      "matchless", "-o", "out.edn", "--main-type", "Alias::Count"))
+    )(List("tool", "bundle", "build", "--input", "Demo.bosatsu", "--input", "Alias.bosatsu",
+      "-o", "out.edn", "--main-type", "Alias::Count"))
     val source = "package Demo\nmain = 42\nlast = \"other\"\n"
     compile(source).fold(throw _, identity) match {
       case Output.TranspileOut(List((_, doc))) =>
@@ -388,7 +388,7 @@ class MatchlessBundleTest extends munit.FunSuite {
 
   test("entry types must be visible, closed and well-kinded and a named main must fit") {
     def rejected(why: String, args: String*): Unit = {
-      val result = command(demo, "transpile", (List("matchless", "-o", "app.edn") ++ args)*)
+      val result = command(demo, "bundle", (List("build", "-o", "app.edn") ++ args)*)
       assert(result.left.exists(_.getMessage.contains(why)), result)
     }
     rejected("unknown type", "--main-type", "Missing::Work")
@@ -396,7 +396,7 @@ class MatchlessBundleTest extends munit.FunSuite {
     rejected("closed type", "--main-type", "?0")
     rejected("closed type", "--test-type", "Bosatsu/Predef::List[$x$1]")
     rejected("closed type", "--main-type", "Bosatsu/Predef::List[?e1]")
-    val typo = command(jobs, "transpile", "matchless", "--main-type", "Demo::Wrok", "-o", "app.edn")
+    val typo = command(jobs, "bundle", "build", "--main-type", "Demo::Wrok", "-o", "app.edn")
     assert(typo.left.exists(_.getMessage.contains("unknown type Demo::Wrok")), typo)
     rejected("expected kind", "--main-type", "Bosatsu/Predef::List")
     rejected("invalid type application", "--main-type", "Bosatsu/Predef::Int[Bosatsu/Predef::Int]")
@@ -406,14 +406,14 @@ class MatchlessBundleTest extends munit.FunSuite {
 
   test("a plain test after a custom runner is an error") {
     val src = jobs.replace("last = \"other\"", "last = Assertion(True, \"after\")")
-    val result = command(src, "transpile", "matchless", "--test-type", anyWork,
+    val result = command(src, "bundle", "build", "--test-type", anyWork,
       "--test-type", "Bosatsu/Predef::Test", "-o", "app.edn")
     assert(result.left.exists(_.getMessage.contains("after")), result)
   }
 
   test("invalid mains fail before writing a bundle") {
     List("Missing", "Demo::missing").foreach { arg =>
-      val result = command(demo, "transpile", "matchless", "--main", arg, "-o", "app.edn")
+      val result = command(demo, "bundle", "build", "--main", arg, "-o", "app.edn")
       assert(result.left.exists(_.getMessage.contains(arg)), result)
     }
   }
