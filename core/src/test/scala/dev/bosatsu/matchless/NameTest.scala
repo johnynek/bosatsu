@@ -57,8 +57,11 @@ class NameTest extends munit.ScalaCheckSuite {
   }
 
   property("fresh local names remain literal keys with string ordering and hashing") {
-    forAll(sourceName, sourceName, Gen.posNum[Long]) { (source, other, index) =>
-      val fresh = Name.fromBindable(source).withSuffix(index)
+    forAll(sourceName, sourceName, Arbitrary.arbitrary[Long]) { (source, other, index) =>
+      val stem = Name.fromBindable(source)
+      val fresh = stem.withSuffix(index)
+      assertEquals(fresh.splitSuffix, Some((stem, index)))
+      assertEquals(fresh.nextSuffix, stem.withSuffix(index + 1L))
       val key = Name.fromBindable(other)
       assertEquals(Name.parse(fresh.asString), Some(fresh))
       assertEquals(Hash[Name].hash(fresh), Hash[String].hash(fresh.asString))
@@ -68,6 +71,36 @@ class NameTest extends munit.ScalaCheckSuite {
       )
       MatchlessEdnLaws.exact(MatchlessEdn.nameKey(fresh), ESymbol(fresh.asString))
     }
+  }
+
+  property("splitting and reattaching a suffix preserves the exact key") {
+    val keys = for {
+      source <- sourceName
+      tail <- Gen.oneOf(
+        Gen.numStr, Gen.alphaNumStr, Gen.const("0"), Gen.const("01"),
+        Gen.const("18446744073709551615"), Gen.const("18446744073709551616")
+      )
+    } yield TestName(Name.fromBindable(source).asString + "_" + tail)
+    forAll(keys) { key =>
+      key.splitSuffix match {
+        case Some((stem, index)) => assertEquals(stem.withSuffix(index), key)
+        case None                => assertEquals(key.nextSuffix, key.withSuffix(1L))
+      }
+    }
+  }
+
+  test("suffixes use the unsigned Long range and require a valid stem") {
+    val x = TestName("x")
+    List("x", "_1", "__1", "nil_1", "x_", "x_01", "x_1a", "x_18446744073709551616")
+      .foreach { text =>
+        val name = TestName(text)
+        assertEquals(name.splitSuffix, None)
+        assertEquals(name.nextSuffix, name.withSuffix(1L))
+      }
+    assertEquals(x.withSuffix(0L).nextSuffix, TestName("x_1"))
+    assertEquals(x.withSuffix(Long.MaxValue).nextSuffix, TestName("x_9223372036854775808"))
+    assertEquals(x.withSuffix(-1L).splitSuffix, Some((x, -1L)))
+    assertEquals(x.withSuffix(-1L).nextSuffix, TestName("x_0"))
   }
 
   test("malformed and noncanonical keys do not decode") {

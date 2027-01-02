@@ -198,13 +198,23 @@ class BindersTest extends munit.ScalaCheckSuite {
     MatchlessEdnLaws.assertExpr(third, ml"(fn [x_4 y_3] [x_4 y_3])")
   }
 
-  test("only a canonical positive numeric suffix advances when a rename is needed") {
+  test("only canonical unsigned suffixes advance when a rename is needed") {
     val input = ml"(fn [x_8 x_9 v_0 v_01 v_999999999999] [x_8 x_9 v_0 v_01 v_999999999999])"
     MatchlessEdnLaws.assertExpr(uniquify(input), input)
     val (copy, _) = freshen(input, Supply.empty)
     MatchlessEdnLaws.assertExpr(
       copy,
-      ml"(fn [x_10 x_11 v_0_1 v_01_1 v_999999999999_1] [x_10 x_11 v_0_1 v_01_1 v_999999999999_1])"
+      ml"(fn [x_10 x_11 v_1 v_01_1 v_1000000000000] [x_10 x_11 v_1 v_01_1 v_1000000000000])"
+    )
+  }
+
+  test("freshening skips reserved suffixes across the signed and unsigned limits") {
+    val input = ml"(fn [x_9223372036854775807 x y_18446744073709551615] [x y_18446744073709551615])"
+    val supply = Supply.empty.reserve(ml"[x_9223372036854775808 y_0]")
+    val (copy, _) = freshen(input, supply)
+    MatchlessEdnLaws.assertExpr(
+      copy,
+      ml"(fn [x_9223372036854775809 x_9223372036854775810 y_1] [x_9223372036854775810 y_1])"
     )
   }
 

@@ -209,27 +209,6 @@ object Binders {
     Analysis(bound, free, reused || free.exists(bound), error)
   }
 
-  // Copying a copy should give tree_2, not tree_1_1. Only advance a
-  // positive decimal suffix in the form we generate. Keep padded numbers
-  // and numbers too large for an Int as part of the original spelling.
-  private def nextName(n: Name): (Name, Long) = {
-    val text = n.asString
-    val i = text.lastIndexOf('_')
-    if (i <= 0) (n, 1L)
-    else {
-      val digits = text.substring(i + 1)
-      digits.toIntOption match {
-        case Some(k) if k > 0 && digits == k.toString =>
-          val base = text.substring(0, i)
-          Name.parse(base) match {
-            case Some(stem) => (stem, k.toLong + 1L)
-            case None       => (n, 1L)
-          }
-        case _ => (n, 1L)
-      }
-    }
-  }
-
   // Remember a separate suffix for each stem, so repeated copies of x
   // and y can both start at _1 without rescanning previous suffixes.
   // Anonymous IDs start at zero and skip occupied keys, even at Long limits.
@@ -254,8 +233,9 @@ object Binders {
     protected def name(n: Name): Name =
       if (keep(n)) n
       else {
-        val (stem, first) = nextName(n)
-        var suffix = nextSuffix.getOrElse(stem, 1L) max first
+        val (stem, first) = n.nextSuffixParts
+        val cached = nextSuffix.getOrElse(stem, first)
+        var suffix = if (java.lang.Long.compareUnsigned(cached, first) > 0) cached else first
         def candidate = stem.withSuffix(suffix)
         var fresh = candidate
         while (used(fresh)) {

@@ -80,5 +80,40 @@ object Name {
 
     private[matchless] def withSuffix(index: Long): Name =
       name + "_" + java.lang.Long.toUnsignedString(index)
+
+    /** Split only a suffix that withSuffix could have produced. Keep
+      * padded numbers and invalid stems (such as the "_" in "__1") intact.
+      */
+    private[matchless] def splitSuffix: Option[(Name, Long)] = {
+      val i = name.lastIndexOf('_')
+      val size = name.length - i - 1
+      if (i <= 0 || size == 0 || size > 20 || (size > 1 && name(i + 1) == '0')) None
+      else {
+        val digits = name.substring(i + 1)
+        if (!digits.forall(_.isDigit)) None
+        else {
+          // Only a 20-digit suffix can overflow an unsigned Long.
+          try {
+            val index = java.lang.Long.parseUnsignedLong(digits, 10)
+            parse(name.substring(0, i)).map(_ -> index)
+          } catch {
+            case _: NumberFormatException => None
+          }
+        }
+      }
+    }
+
+    // The binder supply needs both parts to skip already allocated suffixes
+    // without building and parsing the intermediate candidate.
+    private[matchless] def nextSuffixParts: (Name, Long) =
+      splitSuffix match {
+        case Some((stem, index)) => (stem, index + 1L)
+        case None                => (name, 1L)
+      }
+
+    private[matchless] def nextSuffix: Name = {
+      val (stem, index) = nextSuffixParts
+      stem.withSuffix(index)
+    }
   }
 }
