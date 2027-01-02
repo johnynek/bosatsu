@@ -423,6 +423,28 @@ class MatchlessBundleTest extends munit.FunSuite {
     }
   }
 
+  test("conformance rejects invalid binders and layouts even in an untaken branch") {
+    def link(body: String) =
+      BundleReader.link[Unit](parse(
+        s"""(bundle :format 1 :tests [] :mains [(main nil "Demo" answer)]
+           | :origins [(origin nil :packages [
+           |   (package :name "Demo" :defs [(def answer (if true 1 $body))])])])""".stripMargin
+      ), Externals.empty)
+
+    val invalid = List(
+      "(let [x 1 x 2] x)" -> "invalid binders",
+      "(let [%1 1] (let-mut [!1] %1))" -> "invalid binders",
+      "(fn [x] slot-0)" -> "invalid binders",
+      "(let [x [1 2]] (get-struct x 2 2))" -> "invalid struct projection",
+      "(let [x (enum 1 [0 2] 1 2)] (get-enum x 1 2 [0 2]))" -> "invalid enum projection",
+      "(make-enum 1 0 [0 2])" -> "inconsistent enum constructor"
+    )
+    invalid.foreach { case (body, message) =>
+      val error = intercept[munit.FailException](link(body))
+      assert(error.getMessage.contains(message), clues(body, error.getMessage))
+    }
+  }
+
   test("a package cycle is an error that names the packages on it") {
     val third = PackageName.parts("Third")
     val args = MatchlessTranspiler.Arguments(

@@ -1,0 +1,31 @@
+package Conformance/Smoke
+
+# No host primitives. Keep the captured value live across loop iterations.
+def remember(items: List[String]) -> List[Bool -> String]:
+  def go(rest, saved):
+    loop rest:
+      case []: saved
+      case [word, *tail]:
+        pick = enabled -> word if enabled else ""
+        go(tail, [pick, *saved])
+
+  go(items, [])
+
+def ends_in_wave(text: String) -> Bool:
+  match text:
+    case "start:${middle}$.{ch}": (middle, ch) matches ("λ", .'👋')
+    case _: False
+
+def check(items: List[String]) -> Test:
+  match remember(items):
+    case [last, first]:
+      TestSuite("closures", [
+        Assertion(first(True) matches "start:λ👋", "first capture"),
+        Assertion(last(False) matches "", "untaken branch"),
+        Assertion(last(True) matches "start:λ👋!", "last capture"),
+        Assertion(ends_in_wave(first(True)), "Unicode cursor"),
+        Assertion(ends_in_wave(last(True)) matches False, "exact end"),
+      ])
+    case _: Assertion(False, "two functions")
+
+tests = check(["start:λ👋", "start:λ👋!"])

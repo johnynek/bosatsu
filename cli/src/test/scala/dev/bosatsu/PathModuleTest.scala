@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path}
 import java.util.Comparator
 import dev.bosatsu.library.LibraryIdentity
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.matchless.{BundleReader, MatchlessEdnLaws}
+import dev.bosatsu.matchless.{BundleReader, MatchlessConformance, MatchlessEdnLaws}
 import dev.bosatsu.tool.{ExitCode => ToolExitCode, Output, ShowEdn}
 import scala.concurrent.duration._
 import scala.util.{Failure, Success, Try}
@@ -15,10 +15,7 @@ import cats.effect.unsafe.implicits.global
 class PathModuleTest extends munit.FunSuite {
   override def munitTimeout: Duration = 6.minutes
 
-  private val workspaceInputs = List(
-    "IO/Error", "Array", "Eval", "Lazy", "IO/Path", "Prog/Concurrent",
-    "IO/Handle", "IO/Time", "IO/System", "IO/Process", "IO/Random", "IO/Terminal", "IO/File", "Bytes", "IO/Std"
-  ).map(name => s"--input test_workspace/Bosatsu/$name.bosatsu").mkString(" ")
+  private val workspaceInputs = MatchlessConformance.extraInputs.mkString(" ")
 
   private def writeFile(path: Path, content: String): Unit = {
     Files.createDirectories(path.getParent)
@@ -669,37 +666,30 @@ class PathModuleTest extends munit.FunSuite {
     }
   }
 
-  test("test_workspace gives the same tests directly and through a Matchless bundle") {
-
-    val inputs = s"--input_dir test_workspace $workspaceInputs".split("\\s+").toList
-    val out = run(("tool" :: "test" :: inputs)*)
-    out match {
-      case Output.TestOutput(res, _, _) =>
-        val noTests = res.collect { case (pn, None) => pn }.toList
-        assertEquals(noTests, Nil)
-        val failures = res.collect {
-          case (pn, Some(t)) if t.value.failureCount > 0 => pn
+  List(MatchlessConformance.smoke, MatchlessConformance.workspace).foreach { corpus =>
+    test(s"${corpus.file} agrees with direct evaluation and Matchless show") {
+      val inputs = corpus.inputs
+      val direct = run(("tool" :: "test" :: inputs)*)
+      val cmd = List("tool", "transpile") ::: inputs ::: List("matchless", "-o", corpus.file)
+      val text = run(cmd*) match {
+        case Output.TranspileOut(List((_, doc))) => doc.render(100)
+        case other => fail(s"expected a single bundle: $other")
+      }
+      val verified = MatchlessConformance.verify(corpus, text, direct)
+      if (corpus.file == MatchlessConformance.smoke.file) {
+        assertEquals(verified.counts, Json.JObject(List("Conformance/Smoke" -> Json.JNumberStr("5"))))
+        // Constant folding all the probes would make the smoke test
+        // vacuous for a backend implementing closures or cursors.
+        List(":captures", "(while ", "(str/next?", "(str/slice").foreach { form =>
+          assert(text.contains(form), s"smoke bundle lost $form")
         }
-        assertEquals(failures, Nil)
-
-        val cmd = List("tool", "transpile") ::: inputs ::: List("matchless", "-o", "tests.edn")
-        val text = run(cmd*) match {
-          case Output.TranspileOut(List((_, doc))) => doc.render(100)
-          case other => fail(s"expected a single bundle: $other")
-        }
-        EdnInterop.checkOneForm(text)
-        val program = BundleReader.link[Unit](MatchlessEdnLaws.parse(text), Predef.evalExternals)
-        assertEquals(program.tests.keySet, res.map(_._1).toSet)
-        res.foreach { case (pn, expected) =>
-          assertEquals(program.tests(pn).value, expected.get.value, pn.asString)
-        }
-        val show = List("tool", "show") ::: inputs ::: List("--ir", "matchless")
-        run(show*) match {
-          case Output.ShowOutput(report, _) =>
-            program.checkToolShow(MatchlessEdnLaws.parse(ShowEdn.showDoc(report).render(100)))
-          case other => fail(s"expected Matchless show output: $other")
-        }
-      case other => fail(s"expected test output: $other")
+      }
+      val show = List("tool", "show") ::: inputs ::: List("--ir", "matchless")
+      run(show*) match {
+        case Output.ShowOutput(report, _) =>
+          verified.program.checkToolShow(MatchlessEdnLaws.parse(ShowEdn.showDoc(report).render(100)))
+        case other => fail(s"expected Matchless show output: $other")
+      }
     }
   }
 

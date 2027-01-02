@@ -118,16 +118,34 @@ private[bosatsu] object BundleReader extends munit.Assertions {
           val id = name(n)
           val ffi = host.toMap.getOrElse((pn, id), fail(s"missing external $pn::$id"))
           assertEquals(ffi.arity, arity.toInt, s"$pn::$id")
-          env.update(Address(key, pn, id), Eval.now(ffi.value))
+          val address = Address(key, pn, id)
+          assert(!env.contains(address), s"duplicate $address")
+          env.update(address, Eval.now(ffi.value))
         case _ => fail("expected [name arity]")
       }
       readDefinitions(key, pn, meta).foreach { case (address, body) =>
         val expr = read(codec.decode(body))
-        // Check dependency order even on branches that won't execute.
+        Binders.validate(expr).left.foreach(problem => fail(s"invalid binders in $address: $problem"))
+        // The fragment codec can represent malformed layouts for compiler
+        // tests. Check the stronger bundle invariants even in untaken arms.
         ExprTraversal.foldNodes(expr, ()) {
           case (_, Global(from, pack, id)) =>
             val ref = resolve(from, pack, id)
             assert(env.contains(ref) || Eq[Address].eqv(ref, address), s"$address refers forward to $ref")
+          case (_, App(c: ConsExpr, args)) =>
+            assertEquals(args.length, c.arity, s"constructor call in $address")
+          case (_, App(Lambda(_, _, params, _), args)) =>
+            assertEquals(args.length, params.length, s"function call in $address")
+          case (_, MakeEnum(tag, size, family)) =>
+            assert(family.lift(tag).contains(size), s"inconsistent enum constructor in $address")
+          case (_, GetEnumElement(_, tag, index, size, family)) =>
+            assert(family.lift(tag).contains(size) && index >= 0 && index < size,
+              s"invalid enum projection in $address")
+          case (_, GetStructElement(_, index, size)) =>
+            assert(index >= 0 && index < size, s"invalid struct projection in $address")
+          case (_, CheckVariantSet(_, tags, _, family)) =>
+            val count = family.length
+            assert(tags.forall(t => t >= 0 && t < count), s"invalid tag test in $address")
           case _ => ()
         }
         val value = ToValue.traverse[Id, K](expr) { (from, pack, id) =>

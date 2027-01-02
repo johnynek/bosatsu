@@ -350,6 +350,9 @@ stage_release_assets_step =
       "required_files=(",
       "  \"bosatsu.jar\"",
       "  \"bosatsu.jar.sha256\"",
+      "  \"matchless-smoke.edn\"",
+      "  \"matchless-conformance.edn\"",
+      "  \"matchless-expected.json\"",
       "  \"bosatsu-toolchain.json\"",
       "  \"bosatsu-toolchain.json.sha256\"",
       "  \"bosatsu_node.js\"",
@@ -508,6 +511,11 @@ workflow =
             ])),
             env: Present(runtime_hash_env("\${{ needs.prepare.outputs.c_runtime_hash }}")),
           },
+          Step {
+            name: Present("Generate and verify Matchless conformance bundles"),
+            run: Present("sbt \"cli/Test/runMain dev.bosatsu.matchless.MatchlessConformance bosatsu.jar target/matchless\""),
+          },
+          upload_artifact_step("Upload Matchless conformance bundles", "bosatsu-matchless", "target/matchless"),
           upload_artifact_step(
             "Upload jar",
             "bosatsu-jar",

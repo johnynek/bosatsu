@@ -2,6 +2,8 @@
 
 **Status** The EDN codec, round-trip laws, `show` integration and Scala 3 test
 macros are implemented. This extends [the Matchless show design](2274-add-matchless-support-to-show.md).
+For the stronger invariants on emitted definitions, linking and evaluation,
+see [Matchless execution semantics](matchless-semantics.md).
 
 Give Matchless one textual syntax for inspecting a compiler pass, writing a test,
 and reading a failed assertion. A developer should be able to copy the third
@@ -272,8 +274,9 @@ Omit it for an empty list. Require exactly one body. Never infer captures or
 rewrite calls to `recur`. Preserve the names of all arguments and slots.
 
 **Captures.** The reader accepts expressions in the capture vector. A
-`Lambda` stores only immutable locals, enclosing closure slots, globals and
-literals. For every other operand the reader inserts a fresh `let` binding
+`Lambda` stores only immutable locals and enclosing closure slots. Globals
+and literals can move directly into the body. For every other operand
+the reader inserts a fresh `let` binding
 at the point of closure creation, in vector order. For example, the printer
 renders `(fn [x] {:captures [!0]} slot-0)` as
 `(let [%0 !0] (fn [x] {:captures [%0]} slot-0))`. Later writes to `!0`
