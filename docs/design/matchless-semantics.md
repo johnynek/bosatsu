@@ -8,9 +8,10 @@ invariants, especially for names, scope, constructor layouts and linking.
 Use the compiler and fixtures from the same release. Regenerate files
 from unpublished snapshots that still used source spellings for names.
 
-[Run the conformance tests](#conformance) · [Link](#linking) ·
-[Evaluate](#evaluation) · [Data](#data-and-constructors) ·
-[Control](#control-and-cells) · [Strings](#strings-and-cursors) ·
+[Conformance](#conformance) · [Linking](#linking) ·
+[Expr and BoolExpr](#evaluation) · [Data](#data-and-constructors) ·
+[Control](#control-and-cells) · [Switch](#switch-on-an-enum-tag) ·
+[Loops](#while-loops) · [Strings](#strings-and-cursors) ·
 [Host interface](#host-interface)
 
 ## Conformance
@@ -81,8 +82,13 @@ and pass annotations are abbreviated here.
 
 Read keyword/value fields by name. Reject duplicate fields, unsupported
 format numbers and unknown instructions. Skip unknown metadata fields.
-`:compiler` identifies the writer. The two pass lists describe work already
-done. Never rerun passes to interpret a bundle.
+`:compiler` is a version string. `:typed-passes` and `:matchless-passes`
+are vectors of pass names. Never rerun passes to interpret a bundle.
+
+`show --ir matchless` uses the same package and definition forms inside
+`(show :ir matchless :typed-passes […] :matchless-passes […] :packages […])`.
+It can restrict the output to package names. Only a bundle supplies the
+linking information and entry points below.
 
 ### Addresses and order
 
@@ -99,20 +105,38 @@ a package has one provider across the whole file.
    still supply a mapping needed by an inlined body or a runner type.
 2. For each `(package :name "A/B" …)` in order, register `:externals`
    entries `[key arity]`, then process `:defs` in vector order. Omitted
-   vectors are empty. `:imports` and `:exported-values` describe the source
-   interface and may mention constructors or values removed by tree
-   shaking. Uppercase constructor names in those fields are metadata.
-   Only the definitions and externals create addresses.
+   vectors are empty. Only the definitions and externals create addresses.
 3. For `(def key body)`, reserve the address, resolve the body's globals,
    then install a memoized computation of the body. A reference must
    resolve to an earlier binding or that definition itself, even in a
    branch that will never run. Reject duplicate addresses. A self
    reference can be delayed under a function. Forcing an unfinished
    value cannot produce a usable value.
-4. Look up each `(test origin "A/B" key entry)` and each
-   `(main origin "A/B" key)` or `(main origin "A/B" key entry)` by the
-   three address parts as given. These are roots. Their order is the
-   order in the respective vector. A main can also be a test.
+4. Look up the roots in `:tests` and `:mains` by the three address parts
+   as given. Preserve the order of each vector. A main can also be a test.
+
+| Root | How to run it |
+| --- | --- |
+| `(test origin "A/B" key runner-type)` | Pass the value to the test runner for `runner-type`. |
+| `(main origin "A/B" key runner-type)` | Pass the value to the main runner for `runner-type`. |
+| `(main origin "A/B" key)` | Evaluate the value. The host chooses what to do with it. |
+
+**`runner-type` is always a Bosatsu type.** It is the input type of
+the selected runner. It can be more general than
+the inferred type of the value. In the example above, `checks` names the
+value and `"Bosatsu/Predef::Test"` names the runner's input type. A main
+without a runner type omits the field entirely. See [Runner types](#runner-types)
+for the type syntax.
+
+### Package metadata
+
+`:exported-values` is a vector of value keys and constructor names.
+`:imports` is a vector of forms such as
+`(import "A/B" {:values [f {:name g :as h}] :ctors [Some]})`.
+Each entry is a name or a map giving its original and local names. Empty
+buckets are omitted, so a type-only import can have an empty map.
+These fields describe the source interface and can mention constructors
+or values removed by tree shaking. Use `:deps` to resolve a global.
 
 ### Resolving a global
 
@@ -165,14 +189,80 @@ instantiate the same static binder many times.
 
 ## Evaluation
 
-Each node is read in an **expression** or **predicate** position. A
-definition body is an expression. A predicate decides control flow and
-may write cells. An expression produces one value and may also write
-cells. For example, `true` constructs a Bosatsu Bool in an expression and
-unconditionally succeeds in a predicate. There is no general truthiness.
-Where the grammar calls for a cheap operand, the writer supplies a
-reference, literal, cursor zero or projection on another cheap operand.
-A cell read is cheap but can change between writes.
+Matchless has [two kinds of computation](../../core/src/main/scala/dev/bosatsu/matchless/Expr.scala).
+The parent form determines which one to read. Start every definition in
+`Expr` position. An interpreter can follow the [writer](../../core/src/main/scala/dev/bosatsu/matchless/MatchlessEncoder.scala)
+and use two functions, `evalExpr(frame, e) → Value` and
+`evalBool(frame, p) → Boolean`. Both can write cells in the frame.
+
+### Expr values
+
+An **`Expr`** produces one runtime value. You can bind it, pass it as an
+argument, store it in a cell or return it from a function.
+
+| Value | How it arises |
+| --- | --- |
+| `Int`, `Int64`, `Float64`, `Char`, `String` | [Scalar literals](#scalars-and-comparisons) and computations such as `str/slice` |
+| Unit and products | `nil` or a vector of at least two fields |
+| Tagged sums, including Bosatsu `Bool` and `List` | `enum`, `false` or `true` |
+| Natural | `nat/zero`, `(nat/succ e)` or `(nat/prev e)` |
+| Function | A closure, a constructor awaiting fields or a host function |
+| String cursor | `str/zero` or a position saved by a successful string test |
+| Opaque host value | Supplied by the [host interface](#host-interface) |
+
+A reference reads a value. `x` and `%3` read immutable locals, `!3` reads a
+cell, `slot-0` reads a capture and `A.B/f` or `(at 1 A.B/f)` reads a global.
+Calls, bindings, branches, switches and `do` also produce values.
+
+In the forms below, `e` denotes any `Expr` and `c` denotes a **`CheapExpr`**.
+A cheap operand is a reference, a scalar literal, `str/zero`, or a field
+projection from another cheap operand. It contains no calls, bindings,
+control flow or writes. A cell read can still change between writes.
+Constructors, including `true`, `false`, `nil` and `nat/zero`, are outside
+this subset. Bind a computed value with `let` to use it in a cheap position.
+
+### BoolExpr results
+
+A **`BoolExpr`** produces a control decision, success or failure. You
+cannot store that decision in a cell, pass it as an argument or return
+it from a function. Only the forms in this table can occupy a predicate
+position `p`, including the conditions of `if` and `while`. There is no
+general truthiness.
+
+| Predicate | When it succeeds |
+| --- | --- |
+| `true` | Always. There is no standalone `false` predicate. |
+| `(true? c)`, `(false? c)` | The Bosatsu Bool has tag 1 or tag 0, respectively. |
+| A bare reference symbol such as `flag`, `%3`, `!3`, `slot-0` or `A.B/f` | Shorthand for `(true? ref)`. Use the explicit form for a projection or an indexed global. |
+| `(variant? c t fam)`, `(variant-set? c [t …] fam)` | The tag equals `t` or belongs to the nonempty set. No fields are read. |
+| `(nat/zero? c)`, `(nat/succ? c)` | The natural is zero or positive, respectively. |
+| `(= c 0)`, `(int/< c1 c2)` and the other [comparisons](#scalars-and-comparisons) | The relation holds in the indicated scalar domain. |
+| [`str/find?` and `str/next?`](#strings-and-cursors) | The match or character step succeeds. Only success writes the outputs. |
+| `(set! !1 e)` | Always, after evaluating `e` and storing its value in `!1`. |
+| `(and p1 p2 …)` | Every predicate succeeds. There are at least two operands. Evaluate left to right, stopping at the first failure. Keep all writes made so far. |
+| `(let [x e …] p)`, `(let-mut [!1 …] p)` | The body `p` succeeds in the extended scope. Initializers are always `Expr`. |
+
+### Converting between Bool and BoolExpr
+
+A Bosatsu `Bool` is an ordinary sum value in family `[0 0]`. In an
+`Expr` position, `false` constructs tag 0 and `true` constructs tag 1.
+To **test a value**, `(true? c)` and `(false? c)` are the tag tests
+`(variant? c 1 [0 0])` and `(variant? c 0 [0 0])`. To **return a value**
+from a predicate, use `(if p true false)`.
+
+```clojure
+(let [is_zero (fn [n] (if (= n 0) true false))
+      flag (is_zero 0)]
+  (if flag 10 20))
+```
+
+This returns `10`. The comparison produces a `BoolExpr` decision. The inner
+`if` turns it into the value returned by the function. A call cannot serve
+directly as a condition, so the `let` binds its result. The outer condition
+`flag` tests that value with `(true? flag)`. To select `10` on False
+instead, use `(if (false? flag) 10 20)`.
+
+### Evaluation order
 
 Globals are shared across entries. Force a definition on demand, at most
 once per linked program. Local evaluation is strict. Evaluate the function
@@ -187,6 +277,7 @@ effect protocol of the library that declares them.
 * `(fn [x y] body)` creates a function. The general form is
   `(fn self [x y] {:captures [a %3 slot-0]} body)`. The optional `self`
   binds this closure inside its body. There is at least one parameter.
+  The body must be an `Expr`, even for a function returning a Bosatsu Bool.
 * On creation copy the listed **values** in order from the enclosing
   frame. Emitted captures are immutable locals or enclosing slots. A
   mutable cell's contents must first be read into an immutable local.
@@ -195,11 +286,13 @@ effect protocol of the library that declares them.
 * Each call gets the saved vector, the optional self binding, the arguments
   and fresh local storage. `slot-0` denotes the first saved value, never
   `self` or the first argument. An empty vector needs no allocation.
-* `(f x y)` calls a two-argument function. `((f x) y)` calls two unary
-  functions. Calls are saturated at the arity of the actual function.
-  Never flatten calls or insert implicit currying. `(app fn x)` calls
-  the local named `fn`. In list-head position recognize the grammar's
-  reserved forms before ordinary applications.
+* A call `(f e1 …)` takes an `Expr` as the callee and at least one
+  `Expr` as an argument. `(f x y)` calls a two-argument function.
+  `((f x) y)` calls two unary functions. Calls are saturated at the arity
+  of the actual function. Never flatten calls or insert implicit currying.
+* Recognize reserved forms before ordinary applications. The explicit
+  form `(app f e1 …)` allows a callee whose name is reserved in list-head
+  position. For example, `(app fn x)` calls the local named `fn`.
 * A recursive call gets a separate activation. Lower `while` to iteration
   or a trampoline. Non-tail calls can require stack proportional to the
   recursion depth. Long constructor spines and nested IR can also exceed
@@ -209,8 +302,9 @@ effect protocol of the library that declares them.
 
 `(let [x e %3 f] body)` evaluates `e`, binds `x`, evaluates `f` in that
 scope, binds `%3`, then evaluates `body`. No binding is visible in its
-own initializer. The body inherits the enclosing expression or predicate
-position. Initializers are always expressions.
+own initializer. In both `let` and `let-mut`, the body inherits the
+surrounding kind. A `let` initializer is always an `Expr`, even when its
+body is a `BoolExpr`. Each binding vector must be nonempty.
 
 `(let-mut [!1 !2] body)` introduces fresh **uninitialized** cells each
 time control enters the form, including reentry in a loop. Reading `!1`
@@ -233,17 +327,34 @@ counts must be nonnegative, including those of unused tags.
 | `(enum t fam e0 …)` | Tag `t` carrying exactly `fam[t]` fields, possibly zero |
 | `(make-enum t fam)` | The nullary value if `fam[t]` is zero, otherwise a constructor of that arity |
 | `false`, `true` | Tags 0 and 1 of `[0 0]` |
-| `(get-struct e i n)` | Field `i` of a product of size `n` |
-| `(get-enum e t i fam)` | Field `i` of a sum known to have tag `t` |
+| `(get-struct c i n)` | Field `i` of a product of size `n` |
+| `(get-enum c t i fam)` | Field `i` of a sum known to have tag `t` |
 | `nat/zero`, `nat/succ`, `(nat/prev e)` | Zero, a unary successor function, and the predecessor of a known positive natural |
 
 A natural is a nonnegative arbitrary-precision integer. `nat/prev`
 evaluates its operand once. Tags must be in range and projections require
 the right shape, tag and field. `make-enum` and `get-enum` can spell
 out the field count immediately before `fam`. On constructed or projected
-values it agrees with `fam[t]`. The optional size on a **tag test** can
-be zero even for a nonempty payload. It never changes the tag comparison
-or licenses reading a field.
+values it agrees with `fam[t]`. The optional size in `(variant? c t size fam)`
+or `(variant-set? c [t …] size fam)` can be zero even for a nonempty
+payload. It never changes the tag comparison or licenses reading a field.
+
+### Products and linked lists
+
+**Matchless has no list literal.** In an `Expr` position, `[10 20]` is
+a two-field product. Neither `[]` nor `[10]` is a valid expression.
+In other positions a vector holds the items specified by its parent,
+such as parameters, bindings or a family layout.
+
+Bosatsu's linked `List` uses the enum family `[0 2]`. Tag 0 is the empty
+list. Tag 1 has two fields, the head and the tail. The list containing
+`10` and then `20` is written as
+
+```clojure
+(enum 1 [0 2] 10
+  (enum 1 [0 2] 20
+    (enum 0 [0 2])))
+```
 
 ### Scalars and comparisons
 
@@ -262,10 +373,13 @@ less than every non-NaN, and orders other values numerically with
 for those two values. Never implement this with an ordinary unordered
 NaN comparison.
 
-`int/`, `i64/`, `f64/`, `char/` and `str/` each support `=`, `not=`,
-`<`, `<=`, `>` and `>=` as predicates on two operands. A short comparison
-like `(= x 0)` or `(< x (i64 2))` takes its domain from the literal on
-the right. `nat/zero?` and `nat/succ?` test zero and nonzero respectively.
+Every comparison is a **`BoolExpr`**. The qualified form takes two
+`CheapExpr` operands. Combine any of `int/`, `i64/`, `f64/`, `char/` and
+`str/` with any of `=`, `not=`, `<`, `<=`, `>` and `>=`, as in
+`(str/not= x y)`. The short form uses the same six relations and requires
+a scalar literal on the right. That literal selects the domain, so
+`(= x 0)` compares integers and `(< x (i64 2))` compares signed Int64s.
+
 Characters compare by Unicode scalar value. Strings compare lexicographically
 by scalar value, shorter first on a common prefix. U+FFFF precedes U+1F600
 even on UTF-16 hosts. Do no normalization, locale folding or grapheme
@@ -273,30 +387,87 @@ clustering.
 
 ## Control and cells
 
-* `(if p yes no)` evaluates `p` once and chooses exactly one expression.
-  `(when p e)` is `(if p e nil)` and `(when-not p e)` is `(if p nil e)`.
-  `(cond p a q b :else c)` tries predicates in order until one succeeds.
-* A reference alone as a predicate tests for the True tag. `true?` and
-  `false?` check Bool tags 1 and 0. `(variant? v t fam)` checks tag `t`.
-  `(variant-set? v [t …] fam)` checks membership. Neither inspects fields.
-* `(case (tag e fam) 0 a 2 b fallback)` computes the tag once. Evaluate
-  the matching arm, otherwise the optional trailing expression. Tags
-  are distinct. An explicit `nil` is a real default. Reaching a missing
-  arm with no default is invalid.
-* `(and p q …)` short-circuits left to right. **Writes persist**, including
-  writes before a later predicate fails. `(set! !1 e)` evaluates `e`,
-  stores its result and succeeds. A later write sees earlier writes.
-* `(do step … result)` runs its steps in order and returns `result`.
-  A step is a `set!` or `(assert p)`. The compiler guarantees `p`
-  succeeds. Evaluate it for its effects. A checking implementation can
-  trap on failure. Omitting a redundant check must preserve every write.
-* A terminal pair `(while p effect) !r` in `do` runs `p` before every
-  iteration. On success evaluate `effect`, discard its result and repeat.
-  On failure return the current value of `!r`, including any write by
-  that last evaluation of `p`. The loop can run zero times.
+### Branches
 
-For example, this returns `2`. The first predicate writes even though
-the second fails. The loop body is never evaluated.
+`(if p yes no)` is an **`Expr`**. Its condition `p` must be a **`BoolExpr`**.
+Evaluate `p` once. On success evaluate `yes`, otherwise evaluate `no`.
+Each arm is an `Expr`. Return the value of the selected arm. It sees
+any writes made by `p`, including writes on the failure path.
+
+| Form | Equivalent expression |
+| --- | --- |
+| `(when p e)` | `(if p e nil)` |
+| `(when-not p e)` | `(if p nil e)` |
+| `(cond p1 e1 p2 e2 :else e3)` | `(if p1 e1 (if p2 e2 e3))` |
+
+A `cond` can have more predicate and expression pairs. Try the predicates
+in order and stop at the first success. The final `:else` is mandatory.
+
+### Switch on an enum tag
+
+The compiler writes `SwitchVariant` as **`case`**. It is an `Expr`.
+The selector `(tag c fam)` belongs only to `case`. Evaluate the
+`CheapExpr` `c` once and dispatch on the resulting sum's tag. This
+dispatch takes no `BoolExpr` condition.
+
+```clojure
+(let [v (enum 2 [0 0 1] 42)]
+  (case (tag v [0 0 1])
+    0 10
+    2 (get-enum v 2 0 [0 0 1])
+    99))
+```
+
+Each arm pairs an integer tag with an `Expr`. There must be at least
+two arms and their tags must be distinct and in range. A final
+unpaired `Expr` is the default. Here tag 0 would
+return `10` and tag 1 would return `99`. The actual tag is 2, so only
+the projection runs and the result is `42`. There is no fallthrough.
+An explicit `nil` default returns Unit. With no default, the compiler
+guarantees that an unlisted tag cannot reach the switch.
+
+### Assignment and sequencing
+
+**`(set! !0 e)` is a `BoolExpr` that always succeeds.** Evaluate the
+`Expr` `e` once, write its value to the cell and return the predicate
+result true. This holds even when the stored value is the Bosatsu Bool
+False. A later read of `!0` returns the stored value.
+
+**`(do step … result)` is an `Expr`.** Evaluate one or more effectful
+`BoolExpr` steps from left to right, then evaluate the final `Expr`
+and return its value. The writer uses exactly two step forms and a
+special [loop ending](#while-loops).
+
+* `(set! !0 e)` writes the cell directly.
+* `(assert p)` evaluates another `BoolExpr` whose success the compiler
+  guarantees. Preserve all its effects. A checking host can trap on
+  failure. The wrapper occurs only in a `do` step.
+
+For example, this returns `7`. Dropping the entire assertion would lose
+the write and leave the result cell uninitialized.
+
+```clojure
+(let-mut [!0]
+  (do (assert (and (set! !0 7) (= !0 7)))
+      !0))
+```
+
+### While loops
+
+The loop expression is `(do (while p effect) !0)`. It can also follow
+ordinary steps, as in `(do step … (while p effect) !0)`. The writer
+always places `while` immediately before the final result cell. These
+two items together encode one `WhileExpr`.
+
+1. Evaluate the **`BoolExpr`** condition `p`.
+2. On success, evaluate the **`Expr`** body `effect` once, discard its
+   value and return to step 1.
+3. On failure, read `!0` and return its current value. Every exit must
+   leave that cell initialized, even if the body never ran.
+
+This returns `2`. The first operand of `and` writes `2` and succeeds.
+The comparison then fails. That last condition check keeps its write
+and the loop exits without running the body.
 
 ```clojure
 (let-mut [!0]
@@ -307,22 +478,33 @@ the second fails. The loop body is never evaluated.
 
 ## Strings and cursors
 
-A character represents one Unicode scalar, written e.g. `\a`, `\space`,
-`\u03bb` or `(char "👋")`. A cursor is an opaque boundary in one particular
-string. `str/zero` denotes its beginning. A host can use byte offsets or
-UTF-16 indices internally. Never perform Matchless integer arithmetic on
-a cursor or transfer a nontrivial cursor to another subject.
+A string is an EDN string such as `"hello"`. A character represents one
+Unicode scalar. The writer uses a backslash and an ASCII letter or digit
+(`\a`, `\5`), a named character (`\space`, `\tab`, `\newline`, `\return`),
+a four-digit BMP escape (`\u03bb`) or `(char "👋")` for a supplementary
+scalar. Surrogates are invalid characters.
 
-* `(str/slice s i j)` returns the half-open range `[i,j)`. A `nil` end
-  means the end of `s`. Empty slices are valid.
-* `(str/find? mode s i limit "lit" !a !b)` searches within `[i,limit)`.
-  `:prefix` must start at `i`, `:suffix` must end at `limit`, and
-  `:anywhere` takes the first occurrence that fits. A `nil` limit means
-  the subject end. Success writes the start and exclusive end of the
-  match. A match extending past the limit fails.
-* `(str/next? mode s i !ch !end)` fails at the end. Otherwise `:advance`
-  consumes one scalar. `:require-end` also requires that it was the last
-  scalar. Success writes the character and the cursor after it.
+A cursor is an opaque boundary in one particular string. `str/zero` denotes
+its beginning. A host can use byte offsets or UTF-16 indices internally.
+Never perform Matchless integer arithmetic on a cursor or transfer a
+nontrivial cursor to another subject.
+
+In these forms `s` is a cheap string operand. Each cursor input is
+`str/zero`, a reference or a projection holding a cursor. A `nil` end
+or limit means the end of the subject. The notation `!0` and `!1`
+stands for output cells.
+
+* **`Expr`** — `(str/slice s i j)` returns the string spanning the
+  half-open range `[i,j)`. Empty slices are valid.
+* **`BoolExpr`** — `(str/find? mode s i limit "lit" !0 !1)` searches within
+  `[i,limit)`. `:prefix` must start at `i`, `:suffix` must end at `limit`,
+  and `:anywhere` takes the first occurrence that fits. Success writes
+  the start and exclusive end of the match. A match extending past the
+  limit fails.
+* **`BoolExpr`** — `(str/next? mode s i !0 !1)` fails at the end.
+  Otherwise `:advance` consumes one scalar. `:require-end` also requires
+  that it was the last scalar. Success writes the character and the
+  cursor after it.
 
 For both tests, compute all inputs before any write. A destination can
 reuse an input cell. A `nil` destination discards just that output. Two
@@ -343,16 +525,29 @@ definitions. Consult the corresponding library version for argument and
 result layouts. In particular, distinguish an external function from
 a value representing a suspended computation.
 
-Evaluating a main yields its value. An entry type selects a runner and
-can be more general than the value's inferred type. Use the entry as
-encoded. Type constants are strings such as `"Bosatsu/Predef::Test"`.
-Type applications are lists and quantified entries can have forms such
-as `(exists [a] ("Jobs::Work" a))`. Resolve a type's package using the
-entry's origin and the same one-step dependency lookup as for globals.
-Hosts can dispatch by exact entry form and resolved origin. They need
-no type inference or subtype search. A main without an entry imposes
-no runner. A test always has one. Reject a requested runner that the host
-does not implement.
+### Runner types
+
+The optional final field of a `main` and the required final field of a
+`test` use the [shared type encoding](../../core/src/main/scala/dev/bosatsu/tool/ShowEdn.scala).
+Read these forms as types, outside both expression grammars.
+
+| Form | Meaning |
+| --- | --- |
+| `"Bosatsu/Predef::Test"` | Type constant, qualified by its defining package |
+| `a` | Bound type variable. A name unsafe as an EDN symbol is a string. |
+| `("Jobs::Work" a)` | Type application with one or more arguments following the head |
+| `(forall [a] t)`, `(exists [a] t)` | Universal or existential quantification over the listed binders in type `t` |
+
+A binder is a name for kind `*`, or a pair `[name "kind"]` for another
+kind. For example, `(exists [a] ("Jobs::Work" a))` is one runner type,
+even though its EDN contains several forms.
+
+Resolve a type constant's package using the root's origin and the same
+one-step dependency lookup as for globals. Dispatch on the recorded type
+and resolved origin. The compiler has already done the subtype search.
+Reject a requested runner that the host does not implement.
+
+### Standard test runners
 
 The standard runners use these layouts.
 
