@@ -5,6 +5,8 @@ written for an interpreter or code generator that has no Bosatsu compiler
 at run time. The [EDN grammar](matchless-edn.md#syntax) also describes
 standalone compiler test fragments. A complete bundle has stronger
 invariants, especially for names, scope, constructor layouts and linking.
+Use the compiler and fixtures from the same release. Regenerate files
+from unpublished snapshots that still used source spellings for names.
 
 [Run the conformance tests](#conformance) · [Link](#linking) ·
 [Evaluate](#evaluation) · [Data](#data-and-constructors) ·
@@ -165,6 +167,9 @@ definition body is an expression. A predicate decides control flow and
 may write cells. An expression produces one value and may also write
 cells. For example, `true` constructs a Bosatsu Bool in an expression and
 unconditionally succeeds in a predicate. There is no general truthiness.
+Where the grammar calls for a cheap operand, the writer supplies a
+reference, literal, cursor zero or projection on another cheap operand.
+A cell read is cheap but can change between writes.
 
 Globals are shared across entries. Force a definition on demand, at most
 once per linked program. Local evaluation is strict. Evaluate the function

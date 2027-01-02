@@ -435,6 +435,9 @@ class MatchlessBundleTest extends munit.FunSuite {
       "(let [x 1 x 2] x)" -> "invalid binders",
       "(let [%1 1] (let-mut [!1] %1))" -> "invalid binders",
       "(fn [x] slot-0)" -> "invalid binders",
+      "((make-struct 2) 1)" -> "wrong constructor arity",
+      "((fn [x y] x) 1)" -> "wrong function arity",
+      "(let [x true] (if (variant? x 2 0 [0 0]) 1 2))" -> "invalid tag test",
       "(let [x [1 2]] (get-struct x 2 2))" -> "invalid struct projection",
       "(let [x (enum 1 [0 2] 1 2)] (get-enum x 1 2 [0 2]))" -> "invalid enum projection",
       "(make-enum 1 0 [0 2])" -> "inconsistent enum constructor"
@@ -442,6 +445,23 @@ class MatchlessBundleTest extends munit.FunSuite {
     invalid.foreach { case (body, message) =>
       val error = intercept[munit.FailException](link(body))
       assert(error.getMessage.contains(message), clues(body, error.getMessage))
+    }
+  }
+
+  test("conformance rejects duplicate fields and external addresses") {
+    val host = Externals.empty.add(
+      PackageName.parts("Demo"), Identifier.Name("seed"), FfiCall.Const(Value.VInt(1))
+    )
+    List(
+      ":externals [[seed 0] [seed 0]]" -> "duplicate external",
+      ":externals [] :externals [[seed 0]]" -> "duplicate field"
+    ).foreach { case (fields, message) =>
+      val data = parse(
+        s"""(bundle :format 1 :tests [] :mains []
+           | :origins [(origin nil :packages [(package :name "Demo" $fields)])])""".stripMargin
+      )
+      val error = intercept[munit.FailException](BundleReader.link[Unit](data, host))
+      assert(error.getMessage.contains(message), error.getMessage)
     }
   }
 

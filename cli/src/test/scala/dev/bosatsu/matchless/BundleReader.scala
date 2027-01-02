@@ -48,11 +48,14 @@ private[bosatsu] object BundleReader extends munit.Assertions {
     }
   }
 
-  private def fields(items: List[Edn]): Map[String, Edn] =
-    items.grouped(2).map {
+  private def fields(items: List[Edn]): Map[String, Edn] = {
+    val attrs = items.grouped(2).map {
       case EKeyword(key) :: value :: Nil => key -> value
       case other => fail(s"invalid fields: $other")
     }.toMap
+    assert(attrs.size * 2 == items.length, "duplicate field")
+    attrs
+  }
 
   private def vector(data: Edn): List[Edn] = data match {
     case EVector(items) => items
@@ -119,7 +122,7 @@ private[bosatsu] object BundleReader extends munit.Assertions {
           val ffi = host.toMap.getOrElse((pn, id), fail(s"missing external $pn::$id"))
           assertEquals(ffi.arity, arity.toInt, s"$pn::$id")
           val address = Address(key, pn, id)
-          assert(!env.contains(address), s"duplicate $address")
+          assert(!env.contains(address), s"duplicate external $address")
           env.update(address, Eval.now(ffi.value))
         case _ => fail("expected [name arity]")
       }
@@ -133,9 +136,9 @@ private[bosatsu] object BundleReader extends munit.Assertions {
             val ref = resolve(from, pack, id)
             assert(env.contains(ref) || Eq[Address].eqv(ref, address), s"$address refers forward to $ref")
           case (_, App(c: ConsExpr, args)) =>
-            assertEquals(args.length, c.arity, s"constructor call in $address")
+            assert(args.length == c.arity, s"wrong constructor arity in $address")
           case (_, App(Lambda(_, _, params, _), args)) =>
-            assertEquals(args.length, params.length, s"function call in $address")
+            assert(args.length == params.length, s"wrong function arity in $address")
           case (_, MakeEnum(tag, size, family)) =>
             assert(family.lift(tag).contains(size), s"inconsistent enum constructor in $address")
           case (_, GetEnumElement(_, tag, index, size, family)) =>
