@@ -28,6 +28,34 @@ object MatchlessConformance extends munit.Assertions {
     Externals.empty
   )
 
+  // A precomputed Test can agree with direct evaluation without exercising
+  // the backend. The cursor code has its own loop, so look for a closure
+  // created inside a loop in the jar's output.
+  private def checkSmoke(result: Verified): Unit = {
+    assertEquals(result.counts, Json.JObject(List("Conformance/Smoke" -> Json.JNumberStr("5"))))
+
+    def createsClosure[A](effect: Expr[A]): Boolean =
+      ExprTraversal.existsValue(effect, enterBodies = false) {
+        case Lambda(_ :: _, _, _, _) => true
+        case _                       => false
+      }
+
+    val codec = MatchlessEdn.exprCodec[Unit]
+    val bodies = result.program.definitions.valuesIterator
+    val found = bodies.foldLeft(Set.empty[String]) { (seen, body) =>
+      ExprTraversal.foldNodes(MatchlessEdnLaws.read(codec.decode(body)), seen) {
+        case (ops, WhileExpr(_, effect, _)) if createsClosure(effect) =>
+          ops + "loop capture"
+        case (ops, StringFind(_, _, _, _, _, _, _)) => ops + "str/find?"
+        case (ops, StringNext(_, _, _, _, _))       => ops + "str/next?"
+        case (ops, StringSlice(_, _, _))            => ops + "str/slice"
+        case (ops, _)                               => ops
+      }
+    }
+    val missing = Set("loop capture", "str/find?", "str/next?", "str/slice") -- found
+    assert(missing.isEmpty, s"missing smoke probes: ${missing.toList.sorted.mkString(", ")}")
+  }
+
   def verify(corpus: Corpus, text: String, direct: Output[Path]): Verified = {
     EdnInterop.checkOneForm(text)
     val program = BundleReader.link[Unit](MatchlessEdnLaws.parse(text), corpus.host)
@@ -45,7 +73,9 @@ object MatchlessConformance extends munit.Assertions {
           assertEquals(program.tests(pn).value, expected, pn.asString)
           pn.asString -> Json.JNumberStr(expected.assertions.toString)
         }
-        Verified(program, Json.JObject(counts))
+        val verified = Verified(program, Json.JObject(counts))
+        if (corpus.file == smoke.file) checkSmoke(verified)
+        verified
       case _ => fail("expected tool test output")
     }
   }

@@ -544,6 +544,27 @@ class MatchlessBundleTest extends munit.FunSuite {
     assertEquals(calls, 1)
   }
 
+  test("smoke qualification rejects precomputed assertions even when messages name the probes") {
+    val message = ":captures (while (str/next? (str/find? (str/slice"
+    val tests = List.fill(5)(Test.Assertion(true, message))
+    val items = tests.foldRight("(enum 0 [0 2])") { (_, tail) =>
+      s"""(enum 1 [0 2] (enum 0 [2 2] true "$message") $tail)"""
+    }
+    val text =
+      s"""(bundle :format 1 :tests [(test nil "Conformance/Smoke" tests "Bosatsu/Predef::Test")]
+         | :mains [] :origins [(origin nil :packages [(package :name "Conformance/Smoke"
+         |   :defs [(def tests (enum 1 [2 2] "suite" $items))])])])""".stripMargin
+    val direct = Output.TestOutput(
+      List(PackageName.parts("Conformance", "Smoke") -> Some(Eval.now(Test.Suite("suite", tests)))),
+      LocationMap.Colorize.None,
+      quiet = false
+    )
+    val error = intercept[munit.FailException] {
+      MatchlessConformance.verify(MatchlessConformance.smoke, text, direct)
+    }
+    assert(error.getMessage.contains("missing smoke probes"), error.getMessage)
+  }
+
   test("conformance rejects invalid binders and layouts even in an untaken branch") {
     def link(body: String) =
       BundleReader.link[Unit](parse(
@@ -553,6 +574,12 @@ class MatchlessBundleTest extends munit.FunSuite {
       ), Externals.empty)
 
     val invalid = List(
+      "(make-enum 0 [0 -1])" -> "negative field count",
+      "(make-struct -1)" -> "negative field count",
+      "(let [x true] (if (variant? x 0 -1 [0 0]) 1 2))" -> "negative field count",
+      "(let [x true] (if (variant? x 0 [0 -1]) 1 2))" -> "negative field count",
+      "(let [x true] (case (tag x [0 -1]) 0 1 1 2))" -> "negative field count",
+      "(let [x (enum 0 [1 0] 1)] (get-enum x 0 0 [1 -1]))" -> "negative field count",
       "(let [x 1 x 2] x)" -> "invalid binders",
       "(let [%1 1] (let-mut [!1] %1))" -> "invalid binders",
       "(fn [x] slot-0)" -> "invalid binders",
@@ -567,6 +594,16 @@ class MatchlessBundleTest extends munit.FunSuite {
       val error = intercept[munit.FailException](link(body))
       assert(error.getMessage.contains(message), clues(body, error.getMessage))
     }
+  }
+
+  test("conformance rejects standalone source spellings inside definition bodies") {
+    val data = parse(
+      """(bundle :format 1 :tests [] :mains [(main nil "Demo" answer)]
+        | :origins [(origin nil :packages [(package :name "Demo"
+        |   :defs [(def op__plus 42) (def answer Demo/+)])])])""".stripMargin
+    )
+    val error = intercept[munit.FailException](BundleReader.link[Unit](data, Externals.empty))
+    assert(error.getMessage.contains("noncanonical body"), error.getMessage)
   }
 
   test("conformance rejects duplicate fields and external addresses") {

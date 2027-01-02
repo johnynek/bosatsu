@@ -54,9 +54,12 @@ Replace `bosatsu.jar` with the path to the compiler jar. The
 invokes that jar's `tool transpile … matchless`, parses the resulting
 file with an independent EDN reader and the compiler's decoder, and
 evaluates the serialized definitions with the [JVM test host](../../cli/src/test/scala/dev/bosatsu/matchless/BundleReader.scala).
-It compares every test tree with direct `tool test` evaluation before
-writing the files. The [smoke source](../../cli/src/test/resources/matchless/Smoke.bosatsu)
-links with an empty host. The workspace uses the compiler's externals.
+Before writing the files, it checks that each decoded body re-encodes
+to the same EDN form and compares every test tree with direct `tool test`
+evaluation. The [smoke source](../../cli/src/test/resources/matchless/Smoke.bosatsu)
+links with an empty host. Its emitted code must still exercise captures,
+loops and string cursors after optimization. The workspace uses the
+compiler's externals.
 The JSON counts let another host check its execution without reproducing
 JVM diagnostics or timing.
 
@@ -219,7 +222,8 @@ a previous iteration left a value in the physical slot.
 Implement these logical values with any representation that preserves
 the following observations. A tag, field index or slot index starts at
 zero. The arity vector `fam` lists the number of fields for each tag.
-It describes layout and need not identify a type uniquely.
+It describes layout and need not identify a type uniquely. All field
+counts must be nonnegative, including those of unused tags.
 
 | Expression | Value |
 | --- | --- |
