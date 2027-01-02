@@ -1,6 +1,6 @@
 package dev.bosatsu.matchless
 
-import cats.{Eval, Id}
+import cats.{Eq, Eval, Id}
 import cats.syntax.all.*
 import dev.bosatsu.{EntryPoints, Externals, PackageName, PredefImpl, Test, Value}
 import dev.bosatsu.Identifier.Bindable
@@ -270,6 +270,10 @@ object Bundle {
       val entry = ShowEdn.decodeType(t).fold(msg => fail(s"invalid runner type: $msg"), identity)
       if (Type.freeTyVars(entry :: Nil).nonEmpty || Type.metaTvs(entry :: Nil).nonEmpty)
         fail("expected a closed runner type")
+      // The show reader also accepts legacy spellings and normalizes empty
+      // applications and quantifiers. Never let these select a built-in runner.
+      if (!Eq[Edn].eqv(t, ShowEdn.encodeType(entry)))
+        fail("invalid runner type encoding")
       entry
     }
 
@@ -299,9 +303,8 @@ object Bundle {
           fail(s"external ${address.display} expects arity $arity, host supplies ${ffi.arity}")
         env = env.updated(address, Eval.now(ffi.value))
       }
-      bodies.foreach { case (address, expr) =>
-        // A reference to an earlier definition cannot form a cycle. A
-        // function can call itself after initialization, but forcing its
+      def delayed(address: Address, expr: Expr[K]): Eval[Value] = {
+        // A function can call itself after initialization, but forcing its
         // own unfinished lazy value would otherwise wait forever.
         var ready = false
         val value = ToValue.traverse[Id, K](expr) { (from, pack, id) =>
@@ -309,10 +312,21 @@ object Bundle {
           if (!ready && ref == address) fail(s"cyclic initialization of ${address.display}")
           env(ref)
         }
-        env = env.updated(address, value.map { result =>
+        value.map { result =>
           ready = true
           result
-        })
+        }
+      }
+
+      bodies.foreach { case (address, expr) =>
+        // Alias an earlier cell directly. This preserves laziness and sharing
+        // without spending a stack frame per hop when forcing a long chain.
+        val value = expr match {
+          case Global(from, pack, id) =>
+            env.getOrElse(resolve(from, pack, id), delayed(address, expr))
+          case _ => delayed(address, expr)
+        }
+        env = env.updated(address, value)
       }
       env
     })

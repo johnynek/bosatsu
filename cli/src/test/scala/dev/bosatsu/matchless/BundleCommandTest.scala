@@ -183,6 +183,64 @@ class BundleCommandTest extends munit.FunSuite {
     }
   }
 
+  test("listing deeply nested runner types preserves every argument") {
+    val depth = 5000
+    val runner = "(\"Bosatsu/Predef::List\" " * depth + "\"Bosatsu/Predef::Int\"" + ")" * depth
+    val text =
+      s"""(bundle :format 1 :mains [(main nil "Demo" value $runner)] :tests []
+         | :origins [(origin nil :packages [(package :name "Demo" :defs [(def value 0)])])])""".stripMargin
+    command("app.edn", text, "list").fold(throw _, identity) match {
+      case Output.Basic(doc, None) =>
+        val expected = "Bosatsu/Predef::List[" * depth + "Bosatsu/Predef::Int" + "]" * depth
+        assertEquals(doc.render(100), s"main  Demo::value  $expected")
+      case _ => fail("expected a list of entries")
+    }
+    List("""("Bosatsu/Prog::Main")""", """(forall [] "Bosatsu/Prog::Main")""").foreach { bad =>
+      reject(text.replace(runner, bad), "invalid runner type", "run")
+    }
+  }
+
+  test("forcing long binding, predicate, effect, branch and alias chains preserves order") {
+    val depth = 5000
+    def bindings(prefix: String, first: String): String =
+      (1 to depth).iterator.map(i => s"$prefix$i $prefix${i - 1}").mkString(s"${prefix}0 $first ", " ", "")
+    val steps = (0 until depth).iterator.map(i => s"(assert (= !0 $i)) (set! !0 ${i + 1})").mkString(" ")
+    val aliases = (1 to depth).iterator.map(i => s"(def v$i Demo/v${i - 1})").mkString(" ")
+    val guards = s"(= y$depth $depth) " * depth
+    val branches = s"""(= x$depth 0) (enum 0 [2 2] false "early") """ * depth
+    val text =
+      s"""(bundle :format 1 :mains [] :tests [(test nil "Demo" v$depth "Bosatsu/Predef::Test")]
+         | :origins [(origin nil :packages [(package :name "Demo" :defs [
+         | (def v0 (let-mut [!0] (do (set! !0 0) $steps
+         |   (let [${bindings("x", "!0")}]
+         |     (cond $branches
+         |       (let [${bindings("y", s"x$depth")}] (and $guards)) (enum 0 [2 2] true "last")
+         |       :else (enum 0 [2 2] false "missed"))))))
+         | $aliases])])])""".stripMargin
+    command("app.edn", text, "test").fold(throw _, identity) match {
+      case Output.TestOutput(List((_, Some(test))), _, _) =>
+        assertEquals(test.value, Test.Assertion(true, "last"))
+      case _ => fail("expected a single test")
+    }
+  }
+
+  test("condition chains short circuit writes and untaken self references") {
+    val sets = (1 to 12000).iterator.map(i => s"(set! !0 $i)").mkString(" ")
+    val text =
+      s"""(bundle :format 1 :mains [] :tests [(test nil "Demo" checks "Bosatsu/Predef::Test")]
+         | :origins [(origin nil :packages [(package :name "Demo" :defs [
+         | (def checks (let-mut [!0] (do $sets
+         |   (cond (and (= !0 0) (set! !0 0) true) Demo/checks
+         |         (= !0 12000) (enum 0 [2 2] true "ok")
+         |         true Demo/checks
+         |         :else Demo/checks))))])])])""".stripMargin
+    command("app.edn", text, "test").fold(throw _, identity) match {
+      case Output.TestOutput(List((_, Some(test))), _, _) =>
+        assertEquals(test.value, Test.Assertion(true, "ok"))
+      case _ => fail("expected a single test")
+    }
+  }
+
   test("an unfinished definition fails on use but a delayed self reference links") {
     val text =
       """(bundle :format 1 :mains [] :tests [(test nil "Demo" checks "Bosatsu/Predef::Test")]

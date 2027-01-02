@@ -290,34 +290,25 @@ object ShowEdn {
         str(Type.fullyResolvedDocument.document(other).render(100))
     }
 
-  private def encodeTypeRho(t: Type.Rho): Edn = {
-    val (fn, args) = Type.unapplyAll(t)
-    val fnEdn = encodeTypeLeaf(fn)
-    if (args.isEmpty) fnEdn
-    else EList(fnEdn :: args.map(encodeType))
-  }
-
-  def encodeType(t: Type): Edn =
-    t match {
-      case Type.ForAll(vars, in) =>
-        EList(
-          List(
-            sym("forall"),
-            EVector(vars.toList.map(encodeKindBinder)),
-            encodeType(in)
-          )
-        )
-      case Type.Exists(vars, in) =>
-        EList(
-          List(
-            sym("exists"),
-            EVector(vars.toList.map(encodeKindBinder)),
-            encodeType(in)
-          )
-        )
-      case rho: Type.Rho =>
-        encodeTypeRho(rho)
+  def encodeType(t: Type): Edn = {
+    def loop(tpe: Type): Eval[Edn] = Eval.defer {
+      tpe match {
+        case Type.ForAll(vars, in) =>
+          val binders = EVector(vars.toList.map(encodeKindBinder))
+          loop(in).map(body => EList(List(sym("forall"), binders, body)))
+        case Type.Exists(vars, in) =>
+          val binders = EVector(vars.toList.map(encodeKindBinder))
+          loop(in).map(body => EList(List(sym("exists"), binders, body)))
+        case rho: Type.Rho =>
+          val (fn, args) = Type.unapplyAll(rho)
+          val head = encodeTypeLeaf(fn)
+          if (args.isEmpty) Eval.now(head)
+          else args.traverse(loop).map(es => EList(head :: es))
+      }
     }
+
+    loop(t).value
+  }
 
   private def decodeTypeLeaf(edn: Edn): ErrorOr[Type] =
     edn match {
@@ -364,28 +355,27 @@ object ShowEdn {
         err(s"invalid type leaf: ${rendered(other)}")
     }
 
-  def decodeType(edn: Edn): ErrorOr[Type] =
-    edn match {
-      case EList(ESymbol("forall") :: bindersEdn :: onEdn :: Nil) =>
+  def decodeType(edn: Edn): ErrorOr[Type] = {
+    type Decode[A] = EitherT[Eval, String, A]
+    def loop(t: Edn): Decode[Type] = EitherT(Eval.defer(decode(t).value))
+
+    def decode(t: Edn): Decode[Type] = t match {
+      case EList(ESymbol(q @ ("forall" | "exists")) :: bindersEdn :: onEdn :: Nil) =>
         for {
-          binders <- asVector(bindersEdn)
-          vars <- binders.traverse(decodeKindBinder)
-          on <- decodeType(onEdn)
-        } yield Type.forAll(vars, on)
-      case EList(ESymbol("exists") :: bindersEdn :: onEdn :: Nil) =>
-        for {
-          binders <- asVector(bindersEdn)
-          vars <- binders.traverse(decodeKindBinder)
-          on <- decodeType(onEdn)
-        } yield Type.exists(vars, on)
+          vars <- EitherT.fromEither[Eval](asVector(bindersEdn).flatMap(_.traverse(decodeKindBinder)))
+          on <- loop(onEdn)
+        } yield if (q == "forall") Type.forAll(vars, on) else Type.exists(vars, on)
       case EList(head :: args) =>
         for {
-          fn <- decodeTypeLeaf(head)
-          decodedArgs <- args.traverse(decodeType)
+          fn <- EitherT.fromEither[Eval](decodeTypeLeaf(head))
+          decodedArgs <- args.traverse(loop)
         } yield Type.applyAll(fn, decodedArgs)
       case _ =>
-        decodeTypeLeaf(edn)
+        EitherT.fromEither[Eval](decodeTypeLeaf(t))
     }
+
+    loop(edn).value.value
+  }
 
   given typeCodec: EdnCodec[Type] with {
     def encode(a: Type): Edn = encodeType(a)
