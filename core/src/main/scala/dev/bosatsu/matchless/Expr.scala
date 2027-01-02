@@ -1300,11 +1300,16 @@ object Always {
     ): Option[(NonEmptyList[(LocalAnonMut, Expr[A])], Expr[A])] =
       expr match {
         case Always(SetMut(mut, v), res) =>
-          val pair = (mut, v)
-          unapply(res) match {
-            case None              => Some((NonEmptyList.one(pair), res))
-            case Some((muts, res)) => Some((pair :: muts, res))
-          }
+          @annotation.tailrec
+          def loop(
+              rest: Expr[A],
+              rev: NonEmptyList[(LocalAnonMut, Expr[A])]
+          ): (NonEmptyList[(LocalAnonMut, Expr[A])], Expr[A]) =
+            rest match {
+              case Always(SetMut(m, e), next) => loop(next, (m, e) :: rev)
+              case end                        => (rev.reverse, end)
+            }
+          Some(loop(res, NonEmptyList.one((mut, v))))
         case _ => None
       }
   }

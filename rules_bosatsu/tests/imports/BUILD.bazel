@@ -172,6 +172,12 @@ bosatsu_bundle(
     ],
 )
 
+# The mixed app needs a custom host. This group can run with the CLI alone.
+bosatsu_bundle(
+    name = "checks_only",
+    deps = [":other"],
+)
+
 bosatsu_bundle(
     name = "unknown_runner",
     tags = ["manual"],

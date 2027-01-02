@@ -116,6 +116,8 @@ abstract class TypeParser[A] {
   final def toDoc(a: A): Doc = {
     import TypeParser._
 
+    // Let the renderer's work list descend through nested type arguments.
+    def child(t: A): Doc = Doc.defer(toDoc(t))
     def p(d: Doc): Doc = Doc.char('(') + (d + Doc.char(')'))
     /*
      * Tuples and functions have syntax that is distinct
@@ -127,9 +129,9 @@ abstract class TypeParser[A] {
       case Some(ts) =>
         return ts match {
           case Nil        => unitDoc
-          case h :: Nil   => Doc.char('(') + toDoc(h) + commaPar
+          case h :: Nil   => Doc.char('(') + child(h) + commaPar
           case twoAndMore =>
-            p(Doc.intercalate(commaSpace, twoAndMore.map(toDoc)))
+            p(Doc.intercalate(commaSpace, twoAndMore.map(child)))
         }
     }
 
@@ -138,7 +140,7 @@ abstract class TypeParser[A] {
       case Some((ins, out)) =>
         val args = if (ins.tail.isEmpty) {
           val in0 = ins.head
-          val din = toDoc(in0)
+          val din = child(in0)
           unapplyTuple(in0) match {
             case Some(Nil) =>
               // Unit arguments are already rendered as `()`.
@@ -155,10 +157,10 @@ abstract class TypeParser[A] {
           }
         } else {
           // there is more than 1 arg so parens are always used: (a, b) -> c
-          par(Doc.intercalate(commaSpace, ins.toList.map(toDoc)))
+          par(Doc.intercalate(commaSpace, ins.toList.map(child)))
 
         }
-        return (args + (spaceArrow + toDoc(out)))
+        return (args + (spaceArrow + child(out)))
     }
 
     unapplyRoot(a) match {
@@ -169,14 +171,14 @@ abstract class TypeParser[A] {
     unapplyTypeApply(a) match {
       case None             => ()
       case Some((of, args)) =>
-        val ofDoc0 = toDoc(of)
+        val ofDoc0 = child(of)
         val ofDoc = unapplyUniversal(of).orElse(unapplyExistential(of)) match {
           case None    => ofDoc0
           case Some(_) => par(ofDoc0)
         }
         return ofDoc + Doc.char('[') + Doc.intercalate(
           commaSpace,
-          args.map(toDoc)
+          args.map(child)
         ) + Doc.char(']')
     }
 
@@ -190,7 +192,7 @@ abstract class TypeParser[A] {
             case (a, Some(k)) => Doc.text(a) + TypeParser.colonSpace + k.toDoc
           }
         ) +
-          Doc.char('.') + Doc.space + toDoc(in)
+          Doc.char('.') + Doc.space + child(in)
     }
 
     unapplyExistential(a) match {
@@ -203,7 +205,7 @@ abstract class TypeParser[A] {
             case (a, Some(k)) => Doc.text(a) + TypeParser.colonSpace + k.toDoc
           }
         ) +
-          Doc.char('.') + Doc.space + toDoc(in)
+          Doc.char('.') + Doc.space + child(in)
     }
 
     Doc.text(s"<nothing matched: $a>")

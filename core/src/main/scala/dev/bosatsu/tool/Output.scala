@@ -342,6 +342,9 @@ object Output {
       doc: Eval[Doc]
   ) extends Output[Nothing]
 
+  def runMain(value: Eval[Value], args: List[String]): RunMainResult =
+    RunMainResult(value.map(PredefImpl.runProgMainWithSystemStdin(_, PredefImpl.evalRunArgs(args))))
+
   case class RunMainResult(
       run: Eval[PredefImpl.ProgRunResult]
   ) extends Output[Nothing]
@@ -385,7 +388,7 @@ object Output {
 
   case class Many[Path](outputs: Chain[Output[Path]]) extends Output[Path]
 
-  private[bosatsu] def mainRunResult(
+  def mainRunResult(
       run: PredefImpl.ProgRunResult
   ): (ExitCode, Option[Doc]) = {
     def asExitCode(value: Value): Either[String, ExitCode] =

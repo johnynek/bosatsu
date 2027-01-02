@@ -43,8 +43,16 @@ class FileCommandRunnerTest extends FileCommandFixtures {
     IO.blocking(Files.readAllBytes(root.resolve(name)).toList)
 
   test("toolchain verification is supported by the ordinary file runner") {
-    assert(FileCommandRunner.supports("verify-toolchain"))
-    assert(!FileCommandRunner.supports("transpile"))
+    assert(FileCommandRunner.supports(List("verify-toolchain")))
+    assert(!FileCommandRunner.supports(List("transpile")))
+  }
+
+  test("only bundle emit runs as a file command") {
+    assert(FileCommandRunner.supports(List("bundle", "emit", "--manifest", "graph.json")))
+    List("build", "list", "run", "test").foreach { action =>
+      assert(!FileCommandRunner.supports(List("bundle", action, "--input", "file")))
+    }
+    assert(!FileCommandRunner.supports(List("emit-bundle")))
   }
 
   test(

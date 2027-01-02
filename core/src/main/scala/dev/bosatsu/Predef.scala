@@ -181,7 +181,7 @@ object Predef {
     )
 
   // Shared with file-only evaluators. Keep host effects in evalExternals.
-  private[bosatsu] val pureExternals: Externals =
+  val pureExternals: Externals =
     addBytesExternals(
       Externals.empty
       .add(PredefName.external("add"), FfiCall.Fn2(PredefImpl.add(_, _)))

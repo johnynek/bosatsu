@@ -16,18 +16,18 @@ class MainModule[IO[_], Path](val platformIO: PlatformIO[IO, Path]) {
 
   private val argumentDelimiter = "--"
 
-  private def isEvalCommandPath(args: List[String]): Boolean =
+  private def acceptsProgramArgs(args: List[String]): Boolean =
     args match {
-      case "eval" :: _           => true
-      case "tool" :: "eval" :: _ => true
-      case _                     => false
+      case "eval" :: _ | "tool" :: "eval" :: _ => true
+      case "tool" :: "bundle" :: "run" :: _    => true
+      case _                                   => false
     }
 
-  private def splitEvalPassthroughArgs(
+  private def splitProgramArgs(
       args: List[String]
   ): (List[String], List[String]) =
-    if (isEvalCommandPath(args)) {
-      // Only eval commands support passthrough args, and only after an explicit `--`.
+    if (acceptsProgramArgs(args)) {
+      // Keep arguments after `--` verbatim, even when they look like compiler flags.
       args.span(_ != argumentDelimiter) match {
         case (prefix, Nil)          => (prefix, Nil)
         case (prefix, _ :: suffix) => (prefix, suffix)
@@ -35,7 +35,7 @@ class MainModule[IO[_], Path](val platformIO: PlatformIO[IO, Path]) {
     } else (args, Nil)
 
   final def run(args: List[String]): Either[Help, IO[Output[Path]]] = {
-    val (parseArgs, evalPassthroughArgs) = splitEvalPassthroughArgs(args)
+    val (parseArgs, evalPassthroughArgs) = splitProgramArgs(args)
     command(evalPassthroughArgs).parse(parseArgs)
   }
 
@@ -150,7 +150,10 @@ class MainModule[IO[_], Path](val platformIO: PlatformIO[IO, Path]) {
 
   def report(io: IO[Output[Path]]): IO[ExitCode] =
     io.attempt.flatMap {
-      case Right(out) => reportOutput(out)
-      case Left(err)  => reportException(err)
+      case Right(out) =>
+        // Reporting can force lazy main and test values.
+        try reportOutput(out)
+        catch { case err: CliException => err.report(platformIO) }
+      case Left(err) => reportException(err)
     }
 }

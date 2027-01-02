@@ -126,6 +126,24 @@ class JsonTest extends munit.FunSuite {
     assertEquals(Json.Writer.write(conf), json)
   }
 
+  test("JSON containers retain order and require separators and matching delimiters") {
+    val input = """ { "a" : [ true, { "b": 0 } , [] ], "a" : null, "z": {} } """
+    val expected = JObject(List(
+      "a" -> Json.JArray(Vector(JBool.True, JObject(List("b" -> JNumberStr("0"))), Json.JArray(Vector.empty))),
+      "a" -> Json.JNull,
+      "z" -> JObject(Nil)
+    ))
+    List(Json.strictParserFile, Json.parserFile).foreach { parser =>
+      assertEquals(parser.parseAll(input), Right(expected))
+      List("[1 2]", "[1,]", "[,1]", "[}", "{]", """{"a" 1}""", """{"a":}""",
+        """{"a":true,}""", """{"a":[] "b":2}""", "[[1]", "{} []").foreach { text =>
+        assert(parser.parseAll(text).isLeft, text)
+      }
+      val deep = """[{"k":""" * 5000 + "true" + "}]" * 5000
+      assert(parser.parseAll(deep).isRight)
+    }
+  }
+
   test("strict JSON documents use JSON string escapes without changing the permissive parser") {
     val valid = List(
       "\"\\/\"" -> JString("/"),

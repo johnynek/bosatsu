@@ -26,7 +26,6 @@ import dev.bosatsu.{
   PackageMap,
   PackageName,
   Par,
-  PredefImpl,
   Test,
   Value,
   ValueToDoc,
@@ -328,15 +327,7 @@ case class LibraryEvaluation[K] private (
             evalValue.map(Test.fromValue(_))
           case progTest @ Package.TestEntry.ProgTest(_, _, _) =>
             evalValue.map { value =>
-              PredefImpl.runProgTest(value, Nil) match {
-                case Right(testValue) =>
-                  Test.fromValue(testValue)
-                case Left(errValue)   =>
-                  Test.Assertion(
-                    false,
-                    s"ProgTest ${pn.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: ${errValue.show}"
-                  )
-              }
+              Test.fromProg(value, s"${pn.asString}::${progTest.bindable.sourceCodeRepr}")
             }
         }
       }

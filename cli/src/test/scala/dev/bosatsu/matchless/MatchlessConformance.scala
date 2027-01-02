@@ -5,8 +5,8 @@ import dev.bosatsu.{EdnInterop, Externals, Json, PathModule, Predef}
 import dev.bosatsu.tool.Output
 import java.nio.file.{Files, Path, Paths}
 
-/** Run the release jar as an external producer. Only the test classpath
-  * contains the reference reader. Its input is the exact file we publish.
+/** Run the release jar as an external producer. Check the exact file we
+  * publish with the production reader and an independent EDN parser.
   */
 object MatchlessConformance extends munit.Assertions {
   final case class Corpus(file: String, inputs: List[String], host: Externals)
@@ -84,8 +84,8 @@ object MatchlessConformance extends munit.Assertions {
     val out = Files.createTempFile("matchless-", ".edn")
     try {
       val java = Paths.get(sys.props("java.home"), "bin", "java")
-      val command = List(java.toString, "-jar", jar.toString, "tool", "transpile") :::
-        corpus.inputs ::: List("matchless", "-o", out.toString)
+      val command = List(java.toString, "-jar", jar.toString, "tool", "bundle", "build") :::
+        corpus.inputs ::: List("--output", out.toString)
       val status = new ProcessBuilder(command*).inheritIO().start().waitFor()
       assertEquals(status, 0, corpus.file)
 

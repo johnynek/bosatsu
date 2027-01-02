@@ -9,8 +9,7 @@ object PathModule extends MainModule[IO, Path](CliPlatformIO) {
     args match {
       case "tool" :: "bazel-worker" :: workerArgs =>
         runBazelWorker(workerArgs)
-      case "tool" :: (fileArgs @ (operation :: _))
-          if FileCommandRunner.supports(operation) =>
+      case "tool" :: fileArgs if FileCommandRunner.supports(fileArgs) =>
         FileCommandRunner.resource(platformIO.buildInfo).use { runner =>
           runner.runTo(Paths.get("."), fileArgs, System.out, System.err)
         }

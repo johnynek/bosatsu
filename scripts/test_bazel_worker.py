@@ -1329,7 +1329,10 @@ def compare_command(
         restore_path_states(cwd, initial_states)
         before = workspace_snapshot(cwd)
         if route == "direct":
-            result = invoke(java, jar, cwd, "tool", *command)
+            # Worker requests use a single operation name. The public CLI
+            # groups emission with the other bundle commands.
+            cli = ["bundle", "emit", *command[1:]] if command[:1] == ["emit-bundle"] else command
+            result = invoke(java, jar, cwd, "tool", *cli)
             direct = result
             if expect_success and result.returncode != 0:
                 raise AssertionError(
@@ -4702,7 +4705,7 @@ def test_emit_bundle(java: str, jar: Path, work: Path) -> None:
         "dependency_context": "deps.json", "scope_maps": [], "externals": [],
     }), encoding="utf-8")
     emit = ["emit-bundle", "--manifest", "graph.json", "--root-bundle", package,
-            "--out", output, "--main", "Demo/Task::answer"]
+            "--output", output, "--main", "Demo/Task::answer"]
     with PersistentWorker(java, jar, cwd) as persistent:
         compare_command(java, jar, cwd, persistent, "bundle-compile", [
             "compile-packages", "--src", source, "--packages-out", package, "--sig-out", "task.bosatsig",

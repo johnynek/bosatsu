@@ -5,7 +5,7 @@ import java.util.Comparator
 import dev.bosatsu.library.LibraryIdentity
 import dev.bosatsu.rankn.Type
 import dev.bosatsu.matchless.{BundleReader, MatchlessConformance, MatchlessEdnLaws}
-import dev.bosatsu.tool.{ExitCode => ToolExitCode, Output, ShowEdn}
+import dev.bosatsu.tool.{CliException, ExitCode => ToolExitCode, Output, ShowEdn}
 import scala.concurrent.duration._
 import scala.util.{Failure, Success, Try}
 
@@ -173,7 +173,7 @@ class PathModuleTest extends munit.FunSuite {
         "inspect-library",
         "lock",
         "emit-c",
-        "emit-bundle",
+        "bundle",
         "render-json",
         "test",
         "transpile",
@@ -187,6 +187,21 @@ class PathModuleTest extends munit.FunSuite {
         "protoc-plugin"
       )
     )
+  }
+
+  test("tool bundle groups all writers and readers, leaving language backends under transpile") {
+    assertEquals(subcommands(helpText("tool", "bundle", "--help")),
+      List("build", "emit", "list", "run", "test"))
+    assertEquals(subcommands(helpText("tool", "transpile", "--help")), List("python", "c"))
+    List("build", "emit").foreach { verb =>
+      val help = helpText("tool", "bundle", verb, "--help")
+      List("--output", "-o", "--main-type", "--test-type", "--json", "--edn").foreach { flag =>
+        assert(help.contains(flag), clues(verb, flag, help))
+      }
+    }
+    assert(PathModule.run(List("tool", "transpile", "--input", "x.bosatsu", "matchless", "-o", "x.edn")).isLeft)
+    assert(PathModule.run(List("tool", "emit-bundle", "--manifest", "graph.json", "--out", "x.edn")).isLeft)
+    assert(PathModule.run(List("tool", "bundle", "emit", "--manifest", "graph.json", "--out", "x.edn")).isLeft)
   }
 
   test("top-level library commands use repo mode") {
@@ -224,6 +239,31 @@ class PathModuleTest extends munit.FunSuite {
     }
   }
 
+  test("bundle writers leave sources and library configuration intact through output aliases") {
+    withLibraryRepo { repo =>
+      val source = repo.resolve("src/MyLib/Foo.bosatsu")
+      val alias = Files.createSymbolicLink(repo.resolve("out.edn"), source)
+      val config = repo.resolve("src/core_alpha_conf.json")
+      val registry = repo.resolve("bosatsu_libs.json")
+      val inputs = List(source, config, registry)
+      val before = inputs.map(Files.readString(_))
+      val library = List("bundle", "--repo_root", repo.toString)
+      val build = List("tool", "bundle", "build", "--input_all_subdir", repo.resolve("src").toString)
+      val pending = repo.resolve("missing/../src/MyLib/Foo.bosatsu")
+      val requests = List(build -> alias, library -> alias, library -> pending, library -> config, library -> registry)
+      requests.foreach { case (command, out) =>
+        val args = command ::: List("--main", "MyLib/Foo::main", "--output", out.toString)
+        val result = PathModule.run(args).fold(help => fail(help.toString), identity)
+        result.attempt.unsafeRunSync() match {
+          case Left(CliException.Basic(msg, ToolExitCode.Error)) =>
+            assert(msg.contains("refers to runtime input"), clues(args, msg))
+          case other => fail(s"expected an output collision for $args, got $other")
+        }
+        assertEquals(inputs.map(Files.readString(_)), before)
+      }
+    }
+  }
+
   test("bundle writes library-scoped Matchless that a JVM host can evaluate") {
     withLibraryRepo { repo =>
       val conf = repo.resolve("src/core_alpha_conf.json")
@@ -244,6 +284,9 @@ class PathModuleTest extends munit.FunSuite {
       }
       val default = bundle()
       assertEquals(default.mains.map(_._1.name.asString), List("runner"))
+      assertEquals(default.mainTypes, List(Some(Type.ProgMainType)))
+      assertEquals(runAndReport("tool", "bundle", "run", "--input", out.toString, "--", "--compact"),
+        ToolExitCode.Success)
       run("show", "--repo_root", repo.toString, "--ir", "matchless") match {
         case Output.ShowOutput(report, _) =>
           val shown = MatchlessEdnLaws.parse(ShowEdn.showDoc(report).render(100))
@@ -252,6 +295,7 @@ class PathModuleTest extends munit.FunSuite {
       }
       val program = bundle("--main", "MyLib/Foo::main")
       assertEquals(program.mains.map(_._1.name.asString), List("main"))
+      assertEquals(program.mainTypes, List(None))
       assertEquals(Value.VInt.unapply(program.mains.head._2.value).map(_.intValue), Some(42))
     }
   }
@@ -670,12 +714,26 @@ class PathModuleTest extends munit.FunSuite {
     test(s"${corpus.file} agrees with direct evaluation and Matchless show") {
       val inputs = corpus.inputs
       val direct = run(("tool" :: "test" :: inputs)*)
-      val cmd = List("tool", "transpile") ::: inputs ::: List("matchless", "-o", corpus.file)
+      val cmd = List("tool", "bundle", "build") ::: inputs ::: List("-o", corpus.file)
       val text = run(cmd*) match {
         case Output.TranspileOut(List((_, doc))) => doc.render(100)
         case other => fail(s"expected a single bundle: $other")
       }
       val verified = MatchlessConformance.verify(corpus, text, direct)
+      val file = Files.createTempFile("bundle-", ".edn")
+      try {
+        writeFile(file, text)
+        run("tool", "bundle", "test", "--input", file.toString) match {
+          case Output.TestOutput(results, _, _) =>
+            val counts = results.sortBy(_._1).map { case (pn, result) =>
+              val tree = result.getOrElse(fail(s"missing test for ${pn.asString}")).value
+              assertEquals(tree.failureCount, 0, pn.asString)
+              pn.asString -> Json.JNumberStr(tree.assertions.toString)
+            }
+            assertEquals(Json.JObject(counts), verified.counts)
+          case _ => fail("expected bundle tests")
+        }
+      } finally Files.deleteIfExists(file): Unit
       val show = List("tool", "show") ::: inputs ::: List("--ir", "matchless")
       run(show*) match {
         case Output.ShowOutput(report, _) =>

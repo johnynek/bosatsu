@@ -295,6 +295,13 @@ object Test {
     }
   }
 
+  def fromProg(value: Value, selector: => String): Test =
+    PredefImpl.runProgTest(value, Nil) match {
+      case Right(result) => fromValue(result)
+      case Left(error) =>
+        Assertion(false, s"ProgTest $selector raised an uncaught error: ${error.show}")
+    }
+
   def fromValue(value: Value): Test = {
     import Value._
     def toAssert(a: ProductValue): Test =

@@ -29,6 +29,7 @@ import dev.bosatsu.tool.{
 import dev.bosatsu.codegen.{MatchlessTranspiler, Transpiler}
 import dev.bosatsu.codegen.clang.ClangTranspiler
 import dev.bosatsu.codegen.CompilationSource
+import dev.bosatsu.tool_command.OutputPathChecks
 import dev.bosatsu.Parser
 import cats.parse.{Parser => CP}
 import dev.bosatsu.hashing.Algo.WithAlgo.WithAlgoHashValue
@@ -45,7 +46,6 @@ import dev.bosatsu.{
   PlatformIO,
   TypeValidator,
   ValueToJson,
-  PredefImpl,
   Predef => BosatsuPredef
 }
 import dev.bosatsu.rankn.Type
@@ -452,7 +452,8 @@ object Command {
         conf: LibConfig,
         cas: Cas[F, P],
         confDir: P,
-        gitRoot: P
+        gitRoot: P,
+        bundleOutput: Option[P]
     ) {
       private def loadFromCas(
           dep: proto.LibDependency
@@ -649,6 +650,14 @@ object Command {
           PathGen
             .recursiveChildren(confDir, ".bosatsu")(platformIO)
             .read
+            .flatTap { sources =>
+              // Protect exactly the files discovered for this compilation,
+              // including aliases through symlinks and pending output paths.
+              bundleOutput.traverse_ { output =>
+                val inputs = libsPath(gitRoot) :: confPath(confDir, conf.name) :: sources
+                OutputPathChecks.checkOutputFiles(platformIO, inputs, output :: Nil)
+              }
+            }
             .flatMap { inputSrcs =>
               val selectedInputsF: F[List[P]] = sourcePackageFilter match {
                 case None       => moduleIOMonad.pure(inputSrcs)
@@ -1153,7 +1162,7 @@ object Command {
             conf <- readLibConf(name, confPath(confDir, name))
             casDir = casDirFn(gitRoot)
             cas = new Cas(casDir, platformIO)
-          } yield ConfigConf(conf, cas, confDir, gitRoot)
+          } yield ConfigConf(conf, cas, confDir, gitRoot, bundleOutput = None)
         }
     }
 
@@ -1786,14 +1795,7 @@ object Command {
                 memoE = value.memoize
                 out <- if (runMain) {
                   if (ev.isProgMain(scope, target._1, tpe)) {
-                    val run =
-                      memoE.map(
-                        PredefImpl.runProgMainWithSystemStdin(
-                          _,
-                          PredefImpl.evalRunArgs(effectiveRunArgs)
-                        )
-                      )
-                    moduleIOMonad.pure(Output.RunMainResult(run): Output[P])
+                    moduleIOMonad.pure(Output.runMain(memoE, effectiveRunArgs): Output[P])
                   } else {
                     val actual =
                       Type.fullyResolvedDocument.document(tpe).render(80)
@@ -2412,7 +2414,7 @@ object Command {
             trans = Transpiler.optioned(MatchlessTranspiler)(
               args.withDefaults(cc.conf.defaultMain, cc.conf.entryPoints)
             )
-            msg <- cc.build(
+            msg <- cc.copy(bundleOutput = Some(args.output)).build(
               colorize,
               trans,
               sourcePackageFilter = None,
@@ -2775,7 +2777,7 @@ object Command {
                   compileCacheDirOpt: Option[P]
               ): F[Output[P]] =
                 libs.transform { case (name, (conf, path)) =>
-                  val cc = ConfigConf(conf, cas, path, gitRoot)
+                  val cc = ConfigConf(conf, cas, path, gitRoot, bundleOutput = None)
                   val libOut: P = libraryPath(outDir, name, conf.nextVersion)
                   for {
                     protoLib <- cc.buildLibrary(

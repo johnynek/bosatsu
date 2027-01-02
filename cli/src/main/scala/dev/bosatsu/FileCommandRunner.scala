@@ -61,8 +61,8 @@ final class FileCommandRunner private (
   ): IO[ExitCode] =
     requestPlatform(directory, stdout, stderr).use { platform =>
       val module = new MainModule(platform)
-      val execute = arguments match {
-        case command :: _ if supports(command) =>
+      val execute =
+        if (supports(arguments))
           IO.defer {
             module.run("tool" :: arguments) match {
               case Left(help) =>
@@ -70,13 +70,12 @@ final class FileCommandRunner private (
               case Right(result) => result.flatMap(platform.publish)
             }
           }
-        case _ =>
+        else
           platform
             .errorln(
               s"expected a file command, got: ${arguments.headOption.getOrElse("<none>")}"
             )
             .as(ExitCode.Error)
-      }
       execute.handleErrorWith(module.reportException)
     }
 
@@ -95,7 +94,7 @@ final class FileCommandRunner private (
           case Some(operation) =>
             runTo(
               directory,
-              operation.commandName :: commandArguments,
+              operation.toolArguments(commandArguments),
               stdout,
               stderr
             )
@@ -132,12 +131,14 @@ object FileCommandRunner {
   // Commands which only read inputs and return reportable file/text outputs.
   // In particular, protoc-plugin owns binary stdin/stdout and transpile can
   // execute native processes. They retain their normal interactive CLI path.
-  private[bosatsu] def supports(command: String): Boolean =
-    command match {
-      case "check" | "compile-packages" | "validate-graph" | "verify-toolchain" |
+  private[bosatsu] def supports(arguments: List[String]): Boolean =
+    arguments match {
+      // Only the graph writer belongs to the file runner. In particular,
+      // bundle run and test can execute programs with host effects.
+      case "bundle" :: "emit" :: _ => true
+      case ("check" | "compile-packages" | "validate-graph" | "verify-toolchain" |
           "inspect-library" | "emit-c" | "headers" | "deps" | "show" | "assemble" |
-          "extract-iface" | "emit-bundle" | "render-json" | "generate-protobuf" =>
-        true
+          "extract-iface" | "render-json" | "generate-protobuf") :: _ => true
       case _ => false
     }
 

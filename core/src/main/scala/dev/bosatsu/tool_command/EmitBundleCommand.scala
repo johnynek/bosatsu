@@ -19,20 +19,16 @@ private[bosatsu] object EmitBundleCommand {
       Either.cond(mains.forall(_._2.nonEmpty), mains, "expected --main Package::binding").toValidatedNel
     }
 
-    Opts.subcommand("emit-bundle", "write a Matchless bundle from declared compiled implementations") {
+    Opts.subcommand("emit", "write a Matchless bundle from declared compiled implementations") {
       (
         ImplementationGraph.opts(platform),
-        Opts.options[P]("root-bundle", "implementation group to scan for tests and mains").orEmpty,
+        Opts.options[P]("root-bundle", "compiled implementation group to scan for tests and mains").orEmpty,
         Opts.options[LibraryIdentity]("root-library", "NAME@VERSION exporting named mains").orEmpty,
-        named,
-        MatchlessTranspiler.types,
-        Opts.flag("json", "write the JSON projection of the bundle").orFalse,
-        Opts.option[P]("out", "declared Matchless bundle output")
-      ).mapN { (graph, bundles, libraries, mains, entries, json, out) =>
+        MatchlessTranspiler.arguments(platform, named)
+      ).mapN { (graph, bundles, libraries, args) =>
         platform.withEC {
-          val args = MatchlessTranspiler.Arguments(mains, entries, json, out, platform)
           for {
-            data <- graph.load(platform, Nil, out, verifyCoreSources = false)
+            data <- graph.load(platform, Nil, args.output, verifyCoreSources = false)
             (loaded, _) = data
             inputs <- moduleIOMonad.fromEither(MixedCompilationSource.bundleInputs(loaded, bundles, libraries))
             (ns, roots) = inputs

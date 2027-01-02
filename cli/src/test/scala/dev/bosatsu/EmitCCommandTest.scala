@@ -1068,8 +1068,8 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("a Matchless bundle links scoped imports and host externals without native providers") {
     withRunner { (root, runner) =>
-      val command = List("emit-bundle", "--manifest", "bundle.json",
-        "--root-bundle", "scoped.pkg", "--out", "app.edn")
+      val command = List("bundle", "emit", "--manifest", "bundle.json",
+        "--root-bundle", "scoped.pkg", "--output", "app.edn")
       val host = Predef.pureExternals.add(
         PackageName.parts("Demo", "Native"), Identifier.Name("test_active"), FfiCall.Fn1(identity)
       )
@@ -2756,7 +2756,7 @@ class EmitCCommandTest extends FileCommandFixtures {
 
   test("a library-only bundle links a named core export to the compiler Predef") {
     withRunner { (root, runner) =>
-      val command = List("emit-bundle", "--manifest", "graph.json", "--out", "core.edn",
+      val command = List("bundle", "emit", "--manifest", "graph.json", "--output", "core.edn",
         "--root-library", "core_alpha@1.0.0", "--main", "Core/Util::double",
         "--test-type", "Bosatsu/Predef::Test")
       for {
@@ -2791,7 +2791,7 @@ class EmitCCommandTest extends FileCommandFixtures {
         manifest <- read(root, "toolchain.json")
         _ <- write(root, "toolchain.json", manifest.replace(original, digest))
         _ <- write(root, "graph.json", coreRuntime(Nil, Some(file)))
-        result <- runner.run(root, List("emit-bundle", "--manifest", "graph.json", "--out", "core.edn",
+        result <- runner.run(root, List("bundle", "emit", "--manifest", "graph.json", "--output", "core.edn",
           "--root-library", "core_alpha@1.0.0", "--main", "Core/Util::double"))
         _ = failure(result)
         _ = assert(result.stderr.contains("missing implementation of Core/Util"), result.stderr)
@@ -3095,8 +3095,8 @@ class EmitCCommandTest extends FileCommandFixtures {
         _ = assert(!Files.exists(root.resolve("program.c")))
         // A bundle leaves pure to the host. It makes no claim that the
         // modified source matches the release's runtime.
-        bundled <- runner.run(root, List("emit-bundle", "--manifest", "runtime.json",
-          "--root-bundle", "main.pkg", "--main-type", "Bosatsu/Prog::Main", "--out", "app.edn"))
+        bundled <- runner.run(root, List("bundle", "emit", "--manifest", "runtime.json",
+          "--root-bundle", "main.pkg", "--main-type", "Bosatsu/Prog::Main", "--output", "app.edn"))
         _ = success(bundled)
         text <- read(root, "app.edn")
         _ = assert(text.contains("[pure 1]"), text)

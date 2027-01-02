@@ -33,7 +33,7 @@ private[matchless] object MatchlessDecoder {
   )(read: (MatchlessDecoder[A], Edn) => Eval[T]): Either[String, T] =
     try
       Right(
-        read(new MatchlessDecoder(origins, indexed, splices, buildLambda, Nil), edn).value
+        read(new MatchlessDecoder(origins, indexed, splices, buildLambda, false, Nil), edn).value
       )
     catch { case Invalid(message) => Left(message) }
 
@@ -51,14 +51,22 @@ final private[matchless] class MatchlessDecoder[A] private (
     indexed: Boolean,
     splices: Map[String, MatchlessDecoder.Splice[A]],
     buildLambda: MatchlessDecoder.BuildLambda[A],
+    literalNames: Boolean,
     path: List[String]
 ) {
   import Edn.*
   import Expr.{FalseExpr, TrueExpr, UnitExpr, isTrueExpr}
   import MatchlessDecoder.*
 
+  // Standalone fragments accept source spellings. A bundle must use literal
+  // keys even in a nested binder, and every table entry must be known.
+  def bundleExpr(e: Edn, known: A => Boolean): Eval[Expr[A]] = {
+    if (!origins.forall(known)) fail("a known origin for every table entry", e)
+    new MatchlessDecoder(origins, indexed, splices, buildLambda, true, path).expr(e)
+  }
+
   private def at(label: String): MatchlessDecoder[A] =
-    new MatchlessDecoder(origins, indexed, splices, buildLambda, label :: path)
+    new MatchlessDecoder(origins, indexed, splices, buildLambda, literalNames, label :: path)
 
   private def fail(what: String, found: Edn): Nothing = {
     val where = ("root" :: path.reverse).mkString(".")
@@ -102,6 +110,9 @@ final private[matchless] class MatchlessDecoder[A] private (
   // Bare keys are already encoded. Normalize explicit source spellings
   // and raw operators from older standalone Matchless expressions.
   private[matchless] def nameKey(e: Edn): Name = e match {
+    case ESymbol(s) if literalNames =>
+      Name.parse(s).getOrElse(fail("a literal Matchless name", e))
+    case _ if literalNames => fail("a literal Matchless name", e)
     case ESymbol(s) =>
       Name.parse(s).orElse {
         Option.when(s.nonEmpty && s.forall(c => "+-*!?$%&=<>".contains(c)))(s)
@@ -136,7 +147,7 @@ final private[matchless] class MatchlessDecoder[A] private (
       case ESymbol(s) if s.contains('/') =>
         val pos = s.indexOf('/')
         (s.take(pos).replace('.', '/'), nameKey(ESymbol(s.drop(pos + 1))))
-      case EList(ESymbol("global") :: EString(pkg) :: b :: Nil) =>
+      case EList(ESymbol("global") :: EString(pkg) :: b :: Nil) if !literalNames =>
         (pkg, nameKey(b))
       case _ => fail("a global", e)
     }

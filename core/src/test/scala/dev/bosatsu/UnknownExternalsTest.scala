@@ -85,7 +85,7 @@ class UnknownExternalsTest extends munit.FunSuite {
       val bundle = MatchlessTranspiler.Arguments(
         mains = List(demo -> None),
         entries = EntryPoints.default,
-        json = false,
+        format = None,
         output = out,
         platformIO = platformIO
       )

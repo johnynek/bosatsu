@@ -3,14 +3,14 @@ package dev.bosatsu
 import cats.effect.IO
 import cats.syntax.all.*
 import dev.bosatsu.matchless.{BundleReader, MatchlessEdnLaws}
-import dev.bosatsu.tool.{MixedScopeKey, ShowEdn}
+import dev.bosatsu.tool.{ExitCode, MixedScopeKey, ShowEdn}
 import java.nio.file.Path
 
 class EmitBundleCommandTest extends FileCommandFixtures {
-  private val command = List("emit-bundle", "--manifest", "graph.json")
+  private val command = List("bundle", "emit", "--manifest", "graph.json")
   private val jobs = List("--root-bundle", "jobs.pkg")
   private val other = List("--root-bundle", "other.pkg")
-  private val out = List("--out", "app.edn")
+  private val out = List("--output", "app.edn")
   private val work = "exists a. Demo/Types::Work[a]"
 
   private def prepare(root: Path, runner: FileCommandRunner): IO[Unit] = {
@@ -123,6 +123,12 @@ class EmitBundleCommandTest extends FileCommandFixtures {
         _ = EdnInterop.checkOneForm(text)
         program = BundleReader.link[MixedScopeKey](MatchlessEdnLaws.parse(text), Predef.evalExternals)
         _ = assertEquals(program.tests(PackageName.parts("Demo", "Example")).value, Test.Assertion(true, "example"))
+        projected <- runner.runWorker(root, List("emit-bundle", "--manifest", "graph.json") :::
+          jobs ::: List("-o", "example.bundle.json"))
+        _ = success(projected)
+        run <- PathModule.runAndReport(List("tool", "bundle", "test", "--input",
+          root.resolve("example.bundle.json").toString, "--quiet")).fold(h => fail(h.toString), identity)
+        _ = assertEquals(run, ExitCode.Success)
       } yield ()
     }
   }
@@ -138,7 +144,7 @@ class EmitBundleCommandTest extends FileCommandFixtures {
         (other ::: out ::: List("--main-type", work)) -> "unknown type Demo/Types::Work",
         (jobs ::: out ::: List("--main-type", "Demo/Hidden::Secret")) -> "unknown type Demo/Hidden::Secret",
         (jobs ::: other ::: out ::: List("--test-type", work)) -> "excluded by the test types",
-        (jobs ::: List("--out", "jobs.pkg")) -> "refers to runtime input"
+        (jobs ::: List("--output", "jobs.pkg")) -> "refers to runtime input"
       )
       for {
         _ <- prepare(root, runner)

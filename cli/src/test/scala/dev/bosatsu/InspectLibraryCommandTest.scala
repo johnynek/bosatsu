@@ -85,7 +85,7 @@ class InspectLibraryCommandTest extends FileCommandFixtures {
         _ = success(fromParams)
         fromParameterFile <- generatedOutputs.traverse(name => readBytes(root, name))
         _ = assertEquals(fromParameterFile, expected)
-        _ = assert(FileCommandRunner.supports("inspect-library"))
+        _ = assert(FileCommandRunner.supports(List("inspect-library")))
         _ = assert(BazelWorker.Operation.fromCommandName("inspect-library").nonEmpty)
       } yield ()
     }

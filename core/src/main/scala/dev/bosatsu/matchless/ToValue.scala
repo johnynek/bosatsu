@@ -471,6 +471,105 @@ object ToValue {
         }
       }
 
+      // The EDN forms let, and, cond and do each unpack a flat sequence
+      // into nested nodes. Compile and execute those sequences iteratively.
+      // Keep the direct closures below for the common single-step cases.
+      private def bindings[A](root: A, vars: Vars)(
+          split: A => Option[(Either[LocalAnon, Name], Expr[F], A)]
+      ): (Frame => Unit, A, Vars) = {
+        val inits = Array.newBuilder[Code]
+        @annotation.tailrec
+        def loop(node: A, scope: Vars): (A, Vars) =
+          split(node) match {
+            case Some((name, value, rest)) =>
+              inits += codeOf(compile(value, scope))
+              loop(rest, scope.bindEither(name))
+            case None => (node, scope)
+          }
+        val (body, inner) = loop(root, vars)
+        val values = inits.result()
+        // Each binding takes the next slot, after evaluating its initializer
+        // in the previous scope. A nested initializer can reuse that slot.
+        val start = vars.next
+        def init(frame: Frame): Unit = {
+          var i = 0
+          while (i < values.length) {
+            frame(start + i) = values(i).run(frame)
+            i += 1
+          }
+        }
+        (init, body, inner)
+      }
+
+      private def conjunction(root: And[F], vars: Vars): Cond = {
+        val tests = Array.newBuilder[Cond]
+        @annotation.tailrec
+        def loop(todo: List[BoolExpr[F]]): Unit = todo match {
+          case And(l, r) :: rest => loop(l :: r :: rest)
+          case test :: rest =>
+            tests += condOf(compileBool(test, vars))
+            loop(rest)
+          case Nil => ()
+        }
+        loop(root :: Nil)
+        val checks = tests.result()
+        frame => {
+          var i = 0
+          while (i < checks.length && checks(i).run(frame)) i += 1
+          i == checks.length
+        }
+      }
+
+      private def branches(root: If[F], vars: Vars): CompiledValue = {
+        val (pairs, last) = root.flatten
+        val cases = Array.newBuilder[(Cond, Code)]
+        @annotation.tailrec
+        def loop(rest: List[(BoolExpr[F], Expr[F])]): CompiledValue = rest match {
+          case (test, yes) :: tail =>
+            compileBool(test, vars) match {
+              case Static(true)  => compile(yes, vars)
+              case Static(false) => loop(tail)
+              case Dynamic(cond) =>
+                cases += ((cond, codeOf(compile(yes, vars))))
+                loop(tail)
+            }
+          case Nil => compile(last, vars)
+        }
+        val fallback = loop(pairs.toList)
+        val choices = cases.result()
+        if (choices.isEmpty) fallback
+        else {
+          val default = codeOf(fallback)
+          Dynamic { frame =>
+            var i = 0
+            while (i < choices.length && !choices(i)._1.run(frame)) i += 1
+            if (i == choices.length) default.run(frame)
+            else choices(i)._2.run(frame)
+          }
+        }
+      }
+
+      private def effects(root: Always[F], vars: Vars): Code = {
+        val steps = Array.newBuilder[Cond]
+        @annotation.tailrec
+        def loop(node: Expr[F]): Code = node match {
+          case Always(cond, rest) =>
+            steps += condOf(compileBool(cond, vars))
+            loop(rest)
+          case result => codeOf(compile(result, vars))
+        }
+        val result = loop(root)
+        val checks = steps.result()
+        frame => {
+          var i = 0
+          while (i < checks.length) {
+            assert(checks(i).run(frame))
+            i += 1
+          }
+          result.run(frame)
+        }
+      }
+
       // running a condition can write to cells
       private def compileBool(ix: BoolExpr[F], vars: Vars): CompiledBool =
         ix match {
@@ -484,6 +583,8 @@ object ToValue {
             if (zeroOrSucc.isZero) testValue(n)(v => VInt.isZero(v))
             else testValue(n)(v => !VInt.isZero(v))
           case TrueConst        => Static(true)
+          case both @ And(_: And[F], _) => Dynamic(conjunction(both, vars))
+          case both @ And(_, _: And[F]) => Dynamic(conjunction(both, vars))
           case And(left, right) =>
             val l = condOf(compileBool(left, vars))
             val r = condOf(compileBool(right, vars))
@@ -499,6 +600,16 @@ object ToValue {
             Dynamic { frame =>
               frame(slot) = value.run(frame)
               true
+            }
+          case seq @ LetBool(_, _, _: LetBool[F]) =>
+            val (init, tail, inner) = bindings[BoolExpr[F]](seq, vars) {
+              case LetBool(name, value, in) => Some((name, value, in))
+              case _ => None
+            }
+            val body = condOf(compileBool(tail, inner))
+            Dynamic { frame =>
+              init(frame)
+              body.run(frame)
             }
           case LetBool(name, value, in) =>
             val slot = vars.next
@@ -748,6 +859,16 @@ object ToValue {
             // that would do this.... maybe it should
             // be in Matchless
             compileApp(fn, args.map(compile(_, vars)), vars)
+          case seq @ Let(_, _, _: Let[F]) =>
+            val (init, tail, inner) = bindings[Expr[F]](seq, vars) {
+              case Let(name, value, in) => Some((name, value, in))
+              case _ => None
+            }
+            val body = codeOf(compile(tail, inner))
+            Dynamic { frame =>
+              init(frame)
+              body.run(frame)
+            }
           case Let(name, value, in) =>
             val slot = vars.next
             val init = compile(value, vars)
@@ -776,6 +897,7 @@ object ToValue {
             }
           case Literal(lit)    => Static(Value.fromLit(lit))
           case CursorZero      => Static(cursorZero)
+          case chain @ If(_, _, _: If[F]) => branches(chain, vars)
           case If(cond, thenExpr, elseExpr) =>
             compileBool(cond, vars) match {
               case Static(true)   => compile(thenExpr, vars)
@@ -802,6 +924,7 @@ object ToValue {
               }
               result.run(frame)
             }
+          case seq @ Always(_, _: Always[F]) => Dynamic(effects(seq, vars))
           case Always(cond, expr) =>
             val condC = condOf(compileBool(cond, vars))
             val result = codeOf(compile(expr, vars))

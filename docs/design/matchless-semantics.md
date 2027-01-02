@@ -52,9 +52,10 @@ sbt "cli/Test/runMain dev.bosatsu.matchless.MatchlessConformance bosatsu.jar tar
 
 Replace `bosatsu.jar` with the path to the compiler jar. The
 [generator](../../cli/src/test/scala/dev/bosatsu/matchless/MatchlessConformance.scala)
-invokes that jar's `tool transpile … matchless`, parses the resulting
+invokes that jar's `tool bundle build`, parses the resulting
 file with an independent EDN reader and the compiler's decoder, and
-evaluates the serialized definitions with the [JVM test host](../../cli/src/test/scala/dev/bosatsu/matchless/BundleReader.scala).
+evaluates the serialized definitions with the [bundle reader](../../core/src/main/scala/dev/bosatsu/matchless/Bundle.scala)
+used by `tool bundle`.
 Before writing the files, it checks that each decoded body re-encodes
 to the same EDN form and compares every test tree with direct `tool test`
 evaluation. The [smoke source](../../cli/src/test/resources/matchless/Smoke.bosatsu)
@@ -546,6 +547,19 @@ Resolve a type constant's package using the root's origin and the same
 one-step dependency lookup as for globals. Dispatch on the recorded type
 and resolved origin. The compiler has already done the subtype search.
 Reject a requested runner that the host does not implement.
+
+### Standard main runner
+
+The interpreter runs a main with the recorded type `Bosatsu/Prog::Main`.
+The value is a function from a list of argument strings to a `Prog` returning
+an integer exit code. As in `eval --run`, the interpreter prepends
+`bosatsu-eval` to the user arguments and supplies standard input.
+A raised error fails the run.
+
+With no configured main types, a writer still records this runner for a
+named or default main if the subtype judgment succeeds. Other unrestricted
+mains omit the runner. A consumer cannot recover the type from the runtime
+layout alone.
 
 ### Standard test runners
 

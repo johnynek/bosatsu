@@ -31,6 +31,7 @@ object RuntimeCommandSupport {
       compileOptions: CompileOptions,
       commandName: String,
       mainIdentifiers: List[MainIdentifier[Path]],
+      outputs: List[Path],
       errColor: Colorize
   )(implicit
       ec: Par.EC
@@ -40,6 +41,13 @@ object RuntimeCommandSupport {
     for {
       inputs <- srcs.read
       includePaths <- includes.read
+      inputsWithMain = MainIdentifier.addAnyAbsent(mainIdentifiers, inputs)(
+        using platformIO.pathOrdering
+      )
+      _ <- moduleIOMonad.whenA(outputs.nonEmpty) {
+        val declared = inputsWithMain ::: includePaths ::: publicDependencies ::: privateDependencies
+        OutputPathChecks.checkOutputFiles(platformIO, declared, outputs)
+      }
       standalone <- platformIO.readStandalonePackages(includePaths)
       (decoded, compilerPredef) = standalone
       includePackages = if (compilerPredef) PackageMap.predefCompiled :: decoded else decoded
@@ -50,9 +58,6 @@ object RuntimeCommandSupport {
       )
       depInterfaces = CommandSupport.dependencyInterfaces(depLibraries)
       depPackageList = CommandSupport.dependencyPackages(depLibraries)
-      inputsWithMain = MainIdentifier.addAnyAbsent(mainIdentifiers, inputs)(
-        using platformIO.pathOrdering
-      )
       sourceWithNames <-
         if (
           includePackages.isEmpty && depPackageList.isEmpty && inputsWithMain.isEmpty

@@ -268,10 +268,11 @@ to cap each compatible worker pool at one JVM.
 
 Use `bosatsu_bundle` to give a host program or test one file containing the
 selected Bosatsu entry points and the implementations they reach. Register
-the compiler toolchain with a jar that supports `tool emit-bundle`. Only
-graphs that use the toolchain core need its release manifest. The host
-supplies the external functions and test runners. The rule needs no C
-toolchain or runtime.
+the compiler toolchain with a jar that supports `tool bundle emit`.
+The rule supplies the graph, roots and output path through the worker's
+`emit-bundle` operation. Only graphs that use the toolchain core need
+its release manifest. The host supplies the external functions and test
+runners. The rule needs no C toolchain or runtime.
 
 ```starlark
 load("@rules_bosatsu//:defs.bzl", "bosatsu_bundle")
@@ -299,6 +300,12 @@ Build `//:jobs_bundle` to get `bazel-bin/jobs_bundle.bundle.edn`, or put
   discover the last matching value of each root package and require
   named mains to match too. The default empty list leaves named mains
   unrestricted and disables main discovery.
+
+For a named main that fits `Bosatsu/Prog::Main`, the default behavior
+records that runner. You can use the compiler directly on the artifact.
+For example, `bosatsu tool bundle list --input bazel-bin/jobs_bundle.bundle.edn`
+shows the available entries. Use [`tool bundle run` or `tool bundle test`](../docs/src/main/paradox/cli.md#run-a-matchless-bundle)
+for standard runners and externals supported by the interpreter.
 
 Both type lists use fully qualified types in priority order. A value
 qualifies when its type is a subtype of the runner type. Each configured
