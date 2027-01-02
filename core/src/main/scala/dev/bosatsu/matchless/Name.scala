@@ -17,6 +17,20 @@ object Name {
   given (Order[Name] & Hash[Name]) = catsKernelStdOrderForString
   given Show[Name] = Show.show(_.asString)
 
+  // This untagged union is safe because Name is a String here and can
+  // never be a Long. Keep the distinction inside this companion, where
+  // the representation is visible. Revisit it if Name ever includes IDs.
+  private[matchless] type NameOrId = Name | Long
+
+  private[matchless] inline def fold[A](n: NameOrId)(
+      inline forName: Name => A,
+      inline forId: Long => A
+  ): A =
+    n match {
+      case name: Name => forName(name)
+      case id: Long   => forId(id)
+    }
+
   private val op = "op__"
   private val quoted = "q__"
   private val synthetic = "__"

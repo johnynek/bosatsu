@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.Hash
+import Name.NameOrId
 import dev.bosatsu.{Identifier, Lit, Operators, Value}
 import dev.bosatsu.EqCompare.given
 import org.scalacheck.Gen
@@ -14,8 +15,8 @@ class BindersTest extends munit.ScalaCheckSuite {
 
   // Count occurrences, including multiple appearances of a shared subtree.
   // The validator also checks scope, which raw generated trees need not obey.
-  private def binders[A](root: ExprOrBool[A]): List[Name | Long] =
-    ExprTraversal.foldNodes(root, List.empty[Name | Long]) {
+  private def binders[A](root: ExprOrBool[A]): List[NameOrId] =
+    ExprTraversal.foldNodes(root, List.empty[NameOrId]) {
       case (acc, Lambda(_, rec, args, _)) => rec.toList ::: args.toList ::: acc
       case (acc, Let(n, _, _)) => n.fold(_.ident, identity) :: acc
       case (acc, LetBool(n, _, _)) => n.fold(_.ident, identity) :: acc
@@ -162,7 +163,7 @@ class BindersTest extends munit.ScalaCheckSuite {
         Let(Right(TestName(n)), Expr.UnitExpr, body)
       }
       val result = uniquify(input)
-      given CanEqual[Name | Long, Name | Long] = CanEqual.derived
+      given CanEqual[NameOrId, NameOrId] = CanEqual.derived
       val kept = binders(input).zip(binders(result)).count { case (a, b) => a == b }
       assertEquals(kept, ns.distinct.size)
       assertEquals(validate(result), Right(()))
@@ -298,7 +299,7 @@ class BindersTest extends munit.ScalaCheckSuite {
     val supply = Supply.empty.reserve(destination).reserve(Local(reserved))
     val (copy, next) = freshen(open, supply)
     val (again, _) = freshen(open, next)
-    val used = Set[Name | Long](TestName("x"), reserved, 0L, 1L, 2L, 3L)
+    val used = Set[NameOrId](TestName("x"), reserved, 0L, 1L, 2L, 3L)
     val allocated = binders(copy) ::: binders(again)
     assert(!allocated.exists(used))
     assertEquals(allocated.distinct.size, 6)
@@ -323,7 +324,7 @@ class BindersTest extends munit.ScalaCheckSuite {
     val u = uniquify(e)
     assertEquals(validate(u), Right(()))
     assert(Alpha.eqv[Unit](e, u))
-    assertEquals(binders(u).toSet, Set[Name | Long](Long.MinValue, Long.MaxValue, 0L, 1L))
+    assertEquals(binders(u).toSet, Set[NameOrId](Long.MinValue, Long.MaxValue, 0L, 1L))
   }
 
   property("closed programs evaluate identically through shadowing, capture and assignment") {

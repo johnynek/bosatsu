@@ -3,6 +3,7 @@ package dev.bosatsu.matchless
 import cats.Eval
 import cats.syntax.all.*
 import ExprTraversal.Rewrite
+import Name.NameOrId
 import SplitProducts.{Binding, ref}
 
 /** Local binder identities are unique across a whole definition, including
@@ -20,9 +21,7 @@ object Binders {
 
   // The two kinds of anonymous variable share a namespace for allocation.
   // Resolution still distinguishes a cell from an immutable local.
-  private type Key = Name | Long
-
-  private def key(v: Variable): Key = v match {
+  private def key(v: Variable): NameOrId = v match {
     case Local(name)      => name
     case LocalAnon(id)    => id
     case LocalAnonMut(id) => id
@@ -32,7 +31,7 @@ object Binders {
     * supply through successive copies. Reservation includes free references.
     */
   final case class Supply private[Binders] (
-      private[Binders] val used: Set[Key],
+      private[Binders] val used: Set[NameOrId],
       private[Binders] val nextSuffix: Map[Name, Long],
       private[Binders] val nextId: Long
   ) {
@@ -87,9 +86,8 @@ object Binders {
       val reserved = Supply.empty.reserve(destination)
       // Keep the inliner's numbering convention. Allocation still skips
       // occupied ids when Long.MaxValue causes the counter to wrap.
-      val largest = reserved.used.foldLeft(-1L) {
-        case (acc, id: Long) => acc max id
-        case (acc, _)       => acc
+      val largest = reserved.used.foldLeft(-1L) { (acc, key) =>
+        Name.fold(key)(_ => acc, id => math.max(acc, id))
       }
       reserved.copy(nextId = largest + 1L)
     }
@@ -122,7 +120,7 @@ object Binders {
     }
   }
 
-  private def availableId(used: Set[Key], start: Long): Long = {
+  private def availableId(used: Set[NameOrId], start: Long): Long = {
     var next = start
     while (used(next)) next += 1L
     next
@@ -149,8 +147,8 @@ object Binders {
   }
 
   private final case class Analysis(
-      bound: Set[Key],
-      free: Set[Key],
+      bound: Set[NameOrId],
+      free: Set[NameOrId],
       reused: Boolean,
       error: Option[Violation]
   )
@@ -158,8 +156,8 @@ object Binders {
   // Check scope independently of the rewrite. All siblings share the set of
   // binder identities seen so far, but each body has its own lexical scope.
   private def inspect[A](root: ExprOrBool[A]): Analysis = {
-    var bound = Set.empty[Key]
-    var free = Set.empty[Key]
+    var bound = Set.empty[NameOrId]
+    var free = Set.empty[NameOrId]
     var reused = false
     var error = Option.empty[Violation]
 
@@ -212,7 +210,7 @@ object Binders {
   // Remember a separate suffix for each stem, so repeated copies of x
   // and y can both start at _1 without rescanning previous suffixes.
   // Anonymous IDs start at zero and skip occupied keys, even at Long limits.
-  private sealed class Fresh[A](initial: Supply, avoid: Set[Key]) extends Rename[A] {
+  private sealed class Fresh[A](initial: Supply, avoid: Set[NameOrId]) extends Rename[A] {
     // Reserve every input key before choosing any replacement. For
     // uniquify, only free variables and earlier binders prevent reuse of
     // the original key. For freshen, every reserved key prevents reuse.
@@ -223,7 +221,7 @@ object Binders {
 
     def result: Supply = Supply(used, nextSuffix, nextId)
 
-    private def keep(k: Key): Boolean =
+    private def keep(k: NameOrId): Boolean =
       if (taken(k)) false
       else {
         taken += k

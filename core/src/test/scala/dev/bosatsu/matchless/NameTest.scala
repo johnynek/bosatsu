@@ -1,6 +1,7 @@
 package dev.bosatsu.matchless
 
 import cats.{Hash, Order}
+import Name.NameOrId
 import dev.bosatsu.{Identifier, Operators}
 import dev.bosatsu.Identifier.Bindable
 import dev.bosatsu.edn.Edn.ESymbol
@@ -53,6 +54,18 @@ class NameTest extends munit.ScalaCheckSuite {
       ).foreach { other =>
         assertEquals(key == Name.fromBindable(other).asString, left == other)
       }
+    }
+  }
+
+  property("names and anonymous IDs are disjoint and fold into their own branch") {
+    def branch(key: NameOrId): Either[Name, Long] =
+      Name.fold[Either[Name, Long]](key)(Left(_), Right(_))
+
+    forAll(sourceName, Arbitrary.arbitrary[Long]) { (source, id) =>
+      val name = Name.fromBindable(source)
+      assertEquals(Set[NameOrId](name, id).size, 2)
+      assertEquals(branch(name), Left(name))
+      assertEquals(branch(id), Right(id))
     }
   }
 
