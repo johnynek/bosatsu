@@ -45,7 +45,6 @@ import dev.bosatsu.{
   PlatformIO,
   TypeValidator,
   ValueToJson,
-  PredefImpl,
   Predef => BosatsuPredef
 }
 import dev.bosatsu.rankn.Type
@@ -1786,14 +1785,7 @@ object Command {
                 memoE = value.memoize
                 out <- if (runMain) {
                   if (ev.isProgMain(scope, target._1, tpe)) {
-                    val run =
-                      memoE.map(
-                        PredefImpl.runProgMainWithSystemStdin(
-                          _,
-                          PredefImpl.evalRunArgs(effectiveRunArgs)
-                        )
-                      )
-                    moduleIOMonad.pure(Output.RunMainResult(run): Output[P])
+                    moduleIOMonad.pure(Output.runMain(memoE, effectiveRunArgs): Output[P])
                   } else {
                     val actual =
                       Type.fullyResolvedDocument.document(tpe).render(80)

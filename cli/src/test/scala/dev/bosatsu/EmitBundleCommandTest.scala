@@ -3,7 +3,7 @@ package dev.bosatsu
 import cats.effect.IO
 import cats.syntax.all.*
 import dev.bosatsu.matchless.{BundleReader, MatchlessEdnLaws}
-import dev.bosatsu.tool.{MixedScopeKey, ShowEdn}
+import dev.bosatsu.tool.{ExitCode, MixedScopeKey, ShowEdn}
 import java.nio.file.Path
 
 class EmitBundleCommandTest extends FileCommandFixtures {
@@ -123,6 +123,11 @@ class EmitBundleCommandTest extends FileCommandFixtures {
         _ = EdnInterop.checkOneForm(text)
         program = BundleReader.link[MixedScopeKey](MatchlessEdnLaws.parse(text), Predef.evalExternals)
         _ = assertEquals(program.tests(PackageName.parts("Demo", "Example")).value, Test.Assertion(true, "example"))
+        projected <- runner.run(root, command ::: jobs ::: List("-o", "example.bundle.json"))
+        _ = success(projected)
+        run <- PathModule.runAndReport(List("tool", "bundle", "test", "--input",
+          root.resolve("example.bundle.json").toString, "--quiet")).fold(h => fail(h.toString), identity)
+        _ = assertEquals(run, ExitCode.Success)
       } yield ()
     }
   }

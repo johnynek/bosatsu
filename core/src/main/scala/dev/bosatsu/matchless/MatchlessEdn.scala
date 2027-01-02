@@ -113,6 +113,9 @@ object MatchlessEdn {
   def exprCodec[A: Origin]: EdnCodec[Expr[A]] =
     codec(summon[Origin[A]])((enc, e) => enc.expr(e), (dec, e) => dec.expr(e))
 
+  private[matchless] def bundleExprCodec[A: Origin](known: A => Boolean): EdnCodec[Expr[A]] =
+    codec(summon[Origin[A]])((enc, e) => enc.expr(e), (dec, e) => dec.bundleExpr(e, known))
+
   def boolCodec[A: Origin]: EdnCodec[BoolExpr[A]] =
     codec(summon[Origin[A]])((enc, e) => enc.bool(e), (dec, e) => dec.bool(e))
 

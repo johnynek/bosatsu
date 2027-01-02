@@ -5,7 +5,6 @@ import com.monovore.decline.Opts
 import dev.bosatsu.CompileOptions
 import dev.bosatsu.LocationMap
 import dev.bosatsu.Predef
-import dev.bosatsu.PredefImpl
 import dev.bosatsu.library.LibraryEvaluation
 import dev.bosatsu.tool.{
   CliException,
@@ -26,13 +25,7 @@ object EvalCommand {
       args: List[String]
   ): Either[Exception & CliException, Output[Path]] =
     if (ev.isProgMain((), pack, result.tpe)) {
-      val run = result.value.map(
-        PredefImpl.runProgMainWithSystemStdin(
-          _,
-          PredefImpl.evalRunArgs(args)
-        )
-      )
-      Right(Output.RunMainResult(run))
+      Right(Output.runMain(result.value, args))
     } else {
       val actual = rankn.Type.fullyResolvedDocument.document(result.tpe).render(80)
       Left(

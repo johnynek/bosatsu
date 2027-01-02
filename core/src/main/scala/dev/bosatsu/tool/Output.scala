@@ -342,6 +342,9 @@ object Output {
       doc: Eval[Doc]
   ) extends Output[Nothing]
 
+  def runMain(value: Eval[Value], args: List[String]): RunMainResult =
+    RunMainResult(value.map(PredefImpl.runProgMainWithSystemStdin(_, PredefImpl.evalRunArgs(args))))
+
   case class RunMainResult(
       run: Eval[PredefImpl.ProgRunResult]
   ) extends Output[Nothing]

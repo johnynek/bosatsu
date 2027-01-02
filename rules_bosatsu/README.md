@@ -300,6 +300,12 @@ Build `//:jobs_bundle` to get `bazel-bin/jobs_bundle.bundle.edn`, or put
   named mains to match too. The default empty list leaves named mains
   unrestricted and disables main discovery.
 
+For a named main that fits `Bosatsu/Prog::Main`, the default behavior
+records that runner. You can use the compiler directly on the artifact.
+For example, `bosatsu tool bundle list --input bazel-bin/jobs_bundle.bundle.edn`
+shows the available entries. Use [`tool bundle run` or `tool bundle test`](../docs/src/main/paradox/cli.md#run-a-matchless-bundle)
+for standard runners and externals supported by the interpreter.
+
 Both type lists use fully qualified types in priority order. A value
 qualifies when its type is a subtype of the runner type. Each configured
 type must resolve in at least one root. A group member sees types exposed

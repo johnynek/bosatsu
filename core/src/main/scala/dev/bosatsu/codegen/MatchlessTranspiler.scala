@@ -10,7 +10,8 @@ import dev.bosatsu.edn.Edn
 import dev.bosatsu.graph.Toposort
 import dev.bosatsu.matchless.{MatchlessDoc, MatchlessEdn, Name, PassOptions, TreeShake}
 import dev.bosatsu.rankn.Type
-import dev.bosatsu.tool.{CliException, ExitCode, MainIdentifier, ShowEdn, ShowSupport}
+import dev.bosatsu.tool.BundleFile.FileType
+import dev.bosatsu.tool.{BundleFile, CliException, ExitCode, MainIdentifier, ShowEdn, ShowSupport}
 import org.typelevel.paiges.Doc
 import scala.collection.immutable.SortedMap
 import scala.collection.mutable
@@ -21,7 +22,7 @@ object MatchlessTranspiler extends Transpiler {
   final case class Arguments[F[_], P](
       mains: List[(PackageName, Option[Bindable])],
       entries: EntryPoints,
-      json: Boolean,
+      format: Option[FileType],
       output: P,
       platformIO: PlatformIO[F, P]
   ) {
@@ -50,7 +51,9 @@ object MatchlessTranspiler extends Transpiler {
       .map(_.toList)
       .orElse(Opts.flag("no-tests", "omit package tests from the bundle").as(List.empty[Type]))
       .orNone
-    val mains = Opts.options[Type]("main-type", "discover mains by runner input type, in priority order").orEmpty
+    val mains = Opts.options[Type](
+      "main-type", "discover mains and check named mains against runner types in priority order"
+    ).orEmpty
     (tests, mains).mapN(EntryPoints(_, _))
   }
 
@@ -60,7 +63,7 @@ object MatchlessTranspiler extends Transpiler {
     (
       Opts.options[(PackageName, Option[Bindable])]("main", MainIdentifier.help).orEmpty,
       types,
-      Opts.flag("json", "write the same JSON projection as show --json").orFalse,
+      BundleFile.fileType,
       Opts.option[P]("output", "file to write the Matchless bundle to", "o")
     ).mapN(Arguments(_, _, _, _, platformIO))
   }
@@ -212,8 +215,12 @@ object MatchlessTranspiler extends Transpiler {
               }
           }
           binding.flatMap { case (b, actual) =>
-            if (types.mainTypes.isEmpty) Right((pn, b, Option.empty[Type]))
-            else {
+            if (types.mainTypes.isEmpty) {
+              // A named main can be any value. Record a standard runner when
+              // possible without enabling discovery or excluding other values.
+              val entry = Option.when(root.scope.accepts(actual, Type.ProgMainType))(Type.ProgMainType)
+              Right((pn, b, entry))
+            } else {
               root.scope.first(actual, visible(root.key).mainTypes)
                 .map(entry => (pn, b, Some(entry)))
                 .toRight(s"main ${pn.asString}::${b.sourceCodeRepr} has type ${EntryPoints.render(actual)}" +
@@ -249,7 +256,10 @@ object MatchlessTranspiler extends Transpiler {
         selected,
         origins
       )
-      val doc = if (args.json) ShowEdn.ednToJson(data).toDoc else MatchlessDoc(data)
+      val doc = BundleFile.encoding(args.platformIO, args.output, args.format) match {
+        case FileType.Json => ShowEdn.ednToJson(data).toDoc
+        case FileType.Edn  => MatchlessDoc(data)
+      }
       List(args.output -> doc)
     }
     args.platformIO.moduleIOMonad.fromEither(result.leftMap(CliException.Basic(_, ExitCode.Error)))

@@ -2,7 +2,7 @@
 
 **Status** The [bundle commands](../src/main/paradox/cli.md#write-a-matchless-bundle),
 [Bazel rule](../../rules_bosatsu/README.md#building-a-matchless-bundle),
-JVM test reader and [conformance bundles](matchless-semantics.md#conformance)
+[interpreter](../src/main/paradox/cli.md#run-a-matchless-bundle) and [conformance bundles](matchless-semantics.md#conformance)
 implement the first four steps. For the current reader contract, see
 [Matchless execution semantics](matchless-semantics.md) and the
 [EDN grammar](matchless-edn.md#syntax). The host libraries and typed
@@ -204,7 +204,7 @@ as in `tool show`.
 | `:compiler` | The compiler version, for error messages. |
 | `:typed-passes`, `:matchless-passes` | The passes that ran, as `show` prints them. |
 | `:tests` | `(test origin package name entry)`. The entry is the type that selected the value. See [tests and mains](#tests-and-mains). |
-| `:mains` | `(main origin package name entry)`. The entry is absent when any type is accepted. |
+| `:mains` | `(main origin package name entry)`. The entry is absent for unrestricted values without a standard runner. |
 | `:origins` | `(origin key …)` forms, dependencies first. |
 
 Each origin has three parts.
@@ -292,7 +292,8 @@ own test type, and may want no `Prog` at all. Both bundle commands support these
   an error. Every entry other than `Test` takes the place of `ProgTest` in
   that rule.
 - **Mains.** With no `--main-type`, any value can be a main and each one is
-  named. `--main Package` takes the package's last value, as `eval` does.
+  named. A value that fits `Bosatsu/Prog::Main` records that runner. Other
+  values omit the entry. `--main Package` takes the package's last value, as `eval` does.
   With `--main-type`, the last value that fits an entry in each package of
   the root library is a main. Discovery skips the compiler's embedded
   Predef. That is the rule `tool transpile … python`
@@ -305,8 +306,8 @@ own test type, and may want no `Prog` at all. Both bundle commands support these
   the `:deps` of the entry's origin, as globals do. A host keeps one test
   runner for each entry and finds it by EDN equality. `Test` is built in.
   `ProgTest` comes with the `Prog` layer. The application registers the
-  rest. Linking fails on a test whose entry has no runner, as it does on a
-  missing external. A main needs no runner. The host evaluates it and runs
+  rest. A missing external fails linking. A missing runner fails a
+  request to run the corresponding test. A main needs no runner. The host evaluates it and runs
   the value itself, and the entry tells it which of its own loops applies.
 - **Where the lists live.** As options on the command that writes the bundle,
   and as `test_types` and `main_types` in the library configuration beside

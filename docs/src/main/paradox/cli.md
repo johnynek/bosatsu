@@ -127,8 +127,12 @@ Repeat `--main` to select several values. As with
 `eval`, a package selects its final value and `Pkg::name` selects an
 export, the selected test or the final value. Without `--main` or main types, `bundle`
 uses the library's `default_main` if set. The file command has no default
-main. Use `--output` (or `-o`) to name the file and `--json` for the same
-JSON projection as `show`.
+main. Use `--output` (or `-o`) to name the file.
+
+All bundle commands use the same encoding rules for the bundle file.
+A `.json` suffix selects the JSON projection used by `show`. A `.edn`
+suffix or any other name selects EDN. Pass `--edn` or `--json` to
+override the filename when reading or writing.
 
 Use `--main-type` and `--test-type` to select values by type. Each option
 takes a closed type with fully qualified names. A value qualifies if its
@@ -147,7 +151,9 @@ matching entry for each selected value. Each list replaces the corresponding
 - With main types, each source package contributes its last matching
   binding, if any. Automatic discovery skips the compiler's embedded
   Predef. Explicit mains must also match. Without main types, a named
-  main can have any type.
+  main can have any type. If it fits `Bosatsu/Prog::Main`, the writer
+  records that runner so you can execute it directly. This also applies to
+  `default_main` and does not discover additional mains.
 - A test list replaces both defaults. Include the standard tests you use
   or discovery reports an excluded test. The last matching test other
   than a plain `Test` takes precedence. A plain `Test` after it is an error.
@@ -160,6 +166,43 @@ Only reachable definitions and externals remain. A host supplies the
 externals and runs the tests or evaluates the mains. Writing the file
 does neither. See [Matchless execution semantics](https://github.com/johnynek/bosatsu/blob/main/docs/design/matchless-semantics.md)
 for the linking rules, evaluation order and conformance tests.
+
+## Run a Matchless bundle
+
+Build the [delivery program](platforms.html#run-the-same-program-two-ways)
+once, then let the interpreter read the file.
+
+```sh
+./bosatsu bundle --main App/Main -o delivery.edn
+./bosatsu tool bundle list --input delivery.edn
+./bosatsu tool bundle run --input delivery.edn --main App/Main::main
+./bosatsu tool bundle test --input delivery.edn --quiet
+./bosatsu tool bundle test --input delivery.edn --value MyLib/Delivery::test
+```
+
+`tool bundle` reads one file from any of the bundle writers. The interpreter
+needs no source files, build graph, library configuration or cache. Outside a project you can invoke the
+compiler directly, for example `java -jar bosatsu.jar tool bundle list --input delivery.edn`.
+Only run trusted bundles. Their programs and tests have access to the
+interpreter's host functions, including files and processes.
+
+- `tool bundle list` shows each main and test with its value selector, runner type
+  (if any) and origin. It works without host implementations and never
+  executes code. Use `--output-json` for a machine-readable list.
+- `tool bundle run` runs the sole main. With several mains, select one with
+  `--main Package::name`. A package alone works when it has one recorded
+  main. Use `--` before program arguments, as in
+  `tool bundle run --input app.json -- --verbose`. Standard input, output
+  and the exit code work as in `eval --run`.
+- `tool bundle test` runs all recorded tests. Repeat `--value Package::name` for
+  specific tests or `--test_package Package` for packages. The interpreter
+  runs each selected test once in bundle order. Use `--quiet` and
+  `--color` as in `tool test`. An empty test selection is an error.
+
+Only recorded entries can be selected. The interpreter supports
+`Bosatsu/Prog::Main`, `Bosatsu/Predef::Test` and `Bosatsu/Prog::ProgTest`.
+Other runner types and mains without a runner need an embedding host.
+The interpreter checks external functions and their arities before running.
 
 ## Explicit file inputs
 
@@ -198,9 +241,10 @@ compilation sequence. Entries marked **main** are newer than 0.0.71.
 - `tool emit-bundle` (**main**) writes a [Matchless bundle](#write-a-matchless-bundle)
   from a declared implementation graph. Pass `--manifest`, one or more
   `--root-bundle FILE` or `--root-library NAME@VERSION` options and `--out FILE`.
+  Each `--root-bundle` is a compiled implementation group from `tool compile-packages`.
   Use `--main Package::binding` for named mains. Library roots supply exports
   only. Group roots support discovery with `--main-type`, `--test-type` and
-  `--no-tests`. Add `--json` for the JSON projection.
+  `--no-tests`. The [bundle encoding rules](#write-a-matchless-bundle) apply here too.
 - `tool render-json` (**main**) renders JSON from compiled packages.
 - `tool assemble` builds a library from compiled packages and explicit dependencies.
 - `tool extract-iface` extracts an interface-only `.bosatsu_ifacelib`.

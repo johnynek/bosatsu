@@ -174,6 +174,7 @@ class PathModuleTest extends munit.FunSuite {
         "lock",
         "emit-c",
         "emit-bundle",
+        "bundle",
         "render-json",
         "test",
         "transpile",
@@ -187,6 +188,10 @@ class PathModuleTest extends munit.FunSuite {
         "protoc-plugin"
       )
     )
+  }
+
+  test("tool bundle exposes only the three operations on written bundles") {
+    assertEquals(subcommands(helpText("tool", "bundle", "--help")), List("list", "run", "test"))
   }
 
   test("top-level library commands use repo mode") {
@@ -244,6 +249,9 @@ class PathModuleTest extends munit.FunSuite {
       }
       val default = bundle()
       assertEquals(default.mains.map(_._1.name.asString), List("runner"))
+      assertEquals(default.mainTypes, List(Some(Type.ProgMainType)))
+      assertEquals(runAndReport("tool", "bundle", "run", "--input", out.toString, "--", "--compact"),
+        ToolExitCode.Success)
       run("show", "--repo_root", repo.toString, "--ir", "matchless") match {
         case Output.ShowOutput(report, _) =>
           val shown = MatchlessEdnLaws.parse(ShowEdn.showDoc(report).render(100))
@@ -252,6 +260,7 @@ class PathModuleTest extends munit.FunSuite {
       }
       val program = bundle("--main", "MyLib/Foo::main")
       assertEquals(program.mains.map(_._1.name.asString), List("main"))
+      assertEquals(program.mainTypes, List(None))
       assertEquals(Value.VInt.unapply(program.mains.head._2.value).map(_.intValue), Some(42))
     }
   }
@@ -676,6 +685,20 @@ class PathModuleTest extends munit.FunSuite {
         case other => fail(s"expected a single bundle: $other")
       }
       val verified = MatchlessConformance.verify(corpus, text, direct)
+      val file = Files.createTempFile("bundle-", ".edn")
+      try {
+        writeFile(file, text)
+        run("tool", "bundle", "test", "--input", file.toString) match {
+          case Output.TestOutput(results, _, _) =>
+            val counts = results.sortBy(_._1).map { case (pn, result) =>
+              val tree = result.getOrElse(fail(s"missing test for ${pn.asString}")).value
+              assertEquals(tree.failureCount, 0, pn.asString)
+              pn.asString -> Json.JNumberStr(tree.assertions.toString)
+            }
+            assertEquals(Json.JObject(counts), verified.counts)
+          case _ => fail("expected bundle tests")
+        }
+      } finally Files.deleteIfExists(file): Unit
       val show = List("tool", "show") ::: inputs ::: List("--ir", "matchless")
       run(show*) match {
         case Output.ShowOutput(report, _) =>

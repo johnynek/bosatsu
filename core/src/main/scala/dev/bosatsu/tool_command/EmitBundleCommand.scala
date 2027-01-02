@@ -5,7 +5,7 @@ import com.monovore.decline.Opts
 import dev.bosatsu.{Identifier, PackageName, PlatformIO}
 import dev.bosatsu.codegen.MatchlessTranspiler
 import dev.bosatsu.library.LibraryIdentity
-import dev.bosatsu.tool.{MainIdentifier, MixedCompilationSource, Output}
+import dev.bosatsu.tool.{BundleFile, MainIdentifier, MixedCompilationSource, Output}
 
 private[bosatsu] object EmitBundleCommand {
   def opts[F[_], P](platform: PlatformIO[F, P]): Opts[F[Output[P]]] = {
@@ -22,15 +22,15 @@ private[bosatsu] object EmitBundleCommand {
     Opts.subcommand("emit-bundle", "write a Matchless bundle from declared compiled implementations") {
       (
         ImplementationGraph.opts(platform),
-        Opts.options[P]("root-bundle", "implementation group to scan for tests and mains").orEmpty,
+        Opts.options[P]("root-bundle", "compiled implementation group to scan for tests and mains").orEmpty,
         Opts.options[LibraryIdentity]("root-library", "NAME@VERSION exporting named mains").orEmpty,
         named,
         MatchlessTranspiler.types,
-        Opts.flag("json", "write the JSON projection of the bundle").orFalse,
-        Opts.option[P]("out", "declared Matchless bundle output")
-      ).mapN { (graph, bundles, libraries, mains, entries, json, out) =>
+        BundleFile.fileType,
+        Opts.option[P]("out", "declared Matchless bundle output", "o")
+      ).mapN { (graph, bundles, libraries, mains, entries, format, out) =>
         platform.withEC {
-          val args = MatchlessTranspiler.Arguments(mains, entries, json, out, platform)
+          val args = MatchlessTranspiler.Arguments(mains, entries, format, out, platform)
           for {
             data <- graph.load(platform, Nil, out, verifyCoreSources = false)
             (loaded, _) = data

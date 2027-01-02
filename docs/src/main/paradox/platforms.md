@@ -34,6 +34,7 @@ run tests, evaluate the final value in the active tab or
 | `eval`, `tool eval` | A value and its type in the compiler's evaluator | No |
 | `eval --run` | The evaluator runs a [`Main`](language_testing.html#purity-effects-and-prog) program | No |
 | `tool test` | The evaluator runs tests from explicit inputs | No |
+| `tool bundle run`, `tool bundle test` | The evaluator runs a main or tests from a [written bundle](cli.html#run-a-matchless-bundle) | No |
 | `test` | A native test executable runs locally | Yes |
 | `build --outdir dist` | C source in `dist/` | No |
 | `build --exe_out app` | A native executable for the build machine | Yes |

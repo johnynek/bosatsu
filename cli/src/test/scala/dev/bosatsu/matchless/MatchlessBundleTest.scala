@@ -16,6 +16,7 @@ import dev.bosatsu.library.{
   DecodedLibrary, DecodedLibraryWithDeps, LibraryIdentity, Name, Version,
   libraryIdentityOrdering
 }
+import dev.bosatsu.tool.BundleFile.FileType
 import dev.bosatsu.tool.{CliException, ExitCode, Output, ShowEdn}
 import scala.collection.immutable.SortedMap
 
@@ -439,7 +440,7 @@ class MatchlessBundleTest extends munit.FunSuite {
 
   private def render(lib: Lib, entries: EntryPoints, json: Boolean) = Par.withEC {
     val args = MatchlessTranspiler.Arguments(
-      Nil, entries, json, Chain("bundle.edn"), main.platformIO
+      Nil, entries, Option.when(json)(FileType.Json), Chain("bundle.edn"), main.platformIO
     )
     MatchlessTranspiler.renderAll(lib, args).runA(MemoryMain.State.empty)
   }
@@ -603,7 +604,7 @@ class MatchlessBundleTest extends munit.FunSuite {
         |   :defs [(def op__plus 42) (def answer Demo/+)])])])""".stripMargin
     )
     val error = intercept[munit.FailException](BundleReader.link[Unit](data, Externals.empty))
-    assert(error.getMessage.contains("noncanonical body"), error.getMessage)
+    assert(error.getMessage.contains("literal Matchless name"), error.getMessage)
   }
 
   test("conformance rejects duplicate fields and external addresses") {
@@ -626,7 +627,7 @@ class MatchlessBundleTest extends munit.FunSuite {
   test("a package cycle is an error that names the packages on it") {
     val third = PackageName.parts("Third")
     val args = MatchlessTranspiler.Arguments(
-      List(third -> None), EntryPoints.default, false, Chain("bundle.edn"), main.platformIO
+      List(third -> None), EntryPoints.default, None, Chain("bundle.edn"), main.platformIO
     )
     val result = Par.withEC {
       MatchlessTranspiler

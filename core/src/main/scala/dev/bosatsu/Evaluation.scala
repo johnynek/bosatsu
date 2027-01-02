@@ -132,15 +132,7 @@ case class Evaluation[T](pm: PackageMap.Typed[T], externals: Externals) {
             evalValue.map(Test.fromValue(_))
           case progTest @ Package.TestEntry.ProgTest(_, _, _) =>
             evalValue.map { value =>
-              PredefImpl.runProgTest(value, Nil) match {
-                case Right(testValue) =>
-                  Test.fromValue(testValue)
-                case Left(errValue)   =>
-                  Test.Assertion(
-                    false,
-                    s"ProgTest ${ps.asString}::${progTest.bindable.sourceCodeRepr} raised an uncaught error: ${errValue.show}"
-                  )
-              }
+              Test.fromProg(value, s"${ps.asString}::${progTest.bindable.sourceCodeRepr}")
             }
         }
       }
